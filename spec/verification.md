@@ -158,7 +158,8 @@ main locus Org {
   fn-grained: a locus member projects to all of its methods and
   lifecycle hooks, which only ever *adds* sources and
   sinks (the conservative direction). Edges are the resolved call
-  graph (stdlib bodies merged, handle-method calls resolved) and the
+  graph (stdlib bodies merged, handle-method calls resolved), the
+  construction a locus literal runs, and the
   declared bus graph (a publish site composes with every subscriber
   of its subject, wildcard subscribers included). A publish inside a
   stdlib body composes the same way, with the program's subscribers and
@@ -179,6 +180,23 @@ main locus Org {
   the **full composition** — more edges, conservative. `bus`
   composes publish sites in the visited fn's own body; the default
   (with `calls`) is the sound transitive closure.
+- **A locus literal is a step** (GH #2220): building a locus runs
+  its `params` defaults (the literals they build among them), its
+  `birth_check`, its `birth` and `run`, and, when it goes, its `drain`
+  and `dissolve`, none of which a call edge of the building body
+  names. A walk takes the literal as a step to a vertex of its own,
+  spelled as the literal is written, whose edges are those: `forbid
+  reaches(f, effects(env))` over `fn f() { let r = Reads { }; }` is
+  violated with `` `f` -> `Reads { }` -> `Reads::birth` `` when
+  `Reads`'s `birth` reads the environment. A literal of an imported
+  seed's locus, or of a stdlib one (`std::http::BodyReader { … }`), is
+  the same step. (A literal used to add no edge, so a fn that built a
+  locus whose `birth` read a vault held a claim forbidding it.) A
+  stdlib locus's `params` defaults are not read; an owner's `accept`,
+  which the build also runs, is the owner's. The step is `forbid
+  reaches`'s: a fn's inferred effects (`@effects`, the manifest) and
+  the counting judgments (`bound`) do not yet follow it, and the
+  topology artifact records it in no relation.
 - **The built-in group `program`** (2026-10-19, for the
   standard-practices pack, #1591): every fn-bearing declaration (locus,
   free fn) of the closing entrypoint's own seed, and none of an

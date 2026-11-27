@@ -2731,11 +2731,45 @@ pub fn derive_application_model_over(
             .collect();
     let mut stdlib_absorption: Vec<hale_model::StdlibAbsorption> =
         Vec::new();
+    let mut constructions: Vec<hale_model::StdlibAbsorption> = Vec::new();
     // The interior a walk entering the stdlib at `next` traverses:
     // vertices in discovery order, each body's events in body order.
-    let absorb_interior = |next: &FnKey| -> Vec<hale_model::AbsorbedNode> {
+    // GH #2220: what building a locus runs, by the locus as the summary
+    // keys it: its lifecycle hooks (`birth` and `run` at the literal,
+    // `drain` and `dissolve` when it goes) and the bodies of its
+    // `params` defaults and `birth_check`, which the literal evaluates.
+    // A walk enters a literal at a vertex of its own ([`construct_key`]),
+    // whose events are these.
+    let mut hooks_of: BTreeMap<&str, Vec<&FnKey>> = BTreeMap::new();
+    for (k, fs) in &merged.fns {
+        let constructs = matches!(
+            fs.entry,
+            Some(alloc_summary::EntryKind::Birth)
+                | Some(alloc_summary::EntryKind::Run)
+                | Some(alloc_summary::EntryKind::Drain)
+                | Some(alloc_summary::EntryKind::Dissolve)
+        );
+        if let (true, Some(l)) = (constructs, &k.locus) {
+            hooks_of.entry(l.as_str()).or_default().push(k);
+        }
+    }
+    let mut construction_bodies: BTreeMap<&str, Vec<&alloc_summary::FnSummary>> = BTreeMap::new();
+    for b in &merged.declaration_bodies {
+        if let (Some(l), "params" | "birth_check") = (&b.summary.key.locus, b.summary.key.fn_name.as_str()) {
+            construction_bodies.entry(l.as_str()).or_default().push(&b.summary);
+        }
+    }
+    // `in_program`: the interior a program's literal enters (GH #2220),
+    // where a build's hook of the program's own is a re-emergence. Inside
+    // a stdlib entry a re-emergence is a `ViaStdlib` row's, which the
+    // contraction derives from calls alone, so a stdlib body's literal of
+    // a program locus (an appended runtime's) keeps its stdlib hooks only.
+    let absorb_interior = |next: &FnKey, in_program: bool| -> Vec<hale_model::AbsorbedNode> {
         let disp = |kk: &FnKey| -> String {
-            rename_table.demangle(&kk.display())
+            match construct_locus(kk) {
+                Some(l) => format!("{} {{ }}", rename_table.demangle(l)),
+                None => rename_table.demangle(&kk.display()),
+            }
         };
         let mut nodes: Vec<hale_model::AbsorbedNode> = Vec::new();
         let mut index: BTreeMap<FnKey, u32> = BTreeMap::new();
@@ -2776,7 +2810,30 @@ pub fn derive_application_model_over(
             let mut events: Vec<hale_model::AbsorbedEvent> =
                 Vec::new();
             let node_direct = {
-                let d = inputs.effects.direct(&n);
+                let d = match construct_locus(&n) {
+                    // A literal's own effects: what its defaults and
+                    // `birth_check` do at the stdlib frontier, and their
+                    // allocations; its hooks are vertices of their own.
+                    Some(l) => {
+                        let mut d = crate::stdlib_surface::EffectSet::PURE;
+                        for b in construction_bodies.get(l).into_iter().flatten() {
+                            if !b.sites.is_empty() {
+                                d = d.union(crate::stdlib_surface::EffectSet::ALLOC);
+                            }
+                            for e in &b.calls {
+                                let Callee::Unresolved(name) = &e.callee else { continue };
+                                let segs: Vec<&str> = name.split("::").collect();
+                                if let Some(c) = crate::stdlib_surface::effects_for(&segs) {
+                                    if !c.is_unclassified() {
+                                        d = d.union(c);
+                                    }
+                                }
+                            }
+                        }
+                        d
+                    }
+                    None => inputs.effects.direct(&n),
+                };
                 if d.is_unclassified() {
                     Vec::new()
                 } else {
@@ -2804,7 +2861,44 @@ pub fn derive_application_model_over(
                     c
                 })
                 .unwrap_or_default();
-            if let Some(nfs) = merged.fns.get(&n) {
+            // A literal's vertex: the hooks the build runs, then what
+            // its `params` defaults and `birth_check` evaluate.
+            let built = construct_locus(&n);
+            let bodies: Vec<&alloc_summary::FnSummary> = match built {
+                Some(l) => {
+                    for h in hooks_of.get(l).into_iter().flatten() {
+                        if user_key(h) && !in_program {
+                            continue;
+                        }
+                        let target = if user_key(h) {
+                            hale_model::AbsorbedTarget::User(fid(h))
+                        } else {
+                            let idx = *index.entry((*h).clone()).or_insert_with(|| {
+                                order.push((*h).clone());
+                                (order.len() - 1) as u32
+                            });
+                            hale_model::AbsorbedTarget::Interior(idx)
+                        };
+                        events.push(hale_model::AbsorbedEvent::Call { target, dispatch: None, in_loop: false, group: None });
+                    }
+                    construction_bodies.get(l).cloned().unwrap_or_default()
+                }
+                None => merged.fns.get(&n).into_iter().collect(),
+            };
+            for nfs in bodies.iter().copied() {
+                for b in &nfs.builds {
+                    let nn = construct_key(&b.locus);
+                    let idx = *index.entry(nn.clone()).or_insert_with(|| {
+                        order.push(nn);
+                        (order.len() - 1) as u32
+                    });
+                    events.push(hale_model::AbsorbedEvent::Call {
+                        target: hale_model::AbsorbedTarget::Interior(idx),
+                        dispatch: None,
+                        in_loop: b.loop_depth > 0,
+                        group: None,
+                    });
+                }
                 for e2 in &nfs.calls {
                     match &e2.callee {
                         Callee::Resolved(nn) => {
@@ -3001,6 +3095,8 @@ pub fn derive_application_model_over(
         // call as written.
         let kept = merged.value_groups_kept(fs);
         let mut restored: BTreeSet<u32> = BTreeSet::new();
+        // Each call's written position and site (GH #2220).
+        let mut call_starts: Vec<(u32, u32)> = Vec::new();
         for edge in &fs.calls {
             if let (Some(_), Some(g)) = (&edge.via_value, edge.dispatch_group) {
                 if !kept.contains(&g) {
@@ -3014,6 +3110,7 @@ pub fn derive_application_model_over(
                 }
             }
             let site = site_of(model_group(edge));
+            call_starts.push((edge.span.start.0, site));
             let Callee::Resolved(next) = &edge.callee else {
                 continue;
             };
@@ -3047,7 +3144,7 @@ pub fn derive_application_model_over(
             let entry_group = model_group(edge);
             let entry_provenance =
                 intern_span(&mut records, edge.span);
-            let nodes = absorb_interior(next);
+            let nodes = absorb_interior(next, false);
             // Keep every entry that can matter to ANY judgment:
             // events (walks), carriers (counts), or direct effects
             // (effect sinks) — an effect-bearing leaf with no
@@ -3073,6 +3170,23 @@ pub fn derive_application_model_over(
                 );
             }
         }
+        // GH #2220: each locus literal enters the build's vertex, which
+        // runs the locus's hooks and evaluates its defaults. A literal
+        // is ordered among the calls by where it is written: before the
+        // first call written after it.
+        for b in &fs.builds {
+            let site = call_starts.iter().filter(|(at, _)| *at < b.span.start.0).map(|(_, s)| s + 1).max().unwrap_or(0);
+            constructions.push(hale_model::StdlibAbsorption {
+                from,
+                site,
+                entry_dispatch: None,
+                entry_in_loop: b.loop_depth > 0,
+                entry_group: None,
+                entry_provenance: intern_span(&mut records, b.span),
+                entry_bus: None,
+                nodes: absorb_interior(&construct_key(&b.locus), true),
+            });
+        }
     }
     // The program's own publishes reaching a stdlib subscriber it
     // builds: a delivery entry per (publish, subscriber), node 0 the
@@ -3092,11 +3206,12 @@ pub fn derive_application_model_over(
                 entry_group: None,
                 entry_provenance: p.provenance,
                 entry_bus: Some(sub.clone()),
-                nodes: absorb_interior(hk),
+                nodes: absorb_interior(hk, false),
             });
         }
     }
     stdlib_absorption.sort_by_key(|a| (a.from, a.site));
+    constructions.sort_by_key(|a| (a.from, a.site));
 
     // holes, canonically ordered.
     // ==== GH #476 Change 8: the ARRANGEMENT — instances,
@@ -3693,6 +3808,7 @@ pub fn derive_application_model_over(
         analyses: hale_model::Analyses {
             dispatch_plan,
             stdlib_absorption,
+            constructions,
         },
         header: ModelHeader {
             semantics: MODEL_SEMANTICS_V1,
@@ -4009,3 +4125,16 @@ pub fn render_internal(m: &ApplicationModel) -> String {
     }
     s
 }
+
+/// The key of the walk's vertex for a literal of `locus` (GH #2220): a
+/// method no declaration can be named, so it is no row of the summary.
+fn construct_key(locus: &str) -> FnKey {
+    FnKey::method(None, locus, CONSTRUCT)
+}
+
+/// The locus a literal's vertex builds ([`construct_key`]).
+fn construct_locus(k: &FnKey) -> Option<&str> {
+    (k.fn_name == CONSTRUCT).then_some(k.locus.as_deref()).flatten()
+}
+
+const CONSTRUCT: &str = "{ }";

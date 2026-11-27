@@ -1097,6 +1097,12 @@ pub struct FnSummary {
     /// predicate over call edges alone can never see them. Today:
     /// `Topic <- value` publishes and locus instantiations.
     pub effect_sites: Vec<EffectSite>,
+    /// GH #2220: the locus literals of this fn's own body, each by the
+    /// locus it builds as the summary keys it (a bare name, an imported
+    /// seed's mangled name, a stdlib locus's). Building a locus runs its `params` defaults and
+    /// its lifecycle hooks, which no call edge of the body names: a
+    /// walk that judges what a fn reaches follows these too.
+    pub builds: Vec<BuildSite>,
     /// The `violate` statements of this fn's own body, by the closure
     /// each names and its span: what the
     /// may-violate inference ([`crate::violate_fallible`]) starts from.
@@ -1198,6 +1204,15 @@ impl FnSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectSite {
     pub kind: EffectSiteKind,
+    pub loop_depth: u32,
+    pub span: Span,
+}
+
+/// GH #2220: a locus literal ([`FnSummary::builds`]): the locus it
+/// builds, under the name the summary keys its rows by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildSite {
+    pub locus: String,
     pub loop_depth: u32,
     pub span: Span,
 }
@@ -3522,6 +3537,7 @@ pub fn summarize_within(
             locals: vec![params.iter().map(|p| (p.clone(), Local::Unresolved)).collect()],
             sites: Vec::new(),
             effect_sites: Vec::new(),
+            builds: Vec::new(),
             violates: Vec::new(),
             locus_types: &locus_type_names,
             calls: Vec::new(),
@@ -3596,6 +3612,7 @@ pub fn summarize_within(
                 calls: w.calls,
                 loops: w.loops,
                 effect_sites: w.effect_sites,
+                builds: w.builds,
                 violates: w.violates,
                 fn_params: fn_params.to_vec(),
                 hot,
@@ -5793,6 +5810,8 @@ struct Walker<'a> {
     sites: Vec<AllocSite>,
     /// GH #265: syntactic effect sites (publish / spawn).
     effect_sites: Vec<EffectSite>,
+    /// GH #2220: the locus literals ([`FnSummary::builds`]).
+    builds: Vec<BuildSite>,
     /// The body's `violate` statements ([`FnSummary::violates`]).
     violates: Vec<(String, Span)>,
     /// GH #265: declared locus type names — a struct literal of one
@@ -7415,6 +7434,12 @@ impl<'a> Walker<'a> {
                 }
                 if let Some(l) = struct_locus(path, self.locus_types) {
                     self.starts.insert(l);
+                }
+                // GH #2220: what the literal builds, an imported seed's
+                // locus included (`slot_locus` reads it through the
+                // import renames).
+                if let Some(l) = slot_locus(path, self.locus_types, self.rename_map) {
+                    self.builds.push(BuildSite { locus: l, loop_depth: depth, span: *span });
                 }
                 if self.locus_types.contains(&name) {
                     // GH #265: locus instantiation — an effect in its
