@@ -1178,6 +1178,9 @@ pub fn derive_application_model_over(
         (EntityRef, HoleKind, String),
         (hale_model::RelationSet, Option<u32>, ProvenanceId),
     > = BTreeMap::new();
+    // GH #2219: the stdlib path calls' entries, numbered with the call
+    // rows' sites, joined to the absorption below.
+    let mut path_entries: Vec<hale_model::StdlibAbsorption> = Vec::new();
     for (k, fs) in &summary.fns {
         if !user_key(k) {
             continue;
@@ -1232,6 +1235,27 @@ pub fn derive_application_model_over(
                     let site = site_of(model_group(edge));
                     let anchor = EntityRef::Function(from);
                     let pid = intern_span(&mut records, edge.span);
+                    // GH #2219: a stdlib path call (`std::http::get`,
+                    // `std::process::run`) is classified at the effect
+                    // frontier, never walked into, so a walk saw only
+                    // its leaf effects on the caller and `std::http::*`
+                    // as a target held over it. It enters its module:
+                    // an interior vertex spelled as written, which a
+                    // group naming the module holds (and a gate naming
+                    // it masks), at this call's site. The call's effects
+                    // stay the caller's, as the frontier classifies them.
+                    if let Some(entry) = stdlib_path_entry(edge, n) {
+                        path_entries.push(hale_model::StdlibAbsorption {
+                            from,
+                            site,
+                            entry_dispatch: None,
+                            entry_in_loop: edge.loop_depth > 0,
+                            entry_group: model_group(edge),
+                            entry_provenance: pid,
+                            entry_bus: None,
+                            nodes: vec![entry],
+                        });
+                    }
                     if edge.indirect
                         || fs.fn_params.iter().any(|p| p == n)
                     {
@@ -2855,6 +2879,21 @@ pub fn derive_application_model_over(
                                         callee: un.clone(),
                                     },
                                 ));
+                            } else if stdlib_path_entry(e2, un).is_some() {
+                                // A stdlib body's own path call enters
+                                // its module as a user's does (GH #2219):
+                                // a vertex keyed and spelled by the path.
+                                let nn = FnKey::free_fn(None, un.clone());
+                                let idx = *index.entry(nn.clone()).or_insert_with(|| {
+                                    order.push(nn);
+                                    (order.len() - 1) as u32
+                                });
+                                events.push(hale_model::AbsorbedEvent::Call {
+                                    target: hale_model::AbsorbedTarget::Interior(idx),
+                                    dispatch: None,
+                                    in_loop: e2.loop_depth > 0,
+                                    group: model_group(e2),
+                                });
                             }
                         }
                     }
@@ -2995,11 +3034,15 @@ pub fn derive_application_model_over(
             }
         };
         // A function-value dispatch numbers its sites as the program's
-        // own rows hold it (`AllocSummary::own_rows`): an alternative
-        // only the analysis copy supplies is not one of them, and a
-        // dispatch with none of the program's own is its one indirect
-        // call as written.
-        let kept = merged.value_groups_kept(fs);
+        // rows the call rows above are read from hold it
+        // (`AllocSummary::program_rows`): an alternative only the
+        // analysis copy supplies is not one of them, and a dispatch with
+        // none of the program's own is its one indirect call as written.
+        // (The appended api runtime's fns are the program's there; read
+        // as `own_rows` reads them, an alternative of one was dropped
+        // here and every later site of its caller was numbered one short
+        // of its call row's, GH #2219.)
+        let kept = merged.program_value_groups_kept(fs);
         let mut restored: BTreeSet<u32> = BTreeSet::new();
         for edge in &fs.calls {
             if let (Some(_), Some(g)) = (&edge.via_value, edge.dispatch_group) {
@@ -3009,7 +3052,7 @@ pub fn derive_application_model_over(
                     }
                     continue;
                 }
-                if merged.copy_alternative(edge) {
+                if merged.program_copy_alternative(edge) {
                     continue;
                 }
             }
@@ -3096,6 +3139,7 @@ pub fn derive_application_model_over(
             });
         }
     }
+    stdlib_absorption.extend(path_entries);
     stdlib_absorption.sort_by_key(|a| (a.from, a.site));
 
     // holes, canonically ordered.
@@ -4008,4 +4052,27 @@ pub fn render_internal(m: &ApplicationModel) -> String {
         }
     }
     s
+}
+
+/// The interior vertex a stdlib path call enters (GH #2219): a call of
+/// `std::m::name`, written as a path and not through a receiver or a
+/// function value, where `std::m` is a module a group may name
+/// ([`crate::stdlib_modules`]). Its declaration is the path as written,
+/// which [`crate::stdlib_modules::holds`] places in its module.
+fn stdlib_path_entry(edge: &crate::alloc_summary::CallEdge, path: &str) -> Option<hale_model::AbsorbedNode> {
+    // An alternative of an interface dispatch shares its site with the
+    // others and is no path call as written (one the stdlib leaves
+    // unresolved is a dead dispatch). A function value's alternative is
+    // a site of its own, and a stdlib fn it may be enters its module.
+    let alternative = edge.via_value.is_none() && (edge.dispatch_group.is_some() || edge.via_interface.is_some());
+    if edge.receiver_present || edge.indirect || alternative || crate::stdlib_modules::path_call_module(path).is_none() {
+        return None;
+    }
+    Some(hale_model::AbsorbedNode {
+        display: path.to_string(),
+        decl: path.to_string(),
+        carries: Vec::new(),
+        direct_effects: Vec::new(),
+        events: Vec::new(),
+    })
 }

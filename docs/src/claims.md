@@ -188,6 +188,8 @@ A `group` names a set of declared program elements (loci, free functions, and im
 
 Claims evaluate at function granularity. Including a locus in a group projects to **all** of its member `fn`s and lifecycle hooks (`birth`, `accept`, `release`, `run`, `drain`, `dissolve`). A free function projects to itself.
 
+A `std::m::*` member is entered by a path call too: `fetch` calling `std::http::get(…)` reaches `std::http::*`, whether the stdlib lowers `get` natively or in Hale, and the witness reads `` `fetch` -> `std::http::get` ``. The call's own effects stay the caller's, so `avoiding std::http::*` does not mask them.
+
 To prevent claims from passing vacuously due to typos or empty sets, `hale check` rejects:
 
 - Unknown single-segment names or undeclared roles (with a did-you-mean hint).

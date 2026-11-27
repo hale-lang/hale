@@ -64,6 +64,31 @@ pub fn module_decls(path: &str) -> Option<&'static BTreeSet<String>> {
     modules().get(path)
 }
 
+/// The module a stdlib path call enters (GH #2219): `std::http` for
+/// `std::http::get`, the module's path as [`module_decls`] keys it, or
+/// `None` when the path names no function of a module a group may name.
+/// A path call is the module's surface whether the stdlib lowers it
+/// natively or through a Hale body, so it counts as entering the module
+/// either way.
+pub fn path_call_module(path: &str) -> Option<&'static str> {
+    let (module, _) = path.rsplit_once("::")?;
+    module_path(module)
+}
+
+/// The module `path` (`std::http`) as [`module_decls`] keys it, or
+/// `None` when the stdlib declares no such module in Hale source.
+pub fn module_path(path: &str) -> Option<&'static str> {
+    modules().get_key_value(path).map(|(k, _)| k.as_str())
+}
+
+/// Whether a stdlib interior vertex `decl` belongs to a group whose
+/// stdlib members are `held`: a declaration of one of its modules, or a
+/// path call ([`path_call_module`]) into one of them. `held` carries
+/// each module's path beside its declarations.
+pub fn holds(held: &BTreeSet<&str>, decl: &str) -> bool {
+    held.contains(decl) || path_call_module(decl).is_some_and(|m| held.contains(m))
+}
+
 /// The modules a group member may name, for a did-you-mean.
 pub fn module_paths() -> impl Iterator<Item = &'static str> {
     modules().keys().map(String::as_str)
