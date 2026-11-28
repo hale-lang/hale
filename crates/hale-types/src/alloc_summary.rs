@@ -1628,7 +1628,10 @@ impl AllocSummary {
             // A call into the copy is unresolved alone, so it returns
             // nothing the program alone knows of.
             let call_results = f.call_results.iter().filter(|r| !copy(&r.callee)).cloned().collect();
-            fns.insert(f.key.clone(), FnSummary { calls, call_results, ..f.clone() });
+            // A literal of a locus only the copy declares builds nothing the
+            // program alone knows of.
+            let builds = f.builds.iter().filter(|b| self.own_locus_of(&b.locus, runtime_own)).cloned().collect();
+            fns.insert(f.key.clone(), FnSummary { calls, call_results, builds, ..f.clone() });
         }
         // The program alone numbers its function-value dispatches after
         // all of its interface dispatches, each in the fns' order.
@@ -5389,6 +5392,28 @@ fn slot_locus(
     }
 }
 
+/// GH #2220: the locus a literal builds, as the summary keys it: a bare
+/// name, an imported seed's `alias::Name` through the import renames, or
+/// a stdlib path. Unlike [`slot_locus`], a path that is none of these
+/// builds nothing: a stdlib path never falls back to a program locus of
+/// its last segment's name (`std::io::tcp::Stream` is not a program's
+/// `Stream`).
+fn built_locus(
+    path: &hale_syntax::ast::QualifiedName,
+    locus_types: &BTreeSet<String>,
+    renames: &BTreeMap<String, String>,
+) -> Option<String> {
+    let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+    let name = match segs.as_slice() {
+        [one] => one.to_string(),
+        _ => match renames.get(&segs.join("::")) {
+            Some(mangled) => mangled.clone(),
+            None => crate::stdlib_bodies::mangled_locus_name(&segs)?.to_string(),
+        },
+    };
+    locus_types.contains(&name).then_some(name)
+}
+
 /// The loci a struct-literal expression instantiates, nested literals
 /// included (a param field's default).
 fn literal_loci(e: &Expr, locus_types: &BTreeSet<String>, out: &mut BTreeSet<String>) {
@@ -7438,7 +7463,7 @@ impl<'a> Walker<'a> {
                 // GH #2220: what the literal builds, an imported seed's
                 // locus included (`slot_locus` reads it through the
                 // import renames).
-                if let Some(l) = slot_locus(path, self.locus_types, self.rename_map) {
+                if let Some(l) = built_locus(path, self.locus_types, self.rename_map) {
                     self.builds.push(BuildSite { locus: l, loop_depth: depth, span: *span });
                 }
                 if self.locus_types.contains(&name) {
