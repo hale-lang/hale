@@ -121,6 +121,9 @@ crates/hale-types/tests/claims_edges.rs#7	p	forbid reaches(probes, b_side)	Holds
 crates/hale-types/tests/claims_edges.rs#8	iso	forbid reaches(a_side, b_side)	Violated	None
 crates/hale-types/tests/claims_edges.rs#8	wired	require subscribes(some b_side, topic T)	Holds	None
 crates/hale-types/tests/claims_edges.rs#9	gate	only edges a_side -> b_side {  }	Holds	None
+crates/hale-types/tests/claims_on_demand_modules.rs#0	c0	forbid reaches(quiet, tcp)	Holds	None
+crates/hale-types/tests/claims_on_demand_modules.rs#1	c0	forbid reaches(fetcher, effects(secret_use)) avoiding std::http::*	Holds	None
+crates/hale-types/tests/claims_path_calls.rs#0	c0	forbid reaches(adder, clock)	Holds	None
 crates/hale-types/tests/claims_phases.rs#1	gate	only edges a_side -> b_side {  }	Violated	None
 crates/hale-types/tests/claims_phases.rs#2	gate	only edges a_side -> b_side {  }	Holds	None
 crates/hale-types/tests/claims_phases.rs#6	sw	count publishers(topic Tasks) == 1	Violated	None

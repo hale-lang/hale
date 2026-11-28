@@ -47,11 +47,15 @@ const PATH_CALLERS: &str = r#"
 
     main locus App {
         params { n: Int = 0; }
-        claims { CLAIMS }
+        claims { c0: forbid reaches(adder, clock); }
     }
 
     fn main() { App { }; println(fetch() + shell() + dial() + add(1)); }
 "#;
+
+/// The claim `PATH_CALLERS` holds until a test replaces it: a template that
+/// parses, so the corpus scraper reads a program, not a fragment.
+const PATH_CALLERS_CLAIM: &str = "c0: forbid reaches(adder, clock);";
 
 /// The issue's three shapes: each path call reaches its module. They
 /// used to hold: the call was classified at the effect frontier and
@@ -59,7 +63,7 @@ const PATH_CALLERS: &str = r#"
 #[test]
 fn a_stdlib_path_call_reaches_its_module() {
     let ds = diags(&PATH_CALLERS.replace(
-        "CLAIMS",
+        PATH_CALLERS_CLAIM,
         "a: forbid reaches(fetcher, http);
          b: forbid reaches(sheller, process);
          c: forbid reaches(dialer, tcp);",
@@ -81,7 +85,7 @@ fn a_stdlib_path_call_reaches_its_module() {
 /// stamps an event with `std::time::now()`.
 #[test]
 fn a_stdlib_body_s_path_call_reaches_its_module() {
-    let ds = diags(&PATH_CALLERS.replace("CLAIMS", "c: forbid reaches(noter, clock);"));
+    let ds = diags(&PATH_CALLERS.replace(PATH_CALLERS_CLAIM, "c: forbid reaches(noter, clock);"));
     let hit = ds
         .iter()
         .find(|m| m.contains("claim `c` violated"))
@@ -95,7 +99,7 @@ fn a_stdlib_body_s_path_call_reaches_its_module() {
 #[test]
 fn a_stdlib_path_call_reaches_no_other_module() {
     let ds = diags(&PATH_CALLERS.replace(
-        "CLAIMS",
+        PATH_CALLERS_CLAIM,
         "a: forbid reaches(fetcher, process);
          b: forbid reaches(sheller, http);
          c: forbid reaches(adder, clock);",
