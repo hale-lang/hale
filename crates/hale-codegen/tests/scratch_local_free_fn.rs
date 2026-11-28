@@ -164,12 +164,12 @@ locus Keeper {{
 }}
 fn takes_type(r: Row) -> String {{ return r.text + "!"; }}
 fn builds_type(s: String) -> String {{ let r = Row {{ text: s + "?" }}; return r.text; }}
-fn fills_param(r: Row) -> Int {{ push(r.tags, Row2 {{ text: r.text + "!" }}) or discard; return count(r.tags); }}
+fn fills_param(r: Row) -> Int {{ r.tags.push(Row2 {{ text: r.text + "!" }}) or discard; return r.tags.count(); }}
 fn takes_framed(f: Framed) -> String {{ return f.text + "!"; }}
 fn view_len(s: String) -> Int {{ let v = std::str::bytes_view(s); return v.n; }}
-fn wraps_param(r: Row) -> Int {{ let mut w = Wrap {{ inner: r }}; push(w.inner.tags, Row2 {{ text: r.text + "!" }}) or discard; return count(w.inner.tags); }}
-fn shadows_let(rs: Rows) -> Int {{ let mut r = Row {{ }}; for r in rs.items {{ push(r.tags, Row2 {{ text: r.text + "!" }}) or discard; }} return count(r.tags); }}
-fn let_after_for(rs: Rows) -> Int {{ let mut n = 0; for r in rs.items {{ n = n + len(r.text); }} let mut r = Row {{ text: "x" }}; push(r.tags, Row2 {{ text: "y" + to_string(n) }}) or discard; return count(r.tags); }}
+fn wraps_param(r: Row) -> Int {{ let mut w = Wrap {{ inner: r }}; w.inner.tags.push(Row2 {{ text: r.text + "!" }}) or discard; return w.inner.tags.count(); }}
+fn shadows_let(rs: Rows) -> Int {{ let mut r = Row {{ }}; for r in rs.items {{ r.tags.push(Row2 {{ text: r.text + "!" }}) or discard; }} return r.tags.count(); }}
+fn let_after_for(rs: Rows) -> Int {{ let mut n = 0; for r in rs.items {{ n = n + len(r.text); }} let mut r = Row {{ text: "x" }}; r.tags.push(Row2 {{ text: "y" + to_string(n) }}) or discard; return r.tags.count(); }}
 fn main() {{
     let k = Keeper {{ }};
     k.keep(line_at("a\nb\n", 1));
@@ -179,7 +179,7 @@ fn main() {{
     println(takes_framed(Framed {{ text: std::str::upper("v") }}));
     println(to_string(view_len(std::str::upper("zz"))));
     let mut rs = Rows {{ }};
-    push(rs.items, Row {{ text: std::str::upper("u") }}) or discard;
+    rs.items.push(Row {{ text: std::str::upper("u") }}) or discard;
     println(to_string(wraps_param(Row {{ text: std::str::upper("t") }}) + shadows_let(rs) + let_after_for(rs)));
     println(k.last);
 }}
@@ -226,12 +226,12 @@ fn rows(k: Int) -> Int {
     let mut j = 0;
     while j < 32 {
         let mut r = Row { id: f"row-{k}-{j}" };
-        push(r.tags, Tag { name: f"t{j}" }) or discard;
-        push(rs.items, r) or discard;
+        r.tags.push(Tag { name: f"t{j}" }) or discard;
+        rs.items.push(r) or discard;
         j = j + 1;
     }
     let mut n = 0;
-    for r in rs.items { n = n + len(r.id) + count(r.tags); }
+    for r in rs.items { n = n + len(r.id) + r.tags.count(); }
     return n;
 }
 "#;
@@ -324,18 +324,18 @@ type Row { id: String = ""; tags: bounded[Tag; 4]; }
 type Rows { items: bounded[Row; 8]; }
 fn make(k: Int) -> Row {
     let mut r = Row { id: std::str::upper(f"row-{k}") };
-    push(r.tags, Tag { name: f"t{k}" + "!" }) or discard;
+    r.tags.push(Tag { name: f"t{k}" + "!" }) or discard;
     return r;
 }
 fn relabel(r: Row) -> Row {
     let mut v = Row { id: r.id + "?" };
     v.tags = r.tags;
-    push(v.tags, Tag { name: std::str::upper(r.id) }) or discard;
+    v.tags.push(Tag { name: std::str::upper(r.id) }) or discard;
     return v;
 }
 fn fill(r: Row, k: Int) -> Int {
-    push(r.tags, Tag { name: f"f{k}" + "!" }) or discard;
-    return count(r.tags);
+    r.tags.push(Tag { name: f"f{k}" + "!" }) or discard;
+    return r.tags.count();
 }
 fn tagged(r: Row) -> String {
     let mut out = r.id;
@@ -346,7 +346,7 @@ fn main() {
     let mut keep = Rows { };
     let mut k = 0;
     while k < 6 {
-        push(keep.items, relabel(make(k))) or discard;
+        keep.items.push(relabel(make(k))) or discard;
         k = k + 1;
     }
     let mut late = Row { id: std::str::lower("LATE") };
@@ -395,8 +395,8 @@ type Row { tags: bounded[Tag; 4]; }
 type Wrap { inner: Row; }
 fn add(r: Row, k: Int) -> Int {
     let mut w = Wrap { inner: r };
-    push(w.inner.tags, Tag { name: f"tag-{k}" }) or discard;
-    return count(w.inner.tags);
+    w.inner.tags.push(Tag { name: f"tag-{k}" }) or discard;
+    return w.inner.tags.count();
 }
 fn main() {
     let mut r = Row { };
@@ -414,12 +414,12 @@ type Row { tags: bounded[Tag; 4]; }
 type Rows { items: bounded[Row; 4]; }
 fn add(rs: Rows, k: Int) -> Int {
     let mut r = Row { };
-    for r in rs.items { push(r.tags, Tag { name: f"tag-{k}" }) or discard; }
+    for r in rs.items { r.tags.push(Tag { name: f"tag-{k}" }) or discard; }
     return 0;
 }
 fn main() {
     let mut rs = Rows { };
-    push(rs.items, Row { }) or discard;
+    rs.items.push(Row { }) or discard;
     add(rs, 1);
     add(rs, 2);
     for r in rs.items { for t in r.tags { println(t.name); } }
@@ -434,13 +434,13 @@ type Row { tags: bounded[Tag; 4]; }
 type Rows { items: bounded[Row; 4]; }
 type Holder { row: Row; }
 fn add(rs: Rows, k: Int) -> Int {
-    let mut h = Holder { row: at(rs.items, 0) or Row { } };
-    push(h.row.tags, Tag { name: f"tag-{k}" }) or discard;
-    return count(h.row.tags);
+    let mut h = Holder { row: rs.items.at(0) or Row { } };
+    h.row.tags.push(Tag { name: f"tag-{k}" }) or discard;
+    return h.row.tags.count();
 }
 fn main() {
     let mut rs = Rows { };
-    push(rs.items, Row { }) or discard;
+    rs.items.push(Row { }) or discard;
     add(rs, 1);
     add(rs, 2);
     let mut n = 0;

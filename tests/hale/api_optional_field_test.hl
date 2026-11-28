@@ -53,7 +53,7 @@ type Seen {
 locus Echo {
     fn on_req(r: Req) -> Seen {
         return Seen {
-            note: r.has_note, tags: r.has_tags, opt: r.has_opt, tag_count: count(r.tags),
+            note: r.has_note, tags: r.has_tags, opt: r.has_opt, tag_count: r.tags.count(),
             mood: r.mood, ranged: Int(r.ranged.n), pair: Int(r.pair[0]), lvl: Int(r.lvl), echo: r
         };
     }

@@ -33,7 +33,7 @@ type Health {
 
 fn refused(text: String) -> String {
     let h = Health::api_decode(text) or { return err.kind + ": " + err.field; };
-    return "decoded " + to_string(count(h.checks));
+    return "decoded " + to_string(h.checks.count());
 }
 
 fn main() {
@@ -43,7 +43,7 @@ fn main() {
         std::test::assert(false, "a valid health: " + err.kind + " " + err.field);
         return;
     };
-    std::test::assert_eq_int(count(h.checks), 2, "two checks");
+    std::test::assert_eq_int(h.checks.count(), 2, "two checks");
     let mut seen = "";
     for c in h.checks {
         seen = seen + c.name + "=" + c.status + ";";
@@ -75,7 +75,7 @@ fn main() {
         return;
     };
     std::test::assert_eq_int(
-        count(none.checks) + count(none.stamps),
+        none.checks.count() + none.stamps.count(),
         0,
         "absent and empty are empty",
     );

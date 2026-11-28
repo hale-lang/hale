@@ -81,9 +81,9 @@ fn a_bounded_chain_walks_live_slots_not_capacity() {
 locus Fleet {
     params { xs: bounded[Int; 8]; }
     birth() {
-        push(self.xs, 5) or discard;
-        push(self.xs, 7) or discard;
-        push(self.xs, 9) or discard;
+        self.xs.push(5) or discard;
+        self.xs.push(7) or discard;
+        self.xs.push(9) or discard;
     }
     run {
         println("count=", self.xs.filter(it > 5).count());
@@ -136,7 +136,7 @@ fn get_is_fallible_on_both_source_forms() {
         r#"
 locus Fleet {
     params { ps: [Int; 3] = [10, 20, 30]; xs: bounded[Int; 4]; }
-    birth() { push(self.xs, 42) or discard; }
+    birth() { self.xs.push(42) or discard; }
     run {
         println("a=", self.ps.get(1) or 0);
         println("b=", self.ps.get(9) or -1);

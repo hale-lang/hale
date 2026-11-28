@@ -221,8 +221,8 @@ locus Subj {
     fn item(v: Int) -> Item {
         let t = \"t\" + to_string(v + self.n);
         let mut it = Item { v: v, tag: t, leaf: Leaf { s: t + \".s\", b: std::bytes::from_string(t) } };
-        push(it.names, t + \".n0\") or discard;
-        push(it.names, t + \".n1\") or discard;
+        it.names.push(t + \".n0\") or discard;
+        it.names.push(t + \".n1\") or discard;
         return it;
     }
     birth() {
@@ -231,12 +231,12 @@ locus Subj {
         self.items.set(0, self.item(3)) or discard;
         let gone = self.items.pop() or Item { };
         let mut h = Names { };
-        push(h.names, gone.tag + \".h\") or discard;
+        h.names.push(gone.tag + \".h\") or discard;
         self.held = h;
-        set(self.held.names, 0, gone.tag + \".s\") or discard;
-        clear(self.held.names);
-        push(self.held.names, gone.tag) or discard;
-        self.n = self.n + gone.v - 2 + count(self.held.names) - count(gone.names) + 1;
+        self.held.names.set(0, gone.tag + \".s\") or discard;
+        self.held.names.clear();
+        self.held.names.push(gone.tag) or discard;
+        self.n = self.n + gone.v - 2 + self.held.names.count() - gone.names.count() + 1;
     }
     dissolve() { println(\"D:subj\"); }
     fn probe() -> Int { return self.n + self.items.len(); }
@@ -265,7 +265,7 @@ locus Subj {
     fn cell(k: Int, v: Int) -> HCell {
         let t = \"t\" + to_string(v + self.n);
         let mut c = HCell { k: k, tag: t, leaf: HLeaf { s: t + \".s\", b: std::bytes::from_string(t) } };
-        push(c.names, t + \".n\") or discard;
+        c.names.push(t + \".n\") or discard;
         return c;
     }
     birth() {
@@ -356,23 +356,23 @@ locus Subj {
         };
     }
     birth() {
-        push(self.own, self.state(1)) or discard;
-        push(self.own, PState::Idle) or discard;
-        push(self.own, self.state(2)) or discard;
-        set(self.own, 0, self.state(3)) or discard;
-        truncate(self.own, 2);
+        self.own.push(self.state(1)) or discard;
+        self.own.push(PState::Idle) or discard;
+        self.own.push(self.state(2)) or discard;
+        self.own.set(0, self.state(3)) or discard;
+        self.own.truncate(2);
         let mut h = PHeld { };
-        push(h.states, self.state(0)) or discard;
-        push(h.states, at(self.own, 0) or PState::Idle) or discard;
+        h.states.push(self.state(0)) or discard;
+        h.states.push(self.own.at(0) or PState::Idle) or discard;
         self.held = h;
-        set(self.held.states, 1, self.state(1)) or discard;
-        clear(self.own);
-        push(self.own, at(self.held.states, 0) or PState::Idle) or discard;
-        let k = match at(self.own, 0) or PState::Idle {
+        self.held.states.set(1, self.state(1)) or discard;
+        self.own.clear();
+        self.own.push(self.held.states.at(0) or PState::Idle) or discard;
+        let k = match self.own.at(0) or PState::Idle {
             PState::Note(t) -> len(t),
             _ -> 0,
         };
-        self.n = self.n + count(self.held.states) - 2 + k - k;
+        self.n = self.n + self.held.states.count() - 2 + k - k;
     }
     dissolve() { println(\"D:subj\"); }
     fn texts() -> Int {

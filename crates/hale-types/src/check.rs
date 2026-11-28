@@ -767,6 +767,24 @@ fn check_numbered_bundle(
         false,
         &|_, _| None,
     );
+    // F.66: each `bounded` list operation the walk resolved, written as a
+    // snapshot's settling writes it, and the copy checked again, so the
+    // rules after the walk read the call a load's would.
+    if !walk.record.bounded_calls.is_empty() {
+        let mut programs: Vec<(String, Program)> =
+            bundle.programs.iter().map(|(name, p)| (name.clone(), (*p).clone())).collect();
+        let mut refs: Vec<&mut Program> = programs.iter_mut().map(|(_, p)| p).collect();
+        crate::receiver_calls::rewrite_bounded(&mut refs, &walk.record.bounded_calls);
+        let snapshot = crate::snapshot::mint(programs.iter_mut().map(|(name, p)| (name.as_str(), p)), &bundle.sources);
+        let settled = Bundle {
+            programs: programs.iter().map(|(name, p)| (name.clone(), p)).collect(),
+            import_renames: bundle.import_renames.clone(),
+            sources: bundle.sources.clone(),
+            target: bundle.target.clone(),
+            snapshot,
+        };
+        return check_numbered_bundle(&settled, top, allow_unowned_subscriber);
+    }
     let entry = crate::entry::entry_row(bundle);
     let placement = crate::placement::derive_placement(bundle, top, &entry, Some(&walk.record));
     let intra_locus = crate::bundle_intra_locus(bundle, &placement);
@@ -2956,7 +2974,7 @@ fn hot_cell_copy_message(reason: &str, in_loop: bool) -> String {
              never reaches what it was read from; it stays in the place \
              without a copy only as a get-modify-store \
              (`let mut v = self.f; v.x[i] = y; self.f = v;`, or a bounded \
-             list's slot set back, `let mut x = at(l.xs, i) or …; x.f = y; \
+             list's slot set back, `let mut x = l.xs.at(i) or …; x.f = y; \
              set(l.xs, i, x) or …;`) with nothing reading the place \
              between, or read the place again and write through it \
              (`self.f.x[i] = y`).",
@@ -17451,7 +17469,7 @@ impl<'a> Checker<'a> {
                         *span,
                         format!(
                             "a `{}` is assigned whole only from another `{}` or an array literal \
-                             (`[a, b]`, `[]`); build one through push(...) / set(...) / clear(...)",
+                             (`[a, b]`, `[]`); build one through `.push(…)` / `.set(…)` / `.clear()`",
                             want.display(),
                             want.display()
                         ),
@@ -20088,8 +20106,8 @@ impl<'a> Checker<'a> {
         self.diags.push(Diag::ty(
             span,
             format!(
-                "`[i]` does not apply to a `{}`: a `bounded`'s element is read with `at({recv}, i) or …` and \
-                 written with `set({recv}, i, x) or …`, each fallible past the live count \
+                "`[i]` does not apply to a `{}`: a `bounded`'s element is read with `{recv}.at(i) or …` and \
+                 written with `{recv}.set(i, x) or …`, each fallible past the live count \
                  (spec/types.md § bounded[T; N])",
                 bounded.display()
             ),
@@ -20112,26 +20130,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// One of the six `bounded[T; N]` intrinsic names (`count`, `push`,
-    /// `at`, `set`, `clear`, `truncate`) called on a first argument that
-    /// is not a `bounded`, with no declaration of the name in scope to
-    /// answer it: the refusal, at the call. The intrinsic dispatches on
-    /// its first argument's type (spec/types.md § bounded[T; N]), and
-    /// `count` stays a bare callee the check admits for the accumulator
-    /// vocabulary (`count()`), so `count(record)` passed the check and the
-    /// build refused it as a call to an unknown free fn with no file or
-    /// line (downstream handoff) — the twin of `len` on a `bounded`.
-    ///
-    /// Only a type the check knows is refused: an `Unknown` receiver, a
-    /// generic parameter or anything else it cannot name stays silent, as
-    /// before. A record holding a `bounded` field is pointed at it.
-    fn bounded_intrinsic_misapplied(&self, name: &str, args: &[Expr], recv: &Ty, at: Span) -> Option<Diag> {
-        if self.locals.lookup(name).is_some()
-            || self.top.lookup(name).is_some()
-            || self.generic_fns.contains_key(name)
-        {
-            return None;
-        }
+    /// F.66: an operation's name called free with no declaration of the
+    /// program's to answer it, on a first argument whose type the check
+    /// knows is no `bounded` (a record holding one is pointed at its
+    /// field), or does not know (a generic parameter): the refusal, at
+    /// the call. Until F.66 the name was the intrinsic on a `bounded` and
+    /// this was the misapplication; the free form is gone, so it names
+    /// nothing whatever the argument is.
+    fn bounded_intrinsic_misapplied(&self, name: &str, args: &[Expr], recv: &Ty, at: Span) -> Diag {
         let mut t = recv.clone();
         for _ in 0..16 {
             let Ty::Named(n) = &t else { break };
@@ -20147,18 +20153,14 @@ impl<'a> Checker<'a> {
             ),
             _ => false,
         };
-        if !known {
-            return None;
-        }
-        let recv_spelled = Self::spell_receiver(&args[0]);
+        let recv_spelled = Self::spell_list(&args[0]);
+        let rest = Self::spell_rest(&args[1..]);
         let mut hint = String::new();
         if let Ty::Named(n) = &t {
             if let Some(TopSymbol::Type(TypeInfo { kind: TypeKind::Struct(fields), .. })) = self.top.lookup(n) {
                 if let Some(f) = fields.iter().find(|f| matches!(f.ty, Ty::Bounded(..))) {
-                    let rest: Vec<String> = args[1..].iter().map(|_| "…".to_string()).collect();
-                    let tail = if rest.is_empty() { String::new() } else { format!(", {}", rest.join(", ")) };
                     hint = format!(
-                        " — its field `{}` is a `{}`: `{name}({recv_spelled}.{}{tail})`",
+                        " — its field `{}` is a `{}`: `{recv_spelled}.{}.{name}({rest})`",
                         f.name,
                         f.ty.display(),
                         f.name
@@ -20166,76 +20168,233 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        if hint.is_empty() && name == "count" {
+        if hint.is_empty() && name == "count" && known {
             if let Some(sig) = crate::builtin_sigs::bare_builtin_sig("len") {
                 if sig.result(std::slice::from_ref(&t), |_| false).is_some() {
                     hint = format!(" — a `{}`'s length is `len({recv_spelled})`", t.display());
                 }
             }
         }
-        Some(Diag::ty(
+        let what = if known { format!("a `{}`", t.display()) } else { "this argument".to_string() };
+        Diag::ty(
             at,
             format!(
-                "`{name}` does not apply to a `{}`: it is an intrinsic of a `bounded[T; N]`, and no `fn {name}` is declared for this argument{hint} (spec/types.md § bounded[T; N])",
-                t.display()
+                "`{name}` does not apply to {what}: no `fn {name}` is declared, and `{name}` is an operation of a \
+                 `bounded[T; N]` list, called on the list (`xs.{name}({})`, decisions F.66){hint} (spec/types.md \
+                 § bounded[T; N])",
+                if rest.is_empty() { "" } else { "…" },
             ),
-        ))
+        )
     }
 
+    /// F.66: the refusal of an operation called free on a `bounded` list
+    /// (`push(xs, x)`), which spells the method call it now is
+    /// (`xs.push(x)`).
+    fn bounded_free_form_refusal(op: &str, args: &[Expr]) -> String {
+        let list = Self::spell_list(&args[0]);
+        let rest = Self::spell_rest(&args[1..]);
+        let free = if args.len() > 1 { format!("{op}({list}, {rest})") } else { format!("{op}({list})") };
+        format!(
+            "`{free}`: a `bounded` list's operations are its methods, and the free form is removed (decisions \
+             F.66) — write `{list}.{op}({rest})`"
+        )
+    }
 
-    /// GH #892: does the program's OWN `fn NAME` answer this call,
-    /// ahead of the `bounded[T; N]` intrinsic of the same name?
-    ///
-    /// `count` / `clear` / `truncate` / `push` / `at` / `set` are
-    /// intrinsics only where the first argument IS a bounded
-    /// receiver, which is why they are absent from the parser's
-    /// `BUILTIN_CALL_FORMS` and a free `fn` of any of those names is
-    /// legal (`dna/tests/books_slice_test.hl` declares `fn count(app,
-    /// kind, entity, needle)` and calls it). On a bounded argument,
-    /// though, the intrinsic took the call from the declaration in
-    /// BOTH layers and said nothing: `fn count(xs: bounded[Int; 8])
-    /// -> Int` beside `count(w.samples)` typed as the intrinsic here
-    /// and ran the intrinsic there, and only because both answer
-    /// `Int` did the program check at all.
-    ///
-    /// The rule is lexical scope: **a declaration whose first
-    /// parameter is the receiver's own `bounded[T; N]` answers the
-    /// call**, at any arity that declaration accepts. Dispatch is
-    /// type-directed, so the shadow is decidable at the call site —
-    /// which is what makes this resolvable in the program's favour
-    /// where GH #880's flat-namespace names were not.
-    ///
-    /// Element type and capacity are part of the match, because the
-    /// Hale-source standard library is merged into this same global
-    /// fn namespace and calls the intrinsics on buffers of its own
-    /// (`bounded[String; 8]`, `bounded[Float; 32]`,
-    /// `bounded[Int; 33]`). A name-only shadow would retarget the
-    /// LIBRARY's calls at the user's declaration — the same capture
-    /// that made `print` a claimed name. Matching the receiver type
-    /// holds the shadow to the calls the author's own type reaches.
-    ///
-    /// Codegen holds the identical rule
-    /// (`user_fn_shadows_bounded_intrinsic` in
-    /// `crates/hale-codegen/src/form/bounded.rs`).
-    fn user_fn_shadows_bounded_intrinsic(
-        &self,
-        name: &str,
-        argc: usize,
-        recv_elem: &Ty,
-        recv_cap: u64,
-    ) -> bool {
-        let Some(TopSymbol::Fn(sig)) = self.top.lookup(name) else {
-            return false;
+    /// A list as a refusal spells it: a place by its path, a call by its
+    /// callee (`names(…)`), anything else as `xs`.
+    fn spell_list(e: &Expr) -> String {
+        match e {
+            Expr::Ident(_) | Expr::KwSelf(_) | Expr::Field { .. } => {
+                let s = Self::spell_receiver(e);
+                if s == "x" || s.starts_with("x.") { "xs".to_string() } else { s }
+            }
+            Expr::Call { callee, args, .. } => {
+                format!("{}({})", callee_display(callee), if args.is_empty() { "" } else { "…" })
+            }
+            _ => "xs".to_string(),
+        }
+    }
+
+    /// The arguments after a list as a refusal spells them: a name, a
+    /// place or a short literal as written, anything else `…`.
+    fn spell_rest(args: &[Expr]) -> String {
+        args.iter()
+            .map(|a| match a {
+                Expr::Ident(i) => i.name.clone(),
+                Expr::Literal(Literal::Int(n), _) => n.to_string(),
+                Expr::Literal(Literal::Bool(b), _) => b.to_string(),
+                Expr::Literal(Literal::String(t), _) if t.len() <= 24 && !t.contains(['"', '\\', '\n']) => {
+                    format!("\"{t}\"")
+                }
+                Expr::Field { .. } | Expr::KwSelf(_) => match Self::spell_receiver(a) {
+                    s if s == "x" || s.starts_with("x.") => "…".to_string(),
+                    s => s,
+                },
+                _ => "…".to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// F.66: `xs.op(args)` on a `bounded[T; N]` list, `op` one of its
+    /// operations (`hale_syntax::bounded_ops::OPS`): typed as the
+    /// operation and recorded by the call's id, so the snapshot writes it
+    /// as the call every pass after the check reads (the receiver first,
+    /// a callee no program spells: `hale_syntax::bounded_ops`), as it
+    /// writes a text value's receiver call (F.59). `None` for every other
+    /// call, typed as it always was (the receiver's typing, done to
+    /// decide, discarded): a `@form(vec)`'s `push` is its own method. A
+    /// receiver the walk per monomorph types as a list (`r.xs`, `r` of a
+    /// type parameter) is recorded as the template's is.
+    fn check_bounded_method(&mut self, callee: &Expr, args: &[Expr], call_id: NodeId, call_span: Span) -> Option<Ty> {
+        let Expr::Field { receiver, name, .. } = callee else { return None };
+        if matches!(receiver.as_ref(), Expr::KwSelf(_)) || !hale_syntax::bounded_ops::is_op(&name.name) {
+            return None;
+        }
+        let mark = self.walk_mark();
+        let recv = self.check_expr(receiver);
+        let Ty::Bounded(elem, _) = self.through_aliases(recv.clone()) else {
+            self.discard_since(mark);
+            return None;
         };
-        let Some((_, Ty::Bounded(param_elem, param_cap))) =
-            sig.params.first()
-        else {
-            return false;
+        let op = hale_syntax::bounded_ops::OPS.iter().copied().find(|o| *o == name.name)?;
+        // A list in a walk per monomorph (`r.xs` with `r` of a type
+        // parameter) is recorded too: the free form was resolved per
+        // specialization, and so is this. A specialization whose receiver
+        // is no list then reads the written call and is refused there.
+        self.typed.bounded_call(call_id, op);
+        let _ = call_span;
+        Some(self.check_bounded_op(op, receiver, *elem, args, name.span))
+    }
+
+    /// F.66: the operation `op` of a `bounded` list `list`, whose element
+    /// is `elem`, with the arguments after the list: its arity, its
+    /// arguments' types, the list a write may write (a `let` local or a
+    /// call's result may not be), and its type. One rule for the method
+    /// call as written and the call the snapshot writes for it.
+    fn check_bounded_op(&mut self, op: &str, list: &Expr, elem: Ty, rest: &[Expr], at: Span) -> Ty {
+        let want = hale_syntax::bounded_ops::arity(op).unwrap_or(0);
+        if rest.len() != want {
+            self.diags.push(Diag::ty(
+                at,
+                format!(
+                    "`.{op}(…)` on a `bounded` list takes {want} argument{}, got {}",
+                    if want == 1 { "" } else { "s" },
+                    rest.len()
+                ),
+            ));
+        }
+        // GH #1951: a call's result is a temporary, so an operation that
+        // writes the list would write nothing anyone reads again.
+        let writes = matches!(op, "push" | "set" | "clear" | "truncate");
+        let from_call = match list {
+            Expr::Call { .. } => true,
+            Expr::Or { inner, .. } => matches!(inner.as_ref(), Expr::Call { .. }),
+            _ => false,
         };
-        param_elem.as_ref() == recv_elem
-            && *param_cap == recv_cap
-            && argc >= sig.required_params()
-            && argc <= sig.params.len()
+        // A bounded local is the frame's own list (decisions F.49): written
+        // by an operation only when declared `let mut`. A parameter is the
+        // caller's place and keeps its own rule.
+        if let (true, Expr::Ident(local)) = (writes, list) {
+            if let Some(sym) = self.locals.lookup(&local.name) {
+                if !sym.is_mut && !sym.param_place {
+                    self.diags.push(Diag::ty(
+                        list.span(),
+                        format!(
+                            "`{0}` is a `{1}` local declared with `let`, and `.{2}` writes it: declare it \
+                             `let mut {0}`. A local bound from a place is its own copy (decisions F.49); to write \
+                             the place, name it (`self.xs.{2}(…)`)",
+                            local.name,
+                            sym.ty.display(),
+                            op
+                        ),
+                    ));
+                }
+            }
+        }
+        if writes && from_call {
+            let verb = match op {
+                "push" => "push into",
+                "set" => "set into",
+                other => other,
+            };
+            self.diags.push(Diag::ty(
+                list.span(),
+                format!(
+                    "a call's result is no place to {verb}: `.{op}` writes its list, and this list is a temporary \
+                     no one reads again; bind it first (`let mut xs = …; xs.{op}(…)`)"
+                ),
+            ));
+        }
+        let index_ok = |this: &mut Self, i: &Expr, what: &str| {
+            let it = this.check_expr(i);
+            if !Ty::Prim(PrimType::Int).assignable_from(&it) {
+                this.diags.push(Diag::ty(i.span(), format!("`.{op}`: {what} must be Int, got `{}`", it.display())));
+            }
+        };
+        let element_ok = |this: &mut Self, x: &Expr| {
+            let xt = this.check_expr(x);
+            let widen_ok = matches!((&elem, &xt), (Ty::Prim(PrimType::Float), Ty::Prim(PrimType::Int)));
+            // `Decimal<S>`: a scale-less element takes the bounded
+            // element's scale.
+            if !widen_ok
+                && this.decimal_flow(&elem, &xt, x).is_none()
+                && this.fixed_flow(&elem, &xt, x).is_none()
+                && !elem.assignable_from(&xt)
+            {
+                this.diags.push(Diag::ty(
+                    x.span(),
+                    format!(
+                        "`.{op}`: element type `{}` does not match bounded element `{}`",
+                        xt.display(),
+                        elem.display()
+                    ),
+                ));
+            }
+        };
+        match op {
+            "push" => {
+                self.refuse_element_through_param("push", list, &elem);
+                if let Some(x) = rest.first() {
+                    element_ok(self, x);
+                }
+                Ty::Fallible { success: Box::new(Ty::Unit), payload: Box::new(Ty::Named("CapacityError".into())) }
+            }
+            "set" => {
+                self.refuse_element_through_param("set", list, &elem);
+                if let Some(i) = rest.first() {
+                    index_ok(self, i, "index");
+                }
+                if let Some(x) = rest.get(1) {
+                    element_ok(self, x);
+                }
+                Ty::Fallible { success: Box::new(Ty::Unit), payload: Box::new(Ty::Named("IndexError".into())) }
+            }
+            "at" => {
+                if let Some(i) = rest.first() {
+                    index_ok(self, i, "index");
+                }
+                Ty::Fallible { success: Box::new(elem), payload: Box::new(Ty::Named("IndexError".into())) }
+            }
+            "truncate" => {
+                if let Some(n) = rest.first() {
+                    index_ok(self, n, "n");
+                }
+                Ty::Prim(PrimType::Int)
+            }
+            "count" => {
+                for a in rest {
+                    self.check_expr(a);
+                }
+                Ty::Prim(PrimType::Int)
+            }
+            _ => {
+                for a in rest {
+                    self.check_expr(a);
+                }
+                Ty::Unit
+            }
+        }
     }
 
     /// A bare identifier in expression position.
@@ -23566,7 +23725,7 @@ impl<'a> Checker<'a> {
                     d.span(),
                     format!(
                         "type `{type_name}` field `{}`: a `{}` starts empty and takes no default; a literal \
-                         that wants elements spells them (`{type_name} {{ {}: [..] }}`), or fill it with push(...)",
+                         that wants elements spells them (`{type_name} {{ {}: [..] }}`), or fill it with `.push(…)`",
                         f.name.name,
                         t.display(),
                         f.name.name
@@ -24053,8 +24212,8 @@ impl<'a> Checker<'a> {
                     }
                     _ => {}
                 }
-                if matches!(n, "push" | "at" | "set" | "count" | "clear" | "truncate")
-                    && args.first().is_some_and(|a| matches!(self.view_expr_ty(a), Ty::Bounded(..)))
+                if hale_syntax::bounded_ops::op_of_name(n).is_some()
+                    && args.first().is_some_and(|a| matches!(self.through_aliases(self.view_expr_ty(a)), Ty::Bounded(..)))
                 {
                     return CalleeRef::Bounded;
                 }
@@ -25391,6 +25550,13 @@ impl<'a> Checker<'a> {
                 if let Some(t) = self.check_receiver_call(callee, args, *call_id, *call_span) {
                     return t;
                 }
+                // F.66: `xs.push(x)` on a `bounded[T; N]` list is its
+                // operation: typed as that, and recorded, so the snapshot
+                // writes it as the call every pass after the check reads
+                // (`hale_syntax::bounded_ops`).
+                if let Some(t) = self.check_bounded_method(callee, args, *call_id, *call_span) {
+                    return t;
+                }
                 // RFC #1995 E1: `E::name(v)`, `E::parse(s)`, `E::index(v)`
                 // the desugar sequence left as written: one the functions do
                 // not apply to (a payload enum's `parse`), or of the wrong
@@ -25872,253 +26038,66 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                // bounded[T; N] intrinsics (2026-07-02):
-                // push/at/count/clear over a bounded-typed first
-                // arg. Probed speculatively — when arg0 isn't
-                // bounded, its diags are rolled back and the call
-                // falls through to the normal paths.
-                //
-                // GH #892: it also falls through when the program
-                // DECLARES the name over this receiver's own bounded
-                // type — lexical scope wins, and codegen's arms hold
-                // the same rule, so both layers resolve the call to
-                // the same fn.
-                if let Expr::Ident(id) = callee.as_ref() {
-                    if matches!(
-                        id.name.as_str(),
-                        "push" | "at" | "set" | "count" | "clear"
-                            | "truncate"
-                    ) && !args.is_empty()
-                    {
-                        let mark = self.walk_mark();
-                        let recv_ty = self.check_expr(&args[0]);
-                        let probe_ty = recv_ty.clone();
-                        let shadowed = match &recv_ty {
-                            Ty::Bounded(elem, cap) => self
-                                .user_fn_shadows_bounded_intrinsic(
-                                    id.name.as_str(),
-                                    args.len(),
-                                    elem.as_ref(),
-                                    *cap,
+                // F.66: a `bounded[T; N]` list's operations are its
+                // methods (`xs.push(x)`, `check_bounded_method`). The call
+                // the snapshot writes for one, its callee the operation's
+                // name after a `.` (`hale_syntax::bounded_ops`), which no
+                // program spells, is the operation itself.
+                if let Some(op) = hale_syntax::bounded_ops::op_of_callee(callee) {
+                    if let Some(list) = args.first() {
+                        let recv_ty = self.check_expr(list);
+                        if let Ty::Bounded(elem, _) = self.through_aliases(recv_ty.clone()) {
+                            return self.check_bounded_op(op, list, *elem, &args[1..], callee.span());
+                        }
+                        // Only a list's call is written so: one on anything
+                        // else is the writer's mistake (the stdlib's or a
+                        // codec's, `receiver_calls::rewrite_stdlib_bounded`),
+                        // said rather than lowered.
+                        if !matches!(recv_ty, Ty::Unknown) {
+                            self.diags.push(Diag::ty(
+                                callee.span(),
+                                format!(
+                                    "`.{op}` was written as a `bounded` list's operation on a `{}`, which is no \
+                                     list (decisions F.66)",
+                                    recv_ty.display()
                                 ),
-                            _ => false,
-                        };
-                        if let (false, Ty::Bounded(elem, _cap)) =
-                            (shadowed, recv_ty)
-                        {
-                            let want_args = match id.name.as_str() {
-                                "push" | "at" | "truncate" => 2,
-                                "set" => 3,
-                                _ => 1,
-                            };
-                            if args.len() != want_args {
-                                self.diags.push(Diag::ty(
-                                    callee.span(),
-                                    format!(
-                                        "`{}(bounded, ...)` takes {} \
-                                         argument{}, got {}",
-                                        id.name,
-                                        want_args,
-                                        if want_args == 1 { "" } else { "s" },
-                                        args.len()
-                                    ),
-                                ));
-                            }
-                            // GH #1951: a call's result is a temporary,
-                            // so an intrinsic that writes the list would
-                            // write nothing anyone reads again.
-                            let writes = matches!(id.name.as_str(), "push" | "set" | "clear" | "truncate");
-                            let from_call = match &args[0] {
-                                Expr::Call { .. } => true,
-                                Expr::Or { inner, .. } => matches!(inner.as_ref(), Expr::Call { .. }),
-                                _ => false,
-                            };
-                            // A bounded local is the frame's own list
-                            // (decisions F.49): written by an intrinsic
-                            // only when declared `let mut`. A parameter is
-                            // the caller's place and keeps its own rule.
-                            if let (true, Expr::Ident(local)) = (writes, &args[0]) {
-                                if let Some(sym) = self.locals.lookup(&local.name) {
-                                    if !sym.is_mut && !sym.param_place {
-                                        self.diags.push(Diag::ty(
-                                            args[0].span(),
-                                            format!(
-                                                "`{0}` is a `{1}` local declared with `let`, and `{2}` writes it: \
-                                                 declare it `let mut {0}`. A local bound from a place is its own \
-                                                 copy (decisions F.49); to write the place, name it \
-                                                 (`{2}(self.xs, …)`)",
-                                                local.name,
-                                                sym.ty.display(),
-                                                id.name
-                                            ),
-                                        ));
-                                    }
-                                }
-                            }
-                            if writes && from_call {
-                                let verb = match id.name.as_str() {
-                                    "push" => "push into",
-                                    "set" => "set into",
-                                    other => other,
-                                };
-                                self.diags.push(Diag::ty(
-                                    args[0].span(),
-                                    format!(
-                                        "a call's result is no place to {verb}: `{}` writes its list, and this \
-                                         list is a temporary no one reads again; bind it first (`let mut xs = \
-                                         …; {}(xs, …)`)",
-                                        id.name, id.name
-                                    ),
-                                ));
-                            }
-                            if id.name == "set" {
-                                self.refuse_element_through_param("set", &args[0], &elem);
-                                if let Some(i) = args.get(1) {
-                                    let it =
-                                        self.check_expr(i);
-                                    if !Ty::Prim(PrimType::Int)
-                                        .assignable_from(&it)
-                                    {
-                                        self.diags.push(Diag::ty(
-                                            i.span(),
-                                            format!(
-                                                "set: index must be \
-                                                 Int, got `{}`",
-                                                it.display()
-                                            ),
-                                        ));
-                                    }
-                                }
-                                if let Some(x) = args.get(2) {
-                                    let xt =
-                                        self.check_expr(x);
-                                    let widen_ok = matches!(
-                                        (elem.as_ref(), &xt),
-                                        (
-                                            Ty::Prim(PrimType::Float),
-                                            Ty::Prim(PrimType::Int)
-                                        )
-                                    );
-                                    if !widen_ok
-                                        && self.decimal_flow(&elem, &xt, x).is_none()
-                                        && self.fixed_flow(&elem, &xt, x).is_none()
-                                        && !elem.assignable_from(&xt)
-                                    {
-                                        self.diags.push(Diag::ty(
-                                            x.span(),
-                                            format!(
-                                                "set: element type `{}` \
-                                                 does not match bounded \
-                                                 element `{}`",
-                                                xt.display(),
-                                                elem.display()
-                                            ),
-                                        ));
-                                    }
-                                }
-                                return Ty::Fallible {
-                                    success: Box::new(Ty::Unit),
-                                    payload: Box::new(Ty::Named(
-                                        "IndexError".into(),
-                                    )),
-                                };
-                            }
-                            if id.name == "truncate" {
-                                if let Some(n) = args.get(1) {
-                                    let nt =
-                                        self.check_expr(n);
-                                    if !Ty::Prim(PrimType::Int)
-                                        .assignable_from(&nt)
-                                    {
-                                        self.diags.push(Diag::ty(
-                                            n.span(),
-                                            format!(
-                                                "truncate: n must be \
-                                                 Int, got `{}`",
-                                                nt.display()
-                                            ),
-                                        ));
-                                    }
-                                }
-                                return Ty::Prim(PrimType::Int);
-                            }
-                            match id.name.as_str() {
-                                "push" => {
-                                    self.refuse_element_through_param("push", &args[0], &elem);
-                                    if let Some(x) = args.get(1) {
-                                        let xt =
-                                            self.check_expr(x);
-                                        let widen_ok = matches!(
-                                            (elem.as_ref(), &xt),
-                                            (
-                                                Ty::Prim(PrimType::Float),
-                                                Ty::Prim(PrimType::Int)
-                                            )
-                                        );
-                                        // `Decimal<S>`: a scale-less element
-                                        // takes the bounded element's scale.
-                                        if !widen_ok
-                                            && self.decimal_flow(&elem, &xt, x).is_none()
-                                        && self.fixed_flow(&elem, &xt, x).is_none()
-                                            && !elem.assignable_from(&xt)
-                                        {
-                                            self.diags.push(Diag::ty(
-                                                x.span(),
-                                                format!(
-                                                    "push: element type \
-                                                     `{}` does not match \
-                                                     bounded element `{}`",
-                                                    xt.display(),
-                                                    elem.display()
-                                                ),
-                                            ));
-                                        }
-                                    }
-                                    return Ty::Fallible {
-                                        success: Box::new(Ty::Unit),
-                                        payload: Box::new(Ty::Named(
-                                            "CapacityError".into(),
-                                        )),
-                                    };
-                                }
-                                "at" => {
-                                    if let Some(i) = args.get(1) {
-                                        let it =
-                                            self.check_expr(i);
-                                        if !Ty::Prim(PrimType::Int)
-                                            .assignable_from(&it)
-                                        {
-                                            self.diags.push(Diag::ty(
-                                                i.span(),
-                                                format!(
-                                                    "at: index must be \
-                                                     Int, got `{}`",
-                                                    it.display()
-                                                ),
-                                            ));
-                                        }
-                                    }
-                                    return Ty::Fallible {
-                                        success: elem,
-                                        payload: Box::new(Ty::Named(
-                                            "IndexError".into(),
-                                        )),
-                                    };
-                                }
-                                "count" => {
-                                    return Ty::Prim(PrimType::Int);
-                                }
-                                _ => return Ty::Unit,
-                            }
+                            ));
                         }
-                        // Not bounded, or the program's own fn owns
-                        // the name for this receiver type (GH #892):
-                        // roll back the speculative diags and let the
-                        // ordinary call paths resolve it.
-                        self.discard_since(mark);
-                        if let Some(d) = self.bounded_intrinsic_misapplied(&id.name, args, &probe_ty, expr.span()) {
-                            self.diags.push(d);
+                        for a in &args[1..] {
+                            self.check_expr(a);
                         }
+                    }
+                    return Ty::Unknown;
+                }
+                // An operation's name called free (`push(xs, x)`), which no
+                // declaration of the program's answers: the free form is
+                // removed (F.66), so the call is refused, spelled as the
+                // method it now is when its first argument is a list, and
+                // typed as that method so nothing else is said of it. A
+                // program's own `fn count` (any parameters) is called as
+                // any fn is, below.
+                if let Expr::Ident(id) = callee.as_ref() {
+                    if hale_syntax::bounded_ops::is_op(&id.name)
+                        && !args.is_empty()
+                        && self.locals.lookup(&id.name).is_none()
+                        && self.top.lookup(&id.name).is_none()
+                        && !self.generic_fns.contains_key(id.name.as_str())
+                    {
+                        let op = id.name.as_str();
+                        let recv_ty = self.check_expr(&args[0]);
+                        if let Ty::Bounded(elem, _) = self.through_aliases(recv_ty.clone()) {
+                            self.diags.push(Diag::ty(expr.span(), Self::bounded_free_form_refusal(op, args)));
+                            let mark = self.walk_mark();
+                            let t = self.check_bounded_op(op, &args[0], *elem, &args[1..], callee.span());
+                            self.discard_since(mark);
+                            return t;
+                        }
+                        let d = self.bounded_intrinsic_misapplied(op, args, &recv_ty, expr.span());
+                        self.diags.push(d);
+                        for a in &args[1..] {
+                            self.check_expr(a);
+                        }
+                        return Ty::Unknown;
                     }
                 }
                 // M3 stage 3 (2026-07-02): generic fn call
@@ -26683,7 +26662,7 @@ impl<'a> Checker<'a> {
                                 self.diags.push(Diag::ty(
                                     expr.span(),
                                     format!(
-                                        "`len` does not apply to a `{}`: a `bounded`'s live count is `count(x)` (spec/types.md § bounded[T; N])",
+                                        "`len` does not apply to a `{}`: a `bounded`'s live count is `x.count()` (spec/types.md § bounded[T; N])",
                                         t.display()
                                     ),
                                 ));
@@ -27552,7 +27531,7 @@ impl<'a> Checker<'a> {
                                     (Some(f @ ("vec" | "heap")), "push") => format!(
                                         ": a `@form({f})` grows to hold what is pushed, so `push` cannot \
                                          fail, where `get`, `set` and `pop` can miss. (A \
-                                         `bounded[T; N]`'s `push(f, x)` is fallible: it can be full.)"
+                                         `bounded[T; N]`'s `f.push(x)` is fallible: it can be full.)"
                                     ),
                                     (Some("ring_buffer"), "push") => ": a ring buffer's `push` answers \
                                          `false` when it is full; test the `Bool`"
@@ -30402,7 +30381,7 @@ impl<'a> Checker<'a> {
                                 "{} `{}` field `{}`: bounded[T; N] \
                                  fields cannot be initialized in a \
                                  literal — they start empty; use \
-                                 push(...)",
+                                 `.push(…)`",
                                 kind_label, name, fname
                             ),
                         ));
@@ -30859,9 +30838,11 @@ pub const BARE_BUILTIN_CALLEES: &[&str] = &[
     // table claim codegen answers `prod`, which it does not — there
     // is no `Expr::Prod` arm in `lower_expr` at all.
     "count", "mean",
-    // bounded[T; N] intrinsics — `clear`/`truncate` direct,
-    // `push`/`at`/`set` through the fallible (`or`) path.
-    "clear", "truncate", "push", "at", "set",
+    // bounded[T; N] operations (F.66): the calls the snapshot writes for
+    // `xs.push(x)` and the rest (`hale_syntax::bounded_ops::callee_name`),
+    // `.clear`/`.truncate`/`.count` direct, `.push`/`.at`/`.set` through
+    // the fallible (`or`) path. No program spells one.
+    ".clear", ".truncate", ".count", ".push", ".at", ".set",
     // lower_fmt_builtin: the parser's desugaring of `f"{x:spec}"`.
     hale_syntax::parser::FMT_BUILTIN,
 ];

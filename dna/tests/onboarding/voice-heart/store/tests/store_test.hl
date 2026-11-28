@@ -20,8 +20,8 @@ fn ch(action: String, target: String) -> st::ChangeRow {
 
 fn names(a: String, b: String) -> st::Names {
     let mut n = st::Names { };
-    push(n.items, a) or discard;
-    if len(b) > 0 { push(n.items, b) or discard; }
+    n.items.push(a) or discard;
+    if len(b) > 0 { n.items.push(b) or discard; }
     return n;
 }
 
@@ -82,8 +82,7 @@ fn exercise(s: st::Store, label: String) {
         label + ": an account",
     );
     let mut lim = st::Limits { };
-    push(
-        lim.items,
+    lim.items.push(
         st::counted(
             st::Limit {
                 scope: st::LimitScope::account,
@@ -98,9 +97,9 @@ fn exercise(s: st::Store, label: String) {
     acc.provider = "anthropic";
     s.update_account(acc, ch("update", "accounts/static")) or discard;
     let acc2 = s.account("static") or st::AccountRow { };
-    let l0 = at(acc2.limits.items, 0) or st::Limit { scope: st::LimitScope::project };
+    let l0 = acc2.limits.items.at(0) or st::Limit { scope: st::LimitScope::project };
     std::test::assert(
-        acc2.provider == "anthropic" && count(acc2.limits.items) == 1 && l0.requests == 5,
+        acc2.provider == "anthropic" && acc2.limits.items.count() == 1 && l0.requests == 5,
         label + ": its limits",
     );
     std::test::assert_eq_int(l0.input_tokens, -1, label + ": a null count");
@@ -120,14 +119,12 @@ fn exercise(s: st::Store, label: String) {
         period: st::Period::month,
         period_anchor: t("2026-10-01T00:00:00Z"),
     };
-    push(
-        p.limits.items,
+    p.limits.items.push(
         st::counted(
             st::Limit { scope: st::LimitScope::project, window_seconds: 60, requests: 600 },
         ),
     ) or discard;
-    push(
-        p.limits.items,
+    p.limits.items.push(
         st::counted(
             st::Limit {
                 scope: st::LimitScope::model,
@@ -143,25 +140,28 @@ fn exercise(s: st::Store, label: String) {
     );
     let pr = s.project("work") or st::ProjectRow { };
     std::test::assert(
-        pr.models.any && !pr.accounts.any && count(pr.accounts.names.items) == 1,
+        pr.models.any && !pr.accounts.any && pr.accounts.names.items.count() == 1,
         label + ": a null list and a list",
     );
-    let dc1 = at(pr.data_classes.items, 1) or "";
-    std::test::assert(count(pr.data_classes.items) == 2 && dc1 == "internal", label + ": in order");
+    let dc1 = pr.data_classes.items.at(1) or "";
+    std::test::assert(
+        pr.data_classes.items.count() == 2 && dc1 == "internal",
+        label + ": in order",
+    );
     std::test::assert(
         pr.budgeted
             && pr.budget.allowance_micros == 1000
             && std::time::iso8601(pr.budget.period_anchor) == "2026-10-01T00:00:00Z",
         label + ": its budget",
     );
-    std::test::assert_eq_int(count(pr.limits.items), 2, label + ": its limits");
-    let pl0 = at(pr.limits.items, 0) or st::Limit { scope: st::LimitScope::project };
+    std::test::assert_eq_int(pr.limits.items.count(), 2, label + ": its limits");
+    let pl0 = pr.limits.items.at(0) or st::Limit { scope: st::LimitScope::project };
     std::test::assert(
         pl0.model == "" && pl0.account == "" && pl0.input_tokens == -1,
         label + ": a project limit names no model, and a null count stays null",
     );
     std::test::assert_eq_str(pr.position, "", label + ": a null text is empty");
-    let pl1 = at(pr.limits.items, 1) or st::Limit { scope: st::LimitScope::project };
+    let pl1 = pr.limits.items.at(1) or st::Limit { scope: st::LimitScope::project };
     std::test::assert_eq_str(pl1.model, "echo-1", label + ": a model limit names its model");
     let mut narrowed = pr;
     narrowed.models = st::Restriction { any: false, names: st::Names { } };
@@ -169,7 +169,7 @@ fn exercise(s: st::Store, label: String) {
     s.update_project(narrowed, ch("update", "projects/work")) or discard;
     let pr2 = s.project("work") or st::ProjectRow { };
     std::test::assert(
-        !pr2.models.any && count(pr2.models.names.items) == 0 && !pr2.budgeted,
+        !pr2.models.any && pr2.models.names.items.count() == 0 && !pr2.budgeted,
         label + ": an empty list is not null; the budget gone",
     );
 
@@ -203,7 +203,7 @@ fn exercise(s: st::Store, label: String) {
         label + ": a key's last use",
     );
     let ks = s.keys("work") or st::KeyRows { };
-    std::test::assert_eq_int(count(ks.rows), 1, label + ": the project's keys");
+    std::test::assert_eq_int(ks.rows.count(), 1, label + ": the project's keys");
     let mut archived = pr2;
     archived.archived = true;
     archived.archived_at = at;
@@ -211,8 +211,8 @@ fn exercise(s: st::Store, label: String) {
     gone.revoked = true;
     gone.revoked_at = at;
     let mut revoked = st::Revocations { };
-    push(revoked.keys, gone) or discard;
-    push(revoked.changes, ch("revoke", "projects/work/keys/k_1")) or discard;
+    revoked.keys.push(gone) or discard;
+    revoked.changes.push(ch("revoke", "projects/work/keys/k_1")) or discard;
     s.archive_project(archived, ch("archive", "projects/work"), revoked) or discard;
     std::test::assert(
         (s.key("k_1") or st::KeyRow { }).revoked,
@@ -245,8 +245,7 @@ fn exercise(s: st::Store, label: String) {
         concurrency: 2,
         config: "{\"text\": \"hi\"}",
     };
-    push(
-        seat.serves.items,
+    seat.serves.items.push(
         st::SeatModel { model: "echo-1", has_engine_name: true, engine_name: "echo" },
     ) or discard;
     std::test::assert(
@@ -263,7 +262,7 @@ fn exercise(s: st::Store, label: String) {
         sr.present && sr.ref == "laptop/static" && sr.concurrency == 2 && sr.enabled,
         label + ": the seat reads back",
     );
-    let sm0 = at(sr.serves.items, 0) or st::SeatModel { };
+    let sm0 = sr.serves.items.at(0) or st::SeatModel { };
     std::test::assert_eq_str(sm0.engine_name, "echo", label + ": its model's own name");
     std::test::assert_eq_str(
         std::json::find_string_field(sr.config, "text"),
@@ -329,7 +328,7 @@ fn exercise(s: st::Store, label: String) {
         },
     ) or discard;
     let states = s.seat_states("laptop") or st::SeatStateRows { };
-    let st = at(states.rows, 0) or st::SeatStateRow { };
+    let st = states.rows.at(0) or st::SeatStateRow { };
     std::test::assert(
         st.status == "refused" && st.reason == "no engine",
         label + ": a seat's state",
@@ -355,7 +354,7 @@ fn exercise(s: st::Store, label: String) {
     // the change log
     let all = s.changes(st::ChangeQuery { }) or st::ChangeRows { };
     std::test::assert_eq_int(
-        count(all.rows),
+        all.rows.count(),
         13,
         label + ": every write recorded its change, the refused one none",
     );
@@ -363,7 +362,7 @@ fn exercise(s: st::Store, label: String) {
         st::ChangeQuery { target: "projects/work/keys" },
     ) or st::ChangeRows { };
     std::test::assert_eq_str(
-        (at(archive_log.rows, 0) or st::ChangeRow { }).action,
+        (archive_log.rows.at(0) or st::ChangeRow { }).action,
         "revoke",
         label + ": the archive recorded its key's revocation",
     );
@@ -375,7 +374,7 @@ fn exercise(s: st::Store, label: String) {
         !(s.changes(st::ChangeQuery { cursor: "nothing" }) or st::ChangeRows { }).cursor_known,
         label + ": nor one that names nothing",
     );
-    let newest = at(all.rows, 0) or st::ChangeRow { };
+    let newest = all.rows.at(0) or st::ChangeRow { };
     std::test::assert_eq_str(newest.target, "nodes/laptop/seats/static", label + ": newest first");
     std::test::assert_eq_str(
         std::json::find_string_field(newest.after, "target"),
@@ -383,10 +382,10 @@ fn exercise(s: st::Store, label: String) {
         label + ": with what it became",
     );
     let page = s.changes(st::ChangeQuery { limit: 2 }) or st::ChangeRows { };
-    std::test::assert(page.more && count(page.rows) == 2, label + ": a page");
-    let second = at(page.rows, 1) or st::ChangeRow { };
+    std::test::assert(page.more && page.rows.count() == 2, label + ": a page");
+    let second = page.rows.at(1) or st::ChangeRow { };
     let next = s.changes(st::ChangeQuery { limit: 2, cursor: second.id }) or st::ChangeRows { };
-    let n1 = at(next.rows, 1) or st::ChangeRow { };
+    let n1 = next.rows.at(1) or st::ChangeRow { };
     std::test::assert_eq_str(
         n1.target,
         "nodes/laptop",
@@ -394,15 +393,19 @@ fn exercise(s: st::Store, label: String) {
     );
     std::test::assert(next.cursor_known, label + ": a page's own cursor is known");
     let pattern = s.changes(st::ChangeQuery { target: "%" }) or st::ChangeRows { };
-    std::test::assert_eq_int(count(pattern.rows), 0, label + ": a target is a path, not a pattern");
+    std::test::assert_eq_int(
+        pattern.rows.count(),
+        0,
+        label + ": a target is a path, not a pattern",
+    );
     let underscore = s.changes(
         st::ChangeQuery { target: "projects/work/keys/k_" },
     ) or st::ChangeRows { };
-    std::test::assert_eq_int(count(underscore.rows), 0, label + ": `_` matches only itself");
+    std::test::assert_eq_int(underscore.rows.count(), 0, label + ": `_` matches only itself");
     let own = s.changes(st::ChangeQuery { target: "projects/work/keys/k_1" }) or st::ChangeRows { };
-    std::test::assert_eq_int(count(own.rows), 2, label + ": a key's own changes");
+    std::test::assert_eq_int(own.rows.count(), 2, label + ": a key's own changes");
     let under = s.changes(st::ChangeQuery { target: "projects/work" }) or st::ChangeRows { };
-    std::test::assert_eq_int(count(under.rows), 5, label + ": under a target");
+    std::test::assert_eq_int(under.rows.count(), 5, label + ": under a target");
 }
 
 /// False when the store refused a row for being full; a failure otherwise.
@@ -431,7 +434,7 @@ fn bounded(s: st::Store, label: String) {
     ) or full(err);
     std::test::assert(!added, label + ": the 65th account is refused as full");
     let all = s.accounts() or st::AccountRows { };
-    std::test::assert_eq_int(count(all.rows), 64, label + ": and every account reads back");
+    std::test::assert_eq_int(all.rows.count(), 64, label + ": and every account reads back");
 }
 
 fn main() {

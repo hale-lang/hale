@@ -1783,7 +1783,7 @@ fn is_place_marker(k: &str) -> bool {
 fn bounded_copy_is_deep(value: &Expr) -> bool {
     match value {
         Expr::Literal(..) | Expr::Struct { .. } | Expr::Array(..) | Expr::Binary { .. } => false,
-        Expr::Call { callee, .. } => matches!(callee.as_ref(), Expr::Ident(i) if i.name == "at"),
+        Expr::Call { callee, .. } => hale_syntax::bounded_ops::op_of_callee(callee) == Some("at"),
         _ => true,
     }
 }
@@ -3679,8 +3679,9 @@ impl<'p, 'a> Walk<'p, 'a> {
                     Target::Bounded => {
                         bounded_any = true;
                         // `count` and `at` read the list; the rest write it.
-                        bounded = !matches!(callee, Expr::Ident(id) if matches!(id.name.as_str(), "count" | "at"));
-                        bounded_at = matches!(callee, Expr::Ident(id) if id.name == "at");
+                        let op = hale_syntax::bounded_ops::op_of_callee(callee);
+                        bounded = !matches!(op, Some("count" | "at"));
+                        bounded_at = op == Some("at");
                         // The bounded field it is handed.
                         if let Some(Expr::Field { name: f, .. }) = args.first() {
                             writes.add(&Writes::field(self.p.field_id(&f.name)));
@@ -3707,9 +3708,9 @@ impl<'p, 'a> Walk<'p, 'a> {
         // A bounded `push` or `set`: what its value is, for the store's
         // own copy (`BoundedStore`), decided at the body's end.
         if bounded {
-            let value = match callee {
-                Expr::Ident(c) if c.name == "push" => args.get(1),
-                Expr::Ident(c) if c.name == "set" => args.get(2),
+            let value = match hale_syntax::bounded_ops::op_of_callee(callee) {
+                Some("push") => args.get(1),
+                Some("set") => args.get(2),
                 _ => None,
             };
             match value {
@@ -3726,7 +3727,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                         other => other,
                     };
                     if let Expr::Call { callee: c, span: at_span, .. } = inner {
-                        if matches!(c.as_ref(), Expr::Ident(op) if op.name == "at") {
+                        if hale_syntax::bounded_ops::op_of_callee(c) == Some("at") {
                             self.stored_ats.insert((at_span.start.0, at_span.end.0));
                         }
                     }
@@ -3735,9 +3736,9 @@ impl<'p, 'a> Walk<'p, 'a> {
             }
         }
         if let (true, true, Some(Expr::Call { id, .. })) = (bounded, self.summary.is_some(), call) {
-            let value_at = match callee {
-                Expr::Ident(c) if c.name == "push" => Some(1),
-                Expr::Ident(c) if c.name == "set" => Some(2),
+            let value_at = match hale_syntax::bounded_ops::op_of_callee(callee) {
+                Some("push") => Some(1),
+                Some("set") => Some(2),
                 _ => None,
             };
             if let (Some(j), Some(list), false) = (value_at, args.first(), id.is_none()) {
@@ -4234,7 +4235,10 @@ impl<'p, 'a> Walk<'p, 'a> {
         start: u32,
         span: Span,
     ) -> Option<usize> {
-        let (Expr::Ident(op), Some(list)) = (callee, args.first()) else { return None };
+        // the call the snapshot wrote for the operation (F.66)
+        let (Some(op), Some(list)) = (hale_syntax::bounded_ops::op_of_callee(callee), args.first()) else {
+            return None;
+        };
         // GH #1951: an intrinsic that writes its list writes it in place.
         // Under a bounded local (`push(xs, v)`) that is a write into the
         // local, which the local-place rule copies first when the local
@@ -4242,7 +4246,7 @@ impl<'p, 'a> Walk<'p, 'a> {
         // under a local's or a parameter's value (`push(l.xs, v)`) it is
         // an in-place write a binding of that place made before would see.
         // A self field's list is the replaced-view rule's (`Target::Bounded`).
-        if matches!(op.name.as_str(), "push" | "set" | "clear" | "truncate") {
+        if matches!(op, "push" | "set" | "clear" | "truncate") {
             match list {
                 Expr::Ident(lid) => {
                     if let Some(Some(v)) = self.lookup(&lid.name) {
@@ -4286,9 +4290,9 @@ impl<'p, 'a> Walk<'p, 'a> {
             // the call begins is its read as the list.
             let list_use = self.uses[root].iter().copied().find(|&u| u > start);
             let scalar = call.is_some_and(|c| self.p.classify(self.views.expr(c)) == Class::Scalar);
-            self.list_calls.push(ListCall { root, list_use, op: op.name.clone(), span: at, scalar });
+            self.list_calls.push(ListCall { root, list_use, op: op.to_string(), span: at, scalar });
         }
-        if op.name != "set" || args.len() != 3 {
+        if op != "set" || args.len() != 3 {
             return None;
         }
         let place = self.place_of(list).filter(|p| p.starts_with("self.") || p.starts_with('@'))?;
@@ -4366,8 +4370,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             other => other,
         };
         let Expr::Call { callee, args, span, .. } = call else { return None };
-        let Expr::Ident(op) = callee.as_ref() else { return None };
-        if op.name != "at" || args.len() != 2 || self.lookup(&op.name).is_some() {
+        if hale_syntax::bounded_ops::op_of_callee(callee) != Some("at") || args.len() != 2 {
             return None;
         }
         if !matches!(self.views.callee(call), Some(CalleeRef::Bounded)) {
@@ -5406,7 +5409,7 @@ impl Handoff {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The pass over `src` as a build runs it: parsed and minted, the
@@ -5415,19 +5418,47 @@ mod tests {
     fn found_with(src: &str, renames: &[(Vec<String>, String)]) -> Found {
         let mut program = hale_syntax::parse_source(src).expect("parses");
         let _ = crate::snapshot::mint([("t", &mut program)], &[]);
-        let mut bundle = crate::Bundle::new([("t".to_string(), &program)].into_iter().collect());
-        bundle.import_renames = renames.to_vec();
-        let (top, _) = crate::resolve::build_top_scope(&bundle);
-        let handlers = crate::bundle_handler_rows(&bundle);
-        let bindings = crate::binding_rows::derive_binding_rows(&bundle, &top);
-        let units = crate::units::derive_unit_rows(&bundle);
-        let target = crate::capability::target_row(&bundle);
-        let inputs =
-            crate::check::WalkInputs { top: &top, handlers: &handlers, bindings: &bindings, units: &units, target: &target };
-        let walk = crate::check::walk_bundle_by_declaration(&bundle, &inputs, false, false, &|_, _| None);
+        let (walk, top) = settled_walk(&mut program, "t", renames);
         analyze(&[Analyzed { program: &program, views: &walk.record.views["t"], sends: &[], within: None }], &top, &walk.record.mono_shapes)
             .unwrap_or_default()
             .remove(0)
+    }
+
+    /// The checker's walk of a bundle holding the minted `program` (key
+    /// `key`), over the bundle's scope, once each `bounded` list operation
+    /// it resolves is written as the snapshot writes it (F.66) and the
+    /// program minted and typed again, as a load settles it.
+    fn settled_walk(
+        program: &mut Program,
+        key: &str,
+        renames: &[(Vec<String>, String)],
+    ) -> (crate::check::TypingWalk, crate::resolve::TopScope) {
+        loop {
+            let mut bundle = crate::Bundle::new([(key.to_string(), &*program)].into_iter().collect());
+            bundle.import_renames = renames.to_vec();
+            let (top, _) = crate::resolve::build_top_scope(&bundle);
+            let handlers = crate::bundle_handler_rows(&bundle);
+            let bindings = crate::binding_rows::derive_binding_rows(&bundle, &top);
+            let units = crate::units::derive_unit_rows(&bundle);
+            let target = crate::capability::target_row(&bundle);
+            let inputs =
+                crate::check::WalkInputs { top: &top, handlers: &handlers, bindings: &bindings, units: &units, target: &target };
+            let walk = crate::check::walk_bundle_by_declaration(&bundle, &inputs, false, false, &|_, _| None);
+            if walk.record.bounded_calls.is_empty() {
+                return (walk, top);
+            }
+            let calls = walk.record.bounded_calls.clone();
+            drop(bundle);
+            crate::receiver_calls::rewrite_bounded(&mut [&mut *program], &calls);
+            let _ = crate::snapshot::mint([(key, &mut *program)], &[]);
+        }
+    }
+
+    /// F.66: the minted `program` with each `bounded` list operation the
+    /// check resolves in it written as the snapshot writes it, for the
+    /// tests of passes that read a parsed program with no snapshot.
+    pub(crate) fn settle_bounded(program: &mut Program, key: &str) {
+        let _ = settled_walk(program, key, &[]);
     }
 
     fn found(src: &str) -> Found {
@@ -5464,49 +5495,49 @@ mod tests {
     #[test]
     fn a_bounded_store_keeps_only_what_nothing_else_names() {
         use BoundedStore::*;
-        let pre = "let mut l = L { }; push(l.list, In { }) or discard;";
+        let pre = "let mut l = L { }; l.list.push(In { }) or discard;";
         let one = |rest: &str| bounded_stores(&format!("{pre} {rest}"))[1..].to_vec();
         // A literal, a call's fresh result.
-        assert_eq!(one("push(l.list, In { k: 1 }) or discard; set(l.list, 0, In { }) or discard;"), [Fresh, Fresh]);
+        assert_eq!(one("l.list.push(In { k: 1 }) or discard; l.list.set(0, In { }) or discard;"), [Fresh, Fresh]);
         // A local not used after: moved; used, written or carried round a
         // loop after: copied.
-        assert_eq!(one("let mut y = In { }; y.k = 1; push(l.list, y) or discard;"), [Moved]);
-        assert_eq!(one("let mut y = In { }; push(l.list, y) or discard; println(y.k);"), [Copy]);
-        assert_eq!(one("let mut y = In { }; push(l.list, y) or discard; y.k = 2;"), [Copy]);
-        assert_eq!(one("let y = In { }; for i in 0..2 { push(l.list, y) or discard; }"), [Copy]);
-        assert_eq!(one("for i in 0..2 { let y = In { k: i }; push(l.list, y) or discard; }"), [Moved]);
+        assert_eq!(one("let mut y = In { }; y.k = 1; l.list.push(y) or discard;"), [Moved]);
+        assert_eq!(one("let mut y = In { }; l.list.push(y) or discard; println(y.k);"), [Copy]);
+        assert_eq!(one("let mut y = In { }; l.list.push(y) or discard; y.k = 2;"), [Copy]);
+        assert_eq!(one("let y = In { }; for i in 0..2 { l.list.push(y) or discard; }"), [Copy]);
+        assert_eq!(one("for i in 0..2 { let y = In { k: i }; l.list.push(y) or discard; }"), [Moved]);
         // A local another binding views: copied.
-        assert_eq!(one("let y = In { }; let o = Out { inner: y }; push(l.list, y) or discard; println(o.inner.k);"), [Copy]);
+        assert_eq!(one("let y = In { }; let o = Out { inner: y }; l.list.push(y) or discard; println(o.inner.k);"), [Copy]);
         // An element read, written and set back to its slot, the list
         // read after: moved (#1917 keeps the write in the element, or the
         // write's copy is the local's). Set into another slot: moved by
         // its copy-on-write flag. Not written, into another slot: copied
         // (it is the element itself). With the list read no more, nothing
         // tells.
-        let after = "println(count(l.list));";
-        let back = "let mut x = at(l.list, 0) or In { }; x.k = 5; set(l.list, 0, x) or discard;";
+        let after = "println(l.list.count());";
+        let back = "let mut x = l.list.at(0) or In { }; x.k = 5; l.list.set(0, x) or discard;";
         assert_eq!(one(&format!("{back} {after}")), [Moved]);
-        assert_eq!(one(&format!("for i in 0..count(l.list) {{ let mut x = at(l.list, i) or In {{ }}; x.k = 5; set(l.list, i, x) or discard; }} {after}")), [Moved]);
-        assert_eq!(one(&format!("let mut x = at(l.list, 0) or In {{ }}; x.k = 5; set(l.list, 1, x) or discard; {after}")), [MoveIfOwned]);
-        assert_eq!(one(&format!("let x = at(l.list, 0) or In {{ }}; set(l.list, 1, x) or discard; {after}")), [Copy]);
-        assert_eq!(one("let x = at(l.list, 0) or In { }; set(l.list, 1, x) or discard;"), [Moved]);
+        assert_eq!(one(&format!("for i in 0..count(l.list) {{ let mut x = l.list.at(i) or In {{ }}; x.k = 5; l.list.set(i, x) or discard; }} {after}")), [Moved]);
+        assert_eq!(one(&format!("let mut x = l.list.at(0) or In {{ }}; x.k = 5; l.list.set(1, x) or discard; {after}")), [MoveIfOwned]);
+        assert_eq!(one(&format!("let x = l.list.at(0) or In {{ }}; l.list.set(1, x) or discard; {after}")), [Copy]);
+        assert_eq!(one("let x = l.list.at(0) or In { }; l.list.set(1, x) or discard;"), [Moved]);
         // Another list's element, a field, a literal holding a local, a
         // call that hands its parameter back.
-        assert_eq!(one(&format!("push(l.list, at(l.list, 0) or In {{ }}) or discard; {after}")), [Copy]);
-        assert_eq!(one("let o = Out { }; push(l.list, o.inner) or discard; println(o.inner.k);"), [Copy]);
-        assert_eq!(one("let o = Out { }; push(l.list, o.inner) or discard;"), [Moved]);
-        assert_eq!(one("let y = In { }; push(l.list, id(y)) or discard; println(y.k);"), [Copy]);
+        assert_eq!(one(&format!("l.list.push(l.list.at(0) or In {{ }}) or discard; {after}")), [Copy]);
+        assert_eq!(one("let o = Out { }; l.list.push(o.inner) or discard; println(o.inner.k);"), [Copy]);
+        assert_eq!(one("let o = Out { }; l.list.push(o.inner) or discard;"), [Moved]);
+        assert_eq!(one("let y = In { }; l.list.push(id(y)) or discard; println(y.k);"), [Copy]);
         // A part of a local no one reaches after the store: moved — a
         // literal of a dead local's parts, another list's element read in
         // a `for` whose list is not read again. Read again: copied.
-        assert_eq!(one("let y = In { }; push(l.list, Out { inner: y }.inner) or discard;"), [Moved]);
-        assert_eq!(one("let mut h = L { }; for x in h.list { push(l.list, x) or discard; }"), [Moved]);
-        assert_eq!(one("let mut h = L { }; for x in h.list { push(l.list, x) or discard; } println(count(h.list));"), [Copy]);
-        assert_eq!(one("let mut h = L { }; for x in h.list { push(l.list, x) or discard; println(x.k); }"), [Copy]);
+        assert_eq!(one("let y = In { }; l.list.push(Out { inner: y }.inner) or discard;"), [Moved]);
+        assert_eq!(one("let mut h = L { }; for x in h.list { l.list.push(x) or discard; }"), [Moved]);
+        assert_eq!(one("let mut h = L { }; for x in h.list { l.list.push(x) or discard; } println(h.list.count());"), [Copy]);
+        assert_eq!(one("let mut h = L { }; for x in h.list { l.list.push(x) or discard; println(x.k); }"), [Copy]);
         // A list a record copied whole from another holds may share its
         // elements with that one: still read, copied.
         assert_eq!(
-            one("let g = L { }; let h = g; for x in h.list { push(l.list, x) or discard; } println(count(g.list));"),
+            one("let g = L { }; let h = g; for x in h.list { l.list.push(x) or discard; } println(g.list.count());"),
             [Copy]
         );
     }
@@ -6162,20 +6193,20 @@ mod tests {
     #[test]
     fn a_bounded_local_bound_from_a_place_copies_on_write() {
         use reasons::*;
-        let written = place_copies("let mut v = self.r.items; push(v, In { }) or discard;");
+        let written = place_copies("let mut v = self.r.items; v.push(In { }) or discard;");
         assert_eq!(written.len(), 1, "{written:?}");
         assert!(written[0].0.starts_with("push(v") && written[0].1 == PLACE_WRITTEN, "{written:?}");
-        let cleared = place_copies("let mut v = p.items; clear(v);");
+        let cleared = place_copies("let mut v = p.items; v.clear();");
         assert!(cleared.len() == 1 && cleared[0].1 == PLACE_WRITTEN, "{cleared:?}");
-        assert!(place_copies("let v = self.r.items; for x in v { println(x.k); } println(count(v));").is_empty());
-        assert!(place_copies("let mut v: bounded[In; 4] = []; push(v, In { }) or discard;").is_empty());
-        assert!(place_copies("let mut v: bounded[In; 4] = [In { k: 1 }]; set(v, 0, In { }) or discard;").is_empty());
-        let held = place_copies("let mut l = L { }; let v = l.list; push(l.list, In { }) or discard; println(count(v));");
+        assert!(place_copies("let v = self.r.items; for x in v { println(x.k); } println(v.count());").is_empty());
+        assert!(place_copies("let mut v: bounded[In; 4] = []; v.push(In { }) or discard;").is_empty());
+        assert!(place_copies("let mut v: bounded[In; 4] = [In { k: 1 }]; v.set(0, In { }) or discard;").is_empty());
+        let held = place_copies("let mut l = L { }; let v = l.list; l.list.push(In { }) or discard; println(v.count());");
         assert_eq!(held, [("let v = l.list;".to_string(), PLACE_SOURCE_WRITTEN)], "{held:?}");
         // An element read from the list keeps its block: a push into the
         // list is no write for it.
         assert!(place_copies(
-            "let mut l = L { }; let z = at(l.list, 0) or In { }; push(l.list, In { }) or discard; println(z.k);"
+            "let mut l = L { }; let z = l.list.at(0) or In { }; l.list.push(In { }) or discard; println(z.k);"
         )
         .is_empty());
     }
@@ -6256,28 +6287,28 @@ mod tests {
     #[test]
     fn a_bounded_slot_set_back_stays_in_the_list() {
         use reasons::*;
-        let local = |body: &str| format!("let mut l = L {{ }}; push(l.list, In {{ }}) or discard; {body}");
+        let local = |body: &str| format!("let mut l = L {{ }}; l.list.push(In {{ }}) or discard; {body}");
         let written = || vec![("x.k = 1;".to_string(), PLACE_WRITTEN)];
         for idx in ["0", "j"] {
-            let at = format!("let j = one(); let mut x = at(l.list, {idx}) or In {{ }}; x.k = 1;");
-            assert!(!x_copied(&local(&format!("{at} set(l.list, {idx}, x) or discard;"))), "{idx}");
-            let at = format!("let j = one(); let mut x = at(self.r.items, {idx}) or In {{ }}; x.k = 1;");
-            assert!(!x_copied(&format!("{at} set(self.r.items, {idx}, x) or discard;")), "{idx}");
+            let at = format!("let j = one(); let mut x = l.list.at({idx}) or In {{ }}; x.k = 1;");
+            assert!(!x_copied(&local(&format!("{at} l.list.set({idx}, x) or discard;"))), "{idx}");
+            let at = format!("let j = one(); let mut x = self.r.items.at({idx}) or In {{ }}; x.k = 1;");
+            assert!(!x_copied(&format!("{at} self.r.items.set({idx}, x) or discard;")), "{idx}");
         }
         // The set as a bare statement, a read of a primitive field of the
         // local before the write, the list filled with literals of
         // primitives, a loop over the slots and a reading loop after it.
         for body in [
-            local("let mut x = at(l.list, 0) or In { }; x.k = x.k + 1; set(l.list, 0, x);"),
-            "let mut l = L { }; for j in 0..3 { push(l.list, In { k: j, s: \"x\" }) or discard; } \
-             let mut x = at(l.list, 0) or In { }; x.k = 1; set(l.list, 0, x) or discard;"
+            local("let mut x = l.list.at(0) or In { }; x.k = x.k + 1; l.list.set(0, x);"),
+            "let mut l = L { }; for j in 0..3 { l.list.push(In { k: j, s: \"x\" }) or discard; } \
+             let mut x = l.list.at(0) or In { }; x.k = 1; l.list.set(0, x) or discard;"
                 .to_string(),
             local(
-                "for i in 0..count(l.list) { let mut x = at(l.list, i) or In { }; x.k = 7; set(l.list, i, x) or discard; } \
-                 for i in 0..count(l.list) { let y = at(l.list, i) or In { }; println(y.k); }",
+                "for i in 0..count(l.list) { let mut x = l.list.at(i) or In { }; x.k = 7; l.list.set(i, x) or discard; } \
+                 for i in 0..count(l.list) { let y = l.list.at(i) or In { }; println(y.k); }",
             ),
-            "for i in 0..count(self.r.items) { let mut x = at(self.r.items, i) or In { }; x.k = 7; \
-             set(self.r.items, i, x) or discard; }"
+            "for i in 0..count(self.r.items) { let mut x = self.r.items.at(i) or In { }; x.k = 7; \
+             self.r.items.set(i, x) or discard; }"
                 .to_string(),
         ] {
             assert!(!x_copied(&body), "{body}");
@@ -6289,40 +6320,40 @@ mod tests {
         // set, the local used after the set, a call of the program's
         // between, the set not on every path.
         let still = [
-            ("set(L, 1, x) or discard;", "0"),
-            ("set(L, 0, x) or discard;", "j"),
-            ("set(L, j + 0, x) or discard;", "j"),
-            ("set(O, 0, x) or discard;", "0"),
+            ("L.set(1, x) or discard;", "0"),
+            ("L.set(0, x) or discard;", "j"),
+            ("L.set(j + 0, x) or discard;", "j"),
+            ("O.set(0, x) or discard;", "0"),
             ("", "0"),
-            ("j = j + 1; set(L, j, x) or discard;", "j"),
-            ("println(count(L)); set(L, 0, x) or discard;", "0"),
-            ("set(L, 0, x) or discard; println(x.k);", "0"),
-            ("let n = self.other(); set(L, 0, x) or discard;", "0"),
-            ("if one() > 0 { set(L, 0, x) or discard; }", "0"),
+            ("j = j + 1; L.set(j, x) or discard;", "j"),
+            ("println(L.count()); L.set(0, x) or discard;", "0"),
+            ("L.set(0, x) or discard; println(x.k);", "0"),
+            ("let n = self.other(); L.set(0, x) or discard;", "0"),
+            ("if one() > 0 { L.set(0, x) or discard; }", "0"),
         ];
         for (tail, idx) in still {
             for (list, other) in [("l.list", "l.other"), ("self.r.items", "self.r.spare")] {
                 let tail = tail.replace('L', list).replace('O', other);
-                let body = format!("let mut j = one(); let mut x = at({list}, {idx}) or In {{ }}; x.k = 1; {tail}");
+                let body = format!("let mut j = one(); let mut x = ({list}).at({idx}) or In {{ }}; x.k = 1; {tail}");
                 let body = if list == "l.list" { local(&body) } else { body };
                 assert!(x_copied(&body), "{body}");
             }
         }
         // On a local's list the copy is the write's, as before.
-        assert_eq!(place_copies(&local("let mut x = at(l.list, 0) or In { }; x.k = 1; set(l.list, 1, x) or discard;")), written());
+        assert_eq!(place_copies(&local("let mut x = l.list.at(0) or In { }; x.k = 1; l.list.set(1, x) or discard;")), written());
 
         // A local's list whose element another name may hold: the element
         // bound whole elsewhere and read after the write, the list's local
         // read whole, the local bound from a place. (The element read
         // before the write sees nothing of it.)
-        let rest = "let mut x = at(l.list, 0) or In { }; x.k = 1; set(l.list, 0, x) or discard;";
+        let rest = "let mut x = l.list.at(0) or In { }; x.k = 1; l.list.set(0, x) or discard;";
         for (before, after) in [
-            ("let z = at(l.list, 0) or In { };", "println(z.k);"),
+            ("let z = l.list.at(0) or In { };", "println(z.k);"),
             ("let c = l; println(c.n);", ""),
         ] {
             assert_eq!(place_copies(&local(&format!("{before} {rest} {after}"))), written(), "{before}");
         }
-        assert!(!x_copied(&local(&format!("let z = at(l.list, 0) or In {{ }}; println(z.k); {rest}"))));
+        assert!(!x_copied(&local(&format!("let z = l.list.at(0) or In {{ }}; println(z.k); {rest}"))));
         assert_eq!(place_copies(&format!("let mut l = self.lr; {rest}")), written());
         // Since every `push` and `set` stores a value of the list's own
         // (GH #1918), what goes in, or what an element is handed to, is
@@ -6330,18 +6361,18 @@ mod tests {
         // record's field, the element pushed into another list (directly,
         // or through `x`, before or after the write).
         for (before, after) in [
-            ("let y = In { }; push(l.list, y) or discard;", ""),
-            ("let y = In { }; push(l.list, y) or discard;", "println(y.k);"),
-            ("let mut o = R { }; push(l.list, o.inner) or discard;", ""),
-            ("let mut o = L { }; push(o.list, at(l.list, 0) or In { }) or discard;", "println(count(o.list));"),
+            ("let y = In { }; l.list.push(y) or discard;", ""),
+            ("let y = In { }; l.list.push(y) or discard;", "println(y.k);"),
+            ("let mut o = R { }; l.list.push(o.inner) or discard;", ""),
+            ("let mut o = L { }; o.list.push(l.list.at(0) or In { }) or discard;", "println(o.list.count());"),
         ] {
             assert!(!x_copied(&local(&format!("{before} {rest} {after}"))), "{before}");
         }
         for body in [
-            "let mut o = L { }; let mut x = at(l.list, 0) or In { }; x.k = 1; push(o.list, x) or discard; \
-             set(l.list, 0, x) or discard; println(count(o.list));",
-            "let mut o = L { }; let mut x = at(l.list, 0) or In { }; push(o.list, x) or discard; x.k = 1; \
-             set(l.list, 0, x) or discard; println(count(o.list));",
+            "let mut o = L { }; let mut x = l.list.at(0) or In { }; x.k = 1; o.list.push(x) or discard; \
+             l.list.set(0, x) or discard; println(o.list.count());",
+            "let mut o = L { }; let mut x = l.list.at(0) or In { }; o.list.push(x) or discard; x.k = 1; \
+             l.list.set(0, x) or discard; println(o.list.count());",
         ] {
             assert!(!x_copied(&local(body)), "{body}");
         }

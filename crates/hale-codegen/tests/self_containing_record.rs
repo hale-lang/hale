@@ -78,26 +78,26 @@ fn a_record_holding_itself_through_a_bounded_is_copied_at_every_depth() {
         (
             "push_nested",
             "fn main() {\n    let mut c = Cfg { limit: \"1\" };\n    let mut k = Cfg { limit: \"2\" };\n    \
-             push(k.kids, Cfg { limit: \"3\" }) or { return; };\n    push(c.kids, k) or { return; };\n    \
-             let g = at(c.kids, 0) or Cfg { };\n    let gg = at(g.kids, 0) or Cfg { };\n    println(gg.limit);\n}\n",
+             k.kids.push(Cfg { limit: \"3\" }) or { return; };\n    c.kids.push(k) or { return; };\n    \
+             let g = c.kids.at(0) or Cfg { };\n    let gg = g.kids.at(0) or Cfg { };\n    println(gg.limit);\n}\n",
             "3\n",
         ),
         (
             "returned",
-            "fn mk() -> Cfg {\n    let mut c = Cfg { limit: \"r\" };\n    push(c.kids, Cfg { limit: \"k\" }) or { return c; };\n    \
-             return c;\n}\nfn main() { let c = mk(); let k = at(c.kids, 0) or Cfg { }; println(c.limit, k.limit); }\n",
+            "fn mk() -> Cfg {\n    let mut c = Cfg { limit: \"r\" };\n    c.kids.push(Cfg { limit: \"k\" }) or { return c; };\n    \
+             return c;\n}\nfn main() { let c = mk(); let k = c.kids.at(0) or Cfg { }; println(c.limit, k.limit); }\n",
             "rk\n",
         ),
         (
             "locus_field",
-            "locus H {\n    params { c: Cfg = Cfg { }; }\n    run { push(self.c.kids, Cfg { limit: \"k\" }) or { return; }; \
-             println(count(self.c.kids)); }\n}\nfn main() { H { }; }\n",
+            "locus H {\n    params { c: Cfg = Cfg { }; }\n    run { self.c.kids.push(Cfg { limit: \"k\" }) or { return; }; \
+             println(self.c.kids.count()); }\n}\nfn main() { H { }; }\n",
             "1\n",
         ),
         (
             "set_and_copy",
-            "fn main() {\n    let mut c = Cfg { };\n    push(c.kids, Cfg { limit: \"a\" }) or { return; };\n    \
-             set(c.kids, 0, Cfg { limit: \"b\" }) or { return; };\n    let d = c;\n    for k in d.kids { println(k.limit); }\n}\n",
+            "fn main() {\n    let mut c = Cfg { };\n    c.kids.push(Cfg { limit: \"a\" }) or { return; };\n    \
+             c.kids.set(0, Cfg { limit: \"b\" }) or { return; };\n    let d = c;\n    for k in d.kids { println(k.limit); }\n}\n",
             "b\n",
         ),
     ];

@@ -629,14 +629,15 @@ const SCRATCH_LOCAL_BUILTINS: &[&str] = &[
 ];
 
 /// The `bounded` builtins that read their list (GH #2090): a read retains
-/// nothing.
-const SCRATCH_LOCAL_BOUNDED_READS: &[&str] = &["at", "count"];
+/// nothing. Each is the call the snapshot writes for the operation
+/// (`xs.at(i)`, F.66: `hale_syntax::bounded_ops`).
+const SCRATCH_LOCAL_BOUNDED_READS: &[&str] = &[".at", ".count"];
 
 /// The `bounded` builtins that write into the list their first argument
 /// names (GH #2090): in the class only when that list is rooted at a local
 /// the body binds with `let`, so the element lands in a block the fn's
 /// own arena holds.
-const SCRATCH_LOCAL_BOUNDED_WRITES: &[&str] = &["push", "set", "clear", "truncate"];
+const SCRATCH_LOCAL_BOUNDED_WRITES: &[&str] = &[".push", ".set", ".clear", ".truncate"];
 
 fn type_expr_is_scratch_scalar(ty: &TypeExpr) -> bool {
     matches!(
@@ -937,7 +938,7 @@ impl<'a, 'f> Scoped<'a, 'f> {
                 })
             }
             Expr::Call { callee, args, .. } => {
-                matches!(callee.as_ref(), Expr::Ident(id) if id.name == "at")
+                hale_syntax::bounded_ops::op_of_callee(callee) == Some("at")
                     && args.first().is_some_and(|l| outside(ScratchPaths::place_root(l).and_then(|r| lookup(vis, r))))
             }
             Expr::Struct { inits, .. } => inits.iter().any(|i| self.aliases(&i.value, vis, tainted)),

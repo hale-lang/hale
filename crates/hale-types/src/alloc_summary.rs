@@ -7677,7 +7677,12 @@ impl<'a> Walker<'a> {
         let mut computed = false;
         let resolved = match callee {
             Expr::Ident(id) => {
-                if let Some(key) = self.own_fn(&id.name) {
+                // A `bounded` list's operation, the call the snapshot wrote
+                // for it (F.66), by the operation's name, as a cursor is
+                // `at` below.
+                if let Some(op) = hale_syntax::bounded_ops::op_of_name(&id.name) {
+                    Callee::Unresolved(op.to_string())
+                } else if let Some(key) = self.own_fn(&id.name) {
                     Callee::Resolved(key)
                 } else if crate::check::BARE_BUILTIN_CALLEES.contains(&id.name.as_str()) {
                     Callee::Unresolved(id.name.clone())
@@ -8537,6 +8542,9 @@ pub(crate) mod tests {
     fn minted_with(src: &str, edit: impl FnOnce(&mut Program)) -> (Program, crate::snapshot::Snapshot) {
         let mut program = parse_source(src).expect("parse");
         edit(&mut program);
+        let _ = crate::snapshot::mint([("app.hl", &mut program)], &[]);
+        // F.66: its `bounded` list operations written as a load writes them
+        crate::view_bindings::tests::settle_bounded(&mut program, "app.hl");
         let ids = crate::snapshot::mint([("app.hl", &mut program)], &[]);
         (program, ids)
     }

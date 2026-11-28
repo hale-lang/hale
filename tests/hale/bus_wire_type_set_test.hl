@@ -110,7 +110,7 @@ fn render(m: Msg) -> String {
     for s in m.states { out = out + show(s) + ","; }
     out = out + "|";
     for d in m.docs { out = out + d.text + ","; }
-    out = out + "|" + to_string(count(m.none)) + "|";
+    out = out + "|" + to_string(m.none.count()) + "|";
     out = out + m.names[0] + "," + m.names[1] + "," + m.names[2] + "|";
     out = out + bt(m.chunks[0]) + "," + bt(m.chunks[1]) + "|";
     out = out + kind(m.kinds[0]) + kind(m.kinds[1]) + "|";
@@ -127,8 +127,8 @@ fn up(s: String) -> String { return std::str::upper(s); }
 fn build(k: Int) -> Msg {
     let n = to_string(k);
     let mut many: bounded[String; 3] = [];
-    push(many, up("m") + n) or raise;
-    push(many, up("w") + n) or raise;
+    many.push(up("m") + n) or raise;
+    many.push(up("w") + n) or raise;
     let mut m = Msg {
         seq: k,
         names: [up("a") + n, up("b") + n, up("c") + n],
@@ -141,22 +141,21 @@ fn build(k: Int) -> Msg {
         config: std::json::Value::parse("{\"k\": " + n + ", \"a\": [1, 2]}") or raise,
         tail: 7000 + k,
     };
-    push(m.tags, up("t") + n) or raise;
-    push(m.tags, "") or raise;
-    push(m.tags, up("u") + n) or raise;
-    push(m.blobs, std::bytes::from_string(up("b") + n)) or raise;
-    push(
-        m.rows,
+    m.tags.push(up("t") + n) or raise;
+    m.tags.push("") or raise;
+    m.tags.push(up("u") + n) or raise;
+    m.blobs.push(std::bytes::from_string(up("b") + n)) or raise;
+    m.rows.push(
         Row { name: up("r") + n, status: Status::At(Point { x: k, label: up("l") + n }) },
     ) or raise;
-    push(m.rows, Row { name: up("q") + n }) or raise;
-    push(m.states, Status::Other(up("o") + n)) or raise;
-    push(m.states, Status::Ok) or raise;
-    push(m.states, Status::Pair(up("y") + n, k)) or raise;
-    push(m.states, Status::Blob(std::bytes::from_string(up("z") + n))) or raise;
-    push(m.states, Status::Many(many)) or raise;
-    push(m.states, Status::Both((k, up("h") + n))) or raise;
-    push(m.docs, std::json::Value::parse("[" + n + "]") or raise) or raise;
+    m.rows.push(Row { name: up("q") + n }) or raise;
+    m.states.push(Status::Other(up("o") + n)) or raise;
+    m.states.push(Status::Ok) or raise;
+    m.states.push(Status::Pair(up("y") + n, k)) or raise;
+    m.states.push(Status::Blob(std::bytes::from_string(up("z") + n))) or raise;
+    m.states.push(Status::Many(many)) or raise;
+    m.states.push(Status::Both((k, up("h") + n))) or raise;
+    m.docs.push(std::json::Value::parse("[" + n + "]") or raise) or raise;
     return m;
 }
 
@@ -210,8 +209,8 @@ main locus App {
         std::time::sleep(200ms);
         Events <- build(2);
         let mut xs: bounded[String; 3] = [];
-        push(xs, "x" + up("y")) or raise;
-        push(xs, up("z")) or raise;
+        xs.push("x" + up("y")) or raise;
+        xs.push(up("z")) or raise;
         Signals <- Status::Many(xs);
         std::time::sleep(100ms);
         Signals <- Status::Both((3, up("tri")));

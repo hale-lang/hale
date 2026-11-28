@@ -31,7 +31,7 @@ locus MemOrders {
         for r in self.rows.items {
             if r.id == o.id { fail OrderError::Exists; }
         }
-        push(self.rows.items, o) or fail OrderError::Exists;
+        self.rows.items.push(o) or fail OrderError::Exists;
         return o;
     }
 
@@ -41,10 +41,10 @@ locus MemOrders {
         let mut found = false;
         for r in self.rows.items {
             if r.id == id {
-                push(kept.items, o) or discard;
+                kept.items.push(o) or discard;
                 found = true;
             } else {
-                push(kept.items, r) or discard;
+                kept.items.push(r) or discard;
             }
         }
         if !found { fail OrderError::Missing; }
@@ -57,7 +57,7 @@ locus MemOrders {
         let mut kept = Table { };
         let mut found = false;
         for r in self.rows.items {
-            if r.id == id { found = true; } else { push(kept.items, r) or discard; }
+            if r.id == id { found = true; } else { kept.items.push(r) or discard; }
         }
         if !found { fail OrderError::Missing; }
         self.rows = kept;

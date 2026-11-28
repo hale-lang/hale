@@ -25,10 +25,10 @@ locus Desk {
     params { t: Ticker = Ticker { symbol: "d" }; }
     fn mark() {
         self.t.count = 3;
-        push(self.t.tags, "fresh") or { };
+        self.t.tags.push("fresh") or { };
     }
     fn seen() -> String {
-        return f"{self.t.has_count} {self.t.count} {self.t.has_tags} {count(self.t.tags)}";
+        return f"{self.t.has_count} {self.t.count} {self.t.has_tags} {self.t.tags.count()}";
     }
 }
 
@@ -81,7 +81,7 @@ fn main() {
     let mut h = Holder { t: Ticker { symbol: "f" } };
     h.t.note = "n";
     std::test::assert(h.t.has_note, "a nested path sets the flag");
-    push(h.t.tags, "x") or { };
+    h.t.tags.push("x") or { };
     std::test::assert(h.t.has_tags, "a push into an optional list sets its flag");
     // writing a value after a clear: the value wins
     h.t.clear_note = true;

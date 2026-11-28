@@ -1749,6 +1749,24 @@ fn receiver_type_before(
 /// fns of `std::str` (a String, a StringView) or `std::bytes` (a Bytes or
 /// a view of one) that take it first, with their signatures.
 fn complete_receiver_fns(recv: &hale_types::ty::Ty, partial: &str, items: &mut Vec<Value>) {
+    // F.66: a `bounded` list's operations, and its `get`
+    if let hale_types::ty::Ty::Bounded(elem, _) = recv {
+        let e = elem.display();
+        for (name, sig) in [
+            ("push", format!("push(x: {e}) -> () fallible(CapacityError)")),
+            ("at", format!("at(i: Int) -> {e} fallible(IndexError)")),
+            ("set", format!("set(i: Int, x: {e}) -> () fallible(IndexError)")),
+            ("count", "count() -> Int".to_string()),
+            ("clear", "clear()".to_string()),
+            ("truncate", "truncate(n: Int) -> Int".to_string()),
+            ("get", format!("get(i: Int) -> {e} fallible(IndexError)")),
+        ] {
+            if name.starts_with(partial) {
+                push_item(items, name, ci_kind::METHOD, Some(sig));
+            }
+        }
+        return;
+    }
     let Some(ns) = hale_types::stdlib_surface::receiver_namespace(recv) else { return };
     for name in hale_types::stdlib_surface::receiver_fn_names(recv) {
         if !name.starts_with(partial) {

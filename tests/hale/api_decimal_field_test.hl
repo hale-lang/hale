@@ -30,8 +30,8 @@ fn main() {
     ) or raise;
     std::test::assert(o.total == 12.34d, "a field at its scale");
     std::test::assert(o.rate == 0.000000000000000001d, "a default at scale 18");
-    std::test::assert_eq_int(count(o.lines), 2, "a list of records with a Decimal");
-    let first = at(o.lines, 0) or raise;
+    std::test::assert_eq_int(o.lines.count(), 2, "a list of records with a Decimal");
+    let first = o.lines.at(0) or raise;
     std::test::assert(first.px == 0.5d, "an element's field");
     std::test::assert_eq_str(
         Order::api_encode(o),
@@ -73,7 +73,7 @@ fn main() {
     ) or raise;
     std::test::assert(e.total == 15d, "a positive exponent with a fraction");
     std::test::assert(e.rate == 0.0000001d, "a negative exponent at scale 18");
-    let el = at(e.lines, 0) or raise;
+    let el = e.lines.at(0) or raise;
     std::test::assert(el.px == 1.25d, "an element's exponent");
     let big = Order::api_decode("{\"total\":1e2}") or raise;
     std::test::assert(big.total == 100d, "a bare exponent");

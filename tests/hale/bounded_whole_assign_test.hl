@@ -45,11 +45,11 @@ locus Store {
     }
 
     fn first() -> String {
-        return at(self.row.models, 0) or "none";
+        return self.row.models.at(0) or "none";
     }
 
     fn last_name() -> String {
-        return at(self.names, count(self.names) - 1) or "none";
+        return self.names.at(self.names.count() - 1) or "none";
     }
 }
 
@@ -57,10 +57,10 @@ fn fill(n: Int) -> Req {
     let mut r = Req { };
     let mut i = 0;
     while i < n {
-        push(r.models, "m" + to_string(i)) or raise;
+        r.models.push("m" + to_string(i)) or raise;
         i = i + 1;
     }
-    push(r.ns, 7) or raise;
+    r.ns.push(7) or raise;
     return r;
 }
 
@@ -69,37 +69,37 @@ fn main() {
     let mut row = Row { name: "r" };
     row.models = req.models;
     row.ns = req.ns;
-    std::test::assert_eq_int(count(row.models), 3, "the count is copied");
-    std::test::assert_eq_str(at(row.models, 2) or "", "m2", "a String slot is copied");
-    std::test::assert_eq_int(at(row.ns, 0) or 0, 7, "an Int slot is copied");
+    std::test::assert_eq_int(row.models.count(), 3, "the count is copied");
+    std::test::assert_eq_str(row.models.at(2) or "", "m2", "a String slot is copied");
+    std::test::assert_eq_int(row.ns.at(0) or 0, 7, "an Int slot is copied");
 
     let mut req2 = fill(2);
     row.models = req2.models;
-    std::test::assert_eq_int(count(row.models), 2, "a second assignment replaces the count");
-    push(req2.models, "late") or raise;
-    std::test::assert_eq_int(count(row.models), 2, "a push on the source does not reach the copy");
-    clear(req2.models);
+    std::test::assert_eq_int(row.models.count(), 2, "a second assignment replaces the count");
+    req2.models.push("late") or raise;
+    std::test::assert_eq_int(row.models.count(), 2, "a push on the source does not reach the copy");
+    req2.models.clear();
     std::test::assert_eq_str(
-        at(row.models, 1) or "",
+        row.models.at(1) or "",
         "m1",
         "a clear on the source does not reach the copy",
     );
 
     row.models = row.models;
-    std::test::assert_eq_int(count(row.models), 2, "a self-assignment keeps the place");
+    std::test::assert_eq_int(row.models.count(), 2, "a self-assignment keeps the place");
 
     let s = Store { };
     s.take(fill(4));
     let other = fill(4);
-    std::test::assert_eq_int(count(other.models), 4, "a later frame's list");
+    std::test::assert_eq_int(other.models.count(), 4, "a later frame's list");
     std::test::assert_eq_str(s.first(), "m0", "a locus's nested field keeps its copy");
     std::test::assert_eq_str(s.last_name(), "m3", "a locus's own param keeps its copy");
 
     let mut h = Holder { };
-    push(h.ps, Pair { a: "x" + "y", b: 2 }) or raise;
+    h.ps.push(Pair { a: "x" + "y", b: 2 }) or raise;
     let mut h2 = Holder { };
     h2.ps = h.ps;
-    let p = at(h2.ps, 0) or Pair { };
+    let p = h2.ps.at(0) or Pair { };
     std::test::assert_eq_str(p.a, "xy", "a struct element's String is copied");
     std::test::assert_eq_int(p.b, 2, "a struct element's Int is copied");
 }

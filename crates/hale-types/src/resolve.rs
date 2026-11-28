@@ -2549,7 +2549,11 @@ fn scan_expr_for_stdlib_usage(e: &Expr, out: &mut StdlibErrorUsage) {
         Expr::Call { callee, args, .. } => {
             check_callee_path_for_stdlib_error(callee, out);
             // a `bounded` push at capacity fails with a `CapacityError`
-            if matches!(callee.as_ref(), Expr::Ident(i) if i.name == "push") {
+            // (F.66: written `xs.push(x)`, or the call the snapshot writes
+            // for it)
+            if hale_syntax::bounded_ops::op_of_callee(callee) == Some("push")
+                || matches!(callee.as_ref(), Expr::Field { name, .. } if name.name == "push")
+            {
                 out.reached.insert("CapacityError".to_string());
             }
             scan_expr_for_stdlib_usage(callee, out);

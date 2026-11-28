@@ -362,7 +362,7 @@ fn what_an_iteration_hands_on_survives_it_under_asan() {
 /// a read of a freed iteration is a report.
 const HANDED_OUT: &str = r#"
 type Bag { items: bounded[Bytes; 8]; }
-fn keep(bag: Bag, piece: Bytes) { push(bag.items, piece) or discard; }
+fn keep(bag: Bag, piece: Bytes) { bag.items.push(piece) or discard; }
 locus Hand {
     run() {
         let buf = std::bytes::BytesBuilder { initial_cap: 64 };
@@ -374,7 +374,7 @@ locus Hand {
             keep(outer, piece);
             i = i + 1;
         }
-        println("flat=", len(at(outer.items, 0) or b""), " ", std::str::from_bytes(at(outer.items, 2) or b""));
+        println("flat=", len(outer.items.at(0) or b""), " ", std::str::from_bytes(outer.items.at(2) or b""));
         let nested = Bag { };
         let mut j = 0;
         while j < 2 {
@@ -387,7 +387,7 @@ locus Hand {
             }
             j = j + 1;
         }
-        println("nested=", len(at(nested.items, 0) or b""), " ", len(at(nested.items, 3) or b""));
+        println("nested=", len(nested.items.at(0) or b""), " ", len(nested.items.at(3) or b""));
         let aliased = Bag { };
         let mut n = 0;
         while n < 2 {
@@ -396,7 +396,7 @@ locus Hand {
             keep(o, piece);
             n = n + 1;
         }
-        println("aliased=", len(at(aliased.items, 1) or b""));
+        println("aliased=", len(aliased.items.at(1) or b""));
     }
 }
 
@@ -417,7 +417,7 @@ const HANDED_OUT_OUT: &[&str] = &["flat=8 abcdefgh", "nested=9 12", "aliased=0"]
 /// per-iteration reclaim lived as long as `run()` did. Flat and nested.
 const CALLED_THROUGH: &str = r#"
 type Bag { items: bounded[Bytes; 8]; }
-fn keep(bag: Bag, piece: Bytes) { push(bag.items, piece) or discard; }
+fn keep(bag: Bag, piece: Bytes) { bag.items.push(piece) or discard; }
 locus Probe {
     params {
         callback: fn(Bag, Bytes) = keep;
@@ -433,7 +433,7 @@ locus Probe {
             self.callback(outer, piece);
             i = i + 1;
         }
-        println("callback=", std::str::from_bytes(at(outer.items, 2) or b""));
+        println("callback=", std::str::from_bytes(outer.items.at(2) or b""));
         let nested = Bag { };
         let mut j = 0;
         while j < 2 {
@@ -446,7 +446,7 @@ locus Probe {
             }
             j = j + 1;
         }
-        println("nested=", len(at(nested.items, 3) or b""));
+        println("nested=", len(nested.items.at(3) or b""));
         let mut n = 0;
         while n < 2 {
             buf.append_u8(106);
@@ -454,7 +454,7 @@ locus Probe {
             keep(self.bag, piece);
             n = n + 1;
         }
-        println("self_field=", std::str::from_bytes(at(self.bag.items, 1) or b""));
+        println("self_field=", std::str::from_bytes(self.bag.items.at(1) or b""));
     }
 }
 
@@ -724,7 +724,7 @@ fn summary_of(r: Row) -> Sum {
 fn summaries(rs: Rows) -> Out {
     let mut out = Out { };
     for r in rs.items {
-        push(out.items, summary_of(r)) or discard;
+        out.items.push(summary_of(r)) or discard;
     }
     return out;
 }
@@ -734,14 +734,14 @@ fn round(k: Int) -> Int {
     let mut j = 0;
     while j < 32 {
         let mut r = Row { id: f"row-{k}-{j}" };
-        push(r.tags, Tag { name: f"t{j}" }) or discard;
-        push(rs.items, r) or discard;
+        r.tags.push(Tag { name: f"t{j}" }) or discard;
+        rs.items.push(r) or discard;
         j = j + 1;
     }
     let out = summaries(rs);
     let mut n = 0;
     for s in out.items {
-        n = n + len(s.id) + count(s.tags);
+        n = n + len(s.id) + s.tags.count();
     }
     return n;
 }
@@ -810,7 +810,7 @@ fn main() {
     let mut r = Row { id: "r" };
     let mut j = 0;
     while j < 4 {
-        push(r.tags, Tag { name: f"t{j}", meta: Meta { note: f"n{j}" } }) or discard;
+        r.tags.push(Tag { name: f"t{j}", meta: Meta { note: f"n{j}" } }) or discard;
         j = j + 1;
     }
     let mut total = 0;
@@ -818,7 +818,7 @@ fn main() {
     while i < 50000 {
         let mut q = Row { id: "q" };
         q.tags = r.tags;
-        total = total + count(q.tags);
+        total = total + q.tags.count();
         i = i + 1;
     }
     println(total);
@@ -859,8 +859,8 @@ locus Keeper {
         row: Row = Row { };
     }
     fn keep(s: String) { self.last = s; self.n = self.n + 1; }
-    fn add(t: Tag) { push(self.tags, t) or discard; }
-    fn first() -> String { return (at(self.tags, 0) or Tag { }).name; }
+    fn add(t: Tag) { self.tags.push(t) or discard; }
+    fn first() -> String { return (self.tags.at(0) or Tag { }).name; }
 }
 
 @form(vec)
@@ -890,7 +890,7 @@ fn main() {
     let sink = Sink { };
     let p = Pub { };
     let mut src = Row { id: "src" };
-    push(src.tags, Tag { name: f"s{1}" }) or discard;
+    src.tags.push(Tag { name: f"s{1}" }) or discard;
     let mut kept = 0;
     let mut i = 0;
     while i < 50 {
@@ -898,7 +898,7 @@ fn main() {
         k.direct = f"direct-{i}";
         if i < 8 { k.add(Tag { name: f"tag-{i}" }); }
         let mut r = Row { id: label(i) };
-        push(r.tags, Tag { name: f"rt-{i}" }) or discard;
+        r.tags.push(Tag { name: f"rt-{i}" }) or discard;
         k.row = r;
         k.row.tags = src.tags;
         names.push(f"name-{i}");
@@ -917,7 +917,7 @@ fn main() {
     }
     std::time::sleep(50ms);
     println("last=", k.last, " direct=", k.direct, " n=", k.n);
-    println("first=", k.first(), " row=", k.row.id, " row_tag=", (at(k.row.tags, 0) or Tag { }).name);
+    println("first=", k.first(), " row=", k.row.id, " row_tag=", (k.row.tags.at(0) or Tag { }).name);
     println("names=", names.len(), " ", names.get(0) or "none", " ", names.get(49) or "none");
     println("got=", sink.got, " seen=", sink.seen, " kept=", kept);
     let mut n = 0;
@@ -1264,7 +1264,7 @@ fn feed(k: Keeper, names: Names, reg: Reg, n: Int) {
         k.keep(f"fed-{i}");
         names.push(f"nm-{i}");
         let mut e = Entry { name: f"e-{i}" };
-        push(e.tags, Tag { name: f"et-{i}" }) or discard;
+        e.tags.push(Tag { name: f"et-{i}" }) or discard;
         reg.add(e);
         i = i + 1;
     }
@@ -1284,7 +1284,7 @@ fn find_entry(n: Int) -> Entry {
     let mut i = 0;
     while i < 100 {
         let mut e = Entry { name: f"entry-{i}" };
-        push(e.tags, Tag { name: f"tag-{i}" }) or discard;
+        e.tags.push(Tag { name: f"tag-{i}" }) or discard;
         if i == n { return e; }
         i = i + 1;
     }
@@ -1343,10 +1343,10 @@ fn main() {
     let names = Names { };
     let reg = Reg { };
     feed(k, names, reg, 30);
-    println("fed ", k.last, " ", k.n, " ", names.len(), " ", names.get(29) or "?", " ", reg.last.name, " ", (at(reg.last.tags, 0) or Tag { }).name);
+    println("fed ", k.last, " ", k.n, " ", names.len(), " ", names.get(29) or "?", " ", reg.last.name, " ", (reg.last.tags.at(0) or Tag { }).name);
     println(find(42));
     let e = find_entry(17);
-    println(e.name, " ", (at(e.tags, 0) or Tag { }).name);
+    println(e.name, " ", (e.tags.at(0) or Tag { }).name);
     println(check(9) or shown(err));
     println(check(500) or shown(err));
     println("depth ", depth(4));

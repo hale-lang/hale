@@ -35,18 +35,18 @@ main locus App {
             _ -> { std::test::assert(false, "the circle"); },
         }
 
-        push(self.seen, Color::Green) or { };
-        push(self.seen, Color::Blue) or { };
+        self.seen.push(Color::Green) or { };
+        self.seen.push(Color::Blue) or { };
         let mut refused = false;
-        push(self.seen, Color::Red) or { refused = true; };
+        self.seen.push(Color::Red) or { refused = true; };
         std::test::assert(refused, "a full buffer refuses the third");
         std::test::assert(
-            (at(self.seen, 1) or Color::Red) == Color::Blue,
+            (self.seen.at(1) or Color::Red) == Color::Blue,
             "a tag read back is the one pushed",
         );
-        set(self.seen, 0, Color::Red) or { };
+        self.seen.set(0, Color::Red) or { };
         std::test::assert(
-            (at(self.seen, 0) or Color::Green) == Color::Red,
+            (self.seen.at(0) or Color::Green) == Color::Red,
             "set overwrites a live slot",
         );
         let mut n = 0;
@@ -56,11 +56,11 @@ main locus App {
         std::test::assert_eq_int(n, 2, "iteration walks the live tags");
 
         let mut p = Palette { };
-        push(p.picks, Color::Blue) or { };
+        p.picks.push(Color::Blue) or { };
         let copy = p;
-        std::test::assert_eq_int(count(copy.picks), 1, "a whole-struct copy carries the tags");
+        std::test::assert_eq_int(copy.picks.count(), 1, "a whole-struct copy carries the tags");
         std::test::assert_eq_str(
-            to_string(at(copy.picks, 0) or Color::Red),
+            to_string(copy.picks.at(0) or Color::Red),
             "Color::Blue",
             "and prints them",
         );

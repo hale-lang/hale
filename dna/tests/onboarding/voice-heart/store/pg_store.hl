@@ -223,7 +223,7 @@ locus PgStore {
             let nl = line_end(v, start);
             let line = std::str::trim(std::str::slice(v, start, nl));
             start = nl + 1;
-            if len(line) > 0 { push(out.rows, model_row(line)) or discard; }
+            if len(line) > 0 { out.rows.push(model_row(line)) or discard; }
         }
         return out;
     }
@@ -284,7 +284,7 @@ locus PgStore {
             let nl = line_end(v, start);
             let line = std::str::trim(std::str::slice(v, start, nl));
             start = nl + 1;
-            if len(line) > 0 { push(out.rows, project_row(line)) or discard; }
+            if len(line) > 0 { out.rows.push(project_row(line)) or discard; }
         }
         return out;
     }
@@ -421,7 +421,7 @@ locus PgStore {
             let nl = line_end(v, start);
             let line = std::str::trim(std::str::slice(v, start, nl));
             start = nl + 1;
-            if len(line) > 0 { push(out.rows, key_row(line)) or discard; }
+            if len(line) > 0 { out.rows.push(key_row(line)) or discard; }
         }
         return out;
     }
@@ -502,7 +502,7 @@ locus PgStore {
             let nl = line_end(v, start);
             let line = std::str::trim(std::str::slice(v, start, nl));
             start = nl + 1;
-            if len(line) > 0 { push(out.rows, account_row(line)) or discard; }
+            if len(line) > 0 { out.rows.push(account_row(line)) or discard; }
         }
         return out;
     }
@@ -572,7 +572,7 @@ locus PgStore {
             let nl = line_end(v, start);
             let line = std::str::trim(std::str::slice(v, start, nl));
             start = nl + 1;
-            if len(line) > 0 { push(out.rows, node_row(line)) or discard; }
+            if len(line) > 0 { out.rows.push(node_row(line)) or discard; }
         }
         return out;
     }
@@ -634,7 +634,7 @@ locus PgStore {
             let nl = line_end(v, start);
             let line = std::str::trim(std::str::slice(v, start, nl));
             start = nl + 1;
-            if len(line) > 0 { push(out.rows, seat_row(line)) or discard; }
+            if len(line) > 0 { out.rows.push(seat_row(line)) or discard; }
         }
         return out;
     }
@@ -743,12 +743,12 @@ locus PgStore {
             let line = std::str::trim(std::str::slice(v, start, nl));
             start = nl + 1;
             if len(line) == 0 { continue; }
-            if count(out.rows) >= limit {
+            if out.rows.count() >= limit {
                 out.more = true;
                 return out;
             }
             let id = std::json::find_int_field(line, "id");
-            push(out.rows, ChangeRow {
+            out.rows.push(ChangeRow {
                 seq: id,
                 id: "chg_" + pad(id, 6),
                 at: pg_time(pg_text(line, "at")),
@@ -849,7 +849,7 @@ locus PgStore {
             start = nl + 1;
             if len(line) == 0 { continue; }
             let seat = pg_text(line, "seat");
-            push(out.rows, SeatStateRow {
+            out.rows.push(SeatStateRow {
                 ref: node + "/" + seat,
                 node: node,
                 seat: seat,
@@ -1127,7 +1127,7 @@ fn pg_names(raw: String) -> Names {
     while !it.done {
         let e = std::str::trim(it.element);
         if len(e) >= 2 && std::str::starts_with(e, "\"") {
-            push(out.items, std::json::unescape_string(e[1..(len(e) - 1)])) or discard;
+            out.items.push(std::json::unescape_string(e[1..(len(e) - 1)])) or discard;
         }
         it = std::json::array_next(it);
     }
@@ -1156,7 +1156,7 @@ fn pg_limits(json: String) -> Limits {
     let mut it = std::json::array_first(std::json::find_field_raw(json, "limits"));
     while !it.done {
         let l = it.element;
-        push(out.items, counted(Limit {
+        out.items.push(counted(Limit {
             scope: scope_of(pg_text(l, "scope")),
             model: pg_text(l, "model"),
             account: pg_text(l, "account"),
@@ -1403,8 +1403,7 @@ fn seat_row(j: String) -> SeatRow {
     let mut it = std::json::array_first(std::json::find_field_raw(j, "serves"));
     while !it.done {
         let engine_name = pg_text(it.element, "as");
-        push(
-            serves.items,
+        serves.items.push(
             SeatModel {
                 model: pg_text(it.element, "model"),
                 has_engine_name: len(engine_name) > 0,

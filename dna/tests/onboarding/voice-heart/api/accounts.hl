@@ -63,7 +63,7 @@ locus Accounts {
         for r in rows.rows {
             if q.include_archived || !r.archived {
                 let v = self.view(r) or raise;
-                push(out.data, v) or discard;
+                out.data.push(v) or discard;
             }
         }
         return out;
@@ -193,7 +193,7 @@ locus Accounts {
         let windows = self.store.windows(r.id) or fail store_failed(err);
         v.windows = windows_of(windows).items;
         for s in seats.rows {
-            if s.account == r.id { push(v.seats, s.ref) or discard; }
+            if s.account == r.id { v.seats.push(s.ref) or discard; }
         }
         return v;
     }

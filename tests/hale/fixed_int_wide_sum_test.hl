@@ -17,7 +17,7 @@ fn app_source() -> String {
         fn u32s(xs: [Int; 4]) -> bounded[U32; 8] {
             let mut out: bounded[U32; 8] = [];
             for x in xs {
-                push(out, U32(x) or wrap) or discard;
+                out.push(U32(x) or wrap) or discard;
             }
             return out;
         }
@@ -25,7 +25,7 @@ fn app_source() -> String {
         fn i16s(xs: [Int; 4]) -> bounded[I16; 8] {
             let mut out: bounded[I16; 8] = [];
             for x in xs {
-                push(out, I16(x) or wrap) or discard;
+                out.push(I16(x) or wrap) or discard;
             }
             return out;
         }
@@ -76,7 +76,7 @@ fn app_source() -> String {
         fn indexed_i16(xs: bounded[I16; 8]) -> I16 {
             let mut s: I16 = 0;
             let mut i = 0;
-            while i < count(xs) {
+            while i < xs.count() {
                 s = s + (xs.get(i) or 0);
                 i = i + 1;
             }

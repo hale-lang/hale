@@ -510,10 +510,10 @@ mod tests {
 
     #[test]
     fn a_bounded_write_into_an_outside_record_refuses() {
-        assert!(!reclaims("fn f() { while true { push(last.items, 1) or discard; } }"));
+        assert!(!reclaims("fn f() { while true { last.items.push(1) or discard; } }"));
         // no exemption by name: a fn may be called `push`
-        assert!(!reclaims("fn f() { while true { push(self.items, 1) or discard; } }"));
-        assert!(reclaims("fn f() { while true { let kept = T { }; push(kept.items, 1) or discard; } }"));
+        assert!(!reclaims("fn f() { while true { self.items.push(1) or discard; } }"));
+        assert!(reclaims("fn f() { while true { let kept = T { }; kept.items.push(1) or discard; } }"));
     }
 
     /// The review's counterexample: a free fn handed an outside record
@@ -536,7 +536,7 @@ mod tests {
         // a reading builtin, the body's own values and locus references stay admitted
         assert!(reclaims("fn f() { while true { total = total + len(last); println(last); } }"));
         assert!(reclaims("fn f() { while true { let p = self.buf.snapshot() or b\"\"; h.update(p); keep(p, p); self.s.put(p); } }"));
-        assert!(!reclaims("fn f() { while true { push(self.items, b\"x\") or discard; } }"));
+        assert!(!reclaims("fn f() { while true { self.items.push(b\"x\") or discard; } }"));
     }
 
     /// A body binding of a locus reference is passed whole, never a path
@@ -694,7 +694,7 @@ mod tests {
         // another locus; an element of an outside array or tuple; a match
         // binder over outside storage; an `if` value naming outside
         // storage; a method of a locus handed a field of `self`
-        assert!(!reclaims("fn f() { while true { let p = buf.snapshot() or b\"\"; push(self.bag, p); } }"));
+        assert!(!reclaims("fn f() { while true { let p = buf.snapshot() or b\"\"; self.bag.push(p); } }"));
         assert!(!reclaims("fn f() { while true { let p = buf.snapshot() or b\"\"; keep(h.bag, p); keep(h.bag.items, p); } }"));
         assert!(!reclaims("fn f() { while true { keep(last[0], b\"x\"); } }"));
         assert!(!reclaims("fn f() { while true { keep(last.0, b\"x\"); } }"));

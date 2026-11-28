@@ -496,7 +496,12 @@ impl<'a, 't, 's> World<'a, 't, 's> {
                     Some((*index.get(&root)?, path))
                 };
                 match self.callee(callee, &b) {
-                    Some(c) if (c == "push" && args.len() == 2) || (c == "set" && args.len() == 3) => {
+                    // a `bounded` list's `push` or `set`: the call the
+                    // snapshot wrote for it (F.66)
+                    Some(c)
+                        if matches!(hale_syntax::bounded_ops::op_of_name(&c), Some("push" | "set"))
+                            && args.len() == if c == ".push" { 2 } else { 3 } =>
+                    {
                         if let Some((i, path)) = root_of(&args[0]) {
                             if self.may_write(&f.params[i].1, &path, false) {
                                 out.insert(i);

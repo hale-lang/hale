@@ -84,8 +84,8 @@ fn main() {
         account: "static",
         config: big,
     };
-    push(old.serves.items, st::SeatModel { model: "echo-1" }) or discard;
-    push(old.data_classes.items, "internal") or discard;
+    old.serves.items.push(st::SeatModel { model: "echo-1" }) or discard;
+    old.data_classes.items.push("internal") or discard;
     let stored = e.store.insert_seat(
         old,
         st::ChangeRow {
@@ -167,8 +167,11 @@ fn main() {
         "{\"max_in_flight\": 2, \"engines\": [{\"id\": \"static\", \"kind\": \"static\", \"models\": null, \"config_schema\": "
             + SCHEMA + "}]}",
     ) or api::no_capabilities();
-    std::test::assert(caps.max_in_flight == 2 && count(caps.engines) == 1, "the capabilities read");
-    let engine = at(caps.engines, 0) or api::NodeEngine {
+    std::test::assert(
+        caps.max_in_flight == 2 && caps.engines.count() == 1,
+        "the capabilities read",
+    );
+    let engine = caps.engines.at(0) or api::NodeEngine {
         id: "",
         kind: "",
         config_schema: std::json::Value::null(),

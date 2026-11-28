@@ -40,7 +40,7 @@ type Out { s: Status; shape: Shape; n: Int; }
 
 locus Echo {
     fn on(r: Req) -> Out {
-        return Out { s: r.s, shape: r.shape, n: count(r.many) };
+        return Out { s: r.s, shape: r.shape, n: r.many.count() };
     }
     fn whole(s: Shape) -> Shape { return s; }
     fn maybe(m: Maybe) -> Maybe { return m; }

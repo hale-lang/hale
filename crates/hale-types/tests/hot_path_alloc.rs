@@ -1237,7 +1237,7 @@ fn literal_of(r: Row) -> Sum {
 fn rebuilt(r: Row) -> Sum {
     let mut v = Sum { id: r.id };
     for t in r.tags {
-        push(v.tags, Tag { name: t.name }) or discard;
+        v.tags.push(Tag { name: t.name }) or discard;
     }
     return v;
 }
@@ -1247,22 +1247,22 @@ fn wrap_of(r: Row) -> Wrap {
 fn summaries(rs: Rows) -> Out {
     let mut out = Out { };
     for r in rs.items {
-        push(out.items, summary_of(r)) or discard;
-        push(out.items, literal_of(r)) or discard;
+        out.items.push(summary_of(r)) or discard;
+        out.items.push(literal_of(r)) or discard;
     }
     return out;
 }
 fn fresh(rs: Rows) -> Out {
     let mut out = Out { };
     for r in rs.items {
-        push(out.items, rebuilt(r)) or discard;
+        out.items.push(rebuilt(r)) or discard;
     }
     return out;
 }
 fn wraps(rs: Rows) -> Wraps {
     let mut out = Wraps { };
     for r in rs.items {
-        push(out.items, wrap_of(r)) or discard;
+        out.items.push(wrap_of(r)) or discard;
     }
     return out;
 }
@@ -1270,18 +1270,18 @@ fn named(rs: Rows, t: Tag) -> Row {
     let mut acc = Row { };
     for r in rs.items {
         let mut k = Tag { name: r.id };
-        push(acc.tags, k) or discard;
+        acc.tags.push(k) or discard;
         k.name = "after";
-        push(acc.tags, t) or discard;
+        acc.tags.push(t) or discard;
     }
     return acc;
 }
 fn main() {
     let mut rs = Rows { };
     let mut r = Row { id: "a" };
-    push(r.tags, Tag { name: "t" }) or discard;
-    push(rs.items, r) or discard;
-    println(count(summaries(rs).items), count(fresh(rs).items), count(wraps(rs).items), count(named(rs, Tag { }).tags));
+    r.tags.push(Tag { name: "t" }) or discard;
+    rs.items.push(r) or discard;
+    println(summaries(rs).items.count(), fresh(rs).items.count(), wraps(rs).items.count(), named(rs, Tag { }).tags.count());
 }
 "#;
     let config = Config { hot_path_advisory: true, ..Config::check(true, false) };
@@ -1347,20 +1347,20 @@ fn by_payload(r: R) -> S { return S { n: r.n, st: r.st, t: r.t, pe: r.pe }; }
 fn build(rs: Rs) -> Ss {
     let mut out = Ss { };
     for r in rs.items {
-        push(out.items, by_enum(r)) or discard;
-        push(out.items, by_match(r)) or discard;
-        push(out.items, by_int(r)) or discard;
-        push(out.items, by_time(r)) or discard;
-        push(out.items, by_record(r)) or discard;
-        push(out.items, by_string(r)) or discard;
-        push(out.items, by_payload(r)) or discard;
+        out.items.push(by_enum(r)) or discard;
+        out.items.push(by_match(r)) or discard;
+        out.items.push(by_int(r)) or discard;
+        out.items.push(by_time(r)) or discard;
+        out.items.push(by_record(r)) or discard;
+        out.items.push(by_string(r)) or discard;
+        out.items.push(by_payload(r)) or discard;
     }
     return out;
 }
 fn main() {
     let mut rs = Rs { };
-    push(rs.items, R { n: 1, st: St::a, t: `2026-05-08T12:00:00Z`, pe: Pe::a }) or discard;
-    println(to_string(count(build(rs).items)));
+    rs.items.push(R { n: 1, st: St::a, t: `2026-05-08T12:00:00Z`, pe: Pe::a }) or discard;
+    println(to_string(build(rs).items.count()));
 }
 "#;
     let config = Config { hot_path_advisory: true, ..Config::check(true, false) };

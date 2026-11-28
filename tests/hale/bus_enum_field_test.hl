@@ -32,7 +32,7 @@ locus Worker {
         if m.label == "x" { ok = ok + 2; }
         if m.last == Status::Gone { ok = ok + 4; }
         if m.inner.s == Status::Gone && m.inner.n == 5 { ok = ok + 8; }
-        if count(m.tags) == 1 && (at(m.tags, 0) or Status::Up) == Status::Gone { ok = ok + 16; }
+        if m.tags.count() == 1 && (m.tags.at(0) or Status::Up) == Status::Gone { ok = ok + 16; }
         Seens <- Seen { ok: ok };
     }
 }
@@ -51,7 +51,7 @@ main locus App {
             last: Status::Gone,
             inner: Inner { s: Status::Gone, n: 5 },
         };
-        push(m.tags, Status::Gone) or { };
+        m.tags.push(Status::Gone) or { };
         Events <- m;
         std::time::sleep(300ms);
         std::test::assert_eq_int(self.seen, 31, "every enum field arrived as it was sent");

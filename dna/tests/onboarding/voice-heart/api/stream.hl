@@ -264,7 +264,7 @@ fn attempt_event(out: EventStream, s: StreamState, a: Attempt, next_seat: String
 
 fn attempts_of(a: Attempt) -> Attempts {
     let mut out = Attempts { };
-    push(out.items, a) or discard;
+    out.items.push(a) or discard;
     return out;
 }
 

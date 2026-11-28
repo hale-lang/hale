@@ -23,9 +23,9 @@ fn main() {
     // the handlers, called as their rows are
     let p = api::Probes { store: st::MemoryStore { } };
     let r = p.readiness();
-    let store = at(r.checks, 0) or api::Check { status: api::HealthStatus::unavailable };
+    let store = r.checks.at(0) or api::Check { status: api::HealthStatus::unavailable };
     std::test::assert(
-        count(r.checks) == 1 && store.name == "store" && store.status == api::HealthStatus::ok,
+        r.checks.count() == 1 && store.name == "store" && store.status == api::HealthStatus::ok,
         "a memory store is always ready",
     );
 
@@ -40,10 +40,10 @@ fn main() {
     let back = api::Health::api_decode(
         "{\"status\": \"unavailable\", \"checks\": {\"store\": \"unavailable\", \"nats\": \"ok\"}}",
     ) or api::Health { status: api::HealthStatus::ok };
-    let first = at(back.checks, 0) or api::Check { status: api::HealthStatus::ok };
-    let second = at(back.checks, 1) or api::Check { status: api::HealthStatus::unavailable };
+    let first = back.checks.at(0) or api::Check { status: api::HealthStatus::ok };
+    let second = back.checks.at(1) or api::Check { status: api::HealthStatus::unavailable };
     std::test::assert(
-        count(back.checks) == 2
+        back.checks.count() == 2
             && first.name == "store"
             && first.status == api::HealthStatus::unavailable
             && second.name == "nats"

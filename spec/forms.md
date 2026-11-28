@@ -414,8 +414,12 @@ So `v.push(x) or discard` is refused, as an `or` on any call that
 cannot fail is: an `or` says a failure is handled, and there is none
 to handle. A collection operation is fallible exactly when it can
 fail — `get`, `set` and `pop` miss past the length, a `bounded[T;
-N]`'s `push(f, x)` is full at `N` (`fallible(CapacityError)`), and a
-vec's `push` grows. The refusal names the method and says so (GH
+N]`'s `f.push(x)` is full at `N` (`fallible(CapacityError)`), and a
+vec's `push` grows. The two collections spell each shared verb the
+same way, as a method on the collection (`v.push(x)`, `f.push(x)`,
+`v.clear()`, `f.clear()`; decisions F.66, where a `bounded`'s
+operations stopped being free calls); what differs is whether it can
+fail. The refusal names the method and says so (GH
 #1948, 2026-11-15): "\`v.push(…)\` is not fallible (it returns
 \`()\`); drop the \`or\` clause: a \`@form(vec)\` grows to hold what
 is pushed …". It used to say only that the left side was not

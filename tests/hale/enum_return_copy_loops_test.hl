@@ -30,7 +30,7 @@ fn shelf(json: String) -> Shelf {
     let text = std::json::find_field_raw(json, "books");
     let mut at = std::json::array_first_span(text);
     while !at.done {
-        push(r.books, book(text[at.cur_start..at.cur_end])) or discard;
+        r.books.push(book(text[at.cur_start..at.cur_end])) or discard;
         at = std::json::array_next_span(at, text);
     }
     return r;
@@ -49,8 +49,8 @@ fn main() {
     let body = "{\"books\":[{\"id\":1,\"title\":\"Kim\"},{\"id\":2,\"title\":\"Emma\"}],\"label\":\"front\"}";
     match member(0, body) {
         Outcome::Result(s) -> {
-            std::test::assert_eq_int(count(s.books), 2, "both books came back");
-            let second = at(s.books, 1) or Book { id: 0, title: "" };
+            std::test::assert_eq_int(s.books.count(), 2, "both books came back");
+            let second = s.books.at(1) or Book { id: 0, title: "" };
             std::test::assert_eq_str(second.title, "Emma", "the second book's title");
             std::test::assert_eq_str(s.label, "front", "the label");
         },

@@ -545,14 +545,14 @@ fn a_record_argument_the_callee_fills_stays_the_callers() {
         fn make() -> C { return C { }; }
         fn fill(p: P, cb: fn(Int) -> Int) -> Bool {
             let n = cb(1);
-            clear(p.vals);
-            push(p.vals, std::str::upper("filled")) or raise;
+            p.vals.clear();
+            p.vals.push(std::str::upper("filled")) or raise;
             return true;
         }
         fn hold(mk: fn() -> C) -> Int {
             let cur = mk();
             let ok = fill(cur.p, one);
-            return count(cur.p.vals);
+            return cur.p.vals.count();
         }
         fn main() { println("count=" + to_string(hold(make))); }
     "#;

@@ -496,7 +496,7 @@ fn claim_a_bounded_lives_in_its_holder() {
     ));
     assert!(
         len.iter()
-            .any(|m| m.contains("a `bounded`'s live count is `count(x)`")),
+            .any(|m| m.contains("a `bounded`'s live count is `x.count()`")),
         "spec/styleguide.md C9 says `len` of a bounded is refused for \
          `count`: {:?}",
         len
@@ -513,7 +513,7 @@ fn claim_a_bounded_lives_in_its_holder() {
         long
     );
     let through = build_errs(&format!(
-        "{row}fn fill(r: Row) {{ push(r.names, \"a\") or discard; }}\n\
+        "{row}fn fill(r: Row) {{ r.names.push(\"a\") or discard; }}\n\
          locus L {{ params {{ row: Row = Row {{ }}; }} fn go() {{ fill(self.row); }} }}\n\
          fn main() {{ let l = L {{ }}; l.go(); }}"
     ));

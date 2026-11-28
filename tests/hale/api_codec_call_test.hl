@@ -47,7 +47,7 @@ fn main() {
         std::test::assert(false, "a valid order: " + err.kind + " " + err.field);
         return;
     };
-    std::test::assert_eq_int(count(o.lines), 2, "the lines");
+    std::test::assert_eq_int(o.lines.count(), 2, "the lines");
     std::test::assert(o.total == 1250 * 1cent, "a quantity by its count");
     std::test::assert(!o.has_note, "an absent optional field");
     std::test::assert_eq_str(Order::api_encode(o), text, "written back as it was read");
@@ -147,7 +147,7 @@ fn main() {
         return;
     };
     std::test::assert(full.has_spare, "a present optional map");
-    std::test::assert_eq_int(count(full.spare), 2, "its entries");
+    std::test::assert_eq_int(full.spare.count(), 2, "its entries");
     std::test::assert_eq_str(
         Desk::api_encode(full),
         "{\"status\":\"Open\",\"checks\":{},\"spare\":{\"a\":{\"ok\":false},\"b\":{\"ok\":true}}}",

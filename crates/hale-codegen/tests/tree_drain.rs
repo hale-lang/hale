@@ -203,10 +203,10 @@ const STORE_AND_PUB: &str = r#"
     locus Store {
         params { items: bounded[Rec; 16]; }
         bus { subscribe Recs as on_rec; subscribe Gos as on_go; }
-        fn on_rec(r: Rec) { push(self.items, r) or discard; }
+        fn on_rec(r: Rec) { self.items.push(r) or discard; }
         fn on_go(g: Go) {
             for x in self.items { println("stored=" + x.name); }
-            println("count=" + to_string(count(self.items)));
+            println("count=" + to_string(self.items.count()));
         }
     }
     locus Pub {

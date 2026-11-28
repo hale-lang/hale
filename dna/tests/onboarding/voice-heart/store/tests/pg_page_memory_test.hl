@@ -30,7 +30,7 @@ fn main() {
     std::test::assert(before > 0, "the peak is readable from /proc/self/status");
     let page = pg.changes(st::ChangeQuery { limit: 1000 }) or st::ChangeRows { };
     let after = peak_kb();
-    std::test::assert_eq_int(count(page.rows), 1000, "a full page");
+    std::test::assert_eq_int(page.rows.count(), 1000, "a full page");
     std::test::assert(
         after - before < 32768,
         "the page grew the peak by " + to_string(after - before) + " kB; under 32 MB is linear",

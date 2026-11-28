@@ -20,11 +20,11 @@ type Chain {
 fn tree() -> Node {
     let mut leaf = Node { name: "leaf" };
     let mut mid = Node { name: "mid" };
-    push(mid.kids, leaf) or {
+    mid.kids.push(leaf) or {
         return mid;
     };
     let mut root = Node { name: "root" };
-    push(root.kids, mid) or {
+    root.kids.push(mid) or {
         return root;
     };
     return root;
@@ -55,17 +55,17 @@ locus Keeper {
     }
     fn keep(n: Node) -> Int {
         self.root = n;
-        return count(self.root.kids);
+        return self.root.kids.count();
     }
 }
 
 fn main() {
     let root = tree();
     let copy = root;
-    let mid = at(copy.kids, 0) or Node { };
-    let leaf = at(mid.kids, 0) or Node { };
+    let mid = copy.kids.at(0) or Node { };
+    let leaf = mid.kids.at(0) or Node { };
     std::test::assert_eq_str(leaf.name, "leaf", "two levels down a copied, returned tree");
-    std::test::assert_eq_int(count(leaf.kids), 0, "the leaf holds none");
+    std::test::assert_eq_int(leaf.kids.count(), 0, "the leaf holds none");
 
     let k = Keeper { };
     std::test::assert_eq_int(k.keep(root), 1, "stored into a locus's field");

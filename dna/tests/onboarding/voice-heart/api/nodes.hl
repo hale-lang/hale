@@ -206,7 +206,7 @@ locus Nodes {
         let l = self.list_read() or raise;
         let mut out = NodeList { };
         for n in l.data {
-            push(out.data, node_of_read(n) or raise) or discard;
+            out.data.push(node_of_read(n) or raise) or discard;
         }
         return out;
     }
@@ -242,7 +242,7 @@ locus Nodes {
         let mut out = NodeReadList { };
         for r in rows.rows {
             let v = self.view(r) or raise;
-            push(out.data, v) or discard;
+            out.data.push(v) or discard;
         }
         return out;
     }
@@ -419,7 +419,7 @@ locus Nodes {
         for s in seats.rows {
             if s.node == r.id {
                 let sv = seat_view(self.store, s, r) or raise;
-                push(v.seats, sv) or discard;
+                v.seats.push(sv) or discard;
             }
         }
         return v;
@@ -440,7 +440,7 @@ locus Seats {
         let l = self.list_read(r) or raise;
         let mut out = SeatList { };
         for v in l.data {
-            push(out.data, seat_view_of(v) or raise) or discard;
+            out.data.push(seat_view_of(v) or raise) or discard;
         }
         return out;
     }
@@ -473,7 +473,7 @@ locus Seats {
         for s in seats.rows {
             if s.node == r.node {
                 let v = seat_view(self.store, s, n) or raise;
-                push(out.data, v) or discard;
+                out.data.push(v) or discard;
             }
         }
         return out;
@@ -513,8 +513,8 @@ locus Seats {
         };
         row.serves.items = c.serves;
         row.data_classes.items = c.data_classes;
-        if count(row.data_classes.items) == 0 {
-            push(row.data_classes.items, "internal") or discard;
+        if row.data_classes.items.count() == 0 {
+            row.data_classes.items.push("internal") or discard;
         }
         self.check(row) or raise;
         let held = self.store.seats() or fail store_failed(err);
@@ -604,7 +604,7 @@ locus Seats {
         if len(s.engine) == 0 {
             fail invalid("`engine` names one of the node's engines", "engine");
         }
-        if count(s.serves.items) == 0 {
+        if s.serves.items.count() == 0 {
             fail invalid("`serves` names at least one model", "serves");
         }
         if s.concurrency < 1 { fail invalid("`concurrency` is at least 1", "concurrency"); }
@@ -705,7 +705,7 @@ fn node_of_read(r: NodeRead) -> Node fallible(ApiError) {
         enrollment_token: r.enrollment_token,
     };
     for s in r.seats {
-        push(n.seats, seat_view_of(s) or raise) or discard;
+        n.seats.push(seat_view_of(s) or raise) or discard;
     }
     return n;
 }
@@ -744,10 +744,9 @@ fn seat_view(store: st::Store, s: st::SeatRow, n: st::NodeRow) -> SeatRead falli
         }
     }
     if n.revoked {
-        push(v.problems, "node " + n.id + " is revoked") or discard;
+        v.problems.push("node " + n.id + " is revoked") or discard;
     } else if !f.present {
-        push(
-            v.problems,
+        v.problems.push(
             "node " + n.id + " has not connected, so it has declared no engines to check engine "
                 + s.engine + " against",
         ) or discard;
@@ -759,8 +758,7 @@ fn seat_view(store: st::Store, s: st::SeatRow, n: st::NodeRow) -> SeatRead falli
                 offered = true;
                 for field in e.required.items {
                     if kind_of(s.config, field) == "missing" {
-                        push(
-                            v.problems,
+                        v.problems.push(
                             "config has no " + field + ", which engine " + s.engine + " requires",
                         ) or discard;
                     }
@@ -768,19 +766,19 @@ fn seat_view(store: st::Store, s: st::SeatRow, n: st::NodeRow) -> SeatRead falli
             }
         }
         if !offered {
-            push(v.problems, "node " + n.id + " does not offer engine " + s.engine) or discard;
+            v.problems.push("node " + n.id + " does not offer engine " + s.engine) or discard;
         }
     }
     let a = store.account(s.account) or fail store_failed(err);
     if !a.present {
-        push(v.problems, "no account " + s.account) or discard;
+        v.problems.push("no account " + s.account) or discard;
     } else if a.archived {
-        push(v.problems, "account " + s.account + " is archived") or discard;
+        v.problems.push("account " + s.account + " is archived") or discard;
     }
     for m in s.serves.items {
         let row = store.model(m.model) or fail store_failed(err);
         if !row.present || row.removed {
-            push(v.problems, "model " + m.model + " is not in the catalog") or discard;
+            v.problems.push("model " + m.model + " is not in the catalog") or discard;
         }
     }
     return v;
@@ -826,7 +824,7 @@ fn serves_field(body: String) -> st::SeatModels fallible(ApiError) {
             has_engine_name: len(engine_name) > 0,
             engine_name: engine_name,
         };
-        push(out.items, m) or fail invalid("`serves` holds at most 16 models", "serves");
+        out.items.push(m) or fail invalid("`serves` holds at most 16 models", "serves");
         it = std::json::array_next(it);
     }
     return out;

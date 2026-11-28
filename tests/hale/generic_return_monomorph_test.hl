@@ -14,8 +14,8 @@ fn nested<T>(x: T) -> Box<Box<T>> { return Box { v: Box { v: x } }; }
 
 fn main() {
     let q = Quote { };
-    push(q.fills, 0.001d) or discard;
-    let b = box_of(at(q.fills, 0) or 0.0d);
+    q.fills.push(0.001d) or discard;
+    let b = box_of(q.fills.at(0) or 0.0d);
     let f = b.v;
     std::test::assert(f == 0.001d, "a Decimal<4> through a generic result takes a literal's scale");
     std::test::assert_eq_str("" + f, "0.001", "and prints as a Decimal<4> does");

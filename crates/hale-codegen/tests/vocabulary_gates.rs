@@ -343,34 +343,34 @@ const STATEMENT_POSITION_PROGRAMS: &[(&str, &str)] = &[
     (
         "count",
         "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    count(b.vals);\n}\n",
+         fn main() {\n    let b = B { };\n    b.vals.count();\n}\n",
     ),
     (
         "clear",
         "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    clear(b.vals);\n}\n",
+         fn main() {\n    let b = B { };\n    b.vals.clear();\n}\n",
     ),
     (
         "truncate",
         "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    truncate(b.vals, 1);\n}\n",
+         fn main() {\n    let b = B { };\n    b.vals.truncate(1);\n}\n",
     ),
     (
         "push",
         "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    push(b.vals, 7) or raise;\n}\n",
+         fn main() {\n    let b = B { };\n    b.vals.push(7) or raise;\n}\n",
     ),
     (
         "at",
         "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    push(b.vals, 7) or raise;\n    \
-         at(b.vals, 0) or 0;\n}\n",
+         fn main() {\n    let b = B { };\n    b.vals.push(7) or raise;\n    \
+         b.vals.at(0) or 0;\n}\n",
     ),
     (
         "set",
         "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    push(b.vals, 7) or raise;\n    \
-         set(b.vals, 0, 9) or raise;\n}\n",
+         fn main() {\n    let b = B { };\n    b.vals.push(7) or raise;\n    \
+         b.vals.set(0, 9) or raise;\n}\n",
     ),
 ];
 

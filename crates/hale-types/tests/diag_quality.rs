@@ -579,9 +579,9 @@ fn an_element_stored_through_a_parameters_place_is_refused_where_it_cannot_last(
     let ds = diags(
         r#"
         type Row { xs: bounded[String; 4]; n: bounded[Int; 4]; }
-        fn fill(r: Row, k: Int) { push(r.xs, "x" + to_string(k)) or raise; }
+        fn fill(r: Row, k: Int) { r.xs.push("x" + to_string(k)) or raise; }
         fn relay(r: Row, k: Int) { fill(r, k); }
-        fn ints(r: Row) { push(r.n, 1) or raise; }
+        fn ints(r: Row) { r.n.push(1) or raise; }
         locus L {
             params { row: Row = Row { }; }
             fn put(k: Int) {
@@ -595,7 +595,7 @@ fn an_element_stored_through_a_parameters_place_is_refused_where_it_cannot_last(
                 self.row = mine;
             }
             fn through(r: Row, k: Int) {
-                set(r.xs, 0, "m" + to_string(k)) or raise;
+                r.xs.set(0, "m" + to_string(k)) or raise;
             }
         }
         fn main() { }
@@ -653,7 +653,7 @@ fn a_parameter_place_writer_is_found_through_aliases_and_fn_values() {
         r#"
         type Text = String;
         type Row { xs: bounded[Text; 4]; }
-        fn fill(r: Row) { push(r.xs, "fresh" + to_string(1)) or raise; }
+        fn fill(r: Row) { r.xs.push("fresh" + to_string(1)) or raise; }
         locus L { params { row: Row = Row { }; } fn put() { fill(self.row); } }
         fn main() { }
     "#,
@@ -663,7 +663,7 @@ fn a_parameter_place_writer_is_found_through_aliases_and_fn_values() {
         r#"
         type Items = bounded[String; 4];
         type Row { xs: Items; }
-        fn fill(r: Row) { push(r.xs, "fresh" + to_string(1)) or raise; }
+        fn fill(r: Row) { r.xs.push("fresh" + to_string(1)) or raise; }
         locus L { params { row: Row = Row { }; } fn put() { fill(self.row); } }
         fn main() { }
     "#,
@@ -672,7 +672,7 @@ fn a_parameter_place_writer_is_found_through_aliases_and_fn_values() {
     refused(
         r#"
         type Row { xs: bounded[String; 4]; }
-        fn fill(r: Row) { push(r.xs, "fresh" + to_string(1)) or raise; }
+        fn fill(r: Row) { r.xs.push("fresh" + to_string(1)) or raise; }
         locus L { params { row: Row = Row { }; } fn put() { let f = fill; f(self.row); } }
         fn main() { }
     "#,
@@ -683,7 +683,7 @@ fn a_parameter_place_writer_is_found_through_aliases_and_fn_values() {
         type Row { xs: bounded[String; 4]; }
         fn apply(g: fn (Row) -> (), r: Row) { g(r); }
         locus L { params { row: Row = Row { }; } fn put() { apply(fill_one, self.row); } }
-        fn fill_one(r: Row) { push(r.xs, "x") or raise; }
+        fn fill_one(r: Row) { r.xs.push("x") or raise; }
         fn main() { }
     "#,
         "a call through a fn the check cannot name",
@@ -691,7 +691,7 @@ fn a_parameter_place_writer_is_found_through_aliases_and_fn_values() {
     let ds = diags(
         r#"
         type Row { xs: bounded[String; 4]; }
-        fn fill(r: Row) { let copy = r; push(copy.xs, "fresh" + to_string(1)) or raise; }
+        fn fill(r: Row) { let copy = r; copy.xs.push("fresh" + to_string(1)) or raise; }
         locus L { params { row: Row = Row { }; } fn put() { fill(self.row); } }
         fn main() { }
     "#,
@@ -726,7 +726,7 @@ fn a_type_parameter_is_not_a_global_type_of_its_name() {
         let ds = minted_diags(&format!(
             r#"{global}
             type Row {{ xs: bounded[String; 4]; }}
-            fn fill<T>(r: T) {{ push(r.xs, "fresh" + to_string(1)) or raise; }}
+            fn fill<T>(r: T) {{ r.xs.push("fresh" + to_string(1)) or raise; }}
             locus L {{ params {{ row: Row = Row {{ }}; }} fn put() {{ fill(self.row); }} }}
             fn main() {{ }}"#
         ));
@@ -746,15 +746,15 @@ fn a_type_parameter_is_not_a_global_type_of_its_name() {
 fn a_parameter_place_writer_follows_bindings_not_spellings() {
     const PRE: &str = r#"
         type Row { xs: bounded[String; 4]; }
-        fn fill(r: Row) { push(r.xs, "fresh" + to_string(1)) or raise; }
+        fn fill(r: Row) { r.xs.push("fresh" + to_string(1)) or raise; }
         fn noop(r: Row) { }
-        fn gfill<T>(r: Row, value: T) { push(r.xs, "fresh" + to_string(1)) or raise; }
+        fn gfill<T>(r: Row, value: T) { r.xs.push("fresh" + to_string(1)) or raise; }
         fn gapply<T>(g: fn (T) -> (), x: T) { g(x); }
         fn pass_on(r: Row) { gapply(fill, r); }
         fn gid<T>(x: T) { }
-        fn tfill<T>(r: T) { push(r.xs, "fresh" + to_string(1)) or raise; }
-        fn vfill<T>(r: T) { let mut dst = r.xs; push(dst, "fresh" + to_string(1)) or raise; }
-        fn afill<T>(r: T) { let mut dst: bounded[String; 4] = r.xs; push(dst, "fresh" + to_string(1)) or raise; }
+        fn tfill<T>(r: T) { r.xs.push("fresh" + to_string(1)) or raise; }
+        fn vfill<T>(r: T) { let mut dst = r.xs; dst.push("fresh" + to_string(1)) or raise; }
+        fn afill<T>(r: T) { let mut dst: bounded[String; 4] = r.xs; dst.push("fresh" + to_string(1)) or raise; }
     "#;
     let refused = |body: &str, why: &str| {
         let src = format!("{PRE} locus L {{ params {{ row: Row = Row {{ }}; }} fn put() {{ {body} }} }}\nfn main() {{ }}");
@@ -781,7 +781,7 @@ fn a_parameter_place_writer_follows_bindings_not_spellings() {
         "the inner non-writer",
     );
     accepted(
-        r#"fn copy_fill(r: Row) { let r = r; push(r.xs, "fresh" + to_string(1)) or raise; }
+        r#"fn copy_fill(r: Row) { let r = r; r.xs.push("fresh" + to_string(1)) or raise; }
         locus L { params { row: Row = Row { }; } fn put() { copy_fill(self.row); } }"#,
         "a shadowing owned copy",
     );
@@ -829,18 +829,18 @@ fn a_bounded_returns_by_value_and_its_literal_fits_its_capacity() {
         type E { code: Int; }
         type Items = bounded[Int; 4];
         type Row { names: bounded[String; 4]; }
-        fn names() -> bounded[String; 4] { let mut r = Row { }; push(r.names, "a") or discard; return r.names; }
+        fn names() -> bounded[String; 4] { let mut r = Row { }; r.names.push("a") or discard; return r.names; }
         fn ints() -> bounded[Int; 4] fallible(E) { return [1]; }
         fn none() -> Items { return []; }
         locus L { params { xs: bounded[Int; 4]; } fn get() -> Items { return self.xs; } }
         interface I { fn get() -> bounded[Int; 4]; }
-        fn take(xs: bounded[Int; 4]) -> Int { return count(xs); }
+        fn take(xs: bounded[Int; 4]) -> Int { return xs.count(); }
         fn main() {
             let r = Row { names: ["a", "b"] };
-            let n = take([1, 2]) + take([]) + count(names()) + count(none());
+            let n = take([1, 2]) + take([]) + names().count() + none().count();
             let e = Row { names: [] };
             let mut mine: bounded[String; 4] = [];
-            push(mine, "x") or discard;
+            mine.push("x") or discard;
         }
     "#,
     );
@@ -854,8 +854,8 @@ fn a_bounded_returns_by_value_and_its_literal_fits_its_capacity() {
             let xs: bounded[Int; 2] = [1, 2, 3];
             let ys: bounded[Int; 2] = ["a"];
             let r = Row { names: [1] };
-            push(make(), 1) or discard;
-            clear(make());
+            make().push(1) or discard;
+            make().clear();
         }
     "#;
     let program = parse_source(src).expect("parse");
@@ -896,7 +896,7 @@ fn len_of_a_bounded_is_refused_for_count() {
             let r = Row { };
             let a = len(r.xs);
             let b = len(r.ys);
-            let c = count(r.xs);
+            let c = r.xs.count();
             let d = len("abc");
             let e = len([1, 2, 3]);
         }
@@ -904,7 +904,7 @@ fn len_of_a_bounded_is_refused_for_count() {
     );
     let hits: Vec<&String> = ds.iter().filter(|m| m.starts_with("`len` does not apply")).collect();
     assert_eq!(hits.len(), 2, "{ds:?}");
-    assert!(hits[0].contains("`bounded[String; 4]`") && hits[0].contains("`count(x)`"), "{hits:?}");
+    assert!(hits[0].contains("`bounded[String; 4]`") && hits[0].contains("`x.count()`"), "{hits:?}");
     assert!(hits[1].contains("`bounded[Int; 4]`"), "{hits:?}");
     assert_eq!(ds.len(), 2, "nothing else: {ds:?}");
 }
@@ -993,17 +993,17 @@ fn indexing_a_bounded_is_refused_for_at_and_set() {
             fn read_alias(i: Int) -> String { return self.alias[i].name; }
             fn write(i: Int) { self.items[i].name = "x"; }
             fn whole(i: Int) -> Rec { let r = self.items[i]; return r; }
-            fn fine(i: Int) -> Int { let r = at(self.items, i) or Rec { }; self.rows[0].xs[i] = 1; return self.rows[1].xs[i] + len(r.name); }
+            fn fine(i: Int) -> Int { let r = self.items.at(i) or Rec { }; self.rows[0].xs[i] = 1; return self.rows[1].xs[i] + len(r.name); }
         }
         fn main() { let s = Store { }; println(s.read(0)); }
     "#,
     );
     let hits: Vec<&String> = ds.iter().filter(|m| m.starts_with("`[i]` does not apply")).collect();
     assert_eq!(hits.len(), 4, "{ds:?}");
-    assert!(hits[0].contains("`bounded[Rec; 16]`") && hits[0].contains("`at(self.items, i) or …`") && hits[0].contains("`set(self.items, i, x) or …`"), "{hits:?}");
-    assert!(hits[1].contains("`at(self.alias, i) or …`"), "through the alias: {hits:?}");
-    assert!(hits[2].contains("`set(self.items, i, x) or …`"), "the assignment target: {hits:?}");
-    assert!(hits[3].contains("`at(self.items, i) or …`"), "{hits:?}");
+    assert!(hits[0].contains("`bounded[Rec; 16]`") && hits[0].contains("`self.items.at(i) or …`") && hits[0].contains("`self.items.set(i, x) or …`"), "{hits:?}");
+    assert!(hits[1].contains("`self.alias.at(i) or …`"), "through the alias: {hits:?}");
+    assert!(hits[2].contains("`self.items.set(i, x) or …`"), "the assignment target: {hits:?}");
+    assert!(hits[3].contains("`self.items.at(i) or …`"), "{hits:?}");
     assert_eq!(ds.len(), 4, "nothing else: {ds:?}");
 }
 

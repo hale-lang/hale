@@ -101,7 +101,7 @@ locus Todos {
             item.due = t;
             item.has_due = true;
         }
-        push(self.items, item) or fail TodoError {
+        self.items.push(item) or fail TodoError {
             code: "full",
             reason: "the list holds 128 items",
         };
@@ -116,12 +116,12 @@ locus Todos {
         if pos < 0 {
             fail TodoError { code: "unknown_item", reason: "no item " + to_string(r.todo) };
         }
-        let mut item = at(self.items, pos) or fail TodoError {
+        let mut item = self.items.at(pos) or fail TodoError {
             code: "unknown_item",
             reason: "no item " + to_string(r.todo),
         };
         item.done = true;
-        set(self.items, pos, item) or discard;
+        self.items.set(pos, item) or discard;
         let seen = self.view(item);
         TodoChanged <- Change { what: "completed", item: seen };
         return seen;
@@ -132,18 +132,18 @@ locus Todos {
         if pos < 0 {
             fail TodoError { code: "unknown_item", reason: "no item " + to_string(r.todo) };
         }
-        let gone = at(self.items, pos) or fail TodoError {
+        let gone = self.items.at(pos) or fail TodoError {
             code: "unknown_item",
             reason: "no item " + to_string(r.todo),
         };
         // close the gap, then drop the last slot
         let mut i = pos;
-        while i + 1 < count(self.items) {
-            let next = at(self.items, i + 1) or gone;
-            set(self.items, i, next) or discard;
+        while i + 1 < self.items.count() {
+            let next = self.items.at(i + 1) or gone;
+            self.items.set(i, next) or discard;
             i = i + 1;
         }
-        truncate(self.items, count(self.items) - 1);
+        self.items.truncate(self.items.count() - 1);
         let seen = self.view(gone);
         TodoChanged <- Change { what: "removed", item: seen };
         return seen;
@@ -172,11 +172,11 @@ locus Todos {
     /// once. Called on a one-second tick.
     fn sweep() {
         let mut i = 0;
-        while i < count(self.items) {
-            let mut item = at(self.items, i) or Item { id: -1, title: "" };
+        while i < self.items.count() {
+            let mut item = self.items.at(i) or Item { id: -1, title: "" };
             if !item.told && self.is_overdue(item) {
                 item.told = true;
-                set(self.items, i, item) or discard;
+                self.items.set(i, item) or discard;
                 TodoOverdue <- self.view(item);
             }
             i = i + 1;
@@ -189,8 +189,8 @@ locus Todos {
 
     fn find(id: Int) -> Int {
         let mut i = 0;
-        while i < count(self.items) {
-            let it = at(self.items, i) or Item { id: -1, title: "" };
+        while i < self.items.count() {
+            let it = self.items.at(i) or Item { id: -1, title: "" };
             if it.id == id { return i; }
             i = i + 1;
         }

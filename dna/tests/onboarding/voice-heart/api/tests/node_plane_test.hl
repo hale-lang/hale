@@ -214,7 +214,7 @@ fn main() {
     );
     let kept = e.store.seat_states("laptop") or st::SeatStateRows { };
     std::test::assert_eq_int(
-        count(kept.rows),
+        kept.rows.count(),
         2,
         "keeps no state for it, only for the seats configured on the node",
     );

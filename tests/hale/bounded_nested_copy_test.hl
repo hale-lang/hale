@@ -17,39 +17,39 @@ type Box { tags: bounded[Tag; 4]; n: Int = 0; }
 
 fn seed() -> Row {
     let mut r = Row { };
-    push(r.tags, Tag { name: "t0", meta: Meta { } }) or discard;
+    r.tags.push(Tag { name: "t0", meta: Meta { } }) or discard;
     return r;
 }
 
 fn first(r: Row) -> Tag {
-    return at(r.tags, 0) or Tag { meta: Meta { } };
+    return r.tags.at(0) or Tag { meta: Meta { } };
 }
 
 fn deep(r: Row) -> Int {
-    return count(first(r).meta.notes);
+    return first(r).meta.notes.count();
 }
 
 fn flat(r: Row) -> Int {
-    return count(first(r).notes);
+    return first(r).notes.count();
 }
 
 // The first element's lists written through a local read with `at`, and
 // the local set back.
 fn write_back(q: Row) {
-    let mut t = at(q.tags, 0) or Tag { meta: Meta { } };
-    push(t.notes, "n") or discard;
-    push(t.meta.notes, "m") or discard;
-    set(q.tags, 0, t) or discard;
+    let mut t = q.tags.at(0) or Tag { meta: Meta { } };
+    t.notes.push("n") or discard;
+    t.meta.notes.push("m") or discard;
+    q.tags.set(0, t) or discard;
 }
 
 // The same, through a parameter the element is handed to.
 fn grow(t: Tag) {
-    push(t.notes, "n") or discard;
-    push(t.meta.notes, "m") or discard;
+    t.notes.push("n") or discard;
+    t.meta.notes.push("m") or discard;
 }
 
 fn grow_first(q: Row) {
-    grow(at(q.tags, 0) or Tag { meta: Meta { } });
+    grow(q.tags.at(0) or Tag { meta: Meta { } });
 }
 
 // The issue's shape: a field store in a callee, written below an
@@ -57,9 +57,9 @@ fn grow_first(q: Row) {
 fn store_in_callee(r: Row, k: Int) -> Int {
     let mut q = Row { };
     q.tags = r.tags;
-    let mut t = at(q.tags, 0) or Tag { meta: Meta { } };
-    push(t.meta.notes, f"note-{k}") or discard;
-    return count(t.meta.notes);
+    let mut t = q.tags.at(0) or Tag { meta: Meta { } };
+    t.meta.notes.push(f"note-{k}") or discard;
+    return t.meta.notes.count();
 }
 
 fn main() {
@@ -93,8 +93,8 @@ fn main() {
     let mut q4 = Row { tags: b4.tags };
     write_back(q4);
     std::test::assert_eq_int(deep(r4), 0, "two hops: the source");
-    let e4 = at(b4.tags, 0) or Tag { meta: Meta { } };
-    std::test::assert_eq_int(count(e4.meta.notes), 0, "two hops: the middle copy");
+    let e4 = b4.tags.at(0) or Tag { meta: Meta { } };
+    std::test::assert_eq_int(e4.meta.notes.count(), 0, "two hops: the middle copy");
     std::test::assert_eq_int(deep(q4), 1, "two hops: the last copy");
 
     // A record literal's field.
@@ -107,12 +107,12 @@ fn main() {
     // A local bound from the field.
     let r6 = seed();
     let mut l6 = r6.tags;
-    let mut t6 = at(l6, 0) or Tag { meta: Meta { } };
-    push(t6.meta.notes, "m") or discard;
-    set(l6, 0, t6) or discard;
+    let mut t6 = l6.at(0) or Tag { meta: Meta { } };
+    t6.meta.notes.push("m") or discard;
+    l6.set(0, t6) or discard;
     std::test::assert_eq_int(deep(r6), 0, "let from a field: the source");
     std::test::assert_eq_int(
-        count((at(l6, 0) or Tag { meta: Meta { } }).meta.notes),
+        ((l6.at(0) or Tag { meta: Meta { } }).meta.notes).count(),
         1,
         "let from a field: the copy",
     );
@@ -133,13 +133,13 @@ fn main() {
     // An element pushed, and set.
     let r9 = seed();
     let mut q9 = Row { };
-    push(q9.tags, at(r9.tags, 0) or Tag { meta: Meta { } }) or discard;
+    q9.tags.push(r9.tags.at(0) or Tag { meta: Meta { } }) or discard;
     write_back(q9);
     std::test::assert_eq_int(deep(r9), 0, "push: the source");
     std::test::assert_eq_int(deep(q9), 1, "push: the copy");
     let r10 = seed();
     let mut q10 = seed();
-    set(q10.tags, 0, at(r10.tags, 0) or Tag { meta: Meta { } }) or discard;
+    q10.tags.set(0, r10.tags.at(0) or Tag { meta: Meta { } }) or discard;
     write_back(q10);
     std::test::assert_eq_int(deep(r10), 0, "set: the source");
     std::test::assert_eq_int(deep(q10), 1, "set: the copy");
@@ -147,10 +147,10 @@ fn main() {
     // A local read with `at`, written below and never set back: the list
     // keeps its element as it was, at either depth.
     let r11 = seed();
-    let mut t11 = at(r11.tags, 0) or Tag { meta: Meta { } };
-    push(t11.notes, "n") or discard;
-    push(t11.meta.notes, "m") or discard;
+    let mut t11 = r11.tags.at(0) or Tag { meta: Meta { } };
+    t11.notes.push("n") or discard;
+    t11.meta.notes.push("m") or discard;
     std::test::assert_eq_int(flat(r11), 0, "an element read: its own list");
     std::test::assert_eq_int(deep(r11), 0, "an element read: its nested list");
-    std::test::assert_eq_int(count(t11.meta.notes), 1, "the local took the write");
+    std::test::assert_eq_int(t11.meta.notes.count(), 1, "the local took the write");
 }

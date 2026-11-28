@@ -11,7 +11,7 @@ fn main() {
     let mut p = Page { total: 10000 };
     let mut i = 0;
     while i < 10000 {
-        push(p.items, Item { id: i, name: "n" + to_string(i) }) or discard;
+        p.items.push(Item { id: i, name: "n" + to_string(i) }) or discard;
         i = i + 1;
     }
     // the peak, not the current size: a quadratic writer's prefixes are
@@ -35,5 +35,5 @@ fn main() {
         "writing the page grew the process by " + to_string(grew / 1048576) + " MiB",
     );
     let back = Page::api_decode(text) or Page { total: 0 };
-    std::test::assert_eq_int(count(back.items), 10000, "and reads back");
+    std::test::assert_eq_int(back.items.count(), 10000, "and reads back");
 }

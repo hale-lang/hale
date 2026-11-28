@@ -251,7 +251,7 @@ fn main() {
         "{\"name\": \"five_hour\", \"used_percent\": 99.999995, \"observed_at\": \"2026-10-17T00:00:00Z\", \"resets_at\": \"2099-01-01T00:00:00Z\"}",
     ) or api::QuotaWindow { name: "", used_percent: 0.0, observed_at: `1970-01-01T00:00:00Z` };
     let mut report = api::QuotaWindows { };
-    push(report.items, near) or discard;
+    report.items.push(near) or discard;
     store.put_windows(
         "static",
         api::windows_json(report.items),

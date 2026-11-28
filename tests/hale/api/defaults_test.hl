@@ -98,8 +98,8 @@ main locus Desk {
         std::test::assert(shape_ok, what + ": an enum default with a payload");
         std::test::assert_eq_int(r.inner.a, 7, what + ": a record default");
         std::test::assert_eq_str(r.inner.b, "in", what + ": the record default's own default");
-        std::test::assert_eq_int(count(r.tags), 0, what + ": a bounded list left out is empty");
-        std::test::assert_eq_int(count(r.items), 0, what + ": a wire map left out is empty");
+        std::test::assert_eq_int(r.tags.count(), 0, what + ": a bounded list left out is empty");
+        std::test::assert_eq_int(r.items.count(), 0, what + ": a wire map left out is empty");
     }
 
     run() {
