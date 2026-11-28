@@ -158,7 +158,19 @@ fn an_undeclared_group_stays_undeclared(
     importer: &str,
     claim: &str,
 ) {
-    for seed in [direct, importer] {
+    an_undeclared_group_stays_undeclared_as(direct, importer, claim, claim)
+}
+
+/// The same, where the importer reports the clause as `imported_claim`:
+/// an adopted clause of an imported main reports under the alias the
+/// main arrived by (GH #2217).
+fn an_undeclared_group_stays_undeclared_as(
+    direct: &str,
+    importer: &str,
+    claim: &str,
+    imported_claim: &str,
+) {
+    for (seed, claim) in [(direct, claim), (importer, imported_claim)] {
         let out = check(seed);
         assert!(
             out.contains(&format!(
@@ -205,10 +217,11 @@ fn a_library_tier_undeclared_group_is_not_captured() {
 /// law INTO, so it is the one most likely to be travelling.
 #[test]
 fn a_constitutions_undeclared_group_is_not_captured() {
-    an_undeclared_group_stays_undeclared(
+    an_undeclared_group_stays_undeclared_as(
         "seed-const-missing",
         "app-const-missing",
         "guests_sign_nothing",
+        "chat::guests_sign_nothing",
     );
 }
 
