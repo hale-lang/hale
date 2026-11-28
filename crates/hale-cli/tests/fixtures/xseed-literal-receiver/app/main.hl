@@ -1,0 +1,70 @@
+// GH #2216: a method call on a literal of an imported seed's locus,
+// bound by a `let` (typed or not) or called inline, is a call of that
+// locus's method, as a call on a parameter of its type is.
+import "../dep" as dep;
+
+group store = { dep::Conn };
+group by_let = { by_let_fn };
+group by_typed_let = { by_typed_let_fn };
+group by_inline = { by_inline_fn };
+group by_param = { by_param_fn };
+group by_array = { by_array_fn };
+group by_let_print = { by_let_print_fn };
+group by_reader = { by_reader_fn };
+
+fn by_let_fn() -> Int {
+    let c = dep::Conn { };
+    return c.query(1);
+}
+
+fn by_typed_let_fn() -> Int {
+    let c: dep::Conn = dep::Conn { };
+    return c.query(1);
+}
+
+fn by_inline_fn() -> Int { return dep::Conn { }.query(1); }
+
+fn by_param_fn(c: dep::Conn) -> Int { return c.query(1); }
+
+fn by_array_fn() -> Int {
+    let xs: [dep::Conn; 2] = [dep::Conn { }, dep::Conn { n: 1 }];
+    let mut t = 0;
+    for c in xs {
+        t = t + c.query(1);
+    }
+    return t;
+}
+
+fn by_let_print_fn() {
+    let c = dep::Conn { };
+    c.shout();
+}
+
+// The control: it builds the locus and reads a field, and calls none
+// of its methods.
+fn by_reader_fn() -> Int {
+    let c = dep::Conn { n: 2 };
+    return c.n;
+}
+
+main locus App {
+    params { n: Int = 0; }
+    claims {
+        let_never_queries: forbid reaches(by_let, store);
+        typed_let_never_queries: forbid reaches(by_typed_let, store);
+        inline_never_queries: forbid reaches(by_inline, store);
+        param_never_queries: forbid reaches(by_param, store);
+        array_never_queries: forbid reaches(by_array, store);
+        let_never_prints: forbid reaches(by_let_print, effects(stdio));
+        reader_never_queries: forbid reaches(by_reader, store);
+    }
+}
+
+fn main() {
+    App { };
+    by_let_print_fn();
+    println(
+        by_let_fn() + by_typed_let_fn() + by_inline_fn() + by_param_fn(dep::Conn { })
+            + by_array_fn() + by_reader_fn(),
+    );
+}

@@ -242,7 +242,15 @@ main locus Org {
   is sound; the edge itself is the uncertainty, and the artifact
   records it (`untyped_receiver_call:<callee>`) inside the hashed
   model half. Synthesized form/builtin methods (`counts.set`)
-  carry a known receiver type and are exempt. The rule is one
+  carry a known receiver type and are exempt. A receiver the
+  summarizer types is typed as the checker types it: a literal of an
+  imported seed's locus (`dep::Conn { }`), and a body's annotation
+  naming one (`let c: dep::Conn`, `let cs: [dep::Conn; 2]`), are read
+  through the bundle's import renames, so `c.query(1)` is a call of
+  `dep::Conn::query` (GH #2216: the walk typed the literal by its last
+  segment, `Conn`, a name nothing in the bundle carries, so the call
+  resolved nowhere and recorded no unknown, and `forbid reaches` held
+  while the call ran). The rule is one
   shared predicate applied by every judgment that traverses calls
   — claims, effect inference, effect certificates, `@budget`, and
   the quantitative dims — so fn-level certificates and

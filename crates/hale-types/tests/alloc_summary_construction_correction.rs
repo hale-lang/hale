@@ -1427,14 +1427,21 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // `developer_habitat_projects`' loop over the habitat
                 // directories under `$HOME`; one more, the heart's broker
                 // account's name (`heart_broker_account`)
-                "dna__core: 528",
+                // GH #2216: 106 more in the core, 1 in the host, 5 in
+                // operations and 1 in the organization runtime, the
+                // inserts of a call on a literal of an imported seed's
+                // locus (`let a = db::Args { }; a.add(…)`), whose receiver
+                // is now typed through the renames, as the program's own
+                // literals are
+                "dna__core: 634",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'
                 // loops make and keep within an iteration
                 // (`forgejo_healthy`'s poll, `append_lines`' row)
-                "dna__host: 818",
-                "dna__operations: 262",
+                "dna__host: 819",
+                "dna__operations: 267",
+                "dna__organization_runtime: 1",
                 "the stdlib's copy: 1",
             ])
         )]
