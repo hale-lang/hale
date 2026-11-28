@@ -420,6 +420,8 @@ fn record_append_batch(repo: String, rows: dna::RowBatch) -> String {
 // the record is one batch, a row of the ledger goes to it where it falls.
 // The count appended, -1 when the record refused (the runs before it
 // stay: each run is its own write).
+// @unbounded: one row per line of `text`, held until its run is appended as one batch.
+@unbounded
 fn append_lines(repo: String, text: String, memory: dna::Memory) -> Int {
     let pending = dna::RowBatch { };
     let mut n = 0;

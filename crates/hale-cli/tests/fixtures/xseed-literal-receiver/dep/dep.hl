@@ -1,0 +1,7 @@
+// GH #2216: a locus of an imported seed, built and called in the
+// importer's own fns.
+locus Conn {
+    params { n: Int = 0; }
+    fn query(x: Int) -> Int { return x + self.n; }
+    fn shout() { println("query"); }
+}
