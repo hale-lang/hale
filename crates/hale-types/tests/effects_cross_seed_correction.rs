@@ -116,7 +116,7 @@ fn pinned(seed: &str, rows_before: usize, rows_now: usize, expected: &str) {
     assert_eq!((before, now), (rows_before, rows_now), "dna/{seed}: the manifest's row counts");
 }
 
-/// The seven seeds pinned below are the only ones whose manifest the
+/// The eight seeds pinned below are the only ones whose manifest the
 /// correction changes.
 #[test]
 fn no_other_seed_changes() {
@@ -127,7 +127,7 @@ fn no_other_seed_changes() {
             corrected.push(seed);
         }
     }
-    assert_eq!(corrected, ["api", "host", "host/verb", "operations", "organization_runtime", "organization_source", "ui"]);
+    assert_eq!(corrected, ["api", "core", "host", "host/verb", "operations", "organization_runtime", "organization_source", "ui"]);
 }
 
 /// The live-effects gate refuses on the same classes, seed by seed,
@@ -146,20 +146,24 @@ fn the_replay_gate_refuses_what_it_refused() {
     let mut refused = Vec::new();
     for seed in seeds() {
         let (now, before) = over_seed(&seed, |snap, rows, blind| (residue(snap, rows), residue(snap, blind)));
-        assert_eq!(now, before, "dna/{seed}: the correction moved a replay refusal");
+        // GH #2216: a call on a field of an imported seed's literal is
+        // typed through the renames, so `unclassified` can leave a seed's
+        // classes; the seed is refused, or not, as it was.
+        assert!(now.is_subset(&before), "dna/{seed}: the correction added a refused class");
+        assert_eq!(now.is_empty(), before.is_empty(), "dna/{seed}: the correction moved a replay refusal");
         refused.push(format!("{seed} {{{}}}", now.into_iter().collect::<Vec<_>>().join(",")));
     }
     assert_eq!(
         refused,
         [
-            "api {syscall,unclassified}",
+            "api {syscall}",
             "core {syscall}",
             "host {syscall,unclassified}",
             "host/verb {syscall,unclassified}",
             "oidc {syscall}",
-            "operations {syscall,unclassified}",
+            "operations {syscall}",
             "organism {syscall}",
-            "organization_runtime {syscall,unclassified}",
+            "organization_runtime {syscall}",
             "organization_source {syscall}",
             "reflexes {syscall}",
             "ui {syscall}",
@@ -233,13 +237,18 @@ fn api() {
     // file and probes the habitats' directories, so the rows that reach it
     // only through the core (here `applies_dir` and `placed_body`) gain `syscall` and `block`, which only
     // the renames-aware walk sees.
+    // GH #2216: a call on a literal of an imported seed's locus (`let a
+    // = db::Args { }; a.add(…)`, `pq::PgConn { … }.open()`) types its
+    // receiver through the renames, so the walk follows it; it used to
+    // name nothing (a typed miss) or, through a field of it, fail closed
+    // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "api",
         809,
         813,
         "
-        Api::definition_draft_handle  does={syscall,block,env,alloc}
-        Api::definitions_read  does={syscall,block,env,alloc}
+        Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::add_nursery  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::brief  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -247,17 +256,19 @@ fn api() {
         CommandAdmission::org  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::place_allocation  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::preview_batch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        CommandAdmission::probe_model  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         CommandAdmission::ratify_sapling  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::saplings  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_call_1  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_call_2  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_call_3  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_call_1  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
+        Commands::__rpc_call_2  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
+        Commands::__rpc_call_3  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_1_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_10  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_20  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_28  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_30  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_35  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_1_37  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_1_41  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_52  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -266,6 +277,7 @@ fn api() {
         Commands::__rpc_row_2_28  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_30  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_35  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_2_37  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_2_41  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_52  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -274,24 +286,40 @@ fn api() {
         Commands::__rpc_row_3_28  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_30  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_35  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_3_37  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_3_41  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_52  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_seam_1  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_seam_2  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_seam_3  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_seam_1  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
+        Commands::__rpc_seam_2  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
+        Commands::__rpc_seam_3  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::add_nursery  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::brief  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::index  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::org  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::place_allocation  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::preview_batch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::probe_model  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::ratify_sapling  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::saplings  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ContextWire::read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         KnowledgeWire::texts  does={alloc}
         LocalKnowledge::supported  does={env}
-        Observer::observe  does={syscall,block,time,env,alloc,stdio}
+        LocalKnowledgeCommands::admit  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        LocalKnowledgeCommands::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        LocalKnowledgeCommands::submit  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Observer::observe  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OidcBearer::principal  does={syscall,block,time,env,alloc}
+        OrganizationCandidateWire::document  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationCandidateWire::ledger_head  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationCandidateWire::source_objects  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationCandidateWire::visible  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationDraftWire::handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationImpactWire::candidate_visible  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        SourceReader::read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        TaskWire::row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        WorkflowRead::attempt_json  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        WorkflowRead::row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        WorkflowRead::usage  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         allocation_links  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         applied_at  does={syscall,block,env,alloc}
         applies_dir  does={syscall,block,env,alloc}
@@ -303,17 +331,22 @@ fn api() {
         habitat_brief  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_graft_log  does={syscall,block,env,alloc}
         habitat_host_plan_remove  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        habitat_journal  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        habitat_journal_by  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_nursery_add  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_organism_plan_remove  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_organism_remove  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_place  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        habitat_probe_model  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         habitat_sapling_ratify  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_saplings  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         host_removal_refusal  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         index_answers  does={syscall,block,env}
         index_organisms  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        observe_row  does={syscall,block,env,alloc}
-        oidc_ui  does={syscall,block,env,alloc,stdio}
+        local_person  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        main  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        observe_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        oidc_ui  does={syscall,block,time,env,alloc,stdio}
         org_chart  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organism_root_of  does={syscall,block,env,alloc}
         organism_to_remove  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -324,8 +357,45 @@ fn api() {
         record_index  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         seat_holds  does={alloc}
         seat_works  does={alloc}
+        serve  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_commands  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_people  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_source_commands  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_source_evidence  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_source_runtime  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        solo_claim  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        solo_done  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_hand  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        solo_hand_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        solo_note  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_open  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        solo_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        solo_take  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        solo_write  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        task_rows  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        ",
+    );
+}
+
+/// core: the migration's rows, which open their connection on a literal
+/// of the Postgres driver's locus (GH #2216).
+#[test]
+fn core() {
+    // GH #2216: a call on a literal of an imported seed's locus (`let a
+    // = db::Args { }; a.add(…)`, `pq::PgConn { … }.open()`) types its
+    // receiver through the renames, so the walk follows it; it used to
+    // name nothing (a typed miss) or, through a field of it, fail closed
+    // as `unclassified`. The rows that reach such a call read what it does.
+    pinned(
+        "core",
+        1913,
+        1913,
+        "
+        migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        migrated  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        migrated_head  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        migrated_owner  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ",
     );
 }
@@ -334,7 +404,19 @@ fn api() {
 /// whose every verb is an imported call.
 #[test]
 fn host_verb() {
-    pinned("host/verb", 1, 1, "main  does={unclassified}");
+    // GH #2216: a call on a literal of an imported seed's locus (`let a
+    // = db::Args { }; a.add(…)`, `pq::PgConn { … }.open()`) types its
+    // receiver through the renames, so the walk follows it; it used to
+    // name nothing (a typed miss) or, through a field of it, fail closed
+    // as `unclassified`. The rows that reach such a call read what it does.
+    pinned(
+        "host/verb",
+        1,
+        1,
+        "
+        main  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        ",
+    );
 }
 
 /// host: 114 of 517 rows.
@@ -358,27 +440,40 @@ fn host() {
     // file and probes the habitats' directories, so the rows that reach it
     // only through the core (here `forget_volume`) gain `syscall` and `block`, which only
     // the renames-aware walk sees.
+    // GH #2216: a call on a literal of an imported seed's locus (`let a
+    // = db::Args { }; a.add(…)`, `pq::PgConn { … }.open()`) types its
+    // receiver through the renames, so the walk follows it; it used to
+    // name nothing (a typed miss) or, through a field of it, fail closed
+    // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "host",
         600,
         609,
         "
+        GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::review_profile  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Host::ack_reading  does={publish,alloc}
+        Host::body_assert  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Host::bring_up  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        Host::child_envs  does={syscall,block,alloc}
         Host::cut_artifact  does={syscall,block,alloc}
         Host::hand_compose_habitat  does={syscall,block,env,alloc}
         Host::hand_compose_secrets  does={syscall,block,env,alloc}
-        Host::nerves_read_now  does={syscall,block,time,entropy,env,alloc}
+        Host::nerves_read_now  does={syscall,block,time,entropy,env,alloc,secret_use}
         Host::no_application  does={syscall,block,alloc}
         Host::say_nerves_read  does={syscall,env,alloc,stdio}
         Host::sha12  does={syscall,block,alloc}
         Host::start_memory  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Host::start_organization_launch  does={syscall,block,time,env,alloc,stdio}
-        Host::wait_nerves  does={syscall,block,time,entropy,env,alloc,stdio}
+        Host::start_organization_launch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Host::wait_nerves  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         LocalTransport::probe  does={syscall,block,alloc}
         NatsExchange::birth  does={env,alloc}
         NatsExchange::deliver  does={syscall,block,time,entropy,env,alloc,secret_use}
+        OrganizationRollbackCodec::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationRollbackCodec::claimed  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationRollbackCodec::launch_claim  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationRollbackCodec::rolled_back  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Projection::review_of  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ReferenceInfrastructure::allocated  does={syscall,block,env,alloc}
         ReferenceInfrastructure::allocation  does={syscall,block,alloc}
@@ -396,14 +491,18 @@ fn host() {
         RepositoryCompose::services  does={syscall,block,alloc}
         RepositoryCompose::up  does={syscall,block,time,alloc}
         SshTransport::probe  does={syscall,block,alloc}
-        admits_here  does={syscall,block,env,alloc}
+        admits_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         alive  does={syscall,block,alloc}
         allocation_files  does={syscall,block,env,alloc}
-        apply_drops  does={syscall,block,alloc}
-        attached_application  does={syscall,block,alloc}
+        application_remove_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        apply_drops  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        attached_application  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         base_of  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         body_holder  does={syscall,block,env,alloc}
         body_key  does={syscall,block,alloc}
+        body_lease_from_store  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        body_lease_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        body_line  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         build_cache_dir  does={syscall,block,env,alloc}
         build_cache_keep  does={syscall,block,alloc}
         chart_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -416,9 +515,9 @@ fn host() {
         draw_secret  does={syscall,block,alloc}
         drop_here  does={syscall,block,alloc}
         drop_include_line  does={syscall,block,alloc}
-        edge_admits_here  does={syscall,block,env,alloc}
+        edge_admits_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         exchange_key  does={syscall,block,alloc}
-        exchange_migrate  does={syscall,block,time,entropy,env,alloc}
+        exchange_migrate  does={syscall,block,time,entropy,env,alloc,secret_use}
         exchange_stream_place  does={syscall,block,time,entropy,alloc}
         family_labels_of  does={syscall,block,env,alloc}
         fence_compose_down  does={syscall,block,alloc}
@@ -452,6 +551,8 @@ fn host() {
         genome_root  does={syscall,block,alloc}
         genome_show  does={syscall,block,alloc}
         genome_uncandidate  does={syscall,block,alloc}
+        git_config  does={syscall,block,alloc}
+        git_config_all  does={syscall,block,alloc}
         habitat_address  does={syscall,block,alloc}
         habitat_apply_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_forget_unrecorded_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -459,9 +560,11 @@ fn host() {
         heart_handover_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         heart_key  does={syscall,block,env,alloc}
         held_state  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        host_main  does={syscall,env,alloc,stdio}
+        host_main  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        host_owner  does={syscall,block,env,alloc}
         include_names  does={syscall,block,env,alloc}
         kill_tree  does={syscall,block,alloc}
+        ledger_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         mapped_key_names  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         mapped_key_slots  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         memory_fence_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -473,41 +576,61 @@ fn host() {
         nats_accounts_dir  does={syscall,block,env,alloc}
         nats_conf_path  does={syscall,block,env,alloc}
         nats_secrets_path  does={syscall,block,env,alloc}
-        nerves_drop_verb  does={syscall,block,time,entropy,env,alloc}
+        nerves_drop_verb  does={syscall,block,time,entropy,env,alloc,secret_use}
         nerves_listening  does={syscall,block,time,entropy,alloc}
         nerves_migrate  does={syscall,block,time,entropy,alloc}
         nerves_migrate_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         nerves_restart_hint  does={syscall,block,env,alloc}
-        nerves_urls  does={syscall,block,alloc}
-        node_main  does={syscall,env,alloc,stdio}
+        nerves_urls  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        node_main  does={syscall,block,env,alloc,stdio}
         nursery_sources_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         oidc_issuer  does={syscall,block,alloc}
-        organism_here  does={syscall,block,time,env,alloc}
+        organism_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organism_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        owner_of_person_here  does={syscall,block,env,alloc}
-        owners_here  does={syscall,block,env,alloc}
-        ownership_graph_here  does={syscall,block,env,alloc}
-        ownership_note  does={syscall,block,env,alloc}
-        persona_grant  does={syscall,block,env,alloc}
+        organizations_in_record  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        owner_here  does={syscall,block,alloc}
+        owner_json  does={syscall,block,alloc}
+        owner_of_person_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        owners_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        ownership_graph_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        ownership_note  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        persona_grant  does={syscall,block,env,alloc,secret_use}
         persona_remove  does={syscall,block,env,alloc}
         postgres_secrets_path  does={syscall,block,env,alloc}
+        practice_candidates  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        profile_name  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        profile_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         project_dir_name  does={syscall,block,alloc}
         project_name  does={syscall,block,alloc}
         provision_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        record_genesis_verb  does={syscall,block,env,alloc,secret_use}
+        record_append  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        record_append_batch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        record_body_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        record_genesis_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        record_head  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        record_head_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_identity  does={syscall,block,alloc}
-        record_identity_verb  does={syscall,block,alloc}
+        record_identity_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        record_refusal  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        request_digest_id  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        review_knowledge  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         route_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        row_verified  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_board  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_provision_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_status_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         seeded_listing  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         senses_up_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         server_conf_rewrite  does={syscall,block,env,alloc}
+        shared_here  does={syscall,block,alloc}
         signers_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        signing  does={syscall,block,alloc}
+        slot_vault  does={syscall,block,alloc}
+        store_lease_key  does={syscall,block,alloc}
         stream_put  does={syscall,block,time,entropy,alloc}
-        sync_record  does={syscall,block,alloc}
+        sync_record  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         this_host  does={syscall,block,alloc}
+        trust_mode  does={syscall,block,alloc}
         under_node  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         write_nerves_conf  does={syscall,block,env,alloc}
         ",
@@ -520,6 +643,11 @@ fn operations() {
     // GH #1554: the renames-blind side gains `ingest_ext  does={alloc}`
     // (a copy its walk, which resolves no imported type, cannot rule
     // out), so the row is no longer one the correction changes.
+    // GH #2216: a call on a literal of an imported seed's locus (`let a
+    // = db::Args { }; a.add(…)`, `pq::PgConn { … }.open()`) types its
+    // receiver through the renames, so the walk follows it; it used to
+    // name nothing (a typed miss) or, through a field of it, fail closed
+    // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "operations",
         543,
@@ -532,9 +660,12 @@ fn operations() {
         DefinitionDrafts::semantic  does={syscall,block,env,alloc}
         DefinitionDrafts::validate  does={syscall,block,env,alloc}
         Definitions::load  does={syscall,block,env,alloc}
+        GovernanceCommands::file_receipts  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GraphIngest::list_files  does={syscall,block,alloc}
         MemoryProjection::birth  does={syscall,block,env,alloc}
         MemoryProjection::ready  does={env}
+        Organization::ownership_json  does={alloc}
+        OrganizationImpact::assess  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationImpact::relevant  does={alloc}
         OrganizationImpact::restriction  does={alloc}
         OrganizationImpact::wf  does={alloc}
@@ -552,6 +683,7 @@ fn operations() {
         hold_person  does={alloc}
         hole_role_position  does={alloc}
         ingest_program  does={alloc}
+        record_trust_of  does={syscall,block,alloc}
         repository_files  does={syscall,block,alloc}
         under_node_of  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ",
@@ -561,12 +693,29 @@ fn operations() {
 /// organization_runtime: 4 of 24 rows.
 #[test]
 fn organization_runtime() {
+    // GH #2216: a call on a literal of an imported seed's locus (`let a
+    // = db::Args { }; a.add(…)`, `pq::PgConn { … }.open()`) types its
+    // receiver through the renames, so the walk follows it; it used to
+    // name nothing (a typed miss) or, through a field of it, fail closed
+    // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "organization_runtime",
         23,
         23,
         "
+        HostAuthority::lease_key  does={syscall,block,alloc}
+        HostAuthority::owner  does={syscall,block,alloc}
+        HostAuthority::record_head  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        HostAuthority::row_verified  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        HostAuthority::shared  does={syscall,block,alloc}
+        HostAuthority::trust  does={syscall,block,alloc}
+        OrganizationLaunchSource::attempt  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationLaunchSource::basis  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationLaunchSource::exited  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationLaunchSource::fact  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::file_digest  does={syscall,block,alloc}
+        OrganizationLaunchSource::launched  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationLaunchSource::observed  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ",
     );
 }
@@ -575,13 +724,21 @@ fn organization_runtime() {
 #[test]
 fn organization_source() {
     // GH #1554: as `host`'s, the renames-blind side gains a row.
+    // GH #2216: a call on a literal of an imported seed's locus (`let a
+    // = db::Args { }; a.add(…)`, `pq::PgConn { … }.open()`) types its
+    // receiver through the renames, so the walk follows it; it used to
+    // name nothing (a typed miss) or, through a field of it, fail closed
+    // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "organization_source",
         49,
         49,
         "
-        OrganizationPublicationInputs::birth  does={env,alloc}
+        OrganizationPublicationInputs::birth  does={syscall,block,env,alloc}
+        OrganizationPublicationInputs::request_valid  does={syscall,block,alloc}
         OrganizationSource::birth  does={syscall,block,env,alloc}
+        OrganizationSource::declared  does={syscall,block,alloc}
+        OrganizationSource::head  does={syscall,block,alloc}
         OrganizationSource::remove_scratch  does={syscall,block,alloc}
         OrganizationSource::scratch  does={syscall,block,alloc}
         ",
@@ -610,3 +767,4 @@ fn ui() {
         ",
     );
 }
+
