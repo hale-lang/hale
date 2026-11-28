@@ -336,57 +336,86 @@ const STATEMENT_POSITION_PROGRAMS: &[(&str, &str)] = &[
          run() {\n        self.l.post();\n    }\n}\n\n\
          fn main() {\n    M { };\n}\n",
     ),
-    // bounded[T; N] intrinsics. `count` / `clear` / `truncate` have
-    // their own statement-position arm ahead of this change's
-    // fallback; `push` / `set` are fallible, so their statement
-    // spelling carries the `or` disposition.
-    (
-        "count",
-        "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    b.vals.count();\n}\n",
-    ),
-    (
-        "clear",
-        "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    b.vals.clear();\n}\n",
-    ),
-    (
-        "truncate",
-        "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    b.vals.truncate(1);\n}\n",
-    ),
-    (
-        "push",
-        "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    b.vals.push(7) or raise;\n}\n",
-    ),
-    (
-        "at",
-        "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    b.vals.push(7) or raise;\n    \
-         b.vals.at(0) or 0;\n}\n",
-    ),
-    (
-        "set",
-        "type B {\n    vals: bounded[Int; 4];\n}\n\n\
-         fn main() {\n    let b = B { };\n    b.vals.push(7) or raise;\n    \
-         b.vals.set(0, 9) or raise;\n}\n",
-    ),
+    // (A `bounded[T; N]` list's operations are its methods since F.66,
+    // not bare callees: `BOUNDED_STATEMENT_PROGRAMS` below.)
 ];
 
 /// The entries of `BARE_BUILTIN_CALLEES` that have no statement
 /// position at all, with the reason — so the set comparison below is
 /// exhaustive and a new name has to be classified rather than
 /// forgotten.
-const NO_STATEMENT_POSITION: &[(&str, &str)] = &[(
-    "mean",
-    "accumulator vocabulary: `mean(x)` is answered only inside a \
-     closure assertion, and an assertion is an expression, so there \
-     is no statement position to lower. (Outside one, `mean(x)` is \
-     refused at build in BOTH positions while `hale check` accepts \
-     it — the context-free half of the F.18 exemption, which is not \
-     a statement-position gap.)",
-)];
+const NO_STATEMENT_POSITION: &[(&str, &str)] = &[
+    (
+        "mean",
+        "accumulator vocabulary: `mean(x)` is answered only inside a \
+         closure assertion, and an assertion is an expression, so there \
+         is no statement position to lower. (Outside one, `mean(x)` is \
+         refused at build in BOTH positions while `hale check` accepts \
+         it — the context-free half of the F.18 exemption, which is not \
+         a statement-position gap.)",
+    ),
+    (
+        "count",
+        "accumulator vocabulary: `count()` is answered only inside a \
+         closure assertion, an expression, as `mean(x)` is. (A \
+         `bounded` list's `xs.count()` is its method since F.66, held in \
+         statement position by `BOUNDED_STATEMENT_PROGRAMS`.)",
+    ),
+];
+
+/// F.66: each operation of a `bounded[T; N]` list, called as the list's
+/// method in statement position (the fallible ones with their `or`), in a
+/// program that checks and builds. The methods are no bare callees, so
+/// they are held here rather than beside `BARE_BUILTIN_CALLEES`; the set
+/// is `hale_syntax::bounded_ops::OPS`.
+const BOUNDED_STATEMENT_PROGRAMS: &[(&str, &str)] = &[
+    ("count", "type B {\n    vals: bounded[Int; 4];\n}\n\nfn main() {\n    let b = B { };\n    b.vals.count();\n}\n"),
+    ("clear", "type B {\n    vals: bounded[Int; 4];\n}\n\nfn main() {\n    let b = B { };\n    b.vals.clear();\n}\n"),
+    (
+        "truncate",
+        "type B {\n    vals: bounded[Int; 4];\n}\n\nfn main() {\n    let b = B { };\n    b.vals.truncate(1);\n}\n",
+    ),
+    (
+        "push",
+        "type B {\n    vals: bounded[Int; 4];\n}\n\nfn main() {\n    let b = B { };\n    b.vals.push(7) or raise;\n}\n",
+    ),
+    (
+        "at",
+        "type B {\n    vals: bounded[Int; 4];\n}\n\nfn main() {\n    let b = B { };\n    \
+         b.vals.push(7) or raise;\n    b.vals.at(0) or 0;\n}\n",
+    ),
+    (
+        "set",
+        "type B {\n    vals: bounded[Int; 4];\n}\n\nfn main() {\n    let b = B { };\n    \
+         b.vals.push(7) or raise;\n    b.vals.set(0, 9) or raise;\n}\n",
+    ),
+];
+
+/// F.66: every operation of a `bounded` list, as its method in statement
+/// position, checks and builds.
+#[test]
+fn statement_position_lowers_every_bounded_operation() {
+    let covered: BTreeSet<&str> = BOUNDED_STATEMENT_PROGRAMS.iter().map(|(n, _)| *n).collect();
+    let ops: BTreeSet<&str> = hale_syntax::bounded_ops::OPS.iter().copied().collect();
+    assert_eq!(covered, ops, "every operation has one statement-position program");
+    let mut failures: Vec<String> = Vec::new();
+    for (i, (name, src)) in BOUNDED_STATEMENT_PROGRAMS.iter().enumerate() {
+        assert!(
+            src.lines().any(|l| {
+                let t = l.trim();
+                t.starts_with(&format!("b.vals.{name}(")) && t.ends_with(';')
+            }),
+            "the program for `.{name}` has no statement-position call to it:\n{src}"
+        );
+        let program = hale_syntax::parse_source(src).expect("parses");
+        let tag = format!("hale_vg_bounded_stmt_{i}");
+        match (check_accepts(&program), build_accepts(src, &tag)) {
+            (Ok(()), Ok(())) => {}
+            (c, b) => failures.push(format!("  `.{name}`: check {c:?} / build {b:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
 
 /// GH #911 B3 (#845) — a bare builtin call in statement position must
 /// check clean AND build, for every name the checker exempts from the

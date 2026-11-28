@@ -87,6 +87,20 @@ fn corpus_effect_inference_is_total_and_deterministic() {
             // Parse failures are other suites' business.
             continue;
         };
+        // F.66: a `bounded` list's operations are written as a load
+        // settles them (the check decides which method calls they are);
+        // read raw, `xs.push(x)` is a method of no known receiver
+        if src.contains("bounded[") {
+            if let Ok(snap) = hale_frontend::snapshot::Snapshot::from_program(
+                program.clone(),
+                Vec::new(),
+                hale_frontend::snapshot::Config::check(true, false),
+            ) {
+                if let Some(p) = snap.settled().program() {
+                    program = p.clone();
+                }
+            }
+        }
         let ids = hale_types::snapshot::mint([("app.hl", &mut program)], &[]);
         let summary = alloc_summary::summarize_identified(&[(&program, &ids)], &[]);
         let ffi: BTreeSet<String> = BTreeSet::new();
