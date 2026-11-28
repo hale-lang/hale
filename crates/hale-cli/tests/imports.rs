@@ -1,4 +1,4 @@
-//! The `imports` integration-test binary: 17 test files of this area, kept
+//! The `imports` integration-test binary: 18 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
@@ -31,6 +31,8 @@ mod import_parse_error_gates;
 mod import_qualified_topic;
 #[path = "imported_literal_fields.rs"]
 mod imported_literal_fields;
+#[path = "imported_main_adoption.rs"]
+mod imported_main_adoption;
 #[path = "imported_main_claims.rs"]
 mod imported_main_claims;
 #[path = "imported_type_annotation.rs"]

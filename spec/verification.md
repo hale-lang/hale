@@ -184,7 +184,8 @@ main locus Org {
   free fn) of the closing entrypoint's own seed, and none of an
   imported seed's. It needs no declaration and resolves in the world
   that evaluates the clause, so a constitution naming it reads each
-  adopting entrypoint's own declarations. A program declaring a group
+  adopting entrypoint's own declarations; an imported main's clause
+  reads that main's seed's (§ Constitutions, GH #2217). A program declaring a group
   named `program` is an error: a second meaning under the name would
   change every law that cites it.
 - **A stdlib module as a member** (same date): `std::m::*` names every
@@ -1035,6 +1036,24 @@ nothing but that main. A POLICY seed's constitution is the one
 exception, and by design: it closes no world, so its group
 vocabulary is the adopting entrypoint's to declare (below, "Groups
 are not implied").
+
+**An imported main's law is judged in its own world** (GH #2217).
+The adopting entrypoint of a constitution an imported main adopts is
+that main, not the importer: the clauses it adopts, and its inline
+ones, read the built-in `program` as the declarations of the seed the
+main was imported from (`alias::program` in a diagnostic, the group
+of the one member `alias::*`), and a group a policy seed's
+constitution leaves open is answered by that seed's declaration, never
+the importer's; one that seed does not declare is an unknown-group
+error, whatever the importer declares. An adopted clause reports as
+`alias::claim`, as a library-tier clause does, so an importer adopting
+the same constitution keeps both, each judged in its own world. A test
+that plays an application's peers therefore holds the application's
+law, and a test of an application that breaks it still fails. (The law
+used to be judged as the importer's: a peer test broke it, an
+application declaring its open groups could not be tested through an
+import, and a test of an application whose own code broke its law
+passed.)
 
 ## Constitutions — one authored claimset, many closed worlds (GH #409)
 

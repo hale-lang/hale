@@ -802,6 +802,33 @@ impl ClaimForm {
     /// order: the sets of `forbid reaches` (an `effects(C)` operand is
     /// no group), its `avoiding` gate, and each group the other forms
     /// quantify over. A `cover`'s alias names a seed, not a group.
+    /// [`Self::group_operands`], to rewrite in place.
+    pub fn group_operands_mut(&mut self) -> Vec<&mut Ident> {
+        match self {
+            ClaimForm::ForbidReaches { src, dst, avoiding, .. } => {
+                let mut out = Vec::new();
+                for s in [src, dst] {
+                    if let ClaimSet::Group(g) = s {
+                        out.push(g);
+                    }
+                }
+                out.extend(avoiding.iter_mut());
+                out
+            }
+            ClaimForm::OnlyEdges { src, dst, .. } => vec![src, dst],
+            ClaimForm::Bound { from, .. } => vec![from],
+            ClaimForm::Require { group, .. }
+            | ClaimForm::RequireSealed { group }
+            | ClaimForm::Cover { group, .. }
+            | ClaimForm::RouteCoverage { group, .. }
+            | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
+            ClaimForm::RequireSeparateDomains { left, right } => vec![left, right],
+            ClaimForm::RequireAttributed { .. }
+            | ClaimForm::RequireNoSilentLossTopic { .. }
+            | ClaimForm::Count { .. } => Vec::new(),
+        }
+    }
+
     pub fn group_operands(&self) -> Vec<&Ident> {
         match self {
             ClaimForm::ForbidReaches { src, dst, avoiding, .. } => {
@@ -4123,7 +4150,23 @@ pub const PROGRAM_GROUP: &str = "program";
 /// member. Neither is a name the rename table or the unbound sentinel
 /// may touch.
 pub fn is_implicit_group_name(name: &str) -> bool {
-    name == PROGRAM_GROUP || name.starts_with("std::")
+    name == PROGRAM_GROUP || name.starts_with("std::") || imported_program_alias(name).is_some()
+}
+
+/// [`PROGRAM_GROUP`] as an imported application's law means it (GH
+/// #2217): every fn-bearing declaration of the seed imported as
+/// `alias`, the group of the one member `alias::*`. A clause of an
+/// imported `main locus`, inline or adopted, is judged against that
+/// main's own declarations, never the importer's. `@` cannot occur in
+/// an identifier, so no program can declare or write the name.
+pub fn imported_program_group(alias: &str) -> String {
+    format!("{PROGRAM_GROUP}@{alias}")
+}
+
+/// The alias an [`imported_program_group`] name names, or `None` for any
+/// other name.
+pub fn imported_program_alias(name: &str) -> Option<&str> {
+    name.strip_prefix(PROGRAM_GROUP).and_then(|r| r.strip_prefix('@'))
 }
 
 /// The author's spelling inside an [`unbound_group_sentinel`], or

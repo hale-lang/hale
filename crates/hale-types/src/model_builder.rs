@@ -2345,9 +2345,15 @@ pub fn derive_application_model_over(
     }
     for (n, g) in &group_rows {
         let pid = intern_span(&mut records, g.name.span);
+        // GH #2217: an imported application's `program` reads as the
+        // alias its seed arrived under qualifies it.
+        let display = match hale_syntax::ast::imported_program_alias(n) {
+            Some(alias) => format!("{alias}::{}", hale_syntax::ast::PROGRAM_GROUP),
+            None => name(n),
+        };
         e.groups.push(Group {
             name: n.clone(),
-            display: name(n),
+            display,
             may_be_empty: g.may_be_empty,
             provenance: pid,
         });

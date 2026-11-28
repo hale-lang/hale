@@ -1,0 +1,10 @@
+// A POLICY seed: no `main locus`, so its constitution is adopted
+// elsewhere and `quiet_part` is the adopter's to declare.
+import "../dep" as dep;
+
+group store = { dep::touch };
+
+constitution ProgLaw {
+    never_touches_store: forbid reaches(program, store);
+    quiet_part_never_prints: forbid reaches(quiet_part, effects(stdio));
+}

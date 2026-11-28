@@ -2,6 +2,18 @@
 Claim [361..365] unknown constitution `Logs` — nothing declares it
 --- crates/hale-cli/tests/fixtures/claims-program/app-pass/main.hl ---
 Claim [358..362] unknown constitution `Logs` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/law/law.hl ---
+Claim [166..176] group member `dep::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [150..179] group `store` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/prog/main.hl ---
+Claim [294..301] unknown constitution `ProgLaw` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/progbad/main.hl ---
+Claim [271..278] unknown constitution `ProgLaw` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/proginline/main.hl ---
+Claim [144..154] group member `dep::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [128..157] group `store` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/progmiss/main.hl ---
+Claim [193..200] unknown constitution `ProgLaw` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-claims/app-policy/main.hl ---
 Claim [731..736] unknown constitution `House` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-claims/seed-bad/chat.hl ---

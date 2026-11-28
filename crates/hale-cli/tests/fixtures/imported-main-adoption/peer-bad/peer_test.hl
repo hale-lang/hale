@@ -1,0 +1,7 @@
+// A test of the application that breaks its own law: the law still
+// binds it through the import.
+import "../progbad" as prog;
+
+fn test_nothing() {
+    std::test::assert(1 == 1, "nothing");
+}
