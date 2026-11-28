@@ -835,7 +835,8 @@ pub const FAMILIES: &[Family] = &[
             consumer_at("model (the header's `entrypoint` names the root the arrangement is rooted at, the placement table's, so the row's entry; `main` when there is none)", MODEL_BUILDER, "derive_application_model_over"),
             consumer_at("lsp (`hale/placement` shows the entry's params and placement block, never an imported library's `main locus`)", LSP, "placement_of"),
             consumer_at("hale habitat graft (the seed's entry and its file, by the row over the seed's own files that parse, as `seed_entry_kind` reads it: no import is resolved, and none holds the entry)", CLI_DNA, "main_of"),
-            consumer_at("claims (the world tier: the row's `world()`, every `main locus` the bundle declares, whose inline claims are the world law, an imported application's included, GH #733; a bundle that closes a world refuses a top-level `claims` block of the closing seed's own)", CLAIMS, "enumerate_clauses"),
+            consumer_at("claims (the world tier: the row's `world()`, every `main locus` the bundle declares, whose inline claims are the world law, an imported application's included, GH #733, judged in that application's own world, GH #2217; a bundle that closes a world refuses a top-level `claims` block of the closing seed's own)", CLAIMS, "enumerate_clauses"),
+            consumer_at("claims (the implicit groups: each imported `main locus` of the row's `world()` has its own `program`, `program@<alias>`, the declarations of the seed it was imported from, which its clauses name, GH #2217)", CLAIMS, "implicit_group_decls"),
             consumer_at("the cross-seed rename (GH #774: an imported seed closes a world, so its constitutions' vocabulary is its own, when the row over its own files, none of them renamed yet, has an entry)", TY_MANGLE, "seed_declares_main"),
         ],
         invariants: &[
@@ -862,7 +863,9 @@ pub const FAMILIES: &[Family] = &[
             Seam { symbol: "is_entry_locus(", allowed: &[(CG, 3), (CG_INST, 2), (CG_DISSOLVE, 2), (CG_DECL, 1), (CG_RESERVATION, 1)] },
             // The per-declaration readers of the `main` keyword (the
             // invariant above): each where it is, once.
-            Seam { symbol: "world()", allowed: &[(CLAIMS, 1)] },
+            // The clause universe's world tier, and the implicit groups:
+            // each imported main's own `program` (GH #2217).
+            Seam { symbol: "world()", allowed: &[(CLAIMS, 2)] },
             Seam { symbol: "parent.is_main", allowed: &[(CHECK, 1)] },
             Seam { symbol: "!l.is_main)", allowed: &[(CHECK, 1)] },
             Seam { symbol: "singleton |= l.is_main", allowed: &[(OWNERSHIP_GRAPH, 1)] },

@@ -778,8 +778,12 @@ pub(crate) fn enumerate_clauses<'a>(
             if let LocusMember::Claims(cb) = member {
                 match alias {
                     Some(alias) => {
+                        // Reported as `alias::claim`, as its adopted
+                        // clauses are: two imported applications may each
+                        // state a law of one name, each in its own world.
                         claims.extend(cb.entries.iter().cloned().map(|mut c| {
                             in_imported_world(&mut c, alias, false, import_renames);
+                            c.name.name = format!("{alias}::{}", c.name.name);
                             c
                         }));
                         imported_adopts.push((alias, cb.adopts.clone()));
@@ -807,8 +811,9 @@ pub(crate) fn enumerate_clauses<'a>(
     );
     // GH #2217: an imported application's adopted law is its own: judged
     // in its world (`in_imported_world`), and named as a library-tier
-    // clause is, `alias::claim`, so the importer adopting the same
-    // constitution keeps both, each judged in its own world.
+    // clause is, `alias::claim`, as its inline clauses are, so the
+    // importer adopting the same constitution keeps both, each judged in
+    // its own world.
     for (alias, adopts) in imported_adopts {
         let mut adopted: Vec<ClaimDecl> = Vec::new();
         let theirs = expand_adoptions(&consts, &adopts, &[], env, &mut adopted, &mut diags, &mut adoption);

@@ -76,3 +76,13 @@ fn the_importer_does_not_answer_the_program_s_open_group() {
         "{out}"
     );
 }
+
+/// Two imported applications that each state a law of one name are two
+/// laws, each judged in its own world and reported under its alias
+/// (`prog::never_touches_store`, `other::never_touches_store`), not one
+/// name declared twice.
+#[test]
+fn two_imported_applications_keep_a_law_of_one_name_each() {
+    let out = check("peer-two/peer_test.hl");
+    assert!(out.contains("ok:") && !out.contains("error"), "{out}");
+}

@@ -12,6 +12,9 @@ Claim [271..278] unknown constitution `ProgLaw` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-adoption/proginline/main.hl ---
 Claim [144..154] group member `dep::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
 Claim [128..157] group `store` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/proginline2/main.hl ---
+Claim [105..115] group member `dep::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [89..118] group `store` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
 --- crates/hale-cli/tests/fixtures/imported-main-adoption/progmiss/main.hl ---
 Claim [193..200] unknown constitution `ProgLaw` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-claims/app-policy/main.hl ---

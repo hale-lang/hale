@@ -1061,9 +1061,11 @@ main was imported from (`alias::program` in a diagnostic, the group
 of the one member `alias::*`), and a group a policy seed's
 constitution leaves open is answered by that seed's declaration, never
 the importer's; one that seed does not declare is an unknown-group
-error, whatever the importer declares. An adopted clause reports as
-`alias::claim`, as a library-tier clause does, so an importer adopting
-the same constitution keeps both, each judged in its own world. A test
+error, whatever the importer declares. Its clauses, inline or
+adopted, report as `alias::claim`, as a library-tier clause does, so
+an importer adopting the same constitution keeps both, and two imported
+applications may each state a law of one name, each judged in its own
+world. A test
 that plays an application's peers therefore holds the application's
 law, and a test of an application that breaks it still fails. (The law
 used to be judged as the importer's: a peer test broke it, an
