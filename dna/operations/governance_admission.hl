@@ -2936,6 +2936,8 @@ locus GovernanceCommands {
     // A batch's rows as `hale dna apply` writes them, in its order and in
     // the proposer's name — `batch.proposed` carrying the command — built on
     // the captured head and made visible together, as a retirement's are.
+    // @unbounded: one row per line of the command's `rows`, appended together as one batch.
+    @unbounded
     fn publish_batch(
         s: GovernanceSnapshot,
         context: GovernanceContext,

@@ -895,20 +895,7 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::graph_held_by CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #3 InvokedUnboundedly",
@@ -934,9 +921,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::read_graph CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire CollectionInsert(\"vec\") #2 InvokedUnboundedly",
@@ -962,7 +946,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::upsert CollectionInsert(\"vec\") #9 InvokedUnboundedly",
             "__lib_dna__core___workspace__run_failed StructLit(\"std::process::ProcessOutput\") #1 InvokedUnboundedly",
             "__lib_dna__core___workspace__run_tool StructLit(\"__lib_dna__core___workspace__RunResult\") #1 InvokedUnboundedly",
-            "__lib_dna__operations___governance_admission__GovernanceCommands::publish_batch CollectionInsert(\"vec\") #1 InUnboundedLoop",
         ],
     );
     // The chart's personas (#1900): `habitat-forge-personas` carries out a
@@ -1562,20 +1545,7 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::graph_held_by CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #3 InvokedUnboundedly",
@@ -1605,9 +1575,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::rebuild CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::rebuild CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire CollectionInsert(\"vec\") #1 InvokedUnboundedly",
@@ -2109,8 +2076,6 @@ fn verdict_changes() {
             "__lib_dna__host___projection__insert_sorted StringConcat #7 InvokedUnboundedly",
             "__lib_dna__host___record__append_as_at StringConcat #1 InvokedUnboundedly",
             "__lib_dna__host___record__append_as_at StringConcat #2 InvokedUnboundedly",
-            "__lib_dna__host___record__append_lines CollectionInsert(\"vec\") #1 InUnboundedLoop",
-            "__lib_dna__host___record__append_lines StructLit(\"dna::Row\") #2 InUnboundedLoop",
             "__lib_dna__host___record__body_holder StringConcat #2 InvokedUnboundedly",
             "__lib_dna__host___record__body_lease_read StructLit(\"__lib_dna__host___record__BodyLease\") #1 InvokedUnboundedly",
             "__lib_dna__host___record__owner_json StringConcat #1 InvokedUnboundedly",
@@ -2778,7 +2743,6 @@ fn verdict_changes() {
             "__lib_dna__operations___draft_plan__sort_desc StringConcat #3 InUnboundedLoop",
             "__lib_dna__operations___draft_plan__sort_desc StringConcat #4 InUnboundedLoop",
             "__lib_dna__operations___draft_plan__sort_desc StringConcat #5 InUnboundedLoop",
-            "__lib_dna__operations___governance_admission__GovernanceCommands::publish_batch CollectionInsert(\"vec\") #1 InUnboundedLoop",
             "__lib_dna__operations___governance_admission__GovernanceJournal::read StructLit(\"dna::Event\") #1 InvokedUnboundedly",
             "__lib_dna__operations___graph__graph_node_id StringConcat #1 InvokedUnboundedly",
             "__lib_dna__operations___graph__graph_node_row StructLit(\"__lib_dna__operations___graph__GraphRow\") #1 InvokedUnboundedly",
@@ -3124,20 +3088,7 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::graph_held_by CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #3 InvokedUnboundedly",
@@ -3163,9 +3114,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::rebuild CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::rebuild CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire CollectionInsert(\"vec\") #1 InvokedUnboundedly",
@@ -3192,8 +3140,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::upsert CollectionInsert(\"vec\") #9 InvokedUnboundedly",
             "__lib_dna__core___ownership__word_add StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___workspace__body_mark StringConcat #1 InvokedUnboundedly",
-            "__lib_dna__operations___governance_admission__GovernanceCommands::publish_batch CollectionInsert(\"vec\") #1 InUnboundedLoop",
-            "append_lines CollectionInsert(\"vec\") #1 InUnboundedLoop",
         ],
     );
     // GH #2216: a call on a literal of an imported seed's locus
@@ -3241,7 +3187,6 @@ fn verdict_changes() {
             ("once-per-invocation -> per-iteration-reclaim", 17),
         ],
         &[
-            "GovernanceCommands::publish_batch CollectionInsert(\"vec\") #1 InUnboundedLoop",
             "__lib_dna__core___memory_protected__PqProtected::put CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_protected__PqProtected::put CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_protected__PqProtected::put CollectionInsert(\"vec\") #3 InvokedUnboundedly",
@@ -3253,20 +3198,7 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::graph_held_by CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #3 InvokedUnboundedly",
@@ -3292,9 +3224,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire_graph CollectionInsert(\"vec\") #1 InvokedUnboundedly",
@@ -3375,20 +3304,7 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::bind CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::graph_held_by CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::link CollectionInsert(\"vec\") #3 InvokedUnboundedly",
@@ -3414,9 +3330,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::put_structure CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire CollectionInsert(\"vec\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire CollectionInsert(\"vec\") #2 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::retire_graph CollectionInsert(\"vec\") #1 InvokedUnboundedly",
@@ -3439,7 +3352,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__Pq::upsert CollectionInsert(\"vec\") #7 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::upsert CollectionInsert(\"vec\") #8 InvokedUnboundedly",
             "__lib_dna__core___memory_store__Pq::upsert CollectionInsert(\"vec\") #9 InvokedUnboundedly",
-            "__lib_dna__operations___governance_admission__GovernanceCommands::publish_batch CollectionInsert(\"vec\") #1 InUnboundedLoop",
         ],
     );
     // GH #2216: a call on a literal of an imported seed's locus
@@ -3494,22 +3406,6 @@ fn verdict_changes() {
             ("once-per-invocation -> per-iteration-reclaim", 29),
         ],
         &[
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
             "run_failed StructLit(\"std::process::ProcessOutput\") #1 InvokedUnboundedly",
         ],
     );
@@ -3688,10 +3584,11 @@ fn verdict_changes() {
     // (`let a = db::Args { }; a.add(…)`) types its receiver through the
     // renames, so it names `db::Args::add` (139 more call lines), which a
     // loop calls, and each insert on the local `Args` is the vec-insert
-    // site it is for a form of the program's own: the advisory reads each
-    // as accumulating in the caller (an insert on a form receiver is a
-    // self store, whatever the receiver; the program's own `let a = Args
-    // { }; a.add(…)` reads the same).
+    // site it is for a form of the program's own. The advisory reads an
+    // insert on a form receiver as a self store, whatever the receiver, so
+    // the `Pq` methods that bind a call's arguments are marked `@unbounded`
+    // (a fixed count per call, into an `Args` the call drops) and no
+    // advisory site is added.
     pinned_with_inserts(
         "dna/core",
         1995,
@@ -3702,32 +3599,17 @@ fn verdict_changes() {
         &[
         ],
         &[
-            "Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
         ],
     );
     // GH #2216: a call on a literal of an imported seed's locus
     // (`let a = db::Args { }; a.add(…)`) types its receiver through the
     // renames, so it names `db::Args::add` (139 more call lines), which a
     // loop calls, and each insert on the local `Args` is the vec-insert
-    // site it is for a form of the program's own: the advisory reads each
-    // as accumulating in the caller (an insert on a form receiver is a
-    // self store, whatever the receiver; the program's own `let a = Args
-    // { }; a.add(…)` reads the same).
+    // site it is for a form of the program's own. The advisory reads an
+    // insert on a form receiver as a self store, whatever the receiver, so
+    // the `Pq` methods that bind a call's arguments are marked `@unbounded`
+    // (a fixed count per call, into an `Args` the call drops) and no
+    // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
         2062,
@@ -3738,32 +3620,17 @@ fn verdict_changes() {
         &[
         ],
         &[
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
         ],
     );
     // GH #2216: a call on a literal of an imported seed's locus
     // (`let a = db::Args { }; a.add(…)`) types its receiver through the
     // renames, so it names `db::Args::add` (139 more call lines), which a
     // loop calls, and each insert on the local `Args` is the vec-insert
-    // site it is for a form of the program's own: the advisory reads each
-    // as accumulating in the caller (an insert on a form receiver is a
-    // self store, whatever the receiver; the program's own `let a = Args
-    // { }; a.add(…)` reads the same).
+    // site it is for a form of the program's own. The advisory reads an
+    // insert on a form receiver as a self store, whatever the receiver, so
+    // the `Pq` methods that bind a call's arguments are marked `@unbounded`
+    // (a fixed count per call, into an `Args` the call drops) and no
+    // advisory site is added.
     pinned_with_inserts(
         "dna/organization_source",
         2068,
@@ -3775,23 +3642,8 @@ fn verdict_changes() {
         &[
         ],
         &[
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::context_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #5 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::graph_next CollectionInsert(\"vec\") #6 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::idea CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #3 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::keep_hat CollectionInsert(\"vec\") #4 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #2 InvokedUnboundedly",
-            "__lib_dna__core___memory_store__Pq::ranked_ids CollectionInsert(\"vec\") #3 InvokedUnboundedly",
         ],
     );
 }
+
 
