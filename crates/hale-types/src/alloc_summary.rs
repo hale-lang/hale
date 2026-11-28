@@ -6523,6 +6523,17 @@ impl<'a> Walker<'a> {
                     .iter()
                     .map(|s| s.name.as_str())
                     .collect();
+                // GH #2216: an imported seed's literal (`dep::Conn { }`)
+                // names the declaration merged under its mangled name,
+                // through the bundle's import renames. Its last segment
+                // (`Conn`) named nothing the summary keys, so the call
+                // on it was a typed miss that resolved nowhere: no edge,
+                // no unknown, and a claim over it held.
+                if segs.len() > 1 {
+                    if let Some(m) = self.rename_map.get(&segs.join("::")) {
+                        return Some(m.clone());
+                    }
+                }
                 crate::stdlib_bodies::mangled_locus_name(&segs)
                     .map(|m| m.to_string())
                     .or_else(|| {
@@ -6573,6 +6584,24 @@ impl<'a> Walker<'a> {
             Expr::Or { inner, .. } => self.receiver_type_name(inner),
             _ => None,
         }
+    }
+
+    /// The type a body's annotation names (`let c: dep::Conn = …`). A
+    /// signature's imported type is collapsed to its mangled name before
+    /// the check (`crate::mangle::apply_qualified_path_renames`); a
+    /// body's annotation is not, so an imported seed's `alias::Name` is
+    /// read here through the bundle's import renames (GH #2216). Any
+    /// other path reads as [`type_expr_name`] reads it.
+    fn annotation_type_name(&self, te: &TypeExpr) -> Option<String> {
+        if let TypeExpr::Named { path, .. } = te {
+            if path.segments.len() > 1 {
+                let joined = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
+                if let Some(m) = self.rename_map.get(&joined) {
+                    return Some(m.clone());
+                }
+            }
+        }
+        type_expr_name(te)
     }
 
     /// The ELEMENT type of an iterable expression: `self.field` /
@@ -7054,7 +7083,7 @@ impl<'a> Walker<'a> {
                 // D2: a typed `let v: T = …` extends the var→type map so a
                 // later `v.push(x)` can resolve `v`'s form.
                 if let Some(et) = ty.as_ref().and_then(|t| match t {
-                    TypeExpr::Array { elem, .. } => type_expr_name(elem),
+                    TypeExpr::Array { elem, .. } => self.annotation_type_name(elem),
                     _ => None,
                 }) {
                     self.var_elem_types.insert(name.name.clone(), et);
@@ -7080,7 +7109,7 @@ impl<'a> Walker<'a> {
                         }
                     }
                 }
-                if let Some(tn) = ty.as_ref().and_then(type_expr_name) {
+                if let Some(tn) = ty.as_ref().and_then(|t| self.annotation_type_name(t)) {
                     self.var_types.insert(name.name.clone(), tn);
                 } else if let Some(ty) = self.receiver_type_name(value) {
                     // GH #265 / #382: `let r = Reader { … }`, `let b =
