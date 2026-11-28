@@ -22,6 +22,13 @@ crates/hale-cli/tests/fixtures/xseed-claims-verbs/app/main.hl	wired	require subs
 crates/hale-cli/tests/fixtures/xseed-claims/app/main.hl	iso_dg	forbid reaches(delta_wing, gamma_wing)	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl	single_settle	count subscribers(topic Charges) <= 1	Holds	None
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl	wired	require subscribes(some settlers, topic Charges)	Holds	None
+crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	array_never_queries	forbid reaches(by_array, store)	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	inline_never_queries	forbid reaches(by_inline, store)	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	let_never_prints	forbid reaches(by_let_print, effects(stdio))	Holds	None
+crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	let_never_queries	forbid reaches(by_let, store)	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	param_never_queries	forbid reaches(by_param, store)	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	reader_never_queries	forbid reaches(by_reader, store)	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	typed_let_never_queries	forbid reaches(by_typed_let, store)	Invalid	None
 crates/hale-cli/tests/fleet_cross_tier.rs#3	no_llm	forbid reaches(billing, effects(llm))	Invalid	Some("Core")
 crates/hale-cli/tests/fleet_cross_tier.rs#4	no_llm	forbid reaches(billing, effects(llm))	Holds	Some("Core")
 crates/hale-cli/tests/law_selection_reaches_the_artifact.rs#0	isolation	forbid reaches(probes, workers)	Invalid	None
