@@ -61,7 +61,7 @@ const BUILDERS: &str = r#"
 
     main locus App {
         params { n: Int = 0; }
-        claims { CLAIMS }
+        claims { c0: forbid reaches(plain, effects(env)); }
     }
 
     fn main() {
@@ -74,6 +74,10 @@ const BUILDERS: &str = r#"
     }
 "#;
 
+/// The claim `BUILDERS` holds until a test replaces it: a template that
+/// parses, so the corpus scraper reads a program, not a fragment.
+const BUILDERS_CLAIM: &str = "c0: forbid reaches(plain, effects(env));";
+
 fn violation(ds: &[String], claim: &str) -> String {
     ds.iter()
         .find(|m| m.contains(&format!("claim `{claim}` violated")))
@@ -85,7 +89,7 @@ fn violation(ds: &[String], claim: &str) -> String {
 /// environment. It used to hold: a literal added no edge to its `birth`.
 #[test]
 fn a_locus_literal_reaches_its_birth() {
-    let ds = diags(&BUILDERS.replace("CLAIMS", "c: forbid reaches(reads, effects(env));"));
+    let ds = diags(&BUILDERS.replace(BUILDERS_CLAIM, "c: forbid reaches(reads, effects(env));"));
     let hit = violation(&ds, "c");
     assert!(hit.contains("`build_reads` -> `Reads { }` -> `Reads::birth`"), "{hit}");
 }
@@ -93,7 +97,7 @@ fn a_locus_literal_reaches_its_birth() {
 /// The build runs the locus's `run` too.
 #[test]
 fn a_locus_literal_reaches_its_run() {
-    let ds = diags(&BUILDERS.replace("CLAIMS", "c: forbid reaches(talks, effects(stdio));"));
+    let ds = diags(&BUILDERS.replace(BUILDERS_CLAIM, "c: forbid reaches(talks, effects(stdio));"));
     let hit = violation(&ds, "c");
     assert!(hit.contains("`build_talks` -> `Talks { }` -> `Talks::run`"), "{hit}");
 }
@@ -103,7 +107,7 @@ fn a_locus_literal_reaches_its_run() {
 #[test]
 fn a_locus_literal_reaches_what_its_defaults_evaluate() {
     let ds = diags(&BUILDERS.replace(
-        "CLAIMS",
+        BUILDERS_CLAIM,
         "a: forbid reaches(defaults, effects(env));
          b: forbid reaches(nests, reader);",
     ));
@@ -116,7 +120,7 @@ fn a_locus_literal_reaches_what_its_defaults_evaluate() {
 /// A stdlib locus's build runs its `birth` as a program's does.
 #[test]
 fn a_stdlib_locus_literal_reaches_its_birth() {
-    let ds = diags(&BUILDERS.replace("CLAIMS", "c: forbid reaches(cred, effects(env));"));
+    let ds = diags(&BUILDERS.replace(BUILDERS_CLAIM, "c: forbid reaches(cred, effects(env));"));
     let hit = violation(&ds, "c");
     assert!(hit.contains("`build_cred` -> `std::secret::Credential { }`"), "{hit}");
 }
@@ -193,7 +197,7 @@ fn a_locus_literal_whose_birth_prints_reaches_stdio() {
 #[test]
 fn a_locus_literal_whose_build_does_nothing_holds() {
     let ds = diags(&BUILDERS.replace(
-        "CLAIMS",
+        BUILDERS_CLAIM,
         "a: forbid reaches(plain, effects(env));
          b: forbid reaches(plain, effects(stdio));",
     ));
