@@ -336,7 +336,7 @@ fn main() {
     println(f"{p}");
     println((1, 2), [3, 4], p);
     let mut w = W { id: "w" };
-    push(w.s, 7) or raise;
+    w.s.push(7) or raise;
     println(w.s);
     println(w);
 }

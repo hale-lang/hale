@@ -1382,7 +1382,7 @@ fn a_decimal_composite_literal_flows_element_by_element() {
                      let n: [[Decimal<2>; 2]; 2] = [[a, 0.01d], [0.02d, 0.03d]];\n\
                      let t: (Decimal<18>, Int, Decimal<2>) = (0.000000000000000001d, 3, a);\n\
                      let w = W { };\n\
-                     push(w.s, 0.04d) or raise;\n\
+                     w.s.push(0.04d) or raise;\n\
                      let b: Box<Decimal<18>> = Box { value: 0.000000000000000005d };\n\
                      let r: [Decimal<2>; 3] = [0.07d; 3];\n\
                      let k = 1;\n\
@@ -1649,34 +1649,8 @@ const BARE_BUILTIN_PROGRAMS: &[(&str, &str)] = &[
          run() { self.delta = 1.0; } }\n\
          fn main() { T { }; }\n",
     ),
-    // bounded[T; N] intrinsics. `clear` / `truncate` lower direct;
-    // `push` / `at` / `set` are fallible and go through the `or`
-    // path (`try_lower_bounded_fallible_intrinsic`).
-    (
-        "clear",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; clear(b.vals); }\n",
-    ),
-    (
-        "truncate",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; println(truncate(b.vals, 1)); }\n",
-    ),
-    (
-        "push",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; push(b.vals, 7) or raise; }\n",
-    ),
-    (
-        "at",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; push(b.vals, 7) or raise; let v = at(b.vals, 0) or 0; println(v); }\n",
-    ),
-    (
-        "set",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; push(b.vals, 7) or raise; set(b.vals, 0, 9) or raise; }\n",
-    ),
+    // (A `bounded[T; N]` list's operations are its methods since F.66,
+    // and no bare callee: `bounded_collections.rs` builds them.)
     // lower_fmt_builtin. Both spellings: the f-string the author
     // writes, and the desugared call the table actually names.
     (
@@ -2585,11 +2559,11 @@ fn the_friction_sweep_shapes_agree() {
 fn a_bounded_of_time_checks_and_builds() {
     let builds = [
         ("type W { seen: bounded[Time; 3]; }\n\
-          fn main() { let mut w = W { }; push(w.seen, `2026-05-08T12:00:00Z`) or { }; println(count(w.seen)); }\n",
+          fn main() { let mut w = W { }; w.seen.push(`2026-05-08T12:00:00Z`) or { }; println(w.seen.count()); }\n",
          "hale_cb_bounded_time_field"),
         ("locus L {\n\
           params { marks: bounded[Time; 2]; }\n\
-          run() { push(self.marks, `2026-05-08T12:00:00Z`) or { }; for x in self.marks { println(x); } }\n\
+          run() { self.marks.push(`2026-05-08T12:00:00Z`) or { }; for x in self.marks { println(x); } }\n\
           }\n\
           fn main() { L { }; }\n",
          "hale_cb_bounded_time_param"),
@@ -2616,17 +2590,17 @@ fn a_unit_value_in_a_value_position_is_refused_by_the_check_not_the_build() {
         format!(
             "locus L {{\n\
              params {{ marks: bounded[Time; 2]; }}\n\
-             run() {{ let t = `2026-05-08T12:00:00Z`; {stmt} println(count(self.marks)); }}\n\
+             run() {{ let t = `2026-05-08T12:00:00Z`; {stmt} println(self.marks.count()); }}\n\
              }}\n\
              fn main() {{ L {{ }}; }}\n"
         )
     };
-    let or_block = marks("let full = push(self.marks, t) or { };");
-    let or_discard = marks("let full = push(self.marks, t) or discard;");
+    let or_block = marks("let full = self.marks.push(t) or { };");
+    let or_discard = marks("let full = self.marks.push(t) or discard;");
     assert_refused_by_the_check(
         &[
-            (&or_block, "push(self.marks, t) or { }", "let `full` needs a value, and this expression produces none"),
-            (&or_discard, "push(self.marks, t) or discard", "let `full` needs a value, and this expression produces none"),
+            (&or_block, "self.marks.push(t) or { }", "let `full` needs a value, and this expression produces none"),
+            (&or_discard, "self.marks.push(t) or discard", "let `full` needs a value, and this expression produces none"),
             ("fn g() { println(\"g\"); }\nfn main() { let u = g(); }\n", "g()", "let `u` needs a value, and this expression produces none"),
             (
                 "fn main() { let c = true; let x = if c { println(\"a\"); } else { println(\"b\"); }; }\n",
@@ -2644,7 +2618,7 @@ fn a_unit_value_in_a_value_position_is_refused_by_the_check_not_the_build() {
         ],
         "unit_value",
     );
-    assert_built(&marks("push(self.marks, t) or { };"), "hale_cb_unit_or_block_statement");
+    assert_built(&marks("self.marks.push(t) or { };"), "hale_cb_unit_or_block_statement");
 }
 
 /// An operator over operands it does not apply to: the check held the
@@ -2731,7 +2705,7 @@ fn a_value_where_its_place_cannot_hold_it_is_refused_by_the_check_not_the_build(
                 "this pattern is of type `Int`, and the value matched is of type `String`",
             ),
             (
-                "type W { xs: bounded[(Int, Int); 2]; }\nfn main() { let w = W { }; println(count(w.xs)); }\n",
+                "type W { xs: bounded[(Int, Int); 2]; }\nfn main() { let w = W { }; println(w.xs.count()); }\n",
                 "bounded[(Int, Int); 2]",
                 "`bounded[(Int, Int); N]`: a tuple",
             ),
@@ -2764,7 +2738,7 @@ fn a_value_where_its_place_cannot_hold_it_is_refused_by_the_check_not_the_build(
         "type Fee = enum { Flat(Decimal<2>), Waived };\nfn main() { let f = Fee::Flat(1.25d); println(\"ok\"); }\n",
         "fn main() { let d = 60s; match d { 1min -> { println(\"m\"); }, _ -> { println(\"o\"); }, } }\n",
         "type Color = enum { Red, Green };\ntype W { xs: bounded[Color; 2]; }\n\
-         fn main() { let mut w = W { }; push(w.xs, Color::Green) or { }; println(count(w.xs)); }\n",
+         fn main() { let mut w = W { }; w.xs.push(Color::Green) or { }; println(w.xs.count()); }\n",
         "type OrderId = distinct Int;\nfn id<G>(x: G) -> G { return x; }\nfn main() { let o = id(OrderId(7)); println(Int(o)); }\n",
         "type Color = enum { Red, Green };\n\
          locus Q { params { x: Color = Color::Red; } fn put(v: Color) { self.x = v; } }\n\
@@ -3355,7 +3329,7 @@ fn a_record_holding_itself_by_value_is_refused_by_the_check_not_the_build() {
     );
     assert_built(
         "type Cfg { limit: String = \"\"; kids: bounded[Cfg; 4]; }\n\
-         fn main() { let mut c = Cfg { limit: \"1\" }; push(c.kids, Cfg { limit: \"2\" }) or { return; }; println(count(c.kids)); }\n",
+         fn main() { let mut c = Cfg { limit: \"1\" }; c.kids.push(Cfg { limit: \"2\" }) or { return; }; println(c.kids.count()); }\n",
         "hale_cb_record_holding_itself_through_a_bounded",
     );
 }
@@ -3379,8 +3353,9 @@ fn a_bounded_intrinsic_on_a_non_bounded_argument_is_refused_by_the_check_not_the
                 "type Bag { items: bounded[String; 4]; }\n\
                  fn main() { let b = Bag { }; std::test::assert_eq_int(count(b), 0, \"count on a record\"); }\n",
                 "count(b)",
-                "`count` does not apply to a `Bag`: it is an intrinsic of a `bounded[T; N]`, and no `fn count` is \
-                 declared for this argument — its field `items` is a `bounded[String; 4]`: `count(b.items)`",
+                "`count` does not apply to a `Bag`: no `fn count` is declared, and `count` is an operation of a \
+                 `bounded[T; N]` list, called on the list (`xs.count()`, decisions F.66) — its field `items` is a \
+                 `bounded[String; 4]`: `b.items.count()`",
             ),
             (
                 "type Bag { items: bounded[String; 4]; }\n\
@@ -3391,8 +3366,9 @@ fn a_bounded_intrinsic_on_a_non_bounded_argument_is_refused_by_the_check_not_the
             (
                 "fn main() { let s = \"abc\"; println(to_string(count(s))); }\n",
                 "count(s)",
-                "`count` does not apply to a `String`: it is an intrinsic of a `bounded[T; N]`, and no `fn count` is \
-                 declared for this argument — a `String`'s length is `len(s)`",
+                "`count` does not apply to a `String`: no `fn count` is declared, and `count` is an operation of a \
+                 `bounded[T; N]` list, called on the list (`xs.count()`, decisions F.66) — a `String`'s length is \
+                 `len(s)`",
             ),
         ],
         "bounded_intrinsic_misapplied",
@@ -3405,7 +3381,7 @@ fn a_bounded_intrinsic_on_a_non_bounded_argument_is_refused_by_the_check_not_the
     );
     assert_built(
         "type Bag { items: bounded[String; 4]; }\n\
-         fn main() { let b = Bag { }; println(to_string(count(b.items))); }\n",
+         fn main() { let b = Bag { }; println(to_string(b.items.count())); }\n",
         "hale_cb_count_of_bounded_field",
     );
 }
@@ -3807,7 +3783,7 @@ fn the_generics_divergences_check_build_and_run() {
         (
             "type R { xs: bounded[Int; 4]; }\n\
              fn id<T>(x: T) -> T { return x; }\n\
-             fn main() { let r = R { }; push(r.xs, 5) or discard; println(count(id(r).xs), at(id(r).xs, 0) or 0); }\n",
+             fn main() { let r = R { }; r.xs.push(5) or discard; println(id(r).xs.count(), id(r).xs.at(0) or 0); }\n",
             "bounded_over_a_generic_result",
             "15\n",
         ),
@@ -3960,14 +3936,14 @@ fn a_bounded_of_a_type_parameter_checks_builds_and_runs() {
     let cases: &[(&str, &str, &str)] = &[
         (
             "type Page<T> { items: bounded[T; 50]; }\n\
-             fn main() { let p: Page<Int> = Page { }; push(p.items, 3) or raise; push(p.items, 4) or raise; \
+             fn main() { let p: Page<Int> = Page { }; p.items.push(3) or raise; p.items.push(4) or raise; \
              let q: Page<String> = Page { items: [\"a\", \"b\", \"c\"] }; \
-             println(count(p.items), \" \", at(p.items, 1) or 0, \" \", count(q.items), at(q.items, 2) or \"\"); }\n",
+             println(p.items.count(), \" \", p.items.at(1) or 0, \" \", q.items.count(), q.items.at(2) or \"\"); }\n",
             "record_field",
             "2 4 3c\n",
         ),
         (
-            "locus Ring<T> { params { items: bounded[T; 8]; } run() { push(self.items, 5) or discard; println(count(self.items), \" \", at(self.items, 0) or 0); } }\n\
+            "locus Ring<T> { params { items: bounded[T; 8]; } run() { self.items.push(5) or discard; println(self.items.count(), \" \", self.items.at(0) or 0); } }\n\
              fn main() { let r: Ring<Int> = Ring { }; }\n",
             "locus_param",
             "1 5\n",
@@ -4024,7 +4000,7 @@ fn the_latent_parity_divergences_check_build_and_run() {
             "1\n",
         ),
         (
-            "fn take(xs: bounded[Int; 4]) -> Int { return count(xs); }\n\
+            "fn take(xs: bounded[Int; 4]) -> Int { return xs.count(); }\n\
              fn main() { let f: fn(bounded[Int; 4]) -> Int = take; println(f([1, 2]) + f([])); }\n",
             "array_literal_through_a_fn_value",
             "2\n",
@@ -4706,7 +4682,7 @@ fn a_loop_over_a_locus_field_named_items_is_typed_by_the_field() {
         "type Rec { id: Int = 0; }\n\
          locus Store {\n\
          params { items: bounded[Rec; 4]; }\n\
-         run() { push(self.items, Rec { id: 7 }) or discard; for x in self.items { println(x.id + 1); } }\n\
+         run() { self.items.push(Rec { id: 7 }) or discard; for x in self.items { println(x.id + 1); } }\n\
          }\n\
          fn main() { Store { }; }\n",
         "hale_cb_locus_field_loop_built",
@@ -4725,7 +4701,7 @@ fn a_loop_over_a_locus_field_named_items_is_typed_by_the_field() {
                type Rec { amount: Money = 0cent; }\n\
                locus Store {\n\
                params { items: bounded[Rec; 4]; }\n\
-               run() { push(self.items, Rec { amount: 125cent }) or discard; for x in self.items { println(x.amount / 1cent, \" \", x.amount); } }\n\
+               run() { self.items.push(Rec { amount: 125cent }) or discard; for x in self.items { println(x.amount / 1cent, \" \", x.amount); } }\n\
                }\n\
                fn main() { Store { }; }\n";
     let out = build_and_run_probe(src, "locus_field_loop_unit").unwrap_or_else(|e| panic!("{e}\n{src}"));
@@ -4743,15 +4719,15 @@ fn a_bounded_receiver_of_any_shape_the_checker_types_builds() {
     let pre = "type R { xs: bounded[Int; 4]; }\n\
                fn main() {\n\
                let mut a = R { };\n\
-               push(a.xs, 1) or discard;\n\
-               push(a.xs, 2) or discard;\n\
+               a.xs.push(1) or discard;\n\
+               a.xs.push(2) or discard;\n\
                let b = R { };\n";
     let cases: &[(&str, &str)] = &[
-        ("println(count(if true { a.xs } else { b.xs }));", "2\n"),
-        ("println(count({ a.xs }));", "2\n"),
-        ("println(count(match 1 { 1 -> b.xs, _ -> a.xs }));", "0\n"),
+        ("println((if true { a.xs } else { b.xs }).count());", "2\n"),
+        ("println(({ a.xs }).count());", "2\n"),
+        ("println((match 1 { 1 -> b.xs, _ -> a.xs }).count());", "0\n"),
         ("for x in (if false { b.xs } else { a.xs }) { println(x); }", "1\n2\n"),
-        ("println(at(if true { a.xs } else { b.xs }, 1) or 9);", "2\n"),
+        ("println((if true { a.xs } else { b.xs }).at(1) or 9);", "2\n"),
     ];
     for (i, (body, want)) in cases.iter().enumerate() {
         let src = format!("{pre}{body}\n}}\n");

@@ -53,12 +53,12 @@ fn show(s: Status) -> String {
 
 fn fill(k: Int) -> Bag {
     let mut b = Bag { };
-    push(b.items, Status::Other(std::str::upper("abc") + to_string(k))) or raise;
-    push(b.items, Status::Ok) or raise;
-    push(b.items, Status::Pair("x" + to_string(k), k)) or raise;
-    push(b.items, Status::Blob(std::bytes::from_string("q" + to_string(k)))) or raise;
-    push(b.items, Status::At(Point { x: k, label: std::str::upper("p") })) or raise;
-    push(b.items, Status::Wrap(Inner::Named("n" + to_string(k)))) or raise;
+    b.items.push(Status::Other(std::str::upper("abc") + to_string(k))) or raise;
+    b.items.push(Status::Ok) or raise;
+    b.items.push(Status::Pair("x" + to_string(k), k)) or raise;
+    b.items.push(Status::Blob(std::bytes::from_string("q" + to_string(k)))) or raise;
+    b.items.push(Status::At(Point { x: k, label: std::str::upper("p") })) or raise;
+    b.items.push(Status::Wrap(Inner::Named("n" + to_string(k)))) or raise;
     return b;
 }
 
@@ -69,10 +69,10 @@ locus Store {
     }
 
     fn put(i: Int, s: Status) {
-        if i < count(self.held) {
-            set(self.held, i, s) or discard;
+        if i < self.held.count() {
+            self.held.set(i, s) or discard;
         } else {
-            push(self.held, s) or discard;
+            self.held.push(s) or discard;
         }
     }
 
@@ -90,13 +90,13 @@ locus Store {
     }
 
     fn get(i: Int) -> String {
-        return show(at(self.held, i) or Status::Ok);
+        return show(self.held.at(i) or Status::Ok);
     }
 
     // a read held across the overwrite of its slot
     fn swap_and_show_old(i: Int, s: Status) -> String {
-        let old = at(self.held, i) or Status::Ok;
-        set(self.held, i, s) or discard;
+        let old = self.held.at(i) or Status::Ok;
+        self.held.set(i, s) or discard;
         return show(old);
     }
 
@@ -113,11 +113,11 @@ locus Store {
     }
 
     fn drop_to(n: Int) -> Int {
-        return truncate(self.held, n);
+        return self.held.truncate(n);
     }
 
     fn empty() {
-        clear(self.held);
+        self.held.clear();
     }
 }
 
@@ -131,22 +131,22 @@ locus Churn {
             _ -> Status::Wrap(Inner::Named(std::str::repeat("z", 1024) + to_string(i))),
         };
         let at_ = i % 4;
-        if at_ < count(self.held) {
-            set(self.held, at_, s) or discard;
+        if at_ < self.held.count() {
+            self.held.set(at_, s) or discard;
         } else {
-            push(self.held, s) or discard;
+            self.held.push(s) or discard;
         }
         if i % 1000 == 999 {
-            truncate(self.held, 2);
+            self.held.truncate(2);
         }
     }
 
     fn kept() -> Int {
-        return count(self.held);
+        return self.held.count();
     }
 
     fn head() -> String {
-        return show(at(self.held, 0) or Status::Ok);
+        return show(self.held.at(0) or Status::Ok);
     }
 }
 
@@ -166,7 +166,7 @@ fn statuses(k: Int) -> bounded[Status; 6] {
         Status::Other(t),
         Status::Wrap(Inner::Named(t + "!"))
     ];
-    push(out, Status::Pair(std::str::upper(t), k)) or raise;
+    out.push(Status::Pair(std::str::upper(t), k)) or raise;
     return out;
 }
 
@@ -183,7 +183,7 @@ locus Maker {
     }
 
     fn first_kept() -> String {
-        return show(at(self.held, 1) or Status::Ok);
+        return show(self.held.at(1) or Status::Ok);
     }
 }
 
@@ -205,48 +205,48 @@ fn tags(b: Bag) -> String {
 fn main() {
     // read back after the producing frame returned
     let b = fill(7);
-    std::test::assert_eq_int(count(b.items), 6, "six elements came back");
-    std::test::assert_eq_str(show(at(b.items, 0) or Status::Ok), "other:ABC7", "a String payload");
+    std::test::assert_eq_int(b.items.count(), 6, "six elements came back");
+    std::test::assert_eq_str(show(b.items.at(0) or Status::Ok), "other:ABC7", "a String payload");
     std::test::assert_eq_str(
-        show(at(b.items, 1) or Status::Other("x")),
+        show(b.items.at(1) or Status::Other("x")),
         "ok",
         "a payload-free variant",
     );
-    std::test::assert_eq_str(show(at(b.items, 2) or Status::Ok), "pair:x7/7", "two payload values");
-    std::test::assert_eq_str(show(at(b.items, 3) or Status::Ok), "blob:2", "a Bytes payload");
-    std::test::assert_eq_str(show(at(b.items, 4) or Status::Ok), "at:P@7", "a record payload");
+    std::test::assert_eq_str(show(b.items.at(2) or Status::Ok), "pair:x7/7", "two payload values");
+    std::test::assert_eq_str(show(b.items.at(3) or Status::Ok), "blob:2", "a Bytes payload");
+    std::test::assert_eq_str(show(b.items.at(4) or Status::Ok), "at:P@7", "a record payload");
     std::test::assert_eq_str(
-        show(at(b.items, 5) or Status::Ok),
+        show(b.items.at(5) or Status::Ok),
         "wrap:n7",
         "a nested enum payload",
     );
     std::test::assert_eq_str(tags(b), "SOPBAW", "match on each element of a for");
     let other = fill(8);
     std::test::assert_eq_str(
-        show(at(b.items, 0) or Status::Ok),
+        show(b.items.at(0) or Status::Ok),
         "other:ABC7",
         "a later frame does not reach it",
     );
     std::test::assert_eq_str(
-        show(at(other.items, 5) or Status::Ok),
+        show(other.items.at(5) or Status::Ok),
         "wrap:n8",
         "nor the other way",
     );
 
     // a record's list grows after the call, and is copied whole
     let mut c = fill(1);
-    push(c.items, Status::Ok) or discard;
-    std::test::assert_eq_int(count(c.items), 6, "the list is full at six");
+    c.items.push(Status::Ok) or discard;
+    std::test::assert_eq_int(c.items.count(), 6, "the list is full at six");
     let mut d = Bag { };
     d.items = c.items;
-    set(c.items, 0, Status::Other("changed" + to_string(2))) or raise;
+    c.items.set(0, Status::Other("changed" + to_string(2))) or raise;
     std::test::assert_eq_str(
-        show(at(d.items, 0) or Status::Ok),
+        show(d.items.at(0) or Status::Ok),
         "other:ABC1",
         "a whole copy is not a view",
     );
     std::test::assert_eq_str(
-        show(at(c.items, 0) or Status::Ok),
+        show(c.items.at(0) or Status::Ok),
         "other:changed2",
         "the source took the set",
     );
@@ -280,34 +280,34 @@ fn main() {
     std::test::assert_eq_str(st.joined(), "", "clear empties it");
     st.take(fill(5));
     let later = fill(6);
-    std::test::assert_eq_int(count(later.items), 6, "a later frame's list");
+    std::test::assert_eq_int(later.items.count(), 6, "a later frame's list");
     st.put(0, Status::Ok);
     std::test::assert_eq_str(st.joined(), "ok;", "the place is usable after clear");
 
     // lists as values: a literal, an owned local, return by value
     let v = statuses(3);
-    std::test::assert_eq_int(count(v), 4, "a returned list's count");
-    std::test::assert_eq_str(show(at(v, 1) or Status::Ok), "other:v3", "a literal's payload");
-    std::test::assert_eq_str(show(at(v, 2) or Status::Ok), "wrap:v3!", "a nested payload");
-    std::test::assert_eq_str(show(at(v, 3) or Status::Ok), "pair:V3/3", "a pushed payload");
+    std::test::assert_eq_int(v.count(), 4, "a returned list's count");
+    std::test::assert_eq_str(show(v.at(1) or Status::Ok), "other:v3", "a literal's payload");
+    std::test::assert_eq_str(show(v.at(2) or Status::Ok), "wrap:v3!", "a nested payload");
+    std::test::assert_eq_str(show(v.at(3) or Status::Ok), "pair:V3/3", "a pushed payload");
     let mut own = v;
-    set(own, 1, Status::Other("own" + to_string(1))) or raise;
+    own.set(1, Status::Other("own" + to_string(1))) or raise;
     std::test::assert_eq_str(
-        show(at(v, 1) or Status::Ok),
+        show(v.at(1) or Status::Ok),
         "other:v3",
         "a local bound from a local is a copy",
     );
-    std::test::assert_eq_str(show(at(own, 1) or Status::Ok), "other:own1", "the copy took the set");
+    std::test::assert_eq_str(show(own.at(1) or Status::Ok), "other:own1", "the copy took the set");
     let mk = Maker { };
     let made = mk.made(9);
     std::test::assert_eq_str(
-        show(at(made, 0) or Status::Ok),
+        show(made.at(0) or Status::Ok),
         "other:m9",
         "a method returns a list by value",
     );
     mk.keep(4);
     let later2 = statuses(5);
-    std::test::assert_eq_int(count(later2), 4, "a later list");
+    std::test::assert_eq_int(later2.count(), 4, "a later list");
     std::test::assert_eq_str(mk.first_kept(), "other:v4", "a locus field assigned a returned list");
     mk.keep(6);
     std::test::assert_eq_str(mk.first_kept(), "other:v6", "and assigned again");
@@ -315,26 +315,26 @@ fn main() {
     // a hashmap cell holding a list of them
     let app = App { };
     let mut s = Slot { id: "a" };
-    push(s.seen, Status::Other(std::str::upper("seen"))) or raise;
-    push(s.seen, Status::Ok) or raise;
+    s.seen.push(Status::Other(std::str::upper("seen"))) or raise;
+    s.seen.push(Status::Ok) or raise;
     app.slots.set(s);
     let mut s2 = Slot { id: "b" };
-    push(s2.seen, Status::Pair("b" + to_string(2), 2)) or raise;
+    s2.seen.push(Status::Pair("b" + to_string(2), 2)) or raise;
     app.slots.set(s2);
     let got = app.slots.get("a") or Slot { };
-    std::test::assert_eq_int(count(got.seen), 2, "the cell's list came back");
-    std::test::assert_eq_str(show(at(got.seen, 0) or Status::Ok), "other:SEEN", "with its payload");
+    std::test::assert_eq_int(got.seen.count(), 2, "the cell's list came back");
+    std::test::assert_eq_str(show(got.seen.at(0) or Status::Ok), "other:SEEN", "with its payload");
     let mut s3 = Slot { id: "a" };
-    push(s3.seen, Status::Wrap(Inner::Named("again" + to_string(1)))) or raise;
+    s3.seen.push(Status::Wrap(Inner::Named("again" + to_string(1)))) or raise;
     app.slots.set(s3);
     let again = app.slots.get("a") or Slot { };
     std::test::assert_eq_str(
-        show(at(again.seen, 0) or Status::Ok),
+        show(again.seen.at(0) or Status::Ok),
         "wrap:again1",
         "a replaced cell's list",
     );
     std::test::assert_eq_str(
-        show(at(got.seen, 0) or Status::Ok),
+        show(got.seen.at(0) or Status::Ok),
         "other:SEEN",
         "an earlier read is its own",
     );

@@ -1627,7 +1627,11 @@ unary_expr        = [ "-" | "!" | "~" ] , postfix_expr ;
    text type (`String`, `StringView`, `Bytes`, `BytesView`, `BytesMut`) is
    a receiver call, `x.f(args)` being `std::str::f(x, args)` (or
    `std::bytes::f`): no production of its own; the check resolves it
-   (spec/semantics.md § Receiver calls on text values). *)
+   (spec/semantics.md § Receiver calls on text values). F.66: the same
+   shape on a `bounded[T; N]` list, with `member_name` one of `push`,
+   `at`, `set`, `count`, `clear`, `truncate`, is the list's operation,
+   also resolved by the check (spec/semantics.md § Operations of a
+   `bounded` list). *)
 postfix_expr      = primary_expr , { postfix_op } ;
 postfix_op        = "." , member_name
                   | "::" , member_name

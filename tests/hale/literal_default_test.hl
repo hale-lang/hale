@@ -17,7 +17,7 @@ fn main() {
     let c = Cfg { };
     std::test::assert_eq_int(c.budget.cap, 10, "a field default's literal");
     std::test::assert_eq_int(c.budget.spent, 2, "and its own field's default");
-    std::test::assert_eq_int(count(c.budget.slots), 0, "and a bounded field, empty");
+    std::test::assert_eq_int(c.budget.slots.count(), 0, "and a bounded field, empty");
     std::test::assert_eq_int(cap_of(), 6, "a fn parameter's default");
     let p = Pool { };
     std::test::assert_eq_int(p.room(), 5, "a method parameter's default");

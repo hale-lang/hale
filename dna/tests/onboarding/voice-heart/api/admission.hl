@@ -47,8 +47,8 @@ fn apply(a: Applied, scope: String, l: st::Limit) -> Applied {
     if !l.has_requests { return a; }
     let key = scope + "@" + to_string(l.window_seconds) + "/requests";
     let mut out = a;
-    push(out.keys, key) or discard;
-    push(out.limits, l) or discard;
+    out.keys.push(key) or discard;
+    out.limits.push(l) or discard;
     return out;
 }
 

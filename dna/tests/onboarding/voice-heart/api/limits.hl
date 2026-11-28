@@ -139,7 +139,7 @@ fn own_account_limits(
         if x.account != account {
             fail invalid("an account's limits name that account, not " + x.account, "limits");
         }
-        push(out.items, x) or discard;
+        out.items.push(x) or discard;
     }
     return out;
 }
@@ -287,7 +287,7 @@ fn limits_field(body: String, name: String) -> st::Limits fallible(ApiError) {
     let mut it = std::json::array_first(std::json::find_field_raw(body, name));
     while !it.done {
         let l = read_limit(std::str::trim(it.element)) or raise;
-        push(out.items, l) or fail invalid("`" + name + "` holds at most 16 limits", name);
+        out.items.push(l) or fail invalid("`" + name + "` holds at most 16 limits", name);
         it = std::json::array_next(it);
     }
     return out;

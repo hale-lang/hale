@@ -183,9 +183,9 @@ fn checksum(f: Frame) -> U32 {
 
 fn main() {
     let mut f = Frame { kind: 3 };
-    push(f.samples, -32768) or discard;
-    push(f.samples, 1200) or discard;
-    let peak: Int = at(f.samples, 1) or 0;              // an I16 widens into an Int
+    f.samples.push(-32768) or discard;
+    f.samples.push(1200) or discard;
+    let peak: Int = f.samples.at(1) or 0;              // an I16 widens into an Int
     let level = U8(peak / 8) or clamp;                  // a narrowing says what happens outside 0..255
     let total = U32::checked_add(checksum(f), 1) or 0;  // overflow fails into the `or`
     println(f.kind, " ", level, " ", total);

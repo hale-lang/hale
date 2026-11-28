@@ -63,7 +63,7 @@ fn apply_assignment(assignment: String, capabilities: String, local: String) -> 
         } else {
             seat.status = "up";
         }
-        push(out.items, seat) or discard;
+        out.items.push(seat) or discard;
         it = std::json::array_next(it);
     }
     return out;

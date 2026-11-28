@@ -35,7 +35,7 @@ fn source(k: Int) -> Row {
     let mut r = Row { id: f"r{k}" };
     let mut j = 0;
     while j < 4 {
-        push(r.tags, Tag { name: f"t{k}-{j}", meta: Meta { note: f"n{k}-{j}" } }) or discard;
+        r.tags.push(Tag { name: f"t{k}-{j}", meta: Meta { note: f"n{k}-{j}" } }) or discard;
         j = j + 1;
     }
     return r;
@@ -49,10 +49,10 @@ fn flat_outer(n: Int) -> Int {
     let mut i = 0;
     while i < n {
         q.tags = r.tags;
-        total = total + count(q.tags);
+        total = total + q.tags.count();
         i = i + 1;
     }
-    return total + len((at(q.tags, 3) or Tag { }).meta.note);
+    return total + len((q.tags.at(3) or Tag { }).meta.note);
 }
 
 // nested field path
@@ -63,10 +63,10 @@ fn flat_nested(n: Int) -> Int {
     let mut i = 0;
     while i < n {
         o.row.tags = r.tags;
-        total = total + count(o.row.tags);
+        total = total + o.row.tags.count();
         i = i + 1;
     }
-    return total + len((at(o.row.tags, 0) or Tag { }).name);
+    return total + len((o.row.tags.at(0) or Tag { }).name);
 }
 
 locus Holder {
@@ -77,7 +77,7 @@ locus Holder {
         let mut i = 0;
         while i < n {
             q.tags = r.tags;
-            self.total = self.total + count(q.tags);
+            self.total = self.total + q.tags.count();
             i = i + 1;
         }
     }
@@ -97,10 +97,10 @@ fn main() {
     let mut t = 0;
     while i < n {
         q.tags = r.tags;
-        t = t + count(q.tags);
+        t = t + q.tags.count();
         i = i + 1;
     }
-    println("main ", t, " ", (at(q.tags, 2) or Tag { }).meta.note);
+    println("main ", t, " ", (q.tags.at(2) or Tag { }).meta.note);
 }
 "#;
 
@@ -125,7 +125,7 @@ fn source(k: Int) -> Row {
     let mut r = Row { id: f"r{k}" };
     let mut j = 0;
     while j < 3 {
-        push(r.tags, Tag { name: f"t{k}-{j}", meta: Meta { note: f"n{k}-{j}" } }) or discard;
+        r.tags.push(Tag { name: f"t{k}-{j}", meta: Meta { note: f"n{k}-{j}" } }) or discard;
         j = j + 1;
     }
     return r;
@@ -136,7 +136,7 @@ fn alias_before() -> String {
     let r = source(1);
     let mut q = Row { };
     q.tags = r.tags;
-    let t = at(q.tags, 0) or Tag { };
+    let t = q.tags.at(0) or Tag { };
     let mut i = 0;
     while i < 50 { q.tags = r.tags; i = i + 1; }
     return t.name + "/" + t.meta.note;
@@ -147,10 +147,10 @@ fn pushed_live() -> String {
     let r = source(2);
     let s = f"live-{2}";
     let mut q = Row { };
-    push(q.tags, Tag { name: s }) or discard;
+    q.tags.push(Tag { name: s }) or discard;
     let mut i = 0;
     while i < 50 { q.tags = r.tags; i = i + 1; }
-    return s + " " + (at(q.tags, 1) or Tag { }).name;
+    return s + " " + (q.tags.at(1) or Tag { }).name;
 }
 
 // c: aliased through `at` inside the loop, used after the next store
@@ -161,7 +161,7 @@ fn alias_in_loop() -> String {
     let mut last = "";
     let mut i = 0;
     while i < 50 {
-        let t = at(q.tags, 0) or Tag { };
+        let t = q.tags.at(0) or Tag { };
         q.tags = r.tags;
         last = t.meta.note;
         i = i + 1;
@@ -177,7 +177,7 @@ fn string_into_record() -> String {
     let mut i = 0;
     while i < 50 {
         q.tags = r.tags;
-        other.label = (at(q.tags, 2) or Tag { }).name;
+        other.label = (q.tags.at(2) or Tag { }).name;
         i = i + 1;
     }
     return other.label;
@@ -190,7 +190,7 @@ fn into_own_label() -> String {
     let mut i = 0;
     while i < 50 {
         q.tags = r.tags;
-        q.label = (at(q.tags, 0) or Tag { }).meta.note;
+        q.label = (q.tags.at(0) or Tag { }).meta.note;
         i = i + 1;
     }
     return q.label;
@@ -217,11 +217,11 @@ fn pushed_whole() -> String {
     let mut i = 0;
     while i < 8 {
         q.tags = r.tags;
-        push(rows.items, q) or discard;
+        rows.items.push(q) or discard;
         i = i + 1;
     }
-    let first = at(rows.items, 0) or Row { };
-    return (at(first.tags, 1) or Tag { }).meta.note;
+    let first = rows.items.at(0) or Row { };
+    return (first.tags.at(1) or Tag { }).meta.note;
 }
 
 // h: a local declared in the body and moved into an outer list
@@ -233,14 +233,14 @@ fn moved_out() -> String {
         let mut q = Row { };
         q.tags = r.tags;
         q.tags = r.tags;
-        push(rows.items, q) or discard;
+        rows.items.push(q) or discard;
         i = i + 1;
     }
-    let first = at(rows.items, 0) or Row { };
-    return (at(first.tags, 2) or Tag { }).name;
+    let first = rows.items.at(0) or Row { };
+    return (first.tags.at(2) or Tag { }).name;
 }
 
-fn label_from(q: Row) -> String { return (at(q.tags, 0) or Tag { }).name; }
+fn label_from(q: Row) -> String { return (q.tags.at(0) or Tag { }).name; }
 
 // i: the local handed whole to a callee
 fn handed_whole() -> String {
@@ -265,7 +265,7 @@ fn body_local(n: Int) -> Int {
         let mut q = Row { };
         q.tags = r.tags;
         q.tags = r.tags;
-        total = total + len((at(q.tags, 0) or Tag { }).meta.note);
+        total = total + len((q.tags.at(0) or Tag { }).meta.note);
         i = i + 1;
     }
     return total;
@@ -280,7 +280,7 @@ fn kept_to_string() -> String {
     let mut i = 0;
     while i < 4 {
         q.tags = if i % 2 == 0 { r1.tags } else { r2.tags };
-        if i == 0 { kept = to_string((at(q.tags, 0) or Tag { }).name); }
+        if i == 0 { kept = to_string((q.tags.at(0) or Tag { }).name); }
         i = i + 1;
     }
     return kept;
@@ -298,7 +298,7 @@ fn kept_views() -> String {
     while i < 4 {
         q.tags = if i % 2 == 0 { r1.tags } else { r2.tags };
         if i == 0 {
-            let e = at(q.tags, 0) or Tag { };
+            let e = q.tags.at(0) or Tag { };
             a = e.name[0..3];
             b = std::str::trim(e.name);
             c = f"{e.meta.note}";

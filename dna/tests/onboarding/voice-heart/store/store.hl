@@ -390,7 +390,7 @@ locus MemoryStore {
         let mut i = 0;
         while i < self.model_order.len() {
             let id = self.model_order.get(i) or "";
-            push(out.rows, self.model_rows.get(id) or ModelRow { }) or discard;
+            out.rows.push(self.model_rows.get(id) or ModelRow { }) or discard;
             i = i + 1;
         }
         return out;
@@ -430,7 +430,7 @@ locus MemoryStore {
         let mut i = 0;
         while i < self.project_order.len() {
             let id = self.project_order.get(i) or "";
-            push(out.rows, self.project_rows.get(id) or ProjectRow { }) or discard;
+            out.rows.push(self.project_rows.get(id) or ProjectRow { }) or discard;
             i = i + 1;
         }
         return out;
@@ -497,7 +497,7 @@ locus MemoryStore {
         while i < self.key_order.len() {
             let id = self.key_order.get(i) or "";
             let k = self.key_rows.get(id) or KeyRow { };
-            if k.project == project { push(out.rows, k) or discard; }
+            if k.project == project { out.rows.push(k) or discard; }
             i = i + 1;
         }
         return out;
@@ -508,7 +508,7 @@ locus MemoryStore {
         let cur = self.key_rows.get(row.id) or KeyRow { };
         if cur.present { return false; }
         let held = self.keys(row.project) or KeyRows { };
-        if count(held.rows) >= 64 {
+        if held.rows.count() >= 64 {
             fail StoreError { kind: "full", message: "a project holds at most 64 keys" };
         }
         let mut r = row;
@@ -548,7 +548,7 @@ locus MemoryStore {
         let mut i = 0;
         while i < self.account_order.len() {
             let id = self.account_order.get(i) or "";
-            push(out.rows, self.account_rows.get(id) or AccountRow { }) or discard;
+            out.rows.push(self.account_rows.get(id) or AccountRow { }) or discard;
             i = i + 1;
         }
         return out;
@@ -588,7 +588,7 @@ locus MemoryStore {
         let mut i = 0;
         while i < self.node_order.len() {
             let id = self.node_order.get(i) or "";
-            push(out.rows, self.node_rows.get(id) or NodeRow { }) or discard;
+            out.rows.push(self.node_rows.get(id) or NodeRow { }) or discard;
             i = i + 1;
         }
         return out;
@@ -630,7 +630,7 @@ locus MemoryStore {
         while i < self.seat_order.len() {
             let ref = self.seat_order.get(i) or "";
             let s = self.seat_rows.get(ref) or SeatRow { };
-            if s.present { push(out.rows, s) or discard; }
+            if s.present { out.rows.push(s) or discard; }
             i = i + 1;
         }
         return out;
@@ -642,7 +642,7 @@ locus MemoryStore {
         let cur = self.seat_rows.get(ref) or SeatRow { };
         if cur.present { return false; }
         let all = self.seats() or SeatRows { };
-        if count(all.rows) >= 256 {
+        if all.rows.count() >= 256 {
             fail StoreError { kind: "full", message: "voice holds at most 256 seats" };
         }
         let mut r = row;
@@ -718,11 +718,11 @@ locus MemoryStore {
             if !started {
                 if c.id == q.cursor { started = true; }
             } else if matches(c, q) {
-                if count(out.rows) >= limit {
+                if out.rows.count() >= limit {
                     out.more = true;
                     return out;
                 }
-                push(out.rows, c) or discard;
+                out.rows.push(c) or discard;
             }
             i = i - 1;
         }
@@ -745,12 +745,12 @@ locus MemoryStore {
 
     fn beat(node: String) -> Beat fallible(StoreError) {
         let i = self.node_index(node);
-        if i < 0 || i >= count(self.beat_ns) { return Beat { }; }
-        let ns = at(self.beat_ns, i) or 0;
+        if i < 0 || i >= self.beat_ns.count() { return Beat { }; }
+        let ns = self.beat_ns.at(i) or 0;
         if ns == 0 { return Beat { }; }
         return Beat {
             at: std::time::from_nanos(ns),
-            in_flight: at(self.beat_load, i) or 0,
+            in_flight: self.beat_load.at(i) or 0,
             present: true,
         };
     }
@@ -758,12 +758,12 @@ locus MemoryStore {
     fn put_beat(node: String, when: Time, in_flight: Int) fallible(StoreError) {
         let i = self.node_index(node);
         if i < 0 { return; }
-        while count(self.beat_ns) <= i {
-            push(self.beat_ns, 0) or discard;
-            push(self.beat_load, 0) or discard;
+        while self.beat_ns.count() <= i {
+            self.beat_ns.push(0) or discard;
+            self.beat_load.push(0) or discard;
         }
-        set(self.beat_ns, i, std::time::nanos(when)) or discard;
-        set(self.beat_load, i, in_flight) or discard;
+        self.beat_ns.set(i, std::time::nanos(when)) or discard;
+        self.beat_load.set(i, in_flight) or discard;
     }
 
     /// A node's place in the order it was added, -1 for none.
@@ -782,7 +782,7 @@ locus MemoryStore {
         while i < self.seat_order.len() {
             let ref = self.seat_order.get(i) or "";
             let st = self.seat_state_rows.get(ref) or SeatStateRow { };
-            if st.present && st.node == node { push(out.rows, st) or discard; }
+            if st.present && st.node == node { out.rows.push(st) or discard; }
             i = i + 1;
         }
         return out;

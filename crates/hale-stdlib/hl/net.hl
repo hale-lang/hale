@@ -42,7 +42,7 @@ fn __std_net_resolve(host: String) -> bounded[String; 32] fallible(IoError) {
             end = n;
         }
         if end > at {
-            push(out, text[at..end]) or discard;
+            out.push(text[at..end]) or discard;
             kept = kept + 1;
         }
         at = end + 1;

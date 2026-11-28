@@ -15,7 +15,7 @@ locus Catalog {
         for r in rows.rows {
             if !r.removed {
                 let v = self.view(r) or raise;
-                push(out.data, v) or discard;
+                out.data.push(v) or discard;
             }
         }
         return out;
@@ -126,7 +126,7 @@ locus Catalog {
         let a = availability(self.store, r.id) or raise;
         v.available = a.available;
         for s in seats.rows {
-            if seat_serves(s, r.id) { push(v.seats, s.ref) or discard; }
+            if seat_serves(s, r.id) { v.seats.push(s.ref) or discard; }
         }
         return v;
     }
@@ -146,7 +146,7 @@ locus Models {
         for r in rows.rows {
             if !r.removed && visible(p, k, r.id) {
                 let v = model_with_seats(self.store, r) or raise;
-                push(out.data, v) or discard;
+                out.data.push(v) or discard;
             }
         }
         return out;
@@ -191,19 +191,19 @@ locus Models {
         out.accounts = spends.names.items;
         out.data_classes = p.data_classes.items;
         for r in rows.rows {
-            if !r.removed && visible(p, k, r.id) { push(out.models, r.id) or discard; }
+            if !r.removed && visible(p, k, r.id) { out.models.push(r.id) or discard; }
         }
         for l in p.limits.items {
-            push(out.limits, l) or discard;
+            out.limits.push(l) or discard;
         }
         for l in k.limits.items {
-            push(out.limits, l) or discard;
+            out.limits.push(l) or discard;
         }
         let accounts = self.store.accounts() or fail metering_failed(err);
         for a in accounts.rows {
             if !a.archived && allows(spends, a.id) {
                 for l in a.limits.items {
-                    push(out.limits, l) or discard;
+                    out.limits.push(l) or discard;
                 }
             }
         }
@@ -432,7 +432,7 @@ fn availability(store: st::Store, model: String) -> Availability fallible(ApiErr
             if ready {
                 out.available = true;
                 for dc in s.data_classes.items {
-                    if !has_name(out.data_classes, dc) { push(out.data_classes, dc) or discard; }
+                    if !has_name(out.data_classes, dc) { out.data_classes.push(dc) or discard; }
                 }
             }
         }

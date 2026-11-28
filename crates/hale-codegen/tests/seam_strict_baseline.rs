@@ -882,12 +882,12 @@ fn a_place_decides_what_names_no_type_of_its_own() {
     let src = "type Box<T> { value: T; }\n\
                fn main() {\n\
                    let mut tags: bounded[String; 4] = [];\n\
-                   push(tags, \"a\") or raise;\n\
+                   tags.push(\"a\") or raise;\n\
                    let none: [Int; 0] = [];\n\
                    let b: Box<U64> = Box { value: 7 };\n\
                    let i: Box<Int> = Box { value: 8 };\n\
                    let secs = (3s + 500ms).in(s) or floor;\n\
-                   println(count(tags) + len(none));\n\
+                   println(tags.count() + len(none));\n\
                    println(b.value);\n\
                    println(i.value);\n\
                    println(secs);\n\
@@ -1171,8 +1171,8 @@ fn a_chain_s_blocks_and_ors_have_rows_of_their_own() {
                locus Nums { capacity { heap items of Int; } }\n\
                fn main() {\n\
                    let l = Ledger { };\n\
-                   push(l.entries, Line { sku: \"ab\", qty: 2 }) or discard;\n\
-                   push(l.entries, Line { sku: \"cd\", qty: 7 }) or discard;\n\
+                   l.entries.push(Line { sku: \"ab\", qty: 2 }) or discard;\n\
+                   l.entries.push(Line { sku: \"cd\", qty: 7 }) or discard;\n\
                    let top = l.entries.max(it.qty) or Line { };\n\
                    println(top.sku);\n\
                    let v = Nums { };\n\

@@ -3943,8 +3943,8 @@ fn cross_pool_provenance_table() {
         ("... a field of its own", "", "let mut ws = [self.a, self.a]; self.k2.give(ws); let w = ws[0]; w.name = \"x\";", Accepted),
         // calls with no body to read: the bounded-list intrinsics store
         // their value; a fn value may write any argument into any other
-        ("bounded-list push", "", "push(self.bl, self.b) or discard; let w = at(self.bl, 0) or self.a; w.name = \"x\";", Refused("storing it into `self.bl` through `push(…)` hands it to `App`")),
-        ("... a same-pool handle", "", "push(self.bl, self.a) or discard; let w = at(self.bl, 0) or self.a; w.name = \"x\";", Accepted),
+        ("bounded-list push", "", "self.bl.push(self.b) or discard; let w = self.bl.at(0) or self.a; w.name = \"x\";", Refused("storing it into `self.bl` through `.push(…)` hands it to `App`")),
+        ("... a same-pool handle", "", "self.bl.push(self.a) or discard; let w = self.bl.at(0) or self.a; w.name = \"x\";", Accepted),
         (
             "fn value handed a container and a handle",
             "fn via(f: fn([W; 2], W), ws: [W; 2]) { f(ws, self.b); let w = ws[0]; w.name = \"x\"; }",

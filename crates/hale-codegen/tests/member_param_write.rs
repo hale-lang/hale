@@ -133,7 +133,7 @@ fn a_nested_path_written_through_a_record_parameter_outlives_the_method() {
     s.slot(a, fresh(2));
     println("slot=", std::hex::encode(a[1]));
     let from = Bag { b: b"", s: "", inner: Inner { b: b"" }, pair: (0, "") };
-    push(from.items, fresh(4)) or discard;
+    from.items.push(fresh(4)) or discard;
     s.take(bag, from);
     for e in bag.items {
         println("items=", std::hex::encode(e));
@@ -596,7 +596,7 @@ fn a_fallible_member_writing_through_a_record_parameter_outlives_the_method() {
     s.slot(a, fresh(2)) or { println("failed"); };
     println("slot=", std::hex::encode(a[1]));
     let from = Bag { b: b"", s: "", inner: Inner { b: b"" }, pair: (0, "") };
-    push(from.items, fresh(4)) or discard;
+    from.items.push(fresh(4)) or discard;
     s.take(bag, from) or { println("failed"); };
     for e in bag.items {
         println("items=", std::hex::encode(e));

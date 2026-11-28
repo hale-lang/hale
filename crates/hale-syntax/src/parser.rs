@@ -9205,7 +9205,7 @@ impl Parser {
                             "`bounded[T; N]` is a type, not a value: write the \
                              list as an array literal where its type is declared, \
                              `let mut xs: bounded[String; 4] = [];` (or `= [\"a\", \"b\"]`), \
-                             and add to it with `push(xs, x) or …` \
+                             and add to it with `xs.push(x) or …` \
                              (spec/types.md § bounded[T; N])",
                         ));
                     }

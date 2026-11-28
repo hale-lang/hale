@@ -17,7 +17,7 @@ locus Projects {
         for r in rows.rows {
             if q.include_archived || !r.archived {
                 let v = self.view(r) or raise;
-                push(out.data, v) or discard;
+                out.data.push(v) or discard;
             }
         }
         return out;
@@ -55,8 +55,8 @@ locus Projects {
             row.budgeted = true;
             row.budget = set;
         }
-        if count(row.data_classes.items) == 0 {
-            push(row.data_classes.items, "internal") or discard;
+        if row.data_classes.items.count() == 0 {
+            row.data_classes.items.push("internal") or discard;
         }
         let v = self.view(row) or raise;
         let added = self.store.insert_project(
@@ -135,8 +135,7 @@ locus Projects {
                 let mut gone = k;
                 gone.revoked = true;
                 gone.revoked_at = row.archived_at;
-                push(
-                    revoked.changes,
+                revoked.changes.push(
                     change(
                         "revoke",
                         key_target(gone),
@@ -144,7 +143,7 @@ locus Projects {
                         key_json(key_view(gone, row.archived_at)),
                     ),
                 ) or discard;
-                push(revoked.keys, gone) or discard;
+                revoked.keys.push(gone) or discard;
             }
         }
         self.store.archive_project(
@@ -295,7 +294,7 @@ locus Projects {
             has_accounts: !r.accounts.any,
             has_budget: r.budgeted,
             budget: budget_view(r.budget, now_seconds()),
-            key_count: count(keys.rows),
+            key_count: keys.rows.count(),
             has_position: len(r.position) > 0,
             position: r.position,
             created_at: r.created_at,
@@ -321,7 +320,7 @@ locus Keys {
         let now = now_seconds();
         let mut out = KeyList { };
         for k in rows.rows {
-            push(out.data, key_view(k, now)) or discard;
+            out.data.push(key_view(k, now)) or discard;
         }
         return out;
     }

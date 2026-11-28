@@ -56,12 +56,12 @@ type Page<T> {
 
 fn main() {
     let p: Page<Order> = Page { items: [Order { id: "o-1", total: 19.99d }], next_cursor: "c-2" };
-    push(p.items, Order { id: "o-2", total: 5.25d }) or raise;
+    p.items.push(Order { id: "o-2", total: 5.25d }) or raise;
     for o in p.items {
         println(o.id, " ", o.total);                       // o-1 19.99, then o-2 5.25
     }
     let ids: Page<Int> = Page { items: [7, 8, 9] };
-    println(count(p.items), " ", count(ids.items), " ", p.next_cursor);   // 2 3 c-2
+    println(p.items.count(), " ", ids.items.count(), " ", p.next_cursor);   // 2 3 c-2
 }
 ```
 

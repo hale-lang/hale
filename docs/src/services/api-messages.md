@@ -64,11 +64,11 @@ Handlers operate on decoded Hale structs and enums without manual JSON parsing:
 /// Builds a health snapshot (stand-in for live dependency probes).
 fn snapshot(n: Int) -> Health {
     let mut h = Health { };
-    push(h.checks, Check { name: "db", status: Status::Up }) or discard;
+    h.checks.push(Check { name: "db", status: Status::Up }) or discard;
     if n % 2 == 0 {
-        push(h.checks, Check { name: "cache", status: Status::Degraded("cold") }) or discard;
+        h.checks.push(Check { name: "cache", status: Status::Degraded("cold") }) or discard;
     } else {
-        push(h.checks, Check { name: "cache", status: Status::Up }) or discard;
+        h.checks.push(Check { name: "cache", status: Status::Up }) or discard;
     }
     return h;
 }

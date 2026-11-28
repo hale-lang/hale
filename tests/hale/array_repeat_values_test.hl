@@ -102,9 +102,9 @@ fn main() {
     ts[0].1.x = 7;
     std::test::assert_eq_int(ts[1].1.x, 0, "a tuple per element");
     let mut rows = [Row { tags: [1, 2] }; 3];
-    push(rows[0].tags, 9) or raise;
-    std::test::assert_eq_int(count(rows[1].tags), 2, "a bounded list per element");
-    std::test::assert_eq_int(count(rows[0].tags), 3, "rows[0] took the push");
+    rows[0].tags.push(9) or raise;
+    std::test::assert_eq_int(rows[1].tags.count(), 2, "a bounded list per element");
+    std::test::assert_eq_int(rows[0].tags.count(), 3, "rows[0] took the push");
 
     // A repeat of a local: the local is not one of the elements.
     let mut q = P { x: 1 };

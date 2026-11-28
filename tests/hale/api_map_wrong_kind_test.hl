@@ -26,7 +26,7 @@ type Row { label: String; cells: bounded[Cell; 2] indexed_by at; }
 fn api(text: String) -> String {
     let d = Doc::api_decode(text) or { return err.kind + ": " + err.field; };
     let mut out = "decoded";
-    for s in d.bars { out = out + " " + s.symbol + "=" + to_string(count(s.rows)); }
+    for s in d.bars { out = out + " " + s.symbol + "=" + to_string(s.rows.count()); }
     return out;
 }
 
@@ -39,7 +39,7 @@ fn tagged(text: String) -> String {
 
 fn board(text: String) -> String {
     let b = Board::api_decode(text) or { return err.kind + ": " + err.field; };
-    return "decoded " + to_string(count(b.cells));
+    return "decoded " + to_string(b.cells.count());
 }
 
 fn main() {
@@ -103,7 +103,7 @@ fn main() {
         std::test::assert(false, "a map of positional records: " + err.kind + " " + err.field);
         return;
     };
-    std::test::assert_eq_int(count(b.cells), 2, "two positional cells");
+    std::test::assert_eq_int(b.cells.count(), 2, "two positional cells");
     std::test::assert_eq_str(
         board("{\"cells\":{\"x\":{\"n\":1}}}"),
         "wrong_type: cells",

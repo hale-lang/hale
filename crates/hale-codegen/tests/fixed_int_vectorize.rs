@@ -36,8 +36,8 @@ fn main() {
     let mut ys: bounded[Int; 1024] = [];
     let mut i = 0;
     while i < 1000 {
-        push(xs, U32(i) or wrap) or discard;
-        push(ys, i) or discard;
+        xs.push(U32(i) or wrap) or discard;
+        ys.push(i) or discard;
         i = i + 1;
     }
     println(kernel(xs), \" \", wide(ys));
@@ -91,7 +91,7 @@ fn a_checked_narrow_sum_vectorizes() {
         "@vectorize\nfn checked(xs: bounded[U32; 1024]) -> U32 {{\n    return xs.map(it * 3).sum(U32(0));\n}}\n\
          @vectorize\nfn halves(hs: bounded[I16; 1024]) -> I16 {{\n    let mut s: I16 = 0;\n    for h in hs {{\n        s += h;\n    }}\n    return s;\n}}\n\
          {WRAPPING}{}",
-        MAIN.replace("println(kernel(xs)", "let mut hs: bounded[I16; 1024] = [];\n    push(hs, 7) or discard;\n    println(checked(xs), halves(hs), kernel(xs)")
+        MAIN.replace("println(kernel(xs)", "let mut hs: bounded[I16; 1024] = [];\n    hs.push(7) or discard;\n    println(checked(xs), halves(hs), kernel(xs)")
     );
     build(&src, "fixed_vec_checked").expect("the checked U32 and I16 sums vectorize");
 }

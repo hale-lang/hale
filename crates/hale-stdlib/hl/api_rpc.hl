@@ -3073,12 +3073,12 @@ fn __api_rest_bind(
     let mut pairs = "";
     let mut seen = ",";
     if __http_match_pattern_into(pattern, path, p) {
-        let n = count(p.path_keys);
+        let n = p.path_keys.count();
         let mut i = 0;
         while i < n {
-            let k = at(p.path_keys, i) or "";
+            let k = p.path_keys.at(i) or "";
             let kind = __api_rest_kind(fields, k);
-            let json = __api_rest_json(kind, __std_url_decode(at(p.path_vals, i) or ""));
+            let json = __api_rest_json(kind, __std_url_decode(p.path_vals.at(i) or ""));
             if len(json) == 0 {
                 return __StdApiRestBound {
                     ok: false,

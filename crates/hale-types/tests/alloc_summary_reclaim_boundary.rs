@@ -47,6 +47,12 @@ use site_keys::{leak_key, stable_dump};
 /// The summary of `src` alone, minted as `app.hl`.
 fn summarize(src: &str) -> AllocSummary {
     let mut program = hale_syntax::parse_source(src).expect("parse");
+    // F.66: a `bounded` list's operations, written as a load settles them
+    // (the check decides which method calls they are)
+    if src.contains("bounded[") {
+        let snap = Snapshot::from_program(program, Vec::new(), Config::check(true, false)).unwrap_or_else(|_| panic!("loads")).settled();
+        program = snap.program().expect("the program").clone();
+    }
     let ids = hale_types::snapshot::mint([("app.hl", &mut program)], &[]);
     summarize_identified(&[(&program, &ids)], &[])
 }
@@ -387,10 +393,10 @@ fn a_plain_record_param_is_reclaimed_at_return() {
         fn shout_row(r: Row) -> Int {
             let mut v = Row { text: r.text + "!" };
             v.tags = r.tags;
-            push(v.tags, Tag { name: r.text + "?" }) or discard;
-            return len(v.text) + count(v.tags);
+            v.tags.push(Tag { name: r.text + "?" }) or discard;
+            return len(v.text) + v.tags.count();
         }
-        fn fill(r: Row) -> Int { push(r.tags, Tag { name: r.text + "?" }) or discard; return count(r.tags); }
+        fn fill(r: Row) -> Int { r.tags.push(Tag { name: r.text + "?" }) or discard; return r.tags.count(); }
         locus App { params { n: Int = 3; t: Int = 0; } run() { let mut i = 0; while i < self.n { self.t = self.t + shout_row(Row { text: "y" }) + fill(Row { text: "z" }); i = i + 1; } } }
         fn main() { App { }; }
     "#;

@@ -32,7 +32,7 @@ fn main() {
     std::test::assert_eq_int(o.n, 3, "beside a scalar");
     std::test::assert(o.mode == Side::Sell, "an absent enum field takes its default");
     std::test::assert_eq_str(o.venue.code, "X", "a nested record with no tag of its own");
-    std::test::assert_eq_int(count(o.tags), 2, "a bounded list field");
+    std::test::assert_eq_int(o.tags.count(), 2, "a bounded list field");
 
     let text = Ord::to_json(o);
     std::test::assert_eq_str(

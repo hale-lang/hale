@@ -154,6 +154,33 @@ fn stdlib_walk() -> Option<&'static (Vec<std::sync::Arc<crate::typed_bodies::Vie
 fn walk_copy(
     reuse: &dyn Fn(&str, usize) -> Option<crate::check::DeclChecked>,
 ) -> Option<(Vec<std::sync::Arc<crate::typed_bodies::ViewTypes>>, crate::typed_bodies::MonoShapes, Vec<StdlibScopedRow>)> {
+    let walk = typing_walk(reuse)?;
+    let scoped = walk.record.scoped_rows();
+    let mut views = walk.record.views;
+    let monos = (*walk.record.mono_shapes).clone();
+    views.remove(crate::snapshot::STDLIB_SEED).map(|v| (v, monos, scoped))
+}
+
+/// F.66: what the checker's walk of the stdlib copy says of its lists'
+/// operations — each method call it resolved as one, which the shaping
+/// left unwritten (`receiver_calls::rewrite_stdlib_bounded` missed its
+/// list), and each refusal of one the shaping wrote on something that is
+/// no list. Both are empty while the shaping and the check agree
+/// (`stdlib_bounded_calls_are_written`).
+pub fn bounded_call_disagreements() -> (usize, Vec<String>) {
+    let Some(walk) = typing_walk(&|_, _| None) else { return (0, Vec::new()) };
+    let wrong = walk
+        .diags
+        .iter()
+        .filter(|d| d.message.contains("was written as a `bounded` list's operation"))
+        .map(|d| d.message.clone())
+        .collect();
+    (walk.record.bounded_calls.len(), wrong)
+}
+
+/// The checker's walk of the copy over the scope of no program, the
+/// declarations `reuse` answers for stood in.
+fn typing_walk(reuse: &dyn Fn(&str, usize) -> Option<crate::check::DeclChecked>) -> Option<crate::check::TypingWalk> {
     let program = program()?;
     let bundle = crate::Bundle::new(std::iter::once((crate::snapshot::STDLIB_SEED.to_string(), program)).collect());
     let (top, _) = crate::resolve::build_top_scope(&crate::Bundle::new(Default::default()));
@@ -163,11 +190,7 @@ fn walk_copy(
     let target = crate::capability::target_row(&bundle);
     let inputs =
         crate::check::WalkInputs { top: &top, handlers: &handlers, bindings: &bindings, units: &units, target: &target };
-    let walk = crate::check::walk_bundle_for_record(&bundle, &inputs, reuse);
-    let scoped = walk.record.scoped_rows();
-    let mut views = walk.record.views;
-    let monos = (*walk.record.mono_shapes).clone();
-    views.remove(crate::snapshot::STDLIB_SEED).map(|v| (v, monos, scoped))
+    Some(crate::check::walk_bundle_for_record(&bundle, &inputs, reuse))
 }
 
 /// The `views` column of the items of the copy a program reaches

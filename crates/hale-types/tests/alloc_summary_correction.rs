@@ -283,7 +283,7 @@ fn no_other_target_changes() {
 
 /// The targets whose dump only names more of what it calls: no verdict,
 /// no fn's tag and no advisory site moves.
-const CALL_LINES_ONLY: [(&str, usize); 38] = [
+const CALL_LINES_ONLY: [(&str, usize); 39] = [
     // The two programs that start `std::io::tcp::Listener`: since it is
     // the TCP connection substrate's, appended to the program that names
     // it, the program alone holds its connection loop too, and its call
@@ -314,6 +314,9 @@ const CALL_LINES_ONLY: [(&str, usize); 38] = [
     // one per chain, three for `max`, two for `find`) is the collection's
     // `at`, which only the check's typing names
     ("tests/hale/chains_field_anchor_test.hl", 22),
+    // F.66's test of a list's operations: its chain's cursor over a
+    // `bounded` local, as above
+    ("tests/hale/bounded_methods_test.hl", 1),
     ("tests/hale/codegen_gaps_test.hl", 10),
     // the incremental SHA-256's test: the `Sha256` locus is appended to
     // the program that names it, so only the two native calls of its

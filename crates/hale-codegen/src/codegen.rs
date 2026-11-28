@@ -19579,24 +19579,22 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                             // stops emitting IR after this stmt.
                             return self.lower_bubble_call(args, scope);
                         } else if matches!(
-                            name,
-                            "count" | "clear" | "truncate"
+                            hale_syntax::bounded_ops::op_of_name(name),
+                            Some("count" | "clear" | "truncate")
                         ) && args.len()
-                            == if name == "truncate" { 2 } else { 1 }
-                            && !self.user_fn_shadows_bounded_intrinsic(name, args)
+                            == if name == ".truncate" { 2 } else { 1 }
                             && self
                                 .bounded_recv_spec(args)
                                 .is_some()
                         {
                             // bounded[T; N] count/clear/truncate at
-                            // statement position. GH #892: a declared
-                            // `fn NAME` over this receiver's own
-                            // bounded owns the name — fall through to
-                            // the `user_fns` arm below.
+                            // statement position: the call the snapshot
+                            // wrote for `xs.clear()` (F.66), whose callee
+                            // no program's fn is.
                             let (elem, cap) = self
                                 .bounded_recv_spec(args)
                                 .expect("guard checked");
-                            match name {
+                            match hale_syntax::bounded_ops::op_of_name(name).unwrap_or_default() {
                                 "count" => {
                                     let _ = self.lower_bounded_count(
                                         args, &elem, cap, scope,
@@ -21651,22 +21649,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     ///
     /// Deliberately NOT called from the arms whose guard already
     /// proves the call is a builtin one — the `bounded[T; N]`
-    /// intrinsics (`count` / `clear` / `truncate` / `push` / `at` /
-    /// `set`, which require a bounded receiver) and the accumulator
-    /// vocabulary (`count()` / `mean(x)` inside a closure
-    /// assertion). Those names are free for a user fn by design
-    /// (`dna/tests/books_slice_test.hl` declares `fn count(...)`),
-    /// so refusing them here would invent a check/build divergence
-    /// rather than close one.
-    ///
-    /// GH #892 closed the other half of that exemption. The guard
-    /// proves the ARGUMENT is a bounded receiver; it does not prove
-    /// the program meant the intrinsic. Where the program declares
-    /// `fn NAME` over that receiver's own `bounded[T; N]`, the
-    /// declaration wins in both layers —
-    /// `user_fn_shadows_bounded_intrinsic` (`form/bounded.rs`) — so
-    /// the guarded arms no longer hijack it and still need no
-    /// refusal here.
+    /// operations (the calls the snapshot writes for `xs.count()` and
+    /// the rest, F.66, whose callee no fn of a program's spells) and
+    /// the accumulator vocabulary (`count()` / `mean(x)` inside a
+    /// closure assertion). Those names are free for a user fn by
+    /// design (`dna/tests/books_slice_test.hl` declares `fn
+    /// count(...)`), so refusing them here would invent a check/build
+    /// divergence rather than close one.
     /// A bare builtin's row of the signature table the checker types
     /// its calls by (F.40 phase 3, E4): lowering reads the arity from it,
     /// and the result from the checker's row of the call
@@ -27825,25 +27814,23 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     self.reject_builtin_over_user_fn("len")?;
                     self.lower_len_builtin(e, args, scope)
                 }
-                // bounded[T; N] intrinsics (2026-07-02): count/clear
-                // (push/at are fallible — they route through
-                // lower_fallible_call's Ident arm under `or`).
-                // GH #892: the program's own `fn NAME` wins when its
-                // first parameter is this receiver's own bounded —
-                // see `user_fn_shadows_bounded_intrinsic`.
+                // bounded[T; N] operations (2026-07-02): count/clear/
+                // truncate (push/at/set are fallible — they route through
+                // lower_fallible_call's Ident arm under `or`). Each is the
+                // call the snapshot wrote for `xs.count()` (F.66), whose
+                // callee no program's fn is.
                 Expr::Ident(i)
                     if matches!(
-                        i.name.as_str(),
-                        "count" | "clear" | "truncate"
+                        hale_syntax::bounded_ops::op_of_name(&i.name),
+                        Some("count" | "clear" | "truncate")
                     ) && args.len()
-                        == if i.name == "truncate" { 2 } else { 1 }
-                        && !self.user_fn_shadows_bounded_intrinsic(i.name.as_str(), args)
+                        == if i.name == ".truncate" { 2 } else { 1 }
                         && self.bounded_recv_spec(args).is_some() =>
                 {
                     let (elem, cap) = self
                         .bounded_recv_spec(args)
                         .expect("guard checked");
-                    match i.name.as_str() {
+                    match hale_syntax::bounded_ops::op_of_name(&i.name).unwrap_or_default() {
                         "count" => self
                             .lower_bounded_count(args, &elem, cap, scope),
                         "truncate" => self
@@ -28762,7 +28749,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     pub(crate) fn expr_is_fresh_value(e: &Expr) -> bool {
         match e {
             Expr::Literal(..) | Expr::Struct { .. } | Expr::Array(..) | Expr::Binary { .. } => true,
-            Expr::Call { callee, .. } => !matches!(callee.as_ref(), Expr::Ident(i) if i.name == "at"),
+            Expr::Call { callee, .. } => hale_syntax::bounded_ops::op_of_callee(callee) != Some("at"),
             _ => false,
         }
     }
@@ -29819,7 +29806,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         return Err(CodegenError::Unsupported(
                             "cannot print a bounded[T; N] value \
                              directly unless its elements are scalars \
-                             — print count(f) or iterate its elements"
+                             — print f.count() or iterate its elements"
                                 .into(),
                         ));
                     }

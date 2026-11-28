@@ -253,6 +253,12 @@ Filter these reflexes before they cost you time.
   `trim_suffix` drop an affix if present; `trim_start` / `trim_end`,
   `last_index_of`, `eq_ignore_case` (ASCII) and `parse_bool` round it
   out. `contains`, `starts_with` and `ends_with` are also bare.
+- **A `bounded[T; N]` list's operations are its methods**:
+  `msg.tags.push("x") or raise;`, `tags.at(i) or ""`, `tags.set(i, x) or
+  raise;`, `tags.count()`, `tags.clear()`, `tags.truncate(n)`. The free
+  spelling (`push(tags, x)`, `count(tags)`) is refused, naming the method.
+  Writing a local list needs `let mut`; a call's result is read, never
+  written (`names().count()`, not `names().push(x)`).
 - **Embedded program text, SQL or JSON is a block string**: `"""`
   ending its line, the raw text, `"""` on a line of its own; the
   closing line's indent is stripped and nothing is escaped

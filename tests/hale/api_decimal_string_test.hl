@@ -52,10 +52,10 @@ fn main() {
     std::test::assert(q.price == 97000.5d, "a quoted field at scale 8");
     std::test::assert_eq_str("" + q.price, "97000.5", "every digit, no float");
     std::test::assert(q.bid == 96999.5d, "a number beside it");
-    std::test::assert_eq_int(count(q.fills), 4, "four elements");
-    let f0 = at(q.fills, 0) or raise;
-    let f2 = at(q.fills, 2) or raise;
-    let f3 = at(q.fills, 3) or raise;
+    std::test::assert_eq_int(q.fills.count(), 4, "four elements");
+    let f0 = q.fills.at(0) or raise;
+    let f2 = q.fills.at(2) or raise;
+    let f3 = q.fills.at(3) or raise;
     std::test::assert(f0 == 0.5d && f2 == -2d, "a quoted element, a negative one");
     std::test::assert(f3 == 0.001d, "an exponent inside the string, read exactly");
     let mut marks = "";
@@ -111,8 +111,8 @@ fn main() {
 
     // `json:"...,string"` writes the digits in a string; either form reads
     let mut o = Order { sym: "X", price: 97000.5d, qty: 0.0001d };
-    push(o.stops, 96000d) or raise;
-    push(o.stops, 95999.99d) or raise;
+    o.stops.push(96000d) or raise;
+    o.stops.push(95999.99d) or raise;
     let text = Order::api_encode(o);
     std::test::assert_eq_str(
         text,

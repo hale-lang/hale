@@ -874,7 +874,12 @@ impl<'a> Window<'a> {
             }
         }
         match (callee.as_ref(), key) {
-            (Expr::Ident(i), _) if crate::check::BARE_BUILTIN_CALLEES.contains(&i.name.as_str()) => None,
+            (Expr::Ident(i), _)
+                if crate::check::BARE_BUILTIN_CALLEES.contains(&i.name.as_str())
+                    || hale_syntax::bounded_ops::op_of_name(&i.name).is_some() =>
+            {
+                None
+            }
             // an enum variant's constructor
             (Expr::Path(_), Some((Some(owner), _))) if self.types.contains(&owner) => None,
             (Expr::Ident(i), _) => unnamed(format!("the call of `{}`", i.name)),

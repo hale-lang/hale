@@ -46,9 +46,9 @@ fn a_bounded_u8_field_is_its_bytes() {
         "type Frame {\n    tag: U8;\n    buf: bounded[U8; 1024];\n}\n\
          type Wide {\n    tag: Int;\n    buf: bounded[Int; 1024];\n}\n\
          type Mixed {\n    a: U8;\n    b: I16;\n    c: U32;\n    d: I8;\n}\n\
-         fn main() {\n    let f = Frame { tag: 1 };\n    push(f.buf, 7) or discard;\n    \
-         let w = Wide { tag: 1 };\n    push(w.buf, 7) or discard;\n    let m = Mixed { a: 1, b: 2, c: 3, d: 4 };\n    \
-         println(count(f.buf), count(w.buf), m.c);\n}\n",
+         fn main() {\n    let f = Frame { tag: 1 };\n    f.buf.push(7) or discard;\n    \
+         let w = Wide { tag: 1 };\n    w.buf.push(7) or discard;\n    let m = Mixed { a: 1, b: 2, c: 3, d: 4 };\n    \
+         println(f.buf.count(), w.buf.count(), m.c);\n}\n",
     );
     // the buffer is its count and 1024 one-byte elements: 1024 bytes of
     // elements where an `Int`'s are 8192

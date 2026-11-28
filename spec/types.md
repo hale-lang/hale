@@ -991,10 +991,10 @@ its kind: passed straight to a callee that writes through it, it is
 copied where it is evaluated. A write into it is an assignment
 at any depth (`a[0] = x`, `x.k = 1`, `b[i].inner.s = s`), a `push`,
 `set`, `clear` or `truncate` of a `bounded` list in it at any depth
-(`push(t.notes, n)`, `push(t.meta.notes, n)`, as `t.notes = …` is), or
+(`t.notes.push(n)`, `t.meta.notes.push(n)`, as `t.notes = …` is), or
 a call that may write through its parameter. Until GH #2099 an
 intrinsic on a list below the local wrote in place, so `let mut t =
-at(r.tags, 0) or …; push(t.notes, n)` changed `r`'s element.
+r.tags.at(0) or …; t.notes.push(n)` changed `r`'s element.
 
 ```hale,fragment
 let mut a = self.r.names;
@@ -1025,8 +1025,8 @@ parameter's value it was read from. Four shapes are not copies:
   used after. The store keeps the block the field already holds
   (`spec/memory.md` rule 6), so the write lands where the store would
   have put it;
-- the same idiom on a `bounded` list's slot, `let mut x = at(xs, i) or
-  …; x.f = y; set(xs, i, x) or …;`, with `xs` a self field's list or a
+- the same idiom on a `bounded` list's slot, `let mut x = xs.at(i) or
+  …; x.f = y; xs.set(i, x) or …;`, with `xs` a self field's list or a
   local's (`l.xs`) — every binding of `x` is a `let` of that slot, the
   `set` names the same list and the same index (one local or parameter
   not rebound between, or one integer literal; any other index is not
@@ -1071,7 +1071,7 @@ through a parameter declared a fn returning a primitive (`cb: fn(Int)
 -> Int`) hands back a primitive, as a declared fn of that signature
 does.
 A `bounded[T; N]` local is held to the same rule (decisions F.49, GH
-#1951): `let mut dest = self.xs; push(dest, s) or …;` leaves `self.xs`
+#1951): `let mut dest = self.xs; dest.push(s) or …;` leaves `self.xs`
 as it was, and a write into `self.xs` while `dest` is live does not
 reach `dest`. A bounded intrinsic that writes the local (`push`, `set`,
 `clear`, `truncate`) is a write into it: the local takes its own copy at
@@ -1081,7 +1081,7 @@ is kept in the frame. A local only read stays the place's storage, so a
 `for` over it or a `count` of it costs nothing; one bound across an
 in-place write of its place, or handed to a call that may write through
 its parameter, is bound as a copy, as any binding of a place is. To
-write the place, name it (`push(self.xs, s)`), or store the local back
+write the place, name it (`self.xs.push(s)`), or store the local back
 whole (`self.xs = dest;`). Until F.49 a bounded local was a view: an
 intrinsic on one bound from a field wrote the field, its element
 anchored where the field lives.
@@ -1812,7 +1812,7 @@ There's no `Mut<T>`; the binding either is or isn't `mut`.
 **`mut` gates every write into a `let` binding's value, at any depth**
 (GH #2022). `let p = Point { x: 1, y: 2 }; p.x = 99;` writes into the
 value `p` was declared not to change, as `xs[0] = 7` through `let xs`
-does and `push(d, 5)` into a `let` `bounded` list does: declare the
+does and `d.push(5)` into a `let` `bounded` list does: declare the
 binding `let mut`. The rule is Rust's, and it is what "immutable
 binding" says. A field or element write through a `let` (a plain
 assignment or a compound one, `p.x += 1`, `l.a.y = 3`, `xs[i] = v`) is
@@ -1899,49 +1899,64 @@ counted buffer laid out inline as `{ i64 len, [N x T] }` — the
 capacity is part of the type (K made value-level, the F.22
 philosophy). Works in `type` fields and locus `params`.
 
-Operations are GRAMMAR INTRINSICS (like `len(s)`), not methods, so
-the types-have-no-methods axiom holds (the one exception, the text
-types' receiver calls of `std::str` and `std::bytes` fns, F.59, is the
-path call spelled on the value, spec/semantics.md § Receiver calls on
-text values):
+Its operations are its methods (decisions F.66), called on the list
+wherever it is a place — a field, a local, a parameter, a field of a
+field — or a value (a call's result, for the ones that only read):
 
 ```hale
-push(f, x)       -> ()  fallible(CapacityError)  // full = error;
+f.push(x)        -> ()  fallible(CapacityError)  // full = error;
                                                  // displacement policy
                                                  // lives in the or-arm
-at(f, i)         -> T   fallible(IndexError)
-set(f, i, x)     -> ()  fallible(IndexError)     // overwrite live slot
-count(f)         -> Int
-clear(f)                                          // len = 0
-truncate(f, n)   -> Int                           // len = clamp; returns it
-for x in f { }                                    // iterate live slots
-f.get(i)         -> T   fallible(IndexError)      // = at(f, i); see below
+f.at(i)          -> T   fallible(IndexError)
+f.set(i, x)      -> ()  fallible(IndexError)     // overwrite live slot
+f.count()        -> Int
+f.clear()                                        // len = 0
+f.truncate(n)    -> Int                          // len = clamp; returns it
+for x in f { }                                   // iterate live slots
+f.get(i)         -> T   fallible(IndexError)     // = f.at(i); see below
 ```
 
-`get` is the one operation in method position, and the same is true
-of `[T; N]`. `f[i]` is not an operation of a `bounded`: an element is
-read with `at(f, i)` and written with `set(f, i, x)`, each fallible past
+A record type still has no methods; these are the list type's, as a
+text value's receiver calls are the `std::str` and `std::bytes` fns
+(F.59, spec/semantics.md § Receiver calls on text values). Only the
+check knows a receiver is a list (`v.push(x)` on a `@form(vec)` is the
+form's own method), so the check decides each call and the snapshot
+writes it as the operation every later pass reads, the list its first
+argument (spec/semantics.md § Operations of a `bounded` list).
+
+The free spelling (`push(f, x)`, `count(f)`) is removed: a call of one
+of the six names with no `fn` of the program's to answer it is refused
+at the call, spelling the method ("\`push(d.tags, "x")\`: a \`bounded\`
+list's operations are its methods, and the free form is removed
+(decisions F.66) — write \`d.tags.push("x")\`"). Until F.66 they were
+free intrinsics dispatched on the first argument's type, and `xs.push(x)`
+was refused as "no field \`push\` on \`bounded[String; 4]\`".
+
+`f[i]` is not an operation of a `bounded`: an element is
+read with `f.at(i)` and written with `f.set(i, x)`, each fallible past
 the live count, where `[i]` would have no bound to check against. The
 check refuses it, in value position and as an assignment target, naming
 both ("\`[i]\` does not apply to a \`bounded[Rec; 16]\`: a \`bounded\`'s
-element is read with \`at(self.items, i) or …\` and written with
-\`set(self.items, i, x) or …\` …"); until 2026-11-06 it passed and the
+element is read with \`self.items.at(i) or …\` and written with
+\`self.items.set(i, x) or …\` …"); until 2026-11-06 it passed and the
 build refused it with no file or line. Element chains rewrite to a loop that fetches through
 the source's `get`, so answering that name is what makes a form
 chainable at all — without it, `f.filter(…).count()` failed with
 "no field `get`" and the type-level collections could not anchor a
 chain. It is identical to `at` in signature and semantics (on
 `bounded` it *is* `at`, bounded by the live count rather than the
-capacity); `at` remains the idiomatic spelling for a direct index.
+capacity); `at` remains the idiomatic spelling for a direct index, and
+`get` is the one of the two a fixed array `[T; N]` answers too.
 
-The six free-fn-shaped names are NOT reserved. They dispatch on the
-first argument's type, so a program may declare a free `fn` of any
-of them, and a declaration whose first parameter is the receiver's
-own `bounded[T; N]` **shadows** the intrinsic for that receiver type
-— checker and codegen alike. See
-[`tokens.md` § Built-in identifiers](tokens.md) for the exact rule.
-`f.get(i)` is unaffected: method position is not the free-fn
-namespace.
+The six names are NOT reserved. A program may declare a free `fn` of
+any of them, with any parameters, a `bounded` list's included, and its
+free calls are that fn's; a list's method is always the operation,
+whatever the program declares (no fn of the program's is called on a
+value). Until F.66 a declaration whose first parameter was the
+receiver's own `bounded[T; N]` had to *shadow* the free intrinsic for
+that receiver type (GH #892); with the operation in method position
+there is nothing to shadow. See
+[`tokens.md` § Built-in identifiers](tokens.md).
 
 The element type is one a slot holds inline or by a pointer it
 anchors: a scalar (`Int`, `Float`, `Bool`, `Decimal<S>`, `Duration`,
@@ -1998,9 +2013,9 @@ Semantics:
   fn main() {
       let ids: bounded[Int; 4] = [1, 2, 3];
       let mut tags: bounded[String; 8] = [];
-      push(tags, "a") or discard;
+      tags.push("a") or discard;
       let d = Doc { tags: tags };
-      println(count(ids), " ", count(tags_of(d)));
+      println(ids.count(), " ", tags_of(d).count());
   }
   ```
 - Fields auto-initialize EMPTY, and a field takes no default: the check
@@ -2013,9 +2028,9 @@ Semantics:
   call's result is fresh; one bound from a place is a copy (§ A local
   bound from a place is yours). A `let mut` local is assigned whole
   (`xs = ys;`, `xs = [];`, a copy of the value unless it is fresh) and
-  written by the intrinsics; an intrinsic that writes a local declared
-  with `let` is refused at its argument ("\`d\` is a
-  \`bounded[String; 4]\` local declared with \`let\`, and \`push\`
+  written by its operations; an operation that writes a local declared
+  with `let` is refused at the list ("\`d\` is a
+  \`bounded[String; 4]\` local declared with \`let\`, and \`.push\`
   writes it: declare it \`let mut d\` …"), so a program written against
   the view a bounded local was before F.49 is told where it no longer
   writes the place. A local's storage is a block of the frame's arena,
@@ -2027,29 +2042,30 @@ Semantics:
   return copies the list there, its live pointer-shaped elements with
   it (an element already in the caller's arena is kept), so a String or
   record a member's scratch built reads whole after the call. A call's
-  result is a temporary the intrinsics read (`count(tags_of(d))`,
-  `at(names(), 0) or …`, `for x in names()`); one that writes it is
-  refused at the argument ("a call's result is no place to push into
-  …"): bind it to a `let mut` local first. Until GH #1951 the check
+  result is a temporary the operations read (`tags_of(d).count()`,
+  `names().at(0) or …`, `for x in names()`); one that writes it is
+  refused at the list (`names().push(x)`: "a call's result is no place
+  to push into …"): bind it to a `let mut` local first. Until GH #1951 the check
   refused such a declaration and a record holding the `bounded`
   returned it.
-- Its live count is `count(x)`; `len` does not apply to a `bounded`
+- Its live count is `x.count()`; `len` does not apply to a `bounded`
   (written or through an alias), and the check refuses it, pointing at
   `count` ("\`len\` does not apply to a \`bounded[String; 4]\`: a
-  \`bounded\`'s live count is \`count(x)\`"), where the build refused it
+  \`bounded\`'s live count is \`x.count()\`"), where the build refused it
   with no file or line until 2026-10-18.
-- The other way round, an intrinsic's name called on a first argument
-  that is not a `bounded`, with no `fn` of that name declared to answer
-  it, is refused by the check at the call, naming the argument's type
-  and, for a record holding a `bounded` field, that field
-  ("\`count\` does not apply to a \`Bag\`: it is an intrinsic of a
-  \`bounded[T; N]\`, and no \`fn count\` is declared for this argument
-  — its field \`items\` is a \`bounded[String; 4]\`: \`count(b.items)\`").
-  Until 2026-11-14 `count(record)` passed the check (`count` is a bare
-  callee the check admits for the accumulator vocabulary, `count()`) and
-  the build refused it as a call to an unknown free fn, with no file or
-  line. An argument whose type the check does not know (a generic
-  parameter) is left to the build, as before.
+- The other way round, an operation's name called free on a first
+  argument that is not a `bounded`, with no `fn` of that name declared
+  to answer it, is refused by the check at the call, naming the
+  argument's type and, for a record holding a `bounded` field, that
+  field ("\`count\` does not apply to a \`Bag\`: no \`fn count\` is
+  declared, and \`count\` is an operation of a \`bounded[T; N]\` list,
+  called on the list (\`xs.count()\`, decisions F.66) — its field
+  \`items\` is a \`bounded[String; 4]\`: \`b.items.count()\`"). Until
+  2026-11-14 `count(record)` passed the check (`count` is a bare callee
+  the check admits for the accumulator vocabulary, `count()`) and the
+  build refused it as a call to an unknown free fn, with no file or
+  line. Since F.66 an argument whose type the check does not know (a
+  generic parameter) is refused the same way, naming no type.
 - A bounded place (a field, a locus param) is
   assigned whole only from a value of its own type, `bounded[T; N]`
   with the same `T` and `N`: `row.models = req.models` copies the
@@ -2100,8 +2116,8 @@ Semantics:
   a record the locus replaces whole (`self.r = v`, with `r` holding the
   `bounded`), or of a `@form` cell holding one that is replaced or
   removed (`spec/memory.md` #6). Only the live slots, `[0,
-  count(x))`, are elements: a slot past the count is never read and
-  never retired. `at(x, i)` hands back the element itself, so a binding
+  x.count())`, are elements: a slot past the count is never read and
+  never retired. `x.at(i)` hands back the element itself, so a binding
   of it held across a write that may replace it (a call that stores
   the field, a `set`) is an owned copy, as any binding of a place is
   (§ "Any binding of a place keeps its value"); a `for` over such a
@@ -2111,7 +2127,7 @@ Semantics:
   String per store, for its lifetime.
 - **Every** bounded place owns its pointer-shaped elements, a local's
   too (`l.list`, with `l` a record local): no slot holds a block
-  another name reaches, so `push(l.list, y); y.k = 2` leaves the
+  another name reaches, so `l.list.push(y); y.k = 2` leaves the
   element as it was pushed, and writing an element read with `at`
   and `set` back leaves `y` as it was. `push` and `set` store the
   value they are handed only when nothing else names it: a literal,
@@ -2125,7 +2141,7 @@ Semantics:
   down (an element of a list a `for` walks that nothing reads again, a
   literal of a dead local's fields; not one of a record copied whole
   from another still read, which shares its lists' elements). A slot
-  set back, `let mut x = at(l.xs, i) or …; x.f = y; set(l.xs, i, x)`
+  set back, `let mut x = l.xs.at(i) or …; x.f = y; l.xs.set(i, x)`
   with `x` used no more, is stored as it is too: `x` holds the slot's
   own element, written in place where § "A local bound from a place is
   yours" keeps the write there, or the write's copy of it.
@@ -2166,7 +2182,7 @@ Semantics:
   holds, a fresh value bound as it is) is never freed by it. A store
   keeps the frame's arena when a name in scope where it runs may hold
   a block of an earlier copy: a binding read from the field (`let t =
-  at(q.tags, 0) or …`, a `for` over it, `let w = q`), or, transitively,
+  q.tags.at(0) or …`, a `for` over it, `let w = q`), or, transitively,
   a place such a value was stored into, pushed into or handed to a
   callee beside. None of the local's stores into the field retire when
   such a value lands in another field of the local or the local is
@@ -2198,7 +2214,7 @@ Semantics:
   spellings: an inner `let f` names nothing after its block, and
   `let r = r;` is an owned copy, not the parameter. A generic fn is
   read as any other, its type parameters taken as any type (fail closed): a
-  field path through one (`fn fill<T>(r: T) { push(r.xs, s) }`) may be
+  field path through one (`fn fill<T>(r: T) { r.xs.push(s) }`) may be
   such a place, so `fill(self.row)` is refused (a local bound from it,
   `let mut dst = r.xs`, is the frame's own copy since F.49, and writing
   it writes no place); a type parameter is the fn's own, whatever global type shares
@@ -2845,7 +2861,6 @@ the builtins the compiler answers itself. That set is exactly:
 | the printers | `print`, `println`, `eprint`, `eprintln` |
 | the numeric trio | `abs`, `min`, `max` |
 | the string predicates | `starts_with`, `contains` |
-| the `bounded` intrinsics | `push`, `at`, `set`, `count`, `clear`, `truncate` |
 | accumulators, inside a closure assertion | `count`, `mean` |
 | the explicit-epoch closure surface | `check_closures` |
 
@@ -2873,7 +2888,7 @@ library caller assembles (a styleguide snippet, a test harness's
 fragment) keeps the permissive reading (dna/FRICTION.md F.18).
 
 A binding declared as a fn value shadows a top-level fn, or a builtin
-(`len`, `min`, a `bounded` intrinsic, a printer), of the same name in a
+(`len`, `min`, a printer), of the same name in a
 call, as it does wherever else the name is read. A binding is declared
 as a fn value when its declaration says so: a parameter or a `let`
 written with a `fn(..)` type, a `let` (or a tuple `let`'s part) of a
@@ -2982,7 +2997,7 @@ names no type for it, and the compiler refuses it where it lowers it. So
 `first(len(s))` instantiates `first<Int>`, and `let n: String =
 len(s)` is a type error at the `let`. Two operands outside `len`'s row
 are refused at the check itself, each pointing at the spelling that
-holds: a `bounded[T; N]` (its live count is `count(x)`, § bounded[T;
+holds: a `bounded[T; N]` (its live count is `x.count()`, § bounded[T;
 N]) and a form locus (its length is the form's synthesized `len()`
 method: "\`len\` does not apply to a \`V\`: a \`@form(vec)\`'s length
 is \`v.len()\`", [forms.md](forms.md) § Synthesized methods), where
@@ -3605,7 +3620,7 @@ so the position reports no type mismatch beside the law's error.
   admitted.)
 
   The value of an `or` whose call succeeds with `()` is no value:
-  `let full = push(self.marks, t) or { };` is refused at the
+  `let full = self.marks.push(t) or { };` is refused at the
   expression, as every `()`-typed expression in a value position is
   (spec/semantics.md § "Expressions with no value"). Write the call
   as a statement.

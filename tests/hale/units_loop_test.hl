@@ -14,8 +14,8 @@ main locus Till {
         stamps: bounded[Time; 2];
     }
     run() {
-        push(self.prices, 125cent) or { };
-        push(self.prices, 3cent) or { };
+        self.prices.push(125cent) or { };
+        self.prices.push(3cent) or { };
         let mut total = 0;
         for x in self.prices {
             let n: Int = x / 1cent;
@@ -45,8 +45,8 @@ main locus Till {
         std::test::assert_eq_int(cents, 7, "an array's elements too");
 
         let t = `2026-05-08T12:00:00Z`;
-        push(self.stamps, t) or { };
-        push(self.stamps, t + 90s) or { };
+        self.stamps.push(t) or { };
+        self.stamps.push(t + 90s) or { };
         let mut gap = 0s;
         for s in self.stamps {
             gap = s - t;

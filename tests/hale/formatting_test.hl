@@ -86,8 +86,8 @@ fn main() {
     std::test::assert_eq_str(
         f"{w.samples}", "[]", "an empty bounded renders as []"
     );
-    push(w.samples, 7) or raise;
-    push(w.samples, 8) or raise;
+    w.samples.push(7) or raise;
+    w.samples.push(8) or raise;
     std::test::assert_eq_str(
         f"{w.samples}", "[7, 8]", "two of eight slots live"
     );

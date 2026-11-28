@@ -1362,7 +1362,7 @@ fn field_read(t: &JsonType, f: &JsonField, prefix: &str, strict: bool, rows: &Ro
             FieldKind::Scalar(s) => format!("__f_{} = {};", f.name, wire_zero(*s, &f.conv, &f.default_src)),
             FieldKind::Time => format!("__f_{} = {};", f.name, f.default_src.as_deref().unwrap_or(EPOCH)),
             FieldKind::Nested(_) | FieldKind::Enum { .. } => format!("__raw_{} = \"\";", f.name),
-            FieldKind::List { .. } => format!("clear(__h_{}.b);", f.name),
+            FieldKind::List { .. } => format!("__h_{}.b.clear();", f.name),
             FieldKind::Raw => format!("__f_{} = {JSON_VALUE_NULL};", f.name),
         };
         let unseen = if f.tracks() { format!(" __seen_{} = false;", f.name) } else { String::new() };
@@ -1617,12 +1617,12 @@ fn generate_optional_src(t: &JsonType, protobuf: bool) -> String {
             holder_name(n, &f.name)
         ));
         b.push_str(&format!("    if !__present {{ return [{}; {cap}]; }}\n", elem_zero(elem, &f.key)));
-        b.push_str(&format!("    if count(__h.b) != {cap} {{ {short}; }}\n"));
-        b.push_str(&format!("    let __a0 = at(__h.b, 0) or {short};\n"));
+        b.push_str(&format!("    if __h.b.count() != {cap} {{ {short}; }}\n"));
+        b.push_str(&format!("    let __a0 = __h.b.at(0) or {short};\n"));
         b.push_str(&format!("    let mut __a = [{}; {cap}];\n", unheld(elem, "__a0")));
         b.push_str("    let mut __ai = 1;\n");
         b.push_str(&format!("    while __ai < {cap} {{\n"));
-        b.push_str(&format!("        let __av = at(__h.b, __ai) or {short};\n"));
+        b.push_str(&format!("        let __av = __h.b.at(__ai) or {short};\n"));
         b.push_str(&format!("        __a[__ai] = {};\n", unheld(elem, "__av")));
         b.push_str("        __ai = __ai + 1;\n    }\n");
         b.push_str("    return __a;\n}\n");
@@ -1713,7 +1713,7 @@ fn construct_src(t: &JsonType, json: bool) -> String {
             // elements' zeros: absent from JSON (or `null`), or no occurrence
             // in a message
             if matches!(f.presence, Presence::Tracked(_)) {
-                let present = if json { format!("__seen_{}", f.name) } else { format!("count(__h_{}.b) > 0", f.name) };
+                let present = if json { format!("__seen_{}", f.name) } else { format!("__h_{}.b.count() > 0", f.name) };
                 b.push_str(&format!(
                     "    let __a_{n} = {}({present}, __h_{n}) or raise;\n",
                     optional_array_name(&t.name, &f.name),
@@ -1721,12 +1721,12 @@ fn construct_src(t: &JsonType, json: bool) -> String {
                 ));
                 continue;
             }
-            b.push_str(&format!("    if count(__h_{n}.b) != {cap} {{ {short}; }}\n", n = f.name));
-            b.push_str(&format!("    let __a0_{n} = at(__h_{n}.b, 0) or {short};\n", n = f.name));
+            b.push_str(&format!("    if __h_{n}.b.count() != {cap} {{ {short}; }}\n", n = f.name));
+            b.push_str(&format!("    let __a0_{n} = __h_{n}.b.at(0) or {short};\n", n = f.name));
             b.push_str(&format!("    let mut __a_{n} = [{}; {cap}];\n", unheld(elem, &format!("__a0_{}", f.name)), n = f.name));
             b.push_str(&format!("    let mut __ai_{n} = 1;\n", n = f.name));
             b.push_str(&format!("    while __ai_{n} < {cap} {{\n", n = f.name));
-            b.push_str(&format!("        let __av_{n} = at(__h_{n}.b, __ai_{n}) or {short};\n", n = f.name));
+            b.push_str(&format!("        let __av_{n} = __h_{n}.b.at(__ai_{n}) or {short};\n", n = f.name));
             b.push_str(&format!("        __a_{n}[__ai_{n}] = {};\n", unheld(elem, &format!("__av_{}", f.name)), n = f.name));
             b.push_str(&format!("        __ai_{n} = __ai_{n} + 1;\n    }}\n", n = f.name));
         }
@@ -1773,7 +1773,7 @@ fn construct_src(t: &JsonType, json: bool) -> String {
     b.push_str(&format!("    let mut __r = {} {{ {} }};\n", t.name, inits.join(", ")));
     for f in bounded {
         let FieldKind::List { elem, .. } = &f.kind else { continue };
-        b.push_str(&format!("    for __x in __h_{n}.b {{ push(__r.{n}, {}) or discard; }}\n", unheld(elem, "__x"), n = f.name));
+        b.push_str(&format!("    for __x in __h_{n}.b {{ __r.{n}.push({}) or discard; }}\n", unheld(elem, "__x"), n = f.name));
     }
     b.push_str("    return __r;\n");
     b
@@ -1881,7 +1881,7 @@ fn json_map_read(f: &JsonField, tn: &str, k: &str, prefix: &str, rows: &Rows) ->
     // object cursor walks no member of an array) or a record read as its
     // defaults
     b.push_str(&format!("{ind}if !std::json::valid(__ma) || std::str::byte_at_unchecked(__ma, 0) != 123 {{ {wrong}; }}\n"));
-    b.push_str(&format!("{ind}clear(__h_{}.b);\n", f.name));
+    b.push_str(&format!("{ind}__h_{}.b.clear();\n", f.name));
     b.push_str(&format!("{ind}let mut __mi = std::json::object_first(__ma);\n"));
     b.push_str(&format!("{ind}while !__mi.done {{\n"));
     b.push_str(&format!(
@@ -1894,7 +1894,7 @@ fn json_map_read(f: &JsonField, tn: &str, k: &str, prefix: &str, rows: &Rows) ->
         "{ind}    let __mv = {prefix}{tn}__by_{k}(__ma[__mi.val_start..__mi.val_end], __mk) or raise;\n"
     ));
     b.push_str(&format!(
-        "{ind}    push(__h_{}.b, __mv) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
+        "{ind}    __h_{}.b.push(__mv) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
         f.name, f.key
     ));
     b.push_str(&format!("{ind}    __mi = std::json::object_next(__mi, __ma);\n"));
@@ -1917,7 +1917,7 @@ fn json_value_map_read(f: &JsonField, tn: &str, k: &str, v: &MapValue, prefix: &
     b.push_str(&format!("{ind}let __ma = __s[__vs..__ve];\n"));
     // the map is an object (GH #1944: never an array read as empty)
     b.push_str(&format!("{ind}if !std::json::valid(__ma) || std::str::byte_at_unchecked(__ma, 0) != 123 {{ {wrong}; }}\n"));
-    b.push_str(&format!("{ind}clear(__h_{}.b);\n", f.name));
+    b.push_str(&format!("{ind}__h_{}.b.clear();\n", f.name));
     b.push_str(&format!("{ind}let mut __mi = std::json::object_first(__ma);\n"));
     b.push_str(&format!("{ind}while !__mi.done {{\n"));
     b.push_str(&format!("{inner}let __mk = std::json::unescape_string(__ma[__mi.key_start..__mi.key_end]);\n"));
@@ -1926,7 +1926,7 @@ fn json_value_map_read(f: &JsonField, tn: &str, k: &str, v: &MapValue, prefix: &
     b.push_str(&format!("{inner}let __ee = __mi.val_end;\n"));
     b.push_str(&json_elem_read(&v.elem, "__ma", &f.key, prefix, &inner, rows, v.hex));
     b.push_str(&format!(
-        "{inner}push(__h_{}.b, {tn} {{ {k}: __mk, {}: __ev{} }}) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
+        "{inner}__h_{}.b.push({tn} {{ {k}: __mk, {}: __ev{} }}) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
         f.name, v.field, v.key_inits, f.key
     ));
     b.push_str(&format!("{inner}__mi = std::json::object_next(__mi, __ma);\n"));
@@ -1952,7 +1952,7 @@ fn pb_map_read(f: &JsonField, tn: &str, k: &str, bad: &str) -> String {
     b.push_str(&format!("{ind}let __mv = __api_pb_entry_{tn}__by_{k}(std::bytes::slice(__b, __me, __me + __ml), \"{}\") or raise;\n", f.key));
     b.push_str(&format!("{ind}for __mx in __h_{}.b {{ if __mx.{k} == __mv.{k} {{ {dup}; }} }}\n", f.name));
     b.push_str(&format!(
-        "{ind}push(__h_{}.b, __mv) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
+        "{ind}__h_{}.b.push(__mv) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
         f.name, f.key
     ));
     b.push_str(&format!("{ind}__p = __me + __ml;\n"));
@@ -1977,7 +1977,7 @@ fn pb_value_map_read(f: &JsonField, tn: &str, k: &str, v: &MapValue, bad: &str) 
     b.push_str(&format!("{ind}let __en = __api_pb_decode_{rec}(std::bytes::slice(__b, __me, __me + __ml)) or raise;\n"));
     b.push_str(&format!("{ind}for __mx in __h_{}.b {{ if __mx.{k} == __en.key {{ {dup}; }} }}\n", f.name));
     b.push_str(&format!(
-        "{ind}push(__h_{}.b, {tn} {{ {k}: __en.key, {}: __en.value{} }}) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
+        "{ind}__h_{}.b.push({tn} {{ {k}: __en.key, {}: __en.value{} }}) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
         f.name, v.field, v.key_inits, f.key
     ));
     b.push_str(&format!("{ind}__p = __me + __ml;\n"));
@@ -2045,7 +2045,7 @@ fn json_list_read(f: &JsonField, elem: &Elem, prefix: &str, rows: &Rows) -> Stri
     let mut b = String::new();
     b.push_str(&format!("{ind}let __la = __s[__vs..__ve];\n"));
     b.push_str(&format!("{ind}if !std::json::valid(__la) {{ {wrong}; }}\n"));
-    b.push_str(&format!("{ind}clear(__h_{}.b);\n", f.name));
+    b.push_str(&format!("{ind}__h_{}.b.clear();\n", f.name));
     b.push_str(&format!("{ind}let mut __li = std::json::array_first_span(__la);\n"));
     b.push_str(&format!("{ind}while !__li.done {{\n"));
     b.push_str(&format!("{ind}    let __es = __li.cur_start;\n"));
@@ -2058,7 +2058,7 @@ fn json_list_read(f: &JsonField, elem: &Elem, prefix: &str, rows: &Rows) -> Stri
     b.push_str(&format!("{ind}    }}\n"));
     b.push_str(&json_elem_read(elem, "__la", &f.key, prefix, &format!("{ind}    "), rows, f.hex));
     b.push_str(&format!(
-        "{ind}    push(__h_{}.b, {}) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
+        "{ind}    __h_{}.b.push({}) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};\n",
         f.name,
         held(elem, "__ev"),
         f.key
@@ -2636,7 +2636,7 @@ fn pb_list_read(f: &JsonField, elem: &Elem, bad: &str) -> String {
     let ind = "            ";
     let wire = pb_elem_wire(elem);
     let push = format!(
-        "push(__h_{}.b, {}) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};",
+        "__h_{}.b.push({}) or fail JsonError {{ kind: \"too_long\", field: \"{}\" }};",
         f.name,
         held(elem, "__ev"),
         f.key
@@ -2901,6 +2901,7 @@ fn generate_json_parsers_at(program: &mut Program, base: u32) -> HashSet<String>
             Ok(generated) => {
                 let mut items = mark_synthetic(generated.items);
                 splice_defaults(&mut items, &types);
+                write_holder_ops(&mut items);
                 program.items.extend(items)
             }
             // The generator emits well-formed source; a parse failure is a
@@ -3578,6 +3579,7 @@ fn generate_codecs(
         Ok(generated) => {
             let mut items = mark_synthetic(generated.items);
             splice_defaults(&mut items, &types);
+            write_holder_ops(&mut items);
             programs[main_idx].items.extend(items)
         }
         Err(ds) => eprintln!(
@@ -3585,6 +3587,21 @@ fn generate_codecs(
             ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
         ),
     }
+}
+
+/// F.66: the codecs' operations on their own lists, written as the calls
+/// the snapshot writes for a program's (`crate::bounded_ops`): a holder's
+/// `__h….b` and the decoded record's `__r.<field>` are lists by
+/// construction, and the codecs are generated into the bundled stdlib too,
+/// which no check settles.
+fn write_holder_ops(items: &mut [TopDecl]) {
+    crate::bounded_ops::rewrite_where(items, &|receiver: &Expr| {
+        let Expr::Field { receiver, name, .. } = receiver else { return false };
+        match receiver.as_ref() {
+            Expr::Ident(root) => (root.name.starts_with("__h") && name.name == "b") || root.name == "__r",
+            _ => false,
+        }
+    });
 }
 
 /// Put each field's declared default where the generated codecs call its

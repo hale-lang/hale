@@ -158,8 +158,7 @@ fn route_table(seats: Ranked, models: String) -> String {
                 let slot = slots.get(st::pg_text(it.element, "model")) or ModelSlot { };
                 if slot.present {
                     let named = st::pg_text(it.element, "as");
-                    push(
-                        pairs.items,
+                    pairs.items.push(
                         Pair {
                             model: slot.index,
                             seat: si,
@@ -194,7 +193,7 @@ fn model_routes(seats: Ranked, pairs: Pairs, mi: Int, model: String) -> String {
     let mut mine = Picks { };
     let mut k = 0;
     for p in pairs.items {
-        if p.model == mi { push(mine.items, k) or discard; }
+        if p.model == mi { mine.items.push(k) or discard; }
         k = k + 1;
     }
     let routes = st::JsonList { };
@@ -207,8 +206,8 @@ fn model_routes(seats: Ranked, pairs: Pairs, mi: Int, model: String) -> String {
         let mut best_rank = 0.0;
         let mut best_seat = 0;
         for pi in mine.items {
-            let p = at(pairs.items, pi) or Pair { };
-            let s = at(seats.items, p.seat) or SeatLine { };
+            let p = pairs.items.at(pi) or Pair { };
+            let s = seats.items.at(p.seat) or SeatLine { };
             let after = s.rank > last_rank || (s.rank == last_rank && p.seat > last_seat);
             let better = best < 0
                 || s.rank < best_rank
@@ -222,8 +221,8 @@ fn model_routes(seats: Ranked, pairs: Pairs, mi: Int, model: String) -> String {
         if best < 0 {
             more = false;
         } else {
-            let p = at(pairs.items, best) or Pair { };
-            let s = at(seats.items, p.seat) or SeatLine { };
+            let p = pairs.items.at(best) or Pair { };
+            let s = seats.items.at(p.seat) or SeatLine { };
             last_rank = s.rank;
             last_seat = p.seat;
             routes.add(
@@ -237,8 +236,8 @@ fn model_routes(seats: Ranked, pairs: Pairs, mi: Int, model: String) -> String {
     let mut seen = "\n";
     let exhausted = st::JsonList { };
     for pi in mine.items {
-        let p = at(pairs.items, pi) or Pair { };
-        let s = at(seats.items, p.seat) or SeatLine { };
+        let p = pairs.items.at(pi) or Pair { };
+        let s = seats.items.at(p.seat) or SeatLine { };
         if s.exhausted && !std::str::contains(seen, "\n" + s.account + "\n") {
             seen = seen + s.account + "\n";
             exhausted.add(

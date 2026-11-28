@@ -87,12 +87,12 @@ fn __observe_render() -> String {
             let nb = std::observe::__snap_int(i, 1);
             let mut j = 0;
             while j < nb {
-                push(h.bounds, std::observe::__snap_num(i, 100 + j)) or discard;
+                h.bounds.push(std::observe::__snap_num(i, 100 + j)) or discard;
                 j = j + 1;
             }
             let mut k = 0;
             while k <= nb {
-                push(h.counts, std::observe::__snap_int(i, 200 + k)) or discard;
+                h.counts.push(std::observe::__snap_int(i, 200 + k)) or discard;
                 k = k + 1;
             }
         }

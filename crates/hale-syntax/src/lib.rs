@@ -10,6 +10,7 @@
 
 pub mod api_names;
 pub mod ast;
+pub mod bounded_ops;
 pub mod chains;
 pub mod decimal_literal;
 pub mod desugar;

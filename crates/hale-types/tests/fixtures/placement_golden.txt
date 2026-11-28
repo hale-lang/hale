@@ -466,7 +466,7 @@ row	Shop@literal1.staff	__StdApiStaticRoles	main	default
 shared	Shop@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
 shared	dynamic	sites in the seed #09510ed0
 
-== crates/hale-cli/tests/fixtures/api_shapes/main.hl#a8ea23d6
+== crates/hale-cli/tests/fixtures/api_shapes/main.hl#d215d110
 root	Desk
 domain	pool:__api_http	async_io
 hole	Desk@literal1.__rpc_h_1.conns.handler.fallback	reuse `self.held`
@@ -674,9 +674,9 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#18ad8734
+== crates/hale-stdlib/hl/api_rpc.hl#9e5c2eab
 
-== crates/hale-stdlib/hl/observe.hl#c4f4c7ed
+== crates/hale-stdlib/hl/observe.hl#eae399b6
 
 == crates/hale-cli/tests/api_client_binding.rs#da1c8079
 root	App
@@ -1738,55 +1738,55 @@ row	App@literal1	App	main	default
 row	App@literal1.f	Blocker	pinned:App@literal1.f	entry	off owner
 row	App@literal1.l	Later	main	default
 
-== crates/hale-codegen/tests/bounded_collections.rs#1b456dc7
+== crates/hale-codegen/tests/bounded_collections.rs#80a3e9bb
 row	Tracker@main1	Tracker	main	default
 
-== crates/hale-codegen/tests/bounded_collections.rs#e2f6af56
+== crates/hale-codegen/tests/bounded_collections.rs#4f616c6c
 row	Agent@main1	Agent	main	default
 
-== crates/hale-codegen/tests/bounded_collections.rs#1e003040
+== crates/hale-codegen/tests/bounded_collections.rs#24e1123a
 -- Sender@main1	Sender
 row	~	Sender	main	default
 row	~.l	Listener	main	inherited
 
-== crates/hale-codegen/tests/bounded_collections.rs#9b194cc5
+== crates/hale-codegen/tests/bounded_collections.rs#130ab891
 row	L@main1	L	main	default
 
-== crates/hale-codegen/tests/bounded_collections.rs#4dc03955
+== crates/hale-codegen/tests/bounded_collections.rs#ad2ad539
 -- L@main1	L
 row	~	L	main	default
 row	~.child	Child	main	inherited
 
-== crates/hale-codegen/tests/bounded_collections.rs#5ae76cde
+== crates/hale-codegen/tests/bounded_collections.rs#6ef141ef
 row	Store@main1	Store	main	default
 
-== crates/hale-codegen/tests/bounded_collections.rs#2d2113bc
+== crates/hale-codegen/tests/bounded_collections.rs#ab24b7ea
 -- Store@main1	Store
 row	~	Store	main	default
 row	~.slots.0	Slot	main	inherited
 row	~.slots.1	Slot	main	inherited
 
-== crates/hale-codegen/tests/bounded_collections.rs#7ee3aaf1
+== crates/hale-codegen/tests/bounded_collections.rs#84ccdbce
 row	L@main1	L	main	default
 
-== crates/hale-codegen/tests/bounded_collections.rs#36eac4b1
+== crates/hale-codegen/tests/bounded_collections.rs#d371b009
 row	L@main1	L	main	default
 
-== crates/hale-codegen/tests/bounded_collections.rs#9203eb35
+== crates/hale-codegen/tests/bounded_collections.rs#771449e0
 row	L@main1	L	main	default
 
-== crates/hale-codegen/tests/bounded_field_retire.rs#4307609f
+== crates/hale-codegen/tests/bounded_field_retire.rs#a85b286e
 root	App
 row	App@literal1	App	main	default
 row	App@literal1.t	Table	main	default
 
-== crates/hale-codegen/tests/bounded_field_retire.rs#577bc256
+== crates/hale-codegen/tests/bounded_field_retire.rs#bae44d61
 -- App@main1	App
 row	~	App	main	default
 row	~.m	M	main	inherited
 row	~.v	H	main	inherited
 
-== crates/hale-codegen/tests/bounded_receiver_dispatch.rs#c5cdc54f
+== crates/hale-codegen/tests/bounded_receiver_dispatch.rs#e9e7c705
 row	Tracker@main1	Tracker	main	default
 
 == crates/hale-codegen/tests/build_hello.rs#e2e7a432
@@ -2726,13 +2726,13 @@ dynamic	<hole>	on main|unresolved declaration `lib::Rec`|unresolved declaration 
 == crates/hale-codegen/tests/chain_array_sources.rs#c56a7544
 row	Fleet@main1	Fleet	main	default
 
-== crates/hale-codegen/tests/chain_array_sources.rs#55f2300a
+== crates/hale-codegen/tests/chain_array_sources.rs#e974706b
 row	Fleet@main1	Fleet	main	default
 
 == crates/hale-codegen/tests/chain_array_sources.rs#af954abc
 row	Fleet@main1	Fleet	main	default
 
-== crates/hale-codegen/tests/chain_array_sources.rs#347fb527
+== crates/hale-codegen/tests/chain_array_sources.rs#b17f09c6
 row	Fleet@main1	Fleet	main	default
 
 == crates/hale-codegen/tests/children_count_sugar.rs#5b7ebc36
@@ -4121,7 +4121,7 @@ row	Stateless@main1	Stateless	main	default
 == crates/hale-codegen/tests/library_shape_http_json.rs#4312175b
 row	FdSet@main1	FdSet	main	default
 
-== crates/hale-codegen/tests/local_field_retire.rs#52f06597
+== crates/hale-codegen/tests/local_field_retire.rs#07432eb0
 row	Holder@main1	Holder	main	default
 
 == crates/hale-codegen/tests/local_place_value.rs#2b732bd2
@@ -4278,7 +4278,7 @@ dynamic	__StdHttpBodyReader	on main
 row	Keep@main1	Keep	main	default
 dynamic	__StdBytesBytesBuilder	on main	in the seed
 
-== crates/hale-codegen/tests/loop_iteration_reclaim.rs#72c4598e
+== crates/hale-codegen/tests/loop_iteration_reclaim.rs#f5f1c40e
 row	Hand@main1	Hand	main	default
 dynamic	__StdBytesBytesBuilder	on main	in the seed
 
@@ -4290,7 +4290,7 @@ shared	dynamic	sites in the seed #9f0a18e6
 row	Probe@main1	Probe	main	default
 shared	dynamic	sites in the seed #9f0a18e6
 
-== crates/hale-codegen/tests/loop_iteration_reclaim.rs#534245c1
+== crates/hale-codegen/tests/loop_iteration_reclaim.rs#8cffd996
 template	Child@main5	unbounded (built in a loop)
 template	Child@main6	unbounded (built in a loop)
 row	Child@main5	Child	main	default
@@ -4317,7 +4317,7 @@ row	IntVec@main1	IntVec	main	default
 dynamic	IntVec	on main
 dynamic	Names	on main
 
-== crates/hale-codegen/tests/loop_iteration_reclaim.rs#7bbf6e14
+== crates/hale-codegen/tests/loop_iteration_reclaim.rs#d93967b8
 row	Driver@main4	Driver	main	default
 row	Keeper@main1	Keeper	main	default
 row	Names@main2	Names	main	default
@@ -4825,7 +4825,7 @@ row	H@main1	H	main	default
 row	H@main2	H	main	default
 row	H@main3	H	main	default
 
-== crates/hale-codegen/tests/owned_views_over_checker_types.rs#736f85e3
+== crates/hale-codegen/tests/owned_views_over_checker_types.rs#24b8b869
 shared	H@main1	H #6b826d15
 shared	H@main2	H #6b826d15
 shared	H@main3	H #6b826d15
@@ -6003,7 +6003,7 @@ row	App@literal1	App	main	default
 row	App@literal1.w	Worker	pool:io	entry	off owner
 row	Sink@binding1	Sink	pinned:Sink@binding1	binding
 
-== crates/hale-codegen/tests/tree_drain.rs#20604e25
+== crates/hale-codegen/tests/tree_drain.rs#67550b1d
 root	App
 domain	pinned:App@literal1.s
 domain	pinned:App@literal1.p
@@ -6194,7 +6194,7 @@ row	App@main1	App	main	default
 row	App@main1	App	main	default
 dynamic	Conn	on main	in the seed
 
-== crates/hale-types/tests/alloc_summary_reclaim_boundary.rs#4f4e700c
+== crates/hale-types/tests/alloc_summary_reclaim_boundary.rs#1eef2064
 row	App@main1	App	main	default
 
 == crates/hale-types/tests/alloc_summary_reclaim_boundary.rs#a52cd44f

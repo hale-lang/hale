@@ -551,7 +551,7 @@ fn main() {
     println(Reply::api_encode(r));
     r.note = "x";
     r.has_note = true;
-    push(r.checks, Check { name: "db", ok: true }) or discard;
+    r.checks.push(Check { name: "db", ok: true }) or discard;
     println(Reply::api_encode(r));
     let back = Reply::api_decode("{\"n\":2,\"note\":null,\"has_note\":true}") or Reply { n: -1 };
     println(back.has_note);

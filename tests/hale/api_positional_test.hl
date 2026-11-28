@@ -78,17 +78,17 @@ fn main() {
         std::test::assert(false, "a page of rows: " + err.kind + " " + err.field);
         return;
     };
-    std::test::assert_eq_int(count(p.candles), 2, "two candles");
-    let c0 = at(p.candles, 0) or raise;
-    let c1 = at(p.candles, 1) or raise;
+    std::test::assert_eq_int(p.candles.count(), 2, "two candles");
+    let c0 = p.candles.at(0) or raise;
+    let c1 = p.candles.at(1) or raise;
     std::test::assert_eq_int(c0.t, 1688666400, "an Int from a number");
     std::test::assert(
         c0.open == 2990d && c0.close == 3005d && c0.vol == 100.5d,
         "Decimals from numbers",
     );
     std::test::assert(c1.high == 3020.5d && c1.vol == 7.0001d, "Decimals from strings");
-    let b0 = at(p.bids, 0) or raise;
-    let b1 = at(p.bids, 1) or raise;
+    let b0 = p.bids.at(0) or raise;
+    let b1 = p.bids.at(1) or raise;
     std::test::assert(
         b0.px == 3000.4d && b0.qty == 0.5d && b0.orders == 1,
         "mixed kinds in one row",

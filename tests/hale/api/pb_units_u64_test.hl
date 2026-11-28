@@ -99,8 +99,8 @@ main locus Desk {
 
     run() {
         let t = Transfer { nonce: 18446744073709551615, value: 18_000_000_000gwei };
-        push(t.fees, 3gwei) or raise;
-        push(t.fees, 1wei) or raise;
+        t.fees.push(3gwei) or raise;
+        t.fees.push(1wei) or raise;
         let text = __api_encode_Transfer(t);
         std::test::assert_eq_str(
             text,
@@ -115,7 +115,7 @@ main locus Desk {
         std::test::assert(back.value == 18_000_000_000gwei, "a quantity round-trips");
         std::test::assert(U64(back.nonce) == U64::max(), "an identity round-trips");
         std::test::assert(back.port == 443, "a range round-trips");
-        let f0 = at(back.fees, 0) or 0wei;
+        let f0 = back.fees.at(0) or 0wei;
         std::test::assert(f0 == 3gwei, "a list's element round-trips");
 
         self.round(

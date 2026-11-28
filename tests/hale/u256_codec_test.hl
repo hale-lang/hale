@@ -59,9 +59,9 @@ fn receipts() {
     let r = Receipt::api_decode(text) or raise;
     std::test::assert_eq_int(r.gas_used, 1244, "gasUsed from quoted hex");
     std::test::assert_eq_int(r.block_number, 436, "blockNumber, 0X and upper-case digits");
-    std::test::assert_eq_int(count(r.log_indexes), 3, "three log indexes");
-    let l1 = at(r.log_indexes, 1) or - 1;
-    let l2 = at(r.log_indexes, 2) or - 1;
+    std::test::assert_eq_int(r.log_indexes.count(), 3, "three log indexes");
+    let l1 = r.log_indexes.at(1) or - 1;
+    let l2 = r.log_indexes.at(2) or - 1;
     std::test::assert(l1 == 10 && l2 == 7, "a list's hex elements, and a plain number beside them");
     std::test::assert_eq_str(
         Receipt::api_encode(r),
@@ -124,10 +124,10 @@ fn accounts() {
         ),
         _ -> std::test::assert(false, "the Short variant"),
     }
-    std::test::assert_eq_int(count(a.history), 3, "three history entries");
-    let h2 = at(a.history, 2) or U256::from_int(0);
+    std::test::assert_eq_int(a.history.count(), 3, "three history entries");
+    let h2 = a.history.at(2) or U256::from_int(0);
     std::test::assert(h2 == U256::from_int(255), "an integer number in a list");
-    std::test::assert_eq_int(count(a.holdings), 2, "a map of values");
+    std::test::assert_eq_int(a.holdings.count(), 2, "a map of values");
     std::test::assert_eq_str(
         Account::api_encode(a),
         "{\"balance\":\"" + MAX

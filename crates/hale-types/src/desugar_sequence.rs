@@ -206,6 +206,10 @@ pub fn bundled_stdlib() -> Result<&'static Program, String> {
                 })?;
             let seq = Sequence { import_renames: &[], default_surface: "" };
             shape(&mut [&mut stdlib], &seq, &[]);
+            // F.66: its lists' operations, written as the calls a
+            // program's snapshot writes for its own (no check decides
+            // the stdlib's calls).
+            crate::receiver_calls::rewrite_stdlib_bounded(&mut stdlib);
             Ok(stdlib)
         })
         .as_ref()

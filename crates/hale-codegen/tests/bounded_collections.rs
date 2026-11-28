@@ -29,26 +29,26 @@ fn type_field_full_lifecycle() {
         }
         fn main() {
             let r = Recent { tag: 7 };
-            println("count0=", count(r.vals));
+            println("count0=", r.vals.count());
             let mut i = 0;
             while i < 8 {
-                push(r.vals, i * 10) or raise;
+                r.vals.push(i * 10) or raise;
                 i = i + 1;
             }
-            println("count8=", count(r.vals));
-            push(r.vals, 999)
+            println("count8=", r.vals.count());
+            r.vals.push(999)
                 or println("full: cap=", err.cap, " count=", err.count);
-            let v3 = at(r.vals, 3) or raise;
+            let v3 = r.vals.at(3) or raise;
             println("v3=", v3);
-            let oob = at(r.vals, 42) or 0 - 1;
+            let oob = r.vals.at(42) or 0 - 1;
             println("oob=", oob);
             let mut sum = 0;
             for x in r.vals {
                 sum = sum + x;
             }
             println("sum=", sum);
-            clear(r.vals);
-            println("cleared=", count(r.vals));
+            r.vals.clear();
+            println("cleared=", r.vals.count());
         }
     "#,
     );
@@ -73,8 +73,8 @@ fn locus_params_field_with_self_receivers() {
         locus Tracker {
             params { name: String = "t"; recent: bounded[Float; 4]; }
             fn note(v: Float) -> Int {
-                push(self.recent, v) or (clear(self.recent));
-                return count(self.recent);
+                self.recent.push(v) or (self.recent.clear());
+                return self.recent.count();
             }
             fn total() -> Float {
                 let mut s = 0.0;
@@ -107,15 +107,15 @@ fn whole_struct_copy_carries_elements() {
         type Box { vals: bounded[Int; 4]; }
         fn main() {
             let a = Box { };
-            push(a.vals, 5) or raise;
-            push(a.vals, 6) or raise;
+            a.vals.push(5) or raise;
+            a.vals.push(6) or raise;
             let b = a;
             let mut s = 0;
             for x in b.vals {
                 s = s + x;
             }
             println("bsum=", s);
-            println("bcount=", count(b.vals));
+            println("bcount=", b.vals.count());
         }
     "#,
     );
@@ -131,8 +131,8 @@ fn float_elem_int_widening_on_push() {
         type W { vals: bounded[Float; 4]; }
         fn main() {
             let w = W { };
-            push(w.vals, 2) or raise;
-            push(w.vals, 0.5) or raise;
+            w.vals.push(2) or raise;
+            w.vals.push(0.5) or raise;
             let mut s = 0.0;
             for x in w.vals {
                 s = s + x;
@@ -160,8 +160,8 @@ fn string_elements_survive_cross_fn_and_return_copy() {
             vals: bounded[String; 16];
         }
         fn add_pair(p: Params, k: String, v: String) {
-            push(p.keys, k) or raise;
-            push(p.vals, v) or raise;
+            p.keys.push(k) or raise;
+            p.vals.push(v) or raise;
         }
         fn build() -> Params {
             let p = Params { n: 3 };
@@ -174,11 +174,11 @@ fn string_elements_survive_cross_fn_and_return_copy() {
         }
         fn main() {
             let p = build();
-            println("count=", count(p.keys));
+            println("count=", p.keys.count());
             let mut i = 0;
             while i < 3 {
-                let k = at(p.keys, i) or "?";
-                let v = at(p.vals, i) or "?";
+                let k = p.keys.at(i) or "?";
+                let v = p.vals.at(i) or "?";
                 println(k, "=", v);
                 i = i + 1;
             }
@@ -199,14 +199,14 @@ fn struct_elements_in_type_and_locus_field() {
         type Msg { role: String; text: String; }
         type Convo { history: bounded[Msg; 64]; }
         fn say(c: Convo, role: String, text: String) {
-            push(c.history, Msg { role: role, text: text }) or raise;
+            c.history.push(Msg { role: role, text: text }) or raise;
         }
         locus Agent {
             params { convo: Convo = Convo { }; }
             fn hear(t: String) -> Int {
-                push(self.convo.history, Msg { role: "user", text: t })
+                self.convo.history.push(Msg { role: "user", text: t })
                     or raise;
-                return count(self.convo.history);
+                return self.convo.history.count();
             }
             fn dump() {
                 for m in self.convo.history {
@@ -221,8 +221,8 @@ fn struct_elements_in_type_and_locus_field() {
                 say(c, "sys", "msg_" + to_string(i * 7));
                 i = i + 1;
             }
-            println("c40=", count(c.history));
-            let m39 = at(c.history, 39) or raise;
+            println("c40=", c.history.count());
+            let m39 = c.history.at(39) or raise;
             println("last=", m39.text);
             let a = Agent { };
             println("h1=", a.hear("hello"));
@@ -250,7 +250,7 @@ fn scalar_bounded_travels_the_bus() {
                 for x in w.samples {
                     s = s + x;
                 }
-                println("got id=", w.id, " n=", count(w.samples),
+                println("got id=", w.id, " n=", w.samples.count(),
                         " sum=", s);
             }
         }
@@ -259,9 +259,9 @@ fn scalar_bounded_travels_the_bus() {
             bus { publish "win" of type Window; }
             run() {
                 let w = Window { id: 42 };
-                push(w.samples, 1.5) or raise;
-                push(w.samples, 2.25) or raise;
-                push(w.samples, 3.0) or raise;
+                w.samples.push(1.5) or raise;
+                w.samples.push(2.25) or raise;
+                w.samples.push(3.0) or raise;
                 "win" <- w;
             }
         }
@@ -285,25 +285,25 @@ fn set_truncate_drop_front_idiom() {
             let b = Buf { };
             let mut i = 0;
             while i < 6 {
-                push(b.vals, "m" + to_string(i)) or raise;
+                b.vals.push("m" + to_string(i)) or raise;
                 i = i + 1;
             }
-            let n = count(b.vals);
+            let n = b.vals.count();
             let k = 2;
             let mut j = 0;
             while j < n - k {
-                let v = at(b.vals, j + k) or "?";
-                set(b.vals, j, v) or raise;
+                let v = b.vals.at(j + k) or "?";
+                b.vals.set(j, v) or raise;
                 j = j + 1;
             }
-            truncate(b.vals, n - k);
-            println("count=", count(b.vals));
-            let first = at(b.vals, 0) or "?";
-            let last = at(b.vals, 3) or "?";
+            b.vals.truncate(n - k);
+            println("count=", b.vals.count());
+            let first = b.vals.at(0) or "?";
+            let last = b.vals.at(3) or "?";
             println(first, " ", last);
-            set(b.vals, 99, "nope")
+            b.vals.set(99, "nope")
                 or println("oob idx=", err.index);
-            println("t0=", truncate(b.vals, 0));
+            println("t0=", b.vals.truncate(0));
         }
     "#,
     );
@@ -330,15 +330,15 @@ fn a_whole_assigned_bounded_field_outlives_its_method_under_asan() {
             params { xs: bounded[String; 2]; row: Row = Row { }; }
             fn put(k: Int) {
                 let mut r = R { };
-                push(r.xs, "first " + to_string(k)) or raise;
-                push(r.xs, std::str::upper("second ") + to_string(k)) or raise;
+                r.xs.push("first " + to_string(k)) or raise;
+                r.xs.push(std::str::upper("second ") + to_string(k)) or raise;
                 self.xs = r.xs;
                 let mut local = Row { name: "l" };
                 local.xs = r.xs;
                 self.row.xs = local.xs;
             }
             fn read() -> String {
-                return (at(self.xs, 0) or "") + "|" + (at(self.xs, 1) or "") + "|" + (at(self.row.xs, 1) or "");
+                return (self.xs.at(0) or "") + "|" + (self.xs.at(1) or "") + "|" + (self.row.xs.at(1) or "");
             }
         }
         fn main() {
@@ -376,39 +376,39 @@ fn an_element_stored_through_a_bounded_local_and_stored_back_outlives_its_method
     let src = r#"
         locus Child {
             params { xs: bounded[String; 4]; }
-            fn first() -> String { return at(self.xs, 0) or ""; }
+            fn first() -> String { return self.xs.at(0) or ""; }
             fn put(xs: bounded[String; 4]) { self.xs = xs; }
         }
         locus L {
             params { child: Child = Child { }; xs: bounded[String; 4]; ys: bounded[String; 4]; }
             fn put(k: Int) {
                 let mut dest = self.xs;
-                clear(dest);
-                push(dest, "first " + to_string(k)) or raise;
-                push(dest, std::str::upper("second ") + to_string(k)) or raise;
-                set(dest, 0, "set " + to_string(k)) or raise;
+                dest.clear();
+                dest.push("first " + to_string(k)) or raise;
+                dest.push(std::str::upper("second ") + to_string(k)) or raise;
+                dest.set(0, "set " + to_string(k)) or raise;
                 self.xs = dest;
                 let mut dropped = self.xs;
-                push(dropped, "dropped " + to_string(k)) or discard;
+                dropped.push("dropped " + to_string(k)) or discard;
                 let mut d = self.child.xs;
-                clear(d);
-                push(d, "child " + to_string(k)) or raise;
+                d.clear();
+                d.push("child " + to_string(k)) or raise;
                 let mut e = d;
-                set(e, 0, "alias " + to_string(k)) or raise;
+                e.set(0, "alias " + to_string(k)) or raise;
                 self.child.put(e);
                 let mut v = self.ys;
                 if k > 0 {
                     let mut v = self.child.xs;
-                    push(v, "inner " + to_string(k)) or discard;
+                    v.push("inner " + to_string(k)) or discard;
                 }
-                clear(v);
-                push(v, "outer " + to_string(k)) or raise;
+                v.clear();
+                v.push("outer " + to_string(k)) or raise;
                 self.ys = v;
             }
             fn read() -> String {
-                return (at(self.xs, 0) or "") + "|" + (at(self.xs, 1) or "") + "|" + self.child.first() + "|"
-                    + (at(self.ys, 0) or "") + "|" + to_string(count(self.xs)) + "|"
-                    + to_string(count(self.child.xs));
+                return (self.xs.at(0) or "") + "|" + (self.xs.at(1) or "") + "|" + self.child.first() + "|"
+                    + (self.ys.at(0) or "") + "|" + to_string(self.xs.count()) + "|"
+                    + to_string(self.child.xs.count());
             }
         }
         fn main() {
@@ -447,7 +447,7 @@ fn a_returned_bounded_outlives_its_callee_under_asan() {
             params { prefix: String = "p"; kept: bounded[Item; 4]; }
             fn items(k: Int) -> bounded[Item; 4] {
                 let mut out: bounded[Item; 4] = [Item { k: k, s: self.prefix + to_string(k) }];
-                push(out, Item { k: k + 1, s: std::str::upper("two ") + to_string(k) }) or raise;
+                out.push(Item { k: k + 1, s: std::str::upper("two ") + to_string(k) }) or raise;
                 return out;
             }
             fn names() -> bounded[String; 4] {
@@ -457,10 +457,10 @@ fn a_returned_bounded_outlives_its_callee_under_asan() {
         }
         fn tags(k: Int) -> bounded[String; 4] {
             let mut out: bounded[String; 4] = [];
-            push(out, "tag " + to_string(k)) or raise;
+            out.push("tag " + to_string(k)) or raise;
             return out;
         }
-        fn through(n: Named) -> String { return at(n.names(), 1) or ""; }
+        fn through(n: Named) -> String { return n.names().at(1) or ""; }
         fn main() {
             let s = Store { };
             let mut k = 0;
@@ -468,11 +468,11 @@ fn a_returned_bounded_outlives_its_callee_under_asan() {
             while k < 50 {
                 let its = s.items(k);
                 let t = tags(k);
-                last = (at(its, 1) or Item { }).s + "|" + (at(t, 0) or "") + "|" + through(s);
+                last = (its.at(1) or Item { }).s + "|" + (t.at(0) or "") + "|" + through(s);
                 s.keep(k);
                 k = k + 1;
             }
-            println(last + "|" + (at(s.kept, 0) or Item { }).s + "|" + to_string(count(s.items(1))));
+            println(last + "|" + (s.kept.at(0) or Item { }).s + "|" + to_string(s.items(1).count()));
         }
     "#;
     let bin = harness::unique_bin("bounded_return_asan");
@@ -495,7 +495,7 @@ fn an_indexed_bounded_place_is_evaluated_once() {
     let src = r#"
         locus Slot {
             params { xs: bounded[String; 4]; }
-            fn first() -> String { return at(self.xs, 0) or ""; }
+            fn first() -> String { return self.xs.at(0) or ""; }
             fn put(xs: bounded[String; 4]) { self.xs = xs; }
         }
         locus Store {
@@ -503,8 +503,8 @@ fn an_indexed_bounded_place_is_evaluated_once() {
             fn next() -> Int { self.calls = self.calls + 1; return 0; }
             fn view(k: Int) {
                 let mut v = self.slots[self.next()].xs;
-                clear(v);
-                push(v, "viewed " + to_string(k)) or raise;
+                v.clear();
+                v.push("viewed " + to_string(k)) or raise;
                 if k > 1 {
                     self.slots[0].put(v);
                 }
@@ -557,9 +557,9 @@ fn a_record_filled_by_a_free_fn_and_stored_whole_outlives_its_method_under_asan(
     let src = r#"
         type Row { xs: bounded[String; 4]; }
         fn fill(r: Row, k: Int) {
-            clear(r.xs);
-            push(r.xs, "free fn " + to_string(k)) or raise;
-            push(r.xs, std::str::upper("second ") + to_string(k)) or raise;
+            r.xs.clear();
+            r.xs.push("free fn " + to_string(k)) or raise;
+            r.xs.push(std::str::upper("second ") + to_string(k)) or raise;
         }
         locus L {
             params { row: Row = Row { }; }
@@ -568,7 +568,7 @@ fn a_record_filled_by_a_free_fn_and_stored_whole_outlives_its_method_under_asan(
                 fill(mine, k);
                 self.row = mine;
             }
-            fn read() -> String { return (at(self.row.xs, 0) or "") + "|" + (at(self.row.xs, 1) or ""); }
+            fn read() -> String { return (self.row.xs.at(0) or "") + "|" + (self.row.xs.at(1) or ""); }
         }
         fn main() {
             let l = L { };
@@ -593,7 +593,7 @@ fn a_record_filled_by_a_free_fn_and_stored_whole_outlives_its_method_under_asan(
         type Row { xs: bounded[String; 4]; }
         locus L {
             params { row: Row = Row { }; }
-            fn through(r: Row, k: Int) { push(r.xs, "m" + to_string(k)) or raise; }
+            fn through(r: Row, k: Int) { r.xs.push("m" + to_string(k)) or raise; }
             fn put(k: Int) { self.through(self.row, k); }
         }
         fn main() { let l = L { }; l.put(1); }
@@ -614,8 +614,8 @@ fn a_local_shadowing_a_member_parameter_is_its_own_binding() {
         locus L {
             fn put(r: Row) -> Int {
                 let r = Row { };
-                push(r.xs, "fresh" + to_string(1)) or raise;
-                return count(r.xs);
+                r.xs.push("fresh" + to_string(1)) or raise;
+                return r.xs.count();
             }
         }
         fn main() { let l = L { }; println(l.put(Row { })); }
@@ -633,8 +633,8 @@ fn a_bounded_returned_in_a_record_outlives_its_fn_under_asan() {
         type Names { items: bounded[String; 4]; }
         fn names(k: Int) -> Names {
             let mut n = Names { };
-            push(n.items, "a" + to_string(k)) or discard;
-            push(n.items, std::str::upper("b") + to_string(k)) or discard;
+            n.items.push("a" + to_string(k)) or discard;
+            n.items.push(std::str::upper("b") + to_string(k)) or discard;
             return n;
         }
         fn main() {
@@ -642,8 +642,8 @@ fn a_bounded_returned_in_a_record_outlives_its_fn_under_asan() {
             let mut last = "";
             while k < 50 {
                 let mut n = names(k);
-                push(n.items, "c" + to_string(k)) or discard;
-                last = (at(n.items, 0) or "") + "|" + (at(n.items, 1) or "") + "|" + (at(n.items, 2) or "") + "|" + to_string(count(n.items));
+                n.items.push("c" + to_string(k)) or discard;
+                last = (n.items.at(0) or "") + "|" + (n.items.at(1) or "") + "|" + (n.items.at(2) or "") + "|" + to_string(n.items.count());
                 k = k + 1;
             }
             println(last);
@@ -676,25 +676,25 @@ fn a_nested_record_list_copied_whole_is_its_own_under_asan() {
         type Tag { name: String = ""; notes: bounded[String; 4]; meta: Meta; }
         type Row { tags: bounded[Tag; 4]; }
         fn grow(t: Tag, k: Int) {
-            push(t.notes, "n" + to_string(k)) or discard;
-            push(t.meta.notes, "m" + to_string(k)) or discard;
+            t.notes.push("n" + to_string(k)) or discard;
+            t.meta.notes.push("m" + to_string(k)) or discard;
         }
         fn grow_first(q: Row, k: Int) {
-            grow(at(q.tags, 0) or Tag { meta: Meta { } }, k);
+            grow(q.tags.at(0) or Tag { meta: Meta { } }, k);
         }
         fn deep(r: Row) -> Int {
-            let t = at(r.tags, 0) or Tag { meta: Meta { } };
-            return count(t.notes) * 10 + count(t.meta.notes);
+            let t = r.tags.at(0) or Tag { meta: Meta { } };
+            return t.notes.count() * 10 + t.meta.notes.count();
         }
         fn last_note(r: Row) -> String {
-            let t = at(r.tags, 0) or Tag { meta: Meta { } };
-            return at(t.meta.notes, count(t.meta.notes) - 1) or "";
+            let t = r.tags.at(0) or Tag { meta: Meta { } };
+            return t.meta.notes.at(t.meta.notes.count() - 1) or "";
         }
         fn seed(k: Int) -> Row {
             let mut r = Row { };
             let mut m = Meta { };
-            push(m.notes, "seed " + to_string(k)) or discard;
-            push(r.tags, Tag { name: "t" + to_string(k), meta: m }) or discard;
+            m.notes.push("seed " + to_string(k)) or discard;
+            r.tags.push(Tag { name: "t" + to_string(k), meta: m }) or discard;
             return r;
         }
         locus L {
@@ -704,9 +704,9 @@ fn a_nested_record_list_copied_whole_is_its_own_under_asan() {
                 let mut q = Row { };
                 q.tags = self.row.tags;
                 grow_first(q, k);
-                let mut t = at(q.tags, 0) or Tag { meta: Meta { } };
-                push(t.meta.notes, "local " + to_string(k)) or discard;
-                set(q.tags, 0, t) or discard;
+                let mut t = q.tags.at(0) or Tag { meta: Meta { } };
+                t.meta.notes.push("local " + to_string(k)) or discard;
+                q.tags.set(0, t) or discard;
                 return q;
             }
             fn own() -> Int { return deep(self.row); }

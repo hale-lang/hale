@@ -39,7 +39,7 @@ fn main() {
         key.clear_models
             && !key.has_models
             && key.has_accounts
-            && count(key.accounts) == 1
+            && key.accounts.count() == 1
             && key.clear_expires_at
             && !key.has_expires_at,
         "a list cleared, a list set, an expiry cleared",
