@@ -106,6 +106,7 @@ crates/hale-cli/tests/fixtures/xseed-launderer/app/main.hl 037f4c088984bc41
 crates/hale-cli/tests/fixtures/xseed-launderer/lib/relay/main.hl 8b3b6f6f0290af0b
 crates/hale-cli/tests/fixtures/xseed-library-claims/app/main.hl 9ea4d58714c8458c
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl 1ee04942e507780a
+crates/hale-cli/tests/fixtures/xseed-literal-receiver/dep/dep.hl b323f5b066d67926
 crates/hale-cli/tests/fixtures/xseed-obs/app/main.hl 9bbd34b3ff46b386
 crates/hale-cli/tests/fixtures/xseed-obs/lib/payload/pay.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/xseed-obs/lib/topics/t.hl a5b70aa71244966f
