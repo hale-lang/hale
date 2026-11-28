@@ -5517,7 +5517,7 @@ pub(crate) mod tests {
         let after = "println(l.list.count());";
         let back = "let mut x = l.list.at(0) or In { }; x.k = 5; l.list.set(0, x) or discard;";
         assert_eq!(one(&format!("{back} {after}")), [Moved]);
-        assert_eq!(one(&format!("for i in 0..count(l.list) {{ let mut x = l.list.at(i) or In {{ }}; x.k = 5; l.list.set(i, x) or discard; }} {after}")), [Moved]);
+        assert_eq!(one(&format!("for i in 0..l.list.count() {{ let mut x = l.list.at(i) or In {{ }}; x.k = 5; l.list.set(i, x) or discard; }} {after}")), [Moved]);
         assert_eq!(one(&format!("let mut x = l.list.at(0) or In {{ }}; x.k = 5; l.list.set(1, x) or discard; {after}")), [MoveIfOwned]);
         assert_eq!(one(&format!("let x = l.list.at(0) or In {{ }}; l.list.set(1, x) or discard; {after}")), [Copy]);
         assert_eq!(one("let x = l.list.at(0) or In { }; l.list.set(1, x) or discard;"), [Moved]);
@@ -6195,7 +6195,7 @@ pub(crate) mod tests {
         use reasons::*;
         let written = place_copies("let mut v = self.r.items; v.push(In { }) or discard;");
         assert_eq!(written.len(), 1, "{written:?}");
-        assert!(written[0].0.starts_with("push(v") && written[0].1 == PLACE_WRITTEN, "{written:?}");
+        assert!(written[0].0.starts_with("v.push(") && written[0].1 == PLACE_WRITTEN, "{written:?}");
         let cleared = place_copies("let mut v = p.items; v.clear();");
         assert!(cleared.len() == 1 && cleared[0].1 == PLACE_WRITTEN, "{cleared:?}");
         assert!(place_copies("let v = self.r.items; for x in v { println(x.k); } println(v.count());").is_empty());
@@ -6304,10 +6304,10 @@ pub(crate) mod tests {
              let mut x = l.list.at(0) or In { }; x.k = 1; l.list.set(0, x) or discard;"
                 .to_string(),
             local(
-                "for i in 0..count(l.list) { let mut x = l.list.at(i) or In { }; x.k = 7; l.list.set(i, x) or discard; } \
-                 for i in 0..count(l.list) { let y = l.list.at(i) or In { }; println(y.k); }",
+                "for i in 0..l.list.count() { let mut x = l.list.at(i) or In { }; x.k = 7; l.list.set(i, x) or discard; } \
+                 for i in 0..l.list.count() { let y = l.list.at(i) or In { }; println(y.k); }",
             ),
-            "for i in 0..count(self.r.items) { let mut x = self.r.items.at(i) or In { }; x.k = 7; \
+            "for i in 0..self.r.items.count() { let mut x = self.r.items.at(i) or In { }; x.k = 7; \
              self.r.items.set(i, x) or discard; }"
                 .to_string(),
         ] {

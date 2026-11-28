@@ -1,0 +1,88 @@
+// A `bounded[T; N]` list's operations are its methods (decisions F.66):
+// `xs.push(x)`, `xs.at(i)`, `xs.set(i, x)`, `xs.count()`, `xs.clear()`,
+// `xs.truncate(n)`, on every list a program names — a field, a local, a
+// parameter, a field of a field, a call's result for the ones that read.
+// A program's own fn of one of the names is called free, and the list's
+// method is always the operation.
+
+type Tag { name: String = ""; }
+type Inner { tags: bounded[Tag; 4]; }
+type Msg { id: String = ""; tags: bounded[String; 4]; inner: Inner = Inner { }; }
+
+fn count(m: Msg) -> Int {
+    return 100 + m.tags.count();
+}
+
+fn names() -> bounded[String; 4] {
+    return ["a", "b", "c"];
+}
+
+fn fill(m: Msg) -> Int {
+    m.tags.push("p") or discard;
+    return m.tags.count();
+}
+
+fn sum_of(xs: bounded[Int; 8]) -> Int {
+    let mut s = 0;
+    let mut i = 0;
+    while i < xs.count() {
+        s = s + (xs.at(i) or 0);
+        i = i + 1;
+    }
+    return s;
+}
+
+fn main() {
+    let mut msg = Msg { id: "m1" };
+    msg.tags.push("urgent") or raise;
+    msg.tags.push("billing") or raise;
+    std::test::assert_eq_int(msg.tags.count(), 2, "a field's count");
+    std::test::assert_eq_str(msg.tags.at(1) or "", "billing", "a field's at");
+    msg.tags.set(0, "now") or raise;
+    std::test::assert_eq_str(msg.tags.at(0) or "", "now", "a field's set");
+
+    // a nested field
+    msg.inner.tags.push(Tag { name: "deep" }) or raise;
+    std::test::assert_eq_str((msg.inner.tags.at(0) or Tag { }).name, "deep", "a nested field's at");
+
+    // fallible past the live count, or at the capacity
+    std::test::assert_eq_str(msg.tags.at(5) or "missing", "missing", "at past the count");
+    let mut full = 0;
+    msg.tags.push("3") or raise;
+    msg.tags.push("4") or raise;
+    msg.tags.push("5") or { full = 1; };
+    std::test::assert_eq_int(full, 1, "push at the capacity fails");
+
+    // a local bound from a place is a copy
+    let mut mine = msg.tags;
+    std::test::assert_eq_int(mine.truncate(1), 1, "truncate returns the count");
+    mine.push("x") or raise;
+    std::test::assert_eq_int(mine.count(), 2, "the local's count");
+    std::test::assert_eq_int(msg.tags.count(), 4, "the place is untouched");
+    mine.clear();
+    std::test::assert_eq_int(mine.count(), 0, "clear");
+
+    // a parameter: the caller's place
+    let n = fill(msg);
+    std::test::assert_eq_int(n, 4, "a full list pushed through a parameter stays full");
+
+    // a call's result is read
+    std::test::assert_eq_int(names().count(), 3, "a call's result's count");
+    std::test::assert_eq_str(names().at(2) or "", "c", "a call's result's at");
+
+    // a parameter read by index
+    let ints: bounded[Int; 8] = [1, 2, 3];
+    std::test::assert_eq_int(sum_of(ints), 6, "a parameter's at");
+
+    // the program's own `fn count` beside the list's
+    std::test::assert_eq_int(count(msg), 104, "the program's fn, called free");
+    std::test::assert_eq_int(msg.tags.count(), 4, "the list's count");
+
+    // chains and `for` still walk the list
+    std::test::assert_eq_int(ints.filter(it > 1).count(), 2, "a chain's terminal");
+    let mut seen = 0;
+    for t in msg.tags {
+        seen = seen + len(t);
+    }
+    std::test::assert(seen > 0, "a for over the list");
+}

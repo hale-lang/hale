@@ -50,7 +50,7 @@ fn summarize(src: &str) -> AllocSummary {
     // F.66: a `bounded` list's operations, written as a load settles them
     // (the check decides which method calls they are)
     if src.contains("bounded[") {
-        let snap = Snapshot::from_program(program, Vec::new(), Config::check(true, false)).expect("loads").settled();
+        let snap = Snapshot::from_program(program, Vec::new(), Config::check(true, false)).unwrap_or_else(|_| panic!("loads")).settled();
         program = snap.program().expect("the program").clone();
     }
     let ids = hale_types::snapshot::mint([("app.hl", &mut program)], &[]);

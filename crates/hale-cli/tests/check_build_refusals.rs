@@ -954,6 +954,71 @@ fn a_receiver_call_naming_no_text_fn_is_refused_where_it_is_written() {
     );
 }
 
+/// F.66: a `bounded` list's operations are its methods. The free form is
+/// refused where it is written, spelling the method, and the build stops at
+/// the same message; a write into a call's result or through a `let` local
+/// is refused as the free form's was; a free call on a record names its
+/// list field.
+#[test]
+fn a_bounded_operation_called_free_is_refused_naming_the_method() {
+    let doc = "type Doc { tags: bounded[String; 4]; }\nfn names() -> bounded[String; 4] { return [\"a\"]; }\n";
+    refused(
+        &format!("{doc}fn main() {{\n    let mut d = Doc {{ }};\n    push(d.tags, \"x\") or raise;\n}}\n"),
+        "bounded_free_push",
+        "5:5",
+        "`push(d.tags, \"x\")`: a `bounded` list's operations are its methods, and the free form is removed (decisions F.66) — write `d.tags.push(\"x\")`",
+    );
+    refused(
+        &format!("{doc}fn main() {{\n    let d = Doc {{ }};\n    println(count(d.tags));\n}}\n"),
+        "bounded_free_count",
+        "5:13",
+        "`count(d.tags)`: a `bounded` list's operations are its methods, and the free form is removed (decisions F.66) — write `d.tags.count()`",
+    );
+    refused(
+        &format!("{doc}fn main() {{\n    let d = Doc {{ }};\n    let n = 0;\n    set(d.tags, n, \"y\") or raise;\n}}\n"),
+        "bounded_free_set",
+        "6:5",
+        "`set(d.tags, n, \"y\")`: a `bounded` list's operations are its methods",
+    );
+    refused(
+        &format!("{doc}fn main() {{\n    names().push(\"z\") or raise;\n}}\n"),
+        "bounded_method_temp",
+        "4:5",
+        "a call's result is no place to push into: `.push` writes its list",
+    );
+    refused(
+        &format!("{doc}fn main() {{\n    let d = Doc {{ }};\n    let l = d.tags;\n    l.clear();\n}}\n"),
+        "bounded_method_let",
+        "6:5",
+        "`l` is a `bounded[String; 4]` local declared with `let`, and `.clear` writes it: declare it `let mut l`",
+    );
+    refused(
+        &format!("{doc}fn main() {{\n    let d = Doc {{ }};\n    println(count(d));\n}}\n"),
+        "bounded_free_record",
+        "5:13",
+        "`count` does not apply to a `Doc`: no `fn count` is declared, and `count` is an operation of a `bounded[T; N]` list, called on the list (`xs.count()`, decisions F.66) — its field `tags` is a `bounded[String; 4]`: `d.tags.count()`",
+    );
+}
+
+/// F.66: a program's own fn named after an operation is called free, and
+/// the list's method is the operation, in the check and the build alike.
+#[test]
+fn a_programs_fn_named_after_an_operation_is_called_free() {
+    let src = "type Doc { tags: bounded[String; 4]; }\nfn count(d: Doc) -> Int { return 40 + d.tags.count(); }\nfn push(d: Doc, s: String) -> Int { return len(s); }\nfn main() {\n    let mut d = Doc { };\n    d.tags.push(\"a\") or raise;\n    println(count(d), \" \", push(d, \"xyz\"), \" \", d.tags.count());\n}\n";
+    let d: PathBuf = std::env::temp_dir().join(format!("hale_check_build_refusals_{}_bounded_user_fns", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("main.hl");
+    std::fs::write(&f, src).unwrap();
+    let bin = d.join("bin");
+    let (ok, out) = hale(&["check", &f.to_string_lossy()]);
+    let (built, bout) = hale(&["build", &f.to_string_lossy(), "-o", &bin.to_string_lossy()]);
+    assert!(ok && built, "{out}{bout}");
+    let run = Command::new(&bin).output().expect("run");
+    let _ = std::fs::remove_dir_all(&d);
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "41 3 1");
+}
+
 /// GH #2068 (F.59): a receiver call is the path call it means to every
 /// pass after the check, so a program spelled with receiver calls and
 /// the same program spelled with the paths have one allocation summary
