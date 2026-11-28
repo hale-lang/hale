@@ -5417,14 +5417,13 @@ pub(crate) mod tests {
     /// (`renames` its import table), then the pass over what it typed.
     fn found_with(src: &str, renames: &[(Vec<String>, String)]) -> Found {
         let mut program = hale_syntax::parse_source(src).expect("parses");
-        let _ = crate::snapshot::mint([("t", &mut program)], &[]);
         let (walk, top) = settled_walk(&mut program, "t", renames);
         analyze(&[Analyzed { program: &program, views: &walk.record.views["t"], sends: &[], within: None }], &top, &walk.record.mono_shapes)
             .unwrap_or_default()
             .remove(0)
     }
 
-    /// The checker's walk of a bundle holding the minted `program` (key
+    /// The checker's walk of a bundle holding `program`, minted (key
     /// `key`), over the bundle's scope, once each `bounded` list operation
     /// it resolves is written as the snapshot writes it (F.66) and the
     /// program minted and typed again, as a load settles it.
@@ -5434,6 +5433,7 @@ pub(crate) mod tests {
         renames: &[(Vec<String>, String)],
     ) -> (crate::check::TypingWalk, crate::resolve::TopScope) {
         loop {
+            let _ = crate::snapshot::mint([(key, &mut *program)], &[]);
             let mut bundle = crate::Bundle::new([(key.to_string(), &*program)].into_iter().collect());
             bundle.import_renames = renames.to_vec();
             let (top, _) = crate::resolve::build_top_scope(&bundle);
@@ -5450,11 +5450,10 @@ pub(crate) mod tests {
             let calls = walk.record.bounded_calls.clone();
             drop(bundle);
             crate::receiver_calls::rewrite_bounded(&mut [&mut *program], &calls);
-            let _ = crate::snapshot::mint([(key, &mut *program)], &[]);
         }
     }
 
-    /// F.66: the minted `program` with each `bounded` list operation the
+    /// F.66: `program`, minted, with each `bounded` list operation the
     /// check resolves in it written as the snapshot writes it, for the
     /// tests of passes that read a parsed program with no snapshot.
     pub(crate) fn settle_bounded(program: &mut Program, key: &str) {

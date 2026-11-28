@@ -775,15 +775,11 @@ fn check_numbered_bundle(
             bundle.programs.iter().map(|(name, p)| (name.clone(), (*p).clone())).collect();
         let mut refs: Vec<&mut Program> = programs.iter_mut().map(|(_, p)| p).collect();
         crate::receiver_calls::rewrite_bounded(&mut refs, &walk.record.bounded_calls);
-        let snapshot = crate::snapshot::mint(programs.iter_mut().map(|(name, p)| (name.as_str(), p)), &bundle.sources);
-        let settled = Bundle {
-            programs: programs.iter().map(|(name, p)| (name.clone(), p)).collect(),
-            import_renames: bundle.import_renames.clone(),
-            sources: bundle.sources.clone(),
-            target: bundle.target.clone(),
-            snapshot,
-        };
-        return check_numbered_bundle(&settled, top, allow_unowned_subscriber);
+        let mut settled = Bundle::new(programs.iter().map(|(name, p)| (name.clone(), p)).collect());
+        settled.import_renames = bundle.import_renames.clone();
+        settled.sources = bundle.sources.clone();
+        settled.target = bundle.target.clone();
+        return check_bundle(&settled, top, allow_unowned_subscriber);
     }
     let entry = crate::entry::entry_row(bundle);
     let placement = crate::placement::derive_placement(bundle, top, &entry, Some(&walk.record));
@@ -2975,7 +2971,7 @@ fn hot_cell_copy_message(reason: &str, in_loop: bool) -> String {
              without a copy only as a get-modify-store \
              (`let mut v = self.f; v.x[i] = y; self.f = v;`, or a bounded \
              list's slot set back, `let mut x = l.xs.at(i) or …; x.f = y; \
-             set(l.xs, i, x) or …;`) with nothing reading the place \
+             l.xs.set(i, x) or …;`) with nothing reading the place \
              between, or read the place again and write through it \
              (`self.f.x[i] = y`).",
             if in_loop { " in a loop" } else { "" }
@@ -6442,11 +6438,19 @@ fn apply_call_writes<'e>(
                 }
             }
             Expr::Ident(id) if cx.fn_values.contains_key(&id.name) || cx.env.is_bound(&id.name) => Kind::Opaque(None),
-            // the bounded-list intrinsics store their value into the list
-            Expr::Ident(id) if FORM_STORE_OPS.contains(&id.name.as_str()) => match args.first() {
-                Some(list) => Kind::FormStore(list),
-                None => Kind::Pure,
-            },
+            // a bounded list's `push` and `set` store their value into the
+            // list: the call the snapshot wrote for each (F.66)
+            Expr::Ident(id)
+                if hale_syntax::bounded_ops::op_of_name(&id.name)
+                    .is_some_and(|op| FORM_STORE_OPS.contains(&op)) =>
+            {
+                match args.first() {
+                    Some(list) => Kind::FormStore(list),
+                    None => Kind::Pure,
+                }
+            }
+            // its other operations store nothing
+            Expr::Ident(id) if hale_syntax::bounded_ops::op_of_name(&id.name).is_some() => Kind::Pure,
             Expr::Ident(id) if crate::builtin_sigs::bare_builtin_sig(&id.name).is_some() => Kind::Pure,
             Expr::Field { receiver, name, .. } => {
                 let short = receiver_locus_type(receiver, cx).map(|l| l.rsplit("::").next().unwrap_or(&l).to_string());
@@ -30838,11 +30842,10 @@ pub const BARE_BUILTIN_CALLEES: &[&str] = &[
     // table claim codegen answers `prod`, which it does not — there
     // is no `Expr::Prod` arm in `lower_expr` at all.
     "count", "mean",
-    // bounded[T; N] operations (F.66): the calls the snapshot writes for
-    // `xs.push(x)` and the rest (`hale_syntax::bounded_ops::callee_name`),
-    // `.clear`/`.truncate`/`.count` direct, `.push`/`.at`/`.set` through
-    // the fallible (`or`) path. No program spells one.
-    ".clear", ".truncate", ".count", ".push", ".at", ".set",
+    // (A `bounded[T; N]` list's operations are its methods, F.66: the
+    // call the snapshot writes for one names no bare callee a program can
+    // spell, `hale_syntax::bounded_ops`, and is typed before this table
+    // is read.)
     // lower_fmt_builtin: the parser's desugaring of `f"{x:spec}"`.
     hale_syntax::parser::FMT_BUILTIN,
 ];

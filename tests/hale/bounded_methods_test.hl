@@ -2,14 +2,14 @@
 // `xs.push(x)`, `xs.at(i)`, `xs.set(i, x)`, `xs.count()`, `xs.clear()`,
 // `xs.truncate(n)`, on every list a program names — a field, a local, a
 // parameter, a field of a field, a call's result for the ones that read.
-// A program's own fn of one of the names is called free, and the list's
-// method is always the operation.
+// (A program's own `fn count` beside a list's `.count()` is held in
+// crates/hale-codegen/tests/bounded_receiver_dispatch.rs.)
 
 type Tag { name: String = ""; }
 type Inner { tags: bounded[Tag; 4]; }
 type Msg { id: String = ""; tags: bounded[String; 4]; inner: Inner = Inner { }; }
 
-fn count(m: Msg) -> Int {
+fn tally(m: Msg) -> Int {
     return 100 + m.tags.count();
 }
 
@@ -74,9 +74,8 @@ fn main() {
     let ints: bounded[Int; 8] = [1, 2, 3];
     std::test::assert_eq_int(sum_of(ints), 6, "a parameter's at");
 
-    // the program's own `fn count` beside the list's
-    std::test::assert_eq_int(count(msg), 104, "the program's fn, called free");
-    std::test::assert_eq_int(msg.tags.count(), 4, "the list's count");
+    // a fn handed the record reads its list
+    std::test::assert_eq_int(tally(msg), 104, "the list read through a parameter");
 
     // chains and `for` still walk the list
     std::test::assert_eq_int(ints.filter(it > 1).count(), 2, "a chain's terminal");

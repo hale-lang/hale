@@ -460,9 +460,9 @@ mod tests {
         let src = src.replacen("fn f()", OUTER_PARAMS, 1);
         // F.66: the fixtures' lists are typed by no declaration, so their
         // operations are written as a load writes them, by shape
-        let (mut program, _) = crate::alloc_summary::tests::minted(&src);
-        hale_syntax::bounded_ops::rewrite_where(&mut program.items, &|r| matches!(r, Expr::Field { .. }));
-        let ids = crate::snapshot::mint([("app.hl", &mut program)], &[]);
+        let (program, ids) = crate::alloc_summary::tests::minted_with(&src, |p| {
+            hale_syntax::bounded_ops::rewrite_where(&mut p.items, &|r| matches!(r, Expr::Field { .. }));
+        });
         let decl_of = decl_of(&ids);
         for item in &program.items {
             if let TopDecl::Fn(f) = item {

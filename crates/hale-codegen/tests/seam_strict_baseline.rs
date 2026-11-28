@@ -887,7 +887,7 @@ fn a_place_decides_what_names_no_type_of_its_own() {
                    let b: Box<U64> = Box { value: 7 };\n\
                    let i: Box<Int> = Box { value: 8 };\n\
                    let secs = (3s + 500ms).in(s) or floor;\n\
-                   println(count(tags) + len(none));\n\
+                   println(tags.count() + len(none));\n\
                    println(b.value);\n\
                    println(i.value);\n\
                    println(secs);\n\

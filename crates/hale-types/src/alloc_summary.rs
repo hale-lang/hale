@@ -8539,11 +8539,11 @@ pub(crate) mod tests {
     }
 
     /// [`minted`], the parsed program handed to `edit` before the mint.
-    fn minted_with(src: &str, edit: impl FnOnce(&mut Program)) -> (Program, crate::snapshot::Snapshot) {
+    pub(crate) fn minted_with(src: &str, edit: impl FnOnce(&mut Program)) -> (Program, crate::snapshot::Snapshot) {
         let mut program = parse_source(src).expect("parse");
         edit(&mut program);
-        let _ = crate::snapshot::mint([("app.hl", &mut program)], &[]);
         // F.66: its `bounded` list operations written as a load writes them
+        // (minted to be walked)
         crate::view_bindings::tests::settle_bounded(&mut program, "app.hl");
         let ids = crate::snapshot::mint([("app.hl", &mut program)], &[]);
         (program, ids)

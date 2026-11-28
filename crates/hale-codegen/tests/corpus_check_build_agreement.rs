@@ -1649,34 +1649,8 @@ const BARE_BUILTIN_PROGRAMS: &[(&str, &str)] = &[
          run() { self.delta = 1.0; } }\n\
          fn main() { T { }; }\n",
     ),
-    // bounded[T; N] intrinsics. `clear` / `truncate` lower direct;
-    // `push` / `at` / `set` are fallible and go through the `or`
-    // path (`try_lower_bounded_fallible_intrinsic`).
-    (
-        "clear",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; b.vals.clear(); }\n",
-    ),
-    (
-        "truncate",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; println(b.vals.truncate(1)); }\n",
-    ),
-    (
-        "push",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; b.vals.push(7) or raise; }\n",
-    ),
-    (
-        "at",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; b.vals.push(7) or raise; let v = b.vals.at(0) or 0; println(v); }\n",
-    ),
-    (
-        "set",
-        "type B { vals: bounded[Int; 4]; }\n\
-         fn main() { let b = B { }; b.vals.push(7) or raise; b.vals.set(0, 9) or raise; }\n",
-    ),
+    // (A `bounded[T; N]` list's operations are its methods since F.66,
+    // and no bare callee: `bounded_collections.rs` builds them.)
     // lower_fmt_builtin. Both spellings: the f-string the author
     // writes, and the desugared call the table actually names.
     (
@@ -3379,8 +3353,9 @@ fn a_bounded_intrinsic_on_a_non_bounded_argument_is_refused_by_the_check_not_the
                 "type Bag { items: bounded[String; 4]; }\n\
                  fn main() { let b = Bag { }; std::test::assert_eq_int(count(b), 0, \"count on a record\"); }\n",
                 "count(b)",
-                "`count` does not apply to a `Bag`: it is an intrinsic of a `bounded[T; N]`, and no `fn count` is \
-                 declared for this argument — its field `items` is a `bounded[String; 4]`: `b.items.count()`",
+                "`count` does not apply to a `Bag`: no `fn count` is declared, and `count` is an operation of a \
+                 `bounded[T; N]` list, called on the list (`xs.count()`, decisions F.66) — its field `items` is a \
+                 `bounded[String; 4]`: `b.items.count()`",
             ),
             (
                 "type Bag { items: bounded[String; 4]; }\n\
@@ -3391,8 +3366,9 @@ fn a_bounded_intrinsic_on_a_non_bounded_argument_is_refused_by_the_check_not_the
             (
                 "fn main() { let s = \"abc\"; println(to_string(count(s))); }\n",
                 "count(s)",
-                "`count` does not apply to a `String`: it is an intrinsic of a `bounded[T; N]`, and no `fn count` is \
-                 declared for this argument — a `String`'s length is `len(s)`",
+                "`count` does not apply to a `String`: no `fn count` is declared, and `count` is an operation of a \
+                 `bounded[T; N]` list, called on the list (`xs.count()`, decisions F.66) — a `String`'s length is \
+                 `len(s)`",
             ),
         ],
         "bounded_intrinsic_misapplied",
@@ -3634,7 +3610,7 @@ fn the_codegen_feature_gaps_are_refused_by_the_check_not_the_build() {
             (
                 "fn main() { println(count()); }\n",
                 "count()",
-                "`(…).count()` is a closure assertion's accumulator",
+                "`count(…)` is a closure assertion's accumulator",
             ),
             (
                 "locus T {\n\
