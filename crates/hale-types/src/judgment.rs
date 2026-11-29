@@ -326,7 +326,11 @@ pub fn judge_forbid_reaches(
     for gs in &r.group_selectors {
         if let hale_model::SelectorForm::StdModule { module, .. } = &gs.selector {
             if let Some(decls) = crate::stdlib_modules::module_decls(module) {
-                group_std.entry(gs.group).or_default().extend(decls.iter().map(String::as_str));
+                let held = group_std.entry(gs.group).or_default();
+                held.extend(decls.iter().map(String::as_str));
+                // The module's own path, for the path calls into it
+                // (`crate::stdlib_modules::holds`, GH #2219).
+                held.extend(crate::stdlib_modules::module_path(module));
             }
         }
     }
@@ -1477,7 +1481,8 @@ pub fn judge_forbid_reaches(
                 // destination can be satisfied inside a stdlib body
                 // (review: stdlib effect sinks).
                 V::Interior(a, n) => match &dst_test {
-                    DstIr::Group(_, std) => std.contains(
+                    DstIr::Group(_, std) => crate::stdlib_modules::holds(
+                        std,
                         absorption[*a as usize].nodes[*n as usize].decl.as_str(),
                     ),
                     DstIr::Effects(atoms) => absorption[*a as usize]
@@ -1489,7 +1494,8 @@ pub fn judge_forbid_reaches(
             },
             |v: &V| match v {
                 V::User(f) => mask.is_some_and(|m| m.contains(f)),
-                V::Interior(a, n) => mask_std.contains(
+                V::Interior(a, n) => crate::stdlib_modules::holds(
+                    mask_std,
                     absorption[*a as usize].nodes[*n as usize].decl.as_str(),
                 ),
             },

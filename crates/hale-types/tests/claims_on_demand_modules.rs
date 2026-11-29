@@ -34,11 +34,15 @@ const LISTENER_HOLDER: &str = r#"
 
     main locus App {
         params { s: Server = Server { }; q: Quiet = Quiet { }; }
-        claims { CLAIMS }
+        claims { c0: forbid reaches(quiet, tcp); }
     }
 
     fn main() { App { }; }
 "#;
+
+/// The claim `LISTENER_HOLDER` holds until a test replaces it: a template that
+/// parses, so the corpus scraper reads a program, not a fragment.
+const LISTENER_HOLDER_CLAIM: &str = "c0: forbid reaches(quiet, tcp);";
 
 /// The target: `std::io::tcp::*` holds the Listener, so a walk entering
 /// `Listener::accept_direct` hits it. It used to hold: the module was
@@ -46,7 +50,7 @@ const LISTENER_HOLDER: &str = r#"
 /// in it.
 #[test]
 fn a_module_target_holds_its_on_demand_file() {
-    let ds = diags(&LISTENER_HOLDER.replace("CLAIMS", "c: forbid reaches(server, tcp);"));
+    let ds = diags(&LISTENER_HOLDER.replace(LISTENER_HOLDER_CLAIM, "c: forbid reaches(server, tcp);"));
     let hit = ds
         .iter()
         .find(|m| m.contains("claim `c` violated"))
@@ -58,7 +62,7 @@ fn a_module_target_holds_its_on_demand_file() {
 /// still holds the claim.
 #[test]
 fn a_module_target_holds_over_a_locus_that_never_enters_it() {
-    let ds = diags(&LISTENER_HOLDER.replace("CLAIMS", "c: forbid reaches(quiet, tcp);"));
+    let ds = diags(&LISTENER_HOLDER.replace(LISTENER_HOLDER_CLAIM, "c: forbid reaches(quiet, tcp);"));
     assert!(!ds.iter().any(|m| m.contains("claim `c`")), "{ds:?}");
 }
 
@@ -76,11 +80,15 @@ const BODY_READER: &str = r#"
 
     main locus App {
         params { n: Int = 0; }
-        claims { CLAIMS }
+        claims { c0: forbid reaches(fetcher, effects(secret_use)) avoiding std::http::*; }
     }
 
     fn main() { App { }; println(quiet(1)); }
 "#;
+
+/// The claim `BODY_READER` holds until a test replaces it: a template that
+/// parses, so the corpus scraper reads a program, not a fragment.
+const BODY_READER_CLAIM: &str = "c0: forbid reaches(fetcher, effects(secret_use)) avoiding std::http::*;";
 
 /// The gate: `avoiding std::http::*` masks `std::http::BodyReader`'s
 /// bodies, so the claim holds. It used to be refused with a witness
@@ -88,7 +96,7 @@ const BODY_READER: &str = r#"
 #[test]
 fn a_module_gate_masks_its_on_demand_file() {
     let ds = diags(&BODY_READER.replace(
-        "CLAIMS",
+        BODY_READER_CLAIM,
         "c: forbid reaches(fetcher, effects(secret_use)) avoiding std::http::*;",
     ));
     assert!(!ds.iter().any(|m| m.contains("claim `c`")), "{ds:?}");
@@ -98,7 +106,7 @@ fn a_module_gate_masks_its_on_demand_file() {
 /// through the reader.
 #[test]
 fn without_the_gate_the_on_demand_file_is_reached() {
-    let ds = diags(&BODY_READER.replace("CLAIMS", "c: forbid reaches(fetcher, effects(secret_use));"));
+    let ds = diags(&BODY_READER.replace(BODY_READER_CLAIM, "c: forbid reaches(fetcher, effects(secret_use));"));
     let hit = ds
         .iter()
         .find(|m| m.contains("claim `c` violated"))
@@ -112,7 +120,7 @@ fn without_the_gate_the_on_demand_file_is_reached() {
 #[test]
 fn a_module_gate_is_no_overlap_with_program_s_appended_stdlib() {
     let ds = diags(&BODY_READER.replace(
-        "CLAIMS",
+        BODY_READER_CLAIM,
         "c: forbid reaches(program, effects(secret_use)) avoiding std::http::*;",
     ));
     assert!(!ds.iter().any(|m| m.contains("claim `c`")), "{ds:?}");

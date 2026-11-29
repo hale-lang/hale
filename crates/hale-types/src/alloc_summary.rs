@@ -1509,6 +1509,18 @@ impl AllocSummary {
         self.value_groups_kept_in(fs, false)
     }
 
+    /// [`Self::value_groups_kept`] and [`Self::copy_alternative`] as
+    /// [`Self::program_rows`] reads them: the appended api runtime's fns
+    /// are the program's, so an alternative of one is kept.
+    pub fn program_value_groups_kept(&self, fs: &FnSummary) -> BTreeSet<u32> {
+        self.value_groups_kept_in(fs, true)
+    }
+
+    /// See [`Self::program_value_groups_kept`].
+    pub fn program_copy_alternative(&self, e: &CallEdge) -> bool {
+        self.copy_alternative_in(e, true)
+    }
+
     fn value_groups_kept_in(&self, fs: &FnSummary, runtime_own: bool) -> BTreeSet<u32> {
         fs.calls
             .iter()

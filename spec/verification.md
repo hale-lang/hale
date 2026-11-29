@@ -229,6 +229,16 @@ main locus Org {
   means **no terminal write that bypasses `std::log`'s sinks**: a
   program that publishes a `std::log::LogEvent` to `log.**` itself is
   logging through a sink, and holds it.
+- **A stdlib path call enters its module** (GH #2219): a call written
+  as a path, `std::m::f(…)`, enters `std::m` whether the stdlib lowers
+  `f` natively or through a Hale body, in a program's body or a stdlib
+  body's: `std::http::*` as a target is reached by `std::http::get`
+  (`` `fetch` -> `std::http::get` ``), as `std::process::*` is by
+  `std::process::run`, and a gate naming the module is a step the walk
+  does not take. The call's own effects are the effect frontier's
+  classification of it, and stay its caller's: a gate over the module
+  does not mask them. (A path call used to be a leaf of its caller
+  only, so a target naming its module held over it.)
 - **`effects(<class>)`** in target position: the declared carriers
   of an effect class (an `@effects(is: {…})` frontier entry or a
   classified leaf), composed-class masks included. An undeclared

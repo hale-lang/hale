@@ -1896,6 +1896,9 @@ crates/hale-types/tests/claims_edges.rs#20 a4958a94f1be900e
 crates/hale-types/tests/claims_edges.rs#5 0e34d3514f20464b
 crates/hale-types/tests/claims_edges.rs#7 bb06238af340d380
 crates/hale-types/tests/claims_edges.rs#9 b4938f1ccb279f3b
+crates/hale-types/tests/claims_on_demand_modules.rs#0 90153bfcb8d80871
+crates/hale-types/tests/claims_on_demand_modules.rs#1 adc76ea389718848
+crates/hale-types/tests/claims_path_calls.rs#0 8be9da328751c8c8
 crates/hale-types/tests/claims_phases.rs#2 06127e7b0cff74ff
 crates/hale-types/tests/claims_phases.rs#8 5773bb7ba589db3d
 crates/hale-types/tests/constitutions.rs#0 2a2f5fd182496fe2
