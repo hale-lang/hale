@@ -6678,6 +6678,27 @@ row	App@literal1	App	main	default
 row	App@literal1.a	A	main	default
 dynamic	C	on main	in the seed
 
+== crates/hale-types/tests/claims_on_demand_modules.rs#882a572a
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.q	Quiet	main	default
+-- App@literal1.s	Server
+row	~	Server	main	default
+row	~.l	__StdIoTcpListener	main	inherited
+row	~.l.conns	__StdIoTcpConnections	main	inherited
+row	~.l.conns.flows	__StdIoTcpFlows	main	inherited
+row	~.l.conns.handler	__StdIoTcpCallback	main	inherited
+row	~.l.relay	__StdIoTcpRelay	main	inherited
+shared	dynamic	sites in the seed #a76c74f1
+
+== crates/hale-types/tests/claims_on_demand_modules.rs#043a8835
+root	App
+row	App@literal1	App	main	default
+
+== crates/hale-types/tests/claims_path_calls.rs#9efabf6a
+root	App
+row	App@literal1	App	main	default
+
 == crates/hale-types/tests/claims_phases.rs#8b5de246
 root	App
 row	App@literal1	App	main	default
