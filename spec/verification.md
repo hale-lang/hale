@@ -191,12 +191,25 @@ main locus Org {
   `Reads`'s `birth` reads the environment. A literal of an imported
   seed's locus, or of a stdlib one (`std::http::BodyReader { … }`), is
   the same step. (A literal used to add no edge, so a fn that built a
-  locus whose `birth` read a vault held a claim forbidding it.) A
-  stdlib locus's `params` defaults are not read; an owner's `accept`,
-  which the build also runs, is the owner's. The step is `forbid
-  reaches`'s: a fn's inferred effects (`@effects`, the manifest) and
-  the counting judgments (`bound`) do not yet follow it, and the
-  topology artifact records it in no relation.
+  locus whose `birth` read a vault held a claim forbidding it.) The
+  build also runs the `accept` of the owner the child bubbles to, a
+  step of the same vertex (GH #2238): the enclosing locus's when it
+  accepts the child (innermost wins), otherwise that of each locus
+  whose `accept` admits it, of which one build runs at most one. A
+  stdlib locus's `params` defaults are not read.
+- **Every judgment of what a fn does takes the step** (GH #2238): a
+  fn's inferred effects — an `@effects` certificate (`none:`, `only:`,
+  `recursion`), the `.hale.effects` manifest's `does={…}`, the
+  topology artifact's `effects` map — include what its literals'
+  builds do, and `bound` counts what they carry: `@effects(none:
+  {env})` on `fn f() { let r = Reads { }; }` is violated through
+  `Reads::birth`, and a literal inside a loop whose build carries the
+  class is a loop-nested carrier. The owners' `accept`s are
+  alternatives, so `bound` takes their max, as at a dispatch. (They
+  used to follow calls alone: a certificate held over a fn whose only
+  statement built a locus whose `birth` read the environment, and
+  `bound` counted none of a build's carriers.) The topology artifact
+  records the step itself in no relation.
 - **The built-in group `program`** (2026-10-19, for the
   standard-practices pack, #1591): every fn-bearing declaration (locus,
   free fn) of the closing entrypoint's own seed, and none of an

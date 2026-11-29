@@ -203,3 +203,176 @@ fn a_locus_literal_whose_build_does_nothing_holds() {
     ));
     assert!(!ds.iter().any(|m| m.contains("claim `")), "{ds:?}");
 }
+
+// ---- GH #2238: inferred effects, `bound` and an owner's `accept` ----
+
+/// A locus whose `birth` reads the environment and another whose build
+/// runs nothing, each built by a fn with an effect certificate.
+const CERTIFIED: &str = r#"
+    fn home() -> String { return std::env::var("HOME"); }
+
+    locus Reads {
+        params { v: String = ""; }
+        birth() { self.v = home(); }
+    }
+
+    locus Plain {
+        params { n: Int = 0; }
+    }
+
+    @effects(none: {env})
+    fn build_reads() -> Int { let r = Reads { }; return 1; }
+
+    @effects(none: {env})
+    fn build_plain() -> Int { let p = Plain { n: 2 }; return p.n; }
+
+    main locus App {
+        params { n: Int = 0; }
+    }
+
+    fn main() { App { }; println(build_reads() + build_plain()); }
+"#;
+
+fn certificate_violations(ds: &[String], f: &str) -> Vec<String> {
+    ds.iter()
+        .filter(|m| m.contains("effect assertion violated") && m.contains(&format!("`{f}`")))
+        .cloned()
+        .collect()
+}
+
+/// A fn's inferred effects follow its literals: `@effects(none: {env})`
+/// on a fn that only builds `Reads` is violated through `Reads::birth`.
+/// It used to certify: the certificate's walk followed calls alone.
+#[test]
+fn an_effect_certificate_follows_a_locus_literal() {
+    let ds = diags(CERTIFIED);
+    let hits = certificate_violations(&ds, "build_reads");
+    let hit = hits.first().unwrap_or_else(|| panic!("`build_reads` certified: {ds:?}"));
+    assert!(hit.contains("Reads { }") && hit.contains("Reads::birth"), "{hit}");
+    // The control: a build that reads nothing still certifies.
+    assert!(certificate_violations(&ds, "build_plain").is_empty(), "{ds:?}");
+}
+
+/// The effects manifest's inferred set (`does={…}`) is the same walk's:
+/// a fn that builds `Reads` does `env`, and one that builds `Plain` does
+/// not.
+#[test]
+fn the_manifest_s_inferred_set_follows_a_locus_literal() {
+    use hale_frontend::snapshot::{Config, Snapshot};
+    let src = CERTIFIED.replace("@effects(none: {env})\n", "");
+    let program = parse_source(&src).expect("parse");
+    let Ok(snap) = Snapshot::from_program(program, Vec::new(), Config::check(false, false)) else {
+        panic!("a bare program's snapshot is not refused");
+    };
+    let Ok(effects) = snap.demand_effects() else { panic!("a parsed program has effect rows") };
+    let bundle = snap.bundle();
+    let programs: Vec<&hale_syntax::ast::Program> = bundle.programs.values().copied().collect();
+    let rows = hale_types::effects::effect_manifest_with_inference(&programs, effects);
+    let rendered = |f: &str| {
+        let row = rows.iter().find(|r| r.func == f).unwrap_or_else(|| panic!("`{f}` is in the manifest"));
+        format!("{row:?}")
+    };
+    assert!(rendered("build_reads").contains("\"env\""), "{}", rendered("build_reads"));
+    assert!(!rendered("build_plain").contains("\"env\""), "{}", rendered("build_plain"));
+}
+
+/// A user class carried once by a `birth`, and fns that build the locus
+/// beside a direct carrier call.
+fn bound_over(body: &str) -> String {
+    format!(
+        r#"
+        effect money;
+        @effects(is: {{money}})
+        fn charge(n: Int) -> Int {{ return n; }}
+
+        locus Pays {{
+            params {{ n: Int = 0; }}
+            birth() {{ self.n = charge(1); }}
+        }}
+
+        locus Plain {{
+            params {{ n: Int = 0; }}
+        }}
+
+        fn pay() -> Int {{ {body} }}
+
+        group payers = {{ pay }};
+
+        main locus App {{
+            params {{ n: Int = 0; }}
+            claims {{ one_charge: bound money <= 1 on paths from payers; }}
+        }}
+
+        fn main() {{ App {{ }}; println(pay()); }}
+    "#
+    )
+}
+
+/// `bound` counts what a literal's build carries: a fn that charges once
+/// and builds a locus whose `birth` charges carries 2. It used to count
+/// 1: the count walked calls alone.
+#[test]
+fn a_bound_counts_what_a_locus_literal_s_build_carries() {
+    let ds = diags(&bound_over("let p = Pays { }; return charge(p.n);"));
+    let hit = violation(&ds, "one_charge");
+    assert!(hit.contains("carries 2"), "{hit}");
+    assert!(hit.contains("Pays { }"), "{hit}");
+}
+
+/// The control: a build that carries nothing adds nothing to the count.
+#[test]
+fn a_bound_over_a_build_that_carries_nothing_holds() {
+    let ds = diags(&bound_over("let p = Plain { }; return charge(p.n);"));
+    assert!(!ds.iter().any(|m| m.contains("claim `one_charge`")), "{ds:?}");
+}
+
+/// A `Child` built in `Mid`, which does not accept it, bubbles to its
+/// owner `Owner`; `ACCEPT` is the body of `Owner`'s `accept`.
+fn accepted(accept: &str) -> String {
+    format!(
+        r#"
+        fn home() -> String {{ return std::env::var("HOME"); }}
+
+        locus Child {{
+            params {{ n: Int = 0; }}
+        }}
+
+        locus Mid {{
+            params {{ n: Int = 0; }}
+            fn make() -> Int {{ let c = Child {{ }}; return c.n; }}
+        }}
+
+        locus Owner {{
+            params {{ m: Mid = Mid {{ }}; v: String = ""; }}
+            accept(c: Child) {{ {accept} }}
+        }}
+
+        group mids = {{ Mid }};
+
+        main locus App {{
+            params {{ o: Owner = Owner {{ }}; }}
+            claims {{ mid_reads_nothing: forbid reaches(mids, effects(env)); }}
+        }}
+
+        fn main() {{ App {{ }}; }}
+    "#
+    )
+}
+
+/// Building a child runs its owner's `accept`: `Mid::make` builds a
+/// `Child` that bubbles to `Owner`, whose `accept` reads the environment.
+/// It used to hold: the build's vertex reached the child's own hooks
+/// alone.
+#[test]
+fn a_locus_literal_reaches_its_owner_s_accept() {
+    let ds = diags(&accepted("self.v = home();"));
+    let hit = violation(&ds, "mid_reads_nothing");
+    assert!(hit.contains("`Mid::make` -> `Child { }` -> `Owner::accept`"), "{hit}");
+}
+
+/// The control: an owner whose `accept` reads nothing holds the claim.
+#[test]
+fn an_owner_s_accept_that_reads_nothing_holds() {
+    let ds = diags(&accepted("self.v = \"seen\";"));
+    assert!(!ds.iter().any(|m| m.contains("claim `mid_reads_nothing`")), "{ds:?}");
+}

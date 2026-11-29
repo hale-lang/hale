@@ -268,8 +268,9 @@ pub enum Probe<'a> {
     /// `@ffi` fn is resolved (it has a summary entry with an empty
     /// body), so `@no_ffi`-style predicates match here rather than
     /// on the unresolved frontier. Returning a label stops the walk
-    /// with the callee as the leaf; returning None descends.
-    Resolved(&'a FnKey, &'a CallEdge),
+    /// with the callee as the leaf; returning None descends. A row a
+    /// locus literal's build runs (GH #2238) has no call edge: `None`.
+    Resolved(&'a FnKey, Option<&'a CallEdge>),
 }
 
 /// The #265 primitive: the FIRST chain of calls from `root` to a
@@ -295,6 +296,19 @@ fn witness_inner(
     steps: &mut u32,
 ) -> Option<Vec<WitnessStep>> {
     let fs = summary.fns.get(key)?;
+    witness_body(summary, key, fs, pred, path, steps)
+}
+
+/// One body's witness: a row's, or a `params` default's or
+/// `birth_check`'s that a locus literal evaluates (GH #2238).
+fn witness_body(
+    summary: &AllocSummary,
+    key: &FnKey,
+    fs: &FnSummary,
+    pred: &mut dyn FnMut(&Probe<'_>) -> Option<String>,
+    path: &mut Vec<FnKey>,
+    steps: &mut u32,
+) -> Option<Vec<WitnessStep>> {
     for site in &fs.sites {
         *steps += 1;
         if *steps > MAX_STEPS {
@@ -320,7 +334,7 @@ fn witness_inner(
                     continue;
                 }
                 if let Some(label) =
-                    pred(&Probe::Resolved(callee_key, edge))
+                    pred(&Probe::Resolved(callee_key, Some(edge)))
                 {
                     path.pop();
                     return Some(vec![WitnessStep {
@@ -355,8 +369,50 @@ fn witness_inner(
             }
         }
     }
+    // GH #2238: a locus literal is a step to what building it runs (its
+    // hooks, its owner's `accept`, its `params` defaults and
+    // `birth_check`), spelled as the literal is written.
+    for b in &fs.builds {
+        *steps += 1;
+        if *steps > MAX_STEPS {
+            break;
+        }
+        let built = WitnessStep { in_fn: key.clone(), span: b.span, label: build_label(&b.locus) };
+        let c = summary.construction(&b.locus, key.locus.as_deref());
+        for hook in c.rows() {
+            if path.contains(hook) {
+                continue;
+            }
+            if let Some(label) = pred(&Probe::Resolved(hook, None)) {
+                path.pop();
+                return Some(vec![built, WitnessStep { in_fn: hook.clone(), span: b.span, label }]);
+            }
+            if let Some(mut tail) = witness_inner(summary, hook, pred, path, steps) {
+                let mut out = vec![built, WitnessStep { in_fn: hook.clone(), span: b.span, label: hook.display() }];
+                out.append(&mut tail);
+                path.pop();
+                return Some(out);
+            }
+        }
+        for body in c.bodies {
+            if path.contains(&body.key) {
+                continue;
+            }
+            if let Some(mut tail) = witness_body(summary, &body.key, body, pred, path, steps) {
+                let mut out = vec![built];
+                out.append(&mut tail);
+                path.pop();
+                return Some(out);
+            }
+        }
+    }
     path.pop();
     None
+}
+
+/// A locus literal as a witness spells it (GH #2238): `Reads { }`.
+pub fn build_label(locus: &str) -> String {
+    format!("{locus} {{ }}")
 }
 
 /// Render a witness chain as `root -> hop -> hop [leaf-label]` — the

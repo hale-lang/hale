@@ -3512,7 +3512,20 @@ pub fn judge_bound(
     let model_span = |pid: ProvenanceId| -> Span {
         span_of(&model.provenance, source_bases, pid)
     };
-    let absorption = &model.analyses.stdlib_absorption;
+    // The interiors a count enters: the stdlib absorption, then the
+    // program's locus literals (GH #2238, as `forbid reaches` walks them,
+    // GH #2220), each a step to what building the locus runs. A literal
+    // is no dispatch, so its entry is summed, never joined with a call
+    // at its site.
+    let builds_from = model.analyses.stdlib_absorption.len();
+    let absorption_with_builds: Vec<hale_model::StdlibAbsorption> = model
+        .analyses
+        .stdlib_absorption
+        .iter()
+        .chain(&model.analyses.constructions)
+        .cloned()
+        .collect();
+    let absorption = &absorption_with_builds;
     let display = |v: V| -> String {
         match v {
             V::User(f) => e.functions[f.index()].display.clone(),
@@ -3918,6 +3931,8 @@ pub fn judge_bound(
             >,
             holes_of: &'x BTreeMap<FunctionId, Vec<FnHole>>,
             absorption: &'x [hale_model::StdlibAbsorption],
+            /// The first construction entry's index in `absorption`.
+            builds_from: u32,
             effects_holed: &'x BTreeSet<FunctionId>,
             bus_holes: &'x BusHoles,
             subjects: &'x [hale_model::Subject],
@@ -4078,7 +4093,7 @@ pub fn judge_bound(
                             evs.push(Ev::Call {
                                 to: V::Interior(ai, 0),
                                 in_loop: a.entry_in_loop,
-                                group: Some(site),
+                                group: (ai < cx.builds_from).then_some(site),
                                 prov: Some(a.entry_provenance),
                             });
                         }
@@ -4363,6 +4378,7 @@ pub fn judge_bound(
             pubs_of: &pubs_of,
             holes_of: &holes_of,
             absorption,
+            builds_from: builds_from as u32,
             effects_holed: &effects_holed,
             bus_holes: &bus_holes,
             subjects: &e.subjects,

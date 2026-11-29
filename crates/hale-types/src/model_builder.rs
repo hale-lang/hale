@@ -2769,26 +2769,8 @@ pub fn derive_application_model_over(
     // `drain` and `dissolve` when it goes) and the bodies of its
     // `params` defaults and `birth_check`, which the literal evaluates.
     // A walk enters a literal at a vertex of its own ([`Vertex::Build`]),
-    // whose events are these.
-    let mut hooks_of: BTreeMap<&str, Vec<&FnKey>> = BTreeMap::new();
-    for (k, fs) in &merged.fns {
-        let constructs = matches!(
-            fs.entry,
-            Some(alloc_summary::EntryKind::Birth)
-                | Some(alloc_summary::EntryKind::Run)
-                | Some(alloc_summary::EntryKind::Drain)
-                | Some(alloc_summary::EntryKind::Dissolve)
-        );
-        if let (true, Some(l)) = (constructs, &k.locus) {
-            hooks_of.entry(l.as_str()).or_default().push(k);
-        }
-    }
-    let mut construction_bodies: BTreeMap<&str, Vec<&alloc_summary::FnSummary>> = BTreeMap::new();
-    for b in &merged.declaration_bodies {
-        if let (Some(l), "params" | "birth_check") = (&b.summary.key.locus, b.summary.key.fn_name.as_str()) {
-            construction_bodies.entry(l.as_str()).or_default().push(&b.summary);
-        }
-    }
+    // whose events are these, and the `accept` of the owner the child
+    // may bubble to (GH #2238): [`alloc_summary::AllocSummary::construction`].
     // `in_program`: the interior a program's literal enters (GH #2220),
     // where a build's hook of the program's own is a re-emergence. Inside
     // a stdlib entry a re-emergence is a `ViaStdlib` row's, which the
@@ -2797,7 +2779,7 @@ pub fn derive_application_model_over(
     let absorb_interior = |next: &Vertex, in_program: bool| -> Vec<hale_model::AbsorbedNode> {
         let disp = |v: &Vertex| -> String {
             match v {
-                Vertex::Build(l) => format!("{} {{ }}", rename_table.demangle(l)),
+                Vertex::Build(l, _) => format!("{} {{ }}", rename_table.demangle(l)),
                 Vertex::Fn(kk) => rename_table.demangle(&kk.display()),
                 Vertex::Path(p) => p.clone(),
             }
@@ -2845,9 +2827,9 @@ pub fn derive_application_model_over(
                     // A literal's own effects: what its defaults and
                     // `birth_check` do at the stdlib frontier, and their
                     // allocations; its hooks are vertices of their own.
-                    Vertex::Build(l) => {
+                    Vertex::Build(l, enclosing) => {
                         let mut d = crate::stdlib_surface::EffectSet::PURE;
-                        for b in construction_bodies.get(l.as_str()).into_iter().flatten() {
+                        for b in merged.construction(l, enclosing.as_deref()).bodies {
                             if !b.sites.is_empty() {
                                 d = d.union(crate::stdlib_surface::EffectSet::ALLOC);
                             }
@@ -2897,30 +2879,37 @@ pub fn derive_application_model_over(
             // A literal's vertex: the hooks the build runs, then what
             // its `params` defaults and `birth_check` evaluate.
             let bodies: Vec<&alloc_summary::FnSummary> = match &n {
-                Vertex::Build(l) => {
-                    for h in hooks_of.get(l.as_str()).into_iter().flatten() {
+                Vertex::Build(l, enclosing) => {
+                    let c = merged.construction(l, enclosing.as_deref());
+                    // The owners' `accept`s are alternatives: one build runs
+                    // at most one, so a count takes their max (GH #2238).
+                    let owners = c.owners.len();
+                    let steps = c.hooks.iter().map(|h| (*h, None)).chain(
+                        c.owners.iter().map(|h| (*h, (owners > 1).then_some(u32::MAX))),
+                    );
+                    for (h, group) in steps {
                         if user_key(h) && !in_program {
                             continue;
                         }
                         let target = if user_key(h) {
                             hale_model::AbsorbedTarget::User(fid(h))
                         } else {
-                            let idx = *index.entry(Vertex::Fn((*h).clone())).or_insert_with(|| {
-                                order.push(Vertex::Fn((*h).clone()));
+                            let idx = *index.entry(Vertex::Fn(h.clone())).or_insert_with(|| {
+                                order.push(Vertex::Fn(h.clone()));
                                 (order.len() - 1) as u32
                             });
                             hale_model::AbsorbedTarget::Interior(idx)
                         };
-                        events.push(hale_model::AbsorbedEvent::Call { target, dispatch: None, in_loop: false, group: None });
+                        events.push(hale_model::AbsorbedEvent::Call { target, dispatch: None, in_loop: false, group });
                     }
-                    construction_bodies.get(l.as_str()).cloned().unwrap_or_default()
+                    c.bodies
                 }
                 Vertex::Fn(k) => merged.fns.get(k).into_iter().collect(),
                 Vertex::Path(_) => Vec::new(),
             };
             for nfs in bodies.iter().copied() {
                 for b in &nfs.builds {
-                    let nn = Vertex::Build(b.locus.clone());
+                    let nn = Vertex::Build(b.locus.clone(), nfs.key.locus.clone());
                     let idx = *index.entry(nn.clone()).or_insert_with(|| {
                         order.push(nn);
                         (order.len() - 1) as u32
@@ -3020,7 +3009,7 @@ pub fn derive_application_model_over(
                             // defaults: that locus declares them.
                             let declaring = match &n {
                                 Vertex::Fn(k) => k.locus.as_ref(),
-                                Vertex::Build(l) => Some(l),
+                                Vertex::Build(l, _) => Some(l),
                                 Vertex::Path(_) => None,
                             };
                             let patterns = declaring
@@ -3241,7 +3230,7 @@ pub fn derive_application_model_over(
                 entry_group: None,
                 entry_provenance: intern_span(&mut records, b.span),
                 entry_bus: None,
-                nodes: absorb_interior(&Vertex::Build(b.locus.clone()), true),
+                nodes: absorb_interior(&Vertex::Build(b.locus.clone(), k.locus.clone()), true),
             });
         }
     }
@@ -4212,7 +4201,10 @@ fn stdlib_path_entry(edge: &crate::alloc_summary::CallEdge, path: &str) -> Optio
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Vertex {
     Fn(FnKey),
-    Build(String),
+    /// A locus literal's build: the locus, and the locus whose body
+    /// writes the literal (`None` for a free fn's), whose `accept` owns
+    /// the child when it accepts it (GH #2238).
+    Build(String, Option<String>),
     /// A stdlib path call as written (`std::time::now`, GH #2219): it
     /// enters its module and has no body the walk reads.
     Path(String),
@@ -4223,7 +4215,7 @@ impl Vertex {
     fn key(&self) -> Option<&FnKey> {
         match self {
             Vertex::Fn(k) => Some(k),
-            Vertex::Build(_) | Vertex::Path(_) => None,
+            Vertex::Build(..) | Vertex::Path(_) => None,
         }
     }
 
@@ -4233,7 +4225,7 @@ impl Vertex {
     fn decl(&self) -> String {
         match self {
             Vertex::Fn(k) => k.locus.clone().unwrap_or_else(|| k.fn_name.clone()),
-            Vertex::Build(l) | Vertex::Path(l) => l.clone(),
+            Vertex::Build(l, _) | Vertex::Path(l) => l.clone(),
         }
     }
 }

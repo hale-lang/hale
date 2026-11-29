@@ -116,7 +116,7 @@ fn pinned(seed: &str, rows_before: usize, rows_now: usize, expected: &str) {
     assert_eq!((before, now), (rows_before, rows_now), "dna/{seed}: the manifest's row counts");
 }
 
-/// The eight seeds pinned below are the only ones whose manifest the
+/// The ten seeds pinned below are the only ones whose manifest the
 /// correction changes.
 #[test]
 fn no_other_seed_changes() {
@@ -127,7 +127,12 @@ fn no_other_seed_changes() {
             corrected.push(seed);
         }
     }
-    assert_eq!(corrected, ["api", "core", "host", "host/verb", "operations", "organization_runtime", "organization_source", "ui"]);
+    // GH #2238: `dna/organism` and `dna/reflexes` join: their `main`
+    // builds an imported locus, which the renames-blind walk cannot name.
+    assert_eq!(
+        corrected,
+        ["api", "core", "host", "host/verb", "operations", "organism", "organization_runtime", "organization_source", "reflexes", "ui"]
+    );
 }
 
 /// The live-effects gate refuses on the same classes, seed by seed,
@@ -242,6 +247,11 @@ fn api() {
     // receiver through the renames, so the walk follows it; it used to
     // name nothing (a typed miss) or, through a field of it, fail closed
     // as `unclassified`. The rows that reach such a call read what it does.
+    // GH #2238: a fn's inferred effects follow its locus literals into
+    // what building them runs (hooks, params defaults, an owner's
+    // `accept`). The renames-blind walk cannot name an imported locus a
+    // literal builds, so the rows that build one (directly or through
+    // what they call) read what its build does.
     pinned(
         "api",
         809,
@@ -311,6 +321,7 @@ fn api() {
         OidcBearer::principal  does={syscall,block,time,env,alloc}
         OrganizationCandidateWire::document  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationCandidateWire::ledger_head  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationCandidateWire::mask  does={syscall,block,env,alloc}
         OrganizationCandidateWire::source_objects  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationCandidateWire::visible  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationDraftWire::handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -344,7 +355,7 @@ fn api() {
         index_answers  does={syscall,block,env}
         index_organisms  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         local_person  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        main  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         observe_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         oidc_ui  does={syscall,block,time,env,alloc,stdio}
         org_chart  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -357,12 +368,12 @@ fn api() {
         record_index  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         seat_holds  does={alloc}
         seat_works  does={alloc}
-        serve  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        serve_with_commands  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        serve_with_people  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        serve_with_source_commands  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        serve_with_source_evidence  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        serve_with_source_runtime  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        serve  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_commands  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_people  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_source_commands  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_source_evidence  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        serve_with_source_runtime  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         solo_claim  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_done  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_hand  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -445,6 +456,11 @@ fn host() {
     // receiver through the renames, so the walk follows it; it used to
     // name nothing (a typed miss) or, through a field of it, fail closed
     // as `unclassified`. The rows that reach such a call read what it does.
+    // GH #2238: a fn's inferred effects follow its locus literals into
+    // what building them runs (hooks, params defaults, an owner's
+    // `accept`). The renames-blind walk cannot name an imported locus a
+    // literal builds, so the rows that build one (directly or through
+    // what they call) read what its build does.
     pinned(
         "host",
         600,
@@ -456,7 +472,7 @@ fn host() {
         Host::ack_reading  does={publish,alloc}
         Host::body_assert  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Host::bring_up  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
-        Host::child_envs  does={syscall,block,alloc}
+        Host::child_envs  does={syscall,block,env,alloc}
         Host::cut_artifact  does={syscall,block,alloc}
         Host::hand_compose_habitat  does={syscall,block,env,alloc}
         Host::hand_compose_secrets  does={syscall,block,env,alloc}
@@ -470,6 +486,7 @@ fn host() {
         LocalTransport::probe  does={syscall,block,alloc}
         NatsExchange::birth  does={env,alloc}
         NatsExchange::deliver  does={syscall,block,time,entropy,env,alloc,secret_use}
+        Node::begin  does={syscall,block,env,alloc,stdio}
         OrganizationRollbackCodec::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationRollbackCodec::claimed  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationRollbackCodec::launch_claim  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -503,6 +520,7 @@ fn host() {
         body_lease_from_store  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         body_lease_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         body_line  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        body_target  does={syscall,block,env,alloc}
         build_cache_dir  does={syscall,block,env,alloc}
         build_cache_keep  does={syscall,block,alloc}
         chart_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -547,12 +565,13 @@ fn host() {
         genome_fetch_commit  does={syscall,block,alloc}
         genome_fetch_default  does={syscall,block,time,alloc}
         genome_push_branch  does={syscall,block,alloc}
+        genome_remote  does={syscall,block,env,alloc}
         genome_reset  does={syscall,block,alloc}
         genome_root  does={syscall,block,alloc}
         genome_show  does={syscall,block,alloc}
         genome_uncandidate  does={syscall,block,alloc}
-        git_config  does={syscall,block,alloc}
-        git_config_all  does={syscall,block,alloc}
+        git_config  does={syscall,block,env,alloc}
+        git_config_all  does={syscall,block,env,alloc}
         habitat_address  does={syscall,block,alloc}
         habitat_apply_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_forget_unrecorded_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -560,7 +579,6 @@ fn host() {
         heart_handover_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         heart_key  does={syscall,block,env,alloc}
         held_state  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        host_main  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         host_owner  does={syscall,block,env,alloc}
         include_names  does={syscall,block,env,alloc}
         kill_tree  does={syscall,block,alloc}
@@ -582,14 +600,13 @@ fn host() {
         nerves_migrate_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         nerves_restart_hint  does={syscall,block,env,alloc}
         nerves_urls  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        node_main  does={syscall,block,env,alloc,stdio}
         nursery_sources_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         oidc_issuer  does={syscall,block,alloc}
         organism_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organism_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organizations_in_record  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        owner_here  does={syscall,block,alloc}
-        owner_json  does={syscall,block,alloc}
+        owner_here  does={syscall,block,env,alloc}
+        owner_json  does={syscall,block,env,alloc}
         owner_of_person_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         owners_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ownership_graph_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -603,6 +620,7 @@ fn host() {
         project_dir_name  does={syscall,block,alloc}
         project_name  does={syscall,block,alloc}
         provision_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        rec  does={syscall,env,alloc}
         record_append  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_append_batch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_body_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -622,15 +640,15 @@ fn host() {
         seeded_listing  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         senses_up_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         server_conf_rewrite  does={syscall,block,env,alloc}
-        shared_here  does={syscall,block,alloc}
+        shared_here  does={syscall,block,env,alloc}
         signers_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        signing  does={syscall,block,alloc}
-        slot_vault  does={syscall,block,alloc}
-        store_lease_key  does={syscall,block,alloc}
+        signing  does={syscall,block,env,alloc}
+        slot_vault  does={syscall,block,env,alloc}
+        store_lease_key  does={syscall,block,env,alloc}
         stream_put  does={syscall,block,time,entropy,alloc}
         sync_record  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         this_host  does={syscall,block,alloc}
-        trust_mode  does={syscall,block,alloc}
+        trust_mode  does={syscall,block,env,alloc}
         under_node  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         write_nerves_conf  does={syscall,block,env,alloc}
         ",
@@ -648,6 +666,11 @@ fn operations() {
     // receiver through the renames, so the walk follows it; it used to
     // name nothing (a typed miss) or, through a field of it, fail closed
     // as `unclassified`. The rows that reach such a call read what it does.
+    // GH #2238: a fn's inferred effects follow its locus literals into
+    // what building them runs (hooks, params defaults, an owner's
+    // `accept`). The renames-blind walk cannot name an imported locus a
+    // literal builds, so the rows that build one (directly or through
+    // what they call) read what its build does.
     pinned(
         "operations",
         543,
@@ -664,7 +687,7 @@ fn operations() {
         GraphIngest::list_files  does={syscall,block,alloc}
         MemoryProjection::birth  does={syscall,block,env,alloc}
         MemoryProjection::ready  does={env}
-        Organization::ownership_json  does={alloc}
+        Organization::ownership_json  does={env,alloc}
         OrganizationImpact::assess  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationImpact::relevant  does={alloc}
         OrganizationImpact::restriction  does={alloc}
@@ -672,6 +695,7 @@ fn operations() {
         ProjectWorkflowCatalog::snapshot  does={syscall,block,env,alloc}
         TaskProjection::relevant  does={alloc}
         TaskProjection::terminal  does={alloc}
+        attempt_ledger_for  does={syscall,block,env,alloc}
         attempt_words_within  does={alloc}
         graph_holder_ok  does={alloc}
         graph_ref_ok  does={alloc}
@@ -683,7 +707,7 @@ fn operations() {
         hold_person  does={alloc}
         hole_role_position  does={alloc}
         ingest_program  does={alloc}
-        record_trust_of  does={syscall,block,alloc}
+        record_trust_of  does={syscall,block,env,alloc}
         repository_files  does={syscall,block,alloc}
         under_node_of  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ",
@@ -698,17 +722,22 @@ fn organization_runtime() {
     // receiver through the renames, so the walk follows it; it used to
     // name nothing (a typed miss) or, through a field of it, fail closed
     // as `unclassified`. The rows that reach such a call read what it does.
+    // GH #2238: a fn's inferred effects follow its locus literals into
+    // what building them runs (hooks, params defaults, an owner's
+    // `accept`). The renames-blind walk cannot name an imported locus a
+    // literal builds, so the rows that build one (directly or through
+    // what they call) read what its build does.
     pinned(
         "organization_runtime",
         23,
         23,
         "
-        HostAuthority::lease_key  does={syscall,block,alloc}
-        HostAuthority::owner  does={syscall,block,alloc}
+        HostAuthority::lease_key  does={syscall,block,env,alloc}
+        HostAuthority::owner  does={syscall,block,env,alloc}
         HostAuthority::record_head  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         HostAuthority::row_verified  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        HostAuthority::shared  does={syscall,block,alloc}
-        HostAuthority::trust  does={syscall,block,alloc}
+        HostAuthority::shared  does={syscall,block,env,alloc}
+        HostAuthority::trust  does={syscall,block,env,alloc}
         OrganizationLaunchSource::attempt  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::basis  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::exited  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -729,18 +758,36 @@ fn organization_source() {
     // receiver through the renames, so the walk follows it; it used to
     // name nothing (a typed miss) or, through a field of it, fail closed
     // as `unclassified`. The rows that reach such a call read what it does.
+    // GH #2238: a fn's inferred effects follow its locus literals into
+    // what building them runs (hooks, params defaults, an owner's
+    // `accept`). The renames-blind walk cannot name an imported locus a
+    // literal builds, so the rows that build one (directly or through
+    // what they call) read what its build does.
     pinned(
         "organization_source",
         49,
         49,
         "
+        OrganizationPublicationInputs::applied  does={syscall,block,time,env,alloc}
+        OrganizationPublicationInputs::applied_at  does={syscall,block,time,env,alloc}
+        OrganizationPublicationInputs::base_topology  does={syscall,block,time,env,alloc}
+        OrganizationPublicationInputs::basis  does={env,alloc}
         OrganizationPublicationInputs::birth  does={syscall,block,env,alloc}
-        OrganizationPublicationInputs::request_valid  does={syscall,block,alloc}
+        OrganizationPublicationInputs::candidate_worktree  does={syscall,block,time,env,alloc}
+        OrganizationPublicationInputs::destination  does={syscall,block,time,env,alloc}
+        OrganizationPublicationInputs::destination_at  does={syscall,block,time,env,alloc}
+        OrganizationPublicationInputs::inputs_exact  does={syscall,block,time,env,alloc}
+        OrganizationPublicationInputs::owned  does={syscall,block,time,env,alloc}
+        OrganizationPublicationInputs::owner  does={env,alloc}
+        OrganizationPublicationInputs::request_valid  does={syscall,block,env,alloc}
         OrganizationSource::birth  does={syscall,block,env,alloc}
-        OrganizationSource::declared  does={syscall,block,alloc}
-        OrganizationSource::head  does={syscall,block,alloc}
+        OrganizationSource::declared  does={syscall,block,env,alloc}
+        OrganizationSource::draft  does={syscall,block,time,env,alloc}
+        OrganizationSource::head  does={syscall,block,env,alloc}
+        OrganizationSource::read  does={syscall,block,time,env,alloc}
         OrganizationSource::remove_scratch  does={syscall,block,alloc}
         OrganizationSource::scratch  does={syscall,block,alloc}
+        OrganizationSource::unchanged  does={syscall,block,time,env,alloc}
         ",
     );
 }
@@ -768,3 +815,30 @@ fn ui() {
     );
 }
 
+/// organism (GH #2238): its one changed row, `main`, which builds the
+/// imported organism locus; the renames-blind walk cannot name the locus,
+/// so it follows nothing of its build.
+#[test]
+fn organism() {
+    pinned(
+        "organism",
+        3,
+        3,
+        "
+        main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,genome_apply,toolchain_run,worktree_io,repo_write}
+        ",
+    );
+}
+
+/// reflexes (GH #2238): its one changed row, `main`, as `organism`'s.
+#[test]
+fn reflexes() {
+    pinned(
+        "reflexes",
+        11,
+        11,
+        "
+        main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        ",
+    );
+}
