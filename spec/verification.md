@@ -235,10 +235,17 @@ main locus Org {
   body's: `std::http::*` as a target is reached by `std::http::get`
   (`` `fetch` -> `std::http::get` ``), as `std::process::*` is by
   `std::process::run`, and a gate naming the module is a step the walk
-  does not take. The call's own effects are the effect frontier's
-  classification of it, and stay its caller's: a gate over the module
-  does not mask them. (A path call used to be a leaf of its caller
-  only, so a target naming its module held over it.)
+  does not take. The call's own effects, the effect frontier's
+  classification of it, are its vertex's, not its caller's (GH #2239):
+  `forbid reaches(fetch, effects(syscall))` over a fn whose only
+  effect is `std::http::get` is violated with `` `fetch` ->
+  `std::http::get` ``, and `avoiding std::http::*` masks them as it
+  masks a call on the module's loci, so the gated claim holds. (A path
+  call used to be a leaf of its caller only, so a target naming its
+  module held over it; and its effects stayed the caller's after it
+  entered its module, so a gate over the module masked none of them.)
+  A fn's inferred effects (`@effects`, the manifest) still count the
+  call's, as everything the fn does.
 - **`effects(<class>)`** in target position: the declared carriers
   of an effect class (an `@effects(is: {…})` frontier entry or a
   classified leaf), composed-class masks included. An undeclared

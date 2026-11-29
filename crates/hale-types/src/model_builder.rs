@@ -2259,7 +2259,9 @@ pub fn derive_application_model_over(
         if !user_key(k) {
             continue;
         }
-        let d = inputs.effects.direct(k);
+        // GH #2239: a stdlib path call's effects are its vertex's
+        // (`stdlib_path_entry`), not the caller's own.
+        let d = inputs.effects.direct_without_paths(k, |e, p| stdlib_path_entry(e, p).is_some());
         if !d.is_unclassified() && d != crate::stdlib_surface::EffectSet::PURE {
             let mut classes = crate::frontier::render_effects_named(
                 d,
@@ -2853,6 +2855,11 @@ pub fn derive_application_model_over(
                             }
                             for e in &b.calls {
                                 let Callee::Unresolved(name) = &e.callee else { continue };
+                                // A path call is a vertex of its own,
+                                // which carries its effects (GH #2239).
+                                if stdlib_path_entry(e, name).is_some() {
+                                    continue;
+                                }
                                 let segs: Vec<&str> = name.split("::").collect();
                                 if let Some(c) = crate::stdlib_surface::effects_for(&segs) {
                                     if !c.is_unclassified() {
@@ -2863,9 +2870,13 @@ pub fn derive_application_model_over(
                         }
                         d
                     }
-                    Vertex::Fn(k) => inputs.effects.direct(k),
-                    // A path call's effects are its caller's.
-                    Vertex::Path(_) => crate::stdlib_surface::EffectSet::PURE,
+                    // Its own effects, less its path calls': each of
+                    // those is a vertex carrying them (GH #2239).
+                    Vertex::Fn(k) => inputs.effects.direct_without_paths(k, |e, p| stdlib_path_entry(e, p).is_some()),
+                    // A path call's effects are its vertex's, as the
+                    // effect frontier classifies the call (GH #2239), so
+                    // a gate over its module masks them.
+                    Vertex::Path(p) => path_call_effects(p),
                 };
                 if d.is_unclassified() {
                     Vec::new()
@@ -4198,13 +4209,28 @@ fn stdlib_path_entry(edge: &crate::alloc_summary::CallEdge, path: &str) -> Optio
     if edge.receiver_present || edge.indirect || alternative || crate::stdlib_modules::path_call_module(path).is_none() {
         return None;
     }
+    let d = path_call_effects(path);
+    let mut direct_effects = if d.is_unclassified() { Vec::new() } else { crate::frontier::render_effects(d) };
+    direct_effects.sort();
+    direct_effects.dedup();
     Some(hale_model::AbsorbedNode {
         display: path.to_string(),
         decl: path.to_string(),
         carries: Vec::new(),
-        direct_effects: Vec::new(),
+        direct_effects,
         events: Vec::new(),
     })
+}
+
+/// What a stdlib path call does, as the effect frontier classifies it
+/// (GH #2239): its vertex's own effects. An unclassified call is none
+/// here; the effect rows saturate on it.
+fn path_call_effects(path: &str) -> crate::stdlib_surface::EffectSet {
+    let segs: Vec<&str> = path.split("::").collect();
+    match crate::stdlib_surface::effects_for(&segs) {
+        Some(e) if !e.is_unclassified() => e,
+        _ => crate::stdlib_surface::EffectSet::PURE,
+    }
 }
 
 /// A vertex of an absorbed interior (GH #2220): a function's row, or a
