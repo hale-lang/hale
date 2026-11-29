@@ -4017,53 +4017,83 @@ pub(crate) fn docker_within(args: &[&str], bound: std::time::Duration) -> Option
 }
 
 /// Run `program` with `args` and its output, or `None` when it has not
-/// ended within `bound`: it runs in a process group of its own, which is
+/// answered within `bound`: it runs in a process group of its own, which is
 /// killed whole, by the group's id, at the bound. Its output is read on
-/// threads of its own, so a full pipe never holds it.
+/// threads of its own, so a full pipe never holds it, and the bound holds
+/// for those reads too: a process it started that outlives it keeps its
+/// output open (`sh -c "sleep 3 &"`), so at the bound the group is killed
+/// and the readers are given a moment to end, then left. A call that ended
+/// but whose output could not be read whole by then is `None` as well.
 fn run_within(program: &str, args: &[&str], bound: std::time::Duration) -> Option<std::io::Result<std::process::Output>> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
     let mut child = match Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn() {
         Ok(c) => c,
         Err(e) => return Some(Err(e)),
     };
+    // the group is the child's own (its pid), never ours
+    let group = child.id() as i32;
+    // SAFETY: kill(2) on the process group this call made
+    let kill_group = || unsafe {
+        libc::kill(-group, libc::SIGKILL);
+    };
+    // each pipe read to its end on a thread of its own, which hands the
+    // bytes back on a channel: a reader still blocked at the bound is
+    // left, never joined
     let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
             let mut buf = Vec::new();
             if let Some(mut p) = pipe {
                 let _ = p.read_to_end(&mut buf);
             }
-            buf
-        })
+            let _ = tx.send(buf);
+        });
+        rx
     };
     let out = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
     let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let deadline = std::time::Instant::now() + bound;
-    loop {
+    let deadline = Instant::now() + bound;
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                return Some(Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() }));
-            }
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             Ok(None) => {
-                // the group is the child's own (its pid), never ours
-                // SAFETY: kill(2) on a process group this call made
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
+                kill_group();
                 let _ = child.kill();
                 let _ = child.wait();
-                // the readers end once the group's write ends close; one
-                // a stray grandchild still holds is left, not waited on
                 return None;
             }
             Err(e) => {
+                kill_group();
                 let _ = child.kill();
                 let _ = child.wait();
                 return Some(Err(e));
             }
         }
+    };
+    // the child ended; what it started may still hold its output open
+    let take = |rx: &mpsc::Receiver<Vec<u8>>, until: Instant| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok();
+    let mut stdout = take(&out, deadline);
+    let mut stderr = take(&err, deadline);
+    if stdout.is_none() || stderr.is_none() {
+        // past the bound: what is left of the group goes, which closes the
+        // pipes it held, and the readers get a moment to end
+        kill_group();
+        let grace = Instant::now() + Duration::from_millis(200);
+        if stdout.is_none() {
+            stdout = take(&out, grace);
+        }
+        if stderr.is_none() {
+            stderr = take(&err, grace);
+        }
+    }
+    match (stdout, stderr) {
+        (Some(stdout), Some(stderr)) => Some(Ok(std::process::Output { status, stdout, stderr })),
+        _ => None,
     }
 }
 
@@ -5011,6 +5041,36 @@ mod tests {
         }
         assert_ne!(unsafe { libc::kill(grandchild, 0) }, 0, "what the call started is killed with it");
         assert!(matches!(super::run_within("/nonexistent/docker", &[], Duration::from_secs(1)), Some(Err(_))), "no program is an error, not a timeout");
+    }
+
+    /// A call that ends at once but leaves a process of its own holding its
+    /// output open (`sh -c "sleep 3 &"`, as a review reproduced it at a
+    /// 200 ms bound: the call returned after 3 s) answers at the bound,
+    /// that process killed with its group, and is still read as answered.
+    #[test]
+    fn a_process_left_holding_the_output_does_not_outlast_the_bound() {
+        use std::time::{Duration, Instant};
+        let pids = std::env::temp_dir().join(format!("hale_run_within_held_{}", std::process::id()));
+        let _ = std::fs::remove_file(&pids);
+        let script = format!("sleep 30 & echo $! > '{}'", pids.display());
+        let started = Instant::now();
+        let answer = super::run_within("sh", &["-c", &script], Duration::from_millis(200));
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(2), "returned at the bound, not when the sleep ended: {took:?}");
+        let out = answer.expect("the call ended within the bound").expect("ran");
+        assert!(out.status.success(), "{:?}", out.status);
+        let held: i32 = std::fs::read_to_string(&pids).unwrap().trim().parse().unwrap();
+        let _ = std::fs::remove_file(&pids);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // SAFETY: kill(2) with signal 0 only asks
+        while unsafe { libc::kill(held, 0) } == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_ne!(unsafe { libc::kill(held, 0) }, 0, "the process left holding the output is killed with its group");
+        // codex's own shape, `sleep 3 &`
+        let started = Instant::now();
+        let _ = super::run_within("sh", &["-c", "sleep 3 &"], Duration::from_millis(200));
+        assert!(started.elapsed() < Duration::from_secs(2), "`sleep 3 &` at a 200 ms bound: {:?}", started.elapsed());
     }
 
     #[test]
