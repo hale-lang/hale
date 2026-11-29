@@ -863,8 +863,9 @@ pub(super) fn grafana_service(hab_dir: &str, port: u16, face_url: &str, header: 
     ] {
         s.push_str(&format!("      {k}: \"{v}\"\n"));
     }
+    let restart = super::restart_policy_at(hab_dir, "on-failure");
     s.push_str(&format!(
-        "    volumes:\n      - \"{hab_dir}/grafana/provisioning:/etc/grafana/provisioning:ro\"\n      - \"{hab_dir}/grafana/data:/var/lib/grafana\"\n    mem_limit: {GRAFANA_MEM_LIMIT}\n    restart: on-failure\n"
+        "    volumes:\n      - \"{hab_dir}/grafana/provisioning:/etc/grafana/provisioning:ro\"\n      - \"{hab_dir}/grafana/data:/var/lib/grafana\"\n    mem_limit: {GRAFANA_MEM_LIMIT}\n    restart: {restart}\n"
     ));
     s
 }

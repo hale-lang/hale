@@ -27881,7 +27881,22 @@ static void lotus_bus_early_buffer(lotus_bus_remote_entry_t *entry,
                                    uint64_t origin, uint64_t seq,
                                    int have_seq)
 {
-    if (n == 0 || n > LOTUS_BUS_EARLY_MAX_BYTES) return;
+    if (n == 0 || n > LOTUS_BUS_EARLY_MAX_BYTES) {
+        /* GH #2244: an empty frame (no type's form is that short) or
+         * one past the whole buffer's cap is never kept, and was
+         * dropped without a count, so the dump could not account for
+         * a datagram that arrived in the boot window. Counted as an
+         * early drop, as an eviction is. */
+        pthread_mutex_lock(&entry->pend_lock);
+        entry->ctr_dropped_early++;
+        pthread_mutex_unlock(&entry->pend_lock);
+        if (lotus_bus_log_deserialize_drop_enabled()) {
+            { char lotus_diag_m[1024]; snprintf(lotus_diag_m, sizeof lotus_diag_m, "lotus_bus reader: early-ingress drop on "
+                    "`%s` — %zu-byte payload, %s", entry->subject, n,
+                    n == 0 ? "empty" : "past the buffer's cap"); lotus_diag(2, "lotus.bus", lotus_diag_m, ""); }
+        }
+        return;
+    }
     lotus_bus_early_msg_t *m =
         (lotus_bus_early_msg_t *)malloc(sizeof(*m) + n);
     if (!m) return;
@@ -29600,6 +29615,8 @@ int lotus_bus_register_remote(const char *subject,
                 goto fail_close_udp;
             }
             e->has_reader_thread = 1;
+            /* GH #2244: the udp listener's boot window stretches too */
+            lotus_bus_test_boot_hold();
         } else {
             /* CONNECT: open a UDP socket bound to an ephemeral
              * local port; resolve the destination addr at

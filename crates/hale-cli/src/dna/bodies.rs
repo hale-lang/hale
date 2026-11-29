@@ -180,8 +180,10 @@ pub(super) fn render_with_face(shape: &BodyShape, key: &str, labels: &str, face_
         s.push_str(&format!("      - {}\n", q(&format!("{root}:{root}"))));
     }
     s.push_str(&format!("    command: [\"dna\", \"dev\", {}, \"--no-iris\"]\n", q(root)));
-    // as the habitat's body: its clean exit is a drain the habitat asked for
-    s.push_str("    restart: on-failure\n");
+    // as the habitat's body: its clean exit is a drain the habitat asked
+    // for, and a test's habitat caps the restarts
+    let restart = super::restart_policy_at(&super::local_habitat_dir(), "on-failure");
+    s.push_str(&format!("    restart: {restart}\n"));
     s.push_str(&format!("    stop_grace_period: {}s\n", shape.stop_grace_secs));
     if let Some(base) = face_port.filter(|_| !shape.face_environment.is_empty()) {
         s.push_str(&format!("  {}:\n", face_service_of(key)));
@@ -219,7 +221,7 @@ pub(super) fn render_with_face(shape: &BodyShape, key: &str, labels: &str, face_
             s.push_str(&format!("      - {}\n", q(&format!("{face_state}:{face_state}"))));
         }
         s.push_str(&format!("    command: [\"dna\", \"head\", {}]\n", q(root)));
-        s.push_str("    restart: on-failure\n");
+        s.push_str(&format!("    restart: {restart}\n"));
     }
     s
 }

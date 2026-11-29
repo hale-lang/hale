@@ -25,9 +25,10 @@
 //! shorter than its type's minimum is refused before any read, and the
 //! reader counts the refusal (`dropped_decode` in the counters dump).
 //! Held here on Linux: the review's sequence (empty, a valid frame, empty,
-//! one byte) delivers exactly the valid frame, and a valid frame sent
-//! after it is delivered too; a String payload whose length lies is
-//! dropped; then SIGTERM ends the program promptly.
+//! one byte), sent once a first valid frame shows the subscription live,
+//! delivers exactly the valid frame, and a valid frame sent after it is
+//! delivered too; a String payload whose length lies is dropped; then
+//! SIGTERM ends the program promptly.
 
 use std::io::{BufRead, BufReader, Read};
 use std::net::UdpSocket;
@@ -125,6 +126,11 @@ impl Listener {
 
     /// As `start`, binding the subject `subject` to the listener.
     fn start_on(name: &str, source: &str, subject: &str) -> Listener {
+        Listener::start_with(name, source, subject, &[])
+    }
+
+    /// As `start_on`, with `env` set on the subscriber besides.
+    fn start_with(name: &str, source: &str, subject: &str, env: &[(&str, &str)]) -> Listener {
         let sub_bin = harness::unique_bin(&format!("udp_ingress_{name}"));
         build_opts::build_source(source, &sub_bin, &build_opts::options()).expect("build subscriber");
         // an address the subscriber is told before it binds: held, not drawn
@@ -135,6 +141,7 @@ impl Listener {
             .env("LOTUS_BUS_CONFIG", &sub_cfg)
             .env("LOTUS_BUS_COUNTERS_DUMP", "1")
             .env("LOTUS_DRAIN_GRACE_MS", "5000")
+            .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -218,8 +225,28 @@ fn an_empty_or_short_datagram_is_dropped_and_counted_and_sigterm_ends_the_progra
     let pub_cfg = harness::unique_bin("udp_ingress_pub.conf");
     std::fs::write(&pub_cfg, format!("evt = udp://{}:{}:connect\n", l.addr.host(), l.addr.port())).expect("pub cfg");
 
-    // a zero-byte datagram: an ordinary frame, too short for `Ping`
     let probe = UdpSocket::bind("127.0.0.1:0").expect("probe socket");
+    // a valid frame first, sent again until one is delivered: the
+    // subscription is live before the empty datagram goes out. The socket
+    // is bound before `Sub` registers its subscription, and a datagram read
+    // in that window goes to the early buffer, which keeps no empty one and
+    // counts none: an empty datagram sent first was then neither delivered
+    // nor counted (`dropped_decode=2`, GH #2213). A frame of this window is
+    // kept and delivered once a later one arrives, so it may be delivered
+    // more than once here
+    let ready = Instant::now();
+    loop {
+        l.send(&probe, &4241i64.to_le_bytes());
+        if wait_for_line(&l.lines, "got n=4241", Duration::from_millis(500)) {
+            break;
+        }
+        assert!(ready.elapsed() < Duration::from_secs(30), "no frame delivered within 30 s; stdout:\n{}", l.lines.lock().unwrap().join("\n"));
+    }
+    // a resent frame still in flight is delivered before the empty one
+    // (loopback keeps the order), so it is counted with the first
+    std::thread::sleep(Duration::from_millis(200));
+
+    // a zero-byte datagram: an ordinary frame, too short for `Ping`
     l.send(&probe, &[]);
 
     // then a valid frame, from a publisher of the same type
@@ -263,10 +290,14 @@ fn an_empty_or_short_datagram_is_dropped_and_counted_and_sigterm_ends_the_progra
     assert!(!stderr.contains("still draining"), "the quiesce waited out its budget:\n{stderr}");
     assert!(took < Duration::from_secs(2), "the program took {took:?} to end after SIGTERM:\n{stderr}");
     assert!(out.lines().any(|l| l == "main run done"), "stdout:\n{out}");
-    // exactly the valid frames reached the handler: nothing invented from
-    // the empty datagrams, nothing replayed from the stale buffer
-    assert_eq!(got(&out), vec!["got n=4242", "got n=4243"], "stdout:\n{out}\nstderr:\n{stderr}");
-    assert_eq!(counter(&stderr, "delivered"), 2, "{stderr}");
+    // exactly the valid frames reached the handler: the first once or
+    // more (resent until the subscription was live), then the two after
+    // the bad datagrams; nothing invented from the empty datagrams, nothing
+    // replayed from the stale buffer
+    let lines = got(&out);
+    let first = lines.iter().take_while(|l| **l == "got n=4241").count();
+    assert!(first >= 1 && lines[first..] == ["got n=4242", "got n=4243"], "stdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(counter(&stderr, "delivered"), lines.len() as u64, "{stderr}");
     assert_eq!(counter(&stderr, "dropped_decode"), 3, "two empty datagrams and a one-byte one:\n{stderr}");
 }
 
@@ -402,4 +433,33 @@ fn the_wire_decoder_table_keeps_every_payload_type_past_a_thousand() {
     assert!(lines.len() >= 2 && lines[lines.len() - 1] == want && lines[..lines.len() - 1].iter().all(|x| *x == first), "stdout:\n{out}\nstderr:\n{stderr}");
     assert_eq!(counter_of(&stderr, &subject, "delivered"), lines.len() as u64, "{stderr}");
     assert_eq!(counter_of(&stderr, &subject, "dropped_decode"), 1, "the one-byte frame of the last type:\n{stderr}");
+}
+
+/// GH #2244: a datagram the reader picks up in the boot window, before the
+/// subscription registers, goes to the early buffer, which keeps no empty
+/// one (no type's form is that short): it was dropped without a count, so
+/// the dump could not account for it. It is counted in `dropped_early`,
+/// and a valid frame of the same window is still buffered and delivered
+/// once the subscription lands. `LOTUS_BUS_TEST_BOOT_HOLD_MS` holds the
+/// window open, so both are read inside it.
+#[test]
+fn an_empty_datagram_in_the_boot_window_is_counted_as_an_early_drop() {
+    let l = Listener::start_with("early", SUBSCRIBER, "evt", &[("LOTUS_BUS_TEST_BOOT_HOLD_MS", "1500")]);
+    let probe = UdpSocket::bind("127.0.0.1:0").expect("probe socket");
+    // the socket is bound and the registration is held: both are read in
+    // the boot window
+    l.send(&probe, &[]);
+    l.send(&probe, &4242i64.to_le_bytes());
+    assert!(
+        wait_for_line(&l.lines, "got n=4242", Duration::from_secs(10)),
+        "the frame buffered in the boot window was not delivered\nstdout:\n{}",
+        l.lines.lock().unwrap().join("\n")
+    );
+    let (status, _, stderr, out) = l.stop();
+    assert!(status.success(), "{status:?}\nstdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(got(&out), vec!["got n=4242"], "stdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(counter(&stderr, "buffered_early"), 1, "the valid frame was buffered:\n{stderr}");
+    assert_eq!(counter(&stderr, "dropped_early"), 1, "the empty datagram is counted as an early drop:\n{stderr}");
+    assert_eq!(counter(&stderr, "delivered"), 1, "{stderr}");
+    assert_eq!(counter(&stderr, "dropped_decode"), 0, "nothing reached a deserializer to be refused:\n{stderr}");
 }
