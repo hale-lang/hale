@@ -13,8 +13,9 @@
 // organism reaching it at the host's address. Its services are built
 // there from the render shipped whole (a Dockerfile in a subdirectory, a
 // mounted directory), each long-running one kept running by the habitat's
-// override (`restart: unless-stopped`) and the one-shot it waits on not: a
-// crash is a restart, and the services' detail says so. Moved back to this machine,
+// override (`restart: unless-stopped`; `on-failure:20` in a test's habitat,
+// this one) and the one-shot it waits on not: a crash is a restart, and the
+// services' detail says so. Moved back to this machine,
 // its memory is refused, since it holds the record and a moved memory
 // starts empty; `--fresh` moves it, empty, and the pulse says it is up
 // here. A move whose withdrawal fails (the machine stopped answering) is
@@ -395,15 +396,17 @@ fn main() {
 
     // ---- kept running: the habitat's override gives each long-running
     // service a restart policy (and its own memory one), and the one-shot
-    // the service waits on none, so it is never run again after it finished
+    // the service waits on none, so it is never run again after it finished.
+    // The habitat is a test's, so the policy is `on-failure` with a cap,
+    // not a real habitat's `unless-stopped`
     let policies = dna::run_tool(
-        "sh\n-c\nfor c in $(docker ps -aq --filter label=hale.organism=sprout); do docker inspect -f '{{index .Config.Labels \"com.docker.compose.service\"}}={{.HostConfig.RestartPolicy.Name}}' \"$c\"; done\nsh\n",
+        "sh\n-c\nfor c in $(docker ps -aq --filter label=hale.organism=sprout); do docker inspect -f '{{index .Config.Labels \"com.docker.compose.service\"}}={{.HostConfig.RestartPolicy.Name}}:{{.HostConfig.RestartPolicy.MaximumRetryCount}}' \"$c\"; done\nsh\n",
     ).stdout;
     std::test::assert(
-        std::str::contains(policies, "web=unless-stopped")
-            && std::str::contains(policies, "memory-" + key + "=unless-stopped")
+        std::str::contains(policies, "web=on-failure:20")
+            && std::str::contains(policies, "memory-" + key + "=on-failure:20")
             && std::str::contains(policies, "setup=")
-            && !std::str::contains(policies, "setup=unless-stopped"),
+            && !std::str::contains(policies, "setup=on-failure"),
         "the long-running services are kept running, the one-shot is not: " + policies,
     );
     std::test::assert(

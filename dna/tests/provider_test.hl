@@ -346,7 +346,7 @@ fn main() {
         "a service another waits on to finish is a one-shot",
     );
     std::test::assert_eq_str(
-        dna::services_override(config, labels, ""),
+        dna::services_override(config, labels, "", "unless-stopped"),
         "services:\n"
             + "  api:\n" + labels + "    restart: unless-stopped\n"
             + "  brain:\n" + labels
@@ -356,14 +356,42 @@ fn main() {
         "the long-running service without a policy is kept running; the one-shot and the stated policies are left alone",
     );
     std::test::assert_eq_str(
-        dna::services_override("{\"services\": {\"web\": {\"image\": \"w\"}}}", labels, ""),
+        dna::services_override(
+            "{\"services\": {\"web\": {\"image\": \"w\"}}}",
+            labels,
+            "",
+            "unless-stopped",
+        ),
         "services:\n  web:\n" + labels + "    restart: unless-stopped\n",
         "a service nothing says of is long-running",
     );
     std::test::assert_eq_str(
-        dna::services_override("not json", labels, ""),
+        dna::services_override("not json", labels, "", "unless-stopped"),
         "",
         "no config, no override",
+    );
+    // a test's habitat (this file's, under `hale test`'s vault root) caps
+    // its services' restarts, and docker brings none back when it restarts:
+    // a killed run's habitat neither comes back nor loops forever
+    std::test::assert_eq_str(
+        dna::restart_policy_at("/home/u/.local/share/hale/habitat/local"),
+        "unless-stopped",
+        "a habitat's long-running service is kept running",
+    );
+    std::test::assert_eq_str(
+        dna::restart_policy_at("/tmp/hale-test-vaults-1000/4242-0/data/hale/habitat/local"),
+        "\"on-failure:20\"",
+        "a test's habitat's restarts are capped",
+    );
+    std::test::assert_eq_str(
+        dna::restart_policy_at("/tmp/dna-slicehabitat-s3/habitat"),
+        "\"on-failure:20\"",
+        "and so are those of a habitat under a fixture's scratch root",
+    );
+    std::test::assert_eq_str(
+        dna::restart_policy(),
+        "\"on-failure:20\"",
+        "this file's habitat is a test's: " + dna::local_habitat_dir(),
     );
 
     // ---- what a crash leaves: the code a service exited with, and how

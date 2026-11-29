@@ -329,7 +329,12 @@ fn render_labels(render: Render, organism: String) -> String {
     let mut read = run_tool(base);
     if read.code != 0 { read = run_tool(base + "\n--no-interpolate"); }
     if read.code != 0 { return ""; }
-    return services_override(read.stdout, compose_labels(organism, "services"), render.roles);
+    return services_override(
+        read.stdout,
+        compose_labels(organism, "services"),
+        render.roles,
+        restart_policy(),
+    );
 }
 
 // The restart policy the habitat gives an organism's long-running service
@@ -340,11 +345,44 @@ fn render_labels(render: Render, organism: String) -> String {
 // or came back seconds ago, so a crash loop shows as degraded.
 const RESTART_POLICY: String = "unless-stopped";
 
+// The restart policy of every service a test's habitat runs, in place of
+// `unless-stopped` and the bodies' and face's `on-failure`: a crash is
+// still a restart, twenty at most, and docker brings none back when it
+// restarts. A run that is killed leaves its test habitat behind until the
+// next sweep, and a service that comes back with docker, or restarts
+// forever, outlives it: one restart-looping service had wedged docker for
+// every session on the machine. Quoted, as compose reads it.
+const TEST_RESTART_POLICY: String = "\"on-failure:20\"";
+
+// The directory a test's vaults are made under, `<tmp>/hale-test-vaults-<uid>`
+// (`hale test`'s, and the CLI tests' beside them): a habitat under it is a
+// test's.
+const TEST_VAULTS_DIR: String = "hale-test-vaults-";
+
+// Whether the habitat at `dir` is a test's: one under a test vault root
+// (each `hale test` file's own), or under a fixture's scratch root
+// (`scratch_dir`, `/tmp/dna-<what>-<pid>`, and the DNA suite's slice
+// habitat beside them).
+fn is_test_habitat_at(dir: String) -> Bool {
+    return std::str::contains(dir, "/" + TEST_VAULTS_DIR)
+        || std::str::starts_with(dir, "/tmp/dna-");
+}
+
+// The restart policy a long-running service of the habitat at `dir` gets:
+// `RESTART_POLICY`, or `TEST_RESTART_POLICY` in a test's habitat.
+fn restart_policy_at(dir: String) -> String {
+    if is_test_habitat_at(dir) { return TEST_RESTART_POLICY; }
+    return RESTART_POLICY;
+}
+
+// The restart policy of the local habitat's long-running services.
+fn restart_policy() -> String { return restart_policy_at(local_habitat_dir()); }
+
 // The habitat's override of an organism's compose services, from compose's
 // reading of their files (`docker compose config --format json`): each
 // service with `labels` (a `labels:` block at a service's indent), and a
 // long-running one whose files state no restart policy (`restart:`, or
-// `deploy.restart_policy`) given `RESTART_POLICY`. A one-shot (a service
+// `deploy.restart_policy`) given `policy` (`restart_policy()`). A one-shot (a service
 // another waits on to finish: `condition: service_completed_successfully`,
 // a migration) gets none, since running it again after it finished would
 // be wrong. With a roles network (`roles`, "" for none), each service that
@@ -353,7 +391,7 @@ const RESTART_POLICY: String = "unless-stopped";
 // that one is named too), and the network is declared external, by its
 // name: the habitat's, never one compose takes down. "" when the text names
 // no service.
-fn services_override(config: String, labels: String, roles: String) -> String {
+fn services_override(config: String, labels: String, roles: String, policy: String) -> String {
     let services = std::json::find_field_raw(config, "services");
     if !std::str::starts_with(services, "{") { return ""; }
     let one_shots = one_shot_services(services);
@@ -368,7 +406,7 @@ fn services_override(config: String, labels: String, roles: String) -> String {
             || (std::str::starts_with(deploy, "{")
                     && len(std::json::find_field_raw(deploy, "restart_policy")) > 0);
         if !stated && !has_word(one_shots, name) {
-            out = out + "    restart: " + RESTART_POLICY + "\n";
+            out = out + "    restart: " + policy + "\n";
         }
         if len(roles) > 0 && len(std::json::find_field_raw(svc, "network_mode")) == 0 {
             out = out + "    networks:\n";

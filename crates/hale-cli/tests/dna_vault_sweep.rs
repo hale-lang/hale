@@ -70,3 +70,45 @@ fn a_killed_tests_habitat_is_swept_after_its_vault_went() {
     assert_eq!(left, "", "nothing of the killed test's habitat is left");
     assert!(!vault.exists(), "and no vault is made again");
 }
+
+/// A killed test's habitat whose service restart-loops (a policy that
+/// brings it back however it exits) is removed outright by the next sweep:
+/// its containers by their project's exact label (`docker rm -f`), then
+/// its project, and the sweep ends within its bound instead of waiting on a
+/// container docker keeps starting again.
+#[test]
+fn a_killed_tests_restart_looping_service_is_removed_by_the_next_sweep() {
+    if !docker_ok() {
+        eprintln!("dna_vault_sweep: not exercised (no docker compose)");
+        return;
+    }
+    let root = scratch::Scratch::new(format!("hale_vault_sweep_loop_{}", std::process::id()));
+    let mut test = Command::new("sleep").arg("600").spawn().expect("a stand-in test process");
+    let vault = root.join(format!("{}-0", test.id()));
+    let alloc = vault.join("data/hale/habitat/local/allocations/0123456789ab");
+    std::fs::create_dir_all(&alloc).unwrap();
+    // a flag the server refuses: it exits at once, and `always` starts it again
+    std::fs::write(alloc.join("compose.yaml"), "services:\n  nerves-0123456789ab:\n    image: nats:2\n    network_mode: bridge\n    command: [\"--no-such-flag\"]\n    restart: always\n").unwrap();
+    let project = format!("hale-habitat-local-loop{}", test.id());
+    let up = Command::new("docker").args(["compose", "-p", &project, "up", "-d"]).current_dir(&alloc).output().expect("docker compose up");
+    assert!(up.status.success(), "the killed test's habitat comes up: {}", String::from_utf8_lossy(&up.stderr));
+    let _ = test.kill();
+    let _ = test.wait();
+    let started = std::time::Instant::now();
+    let swept = sweep(&root);
+    let took = started.elapsed();
+    let left = left_of(&project);
+    if !left.is_empty() {
+        // only this test's own project, by its exact label
+        let label = format!("label=com.docker.compose.project={project}");
+        let ids = Command::new("docker").args(["ps", "-a", "-q", "--filter", &label]).output().expect("docker");
+        for id in String::from_utf8_lossy(&ids.stdout).split_whitespace() {
+            let _ = Command::new("docker").args(["rm", "-f", id]).output();
+        }
+        let _ = Command::new("docker").args(["compose", "-p", &project, "down", "-v"]).output();
+    }
+    assert!(swept.status.success(), "the sweep: {}", String::from_utf8_lossy(&swept.stderr));
+    assert_eq!(left, "", "nothing of the killed test's habitat is left");
+    assert!(!vault.exists(), "its vault goes with it");
+    assert!(took < std::time::Duration::from_secs(90), "the sweep took {took:?}");
+}
