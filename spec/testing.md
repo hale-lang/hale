@@ -284,7 +284,11 @@ keeps every file's vault and habitat and prints where, to look at what
 a test provisioned; a run killed before it removed its vaults has them
 swept by the next, habitats with them, and a habitat whose vault was
 removed before it came down is found by its compose working directory
-and taken down too (`hale habitat sweep --test-vaults`). A
+and taken down too (`hale habitat sweep --test-vaults`). A working
+directory is compared with the vault root as the filesystem resolves
+both: compose records the physical path, so on macOS a vault under
+`/var/folders/…` is recorded under `/private/var/folders/…`, and the
+sweep, which compared the spellings, never matched one there. A
 test that shares a fixed resource
 with another test — a port, a path, a record — is a test that races
 under the default; a fixture takes its port and scratch directory

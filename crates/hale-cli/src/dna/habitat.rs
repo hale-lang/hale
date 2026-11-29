@@ -3992,6 +3992,53 @@ fn docker(args: &[&str]) -> Docker {
     }
 }
 
+/// `path` as the filesystem resolves it, for comparing one directory with
+/// another: compose records a project's working directory as the process
+/// that ran it saw it, physically (`getcwd`), and on macOS the temp
+/// directory and `/tmp` are links into `/private`, so a root handed as
+/// `/var/folders/…/T/x` is recorded under it as `/private/var/folders/…`.
+/// A path that is gone resolves its nearest ancestor that is not and keeps
+/// the rest as it was; one with no such ancestor (relative, or `..` in
+/// it) is only normalized, with macOS's own links (`/var`, `/tmp`, `/etc`)
+/// spelled as `/private` spells them.
+pub(crate) fn resolved_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    if let Ok(p) = std::fs::canonicalize(path) {
+        return p;
+    }
+    let lexical = path.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_) | Component::CurDir));
+    if path.is_absolute() && lexical {
+        let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+        let mut at = path;
+        while let Some(parent) = at.parent() {
+            if let Some(name) = at.file_name() {
+                rest.push(name);
+            }
+            if let Ok(mut p) = std::fs::canonicalize(parent) {
+                p.extend(rest.iter().rev());
+                return p;
+            }
+            at = parent;
+        }
+    }
+    let normal: PathBuf = path.components().filter(|c| !matches!(c, Component::CurDir)).collect();
+    if cfg!(target_os = "macos") {
+        for link in ["/var", "/tmp", "/etc"] {
+            if normal.starts_with(link) {
+                return Path::new("/private").join(normal.strip_prefix("/").unwrap_or(&normal));
+            }
+        }
+    }
+    normal
+}
+
+/// Whether `wd` (a compose working directory, as docker recorded it) is
+/// `root` or under it, both as the filesystem resolves them
+/// ([`resolved_path`]); `root` is resolved already.
+pub(crate) fn rooted_in(wd: &str, root: &Path) -> bool {
+    !wd.is_empty() && resolved_path(Path::new(wd)).starts_with(root)
+}
+
 /// The compose project of the local habitat that lives at `dir`, as
 /// `dna::habitat_project_at` names it.
 pub(crate) fn habitat_project_at(dir: &str) -> String {
@@ -4006,16 +4053,17 @@ pub(crate) fn habitat_project_at(dir: &str) -> String {
 /// names when it lives outside `root`. The machine's long-lived habitat is
 /// no teardown's, whatever a file under a root says.
 pub(crate) fn projects_rooted_in(listed: &str, root: &Path, recorded: &str) -> Vec<String> {
-    let text = root.display().to_string();
-    let under = format!("{text}/");
+    // both sides as the filesystem resolves them: compose records the
+    // physical directory (`/private/var/…` on macOS for `/var/…`)
+    let resolved = resolved_path(root);
     let home = std::env::var("HOME").unwrap_or_default();
     let mine = developer_habitat_projects(&home);
     let here = local_habitat_dir();
-    let current = if here == text || here.starts_with(&under) { None } else { Some(habitat_project_at(&here)) };
+    let current = if rooted_in(&here, &resolved) { None } else { Some(habitat_project_at(&here)) };
     let mut projects: Vec<String> = listed
         .lines()
         .filter_map(|l| l.split_once('|'))
-        .filter(|(p, wd)| !p.is_empty() && (*wd == text || wd.starts_with(&under)))
+        .filter(|(p, wd)| !p.is_empty() && rooted_in(wd, &resolved))
         .map(|(p, _)| p.to_string())
         .chain(recorded.lines().filter(|l| !l.is_empty()).map(str::to_string))
         .filter(|p| !mine.contains(p) && Some(p) != current.as_ref())
@@ -4054,9 +4102,10 @@ pub(crate) fn developer_habitat_projects(home: &str) -> Vec<String> {
 /// [`habitat_project_at`]). Never a project one of whose containers (in
 /// docker's `listed`) ran from outside `root`.
 pub(crate) fn owned_projects(root: &Path, listed: &str) -> Vec<String> {
-    let text = root.display().to_string();
-    let under = format!("{text}/");
-    let outside: Vec<&str> = listed.lines().filter_map(|l| l.split_once('|')).filter(|(p, wd)| !p.is_empty() && *wd != text && !wd.starts_with(&under)).map(|(p, _)| p).collect();
+    // a project run from under the root, as the filesystem resolves both,
+    // is not outside it (compose records `/private/var/…` on macOS)
+    let resolved = resolved_path(root);
+    let outside: Vec<&str> = listed.lines().filter_map(|l| l.split_once('|')).filter(|(p, wd)| !p.is_empty() && !rooted_in(wd, &resolved)).map(|(p, _)| p).collect();
     let mut found = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -5381,6 +5430,62 @@ mod tests {
         assert_eq!(downs.len(), 4, "each owned project is taken down: {downs:?}");
         assert!(!downs.contains(&"elsewhere".to_string()), "never one that runs from outside the root");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A root handed through a link (macOS's `/var/folders/…` temp
+    /// directory, `/tmp`), whose projects compose recorded under its
+    /// physical path (`/private/var/…`): they are rooted in it, never
+    /// outside it, and a habitat born under it is owned by it.
+    #[test]
+    fn a_root_handed_through_a_link_finds_what_compose_recorded_physically() {
+        let base = root("linked");
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let d = base.join("link");
+        std::os::unix::fs::symlink(&real, &d).unwrap();
+        let physical = std::fs::canonicalize(&real).unwrap();
+        // the habitat's directory as the test handed it (its project's name
+        // is the hash of that spelling), its working directory as compose
+        // recorded it
+        let born = format!("{}/data/hale/habitat/local", d.display());
+        std::fs::create_dir_all(format!("{born}/genome")).unwrap();
+        let p = habitat_project_at(&born);
+        let listed = format!("{p}|{}/data/hale/habitat/local/allocations/abc\nother|/elsewhere\n", physical.display());
+        assert_eq!(projects_rooted_in(&listed, &d, ""), vec![p.clone()], "rooted in the root it was handed");
+        assert_eq!(owned_projects(&d, &listed), vec![p.clone()], "and owned by it, not read as outside");
+        let mut downs = Vec::new();
+        let mut dock = |args: &[&str]| match args {
+            ["ps", "-a", "--filter", ..] => Docker::Answered(listed.clone()),
+            ["compose", "-p", project, ..] => {
+                downs.push(project.to_string());
+                Docker::Answered(String::new())
+            }
+            _ => Docker::Answered(String::new()),
+        };
+        down_under_with(&d, &mut dock).unwrap();
+        assert_eq!(downs, vec![p], "taken down, and nothing of another's");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A path is compared as the filesystem resolves it: through a link,
+    /// and a path that is gone through its nearest ancestor that is not.
+    #[test]
+    fn a_path_is_resolved_through_links_and_gone_parts() {
+        let base = root("resolve");
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, base.join("link")).unwrap();
+        let physical = std::fs::canonicalize(&real).unwrap();
+        assert_eq!(resolved_path(&base.join("link")), physical);
+        assert_eq!(resolved_path(&base.join("link/gone/deeper")), physical.join("gone/deeper"), "a gone path keeps its rest");
+        assert!(rooted_in(&format!("{}/x", physical.display()), &resolved_path(&base.join("link"))));
+        assert!(!rooted_in(&format!("{}-sibling/x", physical.display()), &resolved_path(&base.join("link"))), "a sibling with the root's name as a prefix is not under it");
+        assert_eq!(resolved_path(Path::new("rel/./x")), PathBuf::from("rel/x"), "a relative path is only normalized");
+        if cfg!(target_os = "macos") {
+            assert!(resolved_path(Path::new("/var/folders/no-such-dir-hale/x")).starts_with("/private/var/folders"));
+            assert!(resolved_path(Path::new("/tmp/no-such-dir-hale")).starts_with("/private/tmp"));
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A network compose leaves behind (an organism's roles network,

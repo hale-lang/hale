@@ -5099,7 +5099,12 @@ The live half is memory's, projected from the record by the spine
   every toolchain before this one removes a gone process's vault
   without its habitat, and they share `<tmp>/hale-test-vaults-<uid>` —
   is found by its compose working directory under a gone process's
-  vault and taken down by its project's name.
+  vault and taken down by its project's name. A working directory is
+  compared with a root as the filesystem resolves both (compose records
+  the physical path: `/private/tmp/…` on macOS for a root under `/tmp`,
+  `/private/var/…` for one under the temp directory), and a fixture's
+  own teardown (`dna::scratch_done`) spells what compose recorded under
+  its root's physical path under the root as it was handed.
 - **Knowledge changes later work (K2).** The substrate holds a
   `MemoryKnowledge` (`budget`, 8 by default; memory opened under the
   spine's role), the owner's line to memory; the editor never holds

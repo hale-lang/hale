@@ -1,0 +1,47 @@
+// dna/tests/scratch_paths_test.hl — a fixture's teardown finds what compose
+// ran from under its scratch root when the root is handed through a link.
+//
+// Compose records a project's working directory physically (`getcwd`). On
+// macOS `/tmp` and the temp directory are links into `/private`, so a
+// project run from under `/tmp/dna-<what>-<pid>` is recorded under
+// `/private/tmp/dna-…`, and `dna::scratch_done` never found it rooted in
+// the root it was handed: the project outlived the fixture. Here the root
+// is a link on every platform, and docker's listing is spelled under its
+// physical path, as compose spells it.
+
+import "../core" as dna;
+
+fn main() {
+    let root = dna::scratch_root("scratch-paths");
+    let made = dna::run_tool(
+        "sh\n-c\nmkdir -p \"$1/real/habitat\" && ln -s \"$1/real\" \"$1/link\" && cd \"$1/real\" && pwd -P\nsh\n"
+            + root,
+    );
+    std::test::assert_eq_int(made.code, 0, "the root's link is made: " + made.stderr);
+    let phys = dna::trim_nl(made.stdout);
+    let link = root + "/link";
+    let listed = "p1|" + phys + "/habitat/allocations/abc\n" + "p2|" + phys + "\n"
+        + "p3|" + phys + "-sibling/x\n" + "p4|/elsewhere\n";
+    std::test::assert_eq_str(
+        dna::listed_as_handed(listed, link),
+        "p1|" + link + "/habitat/allocations/abc\n" + "p2|" + link + "\n" + "p3|" + phys
+            + "-sibling/x\n" + "p4|/elsewhere\n",
+        "what compose recorded under the root's physical path is spelled under the root as handed",
+    );
+    std::test::assert_eq_str(
+        dna::scratch_projects_in(dna::listed_as_handed(listed, link), link, ""),
+        "p1\np2\n",
+        "and is rooted in it; a sibling and another root's are not",
+    );
+    std::test::assert_eq_str(
+        dna::listed_as_handed(listed, root + "/gone"),
+        listed,
+        "a root that is gone leaves the listing as it is",
+    );
+    std::test::assert_eq_str(
+        dna::listed_as_handed(listed, phys),
+        listed,
+        "a root handed as its own physical path leaves it as it is",
+    );
+    dna::scratch_done(root);
+}
