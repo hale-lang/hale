@@ -731,6 +731,7 @@ fn scratch_compose_projects(dir: String) -> DockerAnswer {
 // a project run from under `/tmp/dna-x` is recorded under
 // `/private/tmp/dna-x` and was never found rooted in it. `listed` as it is
 // when `dir` is gone or is its own physical path.
+@bounded_by(listed)
 fn listed_as_handed(listed: String, dir: String) -> String {
     let phys = trim_nl(run_tool("sh\n-c\ncd \"$1\" 2>/dev/null && pwd -P\nsh\n" + dir).stdout);
     if len(phys) == 0 || phys == dir { return listed; }
