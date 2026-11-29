@@ -376,3 +376,33 @@ fn an_owner_s_accept_that_reads_nothing_holds() {
     let ds = diags(&accepted("self.v = \"seen\";"));
     assert!(!ds.iter().any(|m| m.contains("claim `mid_reads_nothing`")), "{ds:?}");
 }
+
+/// A recursion through a literal a `params` default builds is a cycle:
+/// `build_nests` builds `Nests`, whose default builds a `Reads` whose
+/// `birth` calls `build_nests`. The control builds `Reads` directly.
+#[test]
+fn a_recursion_through_a_default_s_literal_is_a_cycle() {
+    let src = |body: &str| {
+        format!(
+            r#"
+            locus Reads {{
+                params {{ n: Int = 0; }}
+                birth() {{ build_nests(); }}
+            }}
+
+            locus Nests {{
+                params {{ r: Reads = Reads {{ }}; }}
+            }}
+
+            @no_recursion
+            fn build_nests() {{ {body} }}
+
+            fn main() {{ build_nests(); }}
+        "#
+        )
+    };
+    for body in ["let n = Nests { };", "let r = Reads { };"] {
+        let ds = diags(&src(body));
+        assert!(ds.iter().any(|m| m.contains("recursive cycle")), "{body}: {ds:?}");
+    }
+}

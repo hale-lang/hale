@@ -1686,18 +1686,32 @@ fn find_recursion(summary: &AllocSummary, root: &FnKey) -> Option<String> {
         let fs = summary.fns.get(key)?;
         path.push(key.clone());
         // GH #2238: the rows a locus literal's build runs are callees
-        // too, the `params` defaults' and `birth_check`'s calls among them.
-        let mut built: Vec<&FnKey> = Vec::new();
-        for b in &fs.builds {
-            let c = summary.construction(&b.locus, key.locus.as_deref());
-            built.extend(c.rows());
-            for bd in c.bodies {
-                built.extend(bd.calls.iter().filter_map(|e| match &e.callee {
-                    alloc_summary::Callee::Resolved(k) => Some(k),
-                    alloc_summary::Callee::Unresolved(_) => None,
-                }));
+        // too, the `params` defaults' and `birth_check`'s calls among them,
+        // and what the literals of those bodies build, transitively.
+        fn built_rows<'s>(
+            summary: &'s AllocSummary,
+            builds: &[alloc_summary::BuildSite],
+            enclosing: Option<&str>,
+            bodies_seen: &mut BTreeSet<FnKey>,
+            out: &mut Vec<&'s FnKey>,
+        ) {
+            for b in builds {
+                let c = summary.construction(&b.locus, enclosing);
+                out.extend(c.rows());
+                for bd in c.bodies {
+                    if !bodies_seen.insert(bd.key.clone()) {
+                        continue;
+                    }
+                    out.extend(bd.calls.iter().filter_map(|e| match &e.callee {
+                        alloc_summary::Callee::Resolved(k) => Some(k),
+                        alloc_summary::Callee::Unresolved(_) => None,
+                    }));
+                    built_rows(summary, &bd.builds, bd.key.locus.as_deref(), bodies_seen, out);
+                }
             }
         }
+        let mut built: Vec<&FnKey> = Vec::new();
+        built_rows(summary, &fs.builds, key.locus.as_deref(), &mut BTreeSet::new(), &mut built);
         let called = fs.calls.iter().filter_map(|e| match &e.callee {
             alloc_summary::Callee::Resolved(k) => Some(k),
             alloc_summary::Callee::Unresolved(_) => None,
