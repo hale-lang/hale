@@ -34,7 +34,7 @@ locus Echo {
         for c in h.checks {
             names = names + c.name + "=" + c.status + "/" + c.detail + ";";
         }
-        return Seen { count: count(h.checks), names: names, back: h };
+        return Seen { count: h.checks.count(), names: names, back: h };
     }
     fn spare(s: Spare) -> Spare { return s; }
 }

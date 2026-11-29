@@ -115,7 +115,7 @@ fn main() {
     assert_eq!(ds.len(), 1, "only the push is refused: {:?}", ds);
     assert!(ds[0].contains("`v.push(…)` is not fallible"), "{}", ds[0]);
     assert!(ds[0].contains("grows to hold what is pushed"), "{}", ds[0]);
-    assert!(ds[0].contains("`bounded[T; N]`'s `push(f, x)` is fallible"), "{}", ds[0]);
+    assert!(ds[0].contains("`bounded[T; N]`'s `f.push(x)` is fallible"), "{}", ds[0]);
 }
 
 /// The fallible push is the bounded one: full is its failure.
@@ -125,8 +125,8 @@ fn or_on_a_bounded_push_is_admitted() {
 type Bag { items: bounded[Int; 2]; }
 fn main() {
     let mut b = Bag {};
-    push(b.items, 1) or discard;
-    println(count(b.items));
+    b.items.push(1) or discard;
+    println(b.items.count());
 }
 "#);
     assert!(ds.is_empty(), "{:?}", ds);

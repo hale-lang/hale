@@ -38,6 +38,17 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+/// The claim as `seed`'s check reports it: an importer (`app-…`, which
+/// imports the application `as chat`) names an imported main's clause
+/// `chat::claim` (GH #2217), its defining seed names it bare.
+fn claim_in(seed: &str, claim: &str) -> String {
+    if seed.starts_with("app") {
+        format!("chat::{claim}")
+    } else {
+        claim.to_string()
+    }
+}
+
 fn check(seed: &str) -> String {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/imported-main-claims")
@@ -85,7 +96,7 @@ fn a_violating_path_is_rejected_directly_and_through_an_import() {
     for seed in ["seed-bad", "app-bad"] {
         let out = check(seed);
         assert!(
-            out.contains("claim `guests_sign_only_via_rooms` violated"),
+            out.contains(&format!("claim `{}` violated", claim_in(seed, "guests_sign_only_via_rooms"))),
             "`{}`: the self-signing participant must violate the \
              claim:\n{}",
             seed,
@@ -114,7 +125,7 @@ fn a_violating_path_is_rejected_directly_and_through_an_import() {
 fn an_importer_with_its_own_main_still_runs_the_imported_mains_claims() {
     let out = check("app-bad-own-main");
     assert!(
-        out.contains("claim `guests_sign_only_via_rooms` violated"),
+        out.contains("claim `chat::guests_sign_only_via_rooms` violated"),
         "the imported application's inline claim must fire beside the \
          importer's own main:\n{}",
         out
@@ -134,10 +145,10 @@ fn a_genuinely_missing_group_still_errors_both_ways() {
     for seed in ["seed-missing", "app-missing"] {
         let out = check(seed);
         assert!(
-            out.contains(
-                "claim `guests_sign_nothing` names group `guests`, \
-                 which is never declared"
-            ),
+            out.contains(&format!(
+                "claim `{}` names group `guests`, which is never declared",
+                claim_in(seed, "guests_sign_nothing")
+            )),
             "`{}`: the unknown-group diagnostic must stand:\n{}",
             seed,
             out
@@ -158,7 +169,19 @@ fn an_undeclared_group_stays_undeclared(
     importer: &str,
     claim: &str,
 ) {
-    for seed in [direct, importer] {
+    an_undeclared_group_stays_undeclared_as(direct, importer, claim, &claim_in(importer, claim))
+}
+
+/// The same, where the importer reports the clause as `imported_claim`
+/// (a library-tier clause whose group names nothing keeps its bare
+/// name).
+fn an_undeclared_group_stays_undeclared_as(
+    direct: &str,
+    importer: &str,
+    claim: &str,
+    imported_claim: &str,
+) {
+    for (seed, claim) in [(direct, claim), (importer, imported_claim)] {
         let out = check(seed);
         assert!(
             out.contains(&format!(
@@ -194,9 +217,10 @@ fn an_inline_claims_undeclared_group_is_not_captured() {
 /// A library-tier `claims { }` block, which travels by design.
 #[test]
 fn a_library_tier_undeclared_group_is_not_captured() {
-    an_undeclared_group_stays_undeclared(
+    an_undeclared_group_stays_undeclared_as(
         "seed-lib-missing",
         "app-lib-missing",
+        "guests_never_stamp",
         "guests_never_stamp",
     );
 }
@@ -244,7 +268,7 @@ fn a_policy_seeds_constitution_still_takes_the_adopters_vocabulary() {
 fn an_importers_same_named_group_is_not_substituted() {
     let out = check("app-bad-collision");
     assert!(
-        out.contains("claim `guests_sign_only_via_rooms` violated"),
+        out.contains("claim `chat::guests_sign_only_via_rooms` violated"),
         "the importer's own `participants` must not satisfy the \
          imported claim:\n{}",
         out

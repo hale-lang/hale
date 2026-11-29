@@ -256,16 +256,16 @@ const HALE_CALLER: &str = r#"
 fn main() {
     let ep = std::env::var("ENDPOINT");
     let mut s = Shelf { label: "back" };
-    push(s.books, Book { id: 7, title: "Kim" }) or discard;
-    push(s.books, Book { id: 8, title: "Emma" }) or discard;
+    s.books.push(Book { id: 7, title: "Kim" }) or discard;
+    s.books.push(Book { id: 8, title: "Emma" }) or discard;
     match library_put(ep, "t-reader", s) {
         LibraryPutOutcome::Result(v) -> { println(Shelf::api_encode(v)); },
         _ -> { println("put: another outcome"); },
     }
     let mut f = Find { };
-    push(f.ids, 8) or discard;
+    f.ids.push(8) or discard;
     match library_find(ep, "t-reader", f) {
-        LibraryFindOutcome::Result(v) -> { println(to_string(count(v.books)) + " " + Shelf::api_encode(v)); },
+        LibraryFindOutcome::Result(v) -> { println(to_string(v.books.count()) + " " + Shelf::api_encode(v)); },
         _ -> { println("find: another outcome"); },
     }
     match library_corner(ep, "t-reader", Corner { at: [5, -6] }) {
@@ -277,7 +277,7 @@ fn main() {
         _ -> { println("stamp: another outcome"); },
     }
     let mut n = Note { };
-    push(n.tags, "a") or discard;
+    n.tags.push("a") or discard;
     n.has_tags = true;
     match library_note(ep, "t-reader", n) {
         LibraryNoteOutcome::Result(v) -> { println(Note::api_encode(v)); },
@@ -288,15 +288,15 @@ fn main() {
         _ -> { println("note: another outcome"); },
     }
     let mut b = Board { mood: Mood::Busy, shape: Shape::Rect(4, 5) };
-    push(b.moods, Mood::Calm) or discard;
-    push(b.checks, Check { name: "db", status: "up" }) or discard;
-    push(b.checks, Check { name: "cache", status: "down" }) or discard;
+    b.moods.push(Mood::Calm) or discard;
+    b.checks.push(Check { name: "db", status: "up" }) or discard;
+    b.checks.push(Check { name: "cache", status: "down" }) or discard;
     match library_board(ep, "t-reader", b) {
-        LibraryBoardOutcome::Result(v) -> { println(Board::api_encode(v) + " " + to_string(count(v.checks))); },
+        LibraryBoardOutcome::Result(v) -> { println(Board::api_encode(v) + " " + to_string(v.checks.count())); },
         _ -> { println("board: another outcome"); },
     }
     let mut spare = Board { mood: Mood::Calm, shape: Shape::Boxed(Book { id: 3, title: "Kim" }), has_extra: true };
-    push(spare.extra, Check { name: "x", status: "ok" }) or discard;
+    spare.extra.push(Check { name: "x", status: "ok" }) or discard;
     match library_board(ep, "t-reader", spare) {
         LibraryBoardOutcome::Result(v) -> { println(Board::api_encode(v)); },
         _ -> { println("board: another outcome"); },
@@ -541,7 +541,7 @@ fn a_map_of_values_is_described_and_carried_by_the_clients() {
     let caller = dir.join("caller.hl");
     std::fs::write(
         &caller,
-        text + "\nfn main() {\n    let h = Health::api_decode(\"{\\\"checks\\\":{\\\"db\\\":\\\"ok\\\",\\\"nats\\\":\\\"down\\\"},\\\"gauges\\\":{\\\"q\\\":3}}\") or { println(err.kind); return; };\n    println(to_string(count(h.checks)) + \" \" + Health::api_encode(h));\n}\n",
+        text + "\nfn main() {\n    let h = Health::api_decode(\"{\\\"checks\\\":{\\\"db\\\":\\\"ok\\\",\\\"nats\\\":\\\"down\\\"},\\\"gauges\\\":{\\\"q\\\":3}}\") or { println(err.kind); return; };\n    println(to_string(h.checks.count()) + \" \" + Health::api_encode(h));\n}\n",
     )
     .unwrap();
     let r = hale().arg("run").arg(&caller).output().expect("run the caller");

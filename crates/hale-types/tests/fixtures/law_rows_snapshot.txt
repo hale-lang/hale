@@ -5,6 +5,8 @@ crates/hale-cli/tests/check_tcp_substrate.rs#0	handed_over	require no_silent_los
 crates/hale-cli/tests/claims_artifact_unknowns.rs#0	iso	forbid reaches(a_side, b_side)	Violated	None
 crates/hale-cli/tests/claims_artifact_unknowns.rs#1	iso	forbid reaches(a_side, sinks)	Violated	None
 crates/hale-cli/tests/claims_artifact_unknowns.rs#3	iso	forbid reaches(a_side, sinks)	Holds	None
+crates/hale-cli/tests/fixtures/imported-main-adoption/proginline/main.hl	never_touches_store	forbid reaches(program, store)	Invalid	None
+crates/hale-cli/tests/fixtures/imported-main-adoption/proginline2/main.hl	never_touches_store	forbid reaches(program, store)	Invalid	None
 crates/hale-cli/tests/fixtures/imported-main-claims/seed-adopt/chat.hl	guests_sign_only_via_rooms	forbid reaches(participants, effects(secret_use)) avoiding rooms	Holds	Some("Chat")
 crates/hale-cli/tests/fixtures/imported-main-claims/seed-bad/chat.hl	guests_sign_only_via_rooms	forbid reaches(participants, effects(secret_use)) avoiding rooms	Violated	None
 crates/hale-cli/tests/fixtures/imported-main-claims/seed-const-missing/chat.hl	guests_sign_nothing	forbid reaches(guests, effects(secret_use))	Invalid	Some("House")
@@ -104,6 +106,9 @@ crates/hale-types/tests/claims.rs#22	logs_structured	forbid reaches(program, eff
 crates/hale-types/tests/claims.rs#3	read_only	forbid reaches(quote_api, effects(money))	Holds	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
+crates/hale-types/tests/claims_construction.rs#0	c0	forbid reaches(plain, effects(env))	Holds	None
+crates/hale-types/tests/claims_construction.rs#1	c	forbid reaches(opener, effects(secret_use))	Violated	None
+crates/hale-types/tests/claims_construction.rs#2	builders_never_print	forbid reaches(builders, effects(stdio))	Violated	None
 crates/hale-types/tests/claims_edges.rs#0	iso	forbid reaches(a_side, b_side) via { bus }	Holds	None
 crates/hale-types/tests/claims_edges.rs#1	iso	forbid reaches(a_side, b_side) via { bus }	Violated	None
 crates/hale-types/tests/claims_edges.rs#10	gate	only edges a_side -> b_side {  }	Violated	None

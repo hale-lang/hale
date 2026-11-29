@@ -229,7 +229,7 @@ fn owned_views_a_view_without_the_column_is_refused() {
 /// with every type unknown.
 #[test]
 fn expression_typing_a_view_without_the_expression_types_is_refused() {
-    let src = "type R { xs: bounded[Int; 4]; }\nfn main() { let mut r = R { }; push(r.xs, 1) or discard; println(count(r.xs)); }\n";
+    let src = "type R { xs: bounded[Int; 4]; }\nfn main() { let mut r = R { }; r.xs.push(1) or discard; println(r.xs.count()); }\n";
     let (msg, _) = refused_without("expr_types", src, "expression_typing", |v| v.expr_types = None);
     assert!(msg.contains("`expr_types`"), "{msg}");
 }

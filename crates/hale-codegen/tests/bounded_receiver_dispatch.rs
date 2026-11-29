@@ -1,52 +1,29 @@
-//! GH #892 — a free `fn` named after a `bounded[T; N]` intrinsic runs
-//! its own body when the argument is a bounded receiver.
+//! GH #892, F.66 — a free `fn` named after a `bounded[T; N]` operation
+//! is the program's own fn, and the operation is the list's method.
 //!
-//! `count` / `clear` / `truncate` / `push` / `at` / `set` are
-//! intrinsics only where the first argument IS a `bounded[T; N]`.
-//! That is why the parser's `BUILTIN_CALL_FORMS` (GH #880, PR #891)
-//! deliberately does not claim them — `dna/tests/books_slice_test.hl`
-//! declares a free `fn count(app, kind, entity, needle)` and calls it
-//! — and outside a bounded argument the declaration already won.
+//! `count` / `clear` / `truncate` / `push` / `at` / `set` are a
+//! `bounded` list's operations, called on the list (`xs.count()`,
+//! decisions F.66). Until F.66 they were free intrinsics dispatched on
+//! the first argument's type, and a program's own `fn count(xs:
+//! bounded[Int; 8])` had to SHADOW the intrinsic on that receiver type
+//! (GH #892) or the program's body was never run:
 //!
-//! On a bounded argument it did not, and nothing said so. The issue's
-//! reproducer:
-//!
-//! ```hale
+//! ```text
 //! type Window { id: String; samples: bounded[Int; 8]; }
 //! fn count(xs: bounded[Int; 8]) -> Int { return 8801; }
 //! fn main() {
 //!     let mut w = Window { id: "w1" };
 //!     push(w.samples, 1) or { };
-//!     println("v=", count(w.samples));
+//!     println("v=", count(w.samples));   // printed v=1 before GH #892
 //! }
 //! ```
 //!
-//! printed `v=1` — the live count. Both layers dispatched on the
-//! ARGUMENT's type ahead of the program's own fns, so `hale check`
-//! typed the call as the intrinsic too; the program only checked at
-//! all because both answers happen to be `Int`. Give the declaration
-//! a `String` return and `hale check` refused a program whose author
-//! had written nothing wrong.
-//!
-//! The rule now, in both layers: **a declaration whose first
-//! parameter is the receiver's own `bounded[T; N]` answers the
-//! call**, at any arity it accepts. Dispatch is type-directed, so the
-//! shadow is decidable at the call site — which is what makes this
-//! resolvable in the program's favour where GH #880's flat-namespace
-//! names (`abs`, `min`, the printers) could only be refused.
-//!
-//! Element type and capacity are part of the match on purpose: the
-//! Hale-source standard library is merged into the same global fn
-//! namespace and calls these intrinsics on buffers of its own, so a
-//! name-only shadow retargeted the LIBRARY's calls at the user's
-//! declaration — the `print` capture, one layer down. A first probe
-//! of this fix did exactly that and died with ``fn `count` arg 0 type
-//! mismatch: expected Bounded(Int, 8), got Bounded(Float, 32)`` out
-//! of `metrics.hl`.
-//!
-//! Method position is untouched throughout: `f.get(i)` and the
-//! element-chain terminals are reached through a receiver, which no
-//! free fn claims.
+//! Now the two are told apart by how they are called: a free call is
+//! always a fn of the program's (or refused, naming the method), a
+//! method call on a list is always the operation. No rule about which
+//! declaration answers is left, and the Hale-source standard library's
+//! own `xs.count()` calls cannot be captured by a user's `fn count`.
+//! Each test holds `hale check` and `hale build` to the same answer.
 
 #[path = "../../hale-types/tests/support/entries.rs"]
 mod entries;
@@ -81,7 +58,8 @@ fn check_build_run(name: &str, src: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The issue's program, verbatim apart from the `or` arm's spelling.
+/// The issue's program: the declaration answers its free call, the
+/// list's own `count()` the method.
 #[test]
 fn the_issues_reproducer_runs_its_own_count() {
     let out = check_build_run(
@@ -91,22 +69,18 @@ fn the_issues_reproducer_runs_its_own_count() {
         fn count(xs: bounded[Int; 8]) -> Int { return 8801; }
         fn main() {
             let mut w = Window { id: "w1" };
-            push(w.samples, 1) or raise;
-            println("v=", count(w.samples));
+            w.samples.push(1) or raise;
+            println("v=", count(w.samples), " live=", w.samples.count());
         }
     "#,
     );
-    assert!(
-        out.contains("v=8801"),
-        "the declaration did not answer the call: {:?}",
-        out
-    );
+    assert!(out.contains("v=8801 live=1"), "{:?}", out);
 }
 
-/// All six names, each declared at the arity its intrinsic takes, each
-/// called on a bounded receiver — in one program, so a fix that only
-/// reached one of the three dispatch sites (statement position,
-/// expression position, the `or`/fallible path) fails here.
+/// All six names, each declared at the arity the operation takes, each
+/// called free on a list and as the list's method, in one program: the
+/// statement position, the expression position and the `or` (fallible)
+/// path each tell the two apart.
 #[test]
 fn each_of_the_six_names_runs_its_own_body() {
     let out = check_build_run(
@@ -131,7 +105,14 @@ fn each_of_the_six_names_runs_its_own_body() {
             println("set=", set(w.s, 0, 9));
             clear(w.s);
             truncate(w.s, 2);
-            println("still=", count(w.s));
+            println("still=", w.s.count());
+            w.s.push(5) or raise;
+            w.s.push(6) or raise;
+            w.s.push(7) or raise;
+            w.s.set(0, 9) or raise;
+            println("m_at=", w.s.at(0) or 0, " m_trunc=", w.s.truncate(2), " m_count=", w.s.count());
+            w.s.clear();
+            println("m_cleared=", w.s.count());
         }
     "#,
     );
@@ -142,22 +123,18 @@ fn each_of_the_six_names_runs_its_own_body() {
         "push=8804",
         "at=8805",
         "set=8806",
-        // The two statement-position calls ran the bodies, so nothing
-        // mutated the buffer.
-        "still=8801",
+        // The two statement-position free calls ran the bodies, so
+        // nothing mutated the list.
+        "still=0",
+        "m_at=9 m_trunc=2 m_count=2",
+        "m_cleared=0",
     ] {
         assert!(out.contains(want), "missing {:?} in {:?}", want, out);
     }
 }
 
-/// The other half of the receiver surface: a locus `params` field
-/// reached through `self`, inside a method.
-///
-/// The intrinsic's receiver is any bounded-typed lvalue, and the
-/// shadow has to reach the same set — codegen resolves `self.recent`
-/// through `static_expr_codegen_ty`, the checker through its own
-/// field lookup, and a rule held in only one of them would put the
-/// two layers back in disagreement.
+/// A locus `params` field reached through `self`, inside a method: the
+/// free call is the declaration's, the method the list's.
 #[test]
 fn a_self_params_receiver_reaches_the_declaration_too() {
     let out = check_build_run(
@@ -168,8 +145,8 @@ fn a_self_params_receiver_reaches_the_declaration_too() {
         locus Tracker {
             params { name: String = "t"; recent: bounded[Float; 4]; }
             fn note(v: Float) -> Int {
-                push(self.recent, v) or raise;
-                return count(self.recent);
+                self.recent.push(v) or raise;
+                return count(self.recent) + self.recent.count();
             }
         }
 
@@ -179,12 +156,11 @@ fn a_self_params_receiver_reaches_the_declaration_too() {
         }
     "#,
     );
-    assert!(out.contains("n=8801"), "{:?}", out);
+    assert!(out.contains("n=8802"), "{:?}", out);
 }
 
-/// The control: with nothing declared, the intrinsics still answer,
-/// with their real semantics. The rule must not widen into "a bounded
-/// receiver no longer dispatches".
+/// The control: with nothing declared, the operations answer with their
+/// real semantics.
 #[test]
 fn the_intrinsics_answer_when_nothing_declares_the_name() {
     let out = check_build_run(
@@ -193,15 +169,15 @@ fn the_intrinsics_answer_when_nothing_declares_the_name() {
         type W { id: String; s: bounded[Int; 8]; }
         fn main() {
             let mut w = W { id: "w1" };
-            push(w.s, 5) or raise;
-            push(w.s, 6) or raise;
-            println("count=", count(w.s));
-            println("at1=", at(w.s, 1) or 0);
-            set(w.s, 0, 9) or raise;
-            println("at0=", at(w.s, 0) or 0);
-            println("trunc=", truncate(w.s, 1));
-            clear(w.s);
-            println("cleared=", count(w.s));
+            w.s.push(5) or raise;
+            w.s.push(6) or raise;
+            println("count=", w.s.count());
+            println("at1=", w.s.at(1) or 0);
+            w.s.set(0, 9) or raise;
+            println("at0=", w.s.at(0) or 0);
+            println("trunc=", w.s.truncate(1));
+            w.s.clear();
+            println("cleared=", w.s.count());
         }
     "#,
     );
@@ -212,13 +188,13 @@ fn the_intrinsics_answer_when_nothing_declares_the_name() {
     }
 }
 
-/// The shadow follows the receiver TYPE, not just the name — the two
-/// spellings live side by side in one program.
+/// A declaration over one list type is called free on that type, and
+/// every list's method is the operation whatever the program declares.
 ///
-/// This is what keeps the standard library's own intrinsic calls out
-/// of a user declaration's reach: `http.hl` pushes onto
-/// `bounded[String; 8]`, `metrics.hl` onto `bounded[Float; 32]` and
-/// `bounded[Int; 33]`, and none of those is the author's type.
+/// This is what keeps the standard library's own operations out of a
+/// user declaration's reach: `http.hl` pushes onto `bounded[String;
+/// 8]`, `metrics.hl` onto `bounded[Float; 32]` and `bounded[Int; 33]`,
+/// all as methods.
 #[test]
 fn a_declaration_over_a_different_bounded_does_not_shadow() {
     let out = check_build_run(
@@ -228,33 +204,19 @@ fn a_declaration_over_a_different_bounded_does_not_shadow() {
         fn count(xs: bounded[Int; 4]) -> Int { return 8801; }
         fn main() {
             let mut w = W { id: "w1" };
-            push(w.wide, 1) or raise;
-            push(w.wide, 2) or raise;
-            println("wide=", count(w.wide));
-            println("narrow=", count(w.narrow));
+            w.wide.push(1) or raise;
+            w.wide.push(2) or raise;
+            println("wide=", w.wide.count());
+            println("narrow=", count(w.narrow), " ", w.narrow.count());
         }
     "#,
     );
-    assert!(
-        out.contains("wide=2"),
-        "the intrinsic must still answer a receiver the declaration \
-         does not take: {:?}",
-        out
-    );
-    assert!(
-        out.contains("narrow=8801"),
-        "the declaration must answer its own receiver type: {:?}",
-        out
-    );
+    assert!(out.contains("wide=2"), "{:?}", out);
+    assert!(out.contains("narrow=8801 0"), "{:?}", out);
 }
 
 /// The DNA fixture's shape: a free `fn count` over four `String`s,
-/// beside a bounded receiver in the same program.
-///
-/// `dna/tests/books_slice_test.hl:55` is the real one. Its
-/// declaration takes no bounded parameter at all, so it neither
-/// shadows the intrinsic nor is shadowed BY it — both spellings
-/// resolve, which is the property the rule must not break.
+/// beside a list's `count()` in the same program.
 #[test]
 fn a_four_string_count_and_the_intrinsic_coexist() {
     let out = check_build_run(
@@ -269,10 +231,10 @@ fn a_four_string_count_and_the_intrinsic_coexist() {
 
         fn main() {
             let mut w = W { id: "w1" };
-            push(w.s, 1) or raise;
-            push(w.s, 2) or raise;
+            w.s.push(1) or raise;
+            w.s.push(2) or raise;
             println("rows=", count("ab", "cd", "e", ""));
-            println("live=", count(w.s));
+            println("live=", w.s.count());
         }
     "#,
     );
@@ -283,18 +245,13 @@ fn a_four_string_count_and_the_intrinsic_coexist() {
     );
     assert!(
         out.contains("live=2"),
-        "the intrinsic must still answer the bounded receiver: {:?}",
+        "the operation must still answer the list: {:?}",
         out
     );
 }
 
-/// The check/build agreement, stated where it can fail.
-///
-/// A declaration that returns something the intrinsic does not is the
-/// only shape where the two layers could disagree in silence. Before
-/// the fix the checker typed this call `Int` and refused the program;
-/// the built binary, had it got that far, would have printed the live
-/// count. Now both resolve to the declaration.
+/// The check/build agreement where the two could disagree in silence: a
+/// declaration that returns something the operation does not.
 #[test]
 fn check_and_build_agree_when_the_return_types_differ() {
     let out = check_build_run(
@@ -304,24 +261,18 @@ fn check_and_build_agree_when_the_return_types_differ() {
         fn count(xs: bounded[Int; 8]) -> String { return "mine"; }
         fn main() {
             let mut w = W { id: "w1" };
-            push(w.s, 1) or raise;
+            w.s.push(1) or raise;
             let v: String = count(w.s);
-            println("v=", v);
+            let n: Int = w.s.count();
+            println("v=", v, " n=", n);
         }
     "#,
     );
-    assert!(out.contains("v=mine"), "{:?}", out);
+    assert!(out.contains("v=mine n=1"), "{:?}", out);
 }
 
-/// Method position is not a free-fn namespace, so a declared `fn at`
-/// does not change what `f.get(i)` means — nor what an element chain
-/// terminal means.
-///
-/// `get` is the chain source protocol (spec/types.md § `bounded[T;
-/// N]`): the checker types it off the RECEIVER, and codegen routes it
-/// into the intrinsic directly. Had the `get` path gone through the
-/// shadow check, `hale check` and `hale build` would have disagreed
-/// about a program that declares `fn at`.
+/// A declared `fn at` changes neither `.at(i)` nor `.get(i)` nor an
+/// element chain's terminal: method position is the list's.
 #[test]
 fn get_and_chain_terminals_keep_the_intrinsic() {
     let out = check_build_run(
@@ -332,15 +283,16 @@ fn get_and_chain_terminals_keep_the_intrinsic() {
         fn count(xs: bounded[Int; 8]) -> Int { return 8801; }
         fn main() {
             let mut w = W { id: "w1" };
-            push(w.s, 11) or raise;
-            push(w.s, 22) or raise;
+            w.s.push(11) or raise;
+            w.s.push(22) or raise;
             println("at=", at(w.s, 1));
+            println("m_at=", w.s.at(1) or 0);
             println("get=", w.s.get(1) or 0);
             println("chain=", w.s.filter(it > 10).count());
         }
     "#,
     );
-    for want in ["at=8805", "get=22", "chain=2"] {
+    for want in ["at=8805", "m_at=22", "get=22", "chain=2"] {
         assert!(out.contains(want), "missing {:?} in {:?}", want, out);
     }
 }

@@ -81,7 +81,7 @@ fn main() {
     let mut xs: bounded[Int; 1024] = [];
     let mut i = 0;
     while i < 1000 {
-        push(xs, i) or discard;
+        xs.push(i) or discard;
         i = i + 1;
     }
     let a = Acc { };
@@ -179,7 +179,7 @@ fn main() {
     let mut xs: bounded[Float; 1024] = [];
     let mut i = 0;
     while i < 1000 {
-        push(xs, 1.5) or discard;
+        xs.push(1.5) or discard;
         i = i + 1;
     }
     println(ftotal(xs));

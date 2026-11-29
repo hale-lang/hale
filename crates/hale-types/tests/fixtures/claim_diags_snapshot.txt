@@ -2,6 +2,21 @@
 Claim [361..365] unknown constitution `Logs` — nothing declares it
 --- crates/hale-cli/tests/fixtures/claims-program/app-pass/main.hl ---
 Claim [358..362] unknown constitution `Logs` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/law/law.hl ---
+Claim [166..176] group member `dep::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [150..179] group `store` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/prog/main.hl ---
+Claim [294..301] unknown constitution `ProgLaw` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/progbad/main.hl ---
+Claim [271..278] unknown constitution `ProgLaw` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/proginline/main.hl ---
+Claim [144..154] group member `dep::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [128..157] group `store` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/proginline2/main.hl ---
+Claim [105..115] group member `dep::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [89..118] group `store` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/imported-main-adoption/progmiss/main.hl ---
+Claim [193..200] unknown constitution `ProgLaw` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-claims/app-policy/main.hl ---
 Claim [731..736] unknown constitution `House` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-claims/seed-bad/chat.hl ---
@@ -173,6 +188,12 @@ Claim [15..16] claim `iso`: the forbidden destination `A` is declared here
 Claim [278..281] claim `iso` cannot be certified: `A::go` (reachable from `a_side`) calls through a function value, whose target is not knowable statically. An unresolvable edge fails closed
 --- crates/hale-types/tests/claims.rs#20 ---
 Claim [568..569] claim `c` cannot be certified: `Writer::write` (reachable from `writers`) publishes to a computed subject, which could route to any subscriber. An unresolvable edge fails closed
+--- crates/hale-types/tests/claims_construction.rs#1 ---
+Claim [532..533] claim `c` violated: `opener` reaches `effects(secret_use)` — witness: `open_stream` -> `std::http::BodyReader { }` -> `std::http::BodyReader::birth` -> `std::http::BodyReader::__opening` -> `std::http::BodyReader::__start` -> `std::secret::Credential::__send_in_head`
+Claim [1962825590..1962825794] claim `c`: the boundary into `effects(secret_use)` is crossed by this call
+--- crates/hale-types/tests/claims_construction.rs#2 ---
+Claim [237..257] claim `builders_never_print` violated: `builders` reaches `effects(stdio)` — witness: `build_one` -> `Writes { }` -> `Writes::birth`
+Claim [15..21] claim `builders_never_print`: the forbidden destination `Writes` is declared here
 --- crates/hale-types/tests/claims_edges.rs#1 ---
 Claim [480..483] claim `iso` violated: `a_side` reaches `b_side` — witness: `A::go` -(publishes "T")-> `B::on_m`
 Claim [137..153] claim `iso`: the crossing publish happens here

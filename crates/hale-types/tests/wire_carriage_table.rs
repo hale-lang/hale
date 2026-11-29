@@ -96,7 +96,7 @@ fn every_new_shape_checks_clean_as_a_payload() {
                topic Sv { payload: S; subject: \"ev.s\"; }\n\
                locus Sub {\n\
                    bus { subscribe Ev as on_ev; subscribe Sv as on_sv; }\n\
-                   fn on_ev(m: Msg) { println(count(m.tags)); }\n\
+                   fn on_ev(m: Msg) { println(m.tags.count()); }\n\
                    fn on_sv(s: S) { println(\"s\"); }\n\
                }\n\
                fn main() { let s = Sub { }; }\n";

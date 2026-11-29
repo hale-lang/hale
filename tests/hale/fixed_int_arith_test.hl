@@ -249,11 +249,11 @@ fn widening_sites() {
     let arr: [U32; 2] = [small, 7];
     std::test::assert(arr[0] == 9, "an array literal's element");
     let mut s = Slots { wide: small, n: neg };
-    push(s.list, small) or raise;
+    s.list.push(small) or raise;
     s.wide = small;
     s.n = small;
     std::test::assert(
-        s.wide == 9 && s.n == 9 && (at(s.list, 0) or 0) == 9,
+        s.wide == 9 && s.n == 9 && (s.list.at(0) or 0) == 9,
         "a field, an assignment, a push",
     );
     let mut w: U32 = 0;

@@ -932,15 +932,15 @@ fn element_probe(files: &Files, rng: &mut Rng) -> Option<(Files, String)> {
         "bounded_field" => {
             decls.push(format!("type __PgBag {{\n    items: bounded[{t}; 4];\n    n: Int;\n}}"));
             format!(
-                "let mut b = __PgBag {{ n: 0 }};\n    push(b.items, {v}) or discard;\n    push(b.items, {v}) or discard;\n    let first = at(b.items, 0) or {v};\n    for x in b.items {{\n        b.n = b.n + 1;\n    }}\n    println(count(b.items), \" \", b.n);"
+                "let mut b = __PgBag {{ n: 0 }};\n    b.items.push({v}) or discard;\n    b.items.push({v}) or discard;\n    let first = b.items.at(0) or {v};\n    for x in b.items {{\n        b.n = b.n + 1;\n    }}\n    println(b.items.count(), \" \", b.n);"
             )
         }
         "bounded_param" => {
             decls.push(format!("type __PgBag {{\n    items: bounded[{t}; 4];\n}}"));
             decls.push(format!(
-                "fn __pg_fill(b: __PgBag, x: {t}) -> __PgBag {{\n    let mut c = b;\n    push(c.items, x) or discard;\n    return c;\n}}"
+                "fn __pg_fill(b: __PgBag, x: {t}) -> __PgBag {{\n    let mut c = b;\n    c.items.push(x) or discard;\n    return c;\n}}"
             ));
-            format!("let b = __pg_fill(__PgBag {{ }}, {v});\n    let c = __pg_fill(b, {v});\n    println(count(c.items));")
+            format!("let b = __pg_fill(__PgBag {{ }}, {v});\n    let c = __pg_fill(b, {v});\n    println(c.items.count());")
         }
         "array" => format!(
             "let xs: [{t}; 3] = [{v}, {v}, {v}];\n    let y = xs[1];\n    let mut n = 0;\n    for x in xs {{\n        n = n + 1;\n    }}\n    println(n);"
@@ -1004,7 +1004,7 @@ fn locus_field_loop(files: &Files, rng: &mut Rng) -> Option<(Files, String)> {
     let field = *rng.pick(&["items", "entries"])?;
     let mut decls = el.decls.clone();
     decls.push(format!(
-        "locus __PgStore {{\n    params {{\n        {field}: bounded[{t}; 4];\n    }}\n    fn fill(x: {t}) {{\n        push(self.{field}, x) or discard;\n    }}\n    fn walk() -> Int {{\n        let mut n = 0;\n        for x in self.{field} {{\n            let y: {t} = x;\n            n = n + 1;\n        }}\n        return n;\n    }}\n}}"
+        "locus __PgStore {{\n    params {{\n        {field}: bounded[{t}; 4];\n    }}\n    fn fill(x: {t}) {{\n        self.{field}.push(x) or discard;\n    }}\n    fn walk() -> Int {{\n        let mut n = 0;\n        for x in self.{field} {{\n            let y: {t} = x;\n            n = n + 1;\n        }}\n        return n;\n    }}\n}}"
     ));
     let probe = format!("fn __pg_probe() {{\n    let s = __PgStore {{ }};\n    s.fill({v});\n    s.fill({v});\n    println(s.walk());\n}}");
     let at = main.body.span.start.as_usize() + 1;

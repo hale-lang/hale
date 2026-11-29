@@ -104,11 +104,11 @@ fn a_replaced_bounded_string_field_retires() {
         "string",
         "names: Names = Names { };",
         r#"let mut b = Names { tag: i };
-           push(b.items, "a-" + to_string(i)) or discard;
-           push(b.items, "b-" + to_string(i)) or discard;
+           b.items.push("a-" + to_string(i)) or discard;
+           b.items.push("b-" + to_string(i)) or discard;
            self.names = b;"#,
-        r#"return to_string(count(self.names.items)) + "/" + (at(self.names.items, 0) or "") + "/"
-               + (at(self.names.items, 1) or "");"#,
+        r#"return to_string(self.names.items.count()) + "/" + (self.names.items.at(0) or "") + "/"
+               + (self.names.items.at(1) or "");"#,
         "2/a-99999/b-99999",
     );
 }
@@ -121,12 +121,12 @@ fn a_value_stored_back_over_its_field_retires() {
         "names: Names = Names { };",
         r#"if i == 0 {
                let mut b = Names { };
-               push(b.items, std::str::repeat("x", 800)) or discard;
+               b.items.push(std::str::repeat("x", 800)) or discard;
                self.names = b;
            }
            let same = self.names;
            self.names = same;"#,
-        r#"return to_string(count(self.names.items)) + "/" + to_string(len(at(self.names.items, 0) or ""));"#,
+        r#"return to_string(self.names.items.count()) + "/" + to_string(len(self.names.items.at(0) or ""));"#,
         "1/800",
     );
 }
@@ -137,9 +137,9 @@ fn a_replaced_bounded_bytes_field_retires() {
         "bytes",
         "blobs: Blobs = Blobs { };",
         r#"let mut b = Blobs { };
-           push(b.items, std::bytes::from_string("blob-" + to_string(i))) or discard;
+           b.items.push(std::bytes::from_string("blob-" + to_string(i))) or discard;
            self.blobs = b;"#,
-        r#"return std::str::from_bytes(at(self.blobs.items, 0) or b"");"#,
+        r#"return std::str::from_bytes(self.blobs.items.at(0) or b"");"#,
         "blob-99999",
     );
 }
@@ -150,11 +150,11 @@ fn a_replaced_bounded_record_field_retires() {
         "record",
         "items: Items = Items { };",
         r#"let mut b = Items { };
-           push(b.items, Item { s: "item-" + to_string(i), n: i }) or discard;
-           push(b.items, Item { s: "other-" + to_string(i), n: i + 1 }) or discard;
+           b.items.push(Item { s: "item-" + to_string(i), n: i }) or discard;
+           b.items.push(Item { s: "other-" + to_string(i), n: i + 1 }) or discard;
            self.items = b;"#,
-        r#"let a = at(self.items.items, 0) or Item { };
-           let b = at(self.items.items, 1) or Item { };
+        r#"let a = self.items.items.at(0) or Item { };
+           let b = self.items.items.at(1) or Item { };
            return a.s + "/" + to_string(a.n) + "/" + b.s + "/" + to_string(b.n);"#,
         "item-99999/99999/other-99999/100000",
     );
@@ -168,9 +168,9 @@ fn a_bounded_field_inside_a_nested_record_retires() {
         "nested",
         "outer: Outer = Outer { };",
         r#"let mut b = Names { tag: i };
-           push(b.items, "n-" + to_string(i)) or discard;
+           b.items.push("n-" + to_string(i)) or discard;
            self.outer = Outer { n: i, inner: b };"#,
-        r#"return at(self.outer.inner.items, 0) or "";"#,
+        r#"return self.outer.inner.items.at(0) or "";"#,
         "n-99999",
     )
 }
@@ -181,11 +181,11 @@ fn set_on_an_element_of_a_locus_field_retires_the_replaced_one() {
         "set_string",
         "names: Names = Names { };",
         r#"if i == 0 {
-               push(self.names.items, "first") or discard;
-               push(self.names.items, "second") or discard;
+               self.names.items.push("first") or discard;
+               self.names.items.push("second") or discard;
            }
-           set(self.names.items, i % 2, "set-" + to_string(i)) or discard;"#,
-        r#"return (at(self.names.items, 0) or "") + "/" + (at(self.names.items, 1) or "");"#,
+           self.names.items.set(i % 2, "set-" + to_string(i)) or discard;"#,
+        r#"return (self.names.items.at(0) or "") + "/" + (self.names.items.at(1) or "");"#,
         "set-99998/set-99999",
     );
 }
@@ -195,9 +195,9 @@ fn set_on_a_record_element_retires_its_block_and_string() {
     assert_flat(
         "set_record",
         "items: Items = Items { };",
-        r#"if i == 0 { push(self.items.items, Item { }) or discard; }
-           set(self.items.items, 0, Item { s: "set-" + to_string(i), n: i }) or discard;"#,
-        r#"let a = at(self.items.items, 0) or Item { };
+        r#"if i == 0 { self.items.items.push(Item { }) or discard; }
+           self.items.items.set(0, Item { s: "set-" + to_string(i), n: i }) or discard;"#,
+        r#"let a = self.items.items.at(0) or Item { };
            return a.s + "/" + to_string(a.n);"#,
         "set-99999/99999",
     );
@@ -208,9 +208,9 @@ fn set_on_a_locus_level_bounded_field_retires() {
     assert_flat(
         "set_locus_level",
         "xs: bounded[String; 2];",
-        r#"if i == 0 { push(self.xs, "x") or discard; }
-           set(self.xs, 0, "v-" + to_string(i)) or discard;"#,
-        r#"return at(self.xs, 0) or "";"#,
+        r#"if i == 0 { self.xs.push("x") or discard; }
+           self.xs.set(0, "v-" + to_string(i)) or discard;"#,
+        r#"return self.xs.at(0) or "";"#,
         "v-99999",
     );
 }
@@ -220,13 +220,13 @@ fn clear_and_truncate_retire_what_they_drop() {
     assert_flat(
         "clear_truncate",
         "names: Names = Names { };",
-        r#"clear(self.names.items);
-           push(self.names.items, "c-" + to_string(i)) or discard;
-           push(self.names.items, "d-" + to_string(i)) or discard;
-           push(self.names.items, "e-" + to_string(i)) or discard;
-           truncate(self.names.items, 2);"#,
-        r#"return to_string(count(self.names.items)) + "/" + (at(self.names.items, 0) or "") + "/"
-               + (at(self.names.items, 1) or "");"#,
+        r#"self.names.items.clear();
+           self.names.items.push("c-" + to_string(i)) or discard;
+           self.names.items.push("d-" + to_string(i)) or discard;
+           self.names.items.push("e-" + to_string(i)) or discard;
+           self.names.items.truncate(2);"#,
+        r#"return to_string(self.names.items.count()) + "/" + (self.names.items.at(0) or "") + "/"
+               + (self.names.items.at(1) or "");"#,
         "2/c-99999/d-99999",
     );
 }
@@ -262,27 +262,27 @@ fn stale_slots_past_len_are_never_retired_twice() {
             params {{ names: Names = Names {{ }}; items: Items = Items {{ }}; }}
             fn put(i: Int) {{
                 let t = std::str::upper("v" + to_string(i));
-                clear(self.names.items);
-                push(self.names.items, t + "a") or discard;
-                push(self.names.items, t + "b") or discard;
-                push(self.names.items, t + "c") or discard;
-                truncate(self.names.items, 1);
+                self.names.items.clear();
+                self.names.items.push(t + "a") or discard;
+                self.names.items.push(t + "b") or discard;
+                self.names.items.push(t + "c") or discard;
+                self.names.items.truncate(1);
                 let same = self.names;
                 self.names = same;
-                set(self.names.items, 0, t + "s") or discard;
+                self.names.items.set(0, t + "s") or discard;
                 let mut b = Items {{ }};
-                push(b.items, Item {{ s: t + "x", n: i }}) or discard;
-                push(b.items, Item {{ s: t + "y", n: i }}) or discard;
-                clear(b.items);
-                push(b.items, Item {{ s: t + "z", n: i }}) or discard;
+                b.items.push(Item {{ s: t + "x", n: i }}) or discard;
+                b.items.push(Item {{ s: t + "y", n: i }}) or discard;
+                b.items.clear();
+                b.items.push(Item {{ s: t + "z", n: i }}) or discard;
                 self.items = b;
-                clear(self.items.items);
-                push(self.items.items, Item {{ s: t + "w", n: i }}) or discard;
+                self.items.items.clear();
+                self.items.items.push(Item {{ s: t + "w", n: i }}) or discard;
             }}
             fn read() -> String {{
-                let it = at(self.items.items, 0) or Item {{ }};
-                return to_string(count(self.names.items)) + "/" + (at(self.names.items, 0) or "") + "/"
-                    + to_string(count(self.items.items)) + "/" + it.s;
+                let it = self.items.items.at(0) or Item {{ }};
+                return to_string(self.names.items.count()) + "/" + (self.names.items.at(0) or "") + "/"
+                    + to_string(self.items.items.count()) + "/" + it.s;
             }}
         }}
         fn main() {{
@@ -323,21 +323,21 @@ fn every_copy_of_a_replaced_element_survives() {
             }}
             fn put(text: String) {{
                 let mut b = Names {{ }};
-                push(b.items, text) or discard;
+                b.items.push(text) or discard;
                 self.names = b;
                 let mut c = Items {{ }};
-                push(c.items, Item {{ s: text, n: 1 }}) or discard;
+                c.items.push(Item {{ s: text, n: 1 }}) or discard;
                 self.items = c;
             }}
             fn save() {{
-                push(self.names.items, self.title) or discard;
+                self.names.items.push(self.title) or discard;
                 self.copy = self.names;
-                self.first = at(self.names.items, 0) or "";
+                self.first = self.names.items.at(0) or "";
                 self.v.push(self.names);
             }}
             fn swap(text: String) -> String {{
-                let s = at(self.names.items, 0) or "";
-                let it = at(self.items.items, 0) or Item {{ }};
+                let s = self.names.items.at(0) or "";
+                let it = self.items.items.at(0) or Item {{ }};
                 self.put(text);
                 return s + "/" + it.s;
             }}
@@ -350,15 +350,15 @@ fn every_copy_of_a_replaced_element_survives() {
                 return out;
             }}
             fn write_local() -> String {{
-                let mut it = at(self.items.items, 0) or Item {{ }};
+                let mut it = self.items.items.at(0) or Item {{ }};
                 it.s = "local";
-                let now = at(self.items.items, 0) or Item {{ }};
+                let now = self.items.items.at(0) or Item {{ }};
                 return it.s + "/" + now.s;
             }}
             fn read() -> String {{
                 let saved = self.v.get(0) or Names {{ }};
-                return self.title + "/" + (at(self.copy.items, 0) or "") + "/" + (at(self.copy.items, 1) or "")
-                    + "/" + self.first + "/" + (at(saved.items, 0) or "") + "/" + (at(saved.items, 1) or "");
+                return self.title + "/" + (self.copy.items.at(0) or "") + "/" + (self.copy.items.at(1) or "")
+                    + "/" + self.first + "/" + (saved.items.at(0) or "") + "/" + (saved.items.at(1) or "");
             }}
         }}
         fn main() {{
@@ -371,7 +371,7 @@ fn every_copy_of_a_replaced_element_survives() {
             let mut i = 0;
             while i < 200 {{ h.put(std::str::upper("new" + to_string(i))); i = i + 1; }}
             println("read=" + h.read());
-            println("now=" + (at(h.names.items, 0) or ""));
+            println("now=" + (h.names.items.at(0) or ""));
         }}
         "#
     );
@@ -407,15 +407,15 @@ fn a_synced_map_cell_with_a_bounded_field_copies_its_elements_out() {
 
             fn put(acct: String, v: String) {
                 let mut b = Bal { acct: acct };
-                push(b.amts, v) or discard;
-                push(b.amts, v + "-2") or discard;
-                push(b.its, Item { s: v + "-item", n: 1 }) or discard;
+                b.amts.push(v) or discard;
+                b.amts.push(v + "-2") or discard;
+                b.its.push(Item { s: v + "-item", n: 1 }) or discard;
                 self.t.set(b);
             }
             fn read_one() {
                 let r = self.t.get("a1") or { return; };
-                self.held = at(r.amts, 1) or "";
-                let it = at(r.its, 0) or Item { };
+                self.held = r.amts.at(1) or "";
+                let it = r.its.at(0) or Item { };
                 self.held_item = it.s;
             }
             fn hold_and_churn() -> String {
@@ -423,13 +423,13 @@ fn a_synced_map_cell_with_a_bounded_field_copies_its_elements_out() {
                 let e = self.t.entry_at(0) or { return ""; };
                 let mut i = 0;
                 while i < 50 { self.put("a1", std::str::upper("inner" + to_string(i))); i = i + 1; }
-                let it = at(r.its, 0) or Item { };
-                return (at(r.amts, 0) or "") + "/" + it.s + "/" + to_string(count(e.amts));
+                let it = r.its.at(0) or Item { };
+                return (r.amts.at(0) or "") + "/" + it.s + "/" + to_string(e.amts.count());
             }
             fn sweep() {
                 let mut n = 0;
                 for e in self.t.entries {
-                    if (at(e.amts, 0) or "") != "" { n = n + 1; }
+                    if (e.amts.at(0) or "") != "" { n = n + 1; }
                 }
                 self.seen = n;
             }
@@ -445,7 +445,7 @@ fn a_synced_map_cell_with_a_bounded_field_copies_its_elements_out() {
                 println("inner=" + self.hold_and_churn());
                 println("seen=" + to_string(self.seen));
                 let cur = self.t.get("a1") or { return; };
-                println("cur=" + (at(cur.amts, 0) or ""));
+                println("cur=" + (cur.amts.at(0) or ""));
             }
         }
         fn main() { App { }; }
@@ -478,18 +478,18 @@ fn a_form_cell_with_a_bounded_field_retires_its_elements() {
             params { v: H = H { }; m: M = M { }; }
             fn put(i: Int) {
                 let mut r = Row { k: i };
-                push(r.names, "row-" + to_string(i)) or discard;
-                push(r.its, Item { s: "it-" + to_string(i), n: i }) or discard;
+                r.names.push("row-" + to_string(i)) or discard;
+                r.its.push(Item { s: "it-" + to_string(i), n: i }) or discard;
                 if self.v.len() == 0 { self.v.push(r); } else { self.v.set(0, r) or discard; }
                 let mut c = Cell { k: "key" };
-                push(c.names, "cell-" + to_string(i)) or discard;
+                c.names.push("cell-" + to_string(i)) or discard;
                 self.m.set(c);
             }
             fn read() -> String {
                 let r = self.v.get(0) or Row { };
-                let it = at(r.its, 0) or Item { };
+                let it = r.its.at(0) or Item { };
                 let c = self.m.get("key") or Cell { k: "" };
-                return (at(r.names, 0) or "") + "/" + it.s + "/" + (at(c.names, 0) or "");
+                return (r.names.at(0) or "") + "/" + it.s + "/" + (c.names.at(0) or "");
             }
         }
         fn main() {

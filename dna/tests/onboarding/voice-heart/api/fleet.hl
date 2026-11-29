@@ -70,7 +70,7 @@ fn assignment_of_read(r: AssignmentRead) -> Assignment fallible(ApiError) {
         };
         a.serves = s.serves;
         a.data_classes = s.data_classes;
-        push(out.seats, a) or discard;
+        out.seats.push(a) or discard;
     }
     return out;
 }
@@ -420,7 +420,7 @@ fn assignment_of(store: st::Store, n: st::NodeRow) -> AssignmentRead fallible(Ap
             };
             a.serves = s.serves.items;
             a.data_classes = s.data_classes.items;
-            push(out.seats, a) or discard;
+            out.seats.push(a) or discard;
         }
     }
     return out;
@@ -465,7 +465,7 @@ fn declared_engines(json: String) -> DeclaredEngines fallible(ApiError) {
                 "required",
             ) or raise;
         }
-        push(out.items, d) or fail invalid("a node declares at most 16 engines", "capabilities");
+        out.items.push(d) or fail invalid("a node declares at most 16 engines", "capabilities");
         it = std::json::array_next(it);
     }
     return out;
@@ -570,7 +570,7 @@ fn seat_state_list(body: String, name: String) -> SeatStateList fallible(ApiErro
             reason: nullable_string(e, "reason") or raise,
             in_flight: required_amount(e, "in_flight") or raise
         };
-        push(out.items, st) or fail invalid("at most 16 seat states", name);
+        out.items.push(st) or fail invalid("at most 16 seat states", name);
         it = std::json::array_next(it);
     }
     return out;
@@ -681,7 +681,7 @@ fn read_quota(body: String) -> QuotaReport fallible(ApiError) {
     let mut it = std::json::array_first(std::json::find_field_raw(body, "windows"));
     while !it.done {
         let w = read_window(std::str::trim(it.element)) or raise;
-        push(out.windows, w) or fail invalid("at most 16 quota windows", "windows");
+        out.windows.push(w) or fail invalid("at most 16 quota windows", "windows");
         it = std::json::array_next(it);
     }
     return out;
@@ -721,7 +721,7 @@ fn windows_of(json: String) -> QuotaWindows {
             used_percent: 0.0,
             observed_at: `1970-01-01T00:00:00Z`,
         };
-        if len(w.name) > 0 { push(out.items, w) or discard; }
+        if len(w.name) > 0 { out.items.push(w) or discard; }
         it = std::json::array_next(it);
     }
     return out;

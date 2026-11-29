@@ -38,8 +38,8 @@ fn main() {
     let c = Corners { at: [10, 20, 30, 40] };
     println(f"corners = {c}");
     let mut w = Window { id: "w1" };
-    push(w.samples, 7) or raise;
-    push(w.samples, 8) or raise;
+    w.samples.push(7) or raise;
+    w.samples.push(8) or raise;
     println(f"window = {w}");
 
     // A3: format specs. Width alignment defaults by type — numbers

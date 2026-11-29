@@ -690,8 +690,8 @@ api Ops requires: [operator] {
 locus Probe {
     fn health(q: HealthQuery) -> Health {
         let mut h = Health { };
-        push(h.checks, Check { name: "db", status: Status::Up }) or discard;
-        push(h.checks, Check { name: "cache", status: Status::Degraded("cold") }) or discard;
+        h.checks.push(Check { name: "db", status: Status::Up }) or discard;
+        h.checks.push(Check { name: "cache", status: Status::Degraded("cold") }) or discard;
         if q.has_since {
             h.note = "since " + std::time::iso8601(q.since);
         }
@@ -1343,13 +1343,13 @@ and the check refuses the wrong side of each:
 type Row { names: bounded[String; 4]; }
 
 fn fill(r: Row) {
-    push(r.names, "a") or discard;
-    push(r.names, "b") or discard;
+    r.names.push("a") or discard;
+    r.names.push("b") or discard;
 }
 
 fn first_two() -> bounded[String; 4] {
     let mut out: bounded[String; 4] = ["x"];
-    push(out, "y") or discard;
+    out.push("y") or discard;
     return out;
 }
 
@@ -1360,14 +1360,14 @@ locus Roster {
         fill(mine);
         self.row = mine;
         self.spare.names = first_two();
-        println(count(self.row.names), " ", count(self.spare.names));
+        println(self.row.names.count(), " ", self.spare.names.count());
     }
 }
 
 fn main() { let r = Roster { }; r.refill(); }
 ```
 
-- **`count(x)`, not `len(x)`.** `len` of a `bounded` is refused, and the
+- **`x.count()`, not `len(x)`.** `len` of a `bounded` is refused, and the
   diagnostic points at `count`. **[error]**
 - **A literal fits its capacity.** `let xs: bounded[Int; 4] = [1, 2, 3];`
   is a list of three; `[]` is empty. A literal longer than the capacity

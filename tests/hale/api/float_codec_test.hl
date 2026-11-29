@@ -105,14 +105,14 @@ fn json_round_trips() {
         "seventeen digits where they are needed",
     );
     let mut r = Reading { x: 1.0 };
-    push(r.xs, 1.0 / 3.0) or discard;
-    push(r.xs, 1e21) or discard;
+    r.xs.push(1.0 / 3.0) or discard;
+    r.xs.push(1e21) or discard;
     let back = Reading::api_decode(Reading::api_encode(r)) or Reading { x: 0.0 };
     std::test::assert(
-        same(at(back.xs, 0) or 0.0, 1.0 / 3.0),
+        same(back.xs.at(0) or 0.0, 1.0 / 3.0),
         "a list element crosses as the same double",
     );
-    std::test::assert(same(at(back.xs, 1) or 0.0, 1e21), "and a large one");
+    std::test::assert(same(back.xs.at(1) or 0.0, 1e21), "and a large one");
     // NaN and the infinities: not JSON numbers, refused on the way back
     let nan_text = Reading::api_encode(Reading { x: 0.0 / 0.0 });
     std::test::assert_eq_str(nan_text, "{\"x\":nan,\"xs\":[]}", "NaN is written as C spells it");

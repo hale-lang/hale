@@ -37,71 +37,6 @@ enum StoreCopy<'ctx> {
 }
 
 impl<'ctx, 'p> Cx<'ctx, 'p> {
-    /// GH #892: does the program's OWN `fn NAME` answer this call,
-    /// ahead of the bounded intrinsic of the same name?
-    ///
-    /// The six intrinsic names (`count` / `clear` / `truncate` /
-    /// `push` / `at` / `set`) are not claimed by the parser's
-    /// `BUILTIN_CALL_FORMS` — `dna/tests/books_slice_test.hl`
-    /// declares a free `fn count(app, kind, entity, needle)` and
-    /// calls it — so a declaration of any of them is legal and, for
-    /// every argument that is not a bounded receiver, already wins.
-    /// It was only the bounded receiver that the intrinsic took, and
-    /// it took it SILENTLY: `fn count(xs: bounded[Int; 8]) -> Int`
-    /// beside `count(w.samples)` printed the live count, never the
-    /// body, with no diagnostic from any layer.
-    ///
-    /// The rule that closes it is lexical scope, not a refusal:
-    /// **a declaration whose first parameter is the receiver's own
-    /// `bounded[T; N]` answers the call**, at any arity that
-    /// declaration accepts. Dispatch here is already type-directed —
-    /// the intrinsic arms fire only on a bounded receiver — so the
-    /// shadow is decidable at the call site, which is exactly why
-    /// this class can be resolved in the program's favour where
-    /// GH #880's flat-namespace names could not.
-    ///
-    /// Element type and capacity are part of the match, and that is
-    /// not fussiness: **the Hale-source standard library is merged
-    /// into this same global fn namespace**, and it calls the
-    /// intrinsics on its own buffers (`bounded[String; 8]` in
-    /// `http.hl`, `bounded[Float; 32]` / `bounded[Int; 33]` in
-    /// `metrics.hl`). A name-only shadow retargeted those calls at
-    /// the user's declaration — the `print` capture of
-    /// `PRINTER_CLAIM`, in the layer below. Matching the receiver
-    /// type keeps the shadow to the calls the author's own type can
-    /// reach.
-    ///
-    /// The checker holds the identical rule
-    /// (`user_fn_shadows_bounded_intrinsic` in
-    /// `crates/hale-types/src/check.rs`), so `hale check` and `hale
-    /// build` resolve the call to the same fn.
-    pub(crate) fn user_fn_shadows_bounded_intrinsic(
-        &self,
-        name: &str,
-        args: &[Expr],
-    ) -> bool {
-        let Some(sig) = self.user_fns.get(name) else {
-            return false;
-        };
-        let Some(CodegenTy::Bounded(param_elem, param_cap)) =
-            sig.params.first()
-        else {
-            return false;
-        };
-        // Defaults form a suffix (declare-time rule), so the
-        // required arity is the leading run of non-defaulted params.
-        let required =
-            sig.defaults.iter().take_while(|d| d.is_none()).count();
-        if args.len() < required || args.len() > sig.params.len() {
-            return false;
-        }
-        matches!(
-            self.bounded_recv_spec(args),
-            Some((elem, cap))
-                if elem == **param_elem && cap == *param_cap
-        )
-    }
-
     /// GH #1951: before an intrinsic that writes the bounded local
     /// `recv` (`push(xs, …)`, `clear(xs)`), a local bound from a place
     /// takes its own copy, unless its flag says the frame owns it already
@@ -300,7 +235,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         let (nv, nty) = self.lower_expr(&args[1], scope)?;
         if nty != CodegenTy::Int {
             return Err(CodegenError::Unsupported(format!(
-                "truncate(f, n): n must be Int, got {}",
+                "f.truncate(n): n must be Int, got {}",
                 nty
             )));
         }
@@ -481,23 +416,21 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         }))
     }
 
-    /// The `or`-path entry: `push` / `at` / `set` written as a call
-    /// in the program's own text.
-    ///
-    /// GH #892: a declared `fn push` / `fn at` / `fn set` over this
-    /// receiver's own `bounded[T; N]` owns the name, so this yields
-    /// (`Ok(None)`) and `lower_fallible_call` resolves the call
-    /// through `user_fns` like any other.
+    /// The `or`-path entry: `xs.push(x)` / `xs.at(i)` / `xs.set(i, x)`,
+    /// the call the snapshot wrote for each (F.66: its callee `.push`,
+    /// `hale_syntax::bounded_ops`, the list its first argument). A
+    /// program's own `fn push` is never that callee, so it is called as
+    /// any fn is (`Ok(None)` for every other name).
     pub(crate) fn try_lower_bounded_fallible_intrinsic(
         &mut self,
-        name: &str,
+        callee: &str,
         args: &[Expr],
         scope: &Scope<'ctx>,
         call: NodeId,
     ) -> Result<Option<FallibleCallResult<'ctx>>, CodegenError> {
-        if self.user_fn_shadows_bounded_intrinsic(name, args) {
+        let Some(name) = hale_syntax::bounded_ops::op_of_name(callee) else {
             return Ok(None);
-        }
+        };
         let r = self.lower_bounded_fallible_intrinsic(name, args, scope, call)?;
         // GH #1951 item 3 (F.52): a `push` or `set` into a declared
         // optional list (`tags?: bounded[T; N]`) writes it, so its record's
@@ -511,15 +444,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         Ok(r)
     }
 
-    /// The intrinsic itself, with no shadow check.
+    /// The operation itself, by its name (`push`, `at`, `set`).
     ///
     /// `try_lower_collection_get` routes `f.get(i)` here directly:
     /// `get` is the method-position accessor of the chain source
-    /// protocol (spec/types.md § `bounded[T; N]`), typed by the
-    /// checker off the RECEIVER and not off any free-fn name, so a
-    /// program that declares `fn at` must not change what `.get(i)`
-    /// means. `call` is the call's id, which the owned-view column keys
-    /// what a `push` or `set` stores by (`BoundedStore`).
+    /// protocol (spec/types.md § `bounded[T; N]`), the same operation
+    /// as `f.at(i)`. `call` is the call's id, which the owned-view
+    /// column keys what a `push` or `set` stores by (`BoundedStore`).
     fn lower_bounded_fallible_intrinsic(
         &mut self,
         name: &str,
@@ -667,7 +598,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 let (iv, ity) = self.lower_expr(&args[1], scope)?;
                 if ity != CodegenTy::Int {
                     return Err(CodegenError::Unsupported(format!(
-                        "at(f, i): index must be Int, got {}",
+                        "f.at(i): index must be Int, got {}",
                         ity
                     )));
                 }
@@ -758,7 +689,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 let (iv, ity) = self.lower_expr(&args[1], scope)?;
                 if ity != CodegenTy::Int {
                     return Err(CodegenError::Unsupported(format!(
-                        "set(f, i, x): index must be Int, got {}",
+                        "f.set(i, x): index must be Int, got {}",
                         ity
                     )));
                 }

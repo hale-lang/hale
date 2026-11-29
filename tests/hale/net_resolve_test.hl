@@ -14,14 +14,14 @@ fn why(host: String) -> String {
     let mut kind = "ok";
     let empty: bounded[String; 32] = [];
     let none = std::net::resolve(host) or { kind = err.kind; empty };
-    std::test::assert_eq_int(count(none), 0, "a failed lookup answers nothing");
+    std::test::assert_eq_int(none.count(), 0, "a failed lookup answers nothing");
     return kind;
 }
 
 fn main() {
     // localhost: the loopback, in one family or both
     let local = std::net::resolve("localhost") or raise;
-    std::test::assert(count(local) >= 1, "localhost has an address");
+    std::test::assert(local.count() >= 1, "localhost has an address");
     std::test::assert(has(local, "127.0.0.1") || has(local, "::1"), "localhost is the loopback");
     for a in local {
         std::test::assert(
@@ -32,11 +32,11 @@ fn main() {
 
     // a literal is itself, an IPv6 one bracketed or bare
     let v4 = std::net::resolve("127.0.0.1") or raise;
-    std::test::assert_eq_int(count(v4), 1, "a literal is one address");
-    std::test::assert_eq_str(at(v4, 0) or "", "127.0.0.1", "an IPv4 literal is itself");
+    std::test::assert_eq_int(v4.count(), 1, "a literal is one address");
+    std::test::assert_eq_str(v4.at(0) or "", "127.0.0.1", "an IPv4 literal is itself");
     let v6 = std::net::resolve("[::1]") or raise;
-    std::test::assert_eq_int(count(v6), 1, "a bracketed literal is one address");
-    std::test::assert_eq_str(at(v6, 0) or "", "::1", "an IPv6 literal, unbracketed");
+    std::test::assert_eq_int(v6.count(), 1, "a bracketed literal is one address");
+    std::test::assert_eq_str(v6.at(0) or "", "::1", "an IPv6 literal, unbracketed");
 
     // an empty host names nothing, refused before any lookup
     std::test::assert_eq_str(why(""), "invalid", "an empty host is invalid");

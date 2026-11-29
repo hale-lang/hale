@@ -258,7 +258,7 @@ locus Shelf {
     fn list(q: ListQuery) -> Page {
         let mut page = Page { more: false };
         for item in self.items {
-            push(page.items, item) or { page.more = true; break; };
+            page.items.push(item) or { page.more = true; break; };
         }
         return page;
     }

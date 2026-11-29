@@ -5131,3 +5131,69 @@ is unbounded, and 2^32 terms of a 32-bit type take a second or two. *A
 per-element check of the `map` step with a wide sum*: correct, but the
 step's branch is still a side exit, so the motivating kernel would stay
 scalar.
+
+### F.66 — A `bounded` list's operations are its methods
+
+**Status: accepted and implemented (2026-11-27).**
+
+**Problem.** A `bounded[T; N]` list was used through six free
+intrinsics, `push(f, x)`, `at(f, i)`, `set(f, i, x)`, `count(f)`,
+`clear(f)` and `truncate(f, n)`, while every `@form` collection spells
+the same verbs as methods (`v.push(x)`, `v.clear()`), so one verb had
+two spellings depending on which collection held the data. The method
+form a newcomer types, `msg.tags.push("x")`, was refused with "no field
+\`push\` on \`bounded[String; 4]\`", which reads as though the list had
+no such operation. And because the intrinsics dispatched on their first
+argument's type, a program's own `fn count(xs: bounded[Int; 8])` needed
+a rule to win its calls (GH #892's shadow, keyed on element type and
+capacity so it could not capture the standard library's calls on lists
+of its own).
+
+**Decision.** The six operations are the list's methods:
+`f.push(x)`, `f.at(i)`, `f.set(i, x)`, `f.count()`, `f.clear()`,
+`f.truncate(n)`, on any list a program names (a field, a local, a
+parameter, a field of a field; a call's result for the operations that
+only read it), with the free form's semantics, fallibility, copy rules
+and diagnostics. `f.get(i)` stays, the one of them a fixed array answers
+too. The free form is removed with no deprecation window: a free call
+of one of the names that no `fn` of the program's answers is refused at
+the call, spelling the method (`push(d.tags, "x")` → `d.tags.push("x")`).
+The six names stay unreserved: a program's `fn count` of any parameters
+is called free, and a list's method is the operation whatever the
+program declares (no fn of a program's is called on a value, F.59).
+
+The check decides, as for a text value's receiver call (F.59): only it
+knows a receiver is a list (`v.push(x)` on a `@form(vec)` is the form's
+own method). It types `f.op(args)` as the operation and records it by
+the call's node id (`TypingRecord::bounded_calls`); the snapshot writes
+each recorded call as the call of the operation, the list its first
+argument and its callee the operation's name after a `.` (`.push`,
+`hale_syntax::bounded_ops`), which no program can spell, and types the
+program again. Every pass after the check and lowering read that call,
+so a method call is classified exactly as the free intrinsic was, and a
+user's `fn push` is never mistaken for it: the GH #892 shadow rule has
+nothing left to decide and is gone from the checker and from lowering.
+The bundled standard library, which no snapshot settles, writes its own
+lists' operations the same way when it is shaped
+(`receiver_calls::rewrite_stdlib_bounded`: a local or parameter declared
+as a list, or a field path ending in a field the library declares only
+as one), and the JSON and api codecs write their holders' operations
+when they are generated; `stdlib_bounded_calls_are_written` holds the
+library to what the check would decide.
+
+**What a program now gets.** `push(f, x)` and the other five free calls
+are a located type error naming the method. `make().push(x)` is refused
+as `push(make(), x)` was ("a call's result is no place to push into"),
+and a write through a `let` local still needs `let mut`. A free call on
+a record that holds a list names its field (`count(b)` → `b.items.count()`).
+In a generic body an operation is resolved per specialization, as the
+free form was (`r.xs.push(s)` with `r` of a type parameter).
+
+**Considered and rejected.** *Keeping both spellings.* Two spellings of
+one verb is the problem. *A deprecation window.* Pre-1.0 policy is to
+break directly with a migration note. *Rewriting `f.op(…)` before the
+check.* It cannot tell a list's `push` from a form's or a locus's.
+*Teaching each analysis the method form.* Each classifier of a call
+(the view bindings, the allocation survey and routing, the field
+retirement, the parameter-place writes, lowering) would need the rule
+twice; writing the call once keeps one.

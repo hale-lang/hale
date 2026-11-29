@@ -412,10 +412,16 @@ impl Walk<'_> {
 
     fn call(&mut self, callee: &Expr, args: &[Expr]) -> Vec<Src> {
         // A bare builtin name no binding shadows.
+        // A `bounded` list's operation is the call the snapshot wrote for
+        // it (F.66), under the operation's name.
         let builtin = match callee {
-            Expr::Ident(f) if self.resolve(&f.name).is_none() && !self.user_fn.is_some_and(|u| u(&f.name)) => {
-                Some(f.name.as_str())
-            }
+            Expr::Ident(f) => match hale_syntax::bounded_ops::op_of_name(&f.name) {
+                Some(op) => Some(op),
+                None if self.resolve(&f.name).is_none() && !self.user_fn.is_some_and(|u| u(&f.name)) => {
+                    Some(f.name.as_str())
+                }
+                None => None,
+            },
             _ => None,
         };
         let arg_sources: Vec<Vec<Src>> = args.iter().map(|a| self.expr(a)).collect();
@@ -581,7 +587,7 @@ mod tests {
     #[test]
     fn a_store_no_other_name_reaches_into_retires() {
         let src = "fn f(r: Row, n: Int) -> Int { let mut q = Row { }; let mut t = 0; let mut i = 0;
-            while i < n { q.tags = r.tags; t = t + count(q.tags) + len(q.label); i = i + 1; } return t; }";
+            while i < n { q.tags = r.tags; t = t + q.tags.count() + len(q.label); i = i + 1; } return t; }";
         assert_eq!(retiring(src, "f"), 1);
     }
 
@@ -601,18 +607,18 @@ mod tests {
     fn a_binding_read_from_the_field_holds_the_stores_in_its_scope() {
         // `t` is bound after the first store: the loop's are in its scope
         // (and the first, outside a loop, runs once)
-        let src = "fn f(r: Row) -> String { let mut q = Row { }; q.tags = r.tags; let t = at(q.tags, 0) or Tag { };
+        let src = "fn f(r: Row) -> String { let mut q = Row { }; q.tags = r.tags; let t = q.tags.at(0) or Tag { };
             let mut i = 0; while i < 3 { q.tags = r.tags; i = i + 1; } return t.name; }";
         assert_eq!(retiring(src, "f"), 0);
         // bound in the body after the store: out of scope at the next iteration's
         let src = "fn f(r: Row) -> Int { let mut q = Row { }; let mut n = 0; let mut i = 0;
-            while i < 3 { q.tags = r.tags; let t = at(q.tags, 0) or Tag { }; n = n + len(t.name); i = i + 1; } return n; }";
+            while i < 3 { q.tags = r.tags; let t = q.tags.at(0) or Tag { }; n = n + len(t.name); i = i + 1; } return n; }";
         assert_eq!(retiring(src, "f"), 1);
         // a `for` binder over the list
         let src = "fn f(r: Row) { let mut q = Row { }; for t in q.tags { q.tags = r.tags; println(t.name); } }";
         assert_eq!(retiring(src, "f"), 0);
         // a whole alias of the local
-        let src = "fn f(r: Row) -> Int { let mut q = Row { }; let w = q; q.tags = r.tags; return count(w.tags); }";
+        let src = "fn f(r: Row) -> Int { let mut q = Row { }; let w = q; q.tags = r.tags; return w.tags.count(); }";
         assert_eq!(retiring(src, "f"), 0);
     }
 
@@ -620,32 +626,32 @@ mod tests {
     fn a_place_a_read_value_lands_in_is_found_transitively() {
         // into another record declared before the loop, through a binding
         let src = "fn f(r: Row) -> String { let mut q = Row { }; let mut o = Row { }; let mut i = 0;
-            while i < 3 { q.tags = r.tags; let t = at(q.tags, 0) or Tag { }; let s = t.name; o.label = s; i = i + 1; } return o.label; }";
+            while i < 3 { q.tags = r.tags; let t = q.tags.at(0) or Tag { }; let s = t.name; o.label = s; i = i + 1; } return o.label; }";
         assert_eq!(retiring(src, "f"), 0);
         // pushed into an outer list
         let src = "type Rows { items: bounded[Row; 4]; }
             fn f(r: Row) -> Int { let mut rows = Rows { }; let mut i = 0;
-            while i < 3 { let mut q = Row { }; q.tags = r.tags; push(rows.items, q) or discard; i = i + 1; } return count(rows.items); }";
+            while i < 3 { let mut q = Row { }; q.tags = r.tags; rows.items.push(q) or discard; i = i + 1; } return rows.items.count(); }";
         assert_eq!(retiring(src, "f"), 0);
         // a callee handed the element and another record may write one into the other
         let src = "fn put(o: Row, t: Tag) { o.label = t.name; }
             fn f(r: Row) -> String { let mut q = Row { }; let mut o = Row { }; let mut i = 0;
-            while i < 3 { q.tags = r.tags; put(o, at(q.tags, 0) or Tag { }); i = i + 1; } return o.label; }";
+            while i < 3 { q.tags = r.tags; put(o, q.tags.at(0) or Tag { }); i = i + 1; } return o.label; }";
         assert_eq!(retiring(src, "f"), 0);
     }
 
     #[test]
     fn the_local_holding_a_read_value_elsewhere_never_retires() {
         let src = "fn f(r: Row) -> String { let mut q = Row { }; let mut i = 0;
-            while i < 3 { q.tags = r.tags; q.label = (at(q.tags, 0) or Tag { }).name; i = i + 1; } return q.label; }";
+            while i < 3 { q.tags = r.tags; q.label = (q.tags.at(0) or Tag { }).name; i = i + 1; } return q.label; }";
         assert_eq!(retiring(src, "f"), 0);
-        let src = "fn g(q: Row) -> Int { return count(q.tags); }
+        let src = "fn g(q: Row) -> Int { return q.tags.count(); }
             fn f(r: Row) -> Int { let mut q = Row { }; let mut n = 0; let mut i = 0;
             while i < 3 { q.tags = r.tags; n = n + g(q); i = i + 1; } return n; }";
         assert_eq!(retiring(src, "f"), 0);
         // writes within the field itself keep it the field's
         let src = "fn f(r: Row) { let mut q = Row { }; let mut i = 0;
-            while i < 3 { q.tags = r.tags; push(q.tags, at(q.tags, 0) or Tag { }) or discard; i = i + 1; } }";
+            while i < 3 { q.tags = r.tags; q.tags.push(q.tags.at(0) or Tag { }) or discard; i = i + 1; } }";
         assert_eq!(retiring(src, "f"), 1);
     }
 
@@ -660,7 +666,7 @@ mod tests {
     #[test]
     fn a_user_fn_named_like_a_reader_is_a_call() {
         // `count` here may write its argument's element into `o`
-        let src = "fn count(l: bounded[Tag; 4], o: Row) -> Int { o.label = (at(l, 0) or Tag { }).name; return 0; }
+        let src = "fn count(l: bounded[Tag; 4], o: Row) -> Int { o.label = (l.at(0) or Tag { }).name; return 0; }
             fn f(r: Row) -> String { let mut q = Row { }; let mut o = Row { }; let mut i = 0;
             while i < 3 { q.tags = r.tags; let _ = count(q.tags, o); i = i + 1; } return o.label; }";
         assert_eq!(retiring(src, "f"), 0);
@@ -670,7 +676,7 @@ mod tests {
     fn a_string_kept_through_to_string_or_a_writers_result_holds_the_stores() {
         // `to_string` of a String answers that String; `pop` the element
         // it took out
-        for kept in ["to_string((at(q.tags, 0) or Tag { }).name)", "(pop(q.tags) or Tag { }).name"] {
+        for kept in ["to_string((q.tags.at(0) or Tag { }).name)", "(pop(q.tags) or Tag { }).name"] {
             let src = format!(
                 "fn f(r: Row) -> String {{ let mut q = Row {{ }}; let mut k = \"\"; let mut i = 0;
                 while i < 3 {{ q.tags = r.tags; k = {kept}; i = i + 1; }} return k; }}"

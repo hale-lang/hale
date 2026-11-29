@@ -611,15 +611,33 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
     if names.is_empty() {
         return Vec::new();
     }
+    // GH #2217: an imported application's clauses read `program` as its
+    // own seed's declarations ([`imported_main_alias`]).
+    let imported_programs: Vec<String> = if names.contains(PROGRAM_GROUP) {
+        crate::entry::entry_row_in(programs)
+            .world()
+            .filter_map(|m| {
+                let (at, index) = m.index_in()?;
+                let TopDecl::Locus(l) = programs[at].items.get(index)? else { return None };
+                imported_main_alias(l).map(hale_syntax::ast::imported_program_group)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    names.extend(imported_programs.iter().map(String::as_str));
     let mut decls = DECLS.lock().unwrap_or_else(|e| e.into_inner());
     names
         .into_iter()
         .map(|name| {
             *decls.entry(name.to_string()).or_insert_with(|| {
                 let at = hale_syntax::Span::new(0, 0);
-                let members = match name.strip_suffix("::*") {
-                    Some(module) => vec![GroupMember {
-                        segments: module.split("::").map(|s| Ident::new(s.to_string(), at)).collect(),
+                let glob = name
+                    .strip_suffix("::*")
+                    .or_else(|| hale_syntax::ast::imported_program_alias(name));
+                let members = match glob {
+                    Some(prefix) => vec![GroupMember {
+                        segments: prefix.split("::").map(|s| Ident::new(s.to_string(), at)).collect(),
                         glob: true,
                         role: false,
                         span: at,
@@ -636,6 +654,50 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
             })
         })
         .collect()
+}
+
+/// The alias an imported `main locus` arrived under (`prog` for the
+/// application imported `as prog`), from the author spelling the
+/// import's renames record on it; `None` for the closing seed's own.
+fn imported_main_alias(l: &LocusDecl) -> Option<&str> {
+    if !l.imported {
+        return None;
+    }
+    l.display.as_deref()?.rsplit_once("::").map(|(alias, _)| alias)
+}
+
+/// GH #2217: a clause an imported `main locus` states, inline or by
+/// adopting a constitution, judged in that main's world, as its own
+/// check of its seed judges it. `program` is its seed's declarations,
+/// and a group name the clause leaves open (a POLICY seed's vocabulary,
+/// which is the adopter's to answer) is looked up in its seed, never in
+/// the importer's; one that seed does not declare stays undeclared.
+/// `adopted` is whether the clause came from a constitution: its own
+/// group names were bound where it was declared, and only the open ones
+/// are the adopter's.
+fn in_imported_world(
+    c: &mut ClaimDecl,
+    alias: &str,
+    adopted: bool,
+    import_renames: &[(Vec<String>, String)],
+) {
+    for g in c.form.group_operands_mut() {
+        if g.name == PROGRAM_GROUP {
+            g.name = hale_syntax::ast::imported_program_group(alias);
+            continue;
+        }
+        let open = adopted
+            && !hale_syntax::ast::is_implicit_group_name(&g.name)
+            && !g.name.starts_with("__");
+        if !open {
+            continue;
+        }
+        let key = [alias.to_string(), g.name.clone()];
+        g.name = match import_renames.iter().find(|(segs, _)| segs.as_slice() == key) {
+            Some((_, mangled)) => mangled.clone(),
+            None => hale_syntax::ast::unbound_group_sentinel(alias, &g.name),
+        };
+    }
 }
 
 /// Whether `g` is one of [`implicit_group_decls`]' rows rather than a
@@ -705,13 +767,32 @@ pub(crate) fn enumerate_clauses<'a>(
     // this walk's.
     let entry = crate::entry::entry_row_in(programs);
     let has_main = entry.closes_a_world();
+    // GH #2217: an imported application's adoptions, by the alias its
+    // seed arrived under, expanded apart from the closing world's.
+    let mut imported_adopts: Vec<(&str, Vec<Ident>)> = Vec::new();
     for m in entry.world() {
         let Some((at, index)) = m.index_in() else { continue };
         let Some(TopDecl::Locus(l)) = programs[at].items.get(index) else { continue };
+        let alias = imported_main_alias(l);
         for member in &l.members {
             if let LocusMember::Claims(cb) = member {
-                claims.extend(cb.entries.iter().cloned());
-                adopts.extend(cb.adopts.iter().cloned());
+                match alias {
+                    Some(alias) => {
+                        // Reported as `alias::claim`, as its adopted
+                        // clauses are: two imported applications may each
+                        // state a law of one name, each in its own world.
+                        claims.extend(cb.entries.iter().cloned().map(|mut c| {
+                            in_imported_world(&mut c, alias, false, import_renames);
+                            c.name.name = format!("{alias}::{}", c.name.name);
+                            c
+                        }));
+                        imported_adopts.push((alias, cb.adopts.clone()));
+                    }
+                    None => {
+                        claims.extend(cb.entries.iter().cloned());
+                        adopts.extend(cb.adopts.iter().cloned());
+                    }
+                }
             }
         }
     }
@@ -719,7 +800,7 @@ pub(crate) fn enumerate_clauses<'a>(
     // set. Authoring is shared, evaluation is not — every clause is
     // checked HERE, against this entrypoint's closed world.
     let mut adoption = AdoptionInfo::default();
-    let origins = expand_adoptions(
+    let mut origins = expand_adoptions(
         &consts,
         &adopts,
         &lib_adopts,
@@ -728,6 +809,24 @@ pub(crate) fn enumerate_clauses<'a>(
         &mut diags,
         &mut adoption,
     );
+    // GH #2217: an imported application's adopted law is its own: judged
+    // in its world (`in_imported_world`), and named as a library-tier
+    // clause is, `alias::claim`, as its inline clauses are, so the
+    // importer adopting the same constitution keeps both, each judged in
+    // its own world.
+    for (alias, adopts) in imported_adopts {
+        let mut adopted: Vec<ClaimDecl> = Vec::new();
+        let theirs = expand_adoptions(&consts, &adopts, &[], env, &mut adopted, &mut diags, &mut adoption);
+        for mut c in adopted {
+            in_imported_world(&mut c, alias, true, import_renames);
+            let origin = theirs.get(&c.name.name).cloned();
+            c.name.name = format!("{alias}::{}", c.name.name);
+            if let Some(o) = origin {
+                origins.insert(c.name.name.clone(), o);
+            }
+            claims.push(c);
+        }
+    }
     for cb in top_blocks {
         // The seed merge flattens imported items into the closing
         // program, so position cannot tell the tiers apart — the

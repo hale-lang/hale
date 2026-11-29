@@ -1,0 +1,7 @@
+// The peer test of the application that states its law inline.
+import "../proginline" as prog;
+import "../dep" as dep;
+
+fn test_a_peer() {
+    std::test::assert(dep::touch(1) == 2, "the peer touched the store");
+}

@@ -1,0 +1,12 @@
+// A test of the application that leaves the law's open group
+// undeclared. The test declares a group of that name; it is not the
+// adopter, so it does not answer the application's law.
+import "../progmiss" as prog;
+
+fn helper(x: Int) -> Int { return x; }
+
+group quiet_part = { helper };
+
+fn test_nothing() {
+    std::test::assert(helper(1) == 1, "helper");
+}

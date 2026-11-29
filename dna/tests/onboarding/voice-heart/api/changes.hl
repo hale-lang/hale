@@ -63,8 +63,7 @@ locus Changes {
         let mut out = ChangeReadList { };
         let mut last = "";
         for c in rows.rows {
-            push(
-                out.data,
+            out.data.push(
                 ChangeRead {
                     id: c.id,
                     at: c.at,
@@ -114,7 +113,7 @@ fn change_of_read(c: ChangeRead) -> Change fallible(ApiError) {
 fn change_list_of_read(l: ChangeReadList) -> ChangeList fallible(ApiError) {
     let mut out = ChangeList { has_next_cursor: l.has_next_cursor, next_cursor: l.next_cursor };
     for c in l.data {
-        push(out.data, change_of_read(c) or raise) or discard;
+        out.data.push(change_of_read(c) or raise) or discard;
     }
     return out;
 }

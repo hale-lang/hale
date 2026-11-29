@@ -711,9 +711,9 @@ locus H {
         let b = Buf { };
         for i in [0, 1] {
             let s = self.f.s;
-            if i == 1 { self.put(); } else { push(b.vals, s) or raise; }
+            if i == 1 { self.put(); } else { b.vals.push(s) or raise; }
         }
-        return at(b.vals, 0) or "none";
+        return b.vals.at(0) or "none";
     }
     fn vec_push() -> String {
         for i in [0, 1] {
@@ -726,9 +726,9 @@ locus H {
     fn straight_bounded() -> String {
         let b = Buf { };
         let s = self.f.s;
-        push(b.vals, s) or raise;
+        b.vals.push(s) or raise;
         self.put();
-        return at(b.vals, 0) or "none";
+        return b.vals.at(0) or "none";
     }
 }
 fn main() {

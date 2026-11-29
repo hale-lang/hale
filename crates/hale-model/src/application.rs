@@ -213,6 +213,16 @@ pub struct Analyses {
     /// reachability judgment walks this to reason about paths that
     /// leave user code and come back. Sorted by (from, site).
     pub stdlib_absorption: Vec<StdlibAbsorption>,
+    /// GH #2220: what a locus literal of a program's fn runs, one entry
+    /// per literal, in the shape of [`StdlibAbsorption`]: `site` places
+    /// it among its fn's call sites (the number of calls written before
+    /// it), node 0 is the build (`Reads { }`), whose events are the
+    /// locus's lifecycle hooks and what its `params` defaults and
+    /// `birth_check` evaluate. A `forbid reaches` walk takes the literal
+    /// as a step to node 0. Kept apart from the absorption, whose laws
+    /// (one dispatch per call site, every re-emergence a `ViaStdlib`
+    /// row) are about calls, and a literal is none.
+    pub constructions: Vec<StdlibAbsorption>,
 }
 
 /// One user call site whose callee is a stdlib body (or a stdlib

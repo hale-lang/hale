@@ -158,7 +158,8 @@ main locus Org {
   fn-grained: a locus member projects to all of its methods and
   lifecycle hooks, which only ever *adds* sources and
   sinks (the conservative direction). Edges are the resolved call
-  graph (stdlib bodies merged, handle-method calls resolved) and the
+  graph (stdlib bodies merged, handle-method calls resolved), the
+  construction a locus literal runs, and the
   declared bus graph (a publish site composes with every subscriber
   of its subject, wildcard subscribers included). A publish inside a
   stdlib body composes the same way, with the program's subscribers and
@@ -179,12 +180,30 @@ main locus Org {
   the **full composition** — more edges, conservative. `bus`
   composes publish sites in the visited fn's own body; the default
   (with `calls`) is the sound transitive closure.
+- **A locus literal is a step** (GH #2220): building a locus runs
+  its `params` defaults (the literals they build among them), its
+  `birth_check`, its `birth` and `run`, and, when it goes, its `drain`
+  and `dissolve`, none of which a call edge of the building body
+  names. A walk takes the literal as a step to a vertex of its own,
+  spelled as the literal is written, whose edges are those: `forbid
+  reaches(f, effects(env))` over `fn f() { let r = Reads { }; }` is
+  violated with `` `f` -> `Reads { }` -> `Reads::birth` `` when
+  `Reads`'s `birth` reads the environment. A literal of an imported
+  seed's locus, or of a stdlib one (`std::http::BodyReader { … }`), is
+  the same step. (A literal used to add no edge, so a fn that built a
+  locus whose `birth` read a vault held a claim forbidding it.) A
+  stdlib locus's `params` defaults are not read; an owner's `accept`,
+  which the build also runs, is the owner's. The step is `forbid
+  reaches`'s: a fn's inferred effects (`@effects`, the manifest) and
+  the counting judgments (`bound`) do not yet follow it, and the
+  topology artifact records it in no relation.
 - **The built-in group `program`** (2026-10-19, for the
   standard-practices pack, #1591): every fn-bearing declaration (locus,
   free fn) of the closing entrypoint's own seed, and none of an
   imported seed's. It needs no declaration and resolves in the world
   that evaluates the clause, so a constitution naming it reads each
-  adopting entrypoint's own declarations. A program declaring a group
+  adopting entrypoint's own declarations; an imported main's clause
+  reads that main's seed's (§ Constitutions, GH #2217). A program declaring a group
   named `program` is an error: a second meaning under the name would
   change every law that cites it.
 - **A stdlib module as a member** (same date): `std::m::*` names every
@@ -1061,6 +1080,26 @@ nothing but that main. A POLICY seed's constitution is the one
 exception, and by design: it closes no world, so its group
 vocabulary is the adopting entrypoint's to declare (below, "Groups
 are not implied").
+
+**An imported main's law is judged in its own world** (GH #2217).
+The adopting entrypoint of a constitution an imported main adopts is
+that main, not the importer: the clauses it adopts, and its inline
+ones, read the built-in `program` as the declarations of the seed the
+main was imported from (`alias::program` in a diagnostic, the group
+of the one member `alias::*`), and a group a policy seed's
+constitution leaves open is answered by that seed's declaration, never
+the importer's; one that seed does not declare is an unknown-group
+error, whatever the importer declares. Its clauses, inline or
+adopted, report as `alias::claim`, as a library-tier clause does, so
+an importer adopting the same constitution keeps both, and two imported
+applications may each state a law of one name, each judged in its own
+world. A test
+that plays an application's peers therefore holds the application's
+law, and a test of an application that breaks it still fails. (The law
+used to be judged as the importer's: a peer test broke it, an
+application declaring its open groups could not be tested through an
+import, and a test of an application whose own code broke its law
+passed.)
 
 ## Constitutions — one authored claimset, many closed worlds (GH #409)
 

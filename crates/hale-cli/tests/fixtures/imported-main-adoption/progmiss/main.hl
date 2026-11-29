@@ -1,0 +1,14 @@
+// The application leaves the law's open group undeclared.
+import "../law" as law;
+
+fn compute(x: Int) -> Int { return x * 2; }
+
+main locus Prog {
+    params { n: Int = 0; }
+    claims { adopt ProgLaw; }
+}
+
+fn main() {
+    Prog { };
+    println(compute(2));
+}

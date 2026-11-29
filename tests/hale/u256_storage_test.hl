@@ -44,7 +44,7 @@ locus Sink {
     params { got: String = ""; }
     bus { subscribe Transfers as h; }
     fn h(t: Transfer) {
-        let first = at(t.batch, 0) or U256::from_int(0);
+        let first = t.batch.at(0) or U256::from_int(0);
         self.got = t.from + " " + to_string(t.amount) + " " + to_string(t.delta) + " "
             + to_string(first);
     }
@@ -54,7 +54,7 @@ locus Source {
     bus { publish Transfers; }
     birth() {
         let t = Transfer { from: "a", amount: U256::max(), delta: I256::min() };
-        push(t.batch, U256::max() - U256::from_int(1)) or raise;
+        t.batch.push(U256::max() - U256::from_int(1)) or raise;
         Transfers <- t;
     }
 }
@@ -117,17 +117,17 @@ fn main() {
 
     // a bounded buffer and a fixed array
     let bag = Bag { };
-    push(bag.items, U256::from_int(1)) or raise;
-    push(bag.items, U256::max()) or raise;
-    push(bag.items, U256::from_int(3)) or raise;
-    push(bag.signed, I256::min()) or raise;
-    std::test::assert_eq_int(count(bag.items), 3, "three pushed");
+    bag.items.push(U256::from_int(1)) or raise;
+    bag.items.push(U256::max()) or raise;
+    bag.items.push(U256::from_int(3)) or raise;
+    bag.signed.push(I256::min()) or raise;
+    std::test::assert_eq_int(bag.items.count(), 3, "three pushed");
     let mut sum = U256::from_int(0);
     for x in bag.items {
         sum = sum + x % U256::from_int(1000);
     }
     std::test::assert(sum == U256::from_int(939), "each element read back (max % 1000 is 935)");
-    let s0 = at(bag.signed, 0) or I256::from_int(0);
+    let s0 = bag.signed.at(0) or I256::from_int(0);
     std::test::assert(s0 == I256::min(), "a signed element");
     let w = Words { w: [U256::from_int(1), U256::max(), U256::from_int(2)] };
     std::test::assert(

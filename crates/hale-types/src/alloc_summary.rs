@@ -1097,6 +1097,12 @@ pub struct FnSummary {
     /// predicate over call edges alone can never see them. Today:
     /// `Topic <- value` publishes and locus instantiations.
     pub effect_sites: Vec<EffectSite>,
+    /// GH #2220: the locus literals of this fn's own body, each by the
+    /// locus it builds as the summary keys it (a bare name, an imported
+    /// seed's mangled name, a stdlib locus's). Building a locus runs its `params` defaults and
+    /// its lifecycle hooks, which no call edge of the body names: a
+    /// walk that judges what a fn reaches follows these too.
+    pub builds: Vec<BuildSite>,
     /// The `violate` statements of this fn's own body, by the closure
     /// each names and its span: what the
     /// may-violate inference ([`crate::violate_fallible`]) starts from.
@@ -1198,6 +1204,15 @@ impl FnSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectSite {
     pub kind: EffectSiteKind,
+    pub loop_depth: u32,
+    pub span: Span,
+}
+
+/// GH #2220: a locus literal ([`FnSummary::builds`]): the locus it
+/// builds, under the name the summary keys its rows by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildSite {
+    pub locus: String,
     pub loop_depth: u32,
     pub span: Span,
 }
@@ -1625,7 +1640,10 @@ impl AllocSummary {
             // A call into the copy is unresolved alone, so it returns
             // nothing the program alone knows of.
             let call_results = f.call_results.iter().filter(|r| !copy(&r.callee)).cloned().collect();
-            fns.insert(f.key.clone(), FnSummary { calls, call_results, ..f.clone() });
+            // A literal of a locus only the copy declares builds nothing the
+            // program alone knows of.
+            let builds = f.builds.iter().filter(|b| self.own_locus_of(&b.locus, runtime_own)).cloned().collect();
+            fns.insert(f.key.clone(), FnSummary { calls, call_results, builds, ..f.clone() });
         }
         // The program alone numbers its function-value dispatches after
         // all of its interface dispatches, each in the fns' order.
@@ -3534,6 +3552,7 @@ pub fn summarize_within(
             locals: vec![params.iter().map(|p| (p.clone(), Local::Unresolved)).collect()],
             sites: Vec::new(),
             effect_sites: Vec::new(),
+            builds: Vec::new(),
             violates: Vec::new(),
             locus_types: &locus_type_names,
             calls: Vec::new(),
@@ -3608,6 +3627,7 @@ pub fn summarize_within(
                 calls: w.calls,
                 loops: w.loops,
                 effect_sites: w.effect_sites,
+                builds: w.builds,
                 violates: w.violates,
                 fn_params: fn_params.to_vec(),
                 hot,
@@ -5384,6 +5404,28 @@ fn slot_locus(
     }
 }
 
+/// GH #2220: the locus a literal builds, as the summary keys it: a bare
+/// name, an imported seed's `alias::Name` through the import renames, or
+/// a stdlib path. Unlike [`slot_locus`], a path that is none of these
+/// builds nothing: a stdlib path never falls back to a program locus of
+/// its last segment's name (`std::io::tcp::Stream` is not a program's
+/// `Stream`).
+fn built_locus(
+    path: &hale_syntax::ast::QualifiedName,
+    locus_types: &BTreeSet<String>,
+    renames: &BTreeMap<String, String>,
+) -> Option<String> {
+    let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+    let name = match segs.as_slice() {
+        [one] => one.to_string(),
+        _ => match renames.get(&segs.join("::")) {
+            Some(mangled) => mangled.clone(),
+            None => crate::stdlib_bodies::mangled_locus_name(&segs)?.to_string(),
+        },
+    };
+    locus_types.contains(&name).then_some(name)
+}
+
 /// The loci a struct-literal expression instantiates, nested literals
 /// included (a param field's default).
 fn literal_loci(e: &Expr, locus_types: &BTreeSet<String>, out: &mut BTreeSet<String>) {
@@ -5805,6 +5847,8 @@ struct Walker<'a> {
     sites: Vec<AllocSite>,
     /// GH #265: syntactic effect sites (publish / spawn).
     effect_sites: Vec<EffectSite>,
+    /// GH #2220: the locus literals ([`FnSummary::builds`]).
+    builds: Vec<BuildSite>,
     /// The body's `violate` statements ([`FnSummary::violates`]).
     violates: Vec<(String, Span)>,
     /// GH #265: declared locus type names — a struct literal of one
@@ -7457,6 +7501,12 @@ impl<'a> Walker<'a> {
                 if let Some(l) = struct_locus(path, self.locus_types) {
                     self.starts.insert(l);
                 }
+                // GH #2220: what the literal builds, an imported seed's
+                // locus included (`slot_locus` reads it through the
+                // import renames).
+                if let Some(l) = built_locus(path, self.locus_types, self.rename_map) {
+                    self.builds.push(BuildSite { locus: l, loop_depth: depth, span: *span });
+                }
                 if self.locus_types.contains(&name) {
                     // GH #265: locus instantiation — an effect in its
                     // own right (arena create, possibly a thread or
@@ -7718,7 +7768,12 @@ impl<'a> Walker<'a> {
         let mut computed = false;
         let resolved = match callee {
             Expr::Ident(id) => {
-                if let Some(key) = self.own_fn(&id.name) {
+                // A `bounded` list's operation, the call the snapshot wrote
+                // for it (F.66), by the operation's name, as a cursor is
+                // `at` below.
+                if let Some(op) = hale_syntax::bounded_ops::op_of_name(&id.name) {
+                    Callee::Unresolved(op.to_string())
+                } else if let Some(key) = self.own_fn(&id.name) {
                     Callee::Resolved(key)
                 } else if crate::check::BARE_BUILTIN_CALLEES.contains(&id.name.as_str()) {
                     Callee::Unresolved(id.name.clone())
@@ -8575,9 +8630,12 @@ pub(crate) mod tests {
     }
 
     /// [`minted`], the parsed program handed to `edit` before the mint.
-    fn minted_with(src: &str, edit: impl FnOnce(&mut Program)) -> (Program, crate::snapshot::Snapshot) {
+    pub(crate) fn minted_with(src: &str, edit: impl FnOnce(&mut Program)) -> (Program, crate::snapshot::Snapshot) {
         let mut program = parse_source(src).expect("parse");
         edit(&mut program);
+        // F.66: its `bounded` list operations written as a load writes them
+        // (minted to be walked)
+        crate::view_bindings::tests::settle_bounded(&mut program, "app.hl");
         let ids = crate::snapshot::mint([("app.hl", &mut program)], &[]);
         (program, ids)
     }

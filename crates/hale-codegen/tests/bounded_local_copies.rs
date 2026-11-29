@@ -62,13 +62,13 @@ fn the_reported_program_keeps_both_values() {
         fn main() {
             let mut l = L { };
             let mut y = In { };
-            push(l.list, y) or discard;
+            l.list.push(y) or discard;
             y.k = 2;
-            let a = at(l.list, 0) or In { };
+            let a = l.list.at(0) or In { };
             println(f"after y.k=2: list[0].k = {a.k}");
-            let mut x = at(l.list, 0) or In { };
+            let mut x = l.list.at(0) or In { };
             x.k = 5;
-            set(l.list, 0, x) or discard;
+            l.list.set(0, x) or discard;
             println(f"after set: y.k = {y.k}");
         }
     "#;
@@ -94,55 +94,55 @@ fn a_record_element_is_the_lists_own() {
             // push of a local used after: the write stays in the local.
             let mut l = L {{ }};
             let mut y = In {{ k: 1, s: "one" }};
-            push(l.list, y) or discard;
+            l.list.push(y) or discard;
             y.k = 2;
             y.s = "two";
-            let a = at(l.list, 0) or In {{ }};
+            let a = l.list.at(0) or In {{ }};
             println(f"push {{a.k}} {{a.s}} {{y.k}}");
             // set of a local used after.
             let mut z = In {{ k: 3, s: "three" }};
-            set(l.list, 0, z) or discard;
+            l.list.set(0, z) or discard;
             z.k = 4;
-            let b = at(l.list, 0) or In {{ }};
+            let b = l.list.at(0) or In {{ }};
             println(f"set {{b.k}} {{b.s}} {{z.k}}");
             // the element read, written and set back leaves `z` alone; a
             // write with no set back leaves the element alone.
-            let mut x = at(l.list, 0) or In {{ }};
+            let mut x = l.list.at(0) or In {{ }};
             x.k = 30;
-            set(l.list, 0, x) or discard;
-            let mut w = at(l.list, 0) or In {{ }};
+            l.list.set(0, x) or discard;
+            let mut w = l.list.at(0) or In {{ }};
             w.k = 99;
-            let c = at(l.list, 0) or In {{ }};
+            let c = l.list.at(0) or In {{ }};
             println(f"back {{c.k}} {{z.k}}");
             // one local pushed twice: two blocks.
             let t = In {{ k: 7 }};
-            push(l.list, t) or discard;
-            push(l.list, t) or discard;
-            let mut e = at(l.list, 1) or In {{ }};
+            l.list.push(t) or discard;
+            l.list.push(t) or discard;
+            let mut e = l.list.at(1) or In {{ }};
             e.k = 70;
-            set(l.list, 1, e) or discard;
-            let f = at(l.list, 2) or In {{ }};
+            l.list.set(1, e) or discard;
+            let f = l.list.at(2) or In {{ }};
             println(f"twice {{f.k}} {{t.k}}");
             // through a fn that hands its parameter back.
             let mut p = In {{ }};
-            push(l.list, id(p)) or discard;
+            l.list.push(id(p)) or discard;
             p.k = 6;
-            let g = at(l.list, 3) or In {{ }};
+            let g = l.list.at(3) or In {{ }};
             println(f"through {{g.k}}");
             // another list's element.
             let mut m = L {{ }};
-            push(m.list, at(l.list, 0) or In {{ }}) or discard;
-            let mut q = at(m.list, 0) or In {{ }};
+            m.list.push(l.list.at(0) or In {{ }}) or discard;
+            let mut q = m.list.at(0) or In {{ }};
             q.k = 77;
-            set(m.list, 0, q) or discard;
-            let r = at(l.list, 0) or In {{ }};
+            m.list.set(0, q) or discard;
+            let r = l.list.at(0) or In {{ }};
             println(f"other {{r.k}}");
             // a local pushed in a loop it was bound before.
             let mut v = In {{ }};
             let mut lv = L {{ }};
-            for i in 0..3 {{ push(lv.list, v) or discard; }}
+            for i in 0..3 {{ lv.list.push(v) or discard; }}
             v.k = 11;
-            let s0 = at(lv.list, 0) or In {{ }};
+            let s0 = lv.list.at(0) or In {{ }};
             println(f"loop {{s0.k}}");
         }}
         "#
@@ -162,28 +162,28 @@ fn a_nested_record_element_is_copied_deeply() {
         fn main() {{
             let mut lo = LO {{ }};
             let mut o = Out {{ n: 1 }};
-            push(lo.list, o) or discard;
+            lo.list.push(o) or discard;
             o.inner.k = 3;
             o.inner.s = "x";
-            let a = at(lo.list, 0) or Out {{ }};
+            let a = lo.list.at(0) or Out {{ }};
             println(f"push {{a.inner.k}} '{{a.inner.s}}'");
             let mut p = Out {{ n: 2 }};
             p.inner.k = 5;
-            set(lo.list, 0, p) or discard;
+            lo.list.set(0, p) or discard;
             p.inner.k = 6;
-            let b = at(lo.list, 0) or Out {{ }};
+            let b = lo.list.at(0) or Out {{ }};
             println(f"set {{b.inner.k}} {{p.inner.k}}");
             // a literal holding a local's block.
             let mut y = In {{ }};
-            push(lo.list, Out {{ inner: y }}) or discard;
+            lo.list.push(Out {{ inner: y }}) or discard;
             y.k = 4;
-            let c = at(lo.list, 1) or Out {{ }};
+            let c = lo.list.at(1) or Out {{ }};
             println(f"literal {{c.inner.k}}");
             // a nested write through an element read and set back.
-            let mut x = at(lo.list, 0) or Out {{ }};
+            let mut x = lo.list.at(0) or Out {{ }};
             x.inner.k = 50;
-            set(lo.list, 0, x) or discard;
-            let d = at(lo.list, 0) or Out {{ }};
+            lo.list.set(0, x) or discard;
+            let d = lo.list.at(0) or Out {{ }};
             println(f"back {{d.inner.k}} {{p.inner.k}}");
         }}
         "#
@@ -203,31 +203,31 @@ fn string_and_bytes_elements_keep_their_values() {
                 // from the locus's arena: a same-length store overwrites
                 // the field's bytes in place, which a shared element saw.
                 let mut ls = LS {{ }};
-                push(ls.list, self.name) or discard;
+                ls.list.push(self.name) or discard;
                 self.name = "wxyz";
-                push(ls.list, self.name) or discard;
+                ls.list.push(self.name) or discard;
                 self.name = "lmno";
-                println("held " + (at(ls.list, 0) or "") + " " + (at(ls.list, 1) or ""));
+                println("held " + (ls.list.at(0) or "") + " " + (ls.list.at(1) or ""));
             }}
         }}
         fn main() {{
             let mut ls = LS {{ }};
             let mut s = "hello";
-            push(ls.list, s) or discard;
+            ls.list.push(s) or discard;
             s = "world";
-            set(ls.list, 0, s) or discard;
-            push(ls.list, f"lit-{{s}}") or discard;
+            ls.list.set(0, s) or discard;
+            ls.list.push(f"lit-{{s}}") or discard;
             s = "after";
-            println("strings " + (at(ls.list, 0) or "") + " " + (at(ls.list, 1) or "") + " " + s);
+            println("strings " + (ls.list.at(0) or "") + " " + (ls.list.at(1) or "") + " " + s);
             let mut lb = LB {{ }};
             let mut b = std::bytes::from_string("abc");
-            push(lb.list, b) or discard;
+            lb.list.push(b) or discard;
             b = std::bytes::from_string("xyzw");
-            set(lb.list, 0, b) or discard;
-            push(lb.list, std::bytes::from_string("q")) or discard;
+            lb.list.set(0, b) or discard;
+            lb.list.push(std::bytes::from_string("q")) or discard;
             b = std::bytes::from_string("");
-            let b0 = at(lb.list, 0) or std::bytes::from_string("");
-            let b1 = at(lb.list, 1) or std::bytes::from_string("");
+            let b0 = lb.list.at(0) or std::bytes::from_string("");
+            let b1 = lb.list.at(1) or std::bytes::from_string("");
             println(f"bytes {{len(b0)}} {{std::bytes::read_u8(b0, 0) or 0}} {{len(b1)}} {{len(b)}}");
             let h = Held {{ }};
         }}
@@ -269,44 +269,44 @@ fn a_value_nothing_else_names_is_not_copied() {
         type L { list: bounded[In; 4]; }
         fn main() {
             let mut l = L { };
-            push(l.list, In { }) or discard;
+            l.list.push(In { }) or discard;
             let mut i = 0;
             let _0 = std::process::dump_arena_residency();
-            while i < 1000 { clear(l.list); push(l.list, In { k: i }) or discard; i = i + 1; }
+            while i < 1000 { l.list.clear(); l.list.push(In { k: i }) or discard; i = i + 1; }
             let _1 = std::process::dump_arena_residency();
-            while i < 2000 { set(l.list, 0, In { k: i }) or discard; i = i + 1; }
+            while i < 2000 { l.list.set(0, In { k: i }) or discard; i = i + 1; }
             let _2 = std::process::dump_arena_residency();
             while i < 3000 {
-                clear(l.list);
+                l.list.clear();
                 let mut y = In { k: i };
                 y.k = y.k + 1;
-                push(l.list, y) or discard;
+                l.list.push(y) or discard;
                 i = i + 1;
             }
             let _3 = std::process::dump_arena_residency();
             while i < 4000 {
-                clear(l.list);
+                l.list.clear();
                 let mut y = In { k: i };
-                push(l.list, y) or discard;
+                l.list.push(y) or discard;
                 y.k = 0;
                 i = i + 1;
             }
             let _4 = std::process::dump_arena_residency();
             while i < 5000 {
-                let mut x = at(l.list, 0) or In { };
+                let mut x = l.list.at(0) or In { };
                 x.k = i;
-                set(l.list, 0, x) or discard;
+                l.list.set(0, x) or discard;
                 i = i + 1;
             }
             let _5 = std::process::dump_arena_residency();
             while i < 6000 {
-                let mut x = at(l.list, 0) or In { };
+                let mut x = l.list.at(0) or In { };
                 x.k = i;
                 i = i + 1;
             }
             let _6 = std::process::dump_arena_residency();
-            let last = at(l.list, 0) or In { };
-            println(f"{count(l.list)} {last.k}");
+            let last = l.list.at(0) or In { };
+            println(f"{l.list.count()} {last.k}");
         }
     "#;
     let (out, stderr) = run("residency", src, &[("LOTUS_ARENA_RESIDENCY", "1")]);
@@ -339,7 +339,7 @@ fn set_back_cost(name: &str, setup: &str, body: &str, after: &str) -> (u64, Stri
         type L {{ n: Int = 0; list: bounded[In; 4]; }}
         fn main() {{
             let mut l = L {{ }};
-            for j in 0..4 {{ push(l.list, In {{ k: j, s: "s" }}) or discard; }}
+            for j in 0..4 {{ l.list.push(In {{ k: j, s: "s" }}) or discard; }}
             {setup}
             let mut i = 0;
             let _0 = std::process::dump_arena_residency();
@@ -359,17 +359,17 @@ fn set_back_cost(name: &str, setup: &str, body: &str, after: &str) -> (u64, Stri
 fn a_slot_set_back_on_a_local_list_costs_at_most_the_writes_copy() {
     // The shape #1917 keeps in the element: the set adds no copy of its
     // own (`BoundedStore::Moved`), and the write none either.
-    let read = r#"for j in 0..4 { let e = at(l.list, j) or In { }; print(f"{e.k} "); } println("");"#;
-    let body = "let q = i % 4; let mut x = at(l.list, q) or In { }; x.k = x.k + 1; set(l.list, q, x) or discard;";
+    let read = r#"for j in 0..4 { let e = l.list.at(j) or In { }; print(f"{e.k} "); } println("");"#;
+    let body = "let q = i % 4; let mut x = l.list.at(q) or In { }; x.k = x.k + 1; l.list.set(q, x) or discard;";
     let (kept, out) = set_back_cost("setback_kept", "", body, read);
     assert_eq!(out, "250 251 252 253 \n", "kept");
     assert!(kept < 1000, "the set back #1917 keeps copies nothing: {kept}");
     // The same loop on a list whose local is read whole (#1917 refuses):
     // the write copies the element, the set stores that copy as it is.
-    let whole = "let c = l; println(count(c.list));";
+    let whole = "let c = l; println(c.list.count());";
     let (copied, out) = set_back_cost("setback_whole", whole, body, read);
     assert_eq!(out, "4\n250 251 252 253 \n", "whole");
-    let no_set = "let q = i % 4; let mut x = at(l.list, q) or In { }; x.k = x.k + 1; l.n = x.k;";
+    let no_set = "let q = i % 4; let mut x = l.list.at(q) or In { }; x.k = x.k + 1; l.n = x.k;";
     let (write_only, _) = set_back_cost("setback_write_only", whole, no_set, read);
     assert!(copied >= 16000, "the refused shape copies at the write: {copied}");
     assert!(copied.abs_diff(write_only) < 1000, "the set adds nothing to the write's copy: {copied} vs {write_only}");
@@ -388,50 +388,50 @@ fn shapes_a_local_list_now_shares_with_no_one_keep_their_values() {
             // a local's value pushed in, and read after
             let mut l = L { };
             let mut y = In { k: 1 };
-            push(l.list, y) or discard;
-            let mut x = at(l.list, 0) or In { };
+            l.list.push(y) or discard;
+            let mut x = l.list.at(0) or In { };
             x.k = 10;
-            set(l.list, 0, x) or discard;
-            let a = at(l.list, 0) or In { };
+            l.list.set(0, x) or discard;
+            let a = l.list.at(0) or In { };
             println(f"pushed local: {a.k} {y.k}");
             // a record's field pushed in
             let mut l2 = L { };
             let r = R { inner: In { k: 2 } };
-            push(l2.list, r.inner) or discard;
-            let mut x2 = at(l2.list, 0) or In { };
+            l2.list.push(r.inner) or discard;
+            let mut x2 = l2.list.at(0) or In { };
             x2.k = 20;
-            set(l2.list, 0, x2) or discard;
-            let b = at(l2.list, 0) or In { };
+            l2.list.set(0, x2) or discard;
+            let b = l2.list.at(0) or In { };
             println(f"pushed field: {b.k} {r.inner.k}");
             // the element pushed into another list, directly
             let mut l3 = L { };
-            push(l3.list, In { k: 3 }) or discard;
+            l3.list.push(In { k: 3 }) or discard;
             let mut o = L { };
-            push(o.list, at(l3.list, 0) or In { }) or discard;
-            let mut x3 = at(l3.list, 0) or In { };
+            o.list.push(l3.list.at(0) or In { }) or discard;
+            let mut x3 = l3.list.at(0) or In { };
             x3.k = 30;
-            set(l3.list, 0, x3) or discard;
-            let c = at(l3.list, 0) or In { };
-            let oc = at(o.list, 0) or In { };
+            l3.list.set(0, x3) or discard;
+            let c = l3.list.at(0) or In { };
+            let oc = o.list.at(0) or In { };
             println(f"element into another: {c.k} {oc.k}");
             // through `x`, before and after the write
             let mut l4 = L { };
-            push(l4.list, In { k: 4 }) or discard;
+            l4.list.push(In { k: 4 }) or discard;
             let mut p = L { };
-            let mut x4 = at(l4.list, 0) or In { };
-            push(p.list, x4) or discard;
+            let mut x4 = l4.list.at(0) or In { };
+            p.list.push(x4) or discard;
             x4.k = 40;
-            push(p.list, x4) or discard;
-            set(l4.list, 0, x4) or discard;
-            let d = at(l4.list, 0) or In { };
-            let p0 = at(p.list, 0) or In { };
-            let p1 = at(p.list, 1) or In { };
+            p.list.push(x4) or discard;
+            l4.list.set(0, x4) or discard;
+            let d = l4.list.at(0) or In { };
+            let p0 = p.list.at(0) or In { };
+            let p1 = p.list.at(1) or In { };
             println(f"through x: {d.k} {p0.k} {p1.k}");
             // the other list's element written and set back afterwards
-            let mut x5 = at(p.list, 1) or In { };
+            let mut x5 = p.list.at(1) or In { };
             x5.k = 50;
-            set(p.list, 1, x5) or discard;
-            let d2 = at(l4.list, 0) or In { };
+            p.list.set(1, x5) or discard;
+            let d2 = l4.list.at(0) or In { };
             println(f"other list written: {d2.k}");
         }
     "#;

@@ -108,7 +108,7 @@ const TYPES: &str = r#"
         for s in m.states { out = out + show(s) + ","; }
         out = out + "|";
         for d in m.docs { out = out + d.text + ","; }
-        out = out + "|" + to_string(count(m.none)) + "|";
+        out = out + "|" + to_string(m.none.count()) + "|";
         out = out + m.names[0] + "," + m.names[1] + "," + m.names[2] + "|";
         out = out + bt(m.chunks[0]) + "," + bt(m.chunks[1]) + "|";
         out = out + kind(m.kinds[0]) + kind(m.kinds[1]) + "|";
@@ -138,7 +138,7 @@ const PUB_BODY: &str = r#"
     fn build(k: Int) -> Msg {
         let n = to_string(k);
         let mut many: bounded[String; 3] = [];
-        push(many, up("m") + n) or raise;
+        many.push(up("m") + n) or raise;
         let mut m = Msg {
             seq: k,
             names: [up("a") + n, "", up("c") + n],
@@ -151,16 +151,16 @@ const PUB_BODY: &str = r#"
             config: std::json::Value::parse("{\"k\": " + n + "}") or raise,
             tail: 7000 + k,
         };
-        push(m.tags, up("t") + n) or raise;
-        push(m.tags, up("u") + n) or raise;
-        push(m.blobs, std::bytes::from_string(up("b") + n)) or raise;
-        push(m.rows, Row { name: up("r") + n, status: Status::At(Point { x: k, label: up("l") + n }) }) or raise;
-        push(m.states, Status::Other(up("o") + n)) or raise;
-        push(m.states, Status::Ok) or raise;
-        push(m.states, Status::Blob(std::bytes::from_string(up("z") + n))) or raise;
-        push(m.states, Status::Many(many)) or raise;
-        push(m.states, Status::Both((k, up("h") + n))) or raise;
-        push(m.docs, std::json::Value::parse("[" + n + "]") or raise) or raise;
+        m.tags.push(up("t") + n) or raise;
+        m.tags.push(up("u") + n) or raise;
+        m.blobs.push(std::bytes::from_string(up("b") + n)) or raise;
+        m.rows.push(Row { name: up("r") + n, status: Status::At(Point { x: k, label: up("l") + n }) }) or raise;
+        m.states.push(Status::Other(up("o") + n)) or raise;
+        m.states.push(Status::Ok) or raise;
+        m.states.push(Status::Blob(std::bytes::from_string(up("z") + n))) or raise;
+        m.states.push(Status::Many(many)) or raise;
+        m.states.push(Status::Both((k, up("h") + n))) or raise;
+        m.docs.push(std::json::Value::parse("[" + n + "]") or raise) or raise;
         return m;
     }
     locus Pub {

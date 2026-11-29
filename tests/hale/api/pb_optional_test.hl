@@ -94,7 +94,7 @@ main locus Desk {
         };
         std::test::assert(!only.has_note && !only.has_tags && !only.has_inner, "no flag is set");
         std::test::assert_eq_str(only.note, "", "an absent string is empty");
-        std::test::assert_eq_int(count(only.tags), 0, "an absent list is empty");
+        std::test::assert_eq_int(only.tags.count(), 0, "an absent list is empty");
         std::test::assert_eq_int(only.inner.a, 0, "an absent record is its zero");
         std::test::assert_eq_str(
             only.inner.b,

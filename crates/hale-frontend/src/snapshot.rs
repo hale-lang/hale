@@ -1435,6 +1435,9 @@ impl Snapshot {
     ///   [`hale_types::receiver_calls`]), and a `for` or a chain over one
     ///   that may be a text source, left as written by the desugars before
     ///   the check, is desugared once it is a path call or known not to be.
+    /// - F.66: an operation of a `bounded` list called on it (`xs.push(x)`)
+    ///   is the call of the operation, the list its first argument
+    ///   ([`hale_types::receiver_calls::rewrite_bounded`]).
     ///
     /// A program the check has nothing to decide for is not typed for it;
     /// one whose walk decides nothing keeps that walk; one rewritten
@@ -1488,15 +1491,26 @@ impl Snapshot {
                 let mut refs: Vec<&mut Program> = self.programs.values_mut().collect();
                 hale_types::receiver_calls::any_deferred_source(&mut refs)
             };
-            let (receiver_calls, binding_calls) = match self.final_walk() {
-                Ok(w) => (w.walk.record.receiver_calls.clone(), w.walk.record.binding_calls.clone()),
+            let (receiver_calls, bounded_calls, binding_calls) = match self.final_walk() {
+                Ok(w) => (
+                    w.walk.record.receiver_calls.clone(),
+                    w.walk.record.bounded_calls.clone(),
+                    w.walk.record.binding_calls.clone(),
+                ),
                 Err(_) => return false,
             };
-            if receiver_calls.is_empty() && binding_calls.is_empty() && (desugared || !deferred) {
+            if receiver_calls.is_empty()
+                && bounded_calls.is_empty()
+                && binding_calls.is_empty()
+                && (desugared || !deferred)
+            {
                 return true;
             }
             let mut refs: Vec<&mut Program> = self.programs.values_mut().collect();
             hale_types::receiver_calls::rewrite(&mut refs, &receiver_calls);
+            // An operation's call names its callee by an identifier, a
+            // site the mint numbers (F.66).
+            let ops = hale_types::receiver_calls::rewrite_bounded(&mut refs, &bounded_calls);
             hale_types::checked_rewrites::rewrite_binding_calls(&mut refs, &binding_calls);
             if deferred {
                 // A loop or chain over one waited for the check: over a
@@ -1509,6 +1523,8 @@ impl Snapshot {
                 }
                 self.mint_identities();
                 desugared = true;
+            } else if ops > 0 {
+                self.mint_identities();
             }
             self.forget_derived();
             round += 1;

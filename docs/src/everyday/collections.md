@@ -33,16 +33,16 @@ Each `@form` locus manages a single collection (one `@form` per locus). Use `@fo
 | **`@form(ring_buffer, cap = N)`** (Bounded FIFO) | `capacity { pool events of T; }` | `push(x) -> Bool` (`false` if full), `pop()`*, `len()`, `is_full()` | Fixed capacity `N`; caller controls backpressure on `false` |
 | **`@form(lru_cache, cap = N)`** (Bounded LRU cache) | `capacity { pool entries of T indexed_by k; }` | `put(v)`, `get(k)`*, `contains(k) -> Bool`, `remove(k)`*, `len()`, optional `fn on_evict(k, v)` | Evicts least-recently-used entry when exceeding `N` |
 | **`@form(heap)`** (Priority queue) | `capacity { heap jobs of T ordered_by min\|max f; }` | `push(v)`, `pop()`*, `peek()`*, `len()`, `is_empty()`, `clear()` | Drain with `while !q.is_empty() { let x = q.pop() or ...; }` |
-| **`bounded[T; N]`** (Inline bounded list) | `tags: bounded[String; 32];` (field on `type`) | `push(f, x)`*, `at(f, i)`*, `set(f, i, x)`*, `count(f)`, `clear(f)`, `truncate(f, n)` | `for x in f { ... }`; starts empty (`count = 0`) |
+| **`bounded[T; N]`** (Inline bounded list) | `tags: bounded[String; 32];` (field on `type`) | `f.push(x)`*, `f.at(i)`*, `f.set(i, x)`*, `f.count()`, `f.clear()`, `f.truncate(n)` | `for x in f { ... }`; starts empty (`count = 0`) |
 | **`[T; N]`** (Fixed array) | `let xs: [Int; 4] = [0; 4];` | `xs[i]`, `len(xs)` | `for x in xs { ... }`; fixed size `N`, an integer literal (`0` included: `[x; 0]`, or `let xs: [Int; 0] = [];`) |
 
 *\*Operations marked with `*` are `fallible` (out-of-bounds, missing key, empty, or at capacity) and require an `or` clause.*
 
 A vec's `sort()` orders `Int`, `Float` and `String` cells by themselves; a vec of any other cell (a `Bool`, a record) has no default ordering, and `hale check` refuses `v.sort()` there, pointing at `v.sort_by(less_than)` with a comparator `fn less_than(a: T, b: T) -> Bool`.
 
-A `bounded` is not indexed with `[i]`: read an element with `at(f, i) or …` and write one with `set(f, i, x) or …`, each fallible past the live count (`hale check` refuses `f[i]` and names both).
+A `bounded` is not indexed with `[i]`: read an element with `f.at(i) or …` and write one with `f.set(i, x) or …`, each fallible past the live count (`hale check` refuses `f[i]` and names both).
 
-The free builtin `len(x)` measures a `String`, a `Bytes` or a fixed array only. A form's length is its own `len()` method and a `bounded`'s live count is `count(f)`; `hale check` refuses `len(v)` on either and names the spelling to use (`v.len()` / `count(f)`).
+The free builtin `len(x)` measures a `String`, a `Bytes` or a fixed array only. A form's length is its own `len()` method and a `bounded`'s live count is `f.count()`; `hale check` refuses `len(v)` on either and names the spelling to use (`v.len()` / `f.count()`).
 
 ## Growable Lists (`@form(vec)`)
 
@@ -193,13 +193,13 @@ type Message {
 
 fn main() {
     let msg = Message { id: "msg1" };   // `tags` left out: it starts empty
-    push(msg.tags, "urgent") or raise;
-    push(msg.tags, "billing") or raise;
+    msg.tags.push("urgent") or raise;
+    msg.tags.push("billing") or raise;
 
     for tag in msg.tags {
         println(tag);
     }
-    println(count(msg.tags));           // 2
+    println(msg.tags.count());          // 2
 }
 ```
 
@@ -211,7 +211,7 @@ type Doc { title: String; tags: bounded[String; 8]; }
 fn hashtags(d: Doc) -> bounded[String; 8] {
     let mut out: bounded[String; 8] = [];
     for t in d.tags {
-        push(out, "#" + t) or raise;
+        out.push("#" + t) or raise;
     }
     return out;
 }
@@ -220,31 +220,31 @@ fn main() {
     let ids: bounded[Int; 4] = [1, 2, 3];          // count 3
     let d = Doc { title: "notes", tags: ["a", "b"] };
     let tags = hashtags(d);
-    println(count(ids), " ", count(tags), " ", count(hashtags(d)));   // 3 2 2
+    println(ids.count(), " ", tags.count(), " ", hashtags(d).count());   // 3 2 2
 }
 ```
 
-A local bound from a place is a copy, as a record or a string is: `let mut mine = self.row.tags; push(mine, "x") or raise;` leaves `self.row.tags` as it was, and a later write to `self.row.tags` does not reach `mine`. To change the place, name it (`push(self.row.tags, "x")`), or store the local back whole (`self.row.tags = mine;`). Writing a local with an intrinsic needs `let mut`.
+A local bound from a place is a copy, as a record or a string is: `let mut mine = self.row.tags; mine.push("x") or raise;` leaves `self.row.tags` as it was, and a later write to `self.row.tags` does not reach `mine`. To change the place, name it (`self.row.tags.push("x")`), or store the local back whole (`self.row.tags = mine;`). Writing a local with an operation needs `let mut`.
 
-### `bounded[T; N]` Intrinsics and Rules
+### `bounded[T; N]` Operations and Rules
 
-| Intrinsic | Signature | Behavior |
+| Operation | Signature | Behavior |
 |---|---|---|
-| `push(b, x)` | `(bounded[T; N], T) -> () fallible(CapacityError)` | Appends `x`; fails with `CapacityError { cap, count }` when full |
-| `at(b, i)` | `(bounded[T; N], Int) -> T fallible(IndexError)` | Reads element at index `i` (`0 <= i < count(b)`) |
-| `set(b, i, x)` | `(bounded[T; N], Int, T) -> () fallible(IndexError)` | Overwrites live slot `i` (`0 <= i < count(b)`) |
-| `count(b)` | `(bounded[T; N]) -> Int` | Returns live element count (`len(b)` is rejected and points to `count(b)`) |
-| `clear(b)` | `(bounded[T; N]) -> ()` | Resets live count to `0` |
-| `truncate(b, n)` | `(bounded[T; N], Int) -> ()` | Shrinks live count to `n` (never grows) |
+| `b.push(x)` | `(T) -> () fallible(CapacityError)` | Appends `x`; fails with `CapacityError { cap, count }` when full |
+| `b.at(i)` | `(Int) -> T fallible(IndexError)` | Reads element at index `i` (`0 <= i < b.count()`) |
+| `b.set(i, x)` | `(Int, T) -> () fallible(IndexError)` | Overwrites live slot `i` (`0 <= i < b.count()`) |
+| `b.count()` | `() -> Int` | Returns live element count (`len(b)` is rejected and points to `b.count()`) |
+| `b.clear()` | `() -> ()` | Resets live count to `0` |
+| `b.truncate(n)` | `(Int) -> Int` | Shrinks live count to `n` (never grows) and returns the new count |
 
 - **Supported element types:** Scalars (`Int`, `Float`, `Bool`, `Decimal`, `Duration`, `Time`, unit types), enums (payload-free or carrying values: `bounded[Status; 8]` with `type Status = enum { Ok, Other(String) };`), `String`, `Bytes`, and structs. Wrap tuples or fixed arrays in a struct to store them in a `bounded`.
-- **Copying and returning:** Assigning `row.tags = msg.tags;` between two `bounded[T; N]` of the exact same type, fields or locals, copies all live elements and the count; so does binding a local from a field. Each element is copied with everything below it, so writing below an element of one list (a push into a list the element holds, through a local or a function you hand it to) never shows in the other. A function, a locus method and an interface method return a `bounded[T; N]` by value, its elements copied into the caller's arena. A call's result is a temporary: `count(make())` reads it, and `push(make(), x)` is refused (bind it with `let mut` first). A field takes no default: it starts empty, and a record literal that wants elements spells them (`Doc { tags: ["a"] }`).
-- **Memory:** A `bounded` a locus holds owns its `String`, `Bytes`, struct and payload-carrying enum elements, with everything they carry (an enum element's `String`, `Bytes`, record or nested enum). Whatever stops being an element is reclaimed: the element `set` overwrites, the ones `clear` and `truncate` drop, and every element of a record you replace whole (`self.row = fresh;`). So a locus that keeps rewriting such a field stays the same size. `at(b, i)` gives you the element itself, and a local you keep across a call that rewrites the field gets its own copy automatically.
-- **Value semantics:** Every `bounded`, a local record's too, holds its own elements. After `push(l.items, item)`, writing `item.k = 2` does not change the element, and writing a copy read with `at` and `set` back does not change `item`. `push` and `set` keep the value without copying it when nothing else names it: a literal, a call's result that holds nothing of its arguments, a local you do not use after the store, or an element read with `at` and set back to its own slot (`let mut x = at(l.items, i) or …; x.k = 2; set(l.items, i, x) or …;`). Otherwise they store a copy, which `hale verify` reports on a hot path. A call's result whose record took a part of a parameter (`return Wrap { t: r.t };`) still holds that parameter's block, so `push` copies it, and `hale verify` says so ("a call's result holding another name's block"); build that field from values of the callee's own to store the result as it is. A `bounded` field assigned from a parameter's (`v.tags = r.tags; return v;`) already holds copies of its elements, so that result is stored as it is. A field that is an inline scalar (a number, a `Bool`, a `Time`, a payload-free enum) holds nothing of the parameter's: `S { n: r.n, st: r.st }` with `st` a payload-free enum is stored as it is.
+- **Copying and returning:** Assigning `row.tags = msg.tags;` between two `bounded[T; N]` of the exact same type, fields or locals, copies all live elements and the count; so does binding a local from a field. Each element is copied with everything below it, so writing below an element of one list (a push into a list the element holds, through a local or a function you hand it to) never shows in the other. A function, a locus method and an interface method return a `bounded[T; N]` by value, its elements copied into the caller's arena. A call's result is a temporary: `make().count()` reads it, and `make().push(x)` is refused (bind it with `let mut` first). A field takes no default: it starts empty, and a record literal that wants elements spells them (`Doc { tags: ["a"] }`).
+- **Memory:** A `bounded` a locus holds owns its `String`, `Bytes`, struct and payload-carrying enum elements, with everything they carry (an enum element's `String`, `Bytes`, record or nested enum). Whatever stops being an element is reclaimed: the element `set` overwrites, the ones `clear` and `truncate` drop, and every element of a record you replace whole (`self.row = fresh;`). So a locus that keeps rewriting such a field stays the same size. `b.at(i)` gives you the element itself, and a local you keep across a call that rewrites the field gets its own copy automatically.
+- **Value semantics:** Every `bounded`, a local record's too, holds its own elements. After `l.items.push(item)`, writing `item.k = 2` does not change the element, and writing a copy read with `at` and `set` back does not change `item`. `push` and `set` keep the value without copying it when nothing else names it: a literal, a call's result that holds nothing of its arguments, a local you do not use after the store, or an element read with `at` and set back to its own slot (`let mut x = l.items.at(i) or …; x.k = 2; l.items.set(i, x) or …;`). Otherwise they store a copy, which `hale verify` reports on a hot path. A call's result whose record took a part of a parameter (`return Wrap { t: r.t };`) still holds that parameter's block, so `push` copies it, and `hale verify` says so ("a call's result holding another name's block"); build that field from values of the callee's own to store the result as it is. A `bounded` field assigned from a parameter's (`v.tags = r.tags; return v;`) already holds copies of its elements, so that result is stored as it is. A field that is an inline scalar (a number, a `Bool`, a `Time`, a payload-free enum) holds nothing of the parameter's: `S { n: r.n, st: r.st }` with `st` a payload-free enum is stored as it is.
 - **Populating via helper functions:** A helper function `fn fill(r: Row)` that pushes `String`, `Bytes`, or structs into `r` allocates those elements in the caller's frame. Passing a locus field directly (`fill(self.row)`) is rejected because those frame-allocated elements would be freed when the caller returns; instead, populate a local record and assign it whole (`let mut mine = Row { }; fill(mine); self.row = mine;`), which copies the elements into the locus's arena.
-- **Printing:** `bounded` of scalar elements (`Int`, `Float`, `Bool`, `Decimal`, `Duration`) prints its live slice (`[7, 8]`). `bounded[String; N]` (and structs containing one) cannot be printed directly—iterate over it or print `count(b)`.
-- **Only on a `bounded`:** the intrinsics apply to a `bounded[T; N]` argument. `count(b)` on the record that holds one is refused by `hale check`, which names the field to count instead (`count(b.items)`); the same goes for the other five names, unless your program declares a `fn` of that name for the argument.
-- **Custom function overrides:** The six intrinsic names (`count`, `push`, `at`, `set`, `clear`, `truncate`) are dispatched by the exact `bounded[T; N]` receiver type and are not reserved keywords. Declaring `fn count(xs: bounded[Int; 8]) -> Int` overrides the intrinsic for `bounded[Int; 8]` without affecting `bounded[Int; 4]`.
+- **Printing:** `bounded` of scalar elements (`Int`, `Float`, `Bool`, `Decimal`, `Duration`) prints its live slice (`[7, 8]`). `bounded[String; N]` (and structs containing one) cannot be printed directly—iterate over it or print `b.count()`.
+- **Methods, not free functions:** the six operations are called on the list (decisions F.66). The free spelling of earlier releases is refused, and `hale check` names the method to write: `push(b.items, x)` → `b.items.push(x)`, `count(b.items)` → `b.items.count()`. On a record that holds a list (`count(b)`), it names the field to use instead (`b.items.count()`).
+- **Your own functions of the same names:** the six names are not reserved. A program's `fn count(xs: bounded[Int; 8]) -> Int` is called free (`count(w.samples)`), and the list's own `w.samples.count()` is always the operation; neither reaches the other.
 
 ## Collection Query Chains
 

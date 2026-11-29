@@ -86,6 +86,44 @@ fn main() {
   specialization that would make it text is refused ("write
   \`std::str::trim(…)\`").
 
+### Operations of a `bounded` list
+
+A `bounded[T; N]` list's operations are its methods (decisions F.66,
+spec/types.md § bounded[T; N]): `xs.push(x)`, `xs.at(i)`,
+`xs.set(i, x)`, `xs.count()`, `xs.clear()`, `xs.truncate(n)`, on any
+list a program names — a field, a local, a parameter, a field of a
+field, a call's result for the operations that only read it.
+
+```hale
+type Msg { tags: bounded[String; 4]; }
+fn main() {
+    let mut msg = Msg { };
+    msg.tags.push("urgent") or raise;
+    msg.tags.set(0, "now") or raise;
+    println(msg.tags.count(), " ", msg.tags.at(0) or "none");
+}
+```
+
+- **It is the operation.** Only the check knows a receiver is a list
+  (`v.push(x)` on a `@form(vec)` is the form's own method), so the check
+  types `xs.push(x)` as the operation and records it; the program is
+  then read with the operation's call written in its place, the list
+  its first argument, so every analysis after the check and lowering
+  see one call, as for a text value's receiver call (§ Receiver calls
+  on text values). Fallibility, the copy rules (§ A local bound from a
+  place is yours, spec/types.md § bounded[T; N]) and the diagnostics
+  are the operation's: a write through a `let` local is refused (declare
+  it `let mut`), and so is a write into a call's result
+  (`make().push(x)`).
+- **The free spelling is removed.** `push(xs, x)` with no `fn push` of
+  the program's is refused at the call, spelling the method
+  (`xs.push(x)`); a program's own `fn push` (or `count`, …) is called
+  free as any fn is, and is never called on a value.
+- **Generic bodies.** An operation is resolved per specialization, as
+  the free form was: `r.xs.push(s)` with `r` of a type parameter is the
+  list's operation where the specialization makes `r.xs` a list, and a
+  specialization where it is none is refused at the call.
+
 ### Implicit Int → Float widening at call sites
 
 When a function parameter has type `Float` and the call-site
@@ -578,7 +616,7 @@ with no file or line.
 ## Expressions with no value
 
 A call to a fn that returns nothing, an `or` on a `() fallible(E)`
-call (`push(self.marks, t) or { }`, `write_file(p, s) or discard`),
+call (`self.marks.push(t) or { }`, `write_file(p, s) or discard`),
 and an `if` / `match` / block with no tail value produce no value:
 their type is `()`, and there is no `()` value to bind, store or
 compute with. Such an expression is a statement or nothing. Where a
@@ -5220,11 +5258,11 @@ source, a text source's chain allocates, one `String` per part (the
 part itself), so property 1 above holds for it only in the sense that
 no intermediate list of the parts exists.
 
-The two type-level collections are a deliberate exception to the
-types-have-no-methods axiom, and the only one: their operations are
-otherwise grammar intrinsics (`at(f, i)`, `count(f)`), and `at`
-remains the idiomatic spelling for a direct index. `get` exists so
-the chain source protocol is uniform, and is identical to `at` in
+The two type-level collections answer `get` so the chain source
+protocol is uniform. A `bounded` list's other operations are its
+methods too (`f.at(i)`, `f.count()`, § Operations of a `bounded`
+list), and `at` remains the idiomatic spelling for a direct index; a
+fixed array answers `get` alone. `get` is identical to `at` in
 signature and semantics — on `bounded` it *is* `at`.
 
 The rewrite happens post-parse, before typecheck, so it cannot

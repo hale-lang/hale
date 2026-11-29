@@ -27,8 +27,8 @@ fn refused(text: String, field: String, what: String) {
 
 fn main() {
     let s = Stats { a: 255, c: 4294967295, d: -2147483648, side: Side::Long(-32768) };
-    push(s.recent, 65535) or raise;
-    push(s.recent, 0) or raise;
+    s.recent.push(65535) or raise;
+    s.recent.push(0) or raise;
     let text = Stats::api_encode(s);
     std::test::assert_eq_str(
         text,
@@ -40,7 +40,7 @@ fn main() {
         back.a == 255 && back.b == -3 && back.c == U32::max() && back.d == I32::min(),
         "the fields round-trip",
     );
-    std::test::assert((at(back.recent, 0) or 1) == 65535, "a list element round-trips");
+    std::test::assert((back.recent.at(0) or 1) == 65535, "a list element round-trips");
     match back.side {
         Side::Long(v) -> std::test::assert(v == -32768, "an enum's value round-trips"),
         _ -> std::test::assert(false, "the Long variant"),

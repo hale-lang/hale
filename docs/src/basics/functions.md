@@ -164,6 +164,6 @@ The compiler resolves bare calls to its built-in functions before checking user 
 > [!NOTE]
 > These names are restricted **only** for top-level free functions. You can freely declare locus methods with these names (such as `fn len()` or `fn sum()` on a locus) because method calls are dispatched through a receiver (`b.len()`).
 >
-> The `bounded[T; N]` intrinsics (`count`, `clear`, `truncate`, `push`, `at`, `set`) are dispatched only when the first argument is a `bounded[T; N]`. You may declare your own free functions with those names, and a signature matching a specific `bounded[T; N]` (such as `fn count(xs: bounded[Int; 8]) -> Int`) overrides the intrinsic for that exact type and capacity.
+> A `bounded[T; N]` list's operations (`count`, `clear`, `truncate`, `push`, `at`, `set`) are its methods (`xs.count()`), so those names are free too. You may declare your own free functions with them, even over a list (`fn count(xs: bounded[Int; 8]) -> Int`): a free call `count(xs)` is your function, and `xs.count()` is always the list's own.
 
 Next: [Control Flow & Pattern Matching](./control-flow.md).

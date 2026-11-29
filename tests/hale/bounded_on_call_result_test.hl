@@ -10,43 +10,43 @@ type Rows { rows: bounded[Int; 8]; }
 
 fn make(k: Int) -> Rows {
     let r = Rows { };
-    push(r.rows, k) or discard;
-    push(r.rows, k + 1) or discard;
+    r.rows.push(k) or discard;
+    r.rows.push(k + 1) or discard;
     return r;
 }
 
 locus Store {
     fn keys() -> Rows fallible(IndexError) {
         let r = Rows { };
-        push(r.rows, 1) or discard;
-        push(r.rows, 2) or discard;
+        r.rows.push(1) or discard;
+        r.rows.push(2) or discard;
         return r;
     }
     fn plain() -> Rows {
         let r = Rows { };
-        push(r.rows, 7) or discard;
+        r.rows.push(7) or discard;
         return r;
     }
     fn own_count() -> Int {
-        return count(self.plain().rows);
+        return self.plain().rows.count();
     }
 }
 
 fn main() {
     let s = Store { };
     std::test::assert_eq_int(
-        count((s.keys() or Rows { }).rows),
+        ((s.keys() or Rows { }).rows).count(),
         2,
         "count over an or-expression's field",
     );
-    std::test::assert_eq_int(count(s.plain().rows), 1, "count over a method result's field");
-    std::test::assert_eq_int(at(s.plain().rows, 0) or 0, 7, "at over a method result's field");
+    std::test::assert_eq_int(s.plain().rows.count(), 1, "count over a method result's field");
+    std::test::assert_eq_int(s.plain().rows.at(0) or 0, 7, "at over a method result's field");
     std::test::assert_eq_int(
-        at((s.keys() or Rows { }).rows, 1) or 0,
+        ((s.keys() or Rows { }).rows).at(1) or 0,
         2,
         "at over an or-expression's field",
     );
-    std::test::assert_eq_int(count(make(3).rows), 2, "count over a free fn result's field");
-    std::test::assert_eq_int(at(make(3).rows, 1) or 0, 4, "at over a free fn result's field");
+    std::test::assert_eq_int(make(3).rows.count(), 2, "count over a free fn result's field");
+    std::test::assert_eq_int(make(3).rows.at(1) or 0, 4, "at over a free fn result's field");
     std::test::assert_eq_int(s.own_count(), 1, "count over a self method result's field");
 }

@@ -17,7 +17,7 @@ locus Probes {
     fn readiness() -> Health {
         let state = if self.store.ready() { HealthStatus::ok } else { HealthStatus::unavailable };
         let mut h = Health { status: state, version: VERSION };
-        push(h.checks, Check { name: "store", status: state }) or discard;
+        h.checks.push(Check { name: "store", status: state }) or discard;
         return h;
     }
 }

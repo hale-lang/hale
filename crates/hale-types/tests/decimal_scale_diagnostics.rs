@@ -152,7 +152,7 @@ fn a_composite_literal_keeps_its_shape_and_flows_each_element() {
                         let n: [[Decimal<2>; 2]; 2] = [[a, 0.01d], [0.02d, 0.03d]];\n\
                         let t: (Decimal<18>, Int, Decimal<2>) = (0.000000000000000001d, 3, a);\n\
                         let w = W { };\n\
-                        push(w.s, 0.04d) or raise;\n\
+                        w.s.push(0.04d) or raise;\n\
                         let b: Box<Decimal<18>> = Box { value: 0.000000000000000005d };\n\
                     }\n";
     assert!(located(accepted).is_empty(), "{:?}", located(accepted));
@@ -171,7 +171,7 @@ fn a_composite_literal_keeps_its_shape_and_flows_each_element() {
                        let n: [[Decimal<2>; 1]; 1] = [[b]];\n\
                        let t: (Decimal<2>, Int) = (b, 1);\n\
                        let w = W { };\n\
-                       push(w.s, b) or raise;\n\
+                       w.s.push(b) or raise;\n\
                        let g: Box<Decimal<18>> = Box { value: b };\n\
                        let p: [Decimal<2>; 2] = [a, 1.001d];\n\
                        let r: [Decimal<2>; 2] = [b; 2];\n\

@@ -1,0 +1,18 @@
+// A second application, stating a law of the same name inline.
+import "../dep" as dep;
+
+group store = { dep::touch };
+
+fn compute(x: Int) -> Int { return x * 2; }
+
+main locus Prog {
+    params { n: Int = 0; }
+    claims {
+        never_touches_store: forbid reaches(program, store);
+    }
+}
+
+fn main() {
+    Prog { };
+    println(compute(2));
+}

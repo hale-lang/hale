@@ -55,9 +55,9 @@ fn first_big(b: Bag) -> Int {
 
 fn main() {
     let mut b = Bag { };
-    push(b.items, 3) or discard;
-    push(b.items, 1) or discard;
-    push(b.items, 5) or discard;
+    b.items.push(3) or discard;
+    b.items.push(1) or discard;
+    b.items.push(5) or discard;
     std::test::assert_eq_int(
         b.items.filter(it > 1).count(),
         2,
@@ -73,8 +73,8 @@ fn main() {
     );
 
     let mut l = Ledger { };
-    push(l.entries, Line { sku: std::str::upper("ab"), qty: 2 }) or discard;
-    push(l.entries, Line { sku: std::str::upper("cd"), qty: 7 }) or discard;
+    l.entries.push(Line { sku: std::str::upper("ab"), qty: 2 }) or discard;
+    l.entries.push(Line { sku: std::str::upper("cd"), qty: 7 }) or discard;
     std::test::assert_eq_int(
         l.entries.filter(it.qty > 1).count(),
         2,
@@ -88,16 +88,16 @@ fn main() {
     std::test::assert_eq_int(f.items.filter(it > 4).count(), 2, "array field items");
 
     let c = Cart { };
-    push(c.items, Line { sku: "x", qty: 3 }) or discard;
-    push(c.items, Line { sku: "y", qty: 1 }) or discard;
+    c.items.push(Line { sku: "x", qty: 3 }) or discard;
+    c.items.push(Line { sku: "y", qty: 1 }) or discard;
     std::test::assert_eq_int(c.big(), 1, "locus param items: filter + count");
     std::test::assert_eq_int(c.total(), 4, "locus param items: map + sum");
 
     // Any name, any path: by the field's type.
     let mut o = Outer { inner: Inner { }, scores: [3, 5, 9] };
-    push(o.inner.tags, 1) or discard;
-    push(o.inner.tags, 4) or discard;
-    push(o.inner.items, 6) or discard;
+    o.inner.tags.push(1) or discard;
+    o.inner.tags.push(4) or discard;
+    o.inner.items.push(6) or discard;
     std::test::assert_eq_int(tagged(o), 1, "a record param's nested `tags`: map + filter + count");
     std::test::assert_eq_int(
         o.inner.tags.filter(it > 0).count(),

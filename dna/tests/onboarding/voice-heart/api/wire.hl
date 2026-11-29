@@ -86,7 +86,7 @@ fn names_of(raw: String, name: String) -> st::Names fallible(ApiError) {
             fail invalid("`" + name + "` is a list of strings", name);
         }
         let s = std::json::unescape_string(e[1..(len(e) - 1)]);
-        push(out.items, s) or fail invalid("`" + name + "` holds at most 32 names", name);
+        out.items.push(s) or fail invalid("`" + name + "` holds at most 32 names", name);
         it = std::json::array_next(it);
     }
     return out;

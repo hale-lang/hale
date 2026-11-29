@@ -1942,6 +1942,13 @@ pub struct TypingRecord {
     /// ([`crate::receiver_calls::rewrite`]). Kept across discarded walks,
     /// as `ident_reads` is: a call resolves the same on every path.
     pub receiver_calls: BTreeMap<u32, Vec<String>>,
+    /// F.66: each method call on a `bounded[T; N]` list the check resolved
+    /// as one of its operations, by the call's node id: the operation
+    /// (`push`, `at`, …). The snapshot rewrites each one into the call
+    /// every later pass reads, the list its first argument
+    /// ([`crate::receiver_calls::rewrite_bounded`]). Kept across discarded
+    /// walks, as `receiver_calls` is.
+    pub bounded_calls: BTreeMap<u32, &'static str>,
     /// GH #2069 (F.58): each `.Variant` pattern's variant, by the body
     /// declaring it and the pattern's span. Kept across discarded walks,
     /// as `ident_reads` is: a pattern resolves the same on every path.
@@ -2114,6 +2121,15 @@ impl TypingRecord {
             return;
         }
         self.receiver_calls.entry(call.0).or_insert(path);
+    }
+
+    /// F.66: the call `call` is the operation `op` of a `bounded` list. A
+    /// call the snapshot has not numbered is not recorded.
+    pub fn bounded_call(&mut self, call: NodeId, op: &'static str) {
+        if call.is_none() {
+            return;
+        }
+        self.bounded_calls.entry(call.0).or_insert(op);
     }
 
     /// GH #2069 (F.58): the `.Variant` pattern at `span` in the body `body`

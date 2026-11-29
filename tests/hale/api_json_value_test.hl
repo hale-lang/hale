@@ -56,7 +56,7 @@ fn main() {
         std::test::assert(false, "a log: " + err.kind + " " + err.field);
         return;
     };
-    std::test::assert_eq_int(count(log.entries), 3, "a list of values");
+    std::test::assert_eq_int(log.entries.count(), 3, "a list of values");
     std::test::assert_eq_str(
         Log::api_encode(log),
         "{\"entries\":[1,{\"k\":true},[]]}",

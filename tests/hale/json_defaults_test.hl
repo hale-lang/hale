@@ -39,7 +39,7 @@ fn main() {
     std::test::assert_eq_str(o.inst.sym, "Y", "a nested record default");
     std::test::assert_eq_int(o.inst.tick, 2, "its written field");
     std::test::assert_eq_int(o.inst.lot, -5, "and the nested record's own default inside it");
-    std::test::assert_eq_int(count(o.tags), 0, "an absent bounded list is empty");
+    std::test::assert_eq_int(o.tags.count(), 0, "an absent bounded list is empty");
 
     let sent = Order::from_json(
         "{\"name\":\"b\",\"n\":4,\"ratio\":1.5,\"live\":false,\"note\":\"x\",\"price\":2.50,\"side\":\"Buy\",\"inst\":{\"sym\":\"Z\"},\"tags\":[\"t\"]}",
@@ -54,7 +54,7 @@ fn main() {
         1,
         "its absent field takes the nested record's own default",
     );
-    std::test::assert_eq_int(count(sent.tags), 1, "a list sent");
+    std::test::assert_eq_int(sent.tags.count(), 1, "a list sent");
 
     let m = Order::from_json("{\"n\":1}") or missing(err);
     std::test::assert_eq_str(m.name, "missing", "the failure arm ran");
@@ -72,10 +72,10 @@ fn main() {
     std::test::assert(z.side == Side::Sell, "null: the enum default");
     std::test::assert_eq_str(z.inst.sym, "Y", "null: the nested record's declared default");
     std::test::assert_eq_int(z.inst.tick, 2, "its written field, not the nested type's own");
-    std::test::assert_eq_int(count(z.tags), 0, "null: a bounded list is empty");
+    std::test::assert_eq_int(z.tags.count(), 0, "null: a bounded list is empty");
     let za = Order::api_decode(nulls) or raise;
     std::test::assert(
-        za.n == -1 && za.side == Side::Sell && za.inst.tick == 2 && count(za.tags) == 0,
+        za.n == -1 && za.side == Side::Sell && za.inst.tick == 2 && za.tags.count() == 0,
         "the api codec reads null as absence the same way",
     );
     // a null after a value leaves nothing of it; a null for a field with

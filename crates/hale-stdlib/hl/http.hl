@@ -767,12 +767,12 @@ locus __StdHttpMwList {
 /// (`%20` is a space, `+` stays `+`), or "" when the pattern had no
 /// such capture.
 fn __http_path_param(p: std::http::RouteParams, name: String) -> String {
-    let n = count(p.path_keys);
+    let n = p.path_keys.count();
     let mut i = 0;
     while i < n {
-        let k = at(p.path_keys, i) or "";
+        let k = p.path_keys.at(i) or "";
         if k == name {
-            return __std_url_decode(at(p.path_vals, i) or "");
+            return __std_url_decode(p.path_vals.at(i) or "");
         }
         i = i + 1;
     }
@@ -953,20 +953,20 @@ fn __http_match_pattern_into(pattern: String, path: String, p: std::http::RouteP
     if pn != rn {
         return false;
     }
-    clear(p.path_keys);
-    clear(p.path_vals);
+    p.path_keys.clear();
+    p.path_vals.clear();
     let mut i = 0;
     while i < pn {
         let ps = __http_seg_at(pattern, i);
         let rs = __http_seg_at(path, i);
         let psl = len(ps);
         if psl > 0 && ps[0..1] == ":" {
-            push(p.path_keys, ps[1..psl]) or raise;
-            push(p.path_vals, rs) or raise;
+            p.path_keys.push(ps[1..psl]) or raise;
+            p.path_vals.push(rs) or raise;
         } else {
             if ps != rs {
-                clear(p.path_keys);
-                clear(p.path_vals);
+                p.path_keys.clear();
+                p.path_vals.clear();
                 return false;
             }
         }
@@ -1019,8 +1019,8 @@ fn __http_is_route(
     pattern: String
 ) -> Bool {
     if std::str::upper(method) != ctx.req.method {
-        clear(ctx.params.path_keys);
-        clear(ctx.params.path_vals);
+        ctx.params.path_keys.clear();
+        ctx.params.path_vals.clear();
         return false;
     }
     return __http_match_pattern_into(

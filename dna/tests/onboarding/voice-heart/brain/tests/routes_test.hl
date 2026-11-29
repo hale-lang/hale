@@ -75,16 +75,14 @@ fn main() {
     std::test::assert(full.exhausted && !full.routes, "an account at a full window is exhausted");
 
     let mut seats = brain::Ranked { };
-    push(
-        seats.items,
+    seats.items.push(
         brain::judge(row("\"used\": 80, ", "busy", "claude-work", ECHO), 0.0),
     ) or discard;
-    push(seats.items, up) or discard;
-    push(
-        seats.items,
+    seats.items.push(up) or discard;
+    seats.items.push(
         brain::judge(row("", "other", "static", "[{\"model\": \"other-1\", \"as\": \"o\"}]"), 0.0),
     ) or discard;
-    push(seats.items, full) or discard;
+    seats.items.push(full) or discard;
     let table = brain::route_table(seats, "echo-1\nother-1\nidle-1\n");
     let models = std::json::find_field_raw(table, "models");
     let echo = std::json::array_first(models);
@@ -165,7 +163,7 @@ fn at_the_bounds() {
             Float(i % 97) / 97.0,
         );
         s.node = "node-" + to_string(i / 16) + long;
-        push(seats.items, s) or discard;
+        seats.items.push(s) or discard;
         i = i + 1;
     }
     let t0 = std::time::monotonic_ns();

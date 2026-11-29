@@ -58,7 +58,7 @@ locus Library {
         let mut out = Shelf { label: "found" };
         for b in self.shelf.books {
             for id in f.ids {
-                if b.id == id { push(out.books, b) or discard; }
+                if b.id == id { out.books.push(b) or discard; }
             }
         }
         return out;

@@ -4381,7 +4381,7 @@ The live half is memory's, projected from the record by the spine
   the target or any prefix of its path — goals flow down, initiatives
   stay local — in ratification order; `target` is one target or a
   space-separated set, **Targets are paths or nodes**, below),
-  `ranked_ids`, `count(what)`, and
+  `ranked_ids`, `what.count()`, and
   the structure and signals of K3, and the repository's graph (below).
   `Pq` is Postgres (nine tables: `knowledge_meta`, `knowledge_ideas`,
   `knowledge_bindings`, `knowledge_edges`, `knowledge_structure`,
