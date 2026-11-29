@@ -126,6 +126,11 @@ impl Listener {
 
     /// As `start`, binding the subject `subject` to the listener.
     fn start_on(name: &str, source: &str, subject: &str) -> Listener {
+        Listener::start_with(name, source, subject, &[])
+    }
+
+    /// As `start_on`, with `env` set on the subscriber besides.
+    fn start_with(name: &str, source: &str, subject: &str, env: &[(&str, &str)]) -> Listener {
         let sub_bin = harness::unique_bin(&format!("udp_ingress_{name}"));
         build_opts::build_source(source, &sub_bin, &build_opts::options()).expect("build subscriber");
         // an address the subscriber is told before it binds: held, not drawn
@@ -136,6 +141,7 @@ impl Listener {
             .env("LOTUS_BUS_CONFIG", &sub_cfg)
             .env("LOTUS_BUS_COUNTERS_DUMP", "1")
             .env("LOTUS_DRAIN_GRACE_MS", "5000")
+            .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -427,4 +433,33 @@ fn the_wire_decoder_table_keeps_every_payload_type_past_a_thousand() {
     assert!(lines.len() >= 2 && lines[lines.len() - 1] == want && lines[..lines.len() - 1].iter().all(|x| *x == first), "stdout:\n{out}\nstderr:\n{stderr}");
     assert_eq!(counter_of(&stderr, &subject, "delivered"), lines.len() as u64, "{stderr}");
     assert_eq!(counter_of(&stderr, &subject, "dropped_decode"), 1, "the one-byte frame of the last type:\n{stderr}");
+}
+
+/// GH #2244: a datagram the reader picks up in the boot window, before the
+/// subscription registers, goes to the early buffer, which keeps no empty
+/// one (no type's form is that short): it was dropped without a count, so
+/// the dump could not account for it. It is counted in `dropped_early`,
+/// and a valid frame of the same window is still buffered and delivered
+/// once the subscription lands. `LOTUS_BUS_TEST_BOOT_HOLD_MS` holds the
+/// window open, so both are read inside it.
+#[test]
+fn an_empty_datagram_in_the_boot_window_is_counted_as_an_early_drop() {
+    let l = Listener::start_with("early", SUBSCRIBER, "evt", &[("LOTUS_BUS_TEST_BOOT_HOLD_MS", "1500")]);
+    let probe = UdpSocket::bind("127.0.0.1:0").expect("probe socket");
+    // the socket is bound and the registration is held: both are read in
+    // the boot window
+    l.send(&probe, &[]);
+    l.send(&probe, &4242i64.to_le_bytes());
+    assert!(
+        wait_for_line(&l.lines, "got n=4242", Duration::from_secs(10)),
+        "the frame buffered in the boot window was not delivered\nstdout:\n{}",
+        l.lines.lock().unwrap().join("\n")
+    );
+    let (status, _, stderr, out) = l.stop();
+    assert!(status.success(), "{status:?}\nstdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(got(&out), vec!["got n=4242"], "stdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(counter(&stderr, "buffered_early"), 1, "the valid frame was buffered:\n{stderr}");
+    assert_eq!(counter(&stderr, "dropped_early"), 1, "the empty datagram is counted as an early drop:\n{stderr}");
+    assert_eq!(counter(&stderr, "delivered"), 1, "{stderr}");
+    assert_eq!(counter(&stderr, "dropped_decode"), 0, "nothing reached a deserializer to be refused:\n{stderr}");
 }
