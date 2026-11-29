@@ -1,0 +1,17 @@
+// The application breaks its own law: `compute` touches the store.
+import "../law" as law;
+import "../dep" as dep;
+
+fn compute(x: Int) -> Int { return dep::touch(x) * 2; }
+
+group quiet_part = { compute };
+
+main locus Prog {
+    params { n: Int = 0; }
+    claims { adopt ProgLaw; }
+}
+
+fn main() {
+    Prog { };
+    println(compute(2));
+}

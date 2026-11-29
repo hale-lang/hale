@@ -67,6 +67,12 @@ crates/hale-cli/tests/fixtures/hale-test-pass/strings_test.hl 7ba49c53bd84fd5d
 crates/hale-cli/tests/fixtures/hot-factory-ambig/plain.hl 5fbea6e08b712dbc
 crates/hale-cli/tests/fixtures/hot-factory-app/main.hl 67b18f0efc9468ed
 crates/hale-cli/tests/fixtures/hot-factory-lib/matrix.hl dc4c4982e1ee269c
+crates/hale-cli/tests/fixtures/imported-main-adoption/dep/dep.hl b54f11db0074e219
+crates/hale-cli/tests/fixtures/imported-main-adoption/peer-bad/peer_test.hl 9ae44216b544336e
+crates/hale-cli/tests/fixtures/imported-main-adoption/peer-inline/peer_test.hl d46e61104fbccbe7
+crates/hale-cli/tests/fixtures/imported-main-adoption/peer-missing/peer_test.hl dadf4a8f95dc4b35
+crates/hale-cli/tests/fixtures/imported-main-adoption/peer-two/peer_test.hl d46e61104fbccbe7
+crates/hale-cli/tests/fixtures/imported-main-adoption/peer/peer_test.hl d46e61104fbccbe7
 crates/hale-cli/tests/fixtures/imported-main-claims/app-adopt/main.hl d4275fdcef4d5b13
 crates/hale-cli/tests/fixtures/imported-main-claims/app-bad-collision/main.hl 9f74ea01f22684a8
 crates/hale-cli/tests/fixtures/imported-main-claims/app-bad-own-main/main.hl e00ccb10e165f702

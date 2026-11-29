@@ -1,0 +1,3 @@
+// GH #2217: the store the law forbids the program to touch, and the
+// peer a test plays touches.
+fn touch(x: Int) -> Int { return x + 1; }

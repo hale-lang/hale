@@ -1,0 +1,17 @@
+// The application under test: it adopts the policy seed's law, never
+// touches the store, and declares the law's open group.
+import "../law" as law;
+
+fn compute(x: Int) -> Int { return x * 2; }
+
+group quiet_part = { compute };
+
+main locus Prog {
+    params { n: Int = 0; }
+    claims { adopt ProgLaw; }
+}
+
+fn main() {
+    Prog { };
+    println(compute(2));
+}

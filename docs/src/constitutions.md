@@ -80,6 +80,7 @@ group payment_provider = { } may_be_empty;
 ```
 
 - **Built-in `program` Group**: A constitution can reference the built-in `program` group without requiring adopters to declare it. In each adopting entrypoint, `program` resolves to all loci and free functions declared in that entrypoint's own seed.
+- **Testing an Adopting Application**: A test that imports an application still checks the application's law, but judges it as the application's own: `program` means the application's seed (reported as `prog::program` for an import `as prog`), its open groups are the ones the application declares, and each of its claims, inline or adopted, reports as `prog::<claim>`. A test that plays the application's peers does not break the application's law, and a test of an application that breaks its own law still fails.
 
 ### Additive Composition (`extends`)
 
