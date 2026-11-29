@@ -511,8 +511,9 @@ resolve <name>       the first IPv4 address <name> resolves to on this
 sweep <root>         take down every compose project run from under <root>,
                      a test's habitat, or named by a directory under it (a
                      host's `.hale/habitat/<project>`, a habitat born
-                     there) and run from nowhere else: its containers,
-                     networks and volumes, confirmed gone by the
+                     there) and run from nowhere else: its containers
+                     (removed outright, `docker rm -f` by the project's
+                     label), networks and volumes, confirmed gone by the
                      project's label. The
                      projects are named in <root>/.dna-compose-projects
                      until they are, so a teardown that did not finish is
@@ -523,10 +524,10 @@ sweep <root>         take down every compose project run from under <root>,
                      that are gone (<tmp>/hale-test-vaults-<uid>, or
                      <root>): each one's habitat comes down before the
                      vault goes, and a habitat whose vault went first is
-                     found by its compose working directory. Each docker
-                     call is given 30s: the first one docker does not
-                     answer ends the sweep, and what is left is named
-                     and kept for the next.
+                     found by its compose working directory. Either form
+                     gives each docker call 30s: the first one docker
+                     does not answer ends the sweep, and what is left is
+                     named and kept for the next.
 
 Nothing else migrates or provisions: `hale dna dev`, `run`, `head`, `show`
 and `work` run on what is up and migrated, and name this command when it
@@ -660,13 +661,18 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
                 }
             }
         }
-        Some("sweep") if args.len() == 2 => match down_under(Path::new(&args[1])) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(why) => {
-                eprintln!("hale habitat sweep: {why}");
-                ExitCode::from(1)
+        Some("sweep") if args.len() == 2 => {
+            // what is under the root is left over: removed outright, and
+            // docker asked within a bound (GH #2205)
+            let docker = SweepDocker::new();
+            match down_dead_under_with(Path::new(&args[1]), &mut |a| docker.ask(a)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(why) => {
+                    eprintln!("hale habitat sweep: {why}");
+                    ExitCode::from(1)
+                }
             }
-        },
+        }
         _ => {
             eprint!("{}", usage_text());
             ExitCode::from(2)
@@ -3400,7 +3406,10 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     let present = std::fs::read_to_string(dir.join("compose.yaml")).unwrap_or_default();
     let backends_of_body: Vec<String> = ["memory", "nerves"].iter().map(|r| format!("{r}-{key}")).filter(|svc| !key.is_empty() && present.contains(&format!("\n  {svc}:\n"))).collect();
     let depends = if backends_of_body.is_empty() { String::new() } else { format!("    depends_on:\n{}", backends_of_body.iter().map(|svc| format!("      - \"{svc}\"\n")).collect::<String>()) };
-    services_block.push_str(&format!("    volumes:\n{mounts_yaml}\n    command: [\"dna\", \"dev\", \"{g}\", \"--no-iris\"]\n    restart: on-failure\n    stop_grace_period: {drain_secs}s\n{depends}  face:\n    image: \"{image}\"\n"));
+    // a drain the habitat asked for is a clean exit; a test's habitat caps
+    // the restarts
+    let restart = restart_policy_at(&hab_dir, "on-failure");
+    services_block.push_str(&format!("    volumes:\n{mounts_yaml}\n    command: [\"dna\", \"dev\", \"{g}\", \"--no-iris\"]\n    restart: {restart}\n    stop_grace_period: {drain_secs}s\n{depends}  face:\n    image: \"{image}\"\n"));
     services_block.push_str(&compose_labels("habitat", "face"));
     services_block.push_str(&build_spec);
     services_block.push_str("    init: true\n");
@@ -3412,7 +3421,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     services_block.push_str(loopback);
     services_block.push_str(&forwarded_env);
     services_block.push_str(&grafana_env);
-    services_block.push_str(&format!("    volumes:\n{mounts_yaml}\n    command: [\"dna\", \"head\", \"{g}\"]\n    restart: on-failure\n"));
+    services_block.push_str(&format!("    volumes:\n{mounts_yaml}\n    command: [\"dna\", \"head\", \"{g}\"]\n    restart: {restart}\n"));
     if let Some((port, header)) = &grafana {
         services_block.push_str(&readings::grafana_service(&hab_dir, *port, &face_url, header, &user_spec));
     }
@@ -3999,11 +4008,82 @@ fn docker_answer(args: &[&str], o: std::process::Output) -> Docker {
     }
 }
 
+/// The restart policy of every service a test's habitat runs, in place of
+/// the body's and face's `on-failure` and the allocations' `unless-stopped`
+/// (`dna::TEST_RESTART_POLICY` spells it for those): a crash is still a
+/// restart, twenty at most, and docker brings none back when it restarts. A
+/// run that is killed leaves its habitat until the next sweep, and a
+/// service that comes back with docker, or restarts forever, outlives it.
+pub(crate) const TEST_RESTART_POLICY: &str = "on-failure:20";
+
+/// The directory a test's vaults are made under is
+/// `<tmp>/hale-test-vaults-<uid>` (`hale test`'s and the CLI tests'), and a
+/// habitat under it is a test's.
+pub(crate) const TEST_VAULTS_DIR: &str = "hale-test-vaults-";
+
+/// Whether the habitat at `dir` is a test's, as `dna::is_test_habitat_at`
+/// reads it: one under a test vault root (each `hale test` file's own), or
+/// under a DNA fixture's scratch root (`/tmp/dna-<what>-<pid>`, and the DNA
+/// suite's slice habitat beside them).
+pub(crate) fn is_test_habitat_at(dir: &str) -> bool {
+    dir.contains(&format!("/{TEST_VAULTS_DIR}")) || dir.starts_with("/tmp/dna-")
+}
+
+/// The compose `restart:` value of a service of the habitat at `dir` whose
+/// policy is `policy`: `policy`, or [`TEST_RESTART_POLICY`] in a test's
+/// habitat.
+pub(crate) fn restart_policy_at(dir: &str, policy: &str) -> String {
+    if is_test_habitat_at(dir) {
+        format!("\"{TEST_RESTART_POLICY}\"")
+    } else {
+        policy.to_string()
+    }
+}
+
 /// How long a sweep waits on one docker call (GH #2205): a daemon wedged
 /// on a project (a container restart-looping, a compose operation of a
 /// killed run still hanging) answers nothing at all, and a sweep that
 /// waits on it never reaches what comes after it.
 pub(crate) const SWEEP_DOCKER_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Docker asked as a sweep asks it (GH #2205): each call within
+/// [`SWEEP_DOCKER_BOUND`], and once one goes unanswered, every call after
+/// it fails at once, naming it, so a sweep waits on one bound, never one
+/// a call. `wedged` says which call went unanswered.
+pub(crate) struct SweepDocker {
+    pub(crate) wedged: std::cell::RefCell<Option<String>>,
+}
+
+impl SweepDocker {
+    pub(crate) fn new() -> SweepDocker {
+        SweepDocker { wedged: std::cell::RefCell::new(None) }
+    }
+
+    pub(crate) fn ask(&self, args: &[&str]) -> Docker {
+        if let Some(why) = self.wedged.borrow().as_ref() {
+            return Docker::Failed(format!("not asked: {why}"));
+        }
+        match docker_within(args, SWEEP_DOCKER_BOUND) {
+            Some(answer) => answer,
+            None => {
+                let why = unanswered(args, SWEEP_DOCKER_BOUND);
+                *self.wedged.borrow_mut() = Some(why.clone());
+                Docker::Failed(why)
+            }
+        }
+    }
+}
+
+/// Why a docker call a sweep made is left (GH #2205): the project a
+/// teardown was taking down, or the call itself.
+fn unanswered(args: &[&str], bound: std::time::Duration) -> String {
+    let secs = bound.as_secs();
+    match args {
+        ["compose", "-p", project, rest @ ..] if rest.first() == Some(&"down") => format!("docker did not answer taking {project} down within {secs}s"),
+        _ if args == COMPOSE_LISTING => format!("docker did not answer listing its compose projects within {secs}s"),
+        _ => format!("docker did not answer `docker {}` within {secs}s", args.join(" ")),
+    }
+}
 
 /// [`docker`], answered within `bound` or `None`: a call docker does not
 /// answer in time is killed, with what it started (the compose plugin
@@ -4202,6 +4282,20 @@ pub(crate) fn down_under(root: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn down_under_with(root: &Path, docker: &mut dyn FnMut(&[&str]) -> Docker) -> Result<(), String> {
+    down_under_as(root, false, docker)
+}
+
+/// [`down_under_with`] for a root whose owner is gone (a killed run's test
+/// vault, what `hale habitat sweep` is handed): each project's containers
+/// are removed outright first, `docker rm -f` of the ones its exact label
+/// names, so a container restart-looping, or one docker no longer stops,
+/// does not hold its project's teardown, and nothing of it waits out a
+/// drain no one asked for. Never a prune: only a project of the root's.
+pub(crate) fn down_dead_under_with(root: &Path, docker: &mut dyn FnMut(&[&str]) -> Docker) -> Result<(), String> {
+    down_under_as(root, true, docker)
+}
+
+fn down_under_as(root: &Path, force: bool, docker: &mut dyn FnMut(&[&str]) -> Docker) -> Result<(), String> {
     let file = root.join(COMPOSE_FILE);
     let recorded = std::fs::read_to_string(&file).unwrap_or_default();
     let listed = match docker(&COMPOSE_LISTING) {
@@ -4219,10 +4313,26 @@ pub(crate) fn down_under_with(root: &Path, docker: &mut dyn FnMut(&[&str]) -> Do
     std::fs::write(&file, projects.iter().map(|p| format!("{p}\n")).collect::<String>()).map_err(|e| format!("write {}: {e}", file.display()))?;
     let mut left = Vec::new();
     for project in &projects {
+        let label = format!("label=com.docker.compose.project={project}");
+        if force {
+            match docker(&["ps", "-a", "-q", "--filter", label.as_str()]) {
+                Docker::Answered(out) => {
+                    let ids: Vec<&str> = out.split_whitespace().collect();
+                    if !ids.is_empty() {
+                        let mut args = vec!["rm", "-f"];
+                        args.extend(ids);
+                        if let Docker::Failed(why) = docker(&args) {
+                            left.push(why);
+                        }
+                    }
+                }
+                Docker::Failed(why) => left.push(why),
+                Docker::Absent => {}
+            }
+        }
         if let Docker::Failed(why) = docker(&["compose", "-p", project, "down", "-v", "--remove-orphans"]) {
             left.push(why);
         }
-        let label = format!("label=com.docker.compose.project={project}");
         // a network of the project's compose does not take down: an
         // organism's roles network, the habitat's servers taken off it first
         if let Docker::Answered(out) = docker(&["network", "ls", "--filter", label.as_str(), "--format", "{{.Name}}"]) {
@@ -5429,6 +5539,64 @@ mod tests {
         down_under_with(&d, &mut done).unwrap();
         assert!(!d.join(COMPOSE_FILE).exists(), "confirmed gone, the record goes");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A dead root's projects lose their containers outright, `docker rm -f`
+    /// of the ones the project's exact label names, before the project comes
+    /// down: a container restart-looping holds no teardown. A live root's
+    /// teardown removes none by force, and nothing of another project's is
+    /// asked for.
+    #[test]
+    fn a_dead_roots_containers_are_removed_by_their_projects_label_first() {
+        let d = root("dead");
+        let p = habitat_project_at(&format!("{}/data/hale/habitat/local", d.display()));
+        let listing = format!("{p}|{}/data/hale/habitat/local/allocations/abc\nother|/elsewhere\n", d.display());
+        let label = format!("label=com.docker.compose.project={p}");
+        let mut asked: Vec<String> = Vec::new();
+        let mut looping = true;
+        let mut dock = |args: &[&str]| {
+            asked.push(args.join(" "));
+            match args {
+                ["ps", "-a", "--filter", ..] => Docker::Answered(listing.clone()),
+                ["ps", "-a", "-q", "--filter", l] if *l == label && looping => Docker::Answered("c1\nc2\n".into()),
+                ["rm", "-f", ..] => {
+                    looping = false;
+                    Docker::Answered(String::new())
+                }
+                _ => Docker::Answered(String::new()),
+            }
+        };
+        down_dead_under_with(&d, &mut dock).unwrap();
+        let at = |what: &str| asked.iter().position(|a| a == what).unwrap_or_else(|| panic!("`{what}` not asked: {asked:#?}"));
+        assert!(at("rm -f c1 c2") < at(&format!("compose -p {p} down -v --remove-orphans")), "removed before the project comes down: {asked:#?}");
+        assert!(at(&format!("ps -a -q --filter {label}")) < at("rm -f c1 c2"), "found by the project's exact label");
+        assert!(!asked.iter().any(|a| a.contains("other") || a.contains("prune")), "nothing of another project's, and never a prune: {asked:#?}");
+        // a live root's teardown stops its containers through compose alone
+        let mut forced = false;
+        let mut live = |args: &[&str]| {
+            forced |= args.first() == Some(&"rm");
+            match args {
+                ["ps", "-a", "--filter", ..] => Docker::Answered(listing.clone()),
+                _ => Docker::Answered(String::new()),
+            }
+        };
+        down_under_with(&d, &mut live).unwrap();
+        assert!(!forced, "a live root's containers are not removed by force");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A test's habitat caps its services' restarts, and docker brings none
+    /// back when it restarts; a habitat of anyone's keeps its policy.
+    #[test]
+    fn a_test_habitats_restarts_are_capped() {
+        for dir in ["/tmp/hale-test-vaults-501/4242-0/data/hale/habitat/local", "/var/folders/x/T/hale-test-vaults-501/1-0/data/hale/habitat/recovery", "/tmp/dna-slicehabitat-s3/habitat"] {
+            assert!(is_test_habitat_at(dir), "{dir}");
+            assert_eq!(restart_policy_at(dir, "on-failure"), "\"on-failure:20\"", "{dir}");
+        }
+        for dir in ["/home/u/.local/share/hale/habitat/local", "/srv/hale/habitat/work", "/tmp/dnaish/habitat"] {
+            assert!(!is_test_habitat_at(dir), "{dir}");
+            assert_eq!(restart_policy_at(dir, "on-failure"), "on-failure", "{dir}");
+        }
     }
 
     /// A root owns what lies under it with no container left to say so:

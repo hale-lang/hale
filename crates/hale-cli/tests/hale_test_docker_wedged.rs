@@ -8,7 +8,12 @@
 //! the first one docker does not answer is killed, one warning names
 //! what was left, and the tests run.
 //!
-//! The docker here is a stand-in on `PATH` that never answers, and the
+//! And a killed run's containers are removed outright, `docker rm -f` by
+//! their project's exact label, before the project comes down, so one that
+//! restart-loops holds nothing up.
+//!
+//! The docker here is a stand-in on `PATH` that never answers (or, for the
+//! last, answers at once and says what it was asked), and the
 //! run's temp directory is the test's own (`TMPDIR`), so the dead vault
 //! it plants is the only one the sweep sees and nothing of the machine's
 //! is touched.
@@ -138,5 +143,40 @@ fn a_listing_docker_does_not_answer_is_left_and_the_tests_run() {
     assert!(stdout.contains("2 passed, 0 failed"), "stdout={stdout}");
     assert!(stderr.contains("docker did not answer listing its compose projects within 30s"), "{stderr}");
     none_left(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The next `hale test` removes a killed run's containers outright, by
+/// their project's exact label, before it takes the project down: a
+/// container restart-looping holds no teardown. Never a prune.
+#[test]
+fn a_killed_runs_containers_are_removed_by_their_projects_label() {
+    let dir = scratch("rm");
+    let tmp = dir.join("tmp");
+    let vault = vault_root(&tmp).join(format!("{}-0", gone_pid()));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join(".dna-compose-projects"), "hale-habitat-local-dead0\n").unwrap();
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = dir.join("asked");
+    // a docker that answers at once: the killed run's project has one
+    // container, every other question has nothing
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$*\" = 'ps -a -q --filter label=com.docker.compose.project=hale-habitat-local-dead0' ] && [ ! -f '{}' ] && echo c0ffee\n[ \"$1\" = rm ] && : > '{}'\nexit 0\n",
+        log.display(),
+        dir.join("removed").display(),
+        dir.join("removed").display()
+    );
+    std::fs::write(bin.join("docker"), script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(bin.join("docker"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (ok, stdout, stderr, _) = hale_test(&tmp, &bin, Duration::from_secs(150));
+    assert!(ok, "the tests run and pass\nstdout={stdout}\nstderr={stderr}");
+    let asked = std::fs::read_to_string(&log).unwrap_or_default();
+    let at = |what: &str| asked.lines().position(|l| l == what).unwrap_or_else(|| panic!("`{what}` not asked:\n{asked}"));
+    assert!(at("rm -f c0ffee") < at("compose -p hale-habitat-local-dead0 down -v --remove-orphans"), "removed before the project comes down:\n{asked}");
+    assert!(!asked.contains("prune"), "never a prune:\n{asked}");
+    assert!(!vault.exists(), "the vault goes once nothing of its habitat is left");
+    assert!(!stderr.contains("did not answer"), "{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }

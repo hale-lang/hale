@@ -55,7 +55,7 @@ fn forgejo_compose_text(port: Int) -> String {
         + "    image: " + FORGEJO_IMAGE + "\n"
         + compose_labels("habitat", "forge")
         + "    mem_limit: " + FORGE_LIMIT + "\n"
-        + "    restart: " + RESTART_POLICY + "\n"
+        + "    restart: " + restart_policy() + "\n"
         + "    network_mode: bridge\n"
         + "    environment:\n"
         + "      FORGEJO__security__INSTALL_LOCK: \"true\"\n"
