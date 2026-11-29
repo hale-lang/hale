@@ -311,34 +311,23 @@ pub(crate) fn test_vault_root() -> PathBuf {
 /// which call went unanswered, so `hale test` warns and goes on to its
 /// tests instead of waiting on a wedged daemon.
 pub(crate) fn sweep_dead_test_vaults(root: &Path) -> Result<(), SweepLeft> {
-    use crate::dna::habitat::{docker_within, Docker, COMPOSE_LISTING, SWEEP_DOCKER_BOUND};
-    let wedged: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
-    let ask = |args: &[&str]| -> Docker {
-        if let Some(why) = wedged.borrow().as_ref() {
-            return Docker::Failed(format!("not asked: {why}"));
-        }
-        match docker_within(args, SWEEP_DOCKER_BOUND) {
-            Some(answer) => answer,
-            None => {
-                let why = unanswered(args, SWEEP_DOCKER_BOUND);
-                *wedged.borrow_mut() = Some(why.clone());
-                Docker::Failed(why)
-            }
-        }
-    };
+    use crate::dna::habitat::{Docker, SweepDocker, COMPOSE_LISTING};
+    let docker = SweepDocker::new();
+    let ask = |args: &[&str]| docker.ask(args);
     let listed = match ask(&COMPOSE_LISTING) {
         Docker::Absent => String::new(),
         Docker::Answered(out) => out,
-        Docker::Failed(why) => return Err(SweepLeft { wedged: wedged.take(), kept: why }),
+        Docker::Failed(why) => return Err(SweepLeft { wedged: docker.wedged.take(), kept: why }),
     };
+    // a gone process's habitat: its containers removed outright, by its
+    // project's label, before its project comes down
     let swept = sweep_dead_test_vaults_with(root, &listed, &|pid| process_gone(pid), &mut |dir| {
-        if dir.exists() {
-            habitat_down_with(dir, &mut |a| ask(a))
-        } else {
-            crate::dna::habitat::down_under_with(dir, &mut |a| ask(a))
+        if dir.exists() && !started_in_docker(dir) {
+            return Ok(());
         }
+        crate::dna::habitat::down_dead_under_with(dir, &mut |a| ask(a))
     });
-    let wedged = wedged.take();
+    let wedged = docker.wedged.take();
     match swept {
         Ok(()) => Ok(()),
         Err(kept) => Err(SweepLeft { wedged, kept }),
@@ -356,17 +345,6 @@ pub(crate) struct SweepLeft {
 impl std::fmt::Display for SweepLeft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.kept)
-    }
-}
-
-/// Why a docker call the sweep made is left (GH #2205): the project a
-/// teardown was taking down, or the call itself.
-fn unanswered(args: &[&str], bound: std::time::Duration) -> String {
-    let secs = bound.as_secs();
-    match args {
-        ["compose", "-p", project, rest @ ..] if rest.first() == Some(&"down") => format!("docker did not answer taking {project} down within {secs}s"),
-        _ if args == crate::dna::habitat::COMPOSE_LISTING => format!("docker did not answer listing its compose projects within {secs}s"),
-        _ => format!("docker did not answer `docker {}` within {secs}s", args.join(" ")),
     }
 }
 
@@ -432,14 +410,6 @@ pub(crate) fn habitat_down(dir: &Path) -> Result<(), String> {
         return Ok(());
     }
     crate::dna::habitat::down_under(dir)
-}
-
-/// [`habitat_down`], asking docker through `docker`.
-fn habitat_down_with(dir: &Path, docker: &mut dyn FnMut(&[&str]) -> crate::dna::habitat::Docker) -> Result<(), String> {
-    if !started_in_docker(dir) {
-        return Ok(());
-    }
-    crate::dna::habitat::down_under_with(dir, docker)
 }
 
 /// Whether a test file's programs may have started anything in docker:

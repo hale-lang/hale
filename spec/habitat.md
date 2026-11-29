@@ -169,6 +169,17 @@ above names a crash loop, so a policy never hides a failing service. The
 habitat's `body` and `face`, and its organisms' bodies, keep their
 `on-failure`: their clean exit is a drain the habitat asked for.
 
+A **test's habitat** is the exception. A habitat whose directory lies
+under a test vault root (`<tmp>/hale-test-vaults-<uid>`, where `hale
+test` gives each file its own) or under a DNA fixture's scratch root
+(`/tmp/dna-<what>-<pid>`) gives every service it runs
+`restart: "on-failure:20"` in place of both policies: a crash is still a
+restart, at most twenty, and docker brings none of them back when it
+restarts. A killed run leaves its habitat behind until the next sweep, and
+a service that came back with docker, or restarted forever, outlived the
+run that owned it: one restart-looping service had wedged docker for every
+session on the machine.
+
 An allocation on this machine is recorded where it is published,
 `127.0.0.1:<port>`, and each process derives the address it dials from that
 record and where it runs (`dna::reach_url`, `dna::loopback_host`); nothing
@@ -1329,7 +1340,7 @@ Every `hale habitat` and `hale dna` verb takes `--habitat <name>` (or
 | `status` | The habitat, its name, its genome, body and face (its address), its head's MCP endpoint while the face runs, the services placed on its hosts under their hosts (each with its readings endpoint), and each allocation: its organism, whether each role's service runs, the schema version memory and the nerves record against this toolchain's, how a heart's declared migration last ran, and whether its body runs (§ A sapling's body). |
 | `down [--forget [--plan]]` | Takes the habitat's compose project down (`docker compose down`), stopping its `face`, its organisms' bodies and its own `body` (drained) and every service of its project and leaving only its volumes; `up` brings them back. `--forget` removes the habitat whole, planned and confirmed by its name typed back at a terminal; `--plan` prints the plan and exits (above). |
 | `migrate [organism]` | Brings the organism's allocations up and migrates them: memory's schema and the nerves' stream move to this toolchain's, and the head's DSN is kept in the checkout's `.hale/dna/memory.env`. With `HALE_DNA_MEMORY_DSN_OWNER` or `HALE_DNA_NATS_URL_OWNER` set, that server is migrated instead. Idempotent; the organism defaults to the current directory. Runs the heart's declared migrations (below). |
-| `sweep <root> \| --test-vaults [<root>]` | Takes down every compose project run from under `<root>`, a test's habitat, and confirms it gone by the project's label. Never the developer's habitat nor one outside `<root>`. Exit 1 names what survived. `--test-vaults` sweeps the vaults of processes that are gone, waiting at most 30 seconds on each docker call: the first one docker does not answer ends the sweep, and what is left is named and kept for the next (GH #2205). Nothing is done without docker. |
+| `sweep <root> \| --test-vaults [<root>]` | Takes down every compose project run from under `<root>`, a test's habitat, and confirms it gone by the project's label. What it sweeps is left over, so each project's containers are removed outright first (`docker rm -f` of the ones the project's exact label names, never a prune), and a container that restart-loops holds nothing up. Never the developer's habitat nor one outside `<root>`. Exit 1 names what survived. `--test-vaults` sweeps the vaults of processes that are gone. Either form waits at most 30 seconds on each docker call: the first one docker does not answer ends the sweep, and what is left is named and kept for the next (GH #2205). Nothing is done without docker. |
 | `organism <name> dna <verb> [args…]` | `hale dna <verb>` in the grafted organism's own directory; through a pointer, on the habitat's machine over SSH (§ A habitat on another machine). |
 | `graft <dir> [--attach] [--no-library] [--no-pack] [--profile local\|remote-body [--remote <url>] [--body <user@host>]] [--with <pack> [--set <param>=<value>]… [--as <who>]]` | Births an organism as the habitat's child, the one way an organism other than the habitat is born. See below. |
 | `place <key>/<role> <host>` | Places an allocation on a host (`Commands::place_allocation`, above); nothing applies. |

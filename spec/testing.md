@@ -295,7 +295,12 @@ call is killed, the runner prints one warning naming the project it
 was taking down (or the listing it was asking for), keeps what is left
 for the next run's sweep and goes on to the tests; a test that needs
 docker fails on its own (GH #2205; before it, every `hale test` on the
-machine hung before its first test). A
+machine hung before its first test). A gone run's containers are removed
+outright, `docker rm -f` by their project's exact label, before its
+project comes down, and a test's habitat runs every service under
+`restart: "on-failure:20"`, so a killed run's services neither come back
+when docker restarts nor restart-loop until the sweep finds them
+(spec/habitat.md, **Kept running**). A
 test that shares a fixed resource
 with another test — a port, a path, a record — is a test that races
 under the default; a fixture takes its port and scratch directory

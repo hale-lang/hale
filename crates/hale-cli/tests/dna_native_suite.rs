@@ -347,6 +347,7 @@ struct SliceScratch {
 
 impl Drop for SliceScratch {
     fn drop(&mut self) {
+        sweep_dead_test_vaults();
         let swept = match sweep_scratch_roots(&self.tag, keep_scratch()) {
             Ok(swept) => swept,
             Err(why) => {
@@ -366,6 +367,25 @@ impl Drop for SliceScratch {
                 swept.join("\n  ")
             );
         }
+    }
+}
+
+/// The test vaults of `hale test` runs that are gone, swept as the next
+/// `hale test` sweeps them (`hale habitat sweep --test-vaults`): a fixture's
+/// `hale test` that was killed, or died, left its vault and its
+/// habitat, and the habitat's containers are removed outright, by their
+/// project's label, each docker call bounded. A vault of a run still going
+/// is never touched, so a neighbouring slice's or another checkout's is
+/// safe; what is left is said, never failed on, since it need not be this
+/// slice's. `HALE_DNA_KEEP_SCRATCH` and `HALE_TEST_KEEP_VAULT` keep them.
+fn sweep_dead_test_vaults() {
+    if keep_scratch() || std::env::var("HALE_TEST_KEEP_VAULT").is_ok_and(|v| !v.is_empty() && v != "0") {
+        return;
+    }
+    match Command::new(env!("CARGO_BIN_EXE_hale")).args(["habitat", "sweep", "--test-vaults"]).output() {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => eprintln!("dna slice: the dead test vaults are left for the next sweep:\n{}", String::from_utf8_lossy(&o.stderr).trim()),
+        Err(e) => eprintln!("dna slice: hale habitat sweep --test-vaults: {e}"),
     }
 }
 
