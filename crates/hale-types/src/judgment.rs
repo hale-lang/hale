@@ -260,7 +260,17 @@ pub fn judge_forbid_reaches(
     let model_span = |pid: ProvenanceId| -> Span {
         span_of(&model.provenance, source_bases, pid)
     };
-    let absorption = &model.analyses.stdlib_absorption;
+    // The interiors a walk enters: the stdlib absorption, then the
+    // program's locus literals (GH #2220), each a step to what building
+    // the locus runs.
+    let absorption_with_builds: Vec<hale_model::StdlibAbsorption> = model
+        .analyses
+        .stdlib_absorption
+        .iter()
+        .chain(&model.analyses.constructions)
+        .cloned()
+        .collect();
+    let absorption = &absorption_with_builds;
     let display = |v: V| -> String {
         match v {
             V::User(f) => e.functions[f.index()].display.clone(),

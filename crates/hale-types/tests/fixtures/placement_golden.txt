@@ -6649,6 +6649,18 @@ row	App@entry	App	main	default
 row	App@entry.sink	__StdLogStdoutSink	main	default
 dynamic	__StdBytesBytesBuilder	on main	in the stdlib
 
+== crates/hale-types/tests/claims_construction.rs#a1da053a
+root	App
+row	App@literal1	App	main	default
+dynamic	__StdBytesBytesBuilder	on main	in the stdlib
+-- dynamic	sites in the seed
+dynamic	Defaults	on main
+dynamic	Nests	on main
+dynamic	Plain	on main
+dynamic	Reads	on main
+dynamic	Talks	on main
+dynamic	__StdSecretCredential	on main
+
 == crates/hale-types/tests/claims_edges.rs#d860fd18
 root	App
 row	App@literal1	App	main	default
