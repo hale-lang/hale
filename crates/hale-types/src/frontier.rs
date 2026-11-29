@@ -90,6 +90,19 @@ pub fn infer_effect_bounds(
         let Some(fs) = summary.fns.get(key) else {
             return (EffectSet::PURE, EffectSet::PURE);
         };
+        fold(summary, key, fs, ffi, seen, steps, unknown)
+    }
+    /// One body's folds: a row's, or a `params` default's or
+    /// `birth_check`'s that a locus literal evaluates (GH #2238).
+    fn fold(
+        summary: &AllocSummary,
+        key: &FnKey,
+        fs: &alloc_summary::FnSummary,
+        ffi: &BTreeSet<String>,
+        seen: &mut BTreeSet<FnKey>,
+        steps: &mut u32,
+        unknown: &mut bool,
+    ) -> (EffectSet, EffectSet) {
         let mut may = EffectSet::PURE;
         let mut known = EffectSet::PURE;
         // #345: what THIS fn declares it carries. The callee arm below
@@ -195,6 +208,34 @@ pub fn infer_effect_bounds(
                         None => {}
                     }
                 }
+            }
+        }
+        // GH #2238: a locus literal does what building the locus runs —
+        // its hooks, its owner's `accept`, and what its `params` defaults
+        // and `birth_check` evaluate — as a `forbid reaches` walk follows
+        // it (GH #2220).
+        for b in &fs.builds {
+            let c = summary.construction(&b.locus, key.locus.as_deref());
+            for k in c.rows() {
+                if let Some(cs) = summary.carries.get(k) {
+                    may = may.union(*cs);
+                    if cs.is_unclassified() {
+                        *unknown = true;
+                    } else {
+                        known = known.union(*cs);
+                    }
+                }
+                let (m, kn) = walk(summary, k, ffi, seen, steps, unknown);
+                may = may.union(m);
+                known = known.union(kn);
+            }
+            for body in c.bodies {
+                if !seen.insert(body.key.clone()) {
+                    continue;
+                }
+                let (m, kn) = fold(summary, &body.key, body, ffi, seen, steps, unknown);
+                may = may.union(m);
+                known = known.union(kn);
             }
         }
         (may, known)
