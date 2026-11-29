@@ -1,4 +1,4 @@
-//! The `tooling_build` integration-test binary: 21 test files of this area, kept
+//! The `tooling_build` integration-test binary: 22 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
@@ -17,6 +17,8 @@ mod doc;
 mod ffi_export_reentry;
 #[path = "fmt.rs"]
 mod fmt;
+#[path = "hale_test_docker_wedged.rs"]
+mod hale_test_docker_wedged;
 #[path = "hale_test_runner.rs"]
 mod hale_test_runner;
 #[path = "init.rs"]

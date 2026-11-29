@@ -523,7 +523,10 @@ sweep <root>         take down every compose project run from under <root>,
                      that are gone (<tmp>/hale-test-vaults-<uid>, or
                      <root>): each one's habitat comes down before the
                      vault goes, and a habitat whose vault went first is
-                     found by its compose working directory.
+                     found by its compose working directory. Each docker
+                     call is given 30s: the first one docker does not
+                     answer ends the sweep, and what is left is named
+                     and kept for the next.
 
 Nothing else migrates or provisions: `hale dna dev`, `run`, `head`, `show`
 and `work` run on what is up and migrated, and name this command when it
@@ -3980,13 +3983,85 @@ pub(crate) enum Docker {
 fn docker(args: &[&str]) -> Docker {
     match Command::new("docker").args(args).output() {
         Err(_) => Docker::Absent,
-        Ok(o) if o.status.success() => Docker::Answered(String::from_utf8_lossy(&o.stdout).into_owned()),
-        Ok(o) => {
-            let err = String::from_utf8_lossy(&o.stderr).into_owned();
-            if err.contains("Cannot connect to the Docker daemon") || err.contains("Is the docker daemon running") {
-                Docker::Absent
-            } else {
-                Docker::Failed(format!("docker {}: {}", args.join(" "), err.trim()))
+        Ok(o) => docker_answer(args, o),
+    }
+}
+
+fn docker_answer(args: &[&str], o: std::process::Output) -> Docker {
+    if o.status.success() {
+        return Docker::Answered(String::from_utf8_lossy(&o.stdout).into_owned());
+    }
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    if err.contains("Cannot connect to the Docker daemon") || err.contains("Is the docker daemon running") {
+        Docker::Absent
+    } else {
+        Docker::Failed(format!("docker {}: {}", args.join(" "), err.trim()))
+    }
+}
+
+/// How long a sweep waits on one docker call (GH #2205): a daemon wedged
+/// on a project (a container restart-looping, a compose operation of a
+/// killed run still hanging) answers nothing at all, and a sweep that
+/// waits on it never reaches what comes after it.
+pub(crate) const SWEEP_DOCKER_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`docker`], answered within `bound` or `None`: a call docker does not
+/// answer in time is killed, with what it started (the compose plugin
+/// is a child of the docker CLI), so nothing of it is left waiting on
+/// the daemon either.
+pub(crate) fn docker_within(args: &[&str], bound: std::time::Duration) -> Option<Docker> {
+    run_within("docker", args, bound).map(|o| match o {
+        Err(_) => Docker::Absent,
+        Ok(o) => docker_answer(args, o),
+    })
+}
+
+/// Run `program` with `args` and its output, or `None` when it has not
+/// ended within `bound`: it runs in a process group of its own, which is
+/// killed whole, by the group's id, at the bound. Its output is read on
+/// threads of its own, so a full pipe never holds it.
+fn run_within(program: &str, args: &[&str], bound: std::time::Duration) -> Option<std::io::Result<std::process::Output>> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let mut child = match Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn() {
+        Ok(c) => c,
+        Err(e) => return Some(Err(e)),
+    };
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let deadline = std::time::Instant::now() + bound;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Some(Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() }));
+            }
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Ok(None) => {
+                // the group is the child's own (its pid), never ours
+                // SAFETY: kill(2) on a process group this call made
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                // the readers end once the group's write ends close; one
+                // a stray grandchild still holds is left, not waited on
+                return None;
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(Err(e));
             }
         }
     }
@@ -4096,17 +4171,7 @@ pub(crate) fn owned_projects(root: &Path, listed: &str) -> Vec<String> {
 /// teardown `hale test`, the CLI tests' reap and
 /// `scripts/compose-down-under.sh` share (`hale habitat sweep`).
 /// docker's compose containers, `<project>|<working dir>` a line.
-const COMPOSE_LISTING: [&str; 6] = ["ps", "-a", "--filter", "label=com.docker.compose.project", "--format", "{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.project.working_dir\"}}"];
-
-/// Every compose container's project and working directory, as
-/// [`down_under`] reads them; "" without docker.
-pub(crate) fn compose_projects_listed() -> Result<String, String> {
-    match docker(&COMPOSE_LISTING) {
-        Docker::Absent => Ok(String::new()),
-        Docker::Failed(why) => Err(why),
-        Docker::Answered(out) => Ok(out),
-    }
-}
+pub(crate) const COMPOSE_LISTING: [&str; 6] = ["ps", "-a", "--filter", "label=com.docker.compose.project", "--format", "{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.project.working_dir\"}}"];
 
 /// What is still joined to the network `name` taken off it, so it can be
 /// removed: an organism's roles network holds the habitat's servers
@@ -4919,6 +4984,34 @@ fn manifest_pin_in_text(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::grafana_restart_due;
+
+    /// GH #2205: a call that does not end within its bound is killed, with
+    /// what it started, and answers `None` at the bound, not at its end.
+    #[test]
+    fn a_call_past_its_bound_is_killed_with_what_it_started() {
+        use std::time::{Duration, Instant};
+        let ok = super::run_within("sh", &["-c", "echo answered"], Duration::from_secs(10)).expect("in time").expect("ran");
+        assert!(ok.status.success());
+        assert_eq!(String::from_utf8_lossy(&ok.stdout), "answered\n");
+        let pids = std::env::temp_dir().join(format!("hale_run_within_{}", std::process::id()));
+        let _ = std::fs::remove_file(&pids);
+        // a child that starts one of its own, as the docker CLI starts the
+        // compose plugin, and neither answers
+        let script = format!("sleep 600 & echo $! > '{}'; wait", pids.display());
+        let started = Instant::now();
+        assert!(super::run_within("sh", &["-c", &script], Duration::from_millis(500)).is_none(), "no answer within the bound");
+        assert!(started.elapsed() < Duration::from_secs(5), "answered at the bound: {:?}", started.elapsed());
+        let grandchild: i32 = std::fs::read_to_string(&pids).unwrap().trim().parse().unwrap();
+        let _ = std::fs::remove_file(&pids);
+        // SAFETY: kill(2) with signal 0 only asks; a reaped zombie of the
+        // group is gone, an orphan of it is reaped by init shortly
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(grandchild, 0) } == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_ne!(unsafe { libc::kill(grandchild, 0) }, 0, "what the call started is killed with it");
+        assert!(matches!(super::run_within("/nonexistent/docker", &[], Duration::from_secs(1)), Some(Err(_))), "no program is an error, not a timeout");
+    }
 
     #[test]
     fn a_nightlys_published_image_is_tagged_without_its_plus() {
