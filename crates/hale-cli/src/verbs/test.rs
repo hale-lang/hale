@@ -263,7 +263,11 @@ pub(crate) fn test_vault_dir() -> Result<PathBuf, String> {
     #[cfg(not(unix))]
     let _ = meta;
     if n == 0 {
-        let _ = sweep_dead_test_vaults(&root);
+        // GH #2205: a daemon that does not answer is said, once, and the
+        // tests run; one that needs docker fails on its own
+        if let Err(SweepLeft { wedged: Some(why), .. }) = sweep_dead_test_vaults(&root) {
+            eprintln!("hale test: warning: {why}; the dead test vaults' habitats are left for the next run");
+        }
     }
     let dir = root.join(format!("{}-{}", std::process::id(), n));
     let _ = std::fs::remove_dir_all(&dir);
@@ -299,15 +303,71 @@ pub(crate) fn test_vault_root() -> PathBuf {
 /// they share the root) is found by its compose working directory, under
 /// a gone process's vault, and taken down by its project's name. `Err`
 /// names what was kept.
-pub(crate) fn sweep_dead_test_vaults(root: &Path) -> Result<(), String> {
-    let listed = crate::dna::habitat::compose_projects_listed()?;
-    sweep_dead_test_vaults_with(root, &listed, &|pid| process_gone(pid), &mut |dir| {
-        if dir.exists() {
-            habitat_down(dir)
-        } else {
-            crate::dna::habitat::down_under(dir)
+///
+/// GH #2205: every docker call the sweep makes is bounded
+/// ([`SWEEP_DOCKER_BOUND`](crate::dna::habitat::SWEEP_DOCKER_BOUND)). The
+/// first one docker does not answer in time ends the sweep's asking: what
+/// is left is kept for the next sweep, and [`SweepLeft::wedged`] says
+/// which call went unanswered, so `hale test` warns and goes on to its
+/// tests instead of waiting on a wedged daemon.
+pub(crate) fn sweep_dead_test_vaults(root: &Path) -> Result<(), SweepLeft> {
+    use crate::dna::habitat::{docker_within, Docker, COMPOSE_LISTING, SWEEP_DOCKER_BOUND};
+    let wedged: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    let ask = |args: &[&str]| -> Docker {
+        if let Some(why) = wedged.borrow().as_ref() {
+            return Docker::Failed(format!("not asked: {why}"));
         }
-    })
+        match docker_within(args, SWEEP_DOCKER_BOUND) {
+            Some(answer) => answer,
+            None => {
+                let why = unanswered(args, SWEEP_DOCKER_BOUND);
+                *wedged.borrow_mut() = Some(why.clone());
+                Docker::Failed(why)
+            }
+        }
+    };
+    let listed = match ask(&COMPOSE_LISTING) {
+        Docker::Absent => String::new(),
+        Docker::Answered(out) => out,
+        Docker::Failed(why) => return Err(SweepLeft { wedged: wedged.take(), kept: why }),
+    };
+    let swept = sweep_dead_test_vaults_with(root, &listed, &|pid| process_gone(pid), &mut |dir| {
+        if dir.exists() {
+            habitat_down_with(dir, &mut |a| ask(a))
+        } else {
+            crate::dna::habitat::down_under_with(dir, &mut |a| ask(a))
+        }
+    });
+    let wedged = wedged.take();
+    match swept {
+        Ok(()) => Ok(()),
+        Err(kept) => Err(SweepLeft { wedged, kept }),
+    }
+}
+
+/// What a sweep left: the vaults kept, each with why, and the docker call
+/// that went unanswered, when one did.
+#[derive(Debug)]
+pub(crate) struct SweepLeft {
+    pub(crate) wedged: Option<String>,
+    pub(crate) kept: String,
+}
+
+impl std::fmt::Display for SweepLeft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.kept)
+    }
+}
+
+/// Why a docker call the sweep made is left (GH #2205): the project a
+/// teardown was taking down, or the call itself.
+fn unanswered(args: &[&str], bound: std::time::Duration) -> String {
+    let secs = bound.as_secs();
+    match args {
+        ["compose", "-p", project, rest @ ..] if rest.first() == Some(&"down") => format!("docker did not answer taking {project} down within {secs}s"),
+        _ if args == crate::dna::habitat::COMPOSE_LISTING => format!("docker did not answer listing its compose projects within {secs}s"),
+        _ => format!("docker did not answer `docker {}` within {secs}s", args.join(" ")),
+    }
 }
 
 /// Whether no process has `pid`.
@@ -368,11 +428,24 @@ pub(crate) fn test_habitat_data(vault: &Path) -> PathBuf {
 /// touches the developer's habitat. `Err` names what survived, and the
 /// caller keeps `dir`.
 pub(crate) fn habitat_down(dir: &Path) -> Result<(), String> {
-    // a file whose programs started nothing in docker has nothing to ask
-    if !test_habitat_data(dir).exists() && !dir.join(crate::dna::habitat::COMPOSE_FILE).exists() {
+    if !started_in_docker(dir) {
         return Ok(());
     }
     crate::dna::habitat::down_under(dir)
+}
+
+/// [`habitat_down`], asking docker through `docker`.
+fn habitat_down_with(dir: &Path, docker: &mut dyn FnMut(&[&str]) -> crate::dna::habitat::Docker) -> Result<(), String> {
+    if !started_in_docker(dir) {
+        return Ok(());
+    }
+    crate::dna::habitat::down_under_with(dir, docker)
+}
+
+/// Whether a test file's programs may have started anything in docker:
+/// one that did not has nothing to ask.
+fn started_in_docker(dir: &Path) -> bool {
+    test_habitat_data(dir).exists() || dir.join(crate::dna::habitat::COMPOSE_FILE).exists()
 }
 
 /// The habitat toolchain image built once from the checkout for `hale test`

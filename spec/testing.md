@@ -288,7 +288,14 @@ and taken down too (`hale habitat sweep --test-vaults`). A working
 directory is compared with the vault root as the filesystem resolves
 both: compose records the physical path, so on macOS a vault under
 `/var/folders/…` is recorded under `/private/var/folders/…`, and the
-sweep, which compared the spellings, never matched one there. A
+sweep, which compared the spellings, never matched one there. The sweep
+waits at most 30 seconds on each docker call it makes: when docker does
+not answer one (a daemon wedged on a project a killed run left), the
+call is killed, the runner prints one warning naming the project it
+was taking down (or the listing it was asking for), keeps what is left
+for the next run's sweep and goes on to the tests; a test that needs
+docker fails on its own (GH #2205; before it, every `hale test` on the
+machine hung before its first test). A
 test that shares a fixed resource
 with another test — a port, a path, a record — is a test that races
 under the default; a fixture takes its port and scratch directory
