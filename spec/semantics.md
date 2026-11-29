@@ -2968,7 +2968,8 @@ acted on. Consequences, all normative:
      subscriber registrations is buffered — bounded, per
      binding: 64 messages / 1 MiB, oldest-first eviction,
      counted (`buffered_early` / `dropped_early` in the
-     counters dump) — and flushed FIFO the moment a matching
+     counters dump; an empty message, or one past the cap on
+     its own, is never buffered and is counted as dropped) — and flushed FIFO the moment a matching
      registration lands. A relay-shaped program with no local
      subscriber degrades to the old drop behavior at the cap,
      counted instead of silent. Post-boot, a message with no
