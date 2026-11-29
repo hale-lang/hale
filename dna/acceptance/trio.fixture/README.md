@@ -277,3 +277,18 @@ it with the change taken back out, each old key was reproduced from its
 entry's fields, and each new key was the one the miss named.
 `rows.jsonl` did not move. No fresh model call was made; every answer,
 token and cost field is unchanged.
+
+GH #2238 made a fn's inferred effects follow the locus literals it
+writes, so `main`'s set in the trio's gateway (`fn main() { TrioGateway
+{ }; }`) now holds what building `TrioGateway` does, and the topology's
+`shape_hash` moved (`a6c71ed1497e16e9` to `c3c7ec9a3b7f9929`, the base
+and the candidate alike). The baseline review's context carries the
+semantic diff's header line, `classification: source-only (shape_hash
+<h> -> <h>)`, and those two hashes are the only change to it. The review
+(`78ac6a2739e3…`, was `d1852fec3cfb…`) is re-keyed for the changed
+context alone. The new context was read from the run's receipt and
+hashed to the miss's digest; the old context digest was reproduced from
+it with the old hash put back in both places, the old key from its
+entry's fields, and the new key was the one the miss named. `rows.jsonl`
+did not move. No fresh model call was made; every answer, token and cost
+field is unchanged.
