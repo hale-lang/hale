@@ -1,5 +1,5 @@
 flowchart LR
-  %% topology · system view — schema 1.21 · shape 8ae65dc1d9345936 · verdict clean
+  %% topology · system view — schema 1.21 · shape 90786a864909a4f9 · verdict clean
   subgraph g_App["App"]
     n_App_3a_3arun["run  [hook]  {publish,alloc}"]
   end
@@ -13,7 +13,7 @@ flowchart LR
     n_call_5fany["call_any  {unclassified}"]
     n_call_5fit["call_it"]
     n_double["double"]
-    n_main["main  {alloc}"]
+    n_main["main  {publish,alloc}"]
   end
   t_Cmds(["Cmds<br/>ctl.cmd · payload 828a7a8d"])
   t_Readings(["Readings<br/>sense.reading · payload fb9fb455"])
