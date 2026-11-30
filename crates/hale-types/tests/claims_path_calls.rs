@@ -106,3 +106,35 @@ fn a_stdlib_path_call_reaches_no_other_module() {
     ));
     assert!(!ds.iter().any(|m| m.contains("claim `")), "{ds:?}");
 }
+
+/// GH #2239: a path call's own effects are its vertex's, so a gate over
+/// its module masks them: `fetch`'s only effect is `std::http::get`'s,
+/// and `avoiding std::http::*` holds the claim. It used to be violated:
+/// the call's effects stayed `fetch`'s, which no gate masks. Ungated,
+/// the effects are reached at the call's vertex.
+#[test]
+fn a_module_gate_masks_a_path_call_s_effects() {
+    let ds = diags(&PATH_CALLERS.replace(
+        PATH_CALLERS_CLAIM,
+        "a: forbid reaches(fetcher, effects(syscall)) avoiding std::http::*;
+         b: forbid reaches(fetcher, effects(syscall));",
+    ));
+    assert!(!ds.iter().any(|m| m.contains("claim `a`")), "{ds:?}");
+    let hit = ds
+        .iter()
+        .find(|m| m.contains("claim `b` violated"))
+        .unwrap_or_else(|| panic!("b: {ds:?}"));
+    assert!(hit.contains("`fetch` -> `std::http::get`"), "{hit}");
+}
+
+/// The control: a gate over one module masks nothing of another's, so
+/// `shell`'s `std::process::run` still reaches `syscall` past
+/// `avoiding std::http::*`.
+#[test]
+fn a_module_gate_masks_no_other_module_s_path_call() {
+    let ds = diags(&PATH_CALLERS.replace(
+        PATH_CALLERS_CLAIM,
+        "a: forbid reaches(sheller, effects(syscall)) avoiding std::http::*;",
+    ));
+    assert!(ds.iter().any(|m| m.contains("claim `a` violated")), "{ds:?}");
+}
