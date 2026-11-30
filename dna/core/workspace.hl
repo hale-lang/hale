@@ -712,15 +712,46 @@ fn scratch_compose_projects(dir: String) -> DockerAnswer {
         "ps\n-a\n--filter\nlabel=com.docker.compose.project\n--format\n{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.project.working_dir\"}}",
     );
     if !ps.ok { return ps; }
+    let listed = listed_as_handed(ps.out, dir);
     return DockerAnswer {
         ok: true,
         out: scratch_projects_in(
-            ps.out,
+            listed,
             dir,
             (std::io::fs::read_file(dir + "/" + SCRATCH_COMPOSE_FILE) or "")
-                + scratch_owned_projects(ps.out, dir),
+                + scratch_owned_projects(listed, dir),
         ),
     };
+}
+
+// Docker's `listed` (`<project>|<working dir>` lines) with each working
+// directory under `dir`'s physical path spelled under `dir` as it was
+// handed. Compose records the directory it ran from physically (`getcwd`),
+// and on macOS `/tmp` and the temp directory are links into `/private`, so
+// a project run from under `/tmp/dna-x` is recorded under
+// `/private/tmp/dna-x` and was never found rooted in it. `listed` as it is
+// when `dir` is gone or is its own physical path.
+@bounded_by(listed)
+fn listed_as_handed(listed: String, dir: String) -> String {
+    let phys = trim_nl(run_tool("sh\n-c\ncd \"$1\" 2>/dev/null && pwd -P\nsh\n" + dir).stdout);
+    if len(phys) == 0 || phys == dir { return listed; }
+    let mut out = "";
+    let mut rest = listed;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = if nl < 0 { rest } else { rest[0..nl] };
+        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+        let bar = std::str::index_of(line, "|");
+        if bar > 0 {
+            let wd = line[(bar + 1)..len(line)];
+            if wd == phys || std::str::starts_with(wd, phys + "/") {
+                out = out + line[0..bar] + "|" + dir + wd[len(phys)..len(wd)] + "\n";
+                continue;
+            }
+        }
+        out = out + line + "\n";
+    }
+    return out;
 }
 
 // The compose projects `dir` owns by what lies under it, whether or not a

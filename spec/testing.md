@@ -284,7 +284,11 @@ keeps every file's vault and habitat and prints where, to look at what
 a test provisioned; a run killed before it removed its vaults has them
 swept by the next, habitats with them, and a habitat whose vault was
 removed before it came down is found by its compose working directory
-and taken down too (`hale habitat sweep --test-vaults`). The sweep
+and taken down too (`hale habitat sweep --test-vaults`). A working
+directory is compared with the vault root as the filesystem resolves
+both: compose records the physical path, so on macOS a vault under
+`/var/folders/…` is recorded under `/private/var/folders/…`, and the
+sweep, which compared the spellings, never matched one there. The sweep
 waits at most 30 seconds on each docker call it makes: when docker does
 not answer one (a daemon wedged on a project a killed run left), the
 call is killed, the runner prints one warning naming the project it

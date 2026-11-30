@@ -1121,7 +1121,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 74),
             ("once-per-invocation -> per-iteration-reclaim", 123),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2952),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2960),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",

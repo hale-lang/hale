@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use hale_syntax::ast::Program;
 
-use crate::alloc_summary::{AllocSummary, Callee, EffectSiteKind, FnKey};
+use crate::alloc_summary::{AllocSummary, CallEdge, Callee, EffectSiteKind, FnKey};
 use crate::purity::Purity;
 use crate::resolve::TopScope;
 use crate::stdlib_surface::EffectSet;
@@ -102,12 +102,35 @@ impl EffectRows {
             _ => self.summary.carries.get(key).copied().unwrap_or(EffectSet::PURE),
         }
     }
+
+    /// [`Self::direct`] less what the fn's stdlib path calls do where
+    /// `entered` says the call is a vertex of its own (GH #2239): the
+    /// model gives such a call (`std::http::get`) a vertex in its module,
+    /// and the call's effects are that vertex's, so a gate over the
+    /// module masks them as it masks a call on the module's loci.
+    pub fn direct_without_paths(&self, key: &FnKey, entered: impl Fn(&CallEdge, &str) -> bool) -> EffectSet {
+        match self.rows.get(key) {
+            Some(r) if r.summarized => direct_effects_where(&self.summary, key, &self.ffi, &entered),
+            _ => self.direct(key),
+        }
+    }
 }
 
 /// A fn's DIRECT effect contribution — its own body only, no
 /// recursion (a walk over the rows supplies transitivity). Mirrors
 /// the per-node fold of [`crate::frontier::infer_effect_bounds`].
 fn direct_effects(summary: &AllocSummary, key: &FnKey, ffi: &BTreeSet<String>) -> EffectSet {
+    direct_effects_where(summary, key, ffi, &|_, _| false)
+}
+
+/// [`direct_effects`] leaving out each unresolved call `skip` names: a
+/// stdlib path call the model makes a vertex of its own (GH #2239).
+fn direct_effects_where(
+    summary: &AllocSummary,
+    key: &FnKey,
+    ffi: &BTreeSet<String>,
+    skip: &dyn Fn(&CallEdge, &str) -> bool,
+) -> EffectSet {
     let mut acc = EffectSet::PURE;
     if let Some(c) = summary.carries.get(key) {
         acc = acc.union(*c);
@@ -133,6 +156,9 @@ fn direct_effects(summary: &AllocSummary, key: &FnKey, ffi: &BTreeSet<String>) -
                 }
             }
             Callee::Unresolved(name) => {
+                if skip(edge, name) {
+                    continue;
+                }
                 let segs: Vec<&str> = name.split("::").collect();
                 if let Some(e) = crate::stdlib_surface::effects_for(&segs) {
                     if !e.is_unclassified() {

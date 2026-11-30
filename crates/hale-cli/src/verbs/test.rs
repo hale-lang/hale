@@ -364,13 +364,17 @@ fn sweep_dead_test_vaults_with(root: &Path, listed: &str, gone: &dyn Fn(i32) -> 
     let mut vaults: Vec<PathBuf> = std::fs::read_dir(root)
         .map(|entries| entries.flatten().filter(|e| pid_of(&e.file_name().to_string_lossy()).is_some_and(gone)).map(|e| e.path()).collect())
         .unwrap_or_default();
-    // the habitats whose vault went before they came down
-    let under = format!("{}/", root.display());
+    // the habitats whose vault went before they came down, by their
+    // working directory and the root as the filesystem resolves both:
+    // compose records the physical directory, `/private/var/…` on macOS
+    // for a root under `/var/…`
+    let resolved = crate::dna::habitat::resolved_path(root);
     for (_, wd) in listed.lines().filter_map(|l| l.split_once('|')) {
-        let Some(rest) = wd.strip_prefix(&under) else { continue };
-        let name = rest.split('/').next().unwrap_or("");
-        let vault = root.join(name);
-        if !name.is_empty() && pid_of(name).is_some_and(gone) && !vaults.contains(&vault) {
+        let wd = crate::dna::habitat::resolved_path(Path::new(wd));
+        let Ok(rest) = wd.strip_prefix(&resolved) else { continue };
+        let name = rest.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        let vault = root.join(&name);
+        if !name.is_empty() && pid_of(&name).is_some_and(gone) && !vaults.contains(&vault) {
             vaults.push(vault);
         }
     }
@@ -811,5 +815,32 @@ mod habitat_sweep_tests {
         assert_eq!(asked, vec![root.join("2147483646-dna_projects.dna_new.vault")], "the gone process's habitat, once");
         assert!(!root.join("2147483646-dna_projects.dna_new.vault").exists(), "and nothing of it is left");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The root is handed through a link (macOS's temp directory is
+    /// `/var/folders/…`, a link into `/private/var/folders/…`), and compose
+    /// recorded the working directory physically: the habitat is still
+    /// found, its vault named as it sits under the root it was handed.
+    #[test]
+    fn a_habitat_recorded_under_the_roots_physical_path_is_found() {
+        let base = std::env::temp_dir().join(format!("hale_vault_linked_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let root = base.join("link");
+        std::os::unix::fs::symlink(&real, &root).unwrap();
+        let physical = std::fs::canonicalize(&real).unwrap();
+        let p = physical.display();
+        // the vault is gone already: only the recorded directory names it
+        let listed = format!("hale-habitat-local-aaaa|{p}/2147483646-0/data/hale/habitat/local/allocations/e1e8\nhale-habitat-local-bbbb|{p}/2147483645-0/data\n");
+        let gone = |pid: i32| pid == 2147483646;
+        let mut asked = Vec::new();
+        let swept = sweep_dead_test_vaults_with(&root, &listed, &gone, &mut |d| {
+            asked.push(d.to_path_buf());
+            Ok(())
+        });
+        assert!(swept.is_ok());
+        assert_eq!(asked, vec![root.join("2147483646-0")], "the gone process's habitat, under the root as handed");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
