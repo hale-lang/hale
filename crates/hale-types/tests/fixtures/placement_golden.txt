@@ -14473,6 +14473,8 @@ dynamic	__lib_dna__core___memory_store__Pq	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
+== dna/tests/scratch_paths_test.hl
+
 == dna/tests/sdlc_exit_test.hl
 root	App
 row	App@literal1	App	main	default
