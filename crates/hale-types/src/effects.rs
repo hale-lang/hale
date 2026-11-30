@@ -1542,6 +1542,19 @@ fn find_effect_site(
         matches_kind: impl Fn(&alloc_summary::EffectSiteKind) -> Option<String> + Copy,
     ) -> Option<(Vec<callgraph::WitnessStep>, Span)> {
         let fs = summary.fns.get(key)?;
+        body(summary, key, fs, path, seen, steps, matches_kind)
+    }
+    /// One body's search: a row's, or a `params` default's or
+    /// `birth_check`'s that a locus literal evaluates (GH #2238).
+    fn body(
+        summary: &AllocSummary,
+        key: &FnKey,
+        fs: &alloc_summary::FnSummary,
+        path: &mut Vec<(FnKey, Span, String)>,
+        seen: &mut BTreeSet<FnKey>,
+        steps: &mut u32,
+        matches_kind: impl Fn(&alloc_summary::EffectSiteKind) -> Option<String> + Copy,
+    ) -> Option<(Vec<callgraph::WitnessStep>, Span)> {
         for site in &fs.effect_sites {
             if let Some(label) = matches_kind(&site.kind) {
                 return Some((
@@ -1571,6 +1584,38 @@ fn find_effect_site(
                         span: edge.span,
                         label: callee.display(),
                     }];
+                    out.append(&mut tail);
+                    return Some((out, sp));
+                }
+            }
+        }
+        // GH #2238: a locus literal is a step to what building it runs.
+        for b in &fs.builds {
+            *steps += 1;
+            if *steps > callgraph::MAX_STEPS {
+                break;
+            }
+            let built = callgraph::WitnessStep { in_fn: key.clone(), span: b.span, label: callgraph::build_label(&b.locus) };
+            let c = summary.construction(&b.locus, key.locus.as_deref());
+            for hook in c.rows() {
+                if !seen.insert(hook.clone()) {
+                    continue;
+                }
+                if let Some((mut tail, sp)) = walk(summary, hook, path, seen, steps, matches_kind) {
+                    let mut out = vec![
+                        built,
+                        callgraph::WitnessStep { in_fn: hook.clone(), span: b.span, label: hook.display() },
+                    ];
+                    out.append(&mut tail);
+                    return Some((out, sp));
+                }
+            }
+            for bd in c.bodies {
+                if !seen.insert(bd.key.clone()) {
+                    continue;
+                }
+                if let Some((mut tail, sp)) = body(summary, &bd.key, bd, path, seen, steps, matches_kind) {
+                    let mut out = vec![built];
                     out.append(&mut tail);
                     return Some((out, sp));
                 }
@@ -1640,32 +1685,61 @@ fn find_recursion(summary: &AllocSummary, root: &FnKey) -> Option<String> {
     ) -> Option<String> {
         let fs = summary.fns.get(key)?;
         path.push(key.clone());
-        for edge in &fs.calls {
+        // GH #2238: the rows a locus literal's build runs are callees
+        // too, the `params` defaults' and `birth_check`'s calls among them,
+        // and what the literals of those bodies build, transitively.
+        fn built_rows<'s>(
+            summary: &'s AllocSummary,
+            builds: &[alloc_summary::BuildSite],
+            enclosing: Option<&str>,
+            bodies_seen: &mut BTreeSet<FnKey>,
+            out: &mut Vec<&'s FnKey>,
+        ) {
+            for b in builds {
+                let c = summary.construction(&b.locus, enclosing);
+                out.extend(c.rows());
+                for bd in c.bodies {
+                    if !bodies_seen.insert(bd.key.clone()) {
+                        continue;
+                    }
+                    out.extend(bd.calls.iter().filter_map(|e| match &e.callee {
+                        alloc_summary::Callee::Resolved(k) => Some(k),
+                        alloc_summary::Callee::Unresolved(_) => None,
+                    }));
+                    built_rows(summary, &bd.builds, bd.key.locus.as_deref(), bodies_seen, out);
+                }
+            }
+        }
+        let mut built: Vec<&FnKey> = Vec::new();
+        built_rows(summary, &fs.builds, key.locus.as_deref(), &mut BTreeSet::new(), &mut built);
+        let called = fs.calls.iter().filter_map(|e| match &e.callee {
+            alloc_summary::Callee::Resolved(k) => Some(k),
+            alloc_summary::Callee::Unresolved(_) => None,
+        });
+        for callee in called.chain(built) {
             *steps += 1;
             if *steps > callgraph::MAX_STEPS {
                 break;
             }
-            if let alloc_summary::Callee::Resolved(callee) = &edge.callee {
-                if path.contains(callee) {
-                    let cyc: Vec<String> = path
-                        .iter()
-                        .skip_while(|k| *k != callee)
-                        .map(|k| k.display())
-                        .collect();
+            if path.contains(callee) {
+                let cyc: Vec<String> = path
+                    .iter()
+                    .skip_while(|k| *k != callee)
+                    .map(|k| k.display())
+                    .collect();
+                path.pop();
+                return Some(format!(
+                    "cycle: {} -> {}",
+                    cyc.join(" -> "),
+                    callee.display()
+                ));
+            }
+            if seen.insert(callee.clone()) {
+                if let Some(found) =
+                    walk(summary, callee, path, seen, steps)
+                {
                     path.pop();
-                    return Some(format!(
-                        "cycle: {} -> {}",
-                        cyc.join(" -> "),
-                        callee.display()
-                    ));
-                }
-                if seen.insert(callee.clone()) {
-                    if let Some(found) =
-                        walk(summary, callee, path, seen, steps)
-                    {
-                        path.pop();
-                        return Some(found);
-                    }
+                    return Some(found);
                 }
             }
         }

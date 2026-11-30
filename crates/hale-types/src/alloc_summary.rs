@@ -1247,6 +1247,40 @@ pub struct BuildSite {
     pub span: Span,
 }
 
+/// GH #2238: what building a locus runs that no call edge of the
+/// building body names ([`AllocSummary::construction`]): the built
+/// locus's lifecycle hooks (`birth` and `run` at the literal, `drain`
+/// and `dissolve` when it goes), the `accept` of the owner the child
+/// may bubble to, and the bodies of the locus's `params` defaults and
+/// `birth_check`, which the literal evaluates.
+pub struct Construction<'a> {
+    /// The built locus's `birth`, `run`, `drain` and `dissolve`.
+    pub hooks: Vec<&'a FnKey>,
+    /// The `accept` of each locus that may own the child: the enclosing
+    /// locus's alone when it accepts the child (innermost wins),
+    /// otherwise every locus whose `accept` admits it. One build runs
+    /// at most one of them, so a count takes their max.
+    pub owners: Vec<&'a FnKey>,
+    /// The bodies of the locus's `params` defaults and `birth_check`.
+    pub bodies: Vec<&'a FnSummary>,
+}
+
+impl<'a> Construction<'a> {
+    /// The hooks and the owners' `accept`s, each a step to a row.
+    pub fn rows(&self) -> impl Iterator<Item = &'a FnKey> + '_ {
+        self.hooks.iter().chain(&self.owners).copied()
+    }
+}
+
+/// The rows [`AllocSummary::construction`] reads, by locus, indexed once
+/// per summary.
+#[derive(Debug, Clone, Default)]
+pub struct ConstructionIndex {
+    hooks: BTreeMap<String, Vec<FnKey>>,
+    accept: BTreeMap<String, Vec<FnKey>>,
+    bodies: BTreeMap<String, Vec<usize>>,
+}
+
 /// A publish site's subject, WITH its syntactic form. The resolver
 /// distinguishes a string-literal wire address (`"subject" <- v`)
 /// from a declared-topic reference (`Topic <- v`) — a literal keeps
@@ -1428,6 +1462,16 @@ pub struct AllocSummary {
     /// member of its declaration ([`DeclarationBody`]). No judgment reads
     /// them; the declaration dependents relation reads their call edges.
     pub declaration_bodies: Vec<DeclarationBody>,
+    /// GH #2238: the loci whose `accept` admits a child, by the child's
+    /// locus as the summary keys it: a concrete type, or each locus an
+    /// interface's admits (name and arity, the conservative side).
+    pub acceptors: BTreeMap<String, BTreeSet<String>>,
+    /// GH #2238: the loci whose `accept` names a type the summary cannot
+    /// resolve to a locus or an interface (a generic parameter): each may
+    /// own any child.
+    pub accepts_any: BTreeSet<String>,
+    /// [`Self::construction`]'s index, built on first use.
+    pub construction_index: std::sync::OnceLock<ConstructionIndex>,
     /// The scratch-local free fns (GH #1148, `alloc_routing`'s
     /// classifier), by name: classified once, here, over the
     /// declarations lowering lowers (the programs, their imported seeds
@@ -1465,6 +1509,44 @@ impl AllocSummary {
     /// for `None`) reaches, as the walk resolves one.
     pub fn resolve(&self, locus: Option<&str>, name: &str) -> Option<&FnKey> {
         self.by_name.get(&(locus.map(str::to_string), name.to_string()))
+    }
+
+    /// GH #2238: what building `locus` runs, for a literal written in a
+    /// body of `enclosing` (`None`: a free fn's): the walks that judge
+    /// what a fn reaches, does or carries take a literal as a step to
+    /// these, as a `forbid reaches` walk does (GH #2220).
+    pub fn construction(&self, locus: &str, enclosing: Option<&str>) -> Construction<'_> {
+        let index = self.construction_index.get_or_init(|| {
+            let mut ix = ConstructionIndex::default();
+            for (k, fs) in &self.fns {
+                let Some(l) = &k.locus else { continue };
+                match fs.entry {
+                    Some(EntryKind::Birth | EntryKind::Run | EntryKind::Drain | EntryKind::Dissolve) => {
+                        ix.hooks.entry(l.clone()).or_default().push(k.clone());
+                    }
+                    Some(EntryKind::Accept) => ix.accept.entry(l.clone()).or_default().push(k.clone()),
+                    _ => {}
+                }
+            }
+            for (i, b) in self.declaration_bodies.iter().enumerate() {
+                if let (Some(l), "params" | "birth_check") = (&b.summary.key.locus, b.summary.key.fn_name.as_str()) {
+                    ix.bodies.entry(l.clone()).or_default().push(i);
+                }
+            }
+            ix
+        });
+        let hooks = index.hooks.get(locus).into_iter().flatten().collect();
+        let admitted = self.acceptors.get(locus);
+        let owners: Vec<&str> = match enclosing {
+            // Innermost wins: the enclosing locus owns what it accepts.
+            Some(e) if admitted.is_some_and(|a| a.contains(e)) || self.accepts_any.contains(e) => vec![e],
+            _ => admitted.into_iter().flatten().chain(&self.accepts_any).map(String::as_str).collect(),
+        };
+        let mut owners: Vec<&FnKey> = owners.into_iter().flat_map(|o| index.accept.get(o).into_iter().flatten()).collect();
+        owners.sort();
+        owners.dedup();
+        let bodies = index.bodies.get(locus).into_iter().flatten().map(|i| &self.declaration_bodies[*i].summary).collect();
+        Construction { hooks, owners, bodies }
     }
 
     /// Is this site's owning fn inside a `@bounded` locus? Drives
@@ -1719,6 +1801,9 @@ impl AllocSummary {
             analysis_copy_loci: BTreeSet::new(),
             analysis_copy_interfaces: BTreeSet::new(),
             declaration_bodies: self.declaration_bodies.clone(),
+            acceptors: self.acceptors.clone(),
+            accepts_any: self.accepts_any.clone(),
+            construction_index: std::sync::OnceLock::new(),
             analysis_copy_values: BTreeSet::new(),
             appended_runtime: BTreeSet::new(),
             appended_runtime_loci: BTreeSet::new(),
@@ -3928,18 +4013,21 @@ pub fn summarize_within(
         }
         conformers.insert(iname, who);
     }
-    // GH #2240: the loci an owner's `accept` may adopt: a form literal of
-    // one may outlive its call. An `accept` naming an interface admits its
-    // conformers; one naming neither (a generic parameter) admits any.
-    let mut accepted: BTreeSet<String> = BTreeSet::new();
-    let mut accepts_any = false;
+    // GH #2238: who may own a built child: each locus's `accept` param,
+    // resolved as a literal's locus is (`built_locus`, through the import
+    // renames), an interface standing for each of its conformers, and a
+    // type that names neither (a generic parameter) for any child.
     for (program, ids) in identified {
         let renames = if is_stdlib_copy(ids) { &no_renames } else { &rename_map };
         for item in program.items.iter().filter(|item| !shadowed(ids, item)) {
             let TopDecl::Locus(l) = item else { continue };
             for m in &l.members {
                 let LocusMember::Lifecycle(lc) = m else { continue };
-                let (LifecycleKind::Accept, Some(p)) = (&lc.kind, lc.params.first()) else { continue };
+                if !matches!(lc.kind, LifecycleKind::Accept) {
+                    continue;
+                }
+                let Some(p) = lc.params.first() else { continue };
+                let owner = l.name.name.clone();
                 let named = match &p.ty {
                     TypeExpr::Named { path, .. } => {
                         let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
@@ -3955,16 +4043,24 @@ pub fn summarize_within(
                 };
                 match named {
                     Some(n) if locus_type_names.contains(&n) => {
-                        accepted.insert(n);
+                        summary.acceptors.entry(n).or_default().insert(owner);
                     }
                     Some(n) if conformers.contains_key(n.as_str()) => {
-                        accepted.extend(conformers[n.as_str()].iter().map(|c| c.to_string()));
+                        for c in &conformers[n.as_str()] {
+                            summary.acceptors.entry(c.to_string()).or_default().insert(owner.clone());
+                        }
                     }
-                    _ => accepts_any = true,
+                    _ => {
+                        summary.accepts_any.insert(owner);
+                    }
                 }
             }
         }
     }
+    // GH #2240: the loci an owner's `accept` may adopt (the acceptors
+    // above): a form literal of one may outlive its call.
+    let accepted: BTreeSet<String> = summary.acceptors.keys().cloned().collect();
+    let accepts_any = !summary.accepts_any.is_empty();
     // GH #540: fold the walks' writes into the slot defaults, then the
     // callee set of each slot a body reached: what is stored in it,
     // intersected with the interface's conformers.
