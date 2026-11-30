@@ -717,6 +717,17 @@ fn per_target_moves() {
 /// hands back. GH #2132's `fixed_int_arith_test` and
 /// `fixed_int_violation_test` are new targets on the tag column alone, the
 /// same way, and so is GH #2162's `fixed_int_wide_sum_test`.
+/// GH #2240: an insert into a growing form a call builds as a `let`-bound
+/// literal and drops is reclaimed at the call's return, the form's
+/// dissolve, so each such site reads `reclaim@fn-return` on the reclaim
+/// column (the old model put every one back in its locus): 142 more in
+/// the core, `dna/organism`, `dna/organization_source` and `dna/ui`, 144
+/// in `dna/api`, `dna/operations` and `dna/organization_runtime`, 146 in
+/// `dna/host` and `dna/host/verb`, six in `chains_tranche2_test`, two in
+/// `identities_and_ranges_test`, and the
+/// targets `fixed_int_storage_test`, `or_substitute_interface_test` and
+/// `type_alias_test` join on that column alone. No leak site goes or
+/// appears.
 const PINNED: &[&str] = &[
     "crates/hale-codegen/tests/fixtures/examples/09-functions: 0 go, 0 appear; dump 3 tags, 0 reclaim, 0 verdicts",
     "crates/hale-codegen/tests/fixtures/examples/23-ranges: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
@@ -731,17 +742,17 @@ const PINNED: &[&str] = &[
     "crates/hale-codegen/tests/fixtures/examples/92-build-an-api: 0 go, 0 appear; dump 7 tags, 14 reclaim, 0 verdicts",
     "crates/hale-codegen/tests/fixtures/examples/docs-server: 0 go, 0 appear; dump 4 tags, 9 reclaim, 0 verdicts",
     "crates/hale-codegen/tests/fixtures/examples/multi-file-seed: 0 go, 0 appear; dump 2 tags, 1 reclaim, 0 verdicts",
-    "dna/api: 1 go, 0 appear, 1 move their reason; dump 684 tags, 2208 reclaim, 1 verdicts",
-    "dna/core: 0 go, 0 appear; dump 458 tags, 1260 reclaim, 0 verdicts",
-    "dna/host: 2 go, 0 appear; dump 663 tags, 1637 reclaim, 4 verdicts",
-    "dna/host/verb: 0 go, 0 appear; dump 663 tags, 1372 reclaim, 1473 verdicts",
+    "dna/api: 1 go, 0 appear, 1 move their reason; dump 684 tags, 2352 reclaim, 1 verdicts",
+    "dna/core: 0 go, 0 appear; dump 458 tags, 1402 reclaim, 0 verdicts",
+    "dna/host: 2 go, 0 appear; dump 663 tags, 1783 reclaim, 4 verdicts",
+    "dna/host/verb: 0 go, 0 appear; dump 663 tags, 1518 reclaim, 1473 verdicts",
     "dna/oidc: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
-    "dna/operations: 0 go, 0 appear; dump 550 tags, 1492 reclaim, 0 verdicts",
-    "dna/organism: 0 go, 0 appear; dump 470 tags, 1281 reclaim, 0 verdicts",
-    "dna/organization_runtime: 0 go, 0 appear; dump 550 tags, 1492 reclaim, 0 verdicts",
-    "dna/organization_source: 0 go, 0 appear; dump 458 tags, 1260 reclaim, 0 verdicts",
+    "dna/operations: 0 go, 0 appear; dump 550 tags, 1636 reclaim, 0 verdicts",
+    "dna/organism: 0 go, 0 appear; dump 470 tags, 1423 reclaim, 0 verdicts",
+    "dna/organization_runtime: 0 go, 0 appear; dump 550 tags, 1636 reclaim, 0 verdicts",
+    "dna/organization_source: 0 go, 0 appear; dump 458 tags, 1402 reclaim, 0 verdicts",
     "dna/reflexes: 0 go, 0 appear; dump 17 tags, 26 reclaim, 0 verdicts",
-    "dna/ui: 0 go, 0 appear; dump 460 tags, 1260 reclaim, 0 verdicts",
+    "dna/ui: 0 go, 0 appear; dump 460 tags, 1402 reclaim, 0 verdicts",
     "tests/hale/accept_interface_fallible_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/api_bearer_roles_test.hl: 0 go, 0 appear; dump 3 tags, 41 reclaim, 0 verdicts",
     "tests/hale/api_big_reply_test.hl: 0 go, 0 appear; dump 1 tags, 20 reclaim, 0 verdicts",
@@ -770,7 +781,7 @@ const PINNED: &[&str] = &[
     "tests/hale/bounded_part_result_push_test.hl: 0 go, 0 appear; dump 1 tags, 1 reclaim, 0 verdicts",
     "tests/hale/bus_wire_type_set_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/byte_literals_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
-    "tests/hale/chains_tranche2_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
+    "tests/hale/chains_tranche2_test.hl: 0 go, 0 appear; dump 1 tags, 6 reclaim, 0 verdicts",
     "tests/hale/check_build_parity_shapes_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/codegen_gaps_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
     "tests/hale/contextual_keywords_test.hl: 0 go, 0 appear; dump 3 tags, 0 reclaim, 0 verdicts",
@@ -781,12 +792,13 @@ const PINNED: &[&str] = &[
     "tests/hale/ends_with_own_fn_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/factory_field_owner_test.hl: 2 go, 0 appear; dump 1 tags, 0 reclaim, 2 verdicts",
     "tests/hale/fixed_int_arith_test.hl: 0 go, 0 appear; dump 4 tags, 0 reclaim, 0 verdicts",
+    "tests/hale/fixed_int_storage_test.hl: 0 go, 0 appear; dump 0 tags, 4 reclaim, 0 verdicts",
     "tests/hale/fixed_int_violation_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/fixed_int_wide_sum_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/float_ieee_compare_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
     "tests/hale/float_widening_surfaces_test.hl: 0 go, 0 appear; dump 4 tags, 0 reclaim, 0 verdicts",
     "tests/hale/freed_keywords_test.hl: 0 go, 0 appear; dump 6 tags, 0 reclaim, 0 verdicts",
-    "tests/hale/identities_and_ranges_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
+    "tests/hale/identities_and_ranges_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/import_list_test.hl: 0 go, 0 appear; dump 1 tags, 1 reclaim, 0 verdicts",
     "tests/hale/imported_fn_value_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
     "tests/hale/interface_fallible_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
@@ -800,6 +812,7 @@ const PINNED: &[&str] = &[
     "tests/hale/module_is_a_name_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
     "tests/hale/open_slices_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/optional_field_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
+    "tests/hale/or_substitute_interface_test.hl: 0 go, 0 appear; dump 0 tags, 1 reclaim, 0 verdicts",
     "tests/hale/queued_self_cycle_test.hl: 0 go, 0 appear; dump 1 tags, 14 reclaim, 0 verdicts",
     "tests/hale/rest_fallback_nested_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/rest_fallback_self_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
@@ -812,6 +825,7 @@ const PINNED: &[&str] = &[
     "tests/hale/string_len_test.hl: 2 go, 0 appear; dump 5 tags, 3 reclaim, 2 verdicts",
     "tests/hale/tail_value_returns_test.hl: 0 go, 0 appear; dump 4 tags, 0 reclaim, 0 verdicts",
     "tests/hale/text_receiver_calls_test.hl: 0 go, 0 appear; dump 2 tags, 1 reclaim, 0 verdicts",
+    "tests/hale/type_alias_test.hl: 0 go, 0 appear; dump 0 tags, 1 reclaim, 0 verdicts",
     "tests/hale/u64_arith_test.hl: 0 go, 0 appear; dump 2 tags, 2 reclaim, 0 verdicts",
     "tests/hale/u64_codec_test.hl: 0 go, 0 appear; dump 2 tags, 4 reclaim, 0 verdicts",
     "tests/hale/u64_violation_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",

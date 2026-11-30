@@ -1167,6 +1167,36 @@ pub struct FnSummary {
     /// (`crate::string_append::quadratic_appends`), which the hot-path
     /// lint reports.
     pub quadratic_appends: Vec<crate::string_append::QuadraticAppend>,
+    /// GH #2240: what the body does with each parameter, by position:
+    /// the calls it hands the parameter to, or `None` when it does more
+    /// than call methods on it and hand it to calls (returns it, stores
+    /// it, sends it, binds it to another name). A parameter handed to a
+    /// call is kept when that callee keeps it ([`narrow_local_form_inserts`]).
+    pub param_hands: Vec<Option<Vec<Hand>>>,
+    /// GH #2240: the inserts into a growing form the body builds as a
+    /// `let`-bound literal and only calls methods on or hands to calls:
+    /// each is the call's own unless a callee it is handed to keeps it.
+    pub local_form_inserts: Vec<LocalFormInsert>,
+}
+
+/// GH #2240: a call a body hands a binding to, as its argument at
+/// `index`, the call by its span (the edges of a fanned-out dispatch
+/// share it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hand {
+    pub call: Span,
+    pub index: usize,
+}
+
+/// GH #2240: an insert into a `let`-bound literal of a growing form
+/// ([`FnSummary::local_form_inserts`]): the insert's site by its span (a
+/// [`AllocKind::CollectionInsert`] of [`FnSummary::sites`]), the form's
+/// locus, and the calls the binding is handed to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalFormInsert {
+    pub site: Span,
+    pub locus: String,
+    pub hands: Vec<Hand>,
 }
 
 /// What a free fn's body allocates into (E3b): the scratch-local
@@ -2151,8 +2181,15 @@ impl AllocSummary {
                 // at method exit — bounded per activation. EXCEPT
                 // inside a literal `while true`, where the method
                 // never exits and the scratch never destroys.
+                // GH #2240: an insert into a form the call builds and
+                // drops lands in the form's own arena, not the frame's,
+                // and the form dissolves when the call returns, whatever
+                // the frame: only a `main` or `run` body, which may not
+                // return, keeps it.
+                let call_local_form = matches!(site.kind, AllocKind::CollectionInsert(_))
+                    && !self.fns.get(owner).is_some_and(|f| matches!(f.entry, Some(EntryKind::Main | EntryKind::Run)));
                 if matches!(site.escape, Escape::Local)
-                    && !owner_scratchless
+                    && (!owner_scratchless || call_local_form)
                     && !site.in_infinite_loop
                 {
                     SiteVerdict::PerIterationReclaim
@@ -2922,6 +2959,8 @@ pub fn summarize_within(
     // every struct type's and locus's field defaults, evaluated where its
     // literal is written.
     let mut param_info: ParamInfo = BTreeMap::new();
+    // GH #2240: each row's parameters, by the ids their binders carry.
+    let mut param_decls: BTreeMap<FnKey, Vec<NodeId>> = BTreeMap::new();
     let note_params = |key: &FnKey, params: &[Param], out: &mut ParamInfo| {
         out.insert(key.clone(), params.iter().map(|p| (p.name.name.clone(), p.default.clone())).collect());
     };
@@ -3234,6 +3273,7 @@ pub fn summarize_within(
                         string_rets.insert(key.clone());
                     }
                     note_params(&key, &decl.params, &mut param_info);
+                    param_decls.insert(key.clone(), decl.params.iter().map(|p| p.name.id).collect());
                     bodies.push((key, &decl.body, entry, None, unless_beyond(beyond, || param_var_types(&decl.params)), unless_beyond(beyond, || fn_typed_params(&decl.params)), unless_beyond(beyond, || param_var_elem_types(&decl.params)), ids, decl.hot, decl.id, param_names(&decl.params), unless_beyond(beyond, || param_str_types(&decl.params))));
                 }
                 TopDecl::Type(td) => {
@@ -3328,6 +3368,7 @@ pub fn summarize_within(
                                     string_rets.insert(key.clone());
                                 }
                                 note_params(&key, &decl.params, &mut param_info);
+                    param_decls.insert(key.clone(), decl.params.iter().map(|p| p.name.id).collect());
                                 bodies.push((
                                     key,
                                     &decl.body,
@@ -3352,6 +3393,7 @@ pub fn summarize_within(
                                 let key = FnKey::method(DeclId::of(universe, lc.id), locus.clone(), name);
                                 silence(&key, lc.unbounded, &lc.bounded_by);
                                 known.insert((key.locus.clone(), key.fn_name.clone()), key.clone());
+                                param_decls.insert(key.clone(), lc.params.iter().map(|p| p.name.id).collect());
                                 bodies.push((
                                     key,
                                     &lc.body,
@@ -3608,6 +3650,17 @@ pub fn summarize_within(
     // What each body starts, and whose it is, for `reached`.
     let mut starts_of: BTreeMap<FnKey, BTreeSet<String>> = BTreeMap::new();
     let mut own: BTreeSet<FnKey> = BTreeSet::new();
+    // GH #2240: each snapshot's uses by the declaration they name.
+    let use_index: Vec<(&crate::snapshot::Snapshot, BTreeMap<SiteId, Vec<SiteId>>)> = identified
+        .iter()
+        .map(|(_, ids)| {
+            let mut index: BTreeMap<SiteId, Vec<SiteId>> = BTreeMap::new();
+            for (u, d) in &ids.binding_of {
+                index.entry(*d).or_default().push(*u);
+            }
+            (*ids, index)
+        })
+        .collect();
     // A body's walk; `(hot, decl_index)` are a row's columns, and a
     // declaration body, which is no row, has none of them.
     let walk = |key: &FnKey,
@@ -3683,6 +3736,10 @@ pub fn summarize_within(
             heap_rets: &heap_rets,
             claimed: (Vec::new(), Vec::new(), Vec::new()),
             sends: Vec::new(),
+            receiver_uses: BTreeSet::new(),
+            handed_uses: Vec::new(),
+            literal_lets: BTreeSet::new(),
+            form_receivers: Vec::new(),
             retired_init: false,
             cell_copies: cell_copies.get(&scope_index(ids)).unwrap_or(&no_cell_copies),
             placed_cell_copies: BTreeSet::new(),
@@ -3704,6 +3761,39 @@ pub fn summarize_within(
         };
         w.walk_block(body, 0, Escape::Local);
         let starts = std::mem::take(&mut w.starts);
+        // GH #2240: what the body does with each binding the rule asks
+        // about: only method calls on it and hands to calls, or more.
+        let uses_of = use_index
+            .iter()
+            .find(|(at, _)| std::ptr::eq(*at, ids))
+            .map(|(_, index)| index)
+            .expect("every snapshot walked is indexed");
+        let hands_of = |decl: SiteId| -> Option<Vec<Hand>> {
+            let mut hands = Vec::new();
+            for u in uses_of.get(&decl).into_iter().flatten() {
+                if w.receiver_uses.contains(u) {
+                    continue;
+                }
+                let handed: Vec<&Hand> = w.handed_uses.iter().filter(|(at, _)| at == u).map(|(_, h)| h).collect();
+                if handed.is_empty() {
+                    return None;
+                }
+                hands.extend(handed.into_iter().cloned());
+            }
+            Some(hands)
+        };
+        let param_hands: Vec<Option<Vec<Hand>>> = param_decls
+            .get(key)
+            .map(|ds| ds.iter().map(|d| ids.site_id(*d).and_then(|d| hands_of(d))).collect())
+            .unwrap_or_default();
+        let local_form_inserts: Vec<LocalFormInsert> = w
+            .form_receivers
+            .iter()
+            .filter(|(_, decl, _)| w.literal_lets.contains(decl))
+            .filter_map(|(site, decl, locus)| {
+                Some(LocalFormInsert { site: *site, locus: locus.clone(), hands: hands_of(*decl)? })
+            })
+            .collect();
         (
             FnSummary {
                 key: key.clone(),
@@ -3725,6 +3815,8 @@ pub fn summarize_within(
                 sends: w.sends,
                 frame: None,
                 quadratic_appends: crate::string_append::quadratic_appends(body),
+                param_hands,
+                local_form_inserts,
             },
             starts,
             w.skipped,
@@ -3965,6 +4057,10 @@ pub fn summarize_within(
             }
         }
     }
+    // GH #2240: the loci an owner's `accept` may adopt (the acceptors
+    // above): a form literal of one may outlive its call.
+    let accepted: BTreeSet<String> = summary.acceptors.keys().cloned().collect();
+    let accepts_any = !summary.accepts_any.is_empty();
     // GH #540: fold the walks' writes into the slot defaults, then the
     // callee set of each slot a body reached: what is stored in it,
     // intersected with the interface's conformers.
@@ -4255,7 +4351,69 @@ pub fn summarize_within(
     resolve_call_stores(&mut summary);
     // The one-owner rule's refusals (`check.rs`), the program's own calls.
     summary.mixed_owner_calls = views.program.mixed_owners().to_vec();
+    narrow_local_form_inserts(&mut summary, &accepted, accepts_any);
     Ok(summary)
+}
+
+/// GH #2240: an insert into a growing form the call builds as a
+/// `let`-bound literal, and neither returns, stores, sends nor hands to a
+/// callee that keeps it, is the call's own: the form dissolves at the
+/// call's scope exit with what was inserted (spec/semantics.md
+/// § "Dissolve timing rules"), so the insert is `Local`, reclaimed at the
+/// return, not a store that accumulates until the caller's locus
+/// dissolves. A callee keeps a parameter when its body does more than
+/// call methods on it and hand it to calls, or hands it to a callee that
+/// keeps it (a call the summary does not resolve keeps it); a form an
+/// owner's `accept` may adopt is kept by the owner.
+fn narrow_local_form_inserts(summary: &mut AllocSummary, accepted: &BTreeSet<String>, accepts_any: bool) {
+    fn keeps(summary: &AllocSummary, f: &FnSummary, hands: &[Hand], kept: &BTreeSet<(FnKey, usize)>) -> bool {
+        hands.iter().any(|h| {
+            let mut edges = f.calls.iter().filter(|e| e.span == h.call).peekable();
+            edges.peek().is_none()
+                || edges.any(|e| match &e.callee {
+                    Callee::Resolved(k) => summary
+                        .fns
+                        .get(k)
+                        .is_none_or(|g| !matches!(g.param_hands.get(h.index), Some(Some(_))) || kept.contains(&(k.clone(), h.index))),
+                    Callee::Unresolved(_) => true,
+                })
+        })
+    }
+    // The parameters a callee keeps, to the fixpoint: a hand to a keeper
+    // keeps.
+    let mut kept: BTreeSet<(FnKey, usize)> = BTreeSet::new();
+    loop {
+        let mut changed = false;
+        for f in summary.fns.values() {
+            for (i, hands) in f.param_hands.iter().enumerate() {
+                let Some(hands) = hands else { continue };
+                if !kept.contains(&(f.key.clone(), i)) && keeps(summary, f, hands, &kept) {
+                    kept.insert((f.key.clone(), i));
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let narrowed: Vec<(FnKey, Span)> = summary
+        .fns
+        .values()
+        .flat_map(|f| {
+            f.local_form_inserts
+                .iter()
+                .filter(|i| !accepts_any && !accepted.contains(&i.locus) && !keeps(summary, f, &i.hands, &kept))
+                .map(|i| (f.key.clone(), i.site))
+        })
+        .collect();
+    for (key, span) in narrowed {
+        let Some(f) = summary.fns.get_mut(&key) else { continue };
+        for site in f.sites.iter_mut().filter(|s| s.span == span && matches!(s.kind, AllocKind::CollectionInsert(_))) {
+            site.escape = Escape::Local;
+            site.reclaim = ReclaimScope::FnReturn;
+        }
+    }
 }
 
 /// What each call stores through the records it hands a writer
@@ -6115,6 +6273,17 @@ struct Walker<'a> {
     claimed: (Vec<bool>, Vec<bool>, Vec<bool>),
     /// `FnSummary::sends`.
     sends: Vec<Taint>,
+    /// GH #2240: the uses of a binding as a method call's receiver,
+    /// which keep nothing of it.
+    receiver_uses: BTreeSet<SiteId>,
+    /// GH #2240: the uses of a binding as a call's argument, with the
+    /// call they are handed to.
+    handed_uses: Vec<(SiteId, Hand)>,
+    /// GH #2240: the `let`s whose value is a struct literal, by site.
+    literal_lets: BTreeSet<SiteId>,
+    /// GH #2240: the growing-form inserts whose receiver names a binding:
+    /// the site's span, the binding's declaration and the form's locus.
+    form_receivers: Vec<(Span, SiteId, String)>,
     /// GH #1490 (step 4): the expression walked next is a whole field
     /// of a retired struct replace (`AllocSite::retired_store`).
     retired_init: bool,
@@ -7221,6 +7390,12 @@ impl<'a> Walker<'a> {
         self.place_cell_copy(stmt.span(), depth, per_iteration);
         match stmt {
             Stmt::Let { name, ty, value, id, span, .. } => {
+                // GH #2240: a binding of a literal, which the call builds.
+                if matches!(value, Expr::Struct { .. }) {
+                    if let Some(at) = self.escaping.ids.site_id(*id) {
+                        self.literal_lets.insert(at);
+                    }
+                }
                 // D2: a typed `let v: T = …` extends the var→type map so a
                 // later `v.push(x)` can resolve `v`'s form.
                 if let Some(et) = ty.as_ref().and_then(|t| match t {
@@ -7774,6 +7949,22 @@ impl<'a> Walker<'a> {
             }
             Expr::Unary { operand, .. } => self.walk_expr(operand, depth, Escape::Local),
             Expr::Call { callee, args, span, id } => {
+                // GH #2240: a binding used as the receiver keeps nothing
+                // of it; one handed as an argument is the callee's to keep.
+                if let Expr::Field { receiver, .. } | Expr::Path2 { receiver, .. } = callee.as_ref() {
+                    if let Expr::Ident(r) = receiver.as_ref() {
+                        if let Some(u) = self.escaping.ids.site_id(r.id) {
+                            self.receiver_uses.insert(u);
+                        }
+                    }
+                }
+                for (index, a) in args.iter().enumerate() {
+                    if let Expr::Ident(x) = a {
+                        if let Some(u) = self.escaping.ids.site_id(x.id) {
+                            self.handed_uses.push((u, Hand { call: *span, index }));
+                        }
+                    }
+                }
                 self.record_call(callee, args, *span, *id, depth, escape);
                 // RFC #2035 (F.54): a rendering of a value whose type has a
                 // `@display` template calls the function the template
@@ -7810,6 +8001,13 @@ impl<'a> Walker<'a> {
                             .filter(|f| is_growing_insert(f, &name.name))
                         {
                             self.push_collection_insert(form, depth, *span);
+                            // GH #2240: an insert into a binding, which
+                            // the rule may find the call's own.
+                            if let (Expr::Ident(r), Some(locus)) = (receiver.as_ref(), self.receiver_type_name(receiver)) {
+                                if let Some(decl) = self.escaping.ids.declaration_of(r.id) {
+                                    self.form_receivers.push((*span, decl, locus));
+                                }
+                            }
                         }
                     }
                 }

@@ -740,8 +740,6 @@ locus Pq {
         if !rolled.ok { self.note("graph rollback", rolled.err); }
         return GraphPage { error: code };
     }
-    // @unbounded: six binds into a `db::Args` this call builds and drops on return.
-    @unbounded
     fn graph_next(query: GraphQuery, after: GraphKey, remaining: Int) -> db::Rows {
         let rules = GraphRules { };
         let args = db::Args { };
@@ -1008,8 +1006,6 @@ locus Pq {
     // truncated with its author, acceptance and sequence shifted into
     // nothing (the shakeout's finding 9). JSON from the server escapes
     // both, so the row survives the transport intact.
-    // @unbounded: one bind into a `db::Args` this call builds and drops on return.
-    @unbounded
     fn idea(id: String) -> Stored {
         let a = db::Args { };
         a.add(id);
@@ -1039,8 +1035,6 @@ locus Pq {
     }
     // The tower rule in one query: bound to the target, or to any prefix
     // of its path; goals flow down, initiatives stay local.
-    // @unbounded: two binds into a `db::Args` this call builds and drops on return.
-    @unbounded
     fn context_ids(target: String, budget: Int) -> String {
         let a = db::Args { };
         a.add(target);
@@ -1054,8 +1048,6 @@ locus Pq {
         return ids_of(rows.csv);
     }
     // The same bound, ranked by pgvector's cosine distance to the query.
-    // @unbounded: three binds into a `db::Args` this call builds and drops on return.
-    @unbounded
     fn ranked_ids(target: String, budget: Int, query_vec: String) -> String {
         if len(query_vec) == 0 { return self.context_ids(target, budget); }
         let a = db::Args { };
@@ -1088,8 +1080,6 @@ locus Pq {
         if failed { return Ranked { }; }
         return Ranked { ok: true, ids: ids, watermark: at };
     }
-    // @unbounded: four binds into a `db::Args` this call builds and drops on return.
-    @unbounded
     fn keep_hat(digest: String, head: String, watermark: Int, body: String) -> Bool {
         let a = db::Args { };
         a.add(digest);

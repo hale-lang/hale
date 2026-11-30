@@ -2348,6 +2348,23 @@ assume the others in a build:
   `@form(vec)` / `@form(hashmap)` locus — in an unbounded context; the
   backing buffer grows with population and frees only at dissolve. A
   `@form(ring_buffer)` / `@form(lru_cache)` is cap-bounded and excluded.
+  **An insert into a form the call builds and drops is the call's own**
+  (GH #2240): when the receiver is a `let` bound to a literal of the form
+  (`let a = db::Args { }; a.add(x); query(a);`) that the body only calls
+  methods on and hands to calls, it is no store into the locus. The form
+  dissolves at the call's scope exit with what was inserted (spec/semantics.md
+  § "Dissolve timing rules"), so the insert is `local`, reclaimed at the
+  return (`reclaim@fn-return`), and an insert in the call's own loop is
+  bounded by the call, whatever the frame, but in a `main` or `run` body
+  or a literal `while true`. The binding outlives the call, and the insert
+  is judged as before, when the body returns it, stores it (a field, another
+  binding, a literal's field), sends it, or hands it to a callee that keeps
+  it: one whose body does more with the parameter than call methods on it
+  and hand it to calls, or hands it to a callee that keeps it, or a call
+  the summary does not resolve; and when an owner's `accept` may adopt the
+  form. (Every such insert was read as a store that accumulates until the
+  caller's locus dissolves, so a per-message handler's bind list of a
+  fixed handful of values was reported, and `@unbounded` said otherwise.)
   (Detection reads *declared* receiver types — params, typed `let`s, locus
   param fields — not inferred ones.) Zero corpus false positives.
   Untyped-receiver collection inserts remain deferred. See

@@ -1434,7 +1434,10 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // the organization runtime. The fns whose inserts the domain
                 // bounds are marked `@unbounded` (the core's `Pq` binds, the
                 // host's `append_lines`, which takes 2 from the host)
-                "dna__core: 618",
+                // GH #2240: 58 fewer in the core, the inserts into a form
+                // literal its call builds and drops (`let a = db::Args { };
+                // a.add(…)` handed only to a query that keeps nothing of it)
+                "dna__core: 560",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'
