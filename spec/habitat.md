@@ -340,11 +340,17 @@ probes the host again, so `hale habitat host add <name>` ends `ready`. A
 host with no `useradd` (a Linux host is needed) is refused by name. With
 `--user`, the line is appended to that account instead. When the login
 does not reach the machine, what to do there is printed. `hale habitat
-host remove` and, for a habitat on another machine, `hale habitat down
---forget` undo it the same way: the habitat's account removed with its
-home, or, for an account `--user` named, the line taken off by its
-comment (`habitat-<id>`), every other line kept; a host the login does not
-reach keeps it, and the CLI says what to remove. The operator face, which
+host remove` and `hale habitat down --forget` (on the habitat's machine,
+or through a pointer from the person's) undo it the same way, over the
+person's login with their sudo asked at their terminal: the habitat's
+account removed with its home (`userdel -r`; on macOS its record deleted
+with `dscl`), or, for an account `--user` named, the line taken off by
+its comment (`habitat-<id>`), every other line kept. Only the account of
+the habitat's own record identity is ever removed: another habitat's
+`hale-<id>` on the same host is refused before anything runs. A host the
+login does not reach keeps it, and off a terminal nothing is run: either
+way the CLI prints the command to run there (`sudo userdel -r hale-<id>`,
+or the `awk` line that drops the key's line). The operator face, which
 cannot reach a machine, shows the line to copy. **Host keys
 are checked strictly**: the ed25519 key the host answers with when it is
 added is kept in its row and shown with its fingerprint (trust on first
@@ -1216,9 +1222,11 @@ grouped by what each item is:
   and kept;
 - the habitat's Forgejo, its volume, and the accounts and repositories it
   holds;
-- the hosts' entries, and the line each `ssh` host's
-  `~/.ssh/authorized_keys` took, which the habitat cannot remove: it is
-  noted, and the CLI removes it over the person's own login (above);
+- the hosts' entries, and the habitat's login on each `ssh` host (its
+  own account, or the line an account `--user` named took in its
+  `~/.ssh/authorized_keys`), which the habitat cannot remove itself: the
+  CLI removes it over the person's own login (above), and notes what it
+  could not;
 - what it runs on each `ssh` host, as the host answers over SSH: each
   allocation placed or applied there (its service stopped and removed, its
   volume deleted), the rest of the habitat's compose projects there, and
@@ -1249,11 +1257,16 @@ same. The confirmation is the habitat's name typed back
 at a terminal: when stdin is not one, `--forget` without `--plan` refuses
 (exit 2) and says why; a name that is not the habitat's is refused (exit
 1) and nothing is touched. Executed, what runs on the hosts goes first,
-then this machine's projects, volumes, slots and files. The authorized key
-lines are kept as notes beside the habitat's directory
-(`forgotten-notes.jsonl`): the next plan shows each until a forget clears
-it, so a second `--plan` after a forget shows those lines alone. A note
-lasts only while it is undone: a forget that keeps none removes the file,
+then this machine's projects, volumes, slots and files, then each host's
+login, taken off over the person's login (above). One that was not (the
+host did not answer, sudo was refused, the login is not known) is kept as
+a note beside the habitat's directory (`forgotten-notes.jsonl`, with the
+host's user and port) and printed with the command to run there: the
+next plan shows each, and the next forget takes it off again before it
+clears the note, keeping the note when that fails, so a second `--plan`
+after a forget shows those logins alone. Through a pointer the forget on
+the habitat's machine keeps every note, and the person's machine acts on
+them. A note lasts only while it is undone: a forget that keeps none removes the file,
 the habitat's directory and the `habitat` directory holding it when they
 are left empty, and a forget through a pointer, once the person's machine
 has taken a host's key line (or the habitat's account) off over its own

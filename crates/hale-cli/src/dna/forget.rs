@@ -723,7 +723,7 @@ fn audit() -> Result<Plan, String> {
             "hosts",
             s(&n, "host"),
             format!(
-                "noted when the habitat was forgotten: {}; the note is cleared",
+                "noted when the habitat was forgotten: {}; taken off over your SSH login, and the note cleared once it is",
                 s(&n, "what")
             ),
             "1 note".into(),
@@ -872,18 +872,7 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
             }
             Ok(())
         }
-        "note-keep" | "unreachable" => {
-            let path = notes_path();
-            std::fs::create_dir_all(PathBuf::from(local_habitat_dir()))
-                .map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
-            let note = json!({ "name": name, "host": s(i, "host"), "line": s(i, "args"), "what": s(i, "what") });
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .map_err(|e| format!("write {}: {e}", path.display()))?;
-            writeln!(f, "{note}").map_err(|e| format!("write {}: {e}", path.display()))
-        }
+        "note-keep" | "unreachable" => append_note(&json!({ "name": name, "host": s(i, "host"), "line": s(i, "args"), "what": s(i, "what") })),
         "note-clear" => {
             let keep: Vec<String> = notes()
                 .iter()
@@ -901,6 +890,115 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
             }
         }
         other => Err(format!("`{other}` is no action of this machine's")),
+    }
+}
+
+/// `note` appended to the habitat's notes (`NOTES`).
+fn append_note(note: &Value) -> Result<(), String> {
+    let path = notes_path();
+    std::fs::create_dir_all(PathBuf::from(local_habitat_dir()))
+        .map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| format!("write {}: {e}", path.display()))?;
+    writeln!(f, "{note}").map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// The login of the `ssh` host `name` its plan's `covered` item names
+/// (`user@address:port state key`, `dna::teardown_host_said`): its user and
+/// its port.
+fn host_login(items: &[Value], name: &str) -> Option<(String, Option<u16>)> {
+    let said = items
+        .iter()
+        .find(|i| s(i, "group") == "hosts" && s(i, "action") == "covered" && s(i, "subject") == name)
+        .map(|i| s(i, "args"))?;
+    let (user, at) = said.split_whitespace().next()?.split_once('@')?;
+    let port = at.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()).filter(|p| *p > 0);
+    (!user.is_empty()).then(|| (user.to_string(), port))
+}
+
+/// The login a note names: the one it keeps (`user`, `port`), else the
+/// account its wording names (`... in <user>@<host>:~/.ssh/authorized_keys`,
+/// a note an earlier release kept).
+fn note_login(n: &Value) -> Option<(String, Option<u16>)> {
+    if !s(n, "user").is_empty() {
+        let port = n["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
+        return Some((s(n, "user").to_string(), port));
+    }
+    let what = s(n, "what");
+    let at = what.find(&format!("@{}:~/.ssh/authorized_keys", s(n, "host")))?;
+    let user = &what[what[..at].rfind(' ')? + 1..at];
+    (!user.is_empty()).then(|| user.to_string()).map(|u| (u, None))
+}
+
+/// The habitat's login on a host taken off over the person's own SSH login
+/// (`remote::take_off_login`): `line` is the habitat's key line there, its
+/// comment naming the habitat's own account (`own` when the line names
+/// none). What was done, or (Err) what is left and what to run there.
+fn take_off(host: &str, login: Option<&(String, Option<u16>)>, line: &str, own: &str) -> Result<String, String> {
+    let Some((user, port)) = login else {
+        return Err(format!("the habitat's login on {host} is not known: remove its account or key line there by hand"));
+    };
+    let comment = line.rsplit(' ').next().filter(|c| c.starts_with("habitat-")).unwrap_or("");
+    let own = Some(super::remote::own_user_of(comment)).filter(|o| !o.is_empty()).unwrap_or_else(|| own.to_string());
+    super::remote::take_off_login(host, *port, user, &own, comment)
+}
+
+/// A host's note item (`note-keep`, a forget's own; `note-clear`, an earlier
+/// one's) executed: the habitat's account there, or its key's line, taken
+/// off over the person's login first, and the note kept only while that is
+/// undone. Through a pointer the person's machine does it, after the forget
+/// here, so the note is kept for it. Whether the item failed.
+fn execute_note(i: &Value, items: &[Value], name: &str, own: &str, through: bool) -> bool {
+    let (host, keep) = (s(i, "host"), s(i, "action") == "note-keep");
+    if through {
+        return report(i, execute_local(i, name));
+    }
+    let note: Value = if keep {
+        let login = host_login(items, s(i, "subject"));
+        let mut n = json!({ "name": name, "host": host, "line": s(i, "args"), "what": s(i, "what") });
+        if let Some((user, port)) = &login {
+            n["user"] = json!(user);
+            n["port"] = json!(port.unwrap_or(0));
+        }
+        n
+    } else {
+        serde_json::from_str(s(i, "args")).unwrap_or_default()
+    };
+    match take_off(s(&note, "host"), note_login(&note).as_ref(), s(&note, "line"), own) {
+        Ok(said) => {
+            println!("{:<10}{said}", "done");
+            if keep {
+                false
+            } else {
+                report(i, execute_local(i, name))
+            }
+        }
+        Err(said) => {
+            println!("{:<10}{said}", "left");
+            if keep {
+                report(i, append_note(&note))
+            } else {
+                println!("{:<10}{}", "kept", s(i, "what"));
+                false
+            }
+        }
+    }
+}
+
+/// An item's outcome printed; whether it failed.
+fn report(i: &Value, done: Result<(), String>) -> bool {
+    match done {
+        Ok(()) => {
+            println!("{:<10}{}", "done", s(i, "what"));
+            false
+        }
+        Err(why) => {
+            println!("{:<10}{}: {}", "FAILED", s(i, "what"), redact(&why));
+            true
+        }
     }
 }
 
@@ -959,7 +1057,10 @@ fn execute_remote(batch: &[&Value]) -> Vec<(String, Option<String>)> {
 
 /// The plan executed item by item, in its steps' order, stopping at the
 /// first that fails. Whether all of it was done.
-fn execute(items: &[Value], name: &str) -> bool {
+/// `own` is the habitat's own account on its hosts (`remote::habitat_user`,
+/// "" when its record has no identity), and `through` whether the forget
+/// runs through a pointer (`up --host`), whose machine acts on the hosts.
+fn execute(items: &[Value], name: &str, own: &str, through: bool) -> bool {
     let mut order: Vec<&Value> = items.iter().collect();
     order.sort_by_key(|i| i["step"].as_i64().unwrap_or(0));
     let mut failed = false;
@@ -1003,13 +1104,12 @@ fn execute(items: &[Value], name: &str) -> bool {
             k = end;
             continue;
         }
-        match execute_local(order[k], name) {
-            Ok(()) => println!("{:<10}{}", "done", s(order[k], "what")),
-            Err(why) => {
-                println!("{:<10}{}: {}", "FAILED", s(order[k], "what"), redact(&why));
-                failed = true;
-            }
+        if s(order[k], "group") == "hosts" && matches!(s(order[k], "action"), "note-keep" | "note-clear") {
+            failed = execute_note(order[k], items, name, own, through);
+            k += 1;
+            continue;
         }
+        failed = report(order[k], execute_local(order[k], name));
         k += 1;
     }
     !failed
@@ -1133,7 +1233,15 @@ pub(super) fn forget(plan_only: bool) -> ExitCode {
         }
     }
     println!();
-    if execute(&plan.items, &name) {
+    // the habitat's own account on its hosts, named before its genome goes
+    let own = manifest_pin(&genome_dir().join("hale.toml"))
+        .ok()
+        .flatten()
+        .filter(|id| id.len() >= 12)
+        .map(|id| super::remote::habitat_user(&id))
+        .unwrap_or_default();
+    let through = std::env::var(super::remote::EXPECT_ENV).is_ok_and(|v| !v.trim().is_empty());
+    if execute(&plan.items, &name, &own, through) {
         for l in super::readings::remove_here() {
             println!("{l}");
         }
@@ -1148,7 +1256,36 @@ pub(super) fn forget(plan_only: bool) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{notes_left, redact, s, unrecorded_note};
+    use super::{host_login, note_login, notes_left, redact, s, take_off, unrecorded_note};
+    use serde_json::json;
+
+    /// A forget takes each `ssh` host's login off by the account its plan
+    /// names: the user and port its host item records, or, for a note an
+    /// earlier forget kept, the ones the note keeps or its wording names.
+    /// A login it cannot name is left, and so is another habitat's account.
+    #[test]
+    fn a_forget_finds_the_login_it_takes_off_each_host() {
+        let items = vec![
+            json!({ "group": "hosts", "subject": "box-1", "action": "covered", "host": "box-1", "args": "hale-0123456789ab@10.0.0.5:2222 ready ssh-ed25519 AAAA" }),
+            json!({ "group": "hosts", "subject": "box-2", "action": "covered", "host": "box-2", "args": "ops@box-2.lan:22 ready ssh-ed25519 AAAA" }),
+            json!({ "group": "hosts", "subject": "box-1", "action": "note-keep", "host": "box-1", "args": "ssh-ed25519 AAAA habitat-0123456789ab" }),
+        ];
+        assert_eq!(host_login(&items, "box-1"), Some(("hale-0123456789ab".into(), Some(2222))));
+        assert_eq!(host_login(&items, "box-2"), Some(("ops".into(), Some(22))));
+        assert_eq!(host_login(&items, "box-3"), None);
+        let kept = json!({ "host": "box-2", "user": "ops", "port": 0, "what": "anything" });
+        assert_eq!(note_login(&kept), Some(("ops".into(), None)));
+        let older = json!({ "host": "rack-c.lan", "what": "the line `ssh-ed25519 AAAA habitat-0123456789ab` in ops@rack-c.lan:~/.ssh/authorized_keys: the habitat cannot remove it" });
+        assert_eq!(note_login(&older), Some(("ops".into(), None)));
+        assert_eq!(note_login(&json!({ "host": "x", "what": "nothing named" })), None);
+        let unknown = take_off("box-9", None, "ssh-ed25519 AAAA habitat-0123456789ab", "hale-0123456789ab").unwrap_err();
+        assert!(unknown.contains("is not known"), "{unknown}");
+        // the account the key's comment names is the only one ever removed
+        let other = take_off("box-1", Some(&("hale-fedcba987654".into(), None)), "ssh-ed25519 AAAA habitat-0123456789ab", "").unwrap_err();
+        assert!(other.contains("another habitat's account (this habitat's is hale-0123456789ab)"), "{other}");
+        let fallback = take_off("box-1", Some(&("hale-fedcba987654".into(), None)), "", "hale-0123456789ab").unwrap_err();
+        assert!(fallback.contains("another habitat's account (this habitat's is hale-0123456789ab)"), "{fallback}");
+    }
 
     #[test]
     fn a_plan_made_without_the_record_says_so_and_does_nothing_itself() {
