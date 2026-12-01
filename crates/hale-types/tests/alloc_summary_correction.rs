@@ -959,7 +959,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5704,
+        5706,
         140,
         &[
             "__lib_dna__core___batch__batch_filing",
@@ -1121,7 +1121,7 @@ fn verdict_changes() {
             "__lib_iris__process_identity___main__Identity::start_ticks",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 78),
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 79),
             ("once-per-invocation -> per-iteration-reclaim", 123),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2976),
         ],
@@ -1291,6 +1291,7 @@ fn verdict_changes() {
             "__lib_dna__core___declared_secrets__revision_word StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__stage_reader_vault StringConcat #11 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__stage_reader_vault StringConcat #2 InvokedUnboundedly",
+            "__lib_dna__core___declared_secrets__vault_minted_add StringConcat #6 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__vault_minted_drop StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__vault_minted_drop StringConcat #9 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__vault_minted_path StringConcat #1 InvokedUnboundedly",
@@ -2816,7 +2817,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5376,
+        5378,
         140,
         &[
             "__lib_dna__core___batch__batch_filing",
@@ -2979,7 +2980,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 5),
-            ("once-per-invocation -> per-iteration-reclaim", 158),
+            ("once-per-invocation -> per-iteration-reclaim", 159),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
         &[
