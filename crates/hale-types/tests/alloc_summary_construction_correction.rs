@@ -1437,7 +1437,9 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // GH #2240: 58 fewer in the core, the inserts into a form
                 // literal its call builds and drops (`let a = db::Args { };
                 // a.add(…)` handed only to a query that keeps nothing of it)
-                "dna__core: 560",
+                // 2 more in the core: the forget's slots named for a record
+                // identity (`identity_vault_slots`, its `IdentitySlots`)
+                "dna__core: 562",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'

@@ -959,7 +959,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5697,
+        5704,
         140,
         &[
             "__lib_dna__core___batch__batch_filing",
@@ -968,6 +968,7 @@ fn verdict_changes() {
             "__lib_dna__core___codebase_reviews__codebase_reviews_open",
             "__lib_dna__core___codebases__codebase_names",
             "__lib_dna__core___decision__decision_line",
+            "__lib_dna__core___declared_secrets__vault_minted_add",
             "__lib_dna__core___exchange__envelope_of",
             "__lib_dna__core___exchange__signed_line_holds",
             "__lib_dna__core___exchange__signed_line_holds_as",
@@ -1013,6 +1014,7 @@ fn verdict_changes() {
             "__lib_dna__core___senses__part_labels",
             "__lib_dna__core___senses__senses_now",
             "__lib_dna__core___teardown__grafted_home",
+            "__lib_dna__core___teardown__identity_vault_slots",
             "__lib_dna__core___teardown__nerves_vault_prefix",
             "__lib_dna__core___teardown__vault_slots_prefixed",
             "__lib_dna__core___topics__pressure_what",
@@ -1119,9 +1121,9 @@ fn verdict_changes() {
             "__lib_iris__process_identity___main__Identity::start_ticks",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 74),
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 78),
             ("once-per-invocation -> per-iteration-reclaim", 123),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2960),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2974),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1252,6 +1254,7 @@ fn verdict_changes() {
             "__lib_dna__core___declared_secrets__family_labels StringConcat #5 InUnboundedLoop",
             "__lib_dna__core___declared_secrets__family_labels StringConcat #6 InUnboundedLoop",
             "__lib_dna__core___declared_secrets__family_member_vault StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___declared_secrets__habitat_model_slot StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__habitat_name_word StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__profiles_env StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__profiles_word StringConcat #1 InvokedUnboundedly",
@@ -1288,6 +1291,7 @@ fn verdict_changes() {
             "__lib_dna__core___declared_secrets__revision_word StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__stage_reader_vault StringConcat #11 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__stage_reader_vault StringConcat #2 InvokedUnboundedly",
+            "__lib_dna__core___declared_secrets__vault_minted_path StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___exchange__envelope_of StructLit(\"__lib_dna__core___exchange__Envelope\") #1 InvokedUnboundedly",
             "__lib_dna__core___exchange__exchange_key_vault StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___exchange__hex_bytes BytesLit #1 InvokedUnboundedly",
@@ -2810,7 +2814,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5369,
+        5376,
         140,
         &[
             "__lib_dna__core___batch__batch_filing",
@@ -2819,6 +2823,7 @@ fn verdict_changes() {
             "__lib_dna__core___codebase_reviews__codebase_reviews_open",
             "__lib_dna__core___codebases__codebase_names",
             "__lib_dna__core___decision__decision_line",
+            "__lib_dna__core___declared_secrets__vault_minted_add",
             "__lib_dna__core___exchange__envelope_of",
             "__lib_dna__core___exchange__signed_line_holds",
             "__lib_dna__core___exchange__signed_line_holds_as",
@@ -2864,6 +2869,7 @@ fn verdict_changes() {
             "__lib_dna__core___senses__part_labels",
             "__lib_dna__core___senses__senses_now",
             "__lib_dna__core___teardown__grafted_home",
+            "__lib_dna__core___teardown__identity_vault_slots",
             "__lib_dna__core___teardown__nerves_vault_prefix",
             "__lib_dna__core___teardown__vault_slots_prefixed",
             "__lib_dna__core___topics__pressure_what",
@@ -2971,7 +2977,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 5),
-            ("once-per-invocation -> per-iteration-reclaim", 154),
+            ("once-per-invocation -> per-iteration-reclaim", 158),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
         &[

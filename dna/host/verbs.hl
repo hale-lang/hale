@@ -2098,6 +2098,7 @@ fn declared_secret_verb(
     if sub == "remove" {
         std::io::fs::unlink(std::secret::vault_local_dir() + "/" + vault) or discard;
         if secret_present(vault) { return fail("secret remove: the vault still holds " + vault); }
+        dna::vault_minted_drop(vault);
         let row = append_as(
             root,
             "secret.removed",
@@ -2116,6 +2117,7 @@ fn declared_secret_verb(
     if kind == "drawn" {
         let put = vault_put(vault, draw_secret());
         if len(put) > 0 { return fail("secret rotate: " + put + "; nothing was recorded"); }
+        dna::vault_minted_add(vault);
     } else {
         let value = secret_value(shown, "");
         if len(value) == 0 {
@@ -2133,6 +2135,8 @@ fn declared_secret_verb(
         if !infra.put_credential(vault, value) {
             return fail("secret " + sub + ": " + infra.last + "; nothing was recorded");
         }
+        // a person's value now: never one the habitat drew
+        dna::vault_minted_drop(vault);
     }
     let row = append_as(
         root,
