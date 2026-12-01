@@ -1294,7 +1294,7 @@ them. A note lasts only while it is undone: a forget that keeps none removes the
 the habitat's directory and the `habitat` directory holding it when they
 are left empty, and a forget through a pointer, once the person's machine
 has taken a host's key line (or the habitat's account) off over its own
-login, drops that host's note on the habitat's machine and removes the
+login, drops that host's note on the habitat's machine (never a note of an image a container there still uses, which stays for the forget that removes it) and removes the
 file with the last. On
 `operator` backends the record is in the operator's Postgres, which the
 habitat adopted: it is noted and kept.

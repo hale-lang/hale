@@ -81,11 +81,13 @@ fn notes() -> Vec<Value> {
 
 /// The notes of `text` (`NOTES`, a JSON object a line) that are not of a
 /// host in `done`, a line each: what is left to do once this machine acted
-/// on those hosts ("" when nothing is).
+/// on those hosts ("" when nothing is). Acting on a host takes off the
+/// habitat's login there, never an image a container there still uses: a
+/// note of an image (`image`) stays until a forget removes the image.
 pub(super) fn notes_left(text: &str, done: &[String]) -> String {
     text.lines()
         .filter(|l| !l.trim().is_empty())
-        .filter(|l| serde_json::from_str::<Value>(l).map(|n| !done.iter().any(|d| d == s(&n, "host"))).unwrap_or(true))
+        .filter(|l| serde_json::from_str::<Value>(l).map(|n| !s(&n, "image").is_empty() || !done.iter().any(|d| d == s(&n, "host"))).unwrap_or(true))
         .map(|l| format!("{l}\n"))
         .collect()
 }
@@ -1485,6 +1487,10 @@ mod tests {
         assert_eq!(notes_left("", &["gpu-1".to_string()]), "");
         // a line that is not a note is never dropped
         assert_eq!(notes_left("not json\n", &["gpu-1".to_string()]), "not json\n");
+        // an image a container on a host acted on still uses is no login:
+        // its note stays for the forget that removes it
+        let image = "{\"name\":\"home\",\"host\":\"gpu-1\",\"port\":0,\"image\":\"ghcr.io/x/app:r1\",\"what\":\"c\"}\n";
+        assert_eq!(notes_left(&format!("{text}{image}"), &["gpu-1".to_string(), "mac-1".to_string()]), image);
     }
 
     #[test]
