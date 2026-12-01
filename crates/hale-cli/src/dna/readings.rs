@@ -808,10 +808,23 @@ fn write_if_changed(path: &Path, content: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The user the habitat's `grafana` runs as: the face's own (`user_spec`),
+/// or, where the face runs as its image's user (macOS, whose docker is a
+/// VM's), the person's `uid:gid`. Grafana writes its database under
+/// `<habitat>/grafana/data`, which the person's `up` made: as the image's
+/// own user (`grafana`, uid 472) it cannot, and its first start fails.
+pub(super) fn grafana_user(user_spec: &str, uid: u32, gid: u32) -> String {
+    if user_spec.trim().is_empty() {
+        format!("    user: \"{uid}:{gid}\"\n")
+    } else {
+        user_spec.to_string()
+    }
+}
+
 /// The habitat's `grafana` compose service: in the face's network namespace
 /// (the face reaches it on the loopback, and nothing is published), on
 /// `port`, served under `/grafana/` of the face at `face_url`, trusting
-/// `header` for the person's name. `user_spec` is the face's own user.
+/// `header` for the person's name. `user_spec` is its user (`grafana_user`).
 pub(super) fn grafana_service(hab_dir: &str, port: u16, face_url: &str, header: &str, user_spec: &str) -> String {
     // drawn at every `up`: Grafana takes it only when it makes its
     // database, and no one signs in with it (the login form is off)
@@ -973,6 +986,22 @@ mod tests {
         let provider = std::fs::read_to_string(boards.join("habitat.yaml")).unwrap();
         assert!(provider.contains("\n    updateIntervalSeconds: 10\n"), "{provider}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Grafana writes its database in the habitat's directory, which the
+    /// person's `up` made, so it runs as the person wherever it runs: as the
+    /// face's own user where the face has one (Linux), and as the person's
+    /// `uid:gid` where the face runs as its image's (macOS), never as the
+    /// image's `grafana` user, which cannot write there.
+    #[test]
+    fn grafana_runs_as_the_person_on_every_system() {
+        let linux = "    user: \"1000:1000\"\n    group_add:\n      - \"998\"\n";
+        assert_eq!(grafana_user(linux, 1000, 1000), linux, "the face's own user, as before");
+        let mac = grafana_user("", 501, 20);
+        assert_eq!(mac, "    user: \"501:20\"\n");
+        let s = grafana_service("/Users/p/.local/share/hale/habitat/local", 8805, "http://127.0.0.1:8800/", "X-Hale-Grafana-00", &mac);
+        assert!(s.contains("    user: \"501:20\"\n"), "{s}");
+        assert!(s.contains("      - \"/Users/p/.local/share/hale/habitat/local/grafana/data:/var/lib/grafana\"\n"), "{s}");
     }
 
     #[test]
