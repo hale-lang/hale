@@ -2098,7 +2098,8 @@ fn declared_secret_verb(
     if sub == "remove" {
         std::io::fs::unlink(std::secret::vault_local_dir() + "/" + vault) or discard;
         if secret_present(vault) { return fail("secret remove: the vault still holds " + vault); }
-        dna::vault_minted_drop(vault);
+        // gone: a marker left names no value
+        let unmarked = dna::vault_minted_drop(vault);
         let row = append_as(
             root,
             "secret.removed",
@@ -2132,11 +2133,16 @@ fn declared_secret_verb(
             local: LocalTransport { scratch: scratch_dir },
             ssh: SshTransport { scratch: scratch_dir },
         };
+        // a person's value now, never one the habitat drew: the ledger of
+        // drawn slots forgets it before the value is written, or nothing is
+        // (a marker left beside a person's value would let a forget remove it)
+        let unmarked = dna::vault_minted_drop(vault);
+        if len(unmarked) > 0 {
+            return fail("secret " + sub + ": " + unmarked + "; nothing was stored");
+        }
         if !infra.put_credential(vault, value) {
             return fail("secret " + sub + ": " + infra.last + "; nothing was recorded");
         }
-        // a person's value now: never one the habitat drew
-        dna::vault_minted_drop(vault);
     }
     let row = append_as(
         root,

@@ -1219,7 +1219,8 @@ grouped by what each item is:
   secret named for one (`secret-<schema>-<name>`) is removed when the
   toolchain drew it, which the vault's ledger of drawn slots (`.minted` in
   its directory, written at each draw and cleared when a person sets the
-  slot or it is removed) says, or when it was left empty for a person to
+  slot, before the value is written: `secret set` refuses, storing
+  nothing, when the ledger cannot be cleared, or when it is removed) says, or when it was left empty for a person to
   fill; one holding a value no draw recorded is a person's, and kept. The
   ones a
   person supplied (a forge token, a `--key-vault` slot, the model keys, a

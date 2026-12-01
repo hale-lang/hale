@@ -1123,7 +1123,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 78),
             ("once-per-invocation -> per-iteration-reclaim", 123),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2974),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2976),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1291,6 +1291,8 @@ fn verdict_changes() {
             "__lib_dna__core___declared_secrets__revision_word StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__stage_reader_vault StringConcat #11 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__stage_reader_vault StringConcat #2 InvokedUnboundedly",
+            "__lib_dna__core___declared_secrets__vault_minted_drop StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___declared_secrets__vault_minted_drop StringConcat #9 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__vault_minted_path StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___exchange__envelope_of StructLit(\"__lib_dna__core___exchange__Envelope\") #1 InvokedUnboundedly",
             "__lib_dna__core___exchange__exchange_key_vault StringConcat #1 InvokedUnboundedly",

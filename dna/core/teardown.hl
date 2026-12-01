@@ -871,7 +871,7 @@ fn teardown_local(root: String, action: String, args: String, by: String) -> Str
                     return "the vault is at HALE_VAULT_ADDR, provisioned out of band";
                 }
                 std::io::fs::unlink(std::secret::vault_local_dir() + "/" + w) or discard;
-                vault_minted_drop(w);
+                let unmarked = vault_minted_drop(w);
             }
         }
         return "";
