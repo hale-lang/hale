@@ -619,6 +619,15 @@ fn main() {
             && !std::str::contains(forgot.stdout, "FAILED"),
         "the right name removes the plan: " + forgot.stdout + forgot.stderr,
     );
+    // the habitat's login on the host that does not answer is left, and
+    // the CLI says what to run there
+    std::test::assert(
+        std::str::contains(
+            forgot.stdout,
+            "the habitat's key is left in ops@rack-c.lan:~/.ssh/authorized_keys",
+        ) && std::str::contains(forgot.stdout, "run there as ops: `awk -v c='habitat-"),
+        "a login the forget could not take off is printed with its command: " + forgot.stdout,
+    );
     let after = state(home, false);
     std::test::assert(
         std::str::contains(after, "volumes:\ncontainers:\n")
