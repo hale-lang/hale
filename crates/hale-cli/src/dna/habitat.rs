@@ -1321,20 +1321,22 @@ fn host_remove(name: &str, plan_only: bool) -> ExitCode {
     if !tidied.is_empty() {
         println!("{tidied}");
     }
-    if remote::is_habitat_user(&field("user")) {
-        // the habitat's own account there, its home and key with it
-        match remote::remove_user(name, port, &field("user")) {
-            Ok(()) => println!("the habitat's account {} is removed from {name}, over your SSH login", field("user")),
-            Err(why) => println!("the habitat's account {} is left on {name} ({why}): remove it there (Linux `sudo userdel -r {}`, macOS `sudo dscl . -delete /Users/{}`)", field("user"), field("user"), field("user")),
-        }
+    // the habitat's own account there (its home and key with it, and never
+    // another habitat's), or its key's line out of the account `--user` named
+    let own = habitat_identity().map(|id| remote::habitat_user(&id)).unwrap_or_default();
+    let comments: Vec<String> = if remote::is_habitat_user(&field("user")) {
+        vec![String::new()]
     } else {
-        for i in items.iter().filter(|i| i["group"] == "hosts" && i["host"] == name && i["args"].as_str().is_some_and(|a| !a.is_empty())) {
-            let line = i["args"].as_str().unwrap_or("");
-            let comment = line.rsplit(' ').next().unwrap_or("");
-            match remote::unauthorize_key(name, &field("user"), port, comment) {
-                Ok(()) => println!("the habitat's key is out of {}@{name}:~/.ssh/authorized_keys, over your SSH login", field("user")),
-                Err(why) => println!("the habitat's key is left on {name} ({why}): remove the line ending `{comment}` from {}'s ~/.ssh/authorized_keys there", field("user")),
-            }
+        items
+            .iter()
+            .filter(|i| i["group"] == "hosts" && i["host"] == name)
+            .filter_map(|i| i["args"].as_str().filter(|a| !a.is_empty()))
+            .map(|line| line.rsplit(' ').next().unwrap_or("").to_string())
+            .collect()
+    };
+    for comment in comments {
+        match remote::take_off_login(name, port, &field("user"), &own, &comment) {
+            Ok(said) | Err(said) => println!("{said}"),
         }
     }
     ExitCode::SUCCESS
