@@ -1697,7 +1697,11 @@ percent with a gauge of it in the column after (amber from 75%, red from
 and every row's starts and ends alike. Then whether
 each machine answers, its uptime, CPUs and memory, and over time CPU busy,
 load per core, memory used, disk used, network and disk throughput, for
-Linux and macOS alike, and a Linux machine's CPU frequency. Its data is `<habitat>/grafana/data`. The operator
+Linux and macOS alike, and a Linux machine's CPU frequency. Its data is `<habitat>/grafana/data`, which `up` makes as the person, so Grafana
+runs as the person on every system (compose's `user:`): as the face's own
+user on Linux, and as the person's uid and gid on macOS, where the face
+runs as its image's user; never as its image's own `grafana` user, which
+cannot write there. The operator
 face's navigation links it as `dashboards`.
 
 Grafana signs in no one itself: its login form, basic authentication and
