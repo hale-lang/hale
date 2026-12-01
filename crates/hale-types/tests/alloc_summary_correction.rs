@@ -1121,7 +1121,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 74),
             ("once-per-invocation -> per-iteration-reclaim", 123),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2960),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2978),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1569,7 +1569,7 @@ fn verdict_changes() {
             "__lib_dna__core___routing__RoutedJournal::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__SshProvider::apply StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__SshProvider::apply StringConcat #16 InvokedUnboundedly",
-            "__lib_dna__core___ssh_provider__SshProvider::apply StringConcat #19 InvokedUnboundedly",
+            "__lib_dna__core___ssh_provider__SshProvider::apply StringConcat #21 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__SshProvider::apply StringConcat #3 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__SshProvider::apply StringConcat #9 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__SshProvider::apply StructLit(\"__lib_dna__core___infrastructure__RenderApplied\") #1 InvokedUnboundedly",

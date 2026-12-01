@@ -144,7 +144,8 @@ fn teardown_allocations(root: String) -> String {
 // What the habitat ran on a host, as the host answers over SSH, sorted: a
 // line each, `c|<project>|<service>|<name>` per compose container, `v|<project>|<volume>`
 // per compose volume, `n|<project>|<network>` per compose network, `d|<name>`
-// per directory under `~/.hale/habitat`.
+// per directory under `~/.hale/habitat`, and `i|<project>|<image>` per image
+// the habitat pulled there for a project (its ledger, `ssh_images_ledger`).
 type HostHoldings {
     ok: Bool = false;
     // the habitat's key was never authorized there: it ran nothing there
@@ -155,7 +156,7 @@ type HostHoldings {
 
 fn host_holdings(root: String, h: Host) -> HostHoldings {
     if h.state != "ready" { return HostHoldings { never: true, why: h.state }; }
-    let script = "o=$(docker ps -a --filter label=com.docker.compose.project --format 'c|{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.service\"}}|{{.Names}}' && docker volume ls --filter label=com.docker.compose.project --format 'v|{{.Label \"com.docker.compose.project\"}}|{{.Name}}' && docker network ls --filter label=com.docker.compose.project --format 'n|{{.Label \"com.docker.compose.project\"}}|{{.Name}}' && for d in .hale/habitat/*; do if [ -d \"$d\" ]; then echo \"d|${d#.hale/habitat/}\"; fi; done) && printf '%s\\n' \"$o\" | sort";
+    let script = "o=$(docker ps -a --filter label=com.docker.compose.project --format 'c|{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.service\"}}|{{.Names}}' && docker volume ls --filter label=com.docker.compose.project --format 'v|{{.Label \"com.docker.compose.project\"}}|{{.Name}}' && docker network ls --filter label=com.docker.compose.project --format 'n|{{.Label \"com.docker.compose.project\"}}|{{.Name}}' && for d in .hale/habitat/*; do if [ -d \"$d\" ]; then echo \"d|${d#.hale/habitat/}\"; fi; done && for f in .hale/habitat/*/.images; do if [ -f \"$f\" ]; then p=${f#.hale/habitat/}; p=${p%/.images}; while read -r r; do if [ -n \"$r\" ]; then echo \"i|$p|$r\"; fi; done < \"$f\"; fi; done) && printf '%s\\n' \"$o\" | sort";
     let r = ssh_run(root, h, script, "");
     if r.code != 0 {
         let failed = ssh_failure(r);
@@ -318,7 +319,8 @@ fn host_teardown_items(root: String, name: String, rows: Bool, only: String) -> 
             downed = teardown_seen(downed, project);
             held_by = teardown_lines(held.lines, "c|" + project + "|")
                 + teardown_lines(held.lines, "v|" + project + "|")
-                + teardown_lines(held.lines, "n|" + project + "|");
+                + teardown_lines(held.lines, "n|" + project + "|")
+                + teardown_lines(held.lines, "i|" + project + "|");
         } else {
             held_by = teardown_lines(held.lines, "c|" + project + "|" + service + "|")
                 + (if volumes > 0 { "v|" + project + "|" + volume + "\n" } else { "" });
@@ -382,7 +384,7 @@ fn host_teardown_items(root: String, name: String, rows: Bool, only: String) -> 
             let l = lines[0..nl];
             lines = lines[(nl + 1)..len(lines)];
             if !std::str::starts_with(l, "c|") && !std::str::starts_with(l, "v|")
-                && !std::str::starts_with(l, "n|")
+                && !std::str::starts_with(l, "n|") && !std::str::starts_with(l, "i|")
             {
                 continue;
             }
@@ -407,7 +409,8 @@ fn host_teardown_items(root: String, name: String, rows: Bool, only: String) -> 
             let mut left = "";
             let mut ls = teardown_lines(held.lines, "c|" + p + "|")
                 + teardown_lines(held.lines, "v|" + p + "|")
-                + teardown_lines(held.lines, "n|" + p + "|");
+                + teardown_lines(held.lines, "n|" + p + "|")
+                + teardown_lines(held.lines, "i|" + p + "|");
             while len(ls) > 0 {
                 let lnl = std::str::index_of(ls, "\n");
                 let one = ls[0..lnl];
@@ -417,16 +420,31 @@ fn host_teardown_items(root: String, name: String, rows: Bool, only: String) -> 
             let containers = teardown_count("\n" + left, "\nc|");
             let volumes = teardown_count("\n" + left, "\nv|");
             let networks = teardown_count("\n" + left, "\nn|");
+            let images = teardown_count("\n" + left, "\ni|");
             items = teardown_more(
                 items,
                 teardown_item(
                     "remote",
                     name,
                     "compose project " + p
-                        + ": what is left of it stopped and removed, its volumes deleted",
+                        + ": what is left of it stopped and removed, its volumes deleted"
+                        + (
+                            if images > 0 {
+                                ", the images the habitat pulled for it removed"
+                            } else {
+                                ""
+                            }
+                        ),
                     teardown_plural(containers, "container", "containers") + ", "
                         + teardown_plural(volumes, "volume", "volumes") + ", "
-                        + teardown_plural(networks, "network", "networks"),
+                        + teardown_plural(networks, "network", "networks")
+                        + (
+                            if images > 0 {
+                                ", " + teardown_plural(images, "image", "images")
+                            } else {
+                                ""
+                            }
+                        ),
                     if volumes > 0 {
                         "no: its data is deleted"
                     } else {
@@ -1598,6 +1616,25 @@ fn teardown_last_field(line: String) -> String {
     return line[at..len(line)];
 }
 
+// Whether `s` is an image's reference a shell line may single-quote:
+// letters, digits and `._-/:@` alone, never starting with `-`.
+@bounded_by(s)
+fn image_reference(s: String) -> Bool {
+    if len(s) == 0 || std::str::starts_with(s, "-") { return false; }
+    let mut i = 0;
+    while i < len(s) {
+        let c = s[i..(i + 1)];
+        if !std::str::contains(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/:@",
+            c,
+        ) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
 // One shell line removing exactly the resources the listing `lines` names
 // (`c|<project>|<service>|<name>`, `v|<project>|<name>`,
 // `n|<project>|<name>`): the containers, then the volumes, then the
@@ -1607,8 +1644,16 @@ fn teardown_last_field(line: String) -> String {
 fn teardown_remove_script(lines: String) -> String {
     let mut out = "true";
     let mut pass = 0;
-    while pass < 3 {
-        let kind = if pass == 0 { "c|" } else if pass == 1 { "v|" } else { "n|" };
+    while pass < 4 {
+        let kind = if pass == 0 {
+            "c|"
+        } else if pass == 1 {
+            "v|"
+        } else if pass == 2 {
+            "n|"
+        } else {
+            "i|"
+        };
         let mut rest = lines;
         while len(rest) > 0 {
             let nl = std::str::index_of(rest, "\n");
@@ -1616,6 +1661,16 @@ fn teardown_remove_script(lines: String) -> String {
             rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
             if !std::str::starts_with(l, kind) { continue; }
             let name = teardown_last_field(l);
+            if pass == 3 {
+                // an image the habitat pulled, by its exact reference, never
+                // forced: one a container of anyone's still uses is kept
+                if !image_reference(name) { return "!`" + name + "` is no image's reference"; }
+                out = out + " && { docker image rm '" + name
+                    + "' >/dev/null 2>&1 || ! docker image inspect '"
+                    + name + "' >/dev/null 2>&1 || echo \"image " + name
+                    + ": in use, kept\" >&2; }";
+                continue;
+            }
             if !teardown_word(name) { return "!`" + name + "` is no resource's name"; }
             let q = "'" + name + "'";
             out = out + " && "

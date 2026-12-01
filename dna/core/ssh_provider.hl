@@ -392,6 +392,12 @@ fn ssh_compose(h: Host, render: Render, then: String) -> String {
         + files + " " + then;
 }
 
+// The ledger of the images the habitat pulled for a project on an `ssh`
+// host (`images_ledger_here`), beside its renders.
+fn ssh_images_ledger(project: String) -> String {
+    return ".hale/habitat/" + project + "/.images";
+}
+
 // The reader vault of a render on an `ssh` host, under its user's home:
 // beside the render the habitat ships (`.hale/habitat/<project>/.vault`),
 // never in the organism's checkout.
@@ -570,7 +576,23 @@ locus SshProvider {
         }
         let staged = ssh_stage_reader_vault(self.root, h, render);
         if len(staged) > 0 { return RenderApplied { why: staged }; }
+        // the images it names that the host does not hold yet: the ones
+        // compose pulls for it there, the habitat's own to remove
+        let ledger = images_ledger_of(render, ssh_images_ledger(render.project));
+        let names = "(" + ssh_compose(h, render, "config --images") + ")";
+        if len(ledger) > 0 {
+            let pending = ssh_run(self.root, h, images_pending_script(names, ledger), "");
+        }
         let up = ssh_run(self.root, h, ssh_compose(h, render, compose_up_args(render, " ")), "");
+        // and, once it is up, an earlier revision's it pulled removed there
+        if len(ledger) > 0 {
+            let settled = ssh_run(
+                self.root,
+                h,
+                images_settle_script(names, ledger, up.code == 0),
+                "",
+            );
+        }
         if up.code != 0 {
             return RenderApplied {
                 why: "docker compose up on " + host + " failed: " + trim_nl(up.stderr),
@@ -605,6 +627,13 @@ locus SshProvider {
         // others theirs)
         if len(render.services) == 0 {
             let gone = ssh_run(self.root, h, "rm -rf '" + ssh_reader_vault(render) + "'", "");
+            // and the images the habitat pulled for it there
+            let pruned = ssh_run(
+                self.root,
+                h,
+                images_settle_script("", ssh_images_ledger(render.project), true),
+                "",
+            );
         }
         return RenderApplied { ok: true };
     }

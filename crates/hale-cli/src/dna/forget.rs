@@ -690,8 +690,27 @@ fn audit() -> Result<Plan, String> {
         ));
     }
 
-    // this machine's files: the habitat's directory and its units
+    // the images the habitat pulled or built here (`images`): its own
+    // toolchain's and its organisms' services', removed by their exact
+    // reference once its containers are gone; one another habitat here
+    // names is left to it
     let dir = PathBuf::from(local_habitat_dir());
+    let others = super::images::others_of(&dir);
+    let refs: Vec<String> = super::images::all_of(&dir).into_iter().filter(|r| !others.contains(r)).collect();
+    if !refs.is_empty() {
+        items.push(item(
+            "compose",
+            "",
+            format!("the images the habitat pulled or built here, removed (one a container still uses is kept): {}", refs.join(", ")),
+            format!("{} image(s)", refs.len()),
+            "yes: `hale habitat up` pulls or builds them again",
+            "images-rm",
+            refs.join("\n"),
+            55,
+        ));
+    }
+
+    // this machine's files: the habitat's directory and its units
     let entries: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map(|es| {
             es.flatten()
@@ -833,6 +852,19 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
         "volume-rm" => {
             for v in args {
                 gone(&["volume", "rm", "-f", v])?;
+            }
+            Ok(())
+        }
+        "images-rm" => {
+            // by exact reference, never forced: one a container of anyone's
+            // still uses is kept, and said
+            for r in args {
+                if !super::images::is_reference(r) {
+                    return Err(format!("`{r}` is no image's reference"));
+                }
+                if let super::images::Removed::Kept(why) = super::remove_image(r) {
+                    println!("{:<10}the image {r} ({why})", "kept");
+                }
             }
             Ok(())
         }

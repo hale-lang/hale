@@ -952,6 +952,62 @@ fn compose_down_args(render: Render, sep: String) -> String {
     return "down";
 }
 
+// The images an organism's own services were applied at that compose
+// pulled for them, a reference a line: the ledger of a render whose compose
+// file names its images by the revision (`by_revision`), on this machine
+// under the habitat's directory (`images/<project>`) and on an `ssh` host
+// beside its renders (`.hale/habitat/<project>/.images`). Such an image is
+// that revision's alone, so once a later revision is up the ones an
+// earlier one pulled are superseded, and they go by their exact reference.
+// An image the machine held before the habitat applied the render is never
+// in it: the habitat removes only what it pulled.
+fn images_ledger_here(project: String) -> String {
+    return local_habitat_dir() + "/images/" + project;
+}
+
+// The ledger a render keeps, "" for one whose images are not its revision's.
+fn images_ledger_of(render: Render, ledger: String) -> String {
+    return if render.by_revision && len(render.revision) > 0 { ledger } else { "" };
+}
+
+// `docker compose … config --images` for `render` on this machine, a
+// shell line in a subshell: the images it names, a line each; "" when a
+// word of it cannot be single-quoted.
+fn images_named_here(render: Render) -> String {
+    let args = compose_args(render, "\n");
+    if std::str::contains(args, "'") { return ""; }
+    return "(" + render_exports(render) + "exec docker compose '"
+        + std::str::replace(args, "\n", "' '")
+        + "' config --images)";
+}
+
+// Run before `up`: the images the render names (`names`, a shell command
+// printing them) that the machine does not hold yet, written beside the
+// ledger (`<ledger>.pending`): what compose pulls for it.
+fn images_pending_script(names: String, ledger: String) -> String {
+    return "L='" + ledger + "'; mkdir -p \"$(dirname \"$L\")\" && " + names
+        + " 2>/dev/null | while read -r r; do case \"$r\" in ''|-*) continue ;; esac; docker image inspect \"$r\" >/dev/null 2>&1 || printf '%s\\n' \"$r\"; done > \"$L.pending\"; true";
+}
+
+// Run after `up`: what it pulled joined to the ledger, and, once the
+// render is up (`prune`), every image of the ledger the render names no
+// more (an earlier revision's) removed by its exact reference, never
+// forced: one a container still uses stays, in the ledger, for the next
+// apply. `names` "" names nothing (the project withdrawn whole): every
+// image of the ledger goes, and the ledger once none is left.
+fn images_settle_script(names: String, ledger: String, prune: Bool) -> String {
+    let now = if len(names) > 0 { "now=$(" + names + " 2>/dev/null)" } else { "now=" };
+    let each = if prune {
+        "if printf '%s\\n' \"$now\" | grep -qxF \"$r\"; then printf '%s\\n' \"$r\"; elif ! docker image rm \"$r\" >/dev/null 2>&1 && docker image inspect \"$r\" >/dev/null 2>&1; then printf '%s\\n' \"$r\"; fi"
+    } else {
+        "printf '%s\\n' \"$r\""
+    };
+    return "L='" + ledger + "'; { [ -f \"$L\" ] || [ -f \"$L.pending\" ]; } || exit 0; " + now
+        + "; cat \"$L.pending\" \"$L\" 2>/dev/null | sort -u | while read -r r; do case \"$r\" in ''|-*) continue ;; esac; "
+        + each
+        + "; done > \"$L.next\" && mv \"$L.next\" \"$L\" && rm -f \"$L.pending\" && { [ -s \"$L\" ] || rm -f \"$L\"; }";
+}
+
 // The `compose` provider: this machine (the host `local`), docker compose
 // for the services of the habitat's project, and the habitat's own
 // processes (its head and face) beside them. Local only.
@@ -1041,10 +1097,21 @@ locus ComposeProvider {
         let staged = stage_reader_vault(render.vault, render.secrets);
         if len(staged) > 0 { return RenderApplied { why: staged }; }
         let wrap = render_wrap(render);
+        // the images it names that this machine does not hold yet: the
+        // ones compose pulls for it, the habitat's own to remove
+        let ledger = images_ledger_of(render, images_ledger_here(render.project));
+        let names = images_named_here(render);
+        if len(ledger) > 0 && len(names) > 0 {
+            let pending = run_tool("sh\n-c\n" + images_pending_script(names, ledger));
+        }
         let up = run_tool(
             wrap + "env\nCOMPOSE_IGNORE_ORPHANS=1\ndocker\ncompose\n" + compose_args(render, "\n")
                 + "\n" + compose_up_args(render, "\n"),
         );
+        // and, once it is up, an earlier revision's it pulled removed
+        if len(ledger) > 0 && len(names) > 0 {
+            let settled = run_tool("sh\n-c\n" + images_settle_script(names, ledger, up.code == 0));
+        }
         if up.code != 0 {
             return RenderApplied {
                 why: with_trouble(
@@ -1086,6 +1153,12 @@ locus ComposeProvider {
         );
         if down.code != 0 {
             return RenderApplied { why: "docker compose down failed: " + trim_nl(down.stderr) };
+        }
+        // a project withdrawn whole: the images the habitat pulled for it go
+        if len(render.services) == 0 {
+            let pruned = run_tool(
+                "sh\n-c\n" + images_settle_script("", images_ledger_here(render.project), true),
+            );
         }
         // the network its services reached the habitat's servers on goes
         // with them

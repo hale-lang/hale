@@ -119,7 +119,19 @@ from `https://github.com/hale-lang/hale.git#<pin>` unless `--image <tag>` or
 `HALE_HABITAT_IMAGE=<tag>` (flag over environment) names an existing local
 image (`hale habitat image build [<checkout>]` builds it once from a local
 checkout; the `Dockerfile`'s `HALE_FROM=artifact` packages a `hale` and
-`libhale_ts_shim.a` built already instead, as CI does). Both services mount
+`libhale_ts_shim.a` built already instead, as CI does). **The images the
+habitat pulled or built are its own, and it removes the ones it no longer
+runs.** Each is kept in a ledger under its directory (`images/`, a
+reference a line): its toolchain image (`images/toolchain`) when `up` built
+or pulled it, this machine not holding it before (the default
+`hale-habitat:<pin>`, and the release's published image it pulled), never
+an image `--image` or `HALE_HABITAT_IMAGE` names. Once an `up` has its body,
+its face and its organisms' bodies running on the new image, each image of
+that ledger it superseded is removed by its exact reference (`docker image
+rm`, never forced and never a prune): one a container still uses is kept,
+in the ledger, for the next `up`, and one another habitat's ledger on this
+machine names is left to it. There is no rollback to an earlier image, so
+none is kept. Both services mount
 the habitat directory, the local vault directory and the host's docker
 socket, with the head's HTTP surface and the face published on their
 loopback ports. It applies a render with `docker
@@ -1201,7 +1213,9 @@ grouped by what each item is:
   and nerves servers that hold them);
 - the compose projects and their volumes: the habitat's project and each
   organism's services project, their containers and networks, and any
-  volume of theirs no other item names;
+  volume of theirs no other item names; and the images the habitat pulled
+  or built on this machine (its ledgers, above), each by its exact
+  reference, never forced, one another habitat here names left to it;
 - the vault: the slots the habitat and its organisms hold, by name, never a
   value: the ones the habitat minted (memory's and the nerves' accounts,
   the OIDC clients, the record's key, Forgejo's administrator, each
@@ -1221,7 +1235,9 @@ grouped by what each item is:
   noted, and the CLI removes it over the person's own login (above);
 - what it runs on each `ssh` host, as the host answers over SSH: each
   allocation placed or applied there (its service stopped and removed, its
-  volume deleted), the rest of the habitat's compose projects there, and
+  volume deleted), the rest of the habitat's compose projects there, the
+  images it pulled there for them (their ledgers, by exact reference,
+  never forced: one still in use is kept and said), and
   the directories the renders were copied to (`~/.hale/habitat/<project>`,
   and `~/.hale/habitat` itself when that leaves it empty);
 - each service placed on a host (§ Host commands), taken off first of all
@@ -2428,7 +2444,18 @@ from the context only when none is published (the compose
 specification's pull-then-build for a service with both `image` and
 `build`). An image named by its revision is that revision's, so nothing
 stale under one tag is kept. Any other render is applied with `--build`,
-as before. A host command (`organism place`) and a heart migration
+as before. Such a render keeps a ledger of the images compose pulled for
+it, wherever it is applied (this machine's `images/<project>` under the
+habitat's directory, an `ssh` host's `~/.hale/habitat/<project>/.images`):
+before `up`, the images it names that the machine does not hold; an image
+the machine held already (pulled by anything else) is never in it. Once
+the render is up at a new revision (an `organism upgrade`, a re-apply),
+each image of the ledger it names no more, an earlier revision's, is
+removed by its exact reference, never forced: one a container still uses
+stays in the ledger for the next apply. An apply that fails removes
+nothing. A project withdrawn whole (its host removed, the organism
+removed, the project moved) has every image of its ledger removed the same
+way, and the ledger with them. A host command (`organism place`) and a heart migration
 (`[dna.migrations.<role>]`) are handed `HALE_DNA_REVISION` as well, so a
 command can fetch a published build of itself instead of compiling its
 source.

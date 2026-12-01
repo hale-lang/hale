@@ -519,4 +519,106 @@ fn main() {
         "docker compose up failed: x",
         "nothing troubled adds nothing",
     );
+
+    revision_images();
+}
+
+// The images a revision-named render pulled, kept in its ledger and
+// removed once a later revision is up: run against a fake `docker` (never
+// the machine's), whose images are the lines of `held`, `in-use` the ones
+// a container runs, and `removed` what was removed, in order.
+fn images_run(scratch: String, script: String) -> dna::RunResult {
+    return dna::run_tool("env\nPATH=" + scratch + "/bin:/usr/bin:/bin\nsh\n-c\n" + script);
+}
+
+// One apply of a revision-named render in `scratch`: what it names
+// (`names`), what compose pulled for it (`pulled`), and whether it came up.
+fn images_apply(scratch: String, names: String, pulled: String, up: Bool) {
+    let ledger = scratch + "/images/p";
+    let pending = images_run(scratch, dna::images_pending_script(names, ledger));
+    let h = std::io::fs::read_file(scratch + "/held") or "";
+    std::io::fs::write_file(scratch + "/held", h + pulled) or discard;
+    let settled = images_run(scratch, dna::images_settle_script(names, ledger, up));
+}
+
+fn revision_images() {
+    let scratch = dna::scratch_root("revision-images");
+    let bin = scratch + "/bin";
+    std::io::fs::mkdir(bin) or discard;
+    std::io::fs::write_file(
+        bin + "/docker",
+        "#!/bin/sh\nd=\"$(dirname \"$0\")/..\"\ncase \"$1 $2\" in\n'image inspect') grep -qxF \"$3\" \"$d/held\" ;;\n'image rm') if grep -qxF \"$3\" \"$d/in-use\"; then echo \"conflict: $3 is in use\" >&2; exit 1; fi; grep -qxF \"$3\" \"$d/held\" || exit 1; grep -vxF \"$3\" \"$d/held\" > \"$d/held.n\"; mv \"$d/held.n\" \"$d/held\"; echo \"$3\" >> \"$d/removed\" ;;\n*) exit 2 ;;\nesac\n",
+    ) or discard;
+    let made = dna::run_tool("chmod\n755\n" + bin + "/docker");
+    // held before the habitat applied anything: never its to remove
+    std::io::fs::write_file(scratch + "/held", "ghcr.io/x/app:theirs\n") or discard;
+    std::io::fs::write_file(scratch + "/in-use", "") or discard;
+    let ledger = scratch + "/images/p";
+    // revision a: its image pulled, the other one the machine held
+    images_apply(
+        scratch,
+        "printf 'ghcr.io/x/app:a\\nghcr.io/x/app:theirs\\n'",
+        "ghcr.io/x/app:a\n",
+        true,
+    );
+    std::test::assert_eq_str(
+        std::io::fs::read_file(ledger) or "",
+        "ghcr.io/x/app:a\n",
+        "the ledger names only what the apply pulled",
+    );
+    // revision b, up: a superseded and removed; b recorded
+    images_apply(
+        scratch,
+        "printf 'ghcr.io/x/app:b\\nghcr.io/x/app:theirs\\n'",
+        "ghcr.io/x/app:b\n",
+        true,
+    );
+    std::test::assert_eq_str(
+        std::io::fs::read_file(scratch + "/removed") or "",
+        "ghcr.io/x/app:a\n",
+        "the earlier revision's image goes once the next is up, and nothing else",
+    );
+    std::test::assert_eq_str(
+        std::io::fs::read_file(ledger) or "",
+        "ghcr.io/x/app:b\n",
+        "b is the ledger's",
+    );
+    // revision c fails to come up: c recorded, b kept for it
+    images_apply(scratch, "printf 'ghcr.io/x/app:c\\n'", "ghcr.io/x/app:c\n", false);
+    std::test::assert_eq_str(
+        std::io::fs::read_file(ledger) or "",
+        "ghcr.io/x/app:b\nghcr.io/x/app:c\n",
+        "an apply that failed removes nothing and keeps what it pulled",
+    );
+    // c again, up, with b still run by a container: b kept for the next
+    std::io::fs::write_file(scratch + "/in-use", "ghcr.io/x/app:b\n") or discard;
+    images_apply(scratch, "printf 'ghcr.io/x/app:c\\n'", "", true);
+    std::test::assert_eq_str(
+        std::io::fs::read_file(ledger) or "",
+        "ghcr.io/x/app:b\nghcr.io/x/app:c\n",
+        "an image a container uses is never forced, and stays in the ledger",
+    );
+    // the project withdrawn whole: everything it pulled goes, the ledger too
+    std::io::fs::write_file(scratch + "/in-use", "") or discard;
+    let withdrawn = images_run(scratch, dna::images_settle_script("", ledger, true));
+    std::test::assert(!std::io::fs::file_exists(ledger), "a withdrawn project's ledger goes");
+    std::test::assert_eq_str(
+        std::io::fs::read_file(scratch + "/held") or "",
+        "ghcr.io/x/app:theirs\n",
+        "and every image it pulled, never one the machine held before",
+    );
+    // a forget on a host: an image by its exact reference, never forced,
+    // one still in use said and kept; a reference that is not one refused
+    let script = dna::teardown_remove_script("i|p|ghcr.io/x/app:b\n");
+    std::test::assert(
+        std::str::contains(script, "docker image rm 'ghcr.io/x/app:b'")
+            && !std::str::contains(script, "-f 'ghcr"),
+        "a forget removes the image by its reference, unforced: " + script,
+    );
+    std::test::assert(
+        std::str::starts_with(dna::teardown_remove_script("i|p|-f\n"), "!")
+            && std::str::starts_with(dna::teardown_remove_script("i|p|a;b\n"), "!"),
+        "a reference that could be a flag or a shell word is refused",
+    );
+    dna::scratch_done(scratch);
 }
