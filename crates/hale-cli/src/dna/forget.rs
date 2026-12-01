@@ -758,6 +758,10 @@ fn note_items(notes: &[Value]) -> Vec<Value> {
                 serde_json::to_string(n).unwrap_or_default(),
                 55,
             ));
+            if let Some(last) = items.last_mut() {
+                last["subject"] = json!(s(n, "host"));
+                last["host"] = json!(s(n, "host"));
+            }
             continue;
         }
         items.push(item(
@@ -890,7 +894,7 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
             for r in args {
                 if let super::images::Removed::Kept(why) = super::remove_image(r) {
                     println!("{:<10}the image {r} ({why}): noted, and removed by the next forget once nothing uses it", "kept");
-                    keep_image_note(name, r)?;
+                    keep_image_note(name, "", None, r)?;
                 }
             }
             Ok(())
@@ -902,6 +906,19 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
             let r = s(&n, "image");
             if !super::images::is_reference(r) {
                 return Err(format!("`{r}` is no image's reference"));
+            }
+            let host = s(&n, "host");
+            if !host.is_empty() {
+                // on a host, over the person's own login: the habitat's
+                // record and key went with the forget that noted it
+                let port = n["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
+                return match super::remote::remove_image_over(host, port, r) {
+                    Ok(()) => clear_note(s(i, "args")),
+                    Err(why) => {
+                        println!("{:<10}the image {r} on {host} ({why}): still noted; remove it there once nothing uses it (`docker image rm {r}`)", "kept");
+                        Ok(())
+                    }
+                };
             }
             match super::remove_image(r) {
                 super::images::Removed::Gone => clear_note(s(i, "args")),
@@ -979,17 +996,41 @@ fn clear_note(note: &str) -> Result<(), String> {
 }
 
 /// The image `image`, which a forget could not remove (a container uses
-/// it), noted beside the habitat's directory once: the next forget's plan
-/// removes it (`image-note`).
-fn keep_image_note(name: &str, image: &str) -> Result<(), String> {
-    if notes().iter().any(|n| s(n, "image") == image) {
+/// it), noted beside the habitat's directory once: on this machine (`host`
+/// ""), or on the `ssh` host `host` (reached at `port`, over the person's
+/// own login once the habitat's record and key are gone). The next
+/// forget's plan removes it (`image-note`).
+fn keep_image_note(name: &str, host: &str, port: Option<u16>, image: &str) -> Result<(), String> {
+    if notes().iter().any(|n| s(n, "image") == image && s(n, "host") == host) {
         return Ok(());
     }
     let path = notes_path();
     std::fs::create_dir_all(PathBuf::from(local_habitat_dir())).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
-    let note = json!({ "name": name, "host": "", "image": image, "what": format!("the image {image}, which a container still used") });
+    let what = if host.is_empty() { format!("the image {image}, which a container still used") } else { format!("the image {image} on {host}, which a container there still used") };
+    let note = json!({ "name": name, "host": host, "port": port.unwrap_or(0), "image": image, "what": what });
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("write {}: {e}", path.display()))?;
     writeln!(f, "{note}").map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// The images of a host's `kept-image|<project>|<image>` lines, each a
+/// reference.
+fn kept_images(kept: &str) -> Vec<String> {
+    kept.lines()
+        .filter_map(|l| l.strip_prefix("kept-image|"))
+        .filter_map(|l| l.rsplit('|').next())
+        .filter(|r| super::images::is_reference(r))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The SSH port of the host `host` its plan's `covered` item records
+/// (`user@address:port state key`), `None` for the default.
+fn ssh_port_of(items: &[Value], host: &str) -> Option<u16> {
+    let said = items
+        .iter()
+        .find(|i| s(i, "group") == "hosts" && s(i, "action") == "covered" && s(i, "subject") == host)
+        .map(|i| s(i, "args"))?;
+    said.split_whitespace().next()?.rsplit_once(':')?.1.parse::<u16>().ok().filter(|p| *p > 0)
 }
 
 /// `path` removed, a directory with everything in it; gone already is done.
@@ -1009,7 +1050,9 @@ fn remove_all(path: &Path) -> Result<(), String> {
 
 /// The items that run on the hosts, executed by the habitat's record side
 /// in one go: each one's outcome, in order.
-fn execute_remote(batch: &[&Value]) -> Vec<(String, Option<String>)> {
+/// Each item's state, why it failed, and what it kept on its host
+/// (`kept-image|<project>|<image>` lines).
+fn execute_remote(batch: &[&Value]) -> Vec<(String, Option<String>, String)> {
     let file = PathBuf::from(local_habitat_dir()).join(".forget-plan.json");
     let plan = Value::Array(batch.iter().map(|v| (*v).clone()).collect());
     let ran = std::fs::write(&file, plan.to_string())
@@ -1030,7 +1073,7 @@ fn execute_remote(batch: &[&Value]) -> Vec<(String, Option<String>)> {
             return batch
                 .iter()
                 .enumerate()
-                .map(|(n, _)| ("failed".to_string(), (n == 0).then(|| why.clone())))
+                .map(|(n, _)| ("failed".to_string(), (n == 0).then(|| why.clone()), String::new()))
                 .collect()
         }
     };
@@ -1040,6 +1083,7 @@ fn execute_remote(batch: &[&Value]) -> Vec<(String, Option<String>)> {
             (
                 s(r, "state").to_string(),
                 Some(s(r, "why").to_string()).filter(|w| !w.is_empty()),
+                s(r, "kept").to_string(),
             )
         })
         .collect()
@@ -1075,10 +1119,19 @@ fn execute(items: &[Value], name: &str) -> bool {
             let outcomes = execute_remote(&order[k..end]);
             for (n, i) in order[k..end].iter().enumerate() {
                 match outcomes.get(n) {
-                    Some((state, _)) if state == "done" => {
-                        println!("{:<10}{}", "done", s(i, "what"))
+                    Some((state, _, kept)) if state == "done" => {
+                        println!("{:<10}{}", "done", s(i, "what"));
+                        // an image a container there still uses: kept, and
+                        // noted here, where the next forget looks
+                        for image in kept_images(kept) {
+                            println!("{:<10}the image {image} on {} (a container there still uses it): noted, and removed by the next forget once nothing uses it", "kept", s(i, "host"));
+                            if let Err(why) = keep_image_note(name, s(i, "host"), ssh_port_of(items, s(i, "host")), &image) {
+                                println!("{:<10}the note of it: {why}", "FAILED");
+                                failed = true;
+                            }
+                        }
                     }
-                    Some((state, Some(why))) if state == "failed" => {
+                    Some((state, Some(why), _)) if state == "failed" => {
                         println!("{:<10}{}: {}", "FAILED", s(i, "what"), redact(why));
                         failed = true;
                     }
@@ -1236,7 +1289,7 @@ pub(super) fn forget(plan_only: bool) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{note_items, notes_left, redact, s, unrecorded_note};
+    use super::{kept_images, note_items, notes_left, redact, s, ssh_port_of, unrecorded_note};
 
     /// An image a forget could not remove (a container still used it) is a
     /// note that outlives the habitat's directory, and the next forget's
@@ -1253,6 +1306,26 @@ mod tests {
         assert!(s(&items[0], "what").contains("hale-habitat:aaaaaaaaaaaa") && s(&items[0], "what").contains("removed now"));
         assert!(items[0]["step"].as_i64().unwrap() < 70, "before the habitat's directory goes");
         assert_eq!((s(&items[1], "group"), s(&items[1], "action")), ("hosts", "note-clear"));
+        // one kept on a host is retried there, by its host and port
+        let there = serde_json::json!({ "name": "lab", "host": "box-1", "port": 2222, "image": "ghcr.io/x/app:b", "what": "the image ghcr.io/x/app:b on box-1" });
+        let items = note_items(&[there]);
+        assert_eq!((s(&items[0], "action"), s(&items[0], "host"), s(&items[0], "subject")), ("image-note", "box-1", "box-1"));
+    }
+
+    /// What a host kept is read from its run's report (its `kept-image`
+    /// lines, a reference each, nothing else), and its port from the plan's
+    /// host item, so the note can reach it once the record is gone.
+    #[test]
+    fn what_a_host_kept_is_noted_with_how_to_reach_it() {
+        assert_eq!(kept_images("kept-image|p|ghcr.io/x/app:b\nkept-image|q|a;b\nnoise\n"), vec!["ghcr.io/x/app:b".to_string()]);
+        assert!(kept_images("").is_empty());
+        let items = vec![
+            serde_json::json!({ "group": "hosts", "subject": "box-1", "action": "covered", "host": "box-1", "args": "ops@10.0.0.5:2222 ready ssh-ed25519 AAAA" }),
+            serde_json::json!({ "group": "hosts", "subject": "box-2", "action": "covered", "host": "box-2", "args": "ops@box-2.lan:22 ready ssh-ed25519 AAAA" }),
+        ];
+        assert_eq!(ssh_port_of(&items, "box-1"), Some(2222));
+        assert_eq!(ssh_port_of(&items, "box-2"), Some(22));
+        assert_eq!(ssh_port_of(&items, "box-3"), None);
     }
 
     #[test]

@@ -1207,6 +1207,10 @@ fn print_report(v: &serde_json::Value) {
         };
         let why = r["why"].as_str().filter(|w| !w.is_empty()).map(|w| format!(": {w}")).unwrap_or_default();
         println!("{shown:<10}{}{why}", r["what"].as_str().unwrap_or(""));
+        // an image a container on the host still uses: kept, and said
+        for image in r["kept"].as_str().unwrap_or("").lines().filter_map(|l| l.strip_prefix("kept-image|")).filter_map(|l| l.rsplit('|').next()) {
+            println!("{:<10}the image {image} (a container there still uses it): remove it there once nothing does (`docker image rm {image}`)", "kept");
+        }
     }
 }
 

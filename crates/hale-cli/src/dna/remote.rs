@@ -345,6 +345,22 @@ esac"#,
     )
 }
 
+/// The image `image` removed from `host` over the person's own login, by
+/// its exact reference and never forced: Ok once it is gone (or was), Err
+/// when docker there keeps it (a container uses it) or the login does not
+/// reach the host.
+pub(super) fn remove_image_over(host: &str, port: Option<u16>, image: &str) -> Result<(), String> {
+    if !super::images::is_reference(image) {
+        return Err(format!("`{image}` is no image's reference"));
+    }
+    let t = Target { host: host.to_string(), user: None, port };
+    t.run(&remove_image_script(image)).map(|_| ())
+}
+
+fn remove_image_script(image: &str) -> String {
+    format!("docker image rm {i} >/dev/null 2>&1 || ! docker image inspect {i} >/dev/null 2>&1", i = sq(image))
+}
+
 /// The comment the habitat's public key carries (`habitat-<allocation
 /// key>`, the record identity's first 12 hex digits).
 pub(super) fn key_comment(identity: &str) -> String {

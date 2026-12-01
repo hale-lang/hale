@@ -1240,9 +1240,12 @@ grouped by what each item is:
   allocation placed or applied there (its service stopped and removed, its
   volume deleted), the rest of the habitat's compose projects there, the
   images it pulled there for them (their ledgers, by exact reference,
-  never forced: one still in use is kept, said, and noted in
+  never forced: one still in use is kept, said, and noted both there, in
   `~/.hale/habitat/.images-left`, which outlives the project's directory,
-  so the next forget removes it), and
+  and here beside the habitat's directory, with the host's name and port;
+  the next forget removes it over the person's own SSH login, the
+  habitat's record and key being gone, and keeps the note, saying the
+  command, while it stays), and
   the directories the renders were copied to (`~/.hale/habitat/<project>`,
   and `~/.hale/habitat` itself when that leaves it empty);
 - each service placed on a host (§ Host commands), taken off first of all

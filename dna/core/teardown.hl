@@ -707,12 +707,22 @@ fn teardown_execute(root: String, item: String, by: String) -> String {
             std::io::fs::unlink(placed_path(key, role)) or discard;
         }
     }
+    // the images it kept there (a container still uses them): done, and
+    // said, so the machine running the forget notes them for the next one
+    let kept = teardown_lines(r.stdout, "kept-image|");
+    if len(kept) > 0 { return TEARDOWN_KEPT + trim_nl(kept); }
     return "";
 }
 
+// What an executed item that was done but kept something returns ahead of
+// what it kept (`kept-image|<project>|<image>` lines): `teardown_run`
+// reports it done, with what it kept.
+const TEARDOWN_KEPT: String = "kept:";
+
 // The plan executed item by item, in order, stopping at the first that
 // fails: a JSON array of each item's `what`, its `state` (`done`, `failed`
-// or `left`) and, for the failed one, `why`.
+// or `left`), for the failed one `why`, and for a done one what it kept on
+// a host (`kept`, `kept-image|<project>|<image>` lines).
 @bounded_by(plan)
 fn teardown_run(root: String, plan: String, by: String) -> String {
     let out = std::json::Builder { };
@@ -721,7 +731,13 @@ fn teardown_run(root: String, plan: String, by: String) -> String {
     let mut it = std::json::array_first(plan);
     while !it.done {
         let what = std::json::find_string_field(it.element, "what");
-        let why = if failed { "" } else { teardown_execute(root, it.element, by) };
+        let said = if failed { "" } else { teardown_execute(root, it.element, by) };
+        let kept = if std::str::starts_with(said, TEARDOWN_KEPT) {
+            said[len(TEARDOWN_KEPT)..len(said)]
+        } else {
+            ""
+        };
+        let why = if len(kept) > 0 { "" } else { said };
         out.begin_object();
         out.string_field("what", what);
         out.string_field("action", std::json::find_string_field(it.element, "action"));
@@ -730,6 +746,7 @@ fn teardown_run(root: String, plan: String, by: String) -> String {
             if failed { "left" } else if len(why) > 0 { "failed" } else { "done" },
         );
         out.string_field("why", why);
+        out.string_field("kept", kept);
         out.end_object();
         if len(why) > 0 { failed = true; }
         it = std::json::array_next(it);
@@ -1680,7 +1697,8 @@ fn teardown_remove_script(lines: String) -> String {
                     + " \"$f\" > \"$f.n\"; mv \"$f.n\" \"$f\"; [ -s \"$f\" ] || rm -f \"$f\"; fi; else mkdir -p .hale/habitat && { grep -qxF "
                     + entry + " \"$f\" 2>/dev/null || printf '%s\\n' " + entry
                     + " >> \"$f\"; } && echo \"image " + name
-                    + ": in use, kept and noted for the next forget\" >&2; fi; }";
+                    + ": in use, kept and noted for the next forget\" >&2 && printf 'kept-image|%s\\n' "
+                    + entry + "; fi; }";
                 continue;
             }
             if !teardown_word(name) { return "!`" + name + "` is no resource's name"; }
