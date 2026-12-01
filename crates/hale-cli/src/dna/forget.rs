@@ -736,23 +736,45 @@ fn audit() -> Result<Plan, String> {
         ));
     }
 
-    // the notes an earlier forget kept
-    for n in notes() {
+    // the notes an earlier forget kept: an image it could not remove is
+    // removed now
+    items.extend(note_items(&notes()));
+    Ok(Plan { items, started })
+}
+
+/// The plan's items for the notes an earlier forget kept: an image it could
+/// not remove, removed now (`image-note`); any other note shown and cleared.
+fn note_items(notes: &[Value]) -> Vec<Value> {
+    let mut items = Vec::new();
+    for n in notes {
+        if !s(n, "image").is_empty() {
+            items.push(item(
+                "compose",
+                "",
+                format!("noted when the habitat was forgotten: {}; removed now, and the note cleared once it is", s(n, "what")),
+                "1 image".into(),
+                "yes: `hale habitat up` pulls or builds it again",
+                "image-note",
+                serde_json::to_string(n).unwrap_or_default(),
+                55,
+            ));
+            continue;
+        }
         items.push(item(
             "hosts",
-            s(&n, "host"),
+            s(n, "host"),
             format!(
                 "noted when the habitat was forgotten: {}; the note is cleared",
-                s(&n, "what")
+                s(n, "what")
             ),
             "1 note".into(),
             "-",
             "note-clear",
-            serde_json::to_string(&n).unwrap_or_default(),
+            serde_json::to_string(n).unwrap_or_default(),
             85,
         ));
     }
-    Ok(Plan { items, started })
+    items
 }
 
 /// The plan, printed in its groups.
@@ -857,16 +879,37 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
         }
         "images-rm" => {
             // by exact reference, never forced: one a container of anyone's
-            // still uses is kept, and said
-            for r in args {
+            // still uses is kept, said, and noted beside the habitat's
+            // directory (its ledger goes with the directory), so the next
+            // forget removes it once nothing uses it
+            for r in &args {
                 if !super::images::is_reference(r) {
                     return Err(format!("`{r}` is no image's reference"));
                 }
+            }
+            for r in args {
                 if let super::images::Removed::Kept(why) = super::remove_image(r) {
-                    println!("{:<10}the image {r} ({why})", "kept");
+                    println!("{:<10}the image {r} ({why}): noted, and removed by the next forget once nothing uses it", "kept");
+                    keep_image_note(name, r)?;
                 }
             }
             Ok(())
+        }
+        "image-note" => {
+            // an image an earlier forget kept: removed now, and its note
+            // cleared, or kept again, the note with it
+            let n: Value = serde_json::from_str(s(i, "args")).unwrap_or_default();
+            let r = s(&n, "image");
+            if !super::images::is_reference(r) {
+                return Err(format!("`{r}` is no image's reference"));
+            }
+            match super::remove_image(r) {
+                super::images::Removed::Gone => clear_note(s(i, "args")),
+                super::images::Removed::Kept(why) => {
+                    println!("{:<10}the image {r} ({why}): still noted", "kept");
+                    Ok(())
+                }
+            }
         }
         "vault-rm" => {
             let dir = super::super::vault_local_dir()
@@ -916,24 +959,37 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
                 .map_err(|e| format!("write {}: {e}", path.display()))?;
             writeln!(f, "{note}").map_err(|e| format!("write {}: {e}", path.display()))
         }
-        "note-clear" => {
-            let keep: Vec<String> = notes()
-                .iter()
-                .map(|n| n.to_string())
-                .filter(|n| *n != s(i, "args"))
-                .collect();
-            let path = notes_path();
-            if keep.is_empty() {
-                let _ = std::fs::remove_file(&path);
-                let _ = std::fs::remove_dir(local_habitat_dir());
-                Ok(())
-            } else {
-                std::fs::write(&path, keep.join("\n") + "\n")
-                    .map_err(|e| format!("write {}: {e}", path.display()))
-            }
-        }
+        "note-clear" => clear_note(s(i, "args")),
         other => Err(format!("`{other}` is no action of this machine's")),
     }
+}
+
+/// The note `note` (as a plan's item names it) cleared from the notes, the
+/// file and the habitat's emptied directory with the last.
+fn clear_note(note: &str) -> Result<(), String> {
+    let keep: Vec<String> = notes().iter().map(|n| n.to_string()).filter(|n| n != note).collect();
+    let path = notes_path();
+    if keep.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(local_habitat_dir());
+        Ok(())
+    } else {
+        std::fs::write(&path, keep.join("\n") + "\n").map_err(|e| format!("write {}: {e}", path.display()))
+    }
+}
+
+/// The image `image`, which a forget could not remove (a container uses
+/// it), noted beside the habitat's directory once: the next forget's plan
+/// removes it (`image-note`).
+fn keep_image_note(name: &str, image: &str) -> Result<(), String> {
+    if notes().iter().any(|n| s(n, "image") == image) {
+        return Ok(());
+    }
+    let path = notes_path();
+    std::fs::create_dir_all(PathBuf::from(local_habitat_dir())).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
+    let note = json!({ "name": name, "host": "", "image": image, "what": format!("the image {image}, which a container still used") });
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| format!("write {}: {e}", path.display()))?;
+    writeln!(f, "{note}").map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 /// `path` removed, a directory with everything in it; gone already is done.
@@ -1180,7 +1236,24 @@ pub(super) fn forget(plan_only: bool) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{notes_left, redact, s, unrecorded_note};
+    use super::{note_items, notes_left, redact, s, unrecorded_note};
+
+    /// An image a forget could not remove (a container still used it) is a
+    /// note that outlives the habitat's directory, and the next forget's
+    /// plan removes it, clearing the note once it is gone; any other note
+    /// is shown and cleared as before.
+    #[test]
+    fn an_image_a_forget_kept_is_removed_by_the_next() {
+        let image = serde_json::json!({ "name": "lab", "host": "", "image": "hale-habitat:aaaaaaaaaaaa", "what": "the image hale-habitat:aaaaaaaaaaaa, which a container still used" });
+        let key = serde_json::json!({ "name": "lab", "host": "box-1", "line": "ssh-ed25519 AAAA habitat-0123456789ab", "what": "the line" });
+        let items = note_items(&[image.clone(), key.clone()]);
+        assert_eq!(items.len(), 2);
+        assert_eq!((s(&items[0], "group"), s(&items[0], "action")), ("compose", "image-note"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(s(&items[0], "args")).unwrap(), image, "the note itself, which the item clears once the image is gone");
+        assert!(s(&items[0], "what").contains("hale-habitat:aaaaaaaaaaaa") && s(&items[0], "what").contains("removed now"));
+        assert!(items[0]["step"].as_i64().unwrap() < 70, "before the habitat's directory goes");
+        assert_eq!((s(&items[1], "group"), s(&items[1], "action")), ("hosts", "note-clear"));
+    }
 
     #[test]
     fn a_plan_made_without_the_record_says_so_and_does_nothing_itself() {

@@ -620,5 +620,28 @@ fn revision_images() {
             && std::str::starts_with(dna::teardown_remove_script("i|p|a;b\n"), "!"),
         "a reference that could be a flag or a shell word is refused",
     );
+    // run on the host: an image a container still uses is kept and noted
+    // where the project's own directory is not (it goes with the forget),
+    // once, and the next forget, run on the host's listing, removes it
+    let host = scratch + "/host";
+    std::io::fs::mkdir(host) or discard;
+    std::io::fs::write_file(scratch + "/held", "ghcr.io/x/app:b\n") or discard;
+    std::io::fs::write_file(scratch + "/in-use", "ghcr.io/x/app:b\n") or discard;
+    let kept = images_run(scratch, "cd '" + host + "' && " + script);
+    let again = images_run(scratch, "cd '" + host + "' && " + script);
+    let left = host + "/.hale/habitat/.images-left";
+    std::test::assert(
+        kept.code == 0 && std::str::contains(kept.stderr, "in use, kept and noted")
+            && (std::io::fs::read_file(left) or "") == "p|ghcr.io/x/app:b\n",
+        "an image in use is kept and noted once, the forget going on: " + kept.stderr
+            + (std::io::fs::read_file(left) or ""),
+    );
+    std::io::fs::write_file(scratch + "/in-use", "") or discard;
+    let removed = images_run(scratch, "cd '" + host + "' && " + script);
+    std::test::assert(
+        removed.code == 0 && !std::io::fs::file_exists(left)
+            && (std::io::fs::read_file(scratch + "/held") or "") == "",
+        "in use no more, the next forget removes it and its note: " + removed.stderr,
+    );
     dna::scratch_done(scratch);
 }

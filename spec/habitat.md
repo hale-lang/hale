@@ -1215,7 +1215,10 @@ grouped by what each item is:
   organism's services project, their containers and networks, and any
   volume of theirs no other item names; and the images the habitat pulled
   or built on this machine (its ledgers, above), each by its exact
-  reference, never forced, one another habitat here names left to it;
+  reference, never forced, one another habitat here names left to it; one
+  a container still uses is kept and noted beside the habitat's directory
+  (`forgotten-notes.jsonl`), and the next forget removes it, clearing the
+  note once it is gone;
 - the vault: the slots the habitat and its organisms hold, by name, never a
   value: the ones the habitat minted (memory's and the nerves' accounts,
   the OIDC clients, the record's key, Forgejo's administrator, each
@@ -1237,7 +1240,9 @@ grouped by what each item is:
   allocation placed or applied there (its service stopped and removed, its
   volume deleted), the rest of the habitat's compose projects there, the
   images it pulled there for them (their ledgers, by exact reference,
-  never forced: one still in use is kept and said), and
+  never forced: one still in use is kept, said, and noted in
+  `~/.hale/habitat/.images-left`, which outlives the project's directory,
+  so the next forget removes it), and
   the directories the renders were copied to (`~/.hale/habitat/<project>`,
   and `~/.hale/habitat` itself when that leaves it empty);
 - each service placed on a host (§ Host commands), taken off first of all

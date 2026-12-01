@@ -145,7 +145,8 @@ fn teardown_allocations(root: String) -> String {
 // line each, `c|<project>|<service>|<name>` per compose container, `v|<project>|<volume>`
 // per compose volume, `n|<project>|<network>` per compose network, `d|<name>`
 // per directory under `~/.hale/habitat`, and `i|<project>|<image>` per image
-// the habitat pulled there for a project (its ledger, `ssh_images_ledger`).
+// the habitat pulled there for a project (its ledger, `ssh_images_ledger`, or
+// one an earlier forget kept, `.hale/habitat/.images-left`).
 type HostHoldings {
     ok: Bool = false;
     // the habitat's key was never authorized there: it ran nothing there
@@ -156,7 +157,7 @@ type HostHoldings {
 
 fn host_holdings(root: String, h: Host) -> HostHoldings {
     if h.state != "ready" { return HostHoldings { never: true, why: h.state }; }
-    let script = "o=$(docker ps -a --filter label=com.docker.compose.project --format 'c|{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.service\"}}|{{.Names}}' && docker volume ls --filter label=com.docker.compose.project --format 'v|{{.Label \"com.docker.compose.project\"}}|{{.Name}}' && docker network ls --filter label=com.docker.compose.project --format 'n|{{.Label \"com.docker.compose.project\"}}|{{.Name}}' && for d in .hale/habitat/*; do if [ -d \"$d\" ]; then echo \"d|${d#.hale/habitat/}\"; fi; done && for f in .hale/habitat/*/.images; do if [ -f \"$f\" ]; then p=${f#.hale/habitat/}; p=${p%/.images}; while read -r r; do if [ -n \"$r\" ]; then echo \"i|$p|$r\"; fi; done < \"$f\"; fi; done) && printf '%s\\n' \"$o\" | sort";
+    let script = "o=$(docker ps -a --filter label=com.docker.compose.project --format 'c|{{.Label \"com.docker.compose.project\"}}|{{.Label \"com.docker.compose.service\"}}|{{.Names}}' && docker volume ls --filter label=com.docker.compose.project --format 'v|{{.Label \"com.docker.compose.project\"}}|{{.Name}}' && docker network ls --filter label=com.docker.compose.project --format 'n|{{.Label \"com.docker.compose.project\"}}|{{.Name}}' && for d in .hale/habitat/*; do if [ -d \"$d\" ]; then echo \"d|${d#.hale/habitat/}\"; fi; done && for f in .hale/habitat/*/.images; do if [ -f \"$f\" ]; then p=${f#.hale/habitat/}; p=${p%/.images}; while read -r r; do if [ -n \"$r\" ]; then echo \"i|$p|$r\"; fi; done < \"$f\"; fi; done && if [ -f .hale/habitat/.images-left ]; then while IFS= read -r l; do if [ -n \"$l\" ]; then echo \"i|$l\"; fi; done < .hale/habitat/.images-left; fi) && printf '%s\\n' \"$o\" | sort -u";
     let r = ssh_run(root, h, script, "");
     if r.code != 0 {
         let failed = ssh_failure(r);
@@ -1663,12 +1664,23 @@ fn teardown_remove_script(lines: String) -> String {
             let name = teardown_last_field(l);
             if pass == 3 {
                 // an image the habitat pulled, by its exact reference, never
-                // forced: one a container of anyone's still uses is kept
+                // forced: one a container of anyone's still uses is kept,
+                // and noted beside the habitat's directories there
+                // (`.hale/habitat/.images-left`, which outlives the project's
+                // own), so the next forget removes it once nothing uses it
                 if !image_reference(name) { return "!`" + name + "` is no image's reference"; }
-                out = out + " && { docker image rm '" + name
-                    + "' >/dev/null 2>&1 || ! docker image inspect '"
-                    + name + "' >/dev/null 2>&1 || echo \"image " + name
-                    + ": in use, kept\" >&2; }";
+                let tail = l[2..len(l)];
+                let bar = std::str::index_of(tail, "|");
+                let project = if bar < 0 { "" } else { tail[0..bar] };
+                if !teardown_word(project) { return "!`" + project + "` is no project's name"; }
+                let entry = "'" + project + "|" + name + "'";
+                out = out + " && { f=.hale/habitat/.images-left; if docker image rm '" + name
+                    + "' >/dev/null 2>&1 || ! docker image inspect '" + name
+                    + "' >/dev/null 2>&1; then if [ -f \"$f\" ]; then grep -vxF " + entry
+                    + " \"$f\" > \"$f.n\"; mv \"$f.n\" \"$f\"; [ -s \"$f\" ] || rm -f \"$f\"; fi; else mkdir -p .hale/habitat && { grep -qxF "
+                    + entry + " \"$f\" 2>/dev/null || printf '%s\\n' " + entry
+                    + " >> \"$f\"; } && echo \"image " + name
+                    + ": in use, kept and noted for the next forget\" >&2; fi; }";
                 continue;
             }
             if !teardown_word(name) { return "!`" + name + "` is no resource's name"; }
