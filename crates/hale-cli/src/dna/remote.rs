@@ -361,6 +361,88 @@ fn remove_image_script(image: &str) -> String {
     format!("docker image rm {i} >/dev/null 2>&1 || ! docker image inspect {i} >/dev/null 2>&1", i = sq(image))
 }
 
+/// What taking the habitat's login off a host is: its own account removed
+/// whole, or the line its key took out of an account `--user` named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Login {
+    Account,
+    KeyLine,
+}
+
+/// What the habitat whose own account is `own` (`habitat_user`) takes off a
+/// host it logs into as `user`: that account, or its key's line (`comment`)
+/// out of an account `--user` named. Another habitat's account (a
+/// `hale-<id>` that is not `own`) is never one: two habitats on a host each
+/// remove their own.
+pub(super) fn login_removal(user: &str, own: &str, comment: &str) -> Result<Login, String> {
+    if is_habitat_user(user) {
+        return if user == own {
+            Ok(Login::Account)
+        } else {
+            Err(format!("{user} is another habitat's account (this habitat's is {}), never removed by this one", if own.is_empty() { "unknown" } else { own }))
+        };
+    }
+    if user.is_empty() || comment.is_empty() {
+        return Err("the habitat's login there is not known".to_string());
+    }
+    Ok(Login::KeyLine)
+}
+
+/// The habitat's own account its key's comment (`key_comment`) names, ""
+/// when it names none.
+pub(super) fn own_user_of(comment: &str) -> String {
+    comment.strip_prefix("habitat-").map(|k| format!("hale-{k}")).filter(|u| is_habitat_user(u)).unwrap_or_default()
+}
+
+/// The command that takes the habitat's login off a host by hand, run there.
+pub(super) fn by_hand(user: &str, comment: &str, login: Login) -> String {
+    match login {
+        Login::Account => format!("`sudo userdel -r {user}` (macOS: `sudo dscl . -delete /Users/{user} && sudo rm -rf /Users/{user}`)"),
+        Login::KeyLine => format!(
+            "as {user}: `awk -v c={c} '$NF != c' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.hale && cat ~/.ssh/authorized_keys.hale > ~/.ssh/authorized_keys && rm ~/.ssh/authorized_keys.hale`",
+            c = sq(comment)
+        ),
+    }
+}
+
+/// The habitat's login taken off `host` over the person's own login (`host
+/// remove`, `down --forget`): what was done, or (Err) what is left there
+/// and the command that removes it. The account goes with sudo, which asks
+/// at the person's terminal: off one nothing is run, and the command is
+/// printed instead.
+pub(super) fn take_off_login(host: &str, port: Option<u16>, user: &str, own: &str, comment: &str) -> Result<String, String> {
+    let tty = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    take_off_login_with(host, user, own, comment, tty, &mut |login| match login {
+        Login::Account => remove_user(host, port, user),
+        Login::KeyLine => unauthorize_key(host, user, port, comment),
+    })
+}
+
+fn take_off_login_with(
+    host: &str,
+    user: &str,
+    own: &str,
+    comment: &str,
+    tty: bool,
+    run: &mut dyn FnMut(Login) -> Result<(), String>,
+) -> Result<String, String> {
+    let login = login_removal(user, own, comment).map_err(|why| format!("the habitat's login {user} on {host} is kept: {why}"))?;
+    let left = |why: &str| match login {
+        Login::Account => format!("the habitat's account {user} is left on {host} ({why}): run there {}", by_hand(user, comment, login)),
+        Login::KeyLine => format!("the habitat's key is left in {user}@{host}:~/.ssh/authorized_keys ({why}): run there {}", by_hand(user, comment, login)),
+    };
+    if !tty {
+        return Err(left("not at a terminal, where sudo and ssh can ask"));
+    }
+    match run(login) {
+        Ok(()) => Ok(match login {
+            Login::Account => format!("the habitat's account {user} is removed from {host}, its home with it, over your SSH login"),
+            Login::KeyLine => format!("the habitat's key is out of {user}@{host}:~/.ssh/authorized_keys, over your SSH login"),
+        }),
+        Err(why) => Err(left(&why)),
+    }
+}
+
 /// The comment the habitat's public key carries (`habitat-<allocation
 /// key>`, the record identity's first 12 hex digits).
 pub(super) fn key_comment(identity: &str) -> String {
@@ -1138,22 +1220,14 @@ pub(super) fn down(p: &serde_json::Value, args: &[String]) -> ExitCode {
                     if !tidied.is_empty() {
                         println!("{tidied}");
                     }
-                    if is_habitat_user(user) {
-                        match remove_user(name, port, user) {
-                            Ok(()) => {
-                                println!("the habitat's account {user} is removed from {name}");
-                                done.push(name.to_string());
-                            }
-                            Err(why) => println!("the habitat's account {user} is left on {name} ({why}): remove it there (Linux `sudo userdel -r {user}`, macOS `sudo dscl . -delete /Users/{user}`)"),
-                        }
-                        continue;
-                    }
-                    match unauthorize_key(name, user, port, &comment) {
-                        Ok(()) => {
-                            println!("the habitat's key is out of {user}@{name}:~/.ssh/authorized_keys");
+                    // the habitat's own account (never another's), or its
+                    // key's line out of the account `--user` named
+                    match take_off_login(name, port, user, &own_user_of(&comment), &comment) {
+                        Ok(said) => {
+                            println!("{said}");
                             done.push(name.to_string());
                         }
-                        Err(why) => println!("the habitat's key is left on {name} ({why}): remove the line ending `{comment}` from {user}'s ~/.ssh/authorized_keys there"),
+                        Err(said) => println!("{said}"),
                     }
                 }
                 // the notes the forget there kept of those lines: the ones
@@ -1815,6 +1889,87 @@ mod tests {
         assert_eq!(listen_on("Darwin", || Err("unused".into())).unwrap(), "0.0.0.0");
         assert_eq!(listen_on("Linux", || Ok("192.168.1.20".into())).unwrap(), "192.168.1.20");
         assert!(listen_on("Linux", || Err("rack-a.lan does not resolve here".into())).is_err());
+    }
+
+    /// Taking a habitat's login off a host removes its own account (named
+    /// for its record id) and nothing else: another habitat's account on the
+    /// same host is refused before anything runs, an account `--user` named
+    /// loses only the key line, and off a terminal nothing runs and the
+    /// command to run there is said.
+    #[test]
+    fn a_habitat_takes_off_its_own_account_and_never_anothers() {
+        let own = habitat_user("0123456789abcdef");
+        let comment = key_comment("0123456789abcdef");
+        assert_eq!(own_user_of(&comment), own);
+        assert_eq!(own_user_of("person@laptop"), "");
+        assert_eq!(login_removal(&own, &own, "").unwrap(), Login::Account);
+        assert_eq!(login_removal("ops", &own, &comment).unwrap(), Login::KeyLine);
+        assert!(login_removal("ops", &own, "").is_err(), "no key comment, no line to take");
+        fn never(_: Login) -> Result<(), String> {
+            panic!("nothing runs")
+        }
+        for tty in [true, false] {
+            let other = take_off_login_with("box-1", "hale-fedcba987654", &own, &comment, tty, &mut never).unwrap_err();
+            assert!(other.contains("another habitat's account") && other.contains("is kept"), "{other}");
+        }
+        // off a terminal: the command, nothing run
+        let off = take_off_login_with("box-1", &own, &own, "", false, &mut never).unwrap_err();
+        assert!(off.contains("is left on box-1") && off.contains("`sudo userdel -r hale-0123456789ab`") && off.contains("not at a terminal"), "{off}");
+        let off_key = take_off_login_with("box-1", "ops", &own, &comment, false, &mut never).unwrap_err();
+        assert!(off_key.contains("ops@box-1:~/.ssh/authorized_keys") && off_key.contains("awk -v c='habitat-0123456789ab'"), "{off_key}");
+        // at a terminal: what ran, or what is left and the command
+        let mut asked = Vec::new();
+        let done = take_off_login_with("box-1", &own, &own, "", true, &mut |l| {
+            asked.push(l);
+            Ok(())
+        })
+        .unwrap();
+        assert!(done.contains("account hale-0123456789ab is removed from box-1"), "{done}");
+        assert_eq!(asked, vec![Login::Account]);
+        let left = take_off_login_with("box-1", &own, &own, "", true, &mut |_| Err("ssh: box-1 does not answer".into())).unwrap_err();
+        assert!(left.contains("(ssh: box-1 does not answer): run there `sudo userdel -r hale-0123456789ab`"), "{left}");
+        let key = take_off_login_with("box-1", "ops", &own, &comment, true, &mut |l| {
+            assert_eq!(l, Login::KeyLine);
+            Ok(())
+        })
+        .unwrap();
+        assert!(key.contains("key is out of ops@box-1"), "{key}");
+    }
+
+    /// The removal script, run under a fake `sudo` and `userdel` (never the
+    /// machine's accounts), deletes the habitat's account with its home, and
+    /// does nothing for an account that is not there.
+    #[test]
+    fn the_removal_runs_userdel_on_the_habitats_account_with_its_home() {
+        let dir = std::env::temp_dir().join(format!("hale_userdel_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let log = dir.join("calls");
+        for (tool, body) in [
+            ("sudo", "exec \"$@\""),
+            ("userdel", "echo \"userdel $*\" >> \"$LOG\""),
+            ("loginctl", "echo \"loginctl $*\" >> \"$LOG\""),
+            ("pkill", "exit 1"),
+            ("uname", "echo Linux"),
+            ("id", "[ \"$1\" = hale-0123456789ab ]"),
+        ] {
+            let path = bin.join(tool);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let run = |user: &str| Command::new("sh").arg("-c").arg(remove_user_script(user, "sudo")).env("PATH", &path).env("LOG", &log).status().unwrap();
+        assert!(run("hale-0123456789ab").success());
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "loginctl terminate-user hale-0123456789ab\nuserdel -r hale-0123456789ab\n",
+            "its sessions ended, then the account removed with its home"
+        );
+        std::fs::remove_file(&log).unwrap();
+        assert!(run("hale-fedcba987654").success(), "an account not there is nothing to do");
+        assert!(!log.exists(), "and nothing ran");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The habitat's key goes into a host's authorized_keys once, and comes
