@@ -1250,9 +1250,11 @@ grouped by what each item is:
   images it pulled there for them (their ledgers, by exact reference,
   never forced: one still in use is kept, said, and noted both there, in
   `~/.hale/habitat/.images-left`, which outlives the project's directory,
-  and here beside the habitat's directory, with the host's name and port;
-  the next forget removes it over the person's own SSH login, the
-  habitat's record and key being gone, and keeps the note, saying the
+  and here beside the habitat's directory, with the host's name and the
+  address, user and port its record held; the next forget removes it
+  over the person's own SSH login, the habitat's record and key being
+  gone (by the host's name, else at that address, as that user unless it
+  was the habitat's own account), and keeps the note, saying the
   command, while it stays), and
   the directories the renders were copied to (`~/.hale/habitat/<project>`,
   and `~/.hale/habitat` itself when that leaves it empty);
@@ -2477,7 +2479,9 @@ the machine held already (pulled by anything else) is never in it. Once
 the render is up at a new revision (an `organism upgrade`, a re-apply),
 each image of the ledger it names no more, an earlier revision's, is
 removed by its exact reference, never forced: one a container still uses
-stays in the ledger for the next apply. An apply that fails removes
+stays in the ledger for the next apply. An image is gone only once docker
+removed it or says there is no such image: a docker that does not answer
+keeps it in its ledger, and in the notes below. An apply that fails removes
 nothing. A project withdrawn whole (its host removed, the organism
 removed, the project moved) has every image of its ledger removed the same
 way, and the ledger with them. A host command (`organism place`) and a heart migration

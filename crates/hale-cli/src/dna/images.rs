@@ -97,6 +97,18 @@ pub(super) enum Removed {
     Kept(String),
 }
 
+/// What a refused `docker image rm` (`why`) came to, by what inspecting the
+/// image answered: gone only when docker says there is no such image; kept
+/// when it is there (a container uses it) or docker did not answer.
+pub(super) fn removal_after(why: &str, inspected: &super::Docker) -> Removed {
+    match inspected {
+        super::Docker::Failed(e) if e.to_ascii_lowercase().contains("no such image") => Removed::Gone,
+        super::Docker::Failed(e) => Removed::Kept(format!("docker did not answer for it: {}", e.lines().last().unwrap_or("").trim())),
+        super::Docker::Absent => Removed::Kept("docker is not here".to_string()),
+        super::Docker::Answered(_) => Removed::Kept(why.lines().last().unwrap_or("").trim().to_string()),
+    }
+}
+
 /// The habitat's own ledger once `current` runs its body and face: each
 /// reference it names but `current` (and those naming the same image,
 /// `same`) removed by `rm`, except one another habitat's ledger names
@@ -186,6 +198,19 @@ mod tests {
             "what stays is what runs and what docker kept; the flag was never recorded"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A refused removal is gone only when docker says there is no such
+    /// image: one it still holds (a container uses it), or a docker that
+    /// does not answer, keeps it.
+    #[test]
+    fn an_image_is_gone_only_when_docker_says_so() {
+        use super::super::Docker;
+        use super::removal_after;
+        assert_eq!(removal_after("conflict", &Docker::Failed("Error: No such image: x".into())), Removed::Gone);
+        assert!(matches!(removal_after("conflict: in use", &Docker::Answered("sha256:1".into())), Removed::Kept(w) if w.contains("in use")));
+        assert!(matches!(removal_after("x", &Docker::Failed("permission denied".into())), Removed::Kept(w) if w.contains("did not answer")));
+        assert!(matches!(removal_after("x", &Docker::Absent), Removed::Kept(_)));
     }
 
     #[test]

@@ -547,7 +547,7 @@ fn revision_images() {
     std::io::fs::mkdir(bin) or discard;
     std::io::fs::write_file(
         bin + "/docker",
-        "#!/bin/sh\nd=\"$(dirname \"$0\")/..\"\ncase \"$1 $2\" in\n'image inspect') grep -qxF \"$3\" \"$d/held\" ;;\n'image rm') if grep -qxF \"$3\" \"$d/in-use\"; then echo \"conflict: $3 is in use\" >&2; exit 1; fi; grep -qxF \"$3\" \"$d/held\" || exit 1; grep -vxF \"$3\" \"$d/held\" > \"$d/held.n\"; mv \"$d/held.n\" \"$d/held\"; echo \"$3\" >> \"$d/removed\" ;;\n*) exit 2 ;;\nesac\n",
+        "#!/bin/sh\nd=\"$(dirname \"$0\")/..\"\ncase \"$1 $2\" in\n'image inspect') [ -f \"$d/down\" ] && { echo 'Cannot connect to the Docker daemon' >&2; exit 1; }; grep -qxF \"$3\" \"$d/held\" || { echo \"Error: No such image: $3\" >&2; exit 1; } ;;\n'image rm') [ -f \"$d/down\" ] && exit 1; if grep -qxF \"$3\" \"$d/in-use\"; then echo \"conflict: $3 is in use\" >&2; exit 1; fi; grep -qxF \"$3\" \"$d/held\" || exit 1; grep -vxF \"$3\" \"$d/held\" > \"$d/held.n\"; mv \"$d/held.n\" \"$d/held\"; echo \"$3\" >> \"$d/removed\" ;;\n*) exit 2 ;;\nesac\n",
     ) or discard;
     let made = dna::run_tool("chmod\n755\n" + bin + "/docker");
     // held before the habitat applied anything: never its to remove
@@ -631,7 +631,7 @@ fn revision_images() {
     let again = images_run(scratch, "cd '" + host + "' && " + script);
     let left = host + "/.hale/habitat/.images-left";
     std::test::assert(
-        kept.code == 0 && std::str::contains(kept.stderr, "in use, kept and noted")
+        kept.code == 0 && std::str::contains(kept.stderr, "kept and noted for the next forget")
             && dna::trim_nl(kept.stdout) == "kept-image|p|ghcr.io/x/app:b"
             && (std::io::fs::read_file(left) or "") == "p|ghcr.io/x/app:b\n",
         "an image in use is kept and noted once, the forget going on: " + kept.stderr
@@ -644,5 +644,24 @@ fn revision_images() {
             && (std::io::fs::read_file(scratch + "/held") or "") == "",
         "in use no more, the next forget removes it and its note: " + removed.stderr,
     );
+    // a docker that does not answer says nothing of the image: kept and
+    // noted, never taken for gone, here and in a ledger
+    std::io::fs::write_file(scratch + "/held", "ghcr.io/x/app:b\n") or discard;
+    std::io::fs::write_file(scratch + "/down", "") or discard;
+    let silent = images_run(scratch, "cd '" + host + "' && " + script);
+    std::test::assert(
+        silent.code == 0 && dna::trim_nl(silent.stdout) == "kept-image|p|ghcr.io/x/app:b"
+            && std::str::contains(silent.stderr, "docker there did not answer")
+            && (std::io::fs::read_file(left) or "") == "p|ghcr.io/x/app:b\n",
+        "a docker that does not answer keeps the image, noted: " + silent.stderr,
+    );
+    std::io::fs::write_file(ledger, "ghcr.io/x/app:b\n") or discard;
+    let unanswered = images_run(scratch, dna::images_settle_script("", ledger, true));
+    std::test::assert_eq_str(
+        std::io::fs::read_file(ledger) or "",
+        "ghcr.io/x/app:b\n",
+        "a ledger keeps an image docker did not answer for",
+    );
+    std::io::fs::unlink(scratch + "/down") or discard;
     dna::scratch_done(scratch);
 }

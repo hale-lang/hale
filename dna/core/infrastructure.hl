@@ -993,12 +993,13 @@ fn images_pending_script(names: String, ledger: String) -> String {
 // render is up (`prune`), every image of the ledger the render names no
 // more (an earlier revision's) removed by its exact reference, never
 // forced: one a container still uses stays, in the ledger, for the next
-// apply. `names` "" names nothing (the project withdrawn whole): every
+// apply, and so does one docker does not answer for (only its "no such
+// image" says an image is gone). `names` "" names nothing (the project withdrawn whole): every
 // image of the ledger goes, and the ledger once none is left.
 fn images_settle_script(names: String, ledger: String, prune: Bool) -> String {
     let now = if len(names) > 0 { "now=$(" + names + " 2>/dev/null)" } else { "now=" };
     let each = if prune {
-        "if printf '%s\\n' \"$now\" | grep -qxF \"$r\"; then printf '%s\\n' \"$r\"; elif ! docker image rm \"$r\" >/dev/null 2>&1 && docker image inspect \"$r\" >/dev/null 2>&1; then printf '%s\\n' \"$r\"; fi"
+        "if printf '%s\\n' \"$now\" | grep -qxF \"$r\"; then printf '%s\\n' \"$r\"; elif docker image rm \"$r\" >/dev/null 2>&1 || docker image inspect \"$r\" 2>&1 >/dev/null | grep -qi 'no such image'; then :; else printf '%s\\n' \"$r\"; fi"
     } else {
         "printf '%s\\n' \"$r\""
     };

@@ -1691,13 +1691,17 @@ fn teardown_remove_script(lines: String) -> String {
                 let project = if bar < 0 { "" } else { tail[0..bar] };
                 if !teardown_word(project) { return "!`" + project + "` is no project's name"; }
                 let entry = "'" + project + "|" + name + "'";
+                // gone once docker removed it or says there is no such
+                // image; anything else (in use, a docker that does not
+                // answer) keeps it, noted
                 out = out + " && { f=.hale/habitat/.images-left; if docker image rm '" + name
-                    + "' >/dev/null 2>&1 || ! docker image inspect '" + name
-                    + "' >/dev/null 2>&1; then if [ -f \"$f\" ]; then grep -vxF " + entry
+                    + "' >/dev/null 2>&1 || docker image inspect '" + name
+                    + "' 2>&1 >/dev/null | grep -qi 'no such image'; then if [ -f \"$f\" ]; then grep -vxF "
+                    + entry
                     + " \"$f\" > \"$f.n\"; mv \"$f.n\" \"$f\"; [ -s \"$f\" ] || rm -f \"$f\"; fi; else mkdir -p .hale/habitat && { grep -qxF "
                     + entry + " \"$f\" 2>/dev/null || printf '%s\\n' " + entry
                     + " >> \"$f\"; } && echo \"image " + name
-                    + ": in use, kept and noted for the next forget\" >&2 && printf 'kept-image|%s\\n' "
+                    + ": in use, or docker there did not answer: kept and noted for the next forget\" >&2 && printf 'kept-image|%s\\n' "
                     + entry + "; fi; }";
                 continue;
             }

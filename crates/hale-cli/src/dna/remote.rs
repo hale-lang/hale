@@ -345,20 +345,44 @@ esac"#,
     )
 }
 
-/// The image `image` removed from `host` over the person's own login, by
-/// its exact reference and never forced: Ok once it is gone (or was), Err
-/// when docker there keeps it (a container uses it) or the login does not
-/// reach the host.
-pub(super) fn remove_image_over(host: &str, port: Option<u16>, image: &str) -> Result<(), String> {
+/// The image `image` removed from the host `host` over the person's own
+/// login, by its exact reference and never forced: by the host's name (the
+/// person's SSH config), else at the `address` its record held, as `user`
+/// unless that was the habitat's own account (gone with the forget). Ok
+/// once docker there removed it or says there is no such image; Err when it
+/// keeps it (a container uses it), docker there does not answer, or no
+/// login reaches the host.
+pub(super) fn remove_image_over(host: &str, address: &str, user: &str, port: Option<u16>, image: &str) -> Result<(), String> {
     if !super::images::is_reference(image) {
         return Err(format!("`{image}` is no image's reference"));
     }
-    let t = Target { host: host.to_string(), user: None, port };
-    t.run(&remove_image_script(image)).map(|_| ())
+    let script = remove_image_script(image);
+    let login = Some(user.to_string()).filter(|u| !u.is_empty() && !is_habitat_user(u));
+    let mut tries = vec![Target { host: host.to_string(), user: None, port }];
+    if !address.is_empty() && (address != host || login.is_some()) {
+        tries.push(Target { host: address.to_string(), user: login, port });
+    }
+    let mut last = String::new();
+    for t in tries {
+        match t.run(&script) {
+            Ok(_) => return Ok(()),
+            // the host answered: what docker there said is the answer
+            Err(why) if why.contains(IMAGE_KEPT) => return Err(why.replace(&format!("{IMAGE_KEPT} "), "")),
+            Err(why) => last = why,
+        }
+    }
+    Err(last)
 }
 
+/// What the removal script says when docker on the host keeps the image.
+const IMAGE_KEPT: &str = "hale-image-kept:";
+
 fn remove_image_script(image: &str) -> String {
-    format!("docker image rm {i} >/dev/null 2>&1 || ! docker image inspect {i} >/dev/null 2>&1", i = sq(image))
+    format!(
+        "r={i}; docker image rm \"$r\" >/dev/null 2>&1 && exit 0; e=$(docker image inspect \"$r\" 2>&1 >/dev/null); s=$?; if [ $s -ne 0 ] && printf '%s' \"$e\" | grep -qi 'no such image'; then exit 0; fi; if [ $s -eq 0 ]; then echo '{k} a container there still uses it' >&2; else echo \"{k} docker there did not answer: $e\" >&2; fi; exit 3",
+        i = sq(image),
+        k = IMAGE_KEPT
+    )
 }
 
 /// What taking the habitat's login off a host is: its own account removed
@@ -1969,6 +1993,29 @@ mod tests {
         std::fs::remove_file(&log).unwrap();
         assert!(run("hale-fedcba987654").success(), "an account not there is nothing to do");
         assert!(!log.exists(), "and nothing ran");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An image is gone from a host only once docker there removed it or
+    /// says there is no such image: one a container uses, or a docker that
+    /// does not answer, is kept and said (run under a fake docker).
+    #[test]
+    fn a_host_image_is_gone_only_when_docker_says_so() {
+        let dir = std::env::temp_dir().join(format!("hale_image_over_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |docker: &str| {
+            let fake = dir.join("docker");
+            std::fs::write(&fake, format!("#!/bin/sh\n{docker}\n")).unwrap();
+            std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            Command::new("sh").arg("-c").arg(remove_image_script("ghcr.io/x/app:r1")).env("PATH", format!("{}:/usr/bin:/bin", dir.display())).output().unwrap()
+        };
+        assert!(run("exit 0").status.success(), "removed");
+        assert!(run("[ \"$2\" = rm ] && exit 1; echo 'Error: No such image: ghcr.io/x/app:r1' >&2; exit 1").status.success(), "already gone");
+        let used = run("[ \"$2\" = rm ] && exit 1; exit 0");
+        assert!(!used.status.success() && String::from_utf8_lossy(&used.stderr).contains("hale-image-kept: a container there still uses it"));
+        let down = run("echo 'Cannot connect to the Docker daemon' >&2; exit 1");
+        assert!(!down.status.success() && String::from_utf8_lossy(&down.stderr).contains("hale-image-kept: docker there did not answer"), "a docker that does not answer keeps it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

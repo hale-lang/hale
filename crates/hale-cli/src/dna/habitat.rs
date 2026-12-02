@@ -2607,13 +2607,12 @@ fn supersede_images(current: &str) -> Vec<String> {
 }
 
 /// `docker image rm <reference>`, never forced: gone, or kept and why.
+/// Gone only once docker removed it or says there is no such image: one in
+/// use, or a docker that does not answer, keeps it.
 fn remove_image(r: &str) -> images::Removed {
     match docker(&["image", "rm", r]) {
         Docker::Answered(_) => images::Removed::Gone,
-        Docker::Failed(why) if matches!(docker(&["image", "inspect", "-f", "{{.Id}}", r]), Docker::Answered(_)) => {
-            images::Removed::Kept(why.lines().last().unwrap_or("").trim().to_string())
-        }
-        Docker::Failed(_) => images::Removed::Gone,
+        Docker::Failed(why) => images::removal_after(&why, &docker(&["image", "inspect", "-f", "{{.Id}}", r])),
         Docker::Absent => images::Removed::Kept("docker is not here".to_string()),
     }
 }
