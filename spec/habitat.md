@@ -1227,7 +1227,7 @@ grouped by what each item is:
   its directory, written at each draw and cleared when a person sets the
   slot, before the value is written: `secret set` refuses, storing
   nothing, when the ledger cannot be cleared, or when it is removed) says, or when it was left empty for a person to
-  fill; one holding a value no draw recorded, or one that cannot be read, is a person's, and kept. A draw (provisioning, `secret rotate`) records the slot in that ledger before it writes the value, and refuses when it cannot. The
+  fill; one holding a value no draw recorded, or one that cannot be read, is a person's, and kept. A draw (provisioning, `secret rotate`) records the slot in that ledger before it writes the value, and refuses when it cannot. The ledger is replaced whole (written beside itself and moved over), never written over when it cannot be read, so a failed change leaves every marker it held. The
   ones a
   person supplied (a forge token, a `--key-vault` slot, the model keys, a
   declared secret a person set) are listed as kept; a vault at

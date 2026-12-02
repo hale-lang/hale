@@ -745,7 +745,7 @@ const PINNED: &[&str] = &[
     "dna/api: 1 go, 0 appear, 1 move their reason; dump 685 tags, 2352 reclaim, 1 verdicts",
     "dna/core: 0 go, 0 appear; dump 459 tags, 1402 reclaim, 0 verdicts",
     "dna/host: 2 go, 0 appear; dump 664 tags, 1783 reclaim, 4 verdicts",
-    "dna/host/verb: 0 go, 0 appear; dump 664 tags, 1518 reclaim, 1509 verdicts",
+    "dna/host/verb: 0 go, 0 appear; dump 664 tags, 1518 reclaim, 1516 verdicts",
     "dna/oidc: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
     "dna/operations: 0 go, 0 appear; dump 551 tags, 1636 reclaim, 0 verdicts",
     "dna/organism: 0 go, 0 appear; dump 471 tags, 1423 reclaim, 0 verdicts",
