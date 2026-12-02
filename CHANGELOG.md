@@ -8,6 +8,294 @@ behavior.
 
 ## Unreleased
 
+## v0.39.0 — claims that hold, and a habitat that cleans up after itself (2026-12-02)
+
+This release makes a program's claims hold where they used to fail open, finishes moving the build onto the checker's types, and has the habitat clean up after itself.
+
+- **Claims that hold.** A constitution's `forbid reaches` and `bound` clauses saw too little of a program in several places, so a program that broke its law could pass. Each gap is closed:
+  - A method call on an imported seed's locus literal is an edge (#2216).
+  - `std::m::*` holds the stdlib files appended only to a program that uses them, such as `std::io::tcp::Listener` and `std::http::Server` (#2218).
+  - A stdlib path call (`std::http::get(…)`) reaches its module (#2219), and a gate over that module masks the call's own effects (#2239).
+  - A locus literal reaches what building the locus runs: its `params` defaults, `birth`, `run`, `drain` and `dissolve` (#2220). Inferred effects and `bound` claims follow it there too (#2238).
+  - An imported application's law is judged in its own world. A seed that imports a `main locus` reads `program` in the constitutions that application adopts as the application's own declarations. A test of an application that breaks its own law now fails (#2217).
+  - The unbounded-allocation advisory no longer reports an insert into a form that dies with the call (#2240).
+- **The build reads the checker's types (#2111, phase 1).** Lowering now takes every value's type from the checker. A value the checker left untyped is refused at its span as a compiler defect, and the build's own fallback typing is deleted. Along the way, `hale check` refuses several things only the build refused before. Four of these are breaking changes, listed below.
+- **`bounded` lists use methods (F.66).** `f.push(x)`, `f.at(i)` and the other operations are methods, as on every other collection. The free forms are refused, and the diagnostic names the method to write.
+- **Checked narrow sums vectorize (F.65).** A sum of an `I32` … `U8` adds up in 64 bits and is checked once at the loop's end, so `@vectorize` holds on such kernels without `wrapping_*`.
+- **Array-repeat literals.** `[e; N]` gives each element its own value, and `[L { }; N]` builds N loci (#2208, #2211). Before, one value was shared across all N slots.
+- **A habitat that cleans up after itself.**
+  - `hale habitat down --forget` removes the habitat's own host accounts (#2250), the images it pulled or built (#2251), and every vault entry named for it and its organisms (#2252).
+  - `up` removes the images a newer one superseded.
+  - On macOS, the habitat's Grafana starts (#2253).
+  - A heart with the `broker` role may run JetStream work queues in an account of its own (#2209).
+
+Breaking changes:
+- three check refusals from the typed seam (an imported constant, an imported enum variant, a range loop's variable);
+- the `bounded` free forms (F.66);
+- `hale habitat host remove` off a terminal, which now prints the command to run instead of trying `sudo -n`.
+
+Each entry below has its migration.
+
+The item-level notes follow, breaking changes first.
+
+### Breaking
+
+- A constant of an imported seed, read through its alias (`lib::LIMIT`), has its declared type. It was untyped, so its value was held to no type: `let s: String = lib::LIMIT` of an `Int` constant built, and `s` held the `Int`. It is now refused ("let `s`: expected `String`, got `Int`"). Declare the type the constant has, or convert it (`to_string(lib::LIMIT)`).
+- An imported seed's enum variant (`lib::Scope::key`) is now its enum in the check, so a value of it held where another type is declared is refused: `let s: String = lib::Scope::key;` built and held the variant, and is now "let `s`: expected `String`, got `lib::Scope`". The same holds for a generic enum's variant spelled with the monomorph's name (`Value_Int::None`). Migration: declare the place with the enum's type, or convert the value (`to_string(lib::Scope::key)`).
+- A range loop's variable (`for i in lo..hi`) is now an `Int` in the check, so a value of it held where another type is declared is refused: `for j in 0..2 { let s: String = j; }` built and held the count in a `String` local, and is now "let `s`: expected `String`, got `Int`". Migration: convert the count (`to_string(j)`).
+- A `bounded[T; N]` list's operations are its methods (decisions F.66):
+  one spelling for a verb on every collection, as `@form(vec)` already
+  spells it. The free form is removed with no deprecation window, and
+  `hale check` refuses it at the call, spelling the method to write.
+  Semantics, fallibility (`or`), copy rules and diagnostics are
+  unchanged. Migrate each call:
+  - `push(f, x)` → `f.push(x)`
+  - `at(f, i)` → `f.at(i)`
+  - `set(f, i, x)` → `f.set(i, x)`
+  - `count(f)` → `f.count()`
+  - `clear(f)` → `f.clear()`
+  - `truncate(f, n)` → `f.truncate(n)`
+
+  A program's own `fn count` (or `push`, …) is unaffected and is called
+  free as before; it no longer needs to "shadow" anything (GH #892's
+  rule is gone), and a list's method is always the operation.
+- `hale habitat host remove` run off a terminal no longer removes the habitat's account (or its key line) on the host. It used to try with `sudo -n`. Now it prints the command to run on the host instead. To migrate, run `host remove` at a terminal, where sudo asks, or run the printed command on the host.
+
+### Fixed
+
+- A field written through a capacity cell (`let cell = self.entries.acquire(); cell.key = ...`) is checked as the pool element's field. A write of the wrong type, or of a field the element does not declare, checked and the build refused it; `hale check` refuses it now, with the build's reason.
+
+### Changed
+
+- internal: the build reads an assignment's target's type from the checker; its own typing of a place is deleted (GH #2111).
+
+### Changed
+
+- internal: three of the build's reads of the checker's types (a `bounded` call's receiver, a `get`'s receiver, a chain's receiver) require the checker's type and refuse the build without it; the build's own typing of a `bounded` receiver is deleted (GH #2111).
+
+### Changed
+
+- internal: the build emits a send's constant subject as the routing key it is and a match pattern's literal at the scrutinee's type, instead of typing either again as an expression; the count of values the build types without the checker falls from about 2,000 to about 1,300 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: an `or { … }` substitute that leaves (`f() or { return x; }`) is built as statements, not as a value the build typed itself; the count of values the build types without the checker falls from about 1,300 to about 460 over the test corpus (GH #2111).
+
+### Fixed
+
+- A fixed-width integer or byte type as a generic argument (`Box<U64>`, `Box<I8>`, `Box<Bytes>`) now names its monomorph in the check: a literal at such a type is checked against the argument (`let a: Box<U64> = Box { value: "x" };` is refused by `hale check` at the field, where before the check passed it and the build refused it).
+
+### Changed
+
+- internal: an empty literal (`[]`), a generic record's literal spelled with the template's name, and a quantity at a denomination no declaration names now carry the type their place gives them in the checker's rows; the count of values the build types without the checker falls from about 460 to about 360 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: the count of values the build types without the checker falls from about 360 to about 300 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: the nodes an element chain's desugar builds at the chain's span have type rows of their own, so the build reads the checker's types for them; the count of values the build types without the checker falls from about 300 to about 200 over the test corpus (GH #2111).
+
+### Fixed
+
+- A range loop whose bounds are not `Int`s (`for k in 0.5..2.0`) is refused by `hale check` ("a range loop's bounds are `Int`s; this one is `Float`"), where the check passed it and the build refused it.
+
+### Fixed
+
+- tests: the probes tests wait for `/readyz` to answer ready before they read readiness or send SIGTERM, instead of reading it once while the main locus may still be starting (GH #2154).
+
+### Changed
+
+- internal: a send the build turns into a direct call to its subscriber's handler has type rows for the call's `self` and field, so the build reads the checker's types for them; the count of values the build types without the checker falls from about 185 to about 146 over the test corpus (GH #2111).
+
+### Docs
+
+- A new book page, [Running Without a Habitat](docs/src/getting-started/without-a-habitat.md), takes a service from source to a process with no habitat: `hale run` and `hale build`, serving an API, configuration from argv and the environment, the probe and metrics endpoints, SIGTERM drain, a systemd unit, a container image, and when a habitat is what you want instead.
+- The spec and the book describe the habitat as shipped: it runs under the `local` profile, on this machine or another over SSH. The unbuilt `hosted` profile is no longer described.
+- `spec/api.md` says what ships: an imported surface is called through `api::client`, and an OpenAPI document may be YAML. The open points keep only what the import does not read: Swagger 2.0, header and cookie parameters, error responses, security schemes, and a `$ref` to another document. The book's client outcome mapping now matches the client: `403` is a handler error with the class `forbidden`, not a refusal, and `503` is a handler error with the class `unavailable`.
+
+### Changed
+
+- `hale habitat up --help` says `--profile` takes `local`, and `up --profile <other>` names what `up` takes, not a profile that is not built.
+
+### Fixed
+
+- `hale check` types three calls it left untyped, and refuses where they are written what the build refused: a method called beside a param of the same name (`self.sub.hits()` with `params { hits: Int }` and `fn hits()`) is the method's value; a generic enum's monomorph spelled by its mangled name (`Value_Int::Some(1)`) holds each value to its bound field; a closure's `count()` is an `Int` and `mean(x)` a `Float`, so `count() ~~ 2.0` is refused at the `Int`, where the build refused it at the locus (GH #2111).
+
+### Fixed
+
+- tests: the UDP ingress test waits for a last valid frame before SIGTERM instead of sleeping a fixed 100 ms, so a loaded runner no longer stops the reader before it has counted the last bad datagram (GH #2168).
+
+### Fixed
+
+- tests: the habitat placement fixture crashes its service with a detached `docker exec -d … kill -USR1 1`, which docker could report as 137 when attached and the container stopped under it (GH #2170).
+
+### Fixed
+
+- A loop that only calls a helper keeping nothing in its caller's arena opens no per-iteration arena: an infallible fn taking and returning scalars whose allocations are a scalar `@form(vec)` it makes, fills and dissolves (hale-lang/bench `fn_scratch_work`'s `do_work`). Since v0.36.3 a `fn main` loop calling one opened an arena it never used, and paid about 40 ns an iteration on the bench host (GH #2163).
+
+### Changed
+
+- **A checked sum of a fixed-width integer vectorizes** (GH #2162, F.65). A sum of `I32` … `U8` over a `bounded` or a fixed array, either `.map(it * 3).sum(U32(0))` or `for x in xs { s = s + x; }`, whose loop only computes, is now added up in 64 bits and checked once when the loop ends. Before, every add branched to the violation. An overflow is the same violation, now reported after the loop instead of at the element that crossed. A total that leaves the range and comes back into it is the exact sum, with no violation. A one-operator `map` step is computed wide too, and a step out of range is still a violation. `@vectorize` now holds on such kernels; a checked `bounded_kernel_u32` fold went from 88 ms to 54 ms locally, against 52 ms for its `wrapping_*` form. A product, an `Int` or `U64` sum, a sum over a `vec` or a range, and a loop that prints or calls keep their per-element check.
+
+### Changed
+
+- internal: a default a struct literal leaves, when the stdlib declares it, has type rows where the literal evaluates it, in a stdlib body and nested inside a program's default, so the build reads the checker's types for it; the count of values the build types without the checker falls from 133 to 84 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: an element chain's generated operators (its counter's step and bound, a sum's addition) have type rows of their own, so the build reads the checker's types for them; the count of values the build types without the checker falls from 133 to 117 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: a `for` loop over a form's `entries` or `items`, or over `self.children`, is lowered by its receiver's type from the checker, without asking a type of the loop's own iterand, which the checker gives none; the count of values the build types without the checker falls by 17 over the test corpus (GH #2111).
+
+### Fixed
+
+- An `async_io` pool no longer stops draining its inbox when the round of a timed loop takes longer than its own sleep (`while !self.started { work; sleep(1ms) }`). The pool's expiry sweep read the clock before each resume, so two such loops passed the worker back and forth inside one sweep, and the cell that ends them was never drained. The sweep now reads the clock once and resumes each coroutine at most once; a park made during it waits for the next pass, after a cell (GH #2183).
+
+### Changed
+
+- internal: a path to an imported seed's fn or a Hale-bodied stdlib fn used as a value (`apply(lib::add3)`) is lowered as the fn it names and typed by the checker's type of the path, so the build reads the checker's type for it; the count of values the build types without the checker falls from 51 to 47 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: what the build makes where an error is raised (the call to a `@raise fn` an `or raise` converts through, and a fallible handler's implicit `or raise`) has type rows from the checker, which decides it, so the build reads the checker's types for it; the count of values the build types without the checker falls from 47 to 31 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: what the program's prelude builds for the main locus's `bindings { }` (an adapter's or a codec's literal, a `unix(path)` transport) is lowered in that locus's body with type rows from the checker and the binding's row, so the build reads the checker's types for it; the count of values the build types without the checker falls from 31 to 20 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: a quantity literal in a match pattern, a `U64` pattern past `Int`, and a closure's `epoch duration(…)` have the checker's types where the build lowers them, so the build reads the checker's types for them; the count of values the build types without the checker falls from 20 to 15 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: an element chain's value blocks and `or`s have type rows of their own, so the build reads the checker's types for them; the count of values the build types without the checker falls from 15 to 11 over the test corpus (GH #2111).
+
+### Fixed
+
+- A `.Variant` pattern's binder against a generic enum's monomorph (`.Some(x)` against a `Value<Int>`, directly, through an alias, or in a generic body) is that variant's value, an `Int` here; the check bound it `Unknown` and held it to nothing, so `let s: String = x` passed `hale check` and the build refused the program at the match. The check now refuses it at the `let` (GH #2111).
+
+### Changed
+
+- internal: a `match` whose every arm leaves, used where a value goes, is recorded by the checker as giving no value, which the build reads as building none; the count of values the build types without the checker falls from 7 to 5 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: a generic locus's param default is lowered with the checker's types for the monomorph being built, not the generic template's; the count of values the build types without the checker falls from 5 to 4 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: a send's subject that is a value the send reads (a `String` built at run time, as the stdlib logger's) is typed by the checker, so the build reads the checker's type for it; the count of values the build types without the checker falls from 5 to 4 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: each `@rpc` exposure's generated param is parsed at a source range of its own, so two exposures served by one main locus no longer share a span and their generated literals have type rows of their own; the count of values the build types without the checker falls from 3 to 2 over the test corpus (GH #2111).
+
+### Changed
+
+- internal: a capacity slot's cell (`self.<slot>.acquire()` from a pool, `alloc()` from a heap) has a type in the checker, a cell of the slot's element whose fields are its element's, so the build reads the checker's type for it; the count of values the build types without the checker falls from 3 to 1 over the test corpus (GH #2111).
+
+### Changed
+- `hale check` refuses a program that repeats a standard-library declaration under its internal name (`locus __StdMetricsCounter { … }`) even when the text is the stdlib's own: the stdlib is merged into every program it is built into, so the two would be one name. Only a declaration differing from the stdlib's was refused before. A stdlib module is never a program of its own.
+
+### Fixed
+- An integer constant reads as the type it is declared (`const SMALL: U64 = 7;`, `const BIG = 18446744073709551615;`): it was read as a signed `Int`, so `BIG / 2` divided signed and `BIG > SMALL` was false.
+
+### Changed
+- A locus param typed as a record whose every field has a default may be left out of the locus literal (`params { cfg: Cfg; }` with `type Cfg { host: String = "localhost"; port: Int = 8080; }`, then `Server { }`): it is `Cfg { }`, as spec/types.md § Locus params says. `hale check` refused the literal (`missing field`) while the build supplied the default.
+- internal: the build takes every value's type from the checker; a value with no checker type, or of another type than the checker's, is refused at its span as a compiler defect (GH #2111).
+
+### The face: tasks for chart positions
+
+- The board opens a Task for a position the chart states (`TaskOpen`), and whoever holds the position, a person or an agent, takes it, posts updates (`TaskNote`, a `task.noted` row), hands it to another position (`TaskHand`) and marks it done, with no organization or model involved. `TaskTake` and `TaskDone` accept a holder of the Task's position. Task rows carry `position`, `opened_by` and `result`, and history entries an update's `text`. The board shows the signed-in person's Tasks by default.
+- Every org chart change in the face is one batch and one Board Review, including adding a position with its holder. It shows in the chart and under In review at once, and the face follows it until it settles.
+- A small batch's Review question names its steps, and the reviews read no longer hides a batch's question.
+
+### Changed
+
+- A heart granted the `broker` heart role may run JetStream work queues on its organism's nerves server. Its two users, `heart-<id>` and `heart-<id>-node`, are now an account of the heart's own (`HEART_<ID>`) with JetStream, beside the organization's account rather than in it. The heart may publish `$JS.API.>` to create and run its streams and consumers. Its nodes may pull (`$JS.API.CONSUMER.MSG.NEXT.*.*`), ack (`$JS.ACK.>`) and subscribe their inbox `heart.<id>._INBOX.>`; they cannot create, change, read or delete a stream or consumer. JetStream's API covers the whole account, so the heart's own account is the boundary: the heart reaches only its own streams, never DNA's. Its subjects, users and vault slots are unchanged, and `hale dna upgrade` rewrites the account and restarts the nerves. Voice's queue routing needs this when voice is grafted into a habitat.
+
+### Fixed
+
+- An array-repeat literal of a locus, `[L { }; N]`, builds N loci, one per element, as the longhand `[L { }, L { }, …]` does: each has its own birth, state, adoption by its owner and teardown. It built one locus and stored it in all N slots, so a write through one element was seen through every other (`[Counter { }; 3]`: bumping element 0 gave `c0=1 c1=1 c2=1`). The same holds for an element that holds a locus (`[[L { }; 2]; 3]`, a tuple with one, an array of interface values) and for a repeat a fn returns. A plain element is still evaluated once and copied (GH #2208).
+
+### Fixed
+
+- An array-repeat literal whose element is a record, an array, a tuple or a `bounded` list, `[e; N]`, gives each element its own value. It stored one value in all N slots, so a write through one element was seen through every other: `let mut grid = [[0; 4]; 3]; grid[0][1] = 5;` set `grid[1][1]` to 5 as well, and `[P { x: 0 }; 3]` was one record. `e` is still evaluated once, and each slot holds a deep copy of it, as a struct binding is a copy. Scalar repeats such as `[0; N]` are lowered as before, and `[f(); N]` still calls `f` once (GH #2211). A program that read a write back through another element was reading the bug.
+
+### Fixed
+
+- `std::m::*` in a claim holds the stdlib files appended only to a program that uses them (`std::io::tcp::Listener`, `std::http::BodyReader`, `std::http::Server`, the api runtime's), so `forbid reaches(server, std::io::tcp::*)` is violated by a locus that accepts on a `Listener`, and `avoiding std::http::*` masks a `BodyReader`. It held, and refused the gate, before (GH #2218).
+
+### Fixed
+
+- A method call on a struct literal of an imported seed's locus (`let c = dep::Conn { }; c.query(1)`, `let c: dep::Conn = …`, inline `dep::Conn { }.query(1)`, or an element of a `[dep::Conn; N]` local) is a call into `dep::Conn::query` for claims and effects. It added no edge and recorded no unknown, so `forbid reaches(f, store)` held while the call ran (GH #2216).
+- The unbounded-allocation advisory reads an insert on an imported seed's `@form` literal (`let a = db::Args { }; a.add(x)`) as it reads one on the program's own form, so a fn invoked unboundedly that does so now warns, as the same code over a local form did.
+
+### Fixed
+
+- A stdlib path call (`std::http::get(…)`, `std::process::run(…)`, `std::io::tcp::connect(…)`) reaches its module in a claim: `forbid reaches(fetch, std::http::*)` is violated by a fn that calls `std::http::get`, with the witness `fetch -> std::http::get`. It held: the call was only a leaf effect of its caller (GH #2219).
+
+### Fixed
+
+- A locus literal reaches what building the locus runs, in a `forbid reaches` claim: its `params` defaults, its `birth` and `run`, its `drain` and `dissolve`, and what those reach (`build_one -> Reads { } -> Reads::birth`). A fn that built a locus whose `birth` read the environment, a vault or the network held a claim forbidding it, as a reader's `bearer` presented at birth held `effects(secret_use)` (GH #2220).
+
+### Fixed
+
+- An imported application's law is judged in its own world: in a seed that imports a `main locus` (a test of it), the constitutions it adopts and its inline claims read `program` as the application's own declarations (`prog::program`), and a group the constitution leaves open is the application's, never the importer's. A test playing the application's peers no longer breaks its law, and a test of an application that breaks its own law, which passed, now fails. Its clauses, inline or adopted, report as `prog::<claim>` (GH #2217).
+
+### Fixed
+
+- `hale test` runs its tests when docker does not answer. The sweep it runs first, taking the habitats of killed runs down, waits at most 30 seconds on each docker call; when docker does not answer one (a daemon wedged on a project a killed run left), the call is killed, one warning names the project left (`docker did not answer taking <project> down within 30s`), and the tests run. Before, every `hale test` on the machine hung before its first test, silently. `hale habitat sweep --test-vaults` gets the same bound (GH #2205).
+
+### Fixed
+
+- A killed test run's habitat no longer comes back with docker or restarts forever. A test's habitat (one under `hale test`'s vault root, `<tmp>/hale-test-vaults-<uid>`, or under a DNA fixture's scratch root, `/tmp/dna-<what>-<pid>`) gives every service `restart: "on-failure:20"` in place of `unless-stopped` and `on-failure`; a real habitat's policies are unchanged. The sweep that clears a killed run's leftovers (the next `hale test`, `hale habitat sweep`, and the DNA suite's slice as it ends) removes each project's containers outright first, `docker rm -f` by the project's exact label, so a container that restart-loops no longer holds up its teardown.
+
+### Fixed
+
+- On macOS, `hale test` now clears the habitats of killed test runs. Compose records a project's working directory physically, so a test vault under `/var/folders/…` is recorded under `/private/var/folders/…`, and the sweep, which compared the two spellings, never matched one. Test habitats piled up on a Mac. The sweep, `hale habitat sweep` and a DNA fixture's own teardown (`dna::scratch_done`, for roots under `/tmp`) now compare paths as the filesystem resolves them.
+
+### Fixed
+
+- A message a listener receives in the boot window, before its subscription registers, is always counted. An empty one, or one past the early buffer's 1 MiB cap on its own, is never buffered, and was dropped without a count, so the `LOTUS_BUS_COUNTERS_DUMP` line could not account for it. It is now counted in `dropped_early`. `LOTUS_BUS_TEST_BOOT_HOLD_MS` now holds a `udp://` listener's boot window too (GH #2244).
+
+### Fixed
+
+- A fn's inferred effects (`@effects` certificates, the `.hale.effects` manifest, the topology artifact's `effects` map) and `bound` claims follow a locus literal into what building it runs (its hooks, `params` defaults and `birth_check`), and every claim walk reaches the `accept` of the owner a built child bubbles to (`Mid::make -> Child { } -> Owner::accept`). `@effects(none: {env})` certified a fn whose only statement built a locus whose `birth` read the environment, and `bound` counted none of a build's carriers (GH #2238).
+
+### Fixed
+
+- A stdlib path call's own effects are its module vertex's, so a gate over the module masks them: `forbid reaches(fetch, effects(syscall)) avoiding std::http::*` holds over a fn whose only effect is `std::http::get`, and the ungated claim is violated at `fetch -> std::http::get`. The call's effects stayed with its caller, which no gate masks (GH #2239).
+
+### Changed
+
+- The unbounded-allocation advisory no longer reports an insert into a growing `@form` the call builds as a `let`-bound literal and drops (`let a = db::Args { }; a.add(x); query(a);`): the form dissolves at the call's scope exit with what was inserted, so the insert is reclaimed at the return. An insert into a form the call returns, stores, sends or hands to a callee that keeps it is reported as before. The `@unbounded` acknowledgements of that shape in `dna/` are gone (GH #2240).
+
+### Fixed
+
+- `hale habitat down --forget` run on the habitat's own machine removes the habitat's own `hale-<id>` account on each ssh host it joined, with its home, over your SSH login. On an account `--user` named, it drops the line the habitat's key took instead. Before, it only noted these and never removed them, so each forgotten habitat left an account in the host's `docker` group behind. Another habitat's account is never removed. A host it can't reach keeps a note and is printed with the command to run there, and the next forget tries again.
+
+### Fixed
+
+- The habitat removes the images it pulled or built once something newer supersedes them, instead of keeping every one.
+  - **Toolchain image:** after `hale habitat up` has the face and bodies on a new toolchain image, the image it replaced goes.
+  - **Service images:** after an organism whose compose file names its images by revision is up at a new revision, the previous revision's images go on each host.
+  - **Forget:** `hale habitat down --forget` removes the habitat's images on this machine and on its hosts.
+  - **Limits:** images are removed by exact reference, never forced or pruned. An image a container uses, an image another habitat on the machine recorded, an image named with `--image`, and an image the machine held before the habitat pulled it are never removed.
+
+### Fixed
+
+- `hale habitat down --forget` removes every vault entry named for the habitat's record, and for every organism it ever grafted, even when that organism's checkout is gone. That covers memory's roles, the record's key, the `model-HABITAT_<KEY>` key and the nerves accounts. Before, an organism whose checkout was gone left its entries in the vault. A declared secret (`secret-<org>-<name>`) goes when the toolchain drew it or left it empty. One holding a value you set is kept, as are a provider's model key and a `--key-vault` slot. The vault records the slots the toolchain draws in `.minted` in its directory.
+
+### Fixed
+
+- On macOS, the habitat's Grafana starts when you first open `/grafana/`. It ran as its image's own user, which cannot write its database in the habitat's directory, so its first start failed. It now runs as you, as it already did on Linux. Until its first use, `docker ps -a` shows the container as `Created`, which is the on-demand state on every system.
+
 ## v0.38.0 — the integers, and loops that must vectorize (2026-11-21)
 
 This release fills out the integers, adds a way to require that a loop vectorizes, and removes a feature that compiled to nothing distinct.
