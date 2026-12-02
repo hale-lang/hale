@@ -1253,9 +1253,9 @@ grouped by what each item is:
   and here beside the habitat's directory, with the host's name and the
   address, user and port its record held; the next forget removes it
   over the person's own SSH login, the habitat's record and key being
-  gone (by the host's name, else at that address, as that user unless it
-  was the habitat's own account), and keeps the note, saying the
-  command, while it stays), and
+  gone (at that address and port, as that user unless it was the
+  habitat's own account; never by the name, which may reach another
+  machine), and keeps the note, saying the command, while it stays), and
   the directories the renders were copied to (`~/.hale/habitat/<project>`,
   and `~/.hale/habitat` itself when that leaves it empty);
 - each service placed on a host (§ Host commands), taken off first of all

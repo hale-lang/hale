@@ -346,32 +346,24 @@ esac"#,
 }
 
 /// The image `image` removed from the host `host` over the person's own
-/// login, by its exact reference and never forced: by the host's name (the
-/// person's SSH config), else at the `address` its record held, as `user`
-/// unless that was the habitat's own account (gone with the forget). Ok
-/// once docker there removed it or says there is no such image; Err when it
-/// keeps it (a container uses it), docker there does not answer, or no
-/// login reaches the host.
+/// login, by its exact reference and never forced, at the `address` and
+/// `port` its record held, as `user` unless that was the habitat's own
+/// account (gone with the forget; the person's own login then). The host's
+/// name is never tried in its place: it may reach another machine, whose
+/// "no such image" would clear the note while the image stays. Ok once
+/// docker there removed it or says there is no such image; Err when it
+/// keeps it (a container uses it), docker there does not answer, or the
+/// login does not reach the host.
 pub(super) fn remove_image_over(host: &str, address: &str, user: &str, port: Option<u16>, image: &str) -> Result<(), String> {
     if !super::images::is_reference(image) {
         return Err(format!("`{image}` is no image's reference"));
     }
-    let script = remove_image_script(image);
+    if address.is_empty() {
+        return Err(format!("the address {host} was reached at is not known"));
+    }
     let login = Some(user.to_string()).filter(|u| !u.is_empty() && !is_habitat_user(u));
-    let mut tries = vec![Target { host: host.to_string(), user: None, port }];
-    if !address.is_empty() && (address != host || login.is_some()) {
-        tries.push(Target { host: address.to_string(), user: login, port });
-    }
-    let mut last = String::new();
-    for t in tries {
-        match t.run(&script) {
-            Ok(_) => return Ok(()),
-            // the host answered: what docker there said is the answer
-            Err(why) if why.contains(IMAGE_KEPT) => return Err(why.replace(&format!("{IMAGE_KEPT} "), "")),
-            Err(why) => last = why,
-        }
-    }
-    Err(last)
+    let t = Target { host: address.to_string(), user: login, port };
+    t.run(&remove_image_script(image)).map(|_| ()).map_err(|why| why.replace(&format!("{IMAGE_KEPT} "), ""))
 }
 
 /// What the removal script says when docker on the host keeps the image.
@@ -2017,6 +2009,10 @@ mod tests {
         let down = run("echo 'Cannot connect to the Docker daemon' >&2; exit 1");
         assert!(!down.status.success() && String::from_utf8_lossy(&down.stderr).contains("hale-image-kept: docker there did not answer"), "a docker that does not answer keeps it");
         let _ = std::fs::remove_dir_all(&dir);
+        // the retry goes only where the host's record said, never by its
+        // name: with no address recorded, nothing is tried
+        let none = remove_image_over("box-1", "", "ops", Some(2222), "ghcr.io/x/app:r1").unwrap_err();
+        assert!(none.contains("address box-1 was reached at is not known"), "{none}");
     }
 
     /// The habitat's key goes into a host's authorized_keys once, and comes
