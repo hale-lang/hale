@@ -196,6 +196,7 @@ fn main() {
         "a second organism is grafted: " + doomed.stdout + doomed.stderr,
     );
     let dkey = dna::allocation_key(scratch + "/doomed");
+    let did = dna::record_scope(scratch + "/doomed");
     // a third whose forge is GitHub, its token a slot a person supplied
     let keeper = in_dir(scratch, toolchain() + "\nhabitat\ngraft\nkeeper\n--no-library\n--no-pack");
     std::test::assert(
@@ -497,6 +498,32 @@ fn main() {
         !std::str::contains(held_after, dkey) && std::str::contains(held_after, "memory-" + tkey),
         "its volumes, containers and slots are gone, the other organism's kept: " + held_after,
     );
+    // what an older toolchain's removal left of it, its checkout gone since:
+    // every entry named for its identity that the habitat drew is the
+    // forget's to remove (its record says it grafted it), a declared secret
+    // the ledger says was drawn or left empty among them, and a value a
+    // person set is kept
+    let gone_schema = dna::schema_for(did);
+    let vdir = std::secret::vault_local_dir();
+    let gone_drawn = dna::role_vault_name(dna::spine_role(did)) + "\n"
+        + dna::exchange_key_vault(gone_schema) + "\n"
+        + dna::declared_secret_vault(gone_schema, "operator-token") + "\n";
+    let gone_empty = dna::declared_secret_vault(gone_schema, "upstream-key");
+    let gone_person = dna::declared_secret_vault(gone_schema, "shared-note");
+    let mut plant = gone_drawn;
+    while len(plant) > 0 {
+        let nl = std::str::index_of(plant, "\n");
+        std::io::fs::write_file(vdir + "/" + plant[0..nl], "drawn") or discard;
+        plant = plant[(nl + 1)..len(plant)];
+    }
+    std::io::fs::write_file(vdir + "/" + gone_empty, "") or discard;
+    std::io::fs::write_file(vdir + "/" + gone_person, "a person's value") or discard;
+    std::test::assert_eq_str(
+        dna::vault_minted_add(dna::declared_secret_vault(gone_schema, "operator-token")),
+        "",
+        "the drawn secret is in the ledger",
+    );
+    dna::run_tool("rm\n-rf\n" + scratch + "/doomed");
 
     // ---- the plan: every group, each line with its size or count and
     // whether it is recoverable, and nothing changed
@@ -545,6 +572,13 @@ fn main() {
             && std::str::contains(p, "recoverable: no")
             && std::str::contains(p, "recoverable: yes"),
         "the plan lists every group with counts and recoverability: " + p + plan.stderr,
+    );
+    std::test::assert(
+        std::str::contains(p, gone_empty)
+            && std::str::contains(p, dna::exchange_key_vault(gone_schema))
+            && std::str::contains(p, "kept: ") && std::str::contains(p, gone_person),
+        "the plan removes what is named for an organism whose checkout is gone, and keeps a person's value: "
+            + p,
     );
     let admin = text_of(std::secret::vault_local_dir() + "/forgejo-admin");
     std::test::assert(
@@ -618,6 +652,21 @@ fn main() {
             && std::str::contains(forgot.stdout, "the habitat `" + name + "` is forgotten")
             && !std::str::contains(forgot.stdout, "FAILED"),
         "the right name removes the plan: " + forgot.stdout + forgot.stderr,
+    );
+    let mut gone_rest = gone_drawn + gone_empty + "\n";
+    let mut left_over = "";
+    while len(gone_rest) > 0 {
+        let nl = std::str::index_of(gone_rest, "\n");
+        if std::io::fs::file_exists(vdir + "/" + gone_rest[0..nl]) {
+            left_over = left_over + gone_rest[0..nl] + " ";
+        }
+        gone_rest = gone_rest[(nl + 1)..len(gone_rest)];
+    }
+    std::test::assert(
+        len(left_over) == 0 && std::io::fs::file_exists(vdir + "/" + gone_person)
+            && !dna::vault_minted(dna::declared_secret_vault(gone_schema, "operator-token")),
+        "the removed organism's drawn entries go, its ledger line with them, and the person's value stays: left "
+            + left_over,
     );
     // the habitat's login on the host that does not answer is left, and
     // the CLI says what to run there

@@ -80,6 +80,23 @@ fn forget_grafted_nerves_slots(j: dna::RecordJournal) -> String {
     return out;
 }
 
+// The record identities of every organism the record `j` says the habitat
+// grafted, removed or not, a line each.
+@bounded_by(j)
+fn forget_grafted_ids(j: dna::RecordJournal) -> String {
+    let mut out = "\n";
+    let mut i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        i = i + 1;
+        if e.kind != "habitat.grafted" { continue; }
+        let child = std::json::find_string_field(e.body, "child");
+        if len(child) < 12 || std::str::contains(out, "\n" + child + "\n") { continue; }
+        out = out + child + "\n";
+    }
+    return out[1..len(out)];
+}
+
 // The slots the vault holds of the organism at `root` (its drawn ones; the
 // ones a person supplies are `kept`), a line each.
 type ForgetSlots {
@@ -281,6 +298,8 @@ fn habitat_forget_unrecorded_verb(root: String) -> Answer {
         mine = forget_slot(mine, dna::forgejo_vault(key), "\n");
         mine = forget_slots(mine, dna::vault_slots_prefixed(dna::FORGEJO_PERSON_VAULT), "\n");
         mine = forget_slots(mine, dna::vault_slots_prefixed(dna::nerves_vault_prefix(id)), "\n");
+        let own = dna::identity_vault_slots(id);
+        mine = forget_slots(mine, own.drawn, "\n" + mine);
         items = dna::teardown_more(
             items,
             forget_vault_item(
@@ -289,7 +308,7 @@ fn habitat_forget_unrecorded_verb(root: String) -> Answer {
                 "the habitat's slots (" + std::secret::vault_local_dir() + ")",
             ),
         );
-        let kept = forget_slots("", s.kept, "\n" + mine);
+        let kept = forget_slots("", s.kept + own.kept, "\n" + mine);
         if len(kept) > 0 {
             items = dna::teardown_more(
                 items,
@@ -559,6 +578,21 @@ fn habitat_forget_plan_verb(root: String) -> Answer {
         // applications' accounts: `organism remove` did not know them)
         mine = forget_slots(mine, dna::vault_slots_prefixed(dna::nerves_vault_prefix(id)), taken);
         mine = forget_slots(mine, forget_grafted_nerves_slots(j), taken + mine);
+        // the slots named for its identity and for every organism it ever
+        // grafted, whether or not a checkout still names them
+        let own = dna::identity_vault_slots(id);
+        mine = forget_slots(mine, own.drawn, taken + mine);
+        let mut identity_kept = own.kept;
+        let mut ids = forget_grafted_ids(j);
+        while len(ids) > 0 {
+            let inl = std::str::index_of(ids, "\n");
+            let child = ids[0..inl];
+            ids = ids[(inl + 1)..len(ids)];
+            let theirs = dna::identity_vault_slots(child);
+            mine = forget_slots(mine, theirs.drawn, taken + mine);
+            identity_kept = identity_kept + theirs.kept;
+        }
+        kept_slots = kept_slots + identity_kept;
         taken = taken + mine;
         items = dna::teardown_more(
             items,

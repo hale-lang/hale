@@ -1216,10 +1216,22 @@ grouped by what each item is:
   habitat's and each organism's organization holds on the nerves among
   them (`nats-<org>-<role>`, and `nats-<org>-app-<name>` for every name an
   application was attached by, of every organism the record says it ever
-  grafted), and the ones a
-  person supplied (a forge token, a `--key-vault` slot, the model keys) are
-  listed as kept; a vault at `HALE_VAULT_ADDR` is provisioned out of band
-  and kept;
+  grafted), and every slot named for the habitat's record identity or for
+  that of an organism the record says it ever grafted, whether or not a
+  checkout still declares it: memory's roles (`postgres-<schema>_spine`,
+  `_head`, an owner's `_head_<owner>`, `postgres-owner-<key>`,
+  `postgres-heart_<key>`), the record's key (`dna-exchange-<schema>`) and
+  its key at the habitat's models (`model-HABITAT_<KEY>`). A declared
+  secret named for one (`secret-<schema>-<name>`) is removed when the
+  toolchain drew it, which the vault's ledger of drawn slots (`.minted` in
+  its directory, written at each draw and cleared when a person sets the
+  slot, before the value is written: `secret set` refuses, storing
+  nothing, when the ledger cannot be cleared, or when it is removed) says, or when it was left empty for a person to
+  fill; one holding a value no draw recorded, or one that cannot be read, is a person's, and kept. A draw (provisioning, `secret rotate`) records the slot in that ledger before it writes the value, and refuses when it cannot. The ledger is replaced whole (written beside itself and moved over), never written over when it cannot be read, so a failed change leaves every marker it held. The
+  ones a
+  person supplied (a forge token, a `--key-vault` slot, the model keys, a
+  declared secret a person set) are listed as kept; a vault at
+  `HALE_VAULT_ADDR` is provisioned out of band and kept;
 - the habitat's Forgejo, its volume, and the accounts and repositories it
   holds;
 - the hosts' entries, and the habitat's login on each `ssh` host (its
@@ -1250,7 +1262,7 @@ when nothing is removed. A habitat whose record cannot be read (a first
 that does not run) is still forgotten: its plan is made from what this
 machine holds, its directory, the compose projects, containers and volumes
 labelled with its project, and the vault slots named for its record's
-identity (`habitat-forget-plan --unrecorded`), and its first item says so,
+identity, as above (`habitat-forget-plan --unrecorded`), and its first item says so,
 naming why the record could not be read and that an organism, a host or a
 placement only the record names is not in it. The confirmation is the
 same. The confirmation is the habitat's name typed back
