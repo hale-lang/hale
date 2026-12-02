@@ -345,6 +345,38 @@ esac"#,
     )
 }
 
+/// The image `image` removed from the host `host` over the person's own
+/// login, by its exact reference and never forced, at the `address` and
+/// `port` its record held, as `user` unless that was the habitat's own
+/// account (gone with the forget; the person's own login then). The host's
+/// name is never tried in its place: it may reach another machine, whose
+/// "no such image" would clear the note while the image stays. Ok once
+/// docker there removed it or says there is no such image; Err when it
+/// keeps it (a container uses it), docker there does not answer, or the
+/// login does not reach the host.
+pub(super) fn remove_image_over(host: &str, address: &str, user: &str, port: Option<u16>, image: &str) -> Result<(), String> {
+    if !super::images::is_reference(image) {
+        return Err(format!("`{image}` is no image's reference"));
+    }
+    if address.is_empty() {
+        return Err(format!("the address {host} was reached at is not known"));
+    }
+    let login = Some(user.to_string()).filter(|u| !u.is_empty() && !is_habitat_user(u));
+    let t = Target { host: address.to_string(), user: login, port };
+    t.run(&remove_image_script(image)).map(|_| ()).map_err(|why| why.replace(&format!("{IMAGE_KEPT} "), ""))
+}
+
+/// What the removal script says when docker on the host keeps the image.
+const IMAGE_KEPT: &str = "hale-image-kept:";
+
+fn remove_image_script(image: &str) -> String {
+    format!(
+        "r={i}; docker image rm \"$r\" >/dev/null 2>&1 && exit 0; e=$(docker image inspect \"$r\" 2>&1 >/dev/null); s=$?; if [ $s -ne 0 ] && printf '%s' \"$e\" | grep -qi 'no such image'; then exit 0; fi; if [ $s -eq 0 ]; then echo '{k} a container there still uses it' >&2; else echo \"{k} docker there did not answer: $e\" >&2; fi; exit 3",
+        i = sq(image),
+        k = IMAGE_KEPT
+    )
+}
+
 /// What taking the habitat's login off a host is: its own account removed
 /// whole, or the line its key took out of an account `--user` named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1954,6 +1986,33 @@ mod tests {
         assert!(run("hale-fedcba987654").success(), "an account not there is nothing to do");
         assert!(!log.exists(), "and nothing ran");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An image is gone from a host only once docker there removed it or
+    /// says there is no such image: one a container uses, or a docker that
+    /// does not answer, is kept and said (run under a fake docker).
+    #[test]
+    fn a_host_image_is_gone_only_when_docker_says_so() {
+        let dir = std::env::temp_dir().join(format!("hale_image_over_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |docker: &str| {
+            let fake = dir.join("docker");
+            std::fs::write(&fake, format!("#!/bin/sh\n{docker}\n")).unwrap();
+            std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            Command::new("sh").arg("-c").arg(remove_image_script("ghcr.io/x/app:r1")).env("PATH", format!("{}:/usr/bin:/bin", dir.display())).output().unwrap()
+        };
+        assert!(run("exit 0").status.success(), "removed");
+        assert!(run("[ \"$2\" = rm ] && exit 1; echo 'Error: No such image: ghcr.io/x/app:r1' >&2; exit 1").status.success(), "already gone");
+        let used = run("[ \"$2\" = rm ] && exit 1; exit 0");
+        assert!(!used.status.success() && String::from_utf8_lossy(&used.stderr).contains("hale-image-kept: a container there still uses it"));
+        let down = run("echo 'Cannot connect to the Docker daemon' >&2; exit 1");
+        assert!(!down.status.success() && String::from_utf8_lossy(&down.stderr).contains("hale-image-kept: docker there did not answer"), "a docker that does not answer keeps it");
+        let _ = std::fs::remove_dir_all(&dir);
+        // the retry goes only where the host's record said, never by its
+        // name: with no address recorded, nothing is tried
+        let none = remove_image_over("box-1", "", "ops", Some(2222), "ghcr.io/x/app:r1").unwrap_err();
+        assert!(none.contains("address box-1 was reached at is not known"), "{none}");
     }
 
     /// The habitat's key goes into a host's authorized_keys once, and comes

@@ -24,6 +24,9 @@ mod sapling;
 #[path = "forget.rs"]
 mod forget;
 
+#[path = "images.rs"]
+mod images;
+
 #[path = "remote.rs"]
 pub(super) mod remote;
 
@@ -1204,6 +1207,10 @@ fn print_report(v: &serde_json::Value) {
         };
         let why = r["why"].as_str().filter(|w| !w.is_empty()).map(|w| format!(": {w}")).unwrap_or_default();
         println!("{shown:<10}{}{why}", r["what"].as_str().unwrap_or(""));
+        // an image a container on the host still uses: kept, and said
+        for image in r["kept"].as_str().unwrap_or("").lines().filter_map(|l| l.strip_prefix("kept-image|")).filter_map(|l| l.rsplit('|').next()) {
+            println!("{:<10}the image {image} (a container there still uses it): remove it there once nothing does (`docker image rm {image}`)", "kept");
+        }
     }
 }
 
@@ -2570,7 +2577,44 @@ fn up(args: &[String]) -> ExitCode {
     for o in bodies::keep_all() {
         println!("{}", o.line());
     }
+    // the habitat's own images this one superseded, now nothing it keeps
+    // runs them
+    if let Some(shape) = bodies::shape() {
+        for l in supersede_images(&shape.image) {
+            println!("{l}");
+        }
+    }
     ExitCode::SUCCESS
+}
+
+/// The habitat's own images (`images`) that `current` superseded, removed
+/// by their exact reference, never forced; one another habitat on this
+/// machine names is left to it. The lines to print.
+fn supersede_images(current: &str) -> Vec<String> {
+    let here = PathBuf::from(local_habitat_dir());
+    let id = |r: &str| match docker(&["image", "inspect", "-f", "{{.Id}}", r]) {
+        Docker::Answered(id) => Some(id.trim().to_string()),
+        _ => None,
+    };
+    let current_id = id(current);
+    images::supersede(
+        &here,
+        current,
+        &mut |r| current_id.is_some() && id(r) == current_id,
+        &images::others_of(&here),
+        &mut |r| remove_image(r),
+    )
+}
+
+/// `docker image rm <reference>`, never forced: gone, or kept and why.
+/// Gone only once docker removed it or says there is no such image: one in
+/// use, or a docker that does not answer, keeps it.
+fn remove_image(r: &str) -> images::Removed {
+    match docker(&["image", "rm", r]) {
+        Docker::Answered(_) => images::Removed::Gone,
+        Docker::Failed(why) => images::removal_after(&why, &docker(&["image", "inspect", "-f", "{{.Id}}", r])),
+        Docker::Absent => images::Removed::Kept("docker is not here".to_string()),
+    }
 }
 
 /// The machine `up --host` names: `None` for this one. `local` is the
@@ -3238,7 +3282,17 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     // than a small machine's docker gives)
     let mut pulled = None;
     if override_image.is_none() && matches!(docker(&["image", "inspect", "-f", "{{.Id}}", &image]), Docker::Failed(_)) {
+        let published = published_image();
+        let held = |r: &str| matches!(docker(&["image", "inspect", "-f", "{{.Id}}", r]), Docker::Answered(_));
+        let published_held = held(&published);
         pulled = pull_published(&image);
+        // not held before: this `up` pulls or builds it, so it is the
+        // habitat's own (`images`), removed once a later image supersedes it
+        let mut owned = vec![image.clone()];
+        if !published_held && held(&published) {
+            owned.push(published);
+        }
+        images::record(Path::new(&local_habitat_dir()), &owned)?;
     }
     let build_spec = if override_image.is_some() || pulled.is_some() {
         String::new()
