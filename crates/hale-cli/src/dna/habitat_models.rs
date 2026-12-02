@@ -170,6 +170,23 @@ fn vault_put(dir: &Path, entry: &str, value: &str) -> Result<(), String> {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|e| format!("chmod {}: {e}", path.display()))
 }
 
+/// `entry` recorded as drawn by the toolchain in the vault's ledger
+/// (`.minted` in its directory, `dna::vault_minted_add`): what a forget
+/// tells a drawn secret from one a person set by.
+fn minted(dir: &Path, entry: &str) -> Result<(), String> {
+    let ledger = dir.join(".minted");
+    // one that is there and cannot be read is never written over
+    let had = match std::fs::read_to_string(&ledger) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("the vault's ledger of drawn slots ({}) cannot be read: {e}", ledger.display())),
+    };
+    if had.lines().any(|l| l == entry) {
+        return Ok(());
+    }
+    super::forget::replace_whole(&ledger, &format!("{had}{entry}\n"))
+}
+
 /// A value drawn from urandom: 32 hex characters, as the habitat draws
 /// every secret it owns.
 fn draw() -> Result<String, String> {
@@ -310,6 +327,9 @@ fn wire(t: &Organism, p: &Provider, plan: bool) -> Result<(Vec<String>, Fed), St
         }
         None => {
             let k = draw()?;
+            // recorded as drawn first: a drawn member the ledger does not
+            // name would be kept by a forget as a person's
+            minted(&vault, &member)?;
             vault_put(&vault, &member, &k)?;
             out.push(format!("{tag}{}'s key at {} drawn ({member})", t.name, p.org.name));
             match host_run("reader-vault-restage", &genome_dir(), &[p.org.key.clone()]) {

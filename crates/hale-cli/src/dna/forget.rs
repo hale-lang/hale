@@ -933,7 +933,7 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
         "vault-rm" => {
             let dir = super::super::vault_local_dir()
                 .ok_or("the vault is at HALE_VAULT_ADDR, provisioned out of band")?;
-            for slot in args {
+            for slot in &args {
                 if slot.is_empty() || slot.contains('/') || slot.starts_with('.') {
                     return Err(format!("`{slot}` is no vault slot's name"));
                 }
@@ -942,6 +942,17 @@ fn execute_local(i: &Value, name: &str) -> Result<(), String> {
                         return Err(format!("remove the vault slot {slot}: {e}"))
                     }
                     _ => {}
+                }
+            }
+            // and out of the ledger of the slots the toolchain drew
+            // (`dna::vault_minted`)
+            let ledger = dir.join(".minted");
+            if let Ok(had) = std::fs::read_to_string(&ledger) {
+                let kept: String = had.lines().filter(|l| !args.contains(l)).map(|l| format!("{l}\n")).collect();
+                if kept.is_empty() {
+                    let _ = std::fs::remove_file(&ledger);
+                } else if kept != had {
+                    let _ = replace_whole(&ledger, &kept);
                 }
             }
             Ok(())
@@ -1145,6 +1156,20 @@ fn report(i: &Value, done: Result<(), String>) -> bool {
             true
         }
     }
+}
+
+/// `path` replaced by `text` whole: written beside it and renamed over it,
+/// so a write that fails leaves the file as it was, never cut short.
+pub(super) fn replace_whole(path: &Path, text: &str) -> Result<(), String> {
+    let staged = path.with_extension("next");
+    if let Err(e) = std::fs::write(&staged, text) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(format!("write {}: {e}", staged.display()));
+    }
+    std::fs::rename(&staged, path).map_err(|e| {
+        let _ = std::fs::remove_file(&staged);
+        format!("rename {} over {}: {e}", staged.display(), path.display())
+    })
 }
 
 /// `path` removed, a directory with everything in it; gone already is done.
