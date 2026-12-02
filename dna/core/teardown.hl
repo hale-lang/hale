@@ -40,7 +40,7 @@ fn nerves_vault_prefix(id: String) -> String {
 // `drawn`, the habitat's to remove; a declared secret of its
 // (`secret-<org>-<name>`) is `drawn` when the habitat drew it
 // (`vault_minted`) or left it empty for a person to fill, and `kept` once it
-// holds a value a person may have set. "" for a vault served over HTTP.
+// holds a value a person may have set, or cannot be read. "" for a vault served over HTTP.
 type IdentitySlots {
     drawn: String = "";
     kept: String = "";
@@ -72,7 +72,9 @@ fn identity_vault_slots(id: String) -> IdentitySlots {
         {
             out.drawn = out.drawn + f + "\n";
         } else if std::str::starts_with(f, declared) {
-            let value = std::io::fs::read_file(dir + "/" + f) or "";
+            // one that cannot be read is not known to be empty: kept, as a
+            // person's may be (no slot's value is two empty lines)
+            let value = std::io::fs::read_file(dir + "/" + f) or "\n\n";
             if vault_minted(f) || len(value) == 0 {
                 out.drawn = out.drawn + f + "\n";
             } else {
