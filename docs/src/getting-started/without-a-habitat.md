@@ -215,7 +215,7 @@ journalctl -u notes
 The published toolchain image, `ghcr.io/hale-lang/hale:<version>`, builds the binary. The image that runs it needs only the libraries it links:
 
 ```dockerfile
-FROM ghcr.io/hale-lang/hale:0.38.0 AS build
+FROM ghcr.io/hale-lang/hale:0.39.0 AS build
 WORKDIR /src
 COPY notes.hl .
 RUN hale build --target-cpu portable notes.hl -o /out/notes
