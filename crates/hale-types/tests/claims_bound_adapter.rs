@@ -181,3 +181,40 @@ fn a_granted_bound_publish_holds() {
     let ds = diags(&PROGRAM.replace(CLAIMS, "c: only edges ponger -> adapter { };"));
     assert!(claim_diags(&ds).is_empty(), "{ds:?}");
 }
+
+/// A publish inside a stdlib body on a bound wire is handed to the
+/// adapter too: `Logger.info` publishes `log.app`, which the main locus
+/// binds to `Out`, so the runtime calls `Out::send` on every `info`.
+#[test]
+fn a_stdlib_body_s_publish_on_a_bound_wire_reaches_the_send() {
+    let src = r#"
+        fn forbidden() -> Int { return 1; }
+
+        locus Out {
+            fn send(subject: String, bytes: Bytes) { let n = forbidden(); }
+        }
+
+        topic AppLog { payload: std::log::LogEvent; subject: "log.app"; }
+
+        locus Logs {
+            fn log() { let l = std::log::Logger { name: "app" }; l.info("x"); }
+        }
+
+        group bad = { forbidden };
+        group logs = { Logs };
+
+        main locus Main {
+            params { p: Logs = Logs { }; }
+            claims { c: forbid reaches(logs, bad); }
+            bindings { AppLog: Out { }; }
+        }
+
+        fn main() { let m = Main { }; m.p.log(); }
+    "#;
+    let ds = diags(src);
+    let hit = violation(&ds, "c");
+    assert!(hit.contains("`std::log::Logger::emit` -(publishes \"log.**\")-> `Out::send` -> `forbidden`"), "{hit}");
+    // The control: unbound, the logger reaches no adapter.
+    let ds = diags(&src.replace("bindings { AppLog: Out { }; }", ""));
+    assert!(claim_diags(&ds).is_empty(), "{ds:?}");
+}

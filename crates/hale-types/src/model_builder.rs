@@ -2764,7 +2764,6 @@ pub fn derive_application_model_over(
     let mut stdlib_absorption: Vec<hale_model::StdlibAbsorption> =
         Vec::new();
     let mut constructions: Vec<hale_model::StdlibAbsorption> = Vec::new();
-    let mut bound_sends: Vec<hale_model::StdlibAbsorption> = Vec::new();
     // The interior a walk entering the stdlib at `next` traverses:
     // vertices in discovery order, each body's events in body order.
     // GH #2220: what building a locus runs, by the locus as the summary
@@ -3268,69 +3267,28 @@ pub fn derive_application_model_over(
             });
         }
     }
-    // GH #2256: a publish on a wire subject the main locus binds to an
-    // adapter (`bindings { T: Out { } }`) is handed to that adapter's
-    // `send`: the runtime calls it for every publish on the subject, as
-    // it calls a subscriber's handler. A delivery entry per (publish,
-    // adapter), marked by its `entry_dispatch` (`std::bus::Adapter`'s
-    // `send`), kept in `bound_sends`: no call names the `send`, so no
-    // `ViaStdlib` row accounts for what it reaches. Node 0 is the call
-    // of `send`: a user adapter's re-emerges at its `send`, a stdlib
-    // one's is its body.
-    let adapters: Vec<(String, &String)> = inputs
-        .bindings
-        .rows
-        .iter()
-        .filter(|row| row.is_main && !row.imported)
-        .filter_map(|row| {
-            let locus = row.adapter.as_ref()?;
-            let wire = match topic_id.get(&row.topic) {
-                Some(t) => e.subjects[e.topics[t.index()].subject.index()].pattern.clone(),
-                None => row.wire.clone()?,
-            };
-            Some((wire, locus))
-        })
-        .collect();
-    for p in &r.publishes {
-        let wire = &e.subjects[p.subject.index()].pattern;
-        for (bound, locus) in &adapters {
-            if !hale_model::subjects_can_overlap(bound, wire) {
-                continue;
-            }
-            let Some(send) = merged.resolve(Some(locus), "send") else { continue };
-            let entry_dispatch = Some(("std::bus::Adapter".to_string(), "send".to_string()));
-            let nodes = if user_key(send) {
-                vec![hale_model::AbsorbedNode {
-                    display: format!("{}::send", rename_table.demangle(locus)),
-                    decl: String::new(),
-                    carries: Vec::new(),
-                    direct_effects: Vec::new(),
-                    events: vec![hale_model::AbsorbedEvent::Call {
-                        target: hale_model::AbsorbedTarget::User(fid(send)),
-                        dispatch: None,
-                        in_loop: false,
-                        group: None,
-                    }],
-                }]
-            } else {
-                absorb_interior(&Vertex::Fn(send.clone()), false)
-            };
-            bound_sends.push(hale_model::StdlibAbsorption {
-                from: p.function,
-                site: p.site,
-                entry_dispatch,
-                entry_in_loop: p.in_loop,
-                entry_group: None,
-                entry_provenance: p.provenance,
-                entry_bus: Some(bound.clone()),
-                nodes,
-            });
-        }
+    // GH #2256: the adapters the main locus binds a subject to, each by
+    // the bound wire and its `send`, which the runtime calls for every
+    // publish on the subject. An adapter is a program locus (lowering
+    // refuses any other), so its `send` is a program function.
+    let mut bound_sends: Vec<hale_model::BoundSend> = Vec::new();
+    for row in inputs.bindings.rows.iter().filter(|row| row.is_main && !row.imported) {
+        let Some(locus) = row.adapter.as_ref() else { continue };
+        let subject = match topic_id.get(&row.topic) {
+            Some(t) => e.subjects[e.topics[t.index()].subject.index()].pattern.clone(),
+            None => match &row.wire {
+                Some(w) => w.clone(),
+                None => continue,
+            },
+        };
+        let Some(send) = merged.resolve(Some(locus), "send").filter(|k| user_key(k)) else { continue };
+        bound_sends.push(hale_model::BoundSend { subject, send: fid(send) });
     }
+    bound_sends.sort();
+    bound_sends.dedup();
     stdlib_absorption.extend(path_entries);
     stdlib_absorption.sort_by_key(|a| (a.from, a.site));
     constructions.sort_by_key(|a| (a.from, a.site));
-    bound_sends.sort_by_key(|a| (a.from, a.site));
 
     // holes, canonically ordered.
     // ==== GH #476 Change 8: the ARRANGEMENT — instances,

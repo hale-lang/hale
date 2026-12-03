@@ -262,14 +262,12 @@ pub fn judge_forbid_reaches(
     };
     // The interiors a walk enters: the stdlib absorption, then the
     // program's locus literals (GH #2220), each a step to what building
-    // the locus runs, then the publishes handed to a bound adapter's
-    // `send` (GH #2256).
+    // the locus runs.
     let absorption_with_builds: Vec<hale_model::StdlibAbsorption> = model
         .analyses
         .stdlib_absorption
         .iter()
         .chain(&model.analyses.constructions)
-        .chain(&model.analyses.bound_sends)
         .cloned()
         .collect();
     let absorption = &absorption_with_builds;
@@ -1143,15 +1141,23 @@ pub fn judge_forbid_reaches(
                                     .into_iter()
                                     .flatten()
                                 {
-                                    // A user adapter the subject is
-                                    // bound to: the step lands on its
-                                    // `send` (GH #2256).
-                                    let to = match absorption[*ai as usize].bound_send() {
-                                        Some(send) => V::User(send),
-                                        None => V::Interior(*ai, 0),
-                                    };
                                     edges.push((
-                                        to,
+                                        V::Interior(*ai, 0),
+                                        StepIr::Bus {
+                                            subject: written.clone(),
+                                            publish_provenance: Some(*ppid),
+                                            subscribe_provenance: None,
+                                            from_stdlib: false,
+                                        },
+                                    ));
+                                }
+                                // The adapter its wire is bound to takes
+                                // it too, at its `send` (GH #2256).
+                                for send in model.analyses.bound_sends_for(
+                                    e.subjects[*sid as usize].pattern.as_str(),
+                                ) {
+                                    edges.push((
+                                        V::User(send),
                                         StepIr::Bus {
                                             subject: written.clone(),
                                             publish_provenance: Some(*ppid),
@@ -1382,6 +1388,19 @@ pub fn judge_forbid_reaches(
                                                 },
                                             ));
                                         }
+                                        // The adapter the wire is bound
+                                        // to (GH #2256).
+                                        for send in model.analyses.bound_sends_for(wire) {
+                                            edges.push((
+                                                V::User(send),
+                                                StepIr::Bus {
+                                                    subject: wire.to_string(),
+                                                    publish_provenance: None,
+                                                    subscribe_provenance: None,
+                                                    from_stdlib: true,
+                                                },
+                                            ));
+                                        }
                                     }
                                 }
                                 AbsorbedEvent::Deliver {
@@ -1438,6 +1457,19 @@ pub fn judge_forbid_reaches(
                                                     },
                                                 ));
                                             }
+                                        }
+                                        // An adapter bound to a subject
+                                        // the pattern admits (GH #2256).
+                                        for send in model.analyses.bound_sends_for(p) {
+                                            edges.push((
+                                                V::User(send),
+                                                StepIr::Bus {
+                                                    subject: p.clone(),
+                                                    publish_provenance: None,
+                                                    subscribe_provenance: None,
+                                                    from_stdlib: true,
+                                                },
+                                            ));
                                         }
                                     }
                                 }
@@ -1848,14 +1880,6 @@ pub fn judge_only_edges(
         .iter()
         .map(|mo| (mo.function, mo.locus.0))
         .collect();
-    // (fn, publish site) → the program adapters' `send`s the publish is
-    // handed to (GH #2256): a bus edge into the adapter's locus.
-    let mut bound_sends_of: BTreeMap<(FunctionId, u32), Vec<FunctionId>> = BTreeMap::new();
-    for a in &model.analyses.bound_sends {
-        if let Some(send) = a.bound_send() {
-            bound_sends_of.entry((a.from, a.site)).or_default().push(send);
-        }
-    }
     // Per-fn call rows / publish rows by site; holes.
     let mut calls_of: BTreeMap<
         FunctionId,
@@ -2261,7 +2285,7 @@ pub fn judge_only_edges(
                 }
             }
             enum PubEv<'x> {
-                Row(u32, Option<u32>, &'x str, ProvenanceId, u32),
+                Row(u32, Option<u32>, &'x str, ProvenanceId),
                 Hole(&'x FnHole),
             }
             let mut pevs: Vec<(u32, u8, PubEv)> = Vec::new();
@@ -2276,7 +2300,6 @@ pub fn judge_only_edges(
                         *topic,
                         written.as_str(),
                         *pprov,
-                        *site,
                     ),
                 ));
             }
@@ -2296,7 +2319,7 @@ pub fn judge_only_edges(
             }
             pevs.sort_by_key(|(site, tie, _)| (*site, *tie));
             for (_, _, pev) in pevs {
-                let (written, pprov, psite) = match pev {
+                let (written, pprov, pwire) = match pev {
                     PubEv::Hole(h) => {
                         let msg = match h {
                             FnHole::Computed => format!(
@@ -2341,7 +2364,7 @@ pub fn judge_only_edges(
                         verdict = Verdict::Uncertified;
                         break 'fns;
                     }
-                    PubEv::Row(sid, topic, w, p, ps) => {
+                    PubEv::Row(sid, topic, w, p) => {
                         // A set-level subscriber hole has no
                         // authored position relative to the known
                         // rows, so it DEFERS: the known rows below
@@ -2366,7 +2389,7 @@ pub fn judge_only_edges(
                                 w.to_string(),
                             ));
                         }
-                        (w, p, ps)
+                        (w, p, e.subjects[sid as usize].pattern.as_str())
                     }
                 };
                 let pprov = &pprov;
@@ -2440,16 +2463,16 @@ pub fn judge_only_edges(
                         verdict = Verdict::Violated;
                     }
                 }
-                // The adapter the subject is bound to takes the
-                // publish too, at its `send` (GH #2256): an edge into
-                // the destination when the adapter is one of its loci.
-                for send in bound_sends_of.get(&(*f, psite)).into_iter().flatten() {
-                    let in_dst = locus_of.get(send).is_some_and(|l| dst_loci.contains(l))
-                        || dst_fn_set.contains(send);
+                // The adapter the wire is bound to takes the publish too,
+                // at its `send` (GH #2256): an edge into the destination
+                // when the adapter is one of its loci.
+                for send in model.analyses.bound_sends_for(pwire) {
+                    let in_dst = locus_of.get(&send).is_some_and(|l| dst_loci.contains(l))
+                        || dst_fn_set.contains(&send);
                     if !in_dst || granted.contains(written.as_str()) {
                         continue;
                     }
-                    let send_disp = fn_disp(*send);
+                    let send_disp = fn_disp(send);
                     let key = format!("{}-({})->{}", fn_disp(*f), written, send_disp);
                     if reported.insert(key) {
                         diags.push(Diag::ty(
@@ -3589,7 +3612,6 @@ pub fn judge_bound(
         .stdlib_absorption
         .iter()
         .chain(&model.analyses.constructions)
-        .chain(&model.analyses.bound_sends)
         .cloned()
         .collect();
     let absorption = &absorption_with_builds;
@@ -4004,6 +4026,8 @@ pub fn judge_bound(
             bus_holes: &'x BusHoles,
             subjects: &'x [hale_model::Subject],
             topics: &'x [hale_model::Topic],
+            /// GH #2256: the bound adapters' `send`s.
+            bound_sends: &'x [hale_model::BoundSend],
         }
         impl<'x> Ctx<'x> {
             fn wire_of(&self, sid: u32) -> String {
@@ -4381,7 +4405,15 @@ pub fn judge_bound(
                                 });
                         }
                         let _ = &prov;
-                        for handler in subs_for(&subject) {
+                        // The adapter the wire is bound to takes the
+                        // publish too, at its `send` (GH #2256).
+                        let bound = cx
+                            .bound_sends
+                            .iter()
+                            .filter(|b| hale_model::subjects_can_overlap(&b.subject, &wire))
+                            .map(|b| b.send);
+                        let takers: Vec<FunctionId> = subs_for(&subject).into_iter().chain(bound).collect();
+                        for handler in takers {
                             match site_count_ir(
                                 V::User(handler),
                                 cx,
@@ -4450,6 +4482,7 @@ pub fn judge_bound(
             bus_holes: &bus_holes,
             subjects: &e.subjects,
             topics: &e.topics,
+            bound_sends: &model.analyses.bound_sends,
         };
         let mut worst: (u64, Vec<V>) = (0, Vec::new());
         let mut why: Option<UnboundedIr> = None;

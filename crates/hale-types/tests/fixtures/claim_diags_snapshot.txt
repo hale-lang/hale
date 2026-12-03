@@ -193,6 +193,10 @@ Claim [15..16] claim `iso`: the forbidden destination `A` is declared here
 Claim [278..281] claim `iso` cannot be certified: `A::go` (reachable from `a_side`) calls through a function value, whose target is not knowable statically. An unresolvable edge fails closed
 --- crates/hale-types/tests/claims.rs#20 ---
 Claim [568..569] claim `c` cannot be certified: `Writer::write` (reachable from `writers`) publishes to a computed subject, which could route to any subscriber. An unresolvable edge fails closed
+--- crates/hale-types/tests/claims_bound_adapter.rs#2 ---
+Claim [497..498] claim `c` violated: `logs` reaches `bad` — witness: `Logs::log` -> `std::log::Logger::info` -> `std::log::Logger::emit` -(publishes "log.**")-> `Out::send` -> `forbidden`
+Claim [127..138] claim `c`: the boundary into `bad` is crossed by this call
+Claim [12..21] claim `c`: the forbidden destination `forbidden` is declared here
 --- crates/hale-types/tests/claims_construction.rs#1 ---
 Claim [532..533] claim `c` violated: `opener` reaches `effects(secret_use)` — witness: `open_stream` -> `std::http::BodyReader { }` -> `std::http::BodyReader::birth` -> `std::http::BodyReader::__opening` -> `std::http::BodyReader::__start` -> `std::secret::Credential::__send_in_head`
 Claim [1962825590..1962825794] claim `c`: the boundary into `effects(secret_use)` is crossed by this call

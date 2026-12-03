@@ -220,8 +220,13 @@ main locus Org {
   reaches(pinger, bad)` over `fn ping() { Pinged <- Ping { n: 1 }; }`
   is violated with `` `Pinger::ping` -(publishes "Pinged")->
   `Out::send` -> `forbidden` `` when `Out::send` calls `forbidden`, and
-  `via { bus }` alone reaches the `send`. An imported seed's adapter
-  (`sink::Out { }`) is the same step. `bound` counts what the `send`
+  `via { bus }` alone reaches the `send`. A publish inside a stdlib body
+  on the bound wire is the same step (`Logger::emit -(publishes
+  "log.**")-> Out::send` for a topic bound with `subject: "log.app"`:
+  a computed subject reaches every adapter bound to a subject its
+  declared pattern admits), and so is an imported seed's adapter
+  (`sink::Out { }`). The publish is matched to the binding by wire
+  subject, whoever wrote it. `bound` counts what the `send`
   carries, and an `only edges` law takes the publish as an edge into
   the adapter's locus, granted by `publish Pinged;`. (No edge was
   added for the binding: a claim whose only path ran through the
