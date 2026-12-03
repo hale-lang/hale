@@ -48,7 +48,7 @@ fn hale(cwd: &Path, args: &[&str]) -> (bool, String) {
 /// `target`.
 fn symbols(target: &Path) -> BTreeMap<String, String> {
     let loaded = hale_frontend::frontend::collect_checkable(target, &hale_frontend::source::Disk);
-    let Ok((_, _, _, renames, _, _)) = loaded else {
+    let Ok((_, _, _, renames, _, _, _)) = loaded else {
         panic!("{} must load", target.display());
     };
     renames.into_iter().map(|(segs, mangled)| (segs.join("::"), mangled)).collect()

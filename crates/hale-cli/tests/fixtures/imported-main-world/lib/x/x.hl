@@ -1,0 +1,7 @@
+// GH #2255: what program a must never reach, and the class its law bounds
+effect touching;
+
+@effects(is: { touching })
+fn touch() -> Int {
+    return 1;
+}

@@ -3861,12 +3861,66 @@ pub fn derive_application_model_over(
         s.digest = hale_model::surface::surface_digest(&lines);
     }
 
+    // GH #2255: each imported main's world: its seed and the seeds it
+    // imports, transitively, as the load's seed graph records them. A
+    // function declared by any other seed of the load (the importer's,
+    // another imported main's) is outside it. With no graph, or a main
+    // the graph does not place, nothing is.
+    let mut imported_worlds: Vec<hale_model::ImportedWorld> = Vec::new();
+    if !bundle.seed_graph.is_empty() {
+        let seed_of_decl: BTreeMap<&str, &str> = bundle
+            .seed_graph
+            .iter()
+            .flat_map(|s| s.decls.iter().map(move |d| (d.as_str(), s.id.as_str())))
+            .collect();
+        let by_id: BTreeMap<&str, &crate::symbol::SeedLib> =
+            bundle.seed_graph.iter().map(|s| (s.id.as_str(), s)).collect();
+        for p in &programs {
+            for item in &p.items {
+                let TopDecl::Locus(l) = item else { continue };
+                if !l.is_main {
+                    continue;
+                }
+                let Some(alias) = crate::claims::imported_main_alias(l) else { continue };
+                let Some(home) = seed_of_decl.get(l.name.name.as_str()) else { continue };
+                let mut world: BTreeSet<&str> = BTreeSet::new();
+                let mut todo = vec![*home];
+                while let Some(id) = todo.pop() {
+                    if !world.insert(id) {
+                        continue;
+                    }
+                    if let Some(s) = by_id.get(id) {
+                        todo.extend(s.imports.iter().map(String::as_str));
+                    }
+                }
+                let inside: BTreeSet<&str> = world
+                    .iter()
+                    .filter_map(|id| by_id.get(id))
+                    .flat_map(|s| s.decls.iter().map(String::as_str))
+                    .collect();
+                let outside: Vec<FunctionId> = e
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| {
+                        let decl = f.name.split_once("::").map_or(f.name.as_str(), |(d, _)| d);
+                        seed_of_decl.contains_key(decl) && !inside.contains(decl)
+                    })
+                    .map(|(i, _)| FunctionId(i as u32))
+                    .collect();
+                imported_worlds.push(hale_model::ImportedWorld { alias: alias.to_string(), outside });
+            }
+        }
+        imported_worlds.sort_by(|a, b| a.alias.cmp(&b.alias));
+    }
+
     prov.records = records;
     let model = ApplicationModel {
         analyses: hale_model::Analyses {
             dispatch_plan,
             stdlib_absorption,
             constructions,
+            imported_worlds,
         },
         header: ModelHeader {
             semantics: MODEL_SEMANTICS_V1,

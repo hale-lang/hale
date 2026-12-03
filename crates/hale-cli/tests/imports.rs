@@ -1,4 +1,4 @@
-//! The `imports` integration-test binary: 18 test files of this area, kept
+//! The `imports` integration-test binary: 19 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
@@ -35,6 +35,8 @@ mod imported_literal_fields;
 mod imported_main_adoption;
 #[path = "imported_main_claims.rs"]
 mod imported_main_claims;
+#[path = "imported_main_world.rs"]
+mod imported_main_world;
 #[path = "imported_type_annotation.rs"]
 mod imported_type_annotation;
 #[path = "offthread_imported_main.rs"]

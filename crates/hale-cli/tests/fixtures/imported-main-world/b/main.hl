@@ -1,0 +1,21 @@
+// GH #2255: a program with no law, whose handler for the same interface
+// reaches `x::touch`.
+import "../lib/i" as i;
+import "../lib/x" as x;
+
+locus BH {
+    fn handle() -> Int {
+        return x::touch();
+    }
+}
+
+main locus B {
+    params {
+        r: i::Runner = i::Runner { h: BH { } };
+    }
+}
+
+fn main() {
+    let b = B { };
+    println(to_string(b.r.go()));
+}

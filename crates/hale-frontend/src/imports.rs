@@ -73,6 +73,9 @@ pub struct AliasScopes {
     /// The bare names each seed's import lists bound, by seed: a seed's
     /// own names for the alias-scoping rule (`unscoped_alias_uses`).
     pub listed: BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
+    /// GH #2255: each library's id, keyed like `files`, as its
+    /// declarations were mangled under.
+    pub ids: BTreeMap<PathBuf, String>,
     /// The two anchors a library's name is relative to, canonical:
     /// the entry's workspace root, and the entry seed's directory.
     workspace_root: Option<PathBuf>,
@@ -94,6 +97,7 @@ impl AliasScopes {
             files: BTreeMap::new(),
             exports: BTreeMap::new(),
             listed: BTreeMap::new(),
+            ids: BTreeMap::new(),
             workspace_root: workspace_root.map(canon),
             entry_dir: canon(entry_dir),
         }
@@ -1070,6 +1074,7 @@ pub fn resolve_imports(
             ),
         };
         seed_cache.insert(lib_key.clone(), seed_renames.clone());
+        alias_scopes.ids.insert(lib_key.clone(), lib_id.clone());
         // GH #1951 item 6: what an import list may name in this seed —
         // its own listable declarations now, before its imports are
         // followed (a cycle back to it finds them), and what its own
@@ -1677,4 +1682,35 @@ pub fn unscoped_alias_uses(
         }
     }
     out
+}
+
+/// GH #2255: the load's seeds and what each imports
+/// ([`hale_types::symbol::Bundle::seed_graph`]): the entry seed
+/// (`entry`, declaring `entry_decls`) under the empty id, each library
+/// under its id with the names `seed_cache` maps for it (a name its import
+/// lists re-export among them), and an import edge per binding a seed
+/// made.
+pub fn seed_graph(
+    alias_scopes: &AliasScopes,
+    seed_cache: &BTreeMap<PathBuf, std::collections::HashMap<String, String>>,
+    entry: &Path,
+    entry_decls: impl IntoIterator<Item = String>,
+) -> Vec<hale_types::symbol::SeedLib> {
+    let mut seeds: BTreeMap<String, hale_types::symbol::SeedLib> = BTreeMap::new();
+    seeds.insert(
+        String::new(),
+        hale_types::symbol::SeedLib { id: String::new(), decls: entry_decls.into_iter().collect(), imports: Default::default() },
+    );
+    for (key, id) in &alias_scopes.ids {
+        let decls = seed_cache.get(key).map(|r| r.values().cloned().collect()).unwrap_or_default();
+        seeds.insert(id.clone(), hale_types::symbol::SeedLib { id: id.clone(), decls, imports: Default::default() });
+    }
+    for (seed, _, lib) in &alias_scopes.bindings {
+        let from = if seed == entry { Some(String::new()) } else { alias_scopes.ids.get(seed).cloned() };
+        let (Some(from), Some(to)) = (from, alias_scopes.ids.get(lib)) else { continue };
+        if let Some(s) = seeds.get_mut(&from) {
+            s.imports.insert(to.clone());
+        }
+    }
+    seeds.into_values().collect()
 }

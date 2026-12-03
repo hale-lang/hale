@@ -588,6 +588,19 @@ row	ChatServer@literal1	ChatServer	main	default
 row	ChatServer@literal1.ada	Participant	main	default
 shared	ChatServer@literal1.lobby	Room #1682ebfe
 
+== crates/hale-cli/tests/fixtures/imported-main-world/a/tests/both_test.hl#2dfaca90
+dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
+
+== crates/hale-cli/tests/fixtures/imported-main-world/abad/tests/both_test.hl#b8d3315b
+dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
+
+== crates/hale-cli/tests/fixtures/imported-main-world/awith/tests/both_test.hl#bc2a4e21
+dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
+
+== crates/hale-cli/tests/fixtures/imported-main-world/b/main.hl#d29ea0bf
+root	B
+row	B@literal1	B	main	default
+
 == crates/hale-cli/tests/fixtures/p3-namespace-method-app/main.hl#3a047afc
 root	App
 row	App@literal1	App	main	default

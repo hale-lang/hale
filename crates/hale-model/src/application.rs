@@ -223,6 +223,22 @@ pub struct Analyses {
     /// (one dispatch per call site, every re-emergence a `ViaStdlib`
     /// row) are about calls, and a literal is none.
     pub constructions: Vec<StdlibAbsorption>,
+    /// GH #2255: each imported `main locus`'s own world, by the alias
+    /// its seed arrived under: the functions an interface call judged for
+    /// its law never dispatches into, those its seed and the seeds it
+    /// imports do not declare (the importer's own, another imported
+    /// main's). Empty when the load recorded no seed graph.
+    pub imported_worlds: Vec<ImportedWorld>,
+}
+
+/// One imported `main locus`'s world ([`Analyses::imported_worlds`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedWorld {
+    /// The alias the main's seed arrived under: its clauses report as
+    /// `alias::claim`.
+    pub alias: String,
+    /// The functions outside its world, sorted.
+    pub outside: Vec<FunctionId>,
 }
 
 /// One user call site whose callee is a stdlib body (or a stdlib

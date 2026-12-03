@@ -1,0 +1,22 @@
+// GH #2255: a breaks its own law, through its own handler.
+import "../lib/i" as i;
+import "../lib/law" as law;
+import "../lib/x" as x;
+
+locus AH {
+    fn handle() -> Int {
+        return x::touch();
+    }
+}
+
+main locus A {
+    params {
+        r: i::Runner = i::Runner { h: AH { } };
+    }
+    claims { adopt A; }
+}
+
+fn main() {
+    let a = A { };
+    println(to_string(a.r.go()));
+}
