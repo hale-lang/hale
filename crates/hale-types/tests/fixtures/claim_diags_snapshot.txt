@@ -34,8 +34,15 @@ Claim [316..317] unknown constitution `A` — nothing declares it
 Claim [352..360] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
 --- crates/hale-cli/tests/fixtures/imported-main-world/abad/main.hl ---
 Claim [310..311] unknown constitution `A` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-world/ashared/main.hl ---
+Claim [346..347] unknown constitution `A` — nothing declares it
+Claim [382..390] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
 --- crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl ---
 Claim [321..322] unknown constitution `A` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-world/hweb/main.hl ---
+Claim [610..611] unknown constitution `A` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-world/hwebbad/main.hl ---
+Claim [550..551] unknown constitution `A` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-world/lib/law/law.hl ---
 Claim [38..46] group member `x::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
 Claim [21..49] group `touchy` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`

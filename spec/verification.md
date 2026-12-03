@@ -1124,9 +1124,13 @@ passed.)
 Its world is its seed and the seeds that seed imports, transitively,
 as the load resolved them (GH #2255). An interface call its clauses
 reach (`forbid reaches`, `bound`) dispatches only over
-the implementations that world declares, or the stdlib does: one that
-only the importer, or another imported main's seed, declares is no
-alternative there. A test that runs two applications side by side,
+the implementations that world builds (a locus its seeds declare and
+one of their declarations writes a literal of, or the main itself), or
+the stdlib's, at a call site of the program and inside a stdlib body
+(`std::http::Router`'s dispatch to a `RouteHandler`) alike: one that
+only the importer, or another imported main, declares or builds is no
+alternative there, a handler of a library both applications import
+included when only the other one builds it. A test that runs two applications side by side,
 sharing an interface, therefore holds each one's law over its own
 handlers: `a`'s `forbid reaches(program, touchy)` is not violated by
 `` `a::main` -> `i::Runner::go` -(dispatches i::H.handle)->

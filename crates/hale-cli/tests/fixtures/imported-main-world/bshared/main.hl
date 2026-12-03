@@ -1,0 +1,15 @@
+// GH #2255: `b` again, building its handler from `himpl`, a library
+// `ashared` imports too.
+import "../lib/i" as i;
+import "../lib/himpl" as himpl;
+
+main locus B {
+    params {
+        r: i::Runner = i::Runner { h: himpl::LH { } };
+    }
+}
+
+fn main() {
+    let b = B { };
+    println(to_string(b.r.go()));
+}

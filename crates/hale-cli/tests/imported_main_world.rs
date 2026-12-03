@@ -84,3 +84,37 @@ fn an_importer_s_own_law_dispatches_over_everything() {
     assert!(!ok, "{out}");
     assert!(out.contains("-(dispatches i::H.handle)-> `b::BH::handle` -> `x::touch`"), "{out}");
 }
+
+/// A library both applications import is in each one's world, but a
+/// handler only the peer builds from it is not: `ashared` imports `himpl`
+/// and builds none of its handlers, `bshared` builds `himpl::LH`.
+#[test]
+fn a_shared_library_s_handler_only_the_peer_builds_is_outside() {
+    for target in ["ashared", "bshared"] {
+        let (ok, out) = check(target);
+        assert!(ok, "{target}:\n{out}");
+    }
+    let (ok, out) = check("ashared/tests/both_test.hl");
+    assert!(ok, "{out}");
+}
+
+/// The dispatch inside a stdlib body is narrowed too: `std::http::Router`
+/// dispatching a route to the peer's handler (`-(dispatches
+/// std::http::RouteHandler.handle)-> b::Hello::handle`) is no
+/// alternative for the first program's law, and a program whose own
+/// handler breaks the law is still refused through the import.
+#[test]
+fn a_stdlib_body_s_dispatch_is_judged_in_the_main_s_world() {
+    for target in ["hweb", "hpeer"] {
+        let (ok, out) = check(target);
+        assert!(ok, "{target}:\n{out}");
+    }
+    let (ok, out) = check("hweb/tests/both_test.hl");
+    assert!(ok, "{out}");
+    let (ok, out) = check("hwebbad/tests/both_test.hl");
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("claim `a::a_never_touches` violated: `a::program` reaches `law::touchy` — witness: `a::Hello::handle` -> `x::touch`"),
+        "{out}"
+    );
+}

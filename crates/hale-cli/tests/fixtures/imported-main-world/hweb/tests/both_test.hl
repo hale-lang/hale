@@ -1,0 +1,11 @@
+// GH #2255: runs hpeer beside hweb; the router's dispatch is judged in
+// hweb's own world.
+import ".." as a;
+import "../../hpeer" as b;
+
+fn main() {
+    let x = a::A { };
+    let y = b::B { };
+    a::main();
+    b::main();
+}

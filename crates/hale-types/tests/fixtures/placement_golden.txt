@@ -594,12 +594,33 @@ dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::
 == crates/hale-cli/tests/fixtures/imported-main-world/abad/tests/both_test.hl#b8d3315b
 dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
 
+== crates/hale-cli/tests/fixtures/imported-main-world/ashared/tests/both_test.hl#4e7b37ec
+dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
+
 == crates/hale-cli/tests/fixtures/imported-main-world/awith/tests/both_test.hl#bc2a4e21
 dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
 
 == crates/hale-cli/tests/fixtures/imported-main-world/b/main.hl#d29ea0bf
 root	B
 row	B@literal1	B	main	default
+
+== crates/hale-cli/tests/fixtures/imported-main-world/bshared/main.hl#4c81e1b9
+root	B
+row	B@literal1	B	main	default
+
+== crates/hale-cli/tests/fixtures/imported-main-world/hpeer/main.hl#8e1887c9
+root	B
+row	B@entry	B	main	default
+row	B@entry.g	Gate	main	default
+row	Gate@main3	Gate	main	default
+row	Hello@main2	Hello	main	default
+shared	__StdHttpRouter@main1	__StdHttpRouter #a16e8e74
+
+== crates/hale-cli/tests/fixtures/imported-main-world/hweb/tests/both_test.hl#592c18b7
+dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
+
+== crates/hale-cli/tests/fixtures/imported-main-world/hwebbad/tests/both_test.hl#8efac9c1
+dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
 
 == crates/hale-cli/tests/fixtures/p3-namespace-method-app/main.hl#3a047afc
 root	App

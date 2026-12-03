@@ -1,0 +1,29 @@
+// GH #2255: a web program with no law, whose handler touches.
+import "../lib/law" as law;
+import "../lib/x" as x;
+
+locus Hello {
+    fn handle(ctx: std::http::Context) -> std::http::Response {
+        let n = x::touch();
+        return std::http::Response { status: 200 + n, content_type: "text/plain", body: "hi" };
+    }
+}
+
+locus Gate {
+    fn probe(r: std::http::Router, req: std::http::Request) -> Int {
+        let resp = r.dispatch(req);
+        return resp.status;
+    }
+}
+
+main locus B {
+    params { g: Gate = Gate { }; }
+
+}
+
+fn main() {
+    let r = std::http::Router { };
+    r.add("GET", "/", Hello { });
+    let req = std::http::Request { method: "GET", path: "/", body: "" };
+    println(Gate { }.probe(r, req));
+}

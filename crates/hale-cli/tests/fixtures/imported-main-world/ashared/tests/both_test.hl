@@ -1,0 +1,10 @@
+// GH #2255: runs bshared beside ashared. ashared imports himpl, but only
+// bshared builds its handler: outside ashared's world.
+import ".." as a;
+import "../../bshared" as b;
+
+fn main() {
+    let x = a::A { };
+    let y = b::B { };
+    println(to_string(x.r.go() + y.r.go()));
+}

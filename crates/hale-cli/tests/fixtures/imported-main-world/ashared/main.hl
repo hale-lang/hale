@@ -1,0 +1,26 @@
+// GH #2255: `a` again, importing the library `himpl` it never builds a
+// handler from.
+import "../lib/i" as i;
+import "../lib/law" as law;
+import "../lib/himpl" as himpl;
+
+locus AH {
+    fn handle() -> Int {
+        return 0;
+    }
+}
+
+main locus A {
+    params {
+        r: i::Runner = i::Runner { h: AH { } };
+    }
+    claims {
+        adopt A;
+        a_touches_nothing: bound touching <= 0 on paths from program;
+    }
+}
+
+fn main() {
+    let a = A { };
+    println(to_string(a.r.go()));
+}

@@ -3898,13 +3898,60 @@ pub fn derive_application_model_over(
                     .filter_map(|id| by_id.get(id))
                     .flat_map(|s| s.decls.iter().map(String::as_str))
                     .collect();
+                // The loci the world builds: a literal written in one of
+                // its declarations, and the main itself. A locus its seeds
+                // declare but only another seed builds (a library both
+                // applications import, whose handler only the other one
+                // builds) runs in no instance the world makes.
+                let mut built: BTreeSet<String> = BTreeSet::new();
+                built.insert(l.name.name.clone());
+                for q in &programs {
+                    for it in &q.items {
+                        let name = match it {
+                            TopDecl::Fn(f) => f.name.name.as_str(),
+                            TopDecl::Locus(x) => x.name.name.as_str(),
+                            TopDecl::Const(c) => c.name.name.as_str(),
+                            TopDecl::Type(t) => t.name.name.as_str(),
+                            _ => continue,
+                        };
+                        if !inside.contains(name) {
+                            continue;
+                        }
+                        crate::listener_window::for_each_expression_root(std::slice::from_ref(it), &mut |root| {
+                            let mut take = |v: crate::listener_window::Visited<'_>| {
+                                let crate::listener_window::Visited::Expr(hale_syntax::ast::Expr::Struct { path, .. }) = v else {
+                                    return;
+                                };
+                                let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
+                                let lit = match segs.as_slice() {
+                                    [one] => one.clone(),
+                                    _ => bundle
+                                        .import_renames
+                                        .iter()
+                                        .find(|(k, _)| *k == segs)
+                                        .map(|(_, m)| m.clone())
+                                        .unwrap_or_else(|| segs.last().cloned().unwrap_or_default()),
+                                };
+                                built.insert(lit);
+                            };
+                            match root {
+                                crate::listener_window::Root::Block(b) => crate::listener_window::visit_block(b, &mut take),
+                                crate::listener_window::Root::Expr(x) => crate::listener_window::visit_expr(x, &mut take),
+                            }
+                        });
+                    }
+                }
                 let outside: Vec<FunctionId> = e
                     .functions
                     .iter()
                     .enumerate()
                     .filter(|(_, f)| {
-                        let decl = f.name.split_once("::").map_or(f.name.as_str(), |(d, _)| d);
-                        seed_of_decl.contains_key(decl) && !inside.contains(decl)
+                        let (decl, method) = match f.name.split_once("::") {
+                            Some((d, _)) => (d, true),
+                            None => (f.name.as_str(), false),
+                        };
+                        seed_of_decl.contains_key(decl)
+                            && (!inside.contains(decl) || (method && !built.contains(decl)))
                     })
                     .map(|(i, _)| FunctionId(i as u32))
                     .collect();
