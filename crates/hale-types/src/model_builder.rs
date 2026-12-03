@@ -3272,8 +3272,21 @@ pub fn derive_application_model_over(
     // publish on the subject. An adapter is a program locus (lowering
     // refuses any other), so its `send` is a program function.
     let mut bound_sends: Vec<hale_model::BoundSend> = Vec::new();
-    for row in inputs.bindings.rows.iter().filter(|row| row.is_main && !row.imported) {
+    for row in inputs.bindings.rows.iter().filter(|row| row.is_main) {
         let Some(locus) = row.adapter.as_ref() else { continue };
+        // An imported main's binding is its own clauses' (GH #2217).
+        let main = if row.imported {
+            let alias = programs.iter().flat_map(|p| &p.items).find_map(|it| match it {
+                TopDecl::Locus(l) if l.name.name == row.locus => crate::claims::imported_main_alias(l),
+                _ => None,
+            });
+            match alias {
+                Some(a) => Some(a.to_string()),
+                None => continue,
+            }
+        } else {
+            None
+        };
         let subject = match topic_id.get(&row.topic) {
             Some(t) => e.subjects[e.topics[t.index()].subject.index()].pattern.clone(),
             None => match &row.wire {
@@ -3282,7 +3295,7 @@ pub fn derive_application_model_over(
             },
         };
         let Some(send) = merged.resolve(Some(locus), "send").filter(|k| user_key(k)) else { continue };
-        bound_sends.push(hale_model::BoundSend { subject, send: fid(send) });
+        bound_sends.push(hale_model::BoundSend { subject, send: fid(send), main });
     }
     bound_sends.sort();
     bound_sends.dedup();

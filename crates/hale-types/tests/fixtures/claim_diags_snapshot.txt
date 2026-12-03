@@ -199,6 +199,8 @@ Claim [127..138] claim `c`: the boundary into `bad` is crossed by this call
 Claim [12..21] claim `c`: the forbidden destination `forbidden` is declared here
 --- crates/hale-types/tests/claims_bound_adapter.rs#4 ---
 Claim [400..407] declared dependency set violated: `Downstream` can transitively depend on `Pinged` through the bus, which its `@effects(depends: …)` does not declare. Path: subject `Pinged` -> `Out` -> subject `Relayed` -> `Downstream`. Add the subject to the set, or route the input through a subject this locus doesn't reach.
+--- crates/hale-types/tests/claims_bound_adapter.rs#6 ---
+Claim [374..381] declared dependency set cannot be certified: `Downstream` is reached from a closure this model does not fully know — `Pinged`, `Other` can be published into from outside this application (an inbound route or an opaque boundary). The law is neither kept nor broken here; close the endpoint, resolve the call, or name the subject.
 --- crates/hale-types/tests/claims_construction.rs#1 ---
 Claim [532..533] claim `c` violated: `opener` reaches `effects(secret_use)` — witness: `open_stream` -> `std::http::BodyReader { }` -> `std::http::BodyReader::birth` -> `std::http::BodyReader::__opening` -> `std::http::BodyReader::__start` -> `std::secret::Credential::__send_in_head`
 Claim [1962825590..1962825794] claim `c`: the boundary into `effects(secret_use)` is crossed by this call

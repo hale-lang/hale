@@ -6664,6 +6664,18 @@ row	Main@literal1	Main	main	default
 row	Main@literal1.p	Pinger	main	default
 row	Out@binding1	Out	pinned:Out@binding1	binding
 
+== crates/hale-types/tests/claims_bound_adapter.rs#91e5559c
+root	App
+domain	pool:__api_ws	async_io
+domain	pinned:__StdApiHubStream@binding1
+row	App@literal1	App	main	default
+row	App@literal1.shop	Shop	main	default
+row	App@literal1.staff	__StdApiStaticRoles	main	default
+row	App@literal1.tokens	Tokens	main	default
+row	__StdApiHubStream@binding1	__StdApiHubStream	pinned:__StdApiHubStream@binding1	binding
+shared	App@literal1.__rpc_w_1	__StdApiWsListener #61e09f7c
+shared	dynamic	sites in the seed #3636d9ce
+
 == crates/hale-types/tests/claims_construction.rs#a1da053a
 root	App
 row	App@literal1	App	main	default

@@ -616,6 +616,7 @@ pub fn judge_forbid_reaches(
         else {
             continue;
         };
+        let main = clause_main(row);
         let mut diags: Vec<Diag> = Vec::new();
         // ---- the evaluator's validation pass ----
         let mut ok = true;
@@ -1155,6 +1156,7 @@ pub fn judge_forbid_reaches(
                                 // it too, at its `send` (GH #2256).
                                 for send in model.analyses.bound_sends_for(
                                     e.subjects[*sid as usize].pattern.as_str(),
+                                    main,
                                 ) {
                                     edges.push((
                                         V::User(send),
@@ -1390,7 +1392,7 @@ pub fn judge_forbid_reaches(
                                         }
                                         // The adapter the wire is bound
                                         // to (GH #2256).
-                                        for send in model.analyses.bound_sends_for(wire) {
+                                        for send in model.analyses.bound_sends_for(wire, main) {
                                             edges.push((
                                                 V::User(send),
                                                 StepIr::Bus {
@@ -1460,7 +1462,7 @@ pub fn judge_forbid_reaches(
                                         }
                                         // An adapter bound to a subject
                                         // the pattern admits (GH #2256).
-                                        for send in model.analyses.bound_sends_for(p) {
+                                        for send in model.analyses.bound_sends_for(p, main) {
                                             edges.push((
                                                 V::User(send),
                                                 StepIr::Bus {
@@ -1644,6 +1646,17 @@ pub fn judge_forbid_reaches(
         });
     }
     (pre, out)
+}
+
+/// GH #2256: whose main's bindings a clause is judged with. An imported
+/// `main locus`'s clause (inline or adopted, reported as `alias::claim`)
+/// is judged in its own world (GH #2217), where its own `bindings`
+/// bind; every other row in the closing program's.
+fn clause_main(row: &hale_model::ClaimRow) -> Option<&str> {
+    if !matches!(row.origin, hale_model::ClaimOrigin::Main | hale_model::ClaimOrigin::Constitution { .. }) {
+        return None;
+    }
+    row.name.split_once("::").map(|(alias, _)| alias)
 }
 
 fn dst_display(dst: &SetIr) -> String {
@@ -2002,6 +2015,7 @@ pub fn judge_only_edges(
         let ClaimIr::OnlyEdges { src, dst, grants } = &row.law else {
             continue;
         };
+        let main = clause_main(row);
         let mut diags: Vec<Diag> = Vec::new();
         let row_span = claim_span(row.provenance);
         // Validation (unknown groups) — Invalid without evaluation.
@@ -2466,7 +2480,7 @@ pub fn judge_only_edges(
                 // The adapter the wire is bound to takes the publish too,
                 // at its `send` (GH #2256): an edge into the destination
                 // when the adapter is one of its loci.
-                for send in model.analyses.bound_sends_for(pwire) {
+                for send in model.analyses.bound_sends_for(pwire, main) {
                     let in_dst = locus_of.get(&send).is_some_and(|l| dst_loci.contains(l))
                         || dst_fn_set.contains(&send);
                     if !in_dst || granted.contains(written.as_str()) {
@@ -4026,8 +4040,8 @@ pub fn judge_bound(
             bus_holes: &'x BusHoles,
             subjects: &'x [hale_model::Subject],
             topics: &'x [hale_model::Topic],
-            /// GH #2256: the bound adapters' `send`s.
-            bound_sends: &'x [hale_model::BoundSend],
+            /// GH #2256: the bound adapters' `send`s, in the clause's world.
+            bound_sends: &'x [&'x hale_model::BoundSend],
         }
         impl<'x> Ctx<'x> {
             fn wire_of(&self, sid: u32) -> String {
@@ -4470,6 +4484,9 @@ pub fn judge_bound(
             memo.insert(v, res.clone());
             Ok(res)
         }
+        let main = clause_main(row);
+        let bound_here: Vec<&hale_model::BoundSend> =
+            model.analyses.bound_sends.iter().filter(|b| b.main.as_deref() == main).collect();
         let cx = Ctx {
             calls_of: &calls_of,
             absorb_of: &absorb_of,
@@ -4482,7 +4499,7 @@ pub fn judge_bound(
             bus_holes: &bus_holes,
             subjects: &e.subjects,
             topics: &e.topics,
-            bound_sends: &model.analyses.bound_sends,
+            bound_sends: &bound_here,
         };
         let mut worst: (u64, Vec<V>) = (0, Vec::new());
         let mut why: Option<UnboundedIr> = None;
@@ -5975,13 +5992,16 @@ pub fn judge_depends_witnessed(
         // GH #2256: an adapter's `send` takes the publishes on the
         // subject the main locus binds it to, as a handler takes its
         // subscription's: its locus's upstream. Each is a frontier row of
-        // its own (site `BOUND_SITE`), matched as the runtime matches it.
+        // its own (a site counting down from `BOUND_SITE`), matched as the
+        // runtime matches it.
         const BOUND_SITE: u32 = u32::MAX;
         let bound_subs: Vec<(u32, hale_model::Subscribe, &hale_model::BoundSend)> = model
             .analyses
             .bound_sends
             .iter()
-            .filter_map(|b| {
+            .filter(|b| b.main.is_none())
+            .enumerate()
+            .filter_map(|(i, b)| {
                 let owner = owner_of.get(&b.send.0)?;
                 let sid = e.subjects.iter().position(|s| s.pattern == b.subject)?;
                 Some((
@@ -5991,7 +6011,9 @@ pub fn judge_depends_witnessed(
                         declared_topic: None,
                         payload: hale_model::PayloadContractId(0),
                         handler: b.send,
-                        site: BOUND_SITE,
+                        // One row per binding: an adapter bound to two
+                        // subjects has two upstreams.
+                        site: BOUND_SITE - i as u32,
                         key_predicate: hale_model::KeyPredicate::Any,
                         capacity: hale_model::Capacity::Unbounded,
                         shed: hale_model::ShedPolicy::None,
@@ -6102,11 +6124,9 @@ pub fn judge_depends_witnessed(
                 })
                 .collect();
             for p in r.publishes.iter().chain(absorbed.iter()) {
-                let delivers = if sub.site == BOUND_SITE {
-                    bound_subs
-                        .iter()
-                        .find(|(_, su, _)| su.handler == sub.handler)
-                        .is_some_and(|(.., b)| b.takes(&e.subjects[p.subject.index()].pattern))
+                let bound = bound_subs.iter().find(|(_, su, _)| su.handler == sub.handler && su.site == sub.site);
+                let delivers = if let Some((.., b)) = bound {
+                    b.takes(&e.subjects[p.subject.index()].pattern)
                 } else {
                     crate::model_query::may_deliver(e, p, &sub)
                 };

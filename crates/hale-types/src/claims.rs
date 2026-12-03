@@ -659,7 +659,7 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
 /// The alias an imported `main locus` arrived under (`prog` for the
 /// application imported `as prog`), from the author spelling the
 /// import's renames record on it; `None` for the closing seed's own.
-fn imported_main_alias(l: &LocusDecl) -> Option<&str> {
+pub(crate) fn imported_main_alias(l: &LocusDecl) -> Option<&str> {
     if !l.imported {
         return None;
     }

@@ -228,15 +228,20 @@ pub struct Analyses {
     /// its `send`, which the runtime calls for every publish on the
     /// subject, the program's own or one inside a stdlib body. A walk
     /// takes such a publish as a bus step to the `send`, as to a
-    /// subscriber's handler. Sorted.
+    /// subscriber's handler. An imported main's bindings bind nothing in
+    /// the importing program, but its own clauses are judged in its own
+    /// world (GH #2217), where they do: each row says whose main bound it.
+    /// Sorted.
     pub bound_sends: Vec<BoundSend>,
 }
 
 impl Analyses {
     /// The `send`s a publish on `wire` (a wire subject, or a pattern
-    /// bounding a computed one) is handed to (GH #2256).
-    pub fn bound_sends_for<'a>(&'a self, wire: &'a str) -> impl Iterator<Item = FunctionId> + 'a {
-        self.bound_sends.iter().filter(move |b| b.takes(wire)).map(|b| b.send)
+    /// bounding a computed one) is handed to (GH #2256), in the world of
+    /// `main`: the closing main's (`None`), or the imported main's that
+    /// arrived under that alias.
+    pub fn bound_sends_for<'a>(&'a self, wire: &'a str, main: Option<&'a str>) -> impl Iterator<Item = FunctionId> + 'a {
+        self.bound_sends.iter().filter(move |b| b.main.as_deref() == main && b.takes(wire)).map(|b| b.send)
     }
 }
 
@@ -262,6 +267,9 @@ pub struct BoundSend {
     pub subject: String,
     /// The adapter's `send`.
     pub send: FunctionId,
+    /// Whose main locus binds it: `None` for the closing program's, the
+    /// alias an imported main arrived under for its own.
+    pub main: Option<String>,
 }
 
 /// One user call site whose callee is a stdlib body (or a stdlib

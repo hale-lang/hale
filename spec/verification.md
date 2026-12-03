@@ -236,7 +236,10 @@ main locus Org {
   adapter's locus, as a subscription is of its handler's. (No edge was
   added for the binding: a claim whose only path ran through the
   adapter held while every publish ran it.) An imported main's
-  `bindings` bind nothing in the importing program and add no step.
+  `bindings` bind nothing in the importing program, so its publishes
+  take no step there, except in that main's own clauses, which are
+  judged in its own world (GH #2217), where they bind: a test importing
+  an application whose bound adapter breaks its law still fails it.
   `causes:` already reads an adapter-bound subject as an opaque
   boundary (`uncertified`); a fn's inferred effects follow no bus step,
   this one included.

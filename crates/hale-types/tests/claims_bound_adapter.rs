@@ -302,3 +302,100 @@ fn a_depends_set_climbs_through_the_adapter() {
     let ds = diags(&src.replace("bindings { Pinged: Out { }; }", ""));
     assert!(!ds.iter().any(|m| m.contains("transitively depend")), "{ds:?}");
 }
+
+/// A topic bound to a hub is a stream: an adapter binding whose adapter
+/// is the hub's appended stream locus, so a publish on it reaches the
+/// stream's `send`.
+#[test]
+fn a_hub_bound_publish_reaches_the_stream_s_send() {
+    let src = r#"
+type Shipment { order_id: Int; }
+topic Shipments { payload: Shipment; subject: "shop.shipment"; }
+
+role clerk;
+
+locus Tokens {
+    fn principal(token: String) -> std::api::Principal {
+        return std::api::Principal { mode: "bearer", name: "" };
+    }
+    fn refused() -> String { return "no such token"; }
+}
+
+locus Shop {
+    bus { publish Shipments; }
+    fn ship() { Shipments <- Shipment { order_id: 1 }; }
+}
+
+group shops = { Shop };
+group hubstream = { Tokens };
+
+main locus App {
+    params {
+        shop: Shop = Shop { };
+        tokens: Tokens = Tokens { };
+        staff: std::api::StaticRoles = std::api::StaticRoles { known: "clerk" };
+        hub: ws::Hub = ws::Hub {
+            bind: "127.0.0.1:8796",
+            principals: self.tokens,
+            roles: self.staff,
+            as: "shipments",
+        };
+    }
+    claims {
+        c: forbid reaches(shops, hubstream);
+    }
+    bindings {
+        Shipments: self.hub requires: [clerk], bound: 64, on_full: drop_old;
+    }
+}
+
+fn main() { let a = App { }; a.shop.ship(); }
+"#;
+    // The template names a program locus, so the corpus reads a program
+    // that holds; the test names the hub's stream.
+    let ds = diags(&src.replace("group hubstream = { Tokens };", "group hubstream = { __StdApiHubStream };"));
+    let hit = violation(&ds, "c");
+    assert!(hit.contains("`Shop::ship` -(publishes \"Shipments\")-> `std::api::ws::HubStream::send`"), "{hit}");
+}
+
+/// One adapter bound to two topics has two upstreams in a `depends:`
+/// walk: naming one of them leaves the set violated by the other.
+#[test]
+fn a_depends_set_sees_both_subjects_one_adapter_is_bound_to() {
+    let src = r#"
+type Ping { n: Int; }
+topic Pinged { payload: Ping; }
+topic Other { payload: Ping; }
+topic Relayed { payload: Ping; }
+
+locus Out {
+    bus { publish Relayed; }
+    fn send(subject: String, bytes: Bytes) { Relayed <- Ping { n: 2 }; }
+}
+
+locus Pinger {
+    bus { publish Pinged; publish Other; }
+    fn ping() { Pinged <- Ping { n: 1 }; Other <- Ping { n: 3 }; }
+}
+
+@effects(depends: { Relayed, Pinged, Other })
+locus Downstream {
+    bus { subscribe Relayed as on_relayed; }
+    fn on_relayed(p: Ping) { let n = p.n; }
+}
+
+main locus Main {
+    params { p: Pinger = Pinger { }; d: Downstream = Downstream { }; }
+    bindings { Pinged: Out { }; Other: Out { }; }
+}
+
+fn main() { let m = Main { }; m.p.ping(); }
+"#;
+    let ds = diags(&src.replace("Relayed, Pinged, Other", "Relayed, Pinged"));
+    assert!(
+        ds.iter().any(|m| m.contains("declared dependency set violated: `Downstream` can transitively depend on `Other`")),
+        "{ds:?}"
+    );
+    let ds = diags(src);
+    assert!(!ds.iter().any(|m| m.contains("declared dependency set violated")), "{ds:?}");
+}

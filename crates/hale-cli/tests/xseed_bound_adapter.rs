@@ -44,3 +44,15 @@ fn an_unbound_publish_holds() {
     assert!(ok, "{out}");
     assert!(!out.contains("never_forbidden"), "{out}");
 }
+
+/// The application's law, checked through an import, is judged in its own
+/// world (GH #2217), where its `bindings` bind: a peer that imports it is
+/// refused as `hale check app` is.
+#[test]
+fn an_imported_application_s_law_sees_its_own_binding() {
+    let (ok, out) = check("peer/peer.hl");
+    assert!(!ok, "{out}");
+    let witness = "claim `app::never_forbidden` violated: `app::program` reaches `law::forbidden` — witness: \
+                   `app::Pinger::ping` -(publishes \"app::Pinged\")-> `sink::Out::send` -> `sink::forbidden`";
+    assert!(out.contains(witness), "missing `{witness}`:\n{out}");
+}
