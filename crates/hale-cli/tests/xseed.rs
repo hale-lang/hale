@@ -1,4 +1,4 @@
-//! The `xseed` integration-test binary: 17 test files of this area, kept
+//! The `xseed` integration-test binary: 18 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
@@ -21,6 +21,8 @@ mod form_hashmap_qualified;
 mod hot_factory_xseed;
 #[path = "user_effects_cross_bus.rs"]
 mod user_effects_cross_bus;
+#[path = "xseed_bound_adapter.rs"]
+mod xseed_bound_adapter;
 #[path = "xseed_claims.rs"]
 mod xseed_claims;
 #[path = "xseed_claims_verbs.rs"]

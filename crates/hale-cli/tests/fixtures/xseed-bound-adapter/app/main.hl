@@ -1,0 +1,23 @@
+// GH #2256: a publish on a topic bound to an imported adapter reaches
+// the adapter's `send`, and what the `send` reaches.
+import "../lib/sink" as sink;
+import "../lib/law" as law;
+
+type Ping { n: Int; }
+topic Pinged { payload: Ping; }
+
+locus Pinger {
+    bus { publish Pinged; }
+    fn ping() { Pinged <- Ping { n: 1 }; }
+}
+
+main locus Main {
+    params { p: Pinger = Pinger { }; }
+    claims { adopt App; }
+    bindings { Pinged: sink::Out { }; }
+}
+
+fn main() {
+    let m = Main { };
+    m.p.ping();
+}

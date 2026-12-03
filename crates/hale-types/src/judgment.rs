@@ -616,6 +616,7 @@ pub fn judge_forbid_reaches(
         else {
             continue;
         };
+        let main = clause_main(row);
         let mut diags: Vec<Diag> = Vec::new();
         // ---- the evaluator's validation pass ----
         let mut ok = true;
@@ -1151,6 +1152,22 @@ pub fn judge_forbid_reaches(
                                         },
                                     ));
                                 }
+                                // The adapter its wire is bound to takes
+                                // it too, at its `send` (GH #2256).
+                                for send in model.analyses.bound_sends_for(
+                                    e.subjects[*sid as usize].pattern.as_str(),
+                                    main,
+                                ) {
+                                    edges.push((
+                                        V::User(send),
+                                        StepIr::Bus {
+                                            subject: written.clone(),
+                                            publish_provenance: Some(*ppid),
+                                            subscribe_provenance: None,
+                                            from_stdlib: false,
+                                        },
+                                    ));
+                                }
                                 // A hole covering this publish's
                                 // TYPED identity — its declared
                                 // topic or its wire subject — means
@@ -1373,6 +1390,19 @@ pub fn judge_forbid_reaches(
                                                 },
                                             ));
                                         }
+                                        // The adapter the wire is bound
+                                        // to (GH #2256).
+                                        for send in model.analyses.bound_sends_for(wire, main) {
+                                            edges.push((
+                                                V::User(send),
+                                                StepIr::Bus {
+                                                    subject: wire.to_string(),
+                                                    publish_provenance: None,
+                                                    subscribe_provenance: None,
+                                                    from_stdlib: true,
+                                                },
+                                            ));
+                                        }
                                     }
                                 }
                                 AbsorbedEvent::Deliver {
@@ -1429,6 +1459,19 @@ pub fn judge_forbid_reaches(
                                                     },
                                                 ));
                                             }
+                                        }
+                                        // An adapter bound to a subject
+                                        // the pattern admits (GH #2256).
+                                        for send in model.analyses.bound_sends_for(p, main) {
+                                            edges.push((
+                                                V::User(send),
+                                                StepIr::Bus {
+                                                    subject: p.clone(),
+                                                    publish_provenance: None,
+                                                    subscribe_provenance: None,
+                                                    from_stdlib: true,
+                                                },
+                                            ));
                                         }
                                     }
                                 }
@@ -1603,6 +1646,17 @@ pub fn judge_forbid_reaches(
         });
     }
     (pre, out)
+}
+
+/// GH #2256: whose main's bindings a clause is judged with. An imported
+/// `main locus`'s clause (inline or adopted, reported as `alias::claim`)
+/// is judged in its own world (GH #2217), where its own `bindings`
+/// bind; every other row in the closing program's.
+fn clause_main(row: &hale_model::ClaimRow) -> Option<&str> {
+    if !matches!(row.origin, hale_model::ClaimOrigin::Main | hale_model::ClaimOrigin::Constitution { .. }) {
+        return None;
+    }
+    row.name.split_once("::").map(|(alias, _)| alias)
 }
 
 fn dst_display(dst: &SetIr) -> String {
@@ -1961,6 +2015,7 @@ pub fn judge_only_edges(
         let ClaimIr::OnlyEdges { src, dst, grants } = &row.law else {
             continue;
         };
+        let main = clause_main(row);
         let mut diags: Vec<Diag> = Vec::new();
         let row_span = claim_span(row.provenance);
         // Validation (unknown groups) — Invalid without evaluation.
@@ -2278,7 +2333,7 @@ pub fn judge_only_edges(
             }
             pevs.sort_by_key(|(site, tie, _)| (*site, *tie));
             for (_, _, pev) in pevs {
-                let (written, pprov) = match pev {
+                let (written, pprov, pwire) = match pev {
                     PubEv::Hole(h) => {
                         let msg = match h {
                             FnHole::Computed => format!(
@@ -2348,7 +2403,7 @@ pub fn judge_only_edges(
                                 w.to_string(),
                             ));
                         }
-                        (w, p)
+                        (w, p, e.subjects[sid as usize].pattern.as_str())
                     }
                 };
                 let pprov = &pprov;
@@ -2415,6 +2470,54 @@ pub fn judge_only_edges(
                             format!(
                                 "claim `{}`: received here. Grant this \
                                  edge with `publish {};` if it is \
+                                 intended",
+                                row.name, written
+                            ),
+                        ));
+                        verdict = Verdict::Violated;
+                    }
+                }
+                // The adapter the wire is bound to takes the publish too,
+                // at its `send` (GH #2256): an edge into the destination
+                // when the adapter is one of its loci.
+                for send in model.analyses.bound_sends_for(pwire, main) {
+                    let in_dst = locus_of.get(&send).is_some_and(|l| dst_loci.contains(l))
+                        || dst_fn_set.contains(&send);
+                    if !in_dst || granted.contains(written.as_str()) {
+                        continue;
+                    }
+                    let send_disp = fn_disp(send);
+                    let key = format!("{}-({})->{}", fn_disp(*f), written, send_disp);
+                    if reported.insert(key) {
+                        diags.push(Diag::ty(
+                            row_span,
+                            format!(
+                                "claim `{}` violated: un-granted edge \
+                                 `{}` -(publishes \"{}\")-> `{}`, the \
+                                 adapter the subject is bound to. \
+                                 Granted: {}. If this edge is intended, \
+                                 name it in the grant list — a grant is \
+                                 a reviewable line",
+                                row.name,
+                                fn_disp(*f),
+                                written,
+                                send_disp,
+                                granted_disp
+                            ),
+                        ));
+                        diags.push(Diag::ty(
+                            model_span(*pprov),
+                            format!(
+                                "claim `{}`: the un-granted publish \
+                                 happens here",
+                                row.name
+                            ),
+                        ));
+                        diags.push(Diag::ty(
+                            model_span(e.functions[send.index()].provenance),
+                            format!(
+                                "claim `{}`: handed to this `send`. Grant \
+                                 this edge with `publish {};` if it is \
                                  intended",
                                 row.name, written
                             ),
@@ -3937,6 +4040,8 @@ pub fn judge_bound(
             bus_holes: &'x BusHoles,
             subjects: &'x [hale_model::Subject],
             topics: &'x [hale_model::Topic],
+            /// GH #2256: the bound adapters' `send`s, in the clause's world.
+            bound_sends: &'x [&'x hale_model::BoundSend],
         }
         impl<'x> Ctx<'x> {
             fn wire_of(&self, sid: u32) -> String {
@@ -4314,7 +4419,15 @@ pub fn judge_bound(
                                 });
                         }
                         let _ = &prov;
-                        for handler in subs_for(&subject) {
+                        // The adapter the wire is bound to takes the
+                        // publish too, at its `send` (GH #2256).
+                        let bound = cx
+                            .bound_sends
+                            .iter()
+                            .filter(|b| b.takes(&wire))
+                            .map(|b| b.send);
+                        let takers: Vec<FunctionId> = subs_for(&subject).into_iter().chain(bound).collect();
+                        for handler in takers {
                             match site_count_ir(
                                 V::User(handler),
                                 cx,
@@ -4371,6 +4484,9 @@ pub fn judge_bound(
             memo.insert(v, res.clone());
             Ok(res)
         }
+        let main = clause_main(row);
+        let bound_here: Vec<&hale_model::BoundSend> =
+            model.analyses.bound_sends.iter().filter(|b| b.main.as_deref() == main).collect();
         let cx = Ctx {
             calls_of: &calls_of,
             absorb_of: &absorb_of,
@@ -4383,6 +4499,7 @@ pub fn judge_bound(
             bus_holes: &bus_holes,
             subjects: &e.subjects,
             topics: &e.topics,
+            bound_sends: &bound_here,
         };
         let mut worst: (u64, Vec<V>) = (0, Vec::new());
         let mut why: Option<UnboundedIr> = None;
@@ -5872,12 +5989,47 @@ pub fn judge_depends_witnessed(
                 _ => subject.pattern.clone(),
             }
         };
+        // GH #2256: an adapter's `send` takes the publishes on the
+        // subject the main locus binds it to, as a handler takes its
+        // subscription's: its locus's upstream. Each is a frontier row of
+        // its own (a site counting down from `BOUND_SITE`), matched as the
+        // runtime matches it.
+        const BOUND_SITE: u32 = u32::MAX;
+        let bound_subs: Vec<(u32, hale_model::Subscribe, &hale_model::BoundSend)> = model
+            .analyses
+            .bound_sends
+            .iter()
+            .filter(|b| b.main.is_none())
+            .enumerate()
+            .filter_map(|(i, b)| {
+                let owner = owner_of.get(&b.send.0)?;
+                let sid = e.subjects.iter().position(|s| s.pattern == b.subject)?;
+                Some((
+                    owner.0,
+                    hale_model::Subscribe {
+                        subject: hale_model::SubjectId(sid as u32),
+                        declared_topic: None,
+                        payload: hale_model::PayloadContractId(0),
+                        handler: b.send,
+                        // One row per binding: an adapter bound to two
+                        // subjects has two upstreams.
+                        site: BOUND_SITE - i as u32,
+                        key_predicate: hale_model::KeyPredicate::Any,
+                        capacity: hale_model::Capacity::Unbounded,
+                        shed: hale_model::ShedPolicy::None,
+                        provenance: hale_model::ProvenanceId(0),
+                    },
+                    b,
+                ))
+            })
+            .collect();
         let subs_of = |l: u32| -> Vec<hale_model::Subscribe> {
             let owned = fns_of.get(&l).cloned().unwrap_or_default();
             r.subscribes
                 .iter()
                 .filter(|su| owned.contains(&su.handler))
                 .cloned()
+                .chain(bound_subs.iter().filter(|(o, ..)| *o == l).map(|(_, su, _)| su.clone()))
                 .collect()
         };
         let mut queue: Vec<(
@@ -5972,7 +6124,13 @@ pub fn judge_depends_witnessed(
                 })
                 .collect();
             for p in r.publishes.iter().chain(absorbed.iter()) {
-                if !crate::model_query::may_deliver(e, p, &sub) {
+                let bound = bound_subs.iter().find(|(_, su, _)| su.handler == sub.handler && su.site == sub.site);
+                let delivers = if let Some((.., b)) = bound {
+                    b.takes(&e.subjects[p.subject.index()].pattern)
+                } else {
+                    crate::model_query::may_deliver(e, p, &sub)
+                };
+                if !delivers {
                     continue;
                 }
                 // Every LOCUS this publish can be reached FROM (a

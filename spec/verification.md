@@ -161,7 +161,8 @@ main locus Org {
   graph (stdlib bodies merged, handle-method calls resolved), the
   construction a locus literal runs, and the
   declared bus graph (a publish site composes with every subscriber
-  of its subject, wildcard subscribers included). A publish inside a
+  of its subject, wildcard subscribers included, and with the `send`
+  of the adapter the main locus binds its subject to). A publish inside a
   stdlib body composes the same way, with the program's subscribers and
   with every stdlib subscriber the program instantiates (2026-10-19:
   `Logger.info` → `log.**` → `StdoutSink::on_event` → `println` is a
@@ -210,6 +211,38 @@ main locus Org {
   statement built a locus whose `birth` read the environment, and
   `bound` counted none of a build's carriers.) The topology artifact
   records the step itself in no relation.
+- **A bound publish is a step to its adapter's `send`** (GH #2256): a
+  publish on a subject the main locus binds to an adapter (`bindings {
+  Pinged: Out { }; }`, a hub's stream among them) is handed to the
+  adapter's `send` (`std::bus::Adapter`), which the runtime calls for
+  every publish on the subject, as it calls a subscriber's handler. A
+  walk takes the publish as a bus step to that `send`: `forbid
+  reaches(pinger, bad)` over `fn ping() { Pinged <- Ping { n: 1 }; }`
+  is violated with `` `Pinger::ping` -(publishes "Pinged")->
+  `Out::send` -> `forbidden` `` when `Out::send` calls `forbidden`, and
+  `via { bus }` alone reaches the `send`. A publish inside a stdlib body
+  on the bound wire is the same step (`Logger::emit -(publishes
+  "log.**")-> Out::send` for a topic bound with `subject: "log.app"`:
+  a computed subject reaches every adapter bound to a subject its
+  declared pattern admits), and so is an imported seed's adapter
+  (`sink::Out { }`). The publish is matched to the binding by wire
+  subject, whoever wrote it, as the runtime matches it: a publish is
+  handed to the adapter bound to exactly its subject, so a binding
+  whose subject is a pattern (`subject: "ping.**"`) takes no concrete
+  publish. `bound` counts what the `send`
+  carries, an `only edges` law takes the publish as an edge into
+  the adapter's locus, granted by `publish Pinged;`, and a `depends:`
+  set climbs through it: the bound subject is an upstream of the
+  adapter's locus, as a subscription is of its handler's. (No edge was
+  added for the binding: a claim whose only path ran through the
+  adapter held while every publish ran it.) An imported main's
+  `bindings` bind nothing in the importing program, so its publishes
+  take no step there, except in that main's own clauses, which are
+  judged in its own world (GH #2217), where they bind: a test importing
+  an application whose bound adapter breaks its law still fails it.
+  `causes:` already reads an adapter-bound subject as an opaque
+  boundary (`uncertified`); a fn's inferred effects follow no bus step,
+  this one included.
 - **The built-in group `program`** (2026-10-19, for the
   standard-practices pack, #1591): every fn-bearing declaration (locus,
   free fn) of the closing entrypoint's own seed, and none of an

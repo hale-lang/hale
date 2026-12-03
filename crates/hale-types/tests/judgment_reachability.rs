@@ -473,6 +473,7 @@ fn looped_stdlib_entry_with_carrier_is_unbounded() {
         analyses: Analyses {
             dispatch_plan: Default::default(),
             constructions: Vec::new(),
+            bound_sends: Vec::new(),
             stdlib_absorption: vec![StdlibAbsorption {
                 entry_bus: None,
                 from: FunctionId(0),
@@ -2689,6 +2690,7 @@ fn mixed_dispatch_alternatives_share_one_group() {
         analyses: Analyses {
             dispatch_plan: Default::default(),
             constructions: Vec::new(),
+            bound_sends: Vec::new(),
             // The stdlib alternative of the SAME authored dispatch
             // (site 0), carrying a summary-global group id that
             // differs from the local ordinal.
