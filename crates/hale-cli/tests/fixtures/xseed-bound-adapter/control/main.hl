@@ -1,0 +1,22 @@
+// GH #2256, the control: the same program with the topic unbound. No
+// publish reaches the adapter, so the constitution holds.
+import "../lib/sink" as sink;
+import "../lib/law" as law;
+
+type Ping { n: Int; }
+topic Pinged { payload: Ping; }
+
+locus Pinger {
+    bus { publish Pinged; }
+    fn ping() { Pinged <- Ping { n: 1 }; }
+}
+
+main locus Main {
+    params { p: Pinger = Pinger { }; }
+    claims { adopt App; }
+}
+
+fn main() {
+    let m = Main { };
+    m.p.ping();
+}

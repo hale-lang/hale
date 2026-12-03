@@ -678,6 +678,7 @@ fn labels_and_effects_are_restricted_to_the_v1_universe() {
             dispatch_plan: Default::default(),
             constructions: Vec::new(),
             imported_worlds: Vec::new(),
+            bound_sends: Vec::new(),
             stdlib_absorption: Vec::new(),
         },
     };

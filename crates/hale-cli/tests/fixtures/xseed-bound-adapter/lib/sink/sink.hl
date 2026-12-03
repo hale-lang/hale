@@ -1,0 +1,7 @@
+// GH #2256: an adapter a topic is bound to. The runtime calls its `send`
+// on every publish of that topic, and `send` does what the law forbids.
+fn forbidden() -> Int { return 1; }
+
+locus Out {
+    fn send(subject: String, bytes: Bytes) { let n = forbidden(); }
+}

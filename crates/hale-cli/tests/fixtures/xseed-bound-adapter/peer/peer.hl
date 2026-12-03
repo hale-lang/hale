@@ -1,0 +1,8 @@
+// GH #2256: a seed that imports the application and runs none of it. The
+// application's law is judged in its own world, where its binding binds,
+// so it is refused here as `hale check app` refuses it.
+import "../app" as app;
+
+fn main() {
+    println("peer");
+}

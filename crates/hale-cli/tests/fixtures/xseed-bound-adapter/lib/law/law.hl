@@ -1,0 +1,7 @@
+import "../sink" as sink;
+
+group forbidden = { sink::forbidden };
+
+constitution App {
+    never_forbidden: forbid reaches(program, forbidden);
+}

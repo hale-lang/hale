@@ -112,6 +112,8 @@ crates/hale-cli/tests/fixtures/topology/pipeline.hl 90786a864909a4f9
 crates/hale-cli/tests/fixtures/unbounded-alloc-opt-in/app.hl 819fad877628690b
 crates/hale-cli/tests/fixtures/ws33-lib-hb/topics.hl a7db3ea340a6c86c
 crates/hale-cli/tests/fixtures/ws33-run-dir-app/main.hl 247d8765ca2f1d9c
+crates/hale-cli/tests/fixtures/xseed-bound-adapter/lib/sink/sink.hl f58c2adfa4aaadd5
+crates/hale-cli/tests/fixtures/xseed-bound-adapter/peer/peer.hl f21fbc665a9c2254
 crates/hale-cli/tests/fixtures/xseed-claims-cover-ok/lib/topics/t.hl c41c55b5767cfd40
 crates/hale-cli/tests/fixtures/xseed-claims/lib/delta/d.hl c288aee3f49c70ca
 crates/hale-cli/tests/fixtures/xseed-claims/lib/gamma/g.hl 0e15724545744a1a
@@ -1902,6 +1904,9 @@ crates/hale-types/tests/claims.rs#17 ac1a2e4bca7cbb9f
 crates/hale-types/tests/claims.rs#22 3e0f4c07ceeba1da
 crates/hale-types/tests/claims.rs#3 f4ba76eddb2d96a0
 crates/hale-types/tests/claims.rs#7 4a1a06feb78b1e1b
+crates/hale-types/tests/claims_bound_adapter.rs#0 9e8642f1abfb9685
+crates/hale-types/tests/claims_bound_adapter.rs#3 b86228676f94143a
+crates/hale-types/tests/claims_bound_adapter.rs#5 8917cfd604ba0baa
 crates/hale-types/tests/claims_construction.rs#0 660b7c7ce1ee01fd
 crates/hale-types/tests/claims_edges.rs#0 590768d388f3558f
 crates/hale-types/tests/claims_edges.rs#20 a4958a94f1be900e
