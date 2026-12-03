@@ -262,12 +262,14 @@ pub fn judge_forbid_reaches(
     };
     // The interiors a walk enters: the stdlib absorption, then the
     // program's locus literals (GH #2220), each a step to what building
-    // the locus runs.
+    // the locus runs, then the publishes handed to a bound adapter's
+    // `send` (GH #2256).
     let absorption_with_builds: Vec<hale_model::StdlibAbsorption> = model
         .analyses
         .stdlib_absorption
         .iter()
         .chain(&model.analyses.constructions)
+        .chain(&model.analyses.bound_sends)
         .cloned()
         .collect();
     let absorption = &absorption_with_builds;
@@ -1141,8 +1143,15 @@ pub fn judge_forbid_reaches(
                                     .into_iter()
                                     .flatten()
                                 {
+                                    // A user adapter the subject is
+                                    // bound to: the step lands on its
+                                    // `send` (GH #2256).
+                                    let to = match absorption[*ai as usize].bound_send() {
+                                        Some(send) => V::User(send),
+                                        None => V::Interior(*ai, 0),
+                                    };
                                     edges.push((
-                                        V::Interior(*ai, 0),
+                                        to,
                                         StepIr::Bus {
                                             subject: written.clone(),
                                             publish_provenance: Some(*ppid),
@@ -1839,6 +1848,14 @@ pub fn judge_only_edges(
         .iter()
         .map(|mo| (mo.function, mo.locus.0))
         .collect();
+    // (fn, publish site) → the program adapters' `send`s the publish is
+    // handed to (GH #2256): a bus edge into the adapter's locus.
+    let mut bound_sends_of: BTreeMap<(FunctionId, u32), Vec<FunctionId>> = BTreeMap::new();
+    for a in &model.analyses.bound_sends {
+        if let Some(send) = a.bound_send() {
+            bound_sends_of.entry((a.from, a.site)).or_default().push(send);
+        }
+    }
     // Per-fn call rows / publish rows by site; holes.
     let mut calls_of: BTreeMap<
         FunctionId,
@@ -2244,7 +2261,7 @@ pub fn judge_only_edges(
                 }
             }
             enum PubEv<'x> {
-                Row(u32, Option<u32>, &'x str, ProvenanceId),
+                Row(u32, Option<u32>, &'x str, ProvenanceId, u32),
                 Hole(&'x FnHole),
             }
             let mut pevs: Vec<(u32, u8, PubEv)> = Vec::new();
@@ -2259,6 +2276,7 @@ pub fn judge_only_edges(
                         *topic,
                         written.as_str(),
                         *pprov,
+                        *site,
                     ),
                 ));
             }
@@ -2278,7 +2296,7 @@ pub fn judge_only_edges(
             }
             pevs.sort_by_key(|(site, tie, _)| (*site, *tie));
             for (_, _, pev) in pevs {
-                let (written, pprov) = match pev {
+                let (written, pprov, psite) = match pev {
                     PubEv::Hole(h) => {
                         let msg = match h {
                             FnHole::Computed => format!(
@@ -2323,7 +2341,7 @@ pub fn judge_only_edges(
                         verdict = Verdict::Uncertified;
                         break 'fns;
                     }
-                    PubEv::Row(sid, topic, w, p) => {
+                    PubEv::Row(sid, topic, w, p, ps) => {
                         // A set-level subscriber hole has no
                         // authored position relative to the known
                         // rows, so it DEFERS: the known rows below
@@ -2348,7 +2366,7 @@ pub fn judge_only_edges(
                                 w.to_string(),
                             ));
                         }
-                        (w, p)
+                        (w, p, ps)
                     }
                 };
                 let pprov = &pprov;
@@ -2415,6 +2433,54 @@ pub fn judge_only_edges(
                             format!(
                                 "claim `{}`: received here. Grant this \
                                  edge with `publish {};` if it is \
+                                 intended",
+                                row.name, written
+                            ),
+                        ));
+                        verdict = Verdict::Violated;
+                    }
+                }
+                // The adapter the subject is bound to takes the
+                // publish too, at its `send` (GH #2256): an edge into
+                // the destination when the adapter is one of its loci.
+                for send in bound_sends_of.get(&(*f, psite)).into_iter().flatten() {
+                    let in_dst = locus_of.get(send).is_some_and(|l| dst_loci.contains(l))
+                        || dst_fn_set.contains(send);
+                    if !in_dst || granted.contains(written.as_str()) {
+                        continue;
+                    }
+                    let send_disp = fn_disp(*send);
+                    let key = format!("{}-({})->{}", fn_disp(*f), written, send_disp);
+                    if reported.insert(key) {
+                        diags.push(Diag::ty(
+                            row_span,
+                            format!(
+                                "claim `{}` violated: un-granted edge \
+                                 `{}` -(publishes \"{}\")-> `{}`, the \
+                                 adapter the subject is bound to. \
+                                 Granted: {}. If this edge is intended, \
+                                 name it in the grant list — a grant is \
+                                 a reviewable line",
+                                row.name,
+                                fn_disp(*f),
+                                written,
+                                send_disp,
+                                granted_disp
+                            ),
+                        ));
+                        diags.push(Diag::ty(
+                            model_span(*pprov),
+                            format!(
+                                "claim `{}`: the un-granted publish \
+                                 happens here",
+                                row.name
+                            ),
+                        ));
+                        diags.push(Diag::ty(
+                            model_span(e.functions[send.index()].provenance),
+                            format!(
+                                "claim `{}`: handed to this `send`. Grant \
+                                 this edge with `publish {};` if it is \
                                  intended",
                                 row.name, written
                             ),
@@ -3523,6 +3589,7 @@ pub fn judge_bound(
         .stdlib_absorption
         .iter()
         .chain(&model.analyses.constructions)
+        .chain(&model.analyses.bound_sends)
         .cloned()
         .collect();
     let absorption = &absorption_with_builds;

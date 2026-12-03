@@ -223,6 +223,15 @@ pub struct Analyses {
     /// (one dispatch per call site, every re-emergence a `ViaStdlib`
     /// row) are about calls, and a literal is none.
     pub constructions: Vec<StdlibAbsorption>,
+    /// GH #2256: each publish on a wire subject the main locus binds to
+    /// an adapter, handed to the adapter's `send` (the runtime calls it
+    /// for every publish on the subject): one delivery per (publish,
+    /// adapter), in the shape of [`StdlibAbsorption`] (`entry_bus` the
+    /// bound subject, `entry_dispatch` `std::bus::Adapter`'s `send`),
+    /// node 0 the `send` ([`StdlibAbsorption::bound_send`]). A walk takes
+    /// the publish as a bus step to it. Kept apart from the absorption:
+    /// no call names the `send`, so no `ViaStdlib` row accounts for it.
+    pub bound_sends: Vec<StdlibAbsorption>,
 }
 
 /// One user call site whose callee is a stdlib body (or a stdlib
@@ -258,9 +267,32 @@ pub struct StdlibAbsorption {
     /// among its publishes, not its calls) reaching the handler of a
     /// stdlib subscriber the program builds, node 0. A walk enters it
     /// as a bus step from the publish, never at a call site.
+    ///
+    /// GH #2256: in [`Analyses::bound_sends`], the publish handed to
+    /// the adapter the main locus binds its subject to (`subject` is the
+    /// binding's), node 0 the adapter's `send`.
     pub entry_bus: Option<String>,
     /// Interior vertices, discovery order; node 0 is the entry.
     pub nodes: Vec<AbsorbedNode>,
+}
+
+impl StdlibAbsorption {
+    /// The program adapter's `send` a bound publish is handed to (GH
+    /// #2256): a walk steps from the publish onto it, as onto a
+    /// subscriber's handler. `None` for every other entry.
+    pub fn bound_send(&self) -> Option<FunctionId> {
+        let (_, method) = self.entry_dispatch.as_ref()?;
+        if self.entry_bus.is_none() || method != "send" {
+            return None;
+        }
+        match self.nodes.as_slice() {
+            [AbsorbedNode { events, decl, .. }] if decl.is_empty() => match events.as_slice() {
+                [AbsorbedEvent::Call { target: AbsorbedTarget::User(f), .. }] => Some(*f),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 /// One interior stdlib vertex: its display spelling and its body's

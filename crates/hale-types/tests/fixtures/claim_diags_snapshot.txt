@@ -29,6 +29,11 @@ Claim [751..757] claim `guests_sign_nothing` names group `guests`, which is neve
 Claim [619..625] claim `guests_never_stamp` names group `guests`, which is never declared. Add `group guests = { … };` at the top level.
 --- crates/hale-cli/tests/fixtures/imported-main-claims/seed-missing/chat.hl ---
 Claim [832..838] claim `guests_sign_nothing` names group `guests`, which is never declared. Add `group guests = { … };` at the top level.
+--- crates/hale-cli/tests/fixtures/xseed-bound-adapter/control/main.hl ---
+Claim [408..411] unknown constitution `App` — nothing declares it
+--- crates/hale-cli/tests/fixtures/xseed-bound-adapter/lib/law/law.hl ---
+Claim [47..62] group member `sink::forbidden` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [27..65] group `forbidden` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
 --- crates/hale-cli/tests/fixtures/xseed-claims/app/main.hl ---
 Claim [204..212] group member `delta::*` names no import alias — the glob form expands `import "…" as delta`, which this bundle does not declare. Unknown names are errors, never empty sets
 Claim [183..215] group `delta_wing` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
