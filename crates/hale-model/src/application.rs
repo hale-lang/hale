@@ -236,10 +236,22 @@ impl Analyses {
     /// The `send`s a publish on `wire` (a wire subject, or a pattern
     /// bounding a computed one) is handed to (GH #2256).
     pub fn bound_sends_for<'a>(&'a self, wire: &'a str) -> impl Iterator<Item = FunctionId> + 'a {
-        self.bound_sends
-            .iter()
-            .filter(move |b| crate::subjects_can_overlap(&b.subject, wire))
-            .map(|b| b.send)
+        self.bound_sends.iter().filter(move |b| b.takes(wire)).map(|b| b.send)
+    }
+}
+
+impl BoundSend {
+    /// Whether a publish on `wire` is handed to this adapter. The
+    /// runtime hands it a publish whose subject IS the bound subject
+    /// (`lotus_bus_remote_fanout` compares them exactly), so a concrete
+    /// wire takes it when the two are equal, and a pattern bounding a
+    /// computed subject when it admits a concrete bound subject. A
+    /// binding whose subject is itself a pattern takes no concrete
+    /// publish.
+    pub fn takes(&self, wire: &str) -> bool {
+        let pattern = |s: &str| s.contains('*');
+        self.subject == wire
+            || (pattern(wire) && !pattern(&self.subject) && crate::subjects_can_overlap(&self.subject, wire))
     }
 }
 

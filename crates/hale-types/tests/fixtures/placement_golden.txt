@@ -6657,6 +6657,13 @@ row	Main@literal1.p	Pinger	main	default
 row	Main@literal1.q	Ponger	main	default
 row	Out@binding1	Out	pinned:Out@binding1	binding
 
+== crates/hale-types/tests/claims_bound_adapter.rs#5be7200a
+root	Main
+domain	pinned:Out@binding1
+row	Main@literal1	Main	main	default
+row	Main@literal1.p	Pinger	main	default
+row	Out@binding1	Out	pinned:Out@binding1	binding
+
 == crates/hale-types/tests/claims_construction.rs#a1da053a
 root	App
 row	App@literal1	App	main	default

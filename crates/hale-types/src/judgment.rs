@@ -4410,7 +4410,7 @@ pub fn judge_bound(
                         let bound = cx
                             .bound_sends
                             .iter()
-                            .filter(|b| hale_model::subjects_can_overlap(&b.subject, &wire))
+                            .filter(|b| b.takes(&wire))
                             .map(|b| b.send);
                         let takers: Vec<FunctionId> = subs_for(&subject).into_iter().chain(bound).collect();
                         for handler in takers {

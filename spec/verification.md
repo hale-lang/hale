@@ -226,7 +226,10 @@ main locus Org {
   a computed subject reaches every adapter bound to a subject its
   declared pattern admits), and so is an imported seed's adapter
   (`sink::Out { }`). The publish is matched to the binding by wire
-  subject, whoever wrote it. `bound` counts what the `send`
+  subject, whoever wrote it, as the runtime matches it: a publish is
+  handed to the adapter bound to exactly its subject, so a binding
+  whose subject is a pattern (`subject: "ping.**"`) takes no concrete
+  publish. `bound` counts what the `send`
   carries, and an `only edges` law takes the publish as an edge into
   the adapter's locus, granted by `publish Pinged;`. (No edge was
   added for the binding: a claim whose only path ran through the

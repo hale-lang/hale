@@ -218,3 +218,43 @@ fn a_stdlib_body_s_publish_on_a_bound_wire_reaches_the_send() {
     let ds = diags(&src.replace("bindings { AppLog: Out { }; }", ""));
     assert!(claim_diags(&ds).is_empty(), "{ds:?}");
 }
+
+/// A binding whose subject is a pattern takes no concrete publish: the
+/// runtime hands the adapter a publish whose subject IS the bound one,
+/// and `ping.app` is not `ping.**`.
+#[test]
+fn a_pattern_bound_subject_takes_no_concrete_publish() {
+    let src = r#"
+        fn forbidden() -> Int { return 1; }
+
+        locus Out {
+            fn send(subject: String, bytes: Bytes) { let n = forbidden(); }
+        }
+
+        type Ping { n: Int; }
+        topic AppPing { payload: Ping; subject: "ping.app"; }
+        topic AllPings { payload: Ping; subject: "ping.**"; }
+
+        locus Pinger {
+            bus { publish AppPing; }
+            fn ping() { AppPing <- Ping { n: 1 }; }
+        }
+
+        group bad = { forbidden };
+        group pingers = { Pinger };
+
+        main locus Main {
+            params { p: Pinger = Pinger { }; }
+            claims { never: forbid reaches(pingers, bad); }
+            bindings { AllPings: Out { }; }
+        }
+
+        fn main() { let m = Main { }; m.p.ping(); }
+    "#;
+    let ds = diags(src);
+    assert!(claim_diags(&ds).is_empty(), "{ds:?}");
+    // The control: bound to the concrete subject, the publish reaches it.
+    let ds = diags(&src.replace("bindings { AllPings: Out { }; }", "bindings { AppPing: Out { }; }"));
+    let hit = violation(&ds, "never");
+    assert!(hit.contains("`Pinger::ping` -(publishes \"AppPing\")-> `Out::send` -> `forbidden`"), "{hit}");
+}
