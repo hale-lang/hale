@@ -230,8 +230,10 @@ main locus Org {
   handed to the adapter bound to exactly its subject, so a binding
   whose subject is a pattern (`subject: "ping.**"`) takes no concrete
   publish. `bound` counts what the `send`
-  carries, and an `only edges` law takes the publish as an edge into
-  the adapter's locus, granted by `publish Pinged;`. (No edge was
+  carries, an `only edges` law takes the publish as an edge into
+  the adapter's locus, granted by `publish Pinged;`, and a `depends:`
+  set climbs through it: the bound subject is an upstream of the
+  adapter's locus, as a subscription is of its handler's. (No edge was
   added for the binding: a claim whose only path ran through the
   adapter held while every publish ran it.) An imported main's
   `bindings` bind nothing in the importing program and add no step.

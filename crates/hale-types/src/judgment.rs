@@ -5972,12 +5972,42 @@ pub fn judge_depends_witnessed(
                 _ => subject.pattern.clone(),
             }
         };
+        // GH #2256: an adapter's `send` takes the publishes on the
+        // subject the main locus binds it to, as a handler takes its
+        // subscription's: its locus's upstream. Each is a frontier row of
+        // its own (site `BOUND_SITE`), matched as the runtime matches it.
+        const BOUND_SITE: u32 = u32::MAX;
+        let bound_subs: Vec<(u32, hale_model::Subscribe, &hale_model::BoundSend)> = model
+            .analyses
+            .bound_sends
+            .iter()
+            .filter_map(|b| {
+                let owner = owner_of.get(&b.send.0)?;
+                let sid = e.subjects.iter().position(|s| s.pattern == b.subject)?;
+                Some((
+                    owner.0,
+                    hale_model::Subscribe {
+                        subject: hale_model::SubjectId(sid as u32),
+                        declared_topic: None,
+                        payload: hale_model::PayloadContractId(0),
+                        handler: b.send,
+                        site: BOUND_SITE,
+                        key_predicate: hale_model::KeyPredicate::Any,
+                        capacity: hale_model::Capacity::Unbounded,
+                        shed: hale_model::ShedPolicy::None,
+                        provenance: hale_model::ProvenanceId(0),
+                    },
+                    b,
+                ))
+            })
+            .collect();
         let subs_of = |l: u32| -> Vec<hale_model::Subscribe> {
             let owned = fns_of.get(&l).cloned().unwrap_or_default();
             r.subscribes
                 .iter()
                 .filter(|su| owned.contains(&su.handler))
                 .cloned()
+                .chain(bound_subs.iter().filter(|(o, ..)| *o == l).map(|(_, su, _)| su.clone()))
                 .collect()
         };
         let mut queue: Vec<(
@@ -6072,7 +6102,15 @@ pub fn judge_depends_witnessed(
                 })
                 .collect();
             for p in r.publishes.iter().chain(absorbed.iter()) {
-                if !crate::model_query::may_deliver(e, p, &sub) {
+                let delivers = if sub.site == BOUND_SITE {
+                    bound_subs
+                        .iter()
+                        .find(|(_, su, _)| su.handler == sub.handler)
+                        .is_some_and(|(.., b)| b.takes(&e.subjects[p.subject.index()].pattern))
+                } else {
+                    crate::model_query::may_deliver(e, p, &sub)
+                };
+                if !delivers {
                     continue;
                 }
                 // Every LOCUS this publish can be reached FROM (a

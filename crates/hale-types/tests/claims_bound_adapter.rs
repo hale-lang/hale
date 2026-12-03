@@ -258,3 +258,47 @@ fn a_pattern_bound_subject_takes_no_concrete_publish() {
     let hit = violation(&ds, "never");
     assert!(hit.contains("`Pinger::ping` -(publishes \"AppPing\")-> `Out::send` -> `forbidden`"), "{hit}");
 }
+
+/// `depends:` climbs through a bound adapter: every `Pinged` publish runs
+/// `Out::send`, which publishes `Relayed` into `Downstream`, so `Pinged`
+/// is one of `Downstream`'s upstreams, as it is when `Out` subscribes it.
+#[test]
+fn a_depends_set_climbs_through_the_adapter() {
+    let src = r#"
+        type Ping { n: Int; }
+        topic Pinged { payload: Ping; }
+        topic Relayed { payload: Ping; }
+
+        locus Out {
+            bus { publish Relayed; }
+            fn send(subject: String, bytes: Bytes) { Relayed <- Ping { n: 2 }; }
+        }
+
+        locus Pinger {
+            bus { publish Pinged; }
+            fn ping() { Pinged <- Ping { n: 1 }; }
+        }
+
+        @effects(depends: { Relayed })
+        locus Downstream {
+            bus { subscribe Relayed as on_relayed; }
+            fn on_relayed(p: Ping) { let n = p.n; }
+        }
+
+        main locus Main {
+            params { p: Pinger = Pinger { }; d: Downstream = Downstream { }; }
+            bindings { Pinged: Out { }; }
+        }
+
+        fn main() { let m = Main { }; m.p.ping(); }
+    "#;
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|m| m.contains("`Downstream` can transitively depend on `Pinged`")),
+        "{ds:?}"
+    );
+    // The control: unbound, nothing publishes `Relayed` but `Out`, which
+    // nothing runs, and the set holds.
+    let ds = diags(&src.replace("bindings { Pinged: Out { }; }", ""));
+    assert!(!ds.iter().any(|m| m.contains("transitively depend")), "{ds:?}");
+}
