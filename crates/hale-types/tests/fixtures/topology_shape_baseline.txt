@@ -86,6 +86,7 @@ crates/hale-cli/tests/fixtures/imported-main-claims/seed-adopt/chat.hl 19d0879d5
 crates/hale-cli/tests/fixtures/imported-main-claims/seed-policy/policy.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/imported-main-claims/seed/chat.hl 19d0879d561f9147
 crates/hale-cli/tests/fixtures/imported-main-world/a/tests/both_test.hl 2d94be77bd3c4fd4
+crates/hale-cli/tests/fixtures/imported-main-world/aadapter/tests/solo_test.hl b1e7c383d7515c93
 crates/hale-cli/tests/fixtures/imported-main-world/abad/tests/both_test.hl 2d94be77bd3c4fd4
 crates/hale-cli/tests/fixtures/imported-main-world/ashared/tests/both_test.hl 2d94be77bd3c4fd4
 crates/hale-cli/tests/fixtures/imported-main-world/awith/tests/both_test.hl 2d94be77bd3c4fd4

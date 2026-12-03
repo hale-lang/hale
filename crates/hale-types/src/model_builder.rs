@@ -3905,6 +3905,19 @@ pub fn derive_application_model_over(
                 // builds) runs in no instance the world makes.
                 let mut built: BTreeSet<String> = BTreeSet::new();
                 built.insert(l.name.name.clone());
+                // A literal's name as the merged program holds it: a
+                // qualified spelling through the import table.
+                let resolve = |segs: Vec<String>| -> String {
+                    match segs.as_slice() {
+                        [one] => one.clone(),
+                        _ => bundle
+                            .import_renames
+                            .iter()
+                            .find(|(k, _)| *k == segs)
+                            .map(|(_, m)| m.clone())
+                            .unwrap_or_else(|| segs.last().cloned().unwrap_or_default()),
+                    }
+                };
                 for q in &programs {
                     for it in &q.items {
                         let name = match it {
@@ -3922,23 +3935,38 @@ pub fn derive_application_model_over(
                                 let crate::listener_window::Visited::Expr(hale_syntax::ast::Expr::Struct { path, .. }) = v else {
                                     return;
                                 };
-                                let segs: Vec<String> = path.segments.iter().map(|s| s.name.clone()).collect();
-                                let lit = match segs.as_slice() {
-                                    [one] => one.clone(),
-                                    _ => bundle
-                                        .import_renames
-                                        .iter()
-                                        .find(|(k, _)| *k == segs)
-                                        .map(|(_, m)| m.clone())
-                                        .unwrap_or_else(|| segs.last().cloned().unwrap_or_default()),
-                                };
-                                built.insert(lit);
+                                built.insert(resolve(path.segments.iter().map(|s| s.name.clone()).collect()));
                             };
                             match root {
                                 crate::listener_window::Root::Block(b) => crate::listener_window::visit_block(b, &mut take),
                                 crate::listener_window::Root::Expr(x) => crate::listener_window::visit_expr(x, &mut take),
                             }
                         });
+                        // A `bindings { }` entry builds its adapter and its
+                        // codec, with what their inits build.
+                        let TopDecl::Locus(owner) = it else { continue };
+                        for m in &owner.members {
+                            let hale_syntax::ast::LocusMember::Bindings(bb) = m else { continue };
+                            for entry in &bb.entries {
+                                let mut parts: Vec<(&hale_syntax::ast::Ident, &[hale_syntax::ast::StructInit])> = Vec::new();
+                                if let hale_syntax::ast::TransportSpec::Adapter { locus, inits, .. } = &entry.transport {
+                                    parts.push((locus, inits));
+                                }
+                                if let Some(c) = &entry.codec {
+                                    parts.push((&c.locus, &c.inits));
+                                }
+                                for (locus, inits) in parts {
+                                    built.insert(resolve(locus.name.split("::").map(str::to_string).collect()));
+                                    for init in inits {
+                                        crate::listener_window::visit_expr(&init.value, &mut |v| {
+                                            if let crate::listener_window::Visited::Expr(hale_syntax::ast::Expr::Struct { path, .. }) = v {
+                                                built.insert(resolve(path.segments.iter().map(|s| s.name.clone()).collect()));
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 let outside: Vec<FunctionId> = e

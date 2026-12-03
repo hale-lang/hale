@@ -32,6 +32,8 @@ Claim [832..838] claim `guests_sign_nothing` names group `guests`, which is neve
 --- crates/hale-cli/tests/fixtures/imported-main-world/a/main.hl ---
 Claim [316..317] unknown constitution `A` — nothing declares it
 Claim [352..360] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+--- crates/hale-cli/tests/fixtures/imported-main-world/aadapter/main.hl ---
+Claim [649..650] unknown constitution `A` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-world/abad/main.hl ---
 Claim [310..311] unknown constitution `A` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-world/ashared/main.hl ---

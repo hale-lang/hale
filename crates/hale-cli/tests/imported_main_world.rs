@@ -118,3 +118,15 @@ fn a_stdlib_body_s_dispatch_is_judged_in_the_main_s_world() {
         "{out}"
     );
 }
+
+/// A handler built only inside a `bindings { }` adapter's inits is built
+/// in the world: a test importing the application alone is refused as the
+/// application is.
+#[test]
+fn a_handler_an_adapter_binding_builds_is_inside_the_world() {
+    let (ok, out) = check("aadapter");
+    assert!(!ok, "{out}");
+    let (ok, out) = check("aadapter/tests/solo_test.hl");
+    assert!(!ok, "{out}");
+    assert!(out.contains("-(dispatches i::H.handle)-> `himpl::LH::handle` -> `x::touch`"), "{out}");
+}

@@ -1,0 +1,7 @@
+// GH #2255: imports aadapter alone; its law is still refused through the
+// import, the handler its adapter builds inside its world.
+import ".." as a;
+
+fn main() {
+    a::main();
+}

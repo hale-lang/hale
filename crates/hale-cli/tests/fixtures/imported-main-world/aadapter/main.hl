@@ -1,0 +1,34 @@
+// GH #2255: a program that builds its handler only inside a `bindings { }`
+// adapter's inits, and breaks its law through it.
+import "../lib/i" as i;
+import "../lib/law" as law;
+import "../lib/himpl" as himpl;
+
+type Note { n: Int = 0; }
+topic Lost { payload: Note; subject: "lost"; }
+
+locus Fwd {
+    params {
+        h: i::H;
+    }
+    fn send(subject: String, bytes: Bytes) {
+        let n = self.h.handle();
+        println(to_string(n));
+    }
+}
+
+main locus A {
+    params {
+        n: Int = 0;
+    }
+    bindings { Lost: Fwd { h: himpl::LH { } }; }
+    bus { publish Lost; }
+    run() {
+        Lost <- Note { n: 1 };
+    }
+    claims { adopt A; }
+}
+
+fn main() {
+    A { };
+}

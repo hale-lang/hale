@@ -1125,7 +1125,9 @@ Its world is its seed and the seeds that seed imports, transitively,
 as the load resolved them (GH #2255). An interface call its clauses
 reach (`forbid reaches`, `bound`) dispatches only over
 the implementations that world builds (a locus its seeds declare and
-one of their declarations writes a literal of, or the main itself), or
+one of their declarations writes a literal of, a `bindings { }`
+adapter, codec or what their inits build included, or the main
+itself), or
 the stdlib's, at a call site of the program and inside a stdlib body
 (`std::http::Router`'s dispatch to a `RouteHandler`) alike: one that
 only the importer, or another imported main, declares or builds is no
