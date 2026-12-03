@@ -3898,88 +3898,13 @@ pub fn derive_application_model_over(
                     .filter_map(|id| by_id.get(id))
                     .flat_map(|s| s.decls.iter().map(String::as_str))
                     .collect();
-                // The loci the world builds: a literal written in one of
-                // its declarations, and the main itself. A locus its seeds
-                // declare but only another seed builds (a library both
-                // applications import, whose handler only the other one
-                // builds) runs in no instance the world makes.
-                let mut built: BTreeSet<String> = BTreeSet::new();
-                built.insert(l.name.name.clone());
-                // A literal's name as the merged program holds it: a
-                // qualified spelling through the import table.
-                let resolve = |segs: Vec<String>| -> String {
-                    match segs.as_slice() {
-                        [one] => one.clone(),
-                        _ => bundle
-                            .import_renames
-                            .iter()
-                            .find(|(k, _)| *k == segs)
-                            .map(|(_, m)| m.clone())
-                            .unwrap_or_else(|| segs.last().cloned().unwrap_or_default()),
-                    }
-                };
-                for q in &programs {
-                    for it in &q.items {
-                        let name = match it {
-                            TopDecl::Fn(f) => f.name.name.as_str(),
-                            TopDecl::Locus(x) => x.name.name.as_str(),
-                            TopDecl::Const(c) => c.name.name.as_str(),
-                            TopDecl::Type(t) => t.name.name.as_str(),
-                            _ => continue,
-                        };
-                        if !inside.contains(name) {
-                            continue;
-                        }
-                        crate::listener_window::for_each_expression_root(std::slice::from_ref(it), &mut |root| {
-                            let mut take = |v: crate::listener_window::Visited<'_>| {
-                                let crate::listener_window::Visited::Expr(hale_syntax::ast::Expr::Struct { path, .. }) = v else {
-                                    return;
-                                };
-                                built.insert(resolve(path.segments.iter().map(|s| s.name.clone()).collect()));
-                            };
-                            match root {
-                                crate::listener_window::Root::Block(b) => crate::listener_window::visit_block(b, &mut take),
-                                crate::listener_window::Root::Expr(x) => crate::listener_window::visit_expr(x, &mut take),
-                            }
-                        });
-                        // A `bindings { }` entry builds its adapter and its
-                        // codec, with what their inits build.
-                        let TopDecl::Locus(owner) = it else { continue };
-                        for m in &owner.members {
-                            let hale_syntax::ast::LocusMember::Bindings(bb) = m else { continue };
-                            for entry in &bb.entries {
-                                let mut parts: Vec<(&hale_syntax::ast::Ident, &[hale_syntax::ast::StructInit])> = Vec::new();
-                                if let hale_syntax::ast::TransportSpec::Adapter { locus, inits, .. } = &entry.transport {
-                                    parts.push((locus, inits));
-                                }
-                                if let Some(c) = &entry.codec {
-                                    parts.push((&c.locus, &c.inits));
-                                }
-                                for (locus, inits) in parts {
-                                    built.insert(resolve(locus.name.split("::").map(str::to_string).collect()));
-                                    for init in inits {
-                                        crate::listener_window::visit_expr(&init.value, &mut |v| {
-                                            if let crate::listener_window::Visited::Expr(hale_syntax::ast::Expr::Struct { path, .. }) = v {
-                                                built.insert(resolve(path.segments.iter().map(|s| s.name.clone()).collect()));
-                                            }
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
                 let outside: Vec<FunctionId> = e
                     .functions
                     .iter()
                     .enumerate()
                     .filter(|(_, f)| {
-                        let (decl, method) = match f.name.split_once("::") {
-                            Some((d, _)) => (d, true),
-                            None => (f.name.as_str(), false),
-                        };
-                        seed_of_decl.contains_key(decl)
-                            && (!inside.contains(decl) || (method && !built.contains(decl)))
+                        let decl = f.name.split_once("::").map_or(f.name.as_str(), |(d, _)| d);
+                        seed_of_decl.contains_key(decl) && !inside.contains(decl)
                     })
                     .map(|(i, _)| FunctionId(i as u32))
                     .collect();

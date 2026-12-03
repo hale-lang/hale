@@ -4213,9 +4213,6 @@ pub fn judge_bound(
                                         V::Interior(ai, *n2)
                                     }
                                     AbsorbedTarget::User(f2) => {
-                                        if group.is_some() && cx.outside.contains(f2) {
-                                            continue;
-                                        }
                                         V::User(*f2)
                                     }
                                 };

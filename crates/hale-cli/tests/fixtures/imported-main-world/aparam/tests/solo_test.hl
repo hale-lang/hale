@@ -1,0 +1,7 @@
+// GH #2255: imports aparam alone; its law is refused through the import
+// as it is alone.
+import ".." as a;
+
+fn main() {
+    a::main();
+}

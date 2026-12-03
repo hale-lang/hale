@@ -85,17 +85,16 @@ fn an_importer_s_own_law_dispatches_over_everything() {
     assert!(out.contains("-(dispatches i::H.handle)-> `b::BH::handle` -> `x::touch`"), "{out}");
 }
 
-/// A library both applications import is in each one's world, but a
-/// handler only the peer builds from it is not: `ashared` imports `himpl`
-/// and builds none of its handlers, `bshared` builds `himpl::LH`.
+/// A parameter's interface call fans out to every implementation the
+/// world declares, built or not: a test importing the application alone
+/// is refused as the application is.
 #[test]
-fn a_shared_library_s_handler_only_the_peer_builds_is_outside() {
-    for target in ["ashared", "bshared"] {
-        let (ok, out) = check(target);
-        assert!(ok, "{target}:\n{out}");
-    }
-    let (ok, out) = check("ashared/tests/both_test.hl");
-    assert!(ok, "{out}");
+fn a_parameter_s_dispatch_keeps_every_implementation_of_the_world() {
+    let (ok, out) = check("aparam");
+    assert!(!ok, "{out}");
+    let (ok, out) = check("aparam/tests/solo_test.hl");
+    assert!(!ok, "{out}");
+    assert!(out.contains("-(dispatches i::H.handle)-> `himpl::LH::handle` -> `x::touch`"), "{out}");
 }
 
 /// The dispatch inside a stdlib body is narrowed too: `std::http::Router`

@@ -36,9 +36,8 @@ Claim [352..360] claim `a_touches_nothing` names effect class `touching`, which 
 Claim [649..650] unknown constitution `A` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-world/abad/main.hl ---
 Claim [310..311] unknown constitution `A` — nothing declares it
---- crates/hale-cli/tests/fixtures/imported-main-world/ashared/main.hl ---
-Claim [346..347] unknown constitution `A` — nothing declares it
-Claim [382..390] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+--- crates/hale-cli/tests/fixtures/imported-main-world/aparam/main.hl ---
+Claim [511..512] unknown constitution `A` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl ---
 Claim [321..322] unknown constitution `A` — nothing declares it
 --- crates/hale-cli/tests/fixtures/imported-main-world/hweb/main.hl ---

@@ -1,0 +1,30 @@
+// GH #2255: a program whose interface call goes through a parameter, which
+// fans out to every implementation its world declares, `himpl::LH`
+// included, though it builds none.
+import "../lib/i" as i;
+import "../lib/law" as law;
+import "../lib/himpl" as himpl;
+
+locus AH {
+    fn handle() -> Int {
+        return 0;
+    }
+}
+
+fn run(h: i::H) -> Int {
+    return h.handle();
+}
+
+main locus A {
+    params {
+        n: Int = 0;
+    }
+    run() {
+        println(to_string(run(AH { })));
+    }
+    claims { adopt A; }
+}
+
+fn main() {
+    A { };
+}

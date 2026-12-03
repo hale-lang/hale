@@ -1123,28 +1123,28 @@ passed.)
 
 Its world is its seed and the seeds that seed imports, transitively,
 as the load resolved them (GH #2255). An interface call its clauses
-reach (`forbid reaches`, `bound`) dispatches only over
-the implementations that world builds (a locus its seeds declare and
-one of their declarations writes a literal of, a `bindings { }`
-adapter, codec or what their inits build included, or the main
-itself), or
-the stdlib's, at a call site of the program and inside a stdlib body
-(`std::http::Router`'s dispatch to a `RouteHandler`) alike: one that
-only the importer, or another imported main, declares or builds is no
-alternative there, a handler of a library both applications import
-included when only the other one builds it. A test that runs two applications side by side,
-sharing an interface, therefore holds each one's law over its own
-handlers: `a`'s `forbid reaches(program, touchy)` is not violated by
-`` `a::main` -> `i::Runner::go` -(dispatches i::H.handle)->
-`b::BH::handle` `` when `b` is the other application, and is when
-`himpl::LH`, declared by a library `a` imports, is the handler. A
+reach dispatches only over the implementations that world declares,
+or the stdlib does: one that only the importer, or another imported
+main's seed, declares is no alternative there. `forbid reaches`
+narrows a dispatch at a call site of the program and inside a stdlib
+body (`std::http::Router`'s dispatch to a `RouteHandler`) alike;
+`bound` narrows one at a call site of the program (a stdlib body that
+dispatches to a program's handler loops, which `bound` reads as
+unbounded in the main's own world too). A test that runs two
+applications side by side, sharing an interface, therefore holds each
+one's law over its own handlers: `a`'s `forbid reaches(program,
+touchy)` is not violated by `` `a::main` -> `i::Runner::go`
+-(dispatches i::H.handle)-> `b::BH::handle` `` when `b` is the other
+application, and is when `himpl::LH`, declared by a library `a`
+imports, is the handler, built or not, as `a` checked alone has it. A
 law the importer states or adopts is the closing world's, whose
 dispatch takes every implementation. A load that records no seed
 graph (a program a test built in memory) narrows nothing. (The
 dispatch used to range over the importer's whole world, so a test
 running a second application beside the first failed the first's law
-on the second's code.) Bus deliveries and calls through a function
-value are not narrowed.
+on the second's code.) Not narrowed: bus deliveries, calls through a
+function value, and an implementation a library both applications
+import declares, which is in each one's world whichever builds it.
 
 ## Constitutions — one authored claimset, many closed worlds (GH #409)
 

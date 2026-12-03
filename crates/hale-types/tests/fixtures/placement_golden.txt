@@ -594,17 +594,10 @@ dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::
 == crates/hale-cli/tests/fixtures/imported-main-world/abad/tests/both_test.hl#b8d3315b
 dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
 
-== crates/hale-cli/tests/fixtures/imported-main-world/ashared/tests/both_test.hl#4e7b37ec
-dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
-
 == crates/hale-cli/tests/fixtures/imported-main-world/awith/tests/both_test.hl#bc2a4e21
 dynamic	<hole>	on main|unresolved declaration `a::A`|unresolved declaration `b::B`	in the seed
 
 == crates/hale-cli/tests/fixtures/imported-main-world/b/main.hl#d29ea0bf
-root	B
-row	B@literal1	B	main	default
-
-== crates/hale-cli/tests/fixtures/imported-main-world/bshared/main.hl#4c81e1b9
 root	B
 row	B@literal1	B	main	default
 
