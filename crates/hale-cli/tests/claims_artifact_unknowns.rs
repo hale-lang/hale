@@ -44,14 +44,18 @@ fn main() { App { }; }
 "#;
 
 fn untyped() -> String {
-    // Same program, but A reaches Bridge through an INDEX-result
-    // receiver — the shape that stays untypeable at this layer
-    // after the receiver-typing root fix (literals, chained
-    // fields, call results, and branch values all resolve now).
-    TYPED.replace(
-        "params { br: Bridge = Bridge { }; }\n    fn go(n: Int) -> Int { return self.br.hop(n); }",
-        "fn go(n: Int) -> Int { let xs = [Bridge { }]; return xs[0].hop(n); }",
-    )
+    // Same program, but A reaches a generic Bridge through an element of
+    // an array of its instances: a receiver neither the walk nor the
+    // check's rows type (literals, chained fields, call results, branch
+    // values and, since GH #2228, an element of an array of plain loci
+    // all resolve).
+    TYPED
+        .replace("locus Bridge {", "locus Bridge<T> {")
+        .replace("    params { b: B = B { }; }\n    fn hop", "    params { v: T; b: B = B { }; }\n    fn hop")
+        .replace(
+            "params { br: Bridge = Bridge { }; }\n    fn go(n: Int) -> Int { return self.br.hop(n); }",
+            "fn go(n: Int) -> Int { let br: Bridge<Int> = Bridge { v: 1 }; let xs = [br]; return xs[0].hop(n); }",
+        )
 }
 
 fn shape_hash(artifact: &str) -> String {
