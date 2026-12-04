@@ -145,6 +145,8 @@ hale check apps/front --env dev    # Checks apps/front with Shop + ShopDev
 hale check --matrix                # Checks every (entrypoint, environment) pair
 ```
 
+`--env` reads the `hale.toml` that declares the environment, the workspace manifest `--matrix` reads, wherever you run it from. A program with a `hale.toml` of its own for its `[deps]` is still checked, built and run under the workspace's environments. If two manifests above a program both declare the environment, the one that lists the program in its `entrypoints` wins, and `--env` refuses when that doesn't settle it.
+
 Key matrix rules ([Claims & the Law](./claims.md#binding-a-constitution-to-a-deployment-target)):
 
 - Every environment automatically includes `[claims].base` (unless `no_base = true` is explicitly set), ensuring no environment can drop base invariants.

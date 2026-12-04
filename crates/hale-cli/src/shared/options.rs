@@ -718,9 +718,9 @@ pub(crate) fn build_config(
     config
 }
 
-/// Which constitutions does environment `env` require? Walks up from the target for the nearest
-/// `hale.toml`, so `hale check apps/a --env prod` works from anywhere
-/// in the tree.
+/// Which constitutions does environment `env` require? Walks up from the
+/// target for the manifest that declares it ([`resolve_env_spec`]), so
+/// `hale check apps/a --env prod` works from anywhere in the tree.
 pub(crate) fn resolve_env_check(
     target: &Path,
     env: &str,
@@ -744,10 +744,18 @@ pub(crate) fn env_adopts(spec: &crate::pkg::EnvSpec, base: &Option<String>) -> V
     v
 }
 
-/// GH #1109: the `[environments.<env>]` section the nearest
-/// `hale.toml` at or above `target` declares, with the workspace
-/// base. `check --env`, `build --env` and `run --env` read its
+/// GH #1109: the `[environments.<env>]` section `--env` binds, with its
+/// manifest's base. `check --env`, `build --env` and `run --env` read its
 /// constitution and its `roles` table.
+///
+/// GH #2221: the manifest is the one that declares the environment, as
+/// `--matrix` reads the workspace manifest it runs on, not the nearest
+/// `hale.toml`: a program with a manifest of its own (its `[deps]`) is
+/// still bound by the workspace's environments. Every manifest at or
+/// above the target is read; those that do not declare `<env>` are passed
+/// over. One that does is the answer. Where several do, the one whose
+/// `entrypoints` list the target is, and several listing it, or none of
+/// several, is refused rather than one picked.
 pub(crate) fn resolve_env_spec(
     target: &Path,
     env: &str,
@@ -757,38 +765,73 @@ pub(crate) fn resolve_env_spec(
     } else {
         target.parent().unwrap_or(Path::new(".")).to_path_buf()
     };
-    let mut dir = start.canonicalize().unwrap_or(start);
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let seed = canon(&start);
+    let whole = canon(target);
+    // every manifest at or above the target, nearest first, with what it
+    // declares
+    let mut read: Vec<(PathBuf, std::collections::BTreeMap<String, crate::pkg::EnvSpec>, Option<String>)> = Vec::new();
+    let mut dir = seed.clone();
     loop {
         let m = dir.join("hale.toml");
         if m.exists() {
             let (envs, base) = crate::pkg::read_claims_config(&m)?;
-            return match envs.get(env) {
-                Some(spec) => Ok((spec.clone(), base)),
-                None => Err(format!(
-                    "no environment `{}` in {} (declared: {})",
-                    env,
-                    m.display(),
-                    if envs.is_empty() {
-                        "none".to_string()
-                    } else {
-                        envs.keys().cloned().collect::<Vec<_>>().join(", ")
-                    }
-                )),
-            };
+            read.push((m, envs, base));
         }
         match dir.parent() {
             Some(p) => dir = p.to_path_buf(),
-            None => {
-                return Err(format!(
+            None => break,
+        }
+    }
+    let declaring: Vec<&(PathBuf, _, Option<String>)> = read.iter().filter(|(_, envs, _)| envs.contains_key(env)).collect();
+    let lists_target = |(m, envs, _): &(PathBuf, std::collections::BTreeMap<String, crate::pkg::EnvSpec>, Option<String>)| {
+        let root = m.parent().unwrap_or(Path::new("."));
+        envs[env].entrypoints.iter().any(|e| {
+            let p = canon(&root.join(e));
+            p == seed || p == whole
+        })
+    };
+    let chosen = match declaring.as_slice() {
+        [] => {
+            // the nearest manifest that declares environments names them
+            return Err(match read.iter().find(|(_, envs, _)| !envs.is_empty()).or(read.first()) {
+                Some((m, envs, _)) => format!(
+                    "no environment `{}` in {} (declared: {})",
+                    env,
+                    m.display(),
+                    if envs.is_empty() { "none".to_string() } else { envs.keys().cloned().collect::<Vec<_>>().join(", ") }
+                ),
+                None => format!(
                     "`--env {}` needs a `hale.toml` declaring \
                      `[environments.{}]`; none found at or above {}",
                     env,
                     env,
                     target.display()
-                ))
+                ),
+            });
+        }
+        [one] => *one,
+        several => {
+            let listing: Vec<_> = several.iter().copied().filter(|m| lists_target(m)).collect();
+            match listing.as_slice() {
+                [one] => *one,
+                _ => {
+                    return Err(format!(
+                        "`--env {}`: {} declare `[environments.{}]`, and {} of them lists {} among its \
+                         `entrypoints`, so which one binds it is ambiguous. List the program in one \
+                         environment of that name, or rename one",
+                        env,
+                        several.iter().map(|(m, _, _)| m.display().to_string()).collect::<Vec<_>>().join(" and "),
+                        env,
+                        if listing.is_empty() { "none" } else { "more than one" },
+                        target.display()
+                    ))
+                }
             }
         }
-    }
+    };
+    let (_, envs, base) = chosen;
+    Ok((envs[env].clone(), base.clone()))
 }
 
 /// GH #296: build-manifest identity — a FRAMED SHA-256 over the
