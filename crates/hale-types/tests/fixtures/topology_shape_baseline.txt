@@ -29,6 +29,7 @@ crates/hale-cli/tests/dna_knowledge.rs#1 d85c9f55fc8db79c
 crates/hale-cli/tests/dna_review.rs#0 b32b366c8225f102
 crates/hale-cli/tests/dna_ui.rs#0 b32b366c8225f102
 crates/hale-cli/tests/doc.rs#0 9e7d0f1b03075df1
+crates/hale-cli/tests/doc.rs#1 2590553145316a57
 crates/hale-cli/tests/effects_manifest.rs#0 760c158cf7baf530
 crates/hale-cli/tests/effects_manifest.rs#1 b3ea2a9358c06ed2
 crates/hale-cli/tests/effects_manifest.rs#2 68987e25a83ab8b0

@@ -7,7 +7,8 @@
 //! attached after the parse to the declaration it precedes: a type, a
 //! record field, an enum variant, a fn (a handler among them) and its
 //! parameters, a locus and its params, a constant, an interface and its
-//! methods, a topic, a role, a surface and its rows. A doc comment
+//! methods, a topic, a role, a surface and its rows, a group, a
+//! constitution and each claim entry (GH #2231). A doc comment
 //! anywhere else documents nothing, and the parse records it as a
 //! [`StrayDoc`] the checker warns at.
 //!
@@ -218,13 +219,25 @@ impl Attach<'_, '_> {
                     r.doc = self.take(&r.method);
                 }
             }
-            TopDecl::RingLayout(_)
-            | TopDecl::Target(_)
-            | TopDecl::Group(_)
-            | TopDecl::Claims(_)
-            | TopDecl::Constitution(_)
-            | TopDecl::Unit(_)
-            | TopDecl::Fleet(_) => {}
+            // GH #2231: the law's vocabulary, as a reviewer reads it: what
+            // a group means, what a constitution promises, and each
+            // claim's sentence of intent
+            TopDecl::Group(g) => g.doc = self.take(&g.name),
+            TopDecl::Constitution(c) => {
+                c.doc = self.take(&c.name);
+                for e in &mut c.entries {
+                    e.doc = self.take(&e.name);
+                }
+            }
+            TopDecl::Claims(cb) => self.claims(cb),
+            TopDecl::RingLayout(_) | TopDecl::Target(_) | TopDecl::Unit(_) | TopDecl::Fleet(_) => {}
+        }
+    }
+
+    /// A `claims { }` block's entries.
+    fn claims(&mut self, cb: &mut ClaimsBlock) {
+        for e in &mut cb.entries {
+            e.doc = self.take(&e.name);
         }
     }
 
@@ -264,6 +277,7 @@ impl Attach<'_, '_> {
                 LocusMember::Fn(f) => self.func(f),
                 LocusMember::Const(c) => c.doc = self.take(&c.name),
                 LocusMember::Type(t) => self.ty(t),
+                LocusMember::Claims(cb) => self.claims(cb),
                 _ => {}
             }
         }
@@ -286,6 +300,52 @@ mod tests {
                 _ => None,
             })
             .expect("the type")
+    }
+
+    /// GH #2231: a group, a constitution and its claims, and a main's
+    /// claims take the docs above them.
+    #[test]
+    fn a_doc_attaches_to_a_group_a_constitution_and_each_claim() {
+        let p = parse(
+            "fn work() -> Int { return 1; }\n/// What works.\ngroup workers = { work };\n\
+             /// The law.\nconstitution Law {\n    /// Quiet.\n    q: forbid reaches(workers, effects(stdio));\n    r: forbid reaches(workers, effects(block));\n}\n\
+             main locus App {\n    params { n: Int = 0; }\n    claims {\n        adopt Law;\n        /// Local.\n        l: forbid reaches(workers, effects(stdio));\n    }\n}\n\
+             fn main() { App { }; }\n",
+        );
+        assert!(p.stray_docs.is_empty(), "{:?}", p.stray_docs);
+        let mut seen = Vec::new();
+        for item in &p.items {
+            match item {
+                TopDecl::Group(g) => seen.push((g.name.name.clone(), g.doc.text().map(str::to_string))),
+                TopDecl::Constitution(c) => {
+                    seen.push((c.name.name.clone(), c.doc.text().map(str::to_string)));
+                    for e in &c.entries {
+                        seen.push((e.name.name.clone(), e.doc.text().map(str::to_string)));
+                    }
+                }
+                TopDecl::Locus(l) => {
+                    for m in &l.members {
+                        if let LocusMember::Claims(cb) = m {
+                            for e in &cb.entries {
+                                seen.push((e.name.name.clone(), e.doc.text().map(str::to_string)));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let want = |n: &str, d: Option<&str>| (n.to_string(), d.map(str::to_string));
+        assert_eq!(
+            seen,
+            vec![
+                want("workers", Some("What works.")),
+                want("Law", Some("The law.")),
+                want("q", Some("Quiet.")),
+                want("r", None),
+                want("l", Some("Local.")),
+            ]
+        );
     }
 
     #[test]

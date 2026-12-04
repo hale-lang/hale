@@ -2101,6 +2101,7 @@ impl Parser {
             may_be_empty,
             span: kw_tok.span.merge(semi.span),
             id: NodeId::NONE,
+            doc: Doc::NONE,
         })
     }
 
@@ -2209,6 +2210,7 @@ impl Parser {
                 name: n.clone(),
                 form,
                 span: n.span.merge(semi.span),
+                doc: Doc::NONE,
             });
         }
         let close = self.expect(TokenKind::RBrace, "}")?;
@@ -2217,6 +2219,7 @@ impl Parser {
             extends,
             entries,
             span: kw.span.merge(close.span),
+            doc: Doc::NONE,
         })
     }
 
@@ -2247,6 +2250,7 @@ impl Parser {
                 name: name.clone(),
                 form,
                 span: name.span.merge(semi.span),
+                doc: Doc::NONE,
             });
         }
         let close = self.expect(TokenKind::RBrace, "}")?;

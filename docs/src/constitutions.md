@@ -82,6 +82,23 @@ group payment_provider = { } may_be_empty;
 - **Built-in `program` Group**: A constitution can reference the built-in `program` group without requiring adopters to declare it. In each adopting entrypoint, `program` resolves to all loci and free functions declared in that entrypoint's own seed.
 - **Testing an Adopting Application**: A test that imports an application still checks the application's law, but judges it as the application's own: `program` means the application's seed (reported as `prog::program` for an import `as prog`), its open groups are the ones the application declares, and each of its claims, inline or adopted, reports as `prog::<claim>`. A test that plays the application's peers does not break the application's law, and a test of an application that breaks its own law still fails. An interface call the application's law reaches dispatches only over the implementations its own seed and the seeds it imports declare: a test that runs a second application beside it, implementing the same interface, does not count that application's handlers against the first one's law. A handler a library the application imports declares is still in its world (even one only the other application builds), and a law the test itself adopts still dispatches over every implementation it imports.
 
+### Documenting the Law
+
+A `///` comment documents a `group`, a `constitution` and each claim, in a constitution or in a main's `claims { }` block. A reviewer reads the law through these, so say what a group means, what a constitution promises, and each claim's intent:
+
+```hale,fragment
+/// The code that charges a card.
+group billing = { Billing };
+
+/// What every deployment promises about money.
+constitution Shop {
+    /// Billing never reaches the research store.
+    tenant_iso: forbid reaches(billing, research);
+}
+```
+
+`hale doc` renders groups and constitutions with their docs, each claim under its constitution or its main locus with its own. A doc is prose and never part of the law: two constitutions whose clauses match are the same law, whatever their docs say.
+
 ### Additive Composition (`extends`)
 
 A constitution can inherit from one or more base constitutions using `extends`:

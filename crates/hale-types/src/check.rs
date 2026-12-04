@@ -1010,7 +1010,8 @@ fn stray_doc_diags(bundle: &Bundle<'_>) -> Vec<Diag> {
                 } else {
                     "this doc comment documents nothing: a `///` comment documents the declaration after it (a \
                      type, a field, a variant, a fn or one of its parameters, a locus or one of its params, a \
-                     constant, an interface, a topic, a role, a surface or one of its rows); write `//` for a \
+                     constant, an interface, a topic, a role, a surface or one of its rows, a group, a \
+                     constitution or one of its claims, a claim of a `claims` block); write `//` for a \
                      comment that documents nothing"
                 }
                 .to_string(),
