@@ -142,7 +142,7 @@ fn top_decl<'a>(d: &'a TopDecl, f: &mut Visit<'_, 'a>) {
             }
         }
         TopDecl::Group(g) => {
-            let GroupDecl { name: n, members, may_be_empty: _, span: _, id: _ } = g;
+            let GroupDecl { name: n, members, may_be_empty: _, span: _, id: _, doc: _ } = g;
             name(n, f);
             for m in members {
                 let GroupMember { segments, glob: _, role: _, span: _ } = m;
@@ -156,7 +156,7 @@ fn top_decl<'a>(d: &'a TopDecl, f: &mut Visit<'_, 'a>) {
         }
         TopDecl::Claims(cb) => claims_block(cb, f),
         TopDecl::Constitution(c) => {
-            let ConstitutionDecl { name: n, extends, entries, span: _ } = c;
+            let ConstitutionDecl { name: n, extends, entries, span: _, doc: _ } = c;
             name(n, f);
             names(extends, f);
             for e in entries {
@@ -275,7 +275,7 @@ fn claims_block<'a>(cb: &'a ClaimsBlock, f: &mut Visit<'_, 'a>) {
 }
 
 fn claim<'a>(c: &'a ClaimDecl, f: &mut Visit<'_, 'a>) {
-    let ClaimDecl { name: n, form, span: _ } = c;
+    let ClaimDecl { name: n, form, span: _, doc: _ } = c;
     name(n, f);
     match form {
         ClaimForm::ForbidReaches { src, dst, via_calls: _, via_bus: _, during, avoiding } => {

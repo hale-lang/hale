@@ -227,11 +227,11 @@ shift_struct!(RpcRoute { text, status, span });
 shift_struct!(RpcSignature { request, response, wire });
 shift_struct!(UnitDecl { name, equation, span, id });
 shift_struct!(UnitEquation { num, den, target, span, id });
-shift_struct!(GroupDecl { name, members, may_be_empty, span, id });
-shift_struct!(ConstitutionDecl { name, extends, entries, span });
+shift_struct!(GroupDecl { name, members, may_be_empty, span, id, doc });
+shift_struct!(ConstitutionDecl { name, extends, entries, span, doc });
 shift_struct!(GroupMember { segments, glob, role, span });
 shift_struct!(ClaimsBlock { entries, adopts, lib_tier, span });
-shift_struct!(ClaimDecl { name, form, span });
+shift_struct!(ClaimDecl { name, form, span, doc });
 
 impl Shift for ClaimForm {
     fn shift(&mut self, d: Move) {

@@ -496,6 +496,8 @@ pub struct GroupDecl {
     pub span: Span,
     /// Snapshot identity, minted after desugar (F.40 1.1b); NONE until then.
     pub id: NodeId,
+    /// GH #2231: the `///` doc comment before it.
+    pub doc: Doc,
 }
 
 /// GH #409: a named, composable claimset.
@@ -508,6 +510,8 @@ pub struct ConstitutionDecl {
     pub extends: Vec<Ident>,
     pub entries: Vec<ClaimDecl>,
     pub span: Span,
+    /// GH #2231: the `///` doc comment before it.
+    pub doc: Doc,
 }
 
 /// One group member: a qualified name (`Triage`, `delta::Triage`)
@@ -585,6 +589,10 @@ pub struct ClaimDecl {
     pub name: Ident,
     pub form: ClaimForm,
     pub span: Span,
+    /// GH #2231: the `///` doc comment before it, a constitution's
+    /// entry or a main's: the claim's sentence of intent. No part of
+    /// the law: a claim's identity is its form's.
+    pub doc: Doc,
 }
 
 /// The claim verbs (#382 build order, phases 1–5).

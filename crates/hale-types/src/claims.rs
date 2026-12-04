@@ -650,6 +650,7 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
                     may_be_empty: false,
                     span: at,
                     id: NodeId::NONE,
+                    doc: hale_syntax::ast::Doc::NONE,
                 }))
             })
         })
