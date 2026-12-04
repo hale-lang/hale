@@ -165,10 +165,10 @@ impl World {
                         match m {
                             LocusMember::Params(pb) => {
                                 for pd in &pb.params {
-                                    if let Some(t) = &pd.ty {
-                                        if let Some(n) = type_name(t) {
-                                            f.params.insert(pd.name.name.clone(), n);
-                                        }
+                                    // the type's locus key, an imported seed's
+                                    // `alias::Name` resolved to its mangled name
+                                    if let Some(n) = pd.ty.as_ref().and_then(|t| self.kept.key_of(t)) {
+                                        f.params.insert(pd.name.name.clone(), n);
                                     }
                                 }
                             }
@@ -198,13 +198,6 @@ impl World {
     }
     fn carries_locus(&self, ty_name: &str) -> bool {
         self.carriers.contains(ty_name)
-    }
-}
-
-fn type_name(t: &TypeExpr) -> Option<String> {
-    match t {
-        TypeExpr::Named { path, .. } => path.segments.last().map(|s| s.name.clone()),
-        _ => None,
     }
 }
 
@@ -1175,7 +1168,11 @@ impl<'a> Walk<'a> {
     fn expr(&mut self, e: &Expr, pos: Position) {
         match e {
             Expr::Struct { path, inits, span, .. } => {
-                let name = path.segments.last().map(|s| s.name.clone()).unwrap_or_default();
+                // the literal's locus by its key: `lib::Outer { … }` is the
+                // imported seed's mangled locus, not a lookup of `Outer`
+                // that finds nothing (an imported holder was never decided)
+                let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+                let name = self.world.kept.key_of_segs(&segs).unwrap_or_default();
                 if let Some(facts) = self.world.loci.get(&name).cloned() {
                     let holder = self.holder_of(&name, pos);
                     for init in inits {

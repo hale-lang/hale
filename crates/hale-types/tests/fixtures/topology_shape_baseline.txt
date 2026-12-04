@@ -316,6 +316,7 @@ crates/hale-codegen/tests/birth_order_trap.rs#0 3e50ffe093718042
 crates/hale-codegen/tests/birth_order_trap.rs#1 4d4bff36781a04c9
 crates/hale-codegen/tests/birth_order_trap.rs#2 4934717cb7a4a110
 crates/hale-codegen/tests/birth_order_trap.rs#3 4934717cb7a4a110
+crates/hale-codegen/tests/borrow_across_import.rs#0 dcae474871a0444a
 crates/hale-codegen/tests/bounded_collections.rs#0 d4275fdcef4d5b13
 crates/hale-codegen/tests/bounded_collections.rs#1 1402781dfcdd604b
 crates/hale-codegen/tests/bounded_collections.rs#10 d09f0f4cf1ed283b
