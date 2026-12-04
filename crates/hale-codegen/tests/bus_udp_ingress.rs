@@ -487,3 +487,39 @@ fn an_empty_datagram_in_the_boot_window_is_counted_as_an_early_drop() {
     assert_eq!(counter(&stderr, "delivered"), 1, "{stderr}");
     assert_eq!(counter(&stderr, "dropped_decode"), 0, "nothing reached a deserializer to be refused:\n{stderr}");
 }
+
+/// GH #2270: one datagram, sent once, whose subscription registers while
+/// the reader is between its lookup (no deserializer yet) and its buffering
+/// of the datagram. The registration's flush finds the buffer still empty;
+/// the reader then buffers the datagram and looks again, finds the
+/// registration and delivers it. It used to wait in the buffer for the
+/// binding's next datagram, which nothing sends here, so the subscriber
+/// printed nothing until it exited. `LOTUS_BUS_TEST_BOOT_HOLD_MS` holds
+/// the registration back past the datagram's arrival, and
+/// `LOTUS_BUS_TEST_BUFFER_STALL_MS` holds the reader between its lookup and
+/// its buffering past the registration.
+#[test]
+fn a_datagram_whose_registration_lands_while_it_is_buffered_is_delivered() {
+    let l = Listener::start_with(
+        "race",
+        SUBSCRIBER,
+        "evt",
+        &[("LOTUS_BUS_TEST_BOOT_HOLD_MS", "1500"), ("LOTUS_BUS_TEST_BUFFER_STALL_MS", "3000")],
+    );
+    let probe = UdpSocket::bind("127.0.0.1:0").expect("probe socket");
+    l.send(&probe, &4242i64.to_le_bytes());
+    assert!(
+        wait_for_line(&l.lines, "got n=4242", Duration::from_secs(10)),
+        "the one datagram was not delivered: it stayed buffered past its registration\nstdout:\n{}",
+        l.lines.lock().unwrap().join("\n")
+    );
+    let (status, _, stderr, out) = l.stop();
+    assert!(status.success(), "{status:?}\nstdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(got(&out), vec!["got n=4242"], "stdout:\n{out}\nstderr:\n{stderr}");
+    // buffered once, in the window the holds open; a send that reached
+    // a slow runner's subscriber after its registration is delivered
+    // directly, which is no loss either
+    assert!(counter(&stderr, "buffered_early") <= 1, "{stderr}");
+    assert_eq!(counter(&stderr, "dropped_early"), 0, "{stderr}");
+    assert_eq!(counter(&stderr, "delivered"), 1, "{stderr}");
+}

@@ -336,12 +336,18 @@ fn sockets_of(pid: u32, proto: &str) -> Vec<Socket> {
         Some(SocketAddrV4::new(Ipv4Addr::from(u32::from_be(ip)), port))
     };
     let table = std::fs::read_to_string(format!("/proc/{pid}/net/{proto}")).unwrap_or_default();
+    // one row per socket, by its inode: the table is the kernel's socket
+    // hash walked across several reads, and a socket made or closed between
+    // two of them can list one already listed again (`a bound UDP socket on
+    // 127.0.0.100, not several: [127.0.0.100:36781, 127.0.0.100:36781]`,
+    // GH #2270)
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
     table
         .lines()
         .skip(1)
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
-            if f.len() > 9 && inodes.contains(f[9]) {
+            if f.len() > 9 && inodes.contains(f[9]) && seen.insert(f[9]) {
                 Some(Socket { local: addr(f[1])?, remote: addr(f[2])?, state: f[3].to_string() })
             } else {
                 None
