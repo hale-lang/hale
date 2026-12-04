@@ -4494,10 +4494,21 @@ main locus App {
    drop the warnings located in a seed the target does not own, and
    keep this one, as `hale build` reports it, at the imported seed's
    publish (GH #2207). The program answers it with a `subscribe` or a
-   transport binding. Rule 9's other two warnings about an imported
-   seed's topic stay that seed's, reported by `build` alone, until
-   how a library declares a topic only some programs subscribe to is
-   decided.
+   transport binding, or the law answers it: a `count
+   subscribers(topic T)` claim in force whose range admits zero
+   (`== 0`, `<= N`, `>= 0`) says T may go unsubscribed, and rule 9
+   does not warn for T. In force are the program's own claims (a
+   `main locus`'s `claims { }` and the constitutions it adopts,
+   through `extends`) and every library's own top-level `claims { }`,
+   which travels with its import, so a library that publishes a topic
+   only some programs hear states `count subscribers(topic T) >= 0`
+   once and quiets every program that imports it. The claim is judged
+   as a claim all the same, so it is a stated law, never a
+   suppression: a subscriber to a topic claimed `== 0` violates it. A
+   range that excludes zero (`>= 1`, `== 1`) answers nothing: the
+   warning stands and the claim is judged as usual. Rule 9's other
+   two warnings about an imported seed's topic stay that seed's,
+   reported by `build` alone.
    Rules 9 and 10 and the dead-receiver rule (7) are judged over
    the bus graph. The graph carries as columns what the walk
    computed: whether a topic is bound to a transport, whether a

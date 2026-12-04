@@ -10154,6 +10154,86 @@ fn bus_graph_laws(rows: &BusLawRows<'_, '_>, diags: &mut Vec<Diag>) {
     diags.extend(Law { rule: RULE_10, eval: check_bus_cycles }.diags(rows));
 }
 
+/// GH #2207 (part 2, the ruling): the wire subjects whose "published
+/// but has no subscriber" a claim in force answers. A `count
+/// subscribers(topic T)` claim whose range admits zero (`== 0`, `<= N`,
+/// `>= 0`) says T may go unsubscribed, so rule 9 does not warn for it:
+/// the program's own claims (a `main locus`'s, and the constitutions it
+/// adopts, through `extends`) and every library's own top-level claims,
+/// which travel with its import. The claim is judged as a claim all the
+/// same (a subscriber to a topic claimed `== 0` violates it), so the
+/// answer is a stated law, never a suppression; a range that excludes
+/// zero (`>= 1`, `== 1`) answers nothing.
+fn rule9_answered_wires(bundle: &Bundle<'_>, top: &TopScope) -> BTreeSet<String> {
+    use hale_syntax::ast::{ClaimDecl, ClaimForm, ConstitutionDecl, CountCmp};
+    let constitutions: BTreeMap<&str, &ConstitutionDecl> = bundle
+        .programs
+        .values()
+        .flat_map(|p| p.items.iter())
+        .filter_map(|d| match d {
+            TopDecl::Constitution(c) => Some((c.name.name.as_str(), c)),
+            _ => None,
+        })
+        .collect();
+    let mut claims: Vec<&ClaimDecl> = Vec::new();
+    let mut adopts: Vec<&str> = Vec::new();
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            match d {
+                TopDecl::Claims(cb) => claims.extend(cb.entries.iter()),
+                TopDecl::Locus(l) if l.is_main => {
+                    for m in &l.members {
+                        if let LocusMember::Claims(cb) = m {
+                            claims.extend(cb.entries.iter());
+                            adopts.extend(cb.adopts.iter().map(|a| a.name.as_str()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    while let Some(name) = adopts.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        if let Some(c) = constitutions.get(name) {
+            claims.extend(c.entries.iter());
+            adopts.extend(c.extends.iter().map(|b| b.name.as_str()));
+        }
+    }
+    let wire_of = |segs: &[String]| -> Option<String> {
+        let key = if segs.len() == 1 {
+            segs[0].clone()
+        } else {
+            bundle.import_renames.iter().find(|(p, _)| p.as_slice() == segs).map(|(_, m)| m.clone())?
+        };
+        match top.symbols.get(&key) {
+            Some(TopSymbol::Topic(info)) if !info.wire_subject.is_empty() => Some(info.wire_subject.clone()),
+            _ => None,
+        }
+    };
+    claims
+        .into_iter()
+        .filter_map(|c| match &c.form {
+            ClaimForm::Count { publishers: false, topic, cmp, n } => {
+                let admits_zero = match cmp {
+                    CountCmp::Eq => *n == 0,
+                    CountCmp::Le => true,
+                    CountCmp::Ge => *n == 0,
+                };
+                if !admits_zero {
+                    return None;
+                }
+                let segs: Vec<String> = topic.segments.iter().map(|s| s.name.clone()).collect();
+                wire_of(&segs)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
     let BusLawRows { bundle, top, entry, bus, placement, .. } = *rows;
     // Closed-world gate: only a complete program (one with an entry,
@@ -10198,6 +10278,10 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
         })
     };
 
+    // GH #2207: a count claim in force that admits no subscriber answers
+    // the published-no-subscriber warning for its topic
+    let answered = rule9_answered_wires(bundle, top);
+
     // 1) Declared topics — the row of their wire subject.
     let mut declared_wires: BTreeSet<&str> = BTreeSet::new();
     for (name, sym) in &top.symbols {
@@ -10222,7 +10306,9 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
         let hub = hub_bound.contains(name.as_str());
         let p = hub || has_pub(row);
         let s = hub || has_sub(row) || stdlib_takes(&info.wire_subject);
-        if p && !s {
+        if p && !s && answered.contains(&info.wire_subject) {
+            // the law says T may go unsubscribed, and judges it as a claim
+        } else if p && !s {
             let span = row.and_then(|r| r.published).unwrap_or(info.span);
             out.push(Violation::warning(
                 RULE_9,

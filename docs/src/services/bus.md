@@ -81,6 +81,17 @@ Subscriptions are declarative: the runtime registers a locus's subscriptions whe
 
 A program (a seed with its own `main locus`) is checked as a closed world: a topic it publishes that nothing in it subscribes to, and that no transport binding carries out, gets a warning that the cells go nowhere. A library checked on its own gets none, because its consumers are elsewhere. A library's topic counts once a program imports it: if the library publishes a topic and the importing program neither subscribes to it nor binds it, `hale check`, `hale verify` and `hale build` all warn, at the library's `publish`. The program answers it with a `subscribe` or a binding.
 
+A topic that's meant to go unheard in some programs is stated as law, with a count claim whose range admits zero subscribers. A library that publishes a topic only some programs subscribe to says so once, in its own top-level `claims { }`, and every program that imports it stops warning:
+
+```hale,fragment
+// in the library: whoever opts in hears it; nobody has to
+claims {
+    refusals_are_optional: count subscribers(topic ExecutionRefused) >= 0;
+}
+```
+
+A program can state it for itself instead, with `count subscribers(topic lib::Optional) == 0;` in its main's `claims { }`. That form is checked as well: if someone later subscribes, the claim fails. A claim that requires a subscriber (`>= 1`) answers nothing: the warning stays, and the claim fails until something subscribes.
+
 ### Dynamic Wildcard Subjects
 
 When a locus computes the target subject at runtime—such as a structured logger targeting `log.<component>`—declare a wildcard pattern in `bus { }` and send to a `String` expression:

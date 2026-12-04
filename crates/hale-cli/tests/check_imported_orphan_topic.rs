@@ -105,3 +105,81 @@ fn the_library_checked_alone_is_a_library() {
     assert!(ok && !out.contains("has no subscriber"), "no entry, no closed world:\n{out}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+// ---- GH #2207 part 2: a count claim answers rule 9 ------------------------
+
+/// The app's main with `claim` in its `claims { }` block, and the issue's
+/// program otherwise (`extra` added to the locus).
+fn app_claiming(claim: &str, extra: &str) -> String {
+    APP.replace("main locus App {\n", &format!("main locus App {{\n    claims {{ {claim} }}\n{extra}"))
+}
+
+fn seed_with(tag: &str, lib: &str, apps: &[(&str, &str)]) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("hale_orphan_import_{}_{}", std::process::id(), tag));
+    let _ = std::fs::remove_dir_all(&d);
+    let mut files: Vec<(String, String)> = vec![("lib/lib.hl".to_string(), lib.to_string())];
+    files.extend(apps.iter().map(|(dir, src)| (format!("{dir}/main.hl"), src.to_string())));
+    for (rel, src) in files {
+        let f = d.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, src).unwrap();
+    }
+    d
+}
+
+/// A `count subscribers(topic T) == 0` in force says T goes unsubscribed:
+/// rule 9 does not warn for it, in any of the three commands.
+#[test]
+fn a_count_claim_admitting_no_subscriber_answers_the_warning() {
+    let d = seed_with("eq0", LIB, &[("app", &app_claiming("quiet: count subscribers(topic lib::Optional) == 0;", ""))]);
+    let app = d.join("app");
+    let bin = d.join("app.bin");
+    for args in [vec!["check"], vec!["verify"], vec!["build", "-o", bin.to_str().unwrap()]] {
+        let (ok, out) = hale(&args, &app);
+        assert!(ok && !out.contains("has no subscriber") && !out.contains("violated"), "{args:?}:\n{out}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The claim is judged as a claim: a subscriber to a topic claimed `== 0`
+/// violates it.
+#[test]
+fn a_subscriber_to_a_topic_claimed_unsubscribed_violates_the_claim() {
+    let src = app_claiming(
+        "quiet: count subscribers(topic lib::Optional) == 0;",
+        "    bus { subscribe lib::Optional as on_note; }\n    fn on_note(n: lib::Note) { println(n.n); }\n",
+    );
+    let d = seed_with("eq0_sub", LIB, &[("app", &src)]);
+    let (ok, out) = hale(&["check"], &d.join("app"));
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(!ok && out.contains("claim `quiet` violated") && out.contains("claim requires == 0"), "{out}");
+}
+
+/// A range that excludes zero answers nothing: rule 9 warns, and the claim
+/// is judged as usual (here nothing subscribes, so it is violated too).
+#[test]
+fn a_count_claim_requiring_a_subscriber_still_warns() {
+    let d = seed_with("ge1", LIB, &[("app", &app_claiming("wanted: count subscribers(topic lib::Optional) >= 1;", ""))]);
+    let (ok, out) = hale(&["check"], &d.join("app"));
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(!ok && out.contains(WARNING) && out.contains("claim `wanted` violated"), "{out}");
+}
+
+/// A library states it once, in its own top-level claims, which travel with
+/// its import: every program importing it is quiet, and the library
+/// verified on its own still holds the claim.
+#[test]
+fn a_librarys_own_claim_quiets_every_importer() {
+    let lib = format!("{LIB}\nclaims {{\n    optional_topic: count subscribers(topic Optional) >= 0;\n}}\n");
+    let other = APP.replace("main locus App", "main locus Other").replace("App { }", "Other { }");
+    let d = seed_with("lib_ge0", &lib, &[("app", APP), ("other", &other)]);
+    for dir in ["app", "other"] {
+        for verb in ["check", "verify"] {
+            let (ok, out) = hale(&[verb], &d.join(dir));
+            assert!(ok && !out.contains("has no subscriber"), "{dir} {verb}:\n{out}");
+        }
+    }
+    let (ok, out) = hale(&["verify"], &d.join("lib"));
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(ok, "the library alone:\n{out}");
+}
