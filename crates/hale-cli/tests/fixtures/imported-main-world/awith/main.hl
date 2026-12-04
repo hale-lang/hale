@@ -1,0 +1,25 @@
+// GH #2255: a breaks its own law, through a library it imports.
+import "../lib/i" as i;
+import "../lib/law" as law;
+import "../lib/himpl" as himpl;
+
+locus AH {
+    fn handle() -> Int {
+        return 0;
+    }
+}
+
+main locus A {
+    params {
+        r: i::Runner = i::Runner { h: himpl::LH { } };
+    }
+    claims {
+        adopt A;
+        a_touches_nothing: bound touching <= 0 on paths from program;
+    }
+}
+
+fn main() {
+    let a = A { };
+    println(to_string(a.r.go()));
+}

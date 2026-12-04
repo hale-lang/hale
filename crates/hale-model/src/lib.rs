@@ -234,7 +234,7 @@ pub mod surface;
 pub use application::{
     AbsorbedEvent, AbsorbedHoleKind, AbsorbedNode, AbsorbedTarget,
     ApplicationModel, Entities, CertificateEvidence, EvidenceRow, EvidenceTable, LabelRow,
-    Analyses, BoundSend, StdlibAbsorption,
+    Analyses, BoundSend, ImportedWorld, StdlibAbsorption,
     VerdictIr, ModelError, ModelHashKind, ModelHeader,
     certificate_row_verdict, document_verdict, DocumentVerdict,
     Relations, WeightRow, MODEL_SEMANTICS_V1, DispatchGate,

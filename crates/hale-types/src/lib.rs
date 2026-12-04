@@ -292,6 +292,7 @@ pub(crate) fn with_identities<R>(bundle: &Bundle<'_>, f: impl FnOnce(&Bundle<'_>
         sources: bundle.sources.clone(),
         target: bundle.target.clone(),
         snapshot,
+        seed_graph: bundle.seed_graph.clone(),
     })
 }
 

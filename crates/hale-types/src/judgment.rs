@@ -616,6 +616,9 @@ pub fn judge_forbid_reaches(
         else {
             continue;
         };
+        // GH #2255: an imported main's law dispatches over its own world.
+        let outside = outside_world(model, row);
+        let foreign = |to: FunctionId, dispatch: bool| dispatch && outside.contains(&to);
         let main = clause_main(row);
         let mut diags: Vec<Diag> = Vec::new();
         // ---- the evaluator's validation pass ----
@@ -1050,6 +1053,9 @@ pub fn judge_forbid_reaches(
                             for (_, kind, i) in items {
                                 if kind == 0 {
                                     let (_, to, step) = &direct[i];
+                                    if foreign(*to, matches!(step, StepIr::Call { dispatch: Some(_), .. })) {
+                                        continue;
+                                    }
                                     edges.push((
                                         V::User(*to),
                                         step.clone(),
@@ -1278,6 +1284,15 @@ pub fn judge_forbid_reaches(
                                             n2,
                                         ) => V::Interior(*ai, *n2),
                                         AbsorbedTarget::User(f2) => {
+                                            // A build's step to another
+                                            // seed's `accept` (an owner
+                                            // the main's own code cannot
+                                            // name) is an alternative like
+                                            // a dispatch's.
+                                            let build = (*ai as usize) >= model.analyses.stdlib_absorption.len();
+                                            if foreign(*f2, dispatch.is_some() || build) {
+                                                continue;
+                                            }
                                             V::User(*f2)
                                         }
                                     };
@@ -1646,6 +1661,25 @@ pub fn judge_forbid_reaches(
         });
     }
     (pre, out)
+}
+
+/// GH #2255: the functions outside the world `row` is judged in. An
+/// imported `main locus`'s clause (inline or adopted, reported as
+/// `alias::claim`) is judged in its own world, so an interface call it
+/// reaches dispatches only over the implementations its seed and the
+/// seeds it imports declare; every other row's world is the program's.
+fn outside_world(model: &ApplicationModel, row: &hale_model::ClaimRow) -> BTreeSet<FunctionId> {
+    if !matches!(row.origin, hale_model::ClaimOrigin::Main | hale_model::ClaimOrigin::Constitution { .. }) {
+        return BTreeSet::new();
+    }
+    let Some((alias, _)) = row.name.split_once("::") else { return BTreeSet::new() };
+    model
+        .analyses
+        .imported_worlds
+        .iter()
+        .find(|w| w.alias == alias)
+        .map(|w| w.outside.iter().copied().collect())
+        .unwrap_or_default()
 }
 
 /// GH #2256: whose main's bindings a clause is judged with. An imported
@@ -3690,6 +3724,8 @@ pub fn judge_bound(
         to: FunctionId,
         in_loop: bool,
         provenance: ProvenanceId,
+        /// An alternative of an interface dispatch (GH #2255).
+        dispatch: bool,
     }
     let mut calls_of: BTreeMap<FunctionId, Vec<CallRow>> =
         BTreeMap::new();
@@ -3702,6 +3738,7 @@ pub fn judge_bound(
             to: c.to,
             in_loop: c.in_loop,
             provenance: c.provenance,
+            dispatch: matches!(c.dispatch, DispatchKind::Interface { .. }),
         });
     }
     for v in calls_of.values_mut() {
@@ -4040,6 +4077,9 @@ pub fn judge_bound(
             bus_holes: &'x BusHoles,
             subjects: &'x [hale_model::Subject],
             topics: &'x [hale_model::Topic],
+            /// GH #2255: the functions outside the row's world, which a
+            /// dispatch it counts through never reaches.
+            outside: &'x BTreeSet<FunctionId>,
             /// GH #2256: the bound adapters' `send`s, in the clause's world.
             bound_sends: &'x [&'x hale_model::BoundSend],
         }
@@ -4175,6 +4215,9 @@ pub fn judge_bound(
                             }
                         } else if kind == 0 {
                             let cr = &direct[i];
+                            if cr.dispatch && cx.outside.contains(&cr.to) {
+                                continue;
+                            }
                             evs.push(Ev::Call {
                                 to: V::User(cr.to),
                                 in_loop: cr.in_loop,
@@ -4281,6 +4324,11 @@ pub fn judge_bound(
                                         V::Interior(ai, *n2)
                                     }
                                     AbsorbedTarget::User(f2) => {
+                                        // A build's step to another
+                                        // seed's `accept` (GH #2255).
+                                        if ai >= cx.builds_from && cx.outside.contains(f2) {
+                                            continue;
+                                        }
                                         V::User(*f2)
                                     }
                                 };
@@ -4484,10 +4532,12 @@ pub fn judge_bound(
             memo.insert(v, res.clone());
             Ok(res)
         }
+        let outside = outside_world(model, row);
         let main = clause_main(row);
         let bound_here: Vec<&hale_model::BoundSend> =
             model.analyses.bound_sends.iter().filter(|b| b.main.as_deref() == main).collect();
         let cx = Ctx {
+            outside: &outside,
             calls_of: &calls_of,
             absorb_of: &absorb_of,
             deliveries_of: &deliveries_of,

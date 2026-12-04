@@ -1,0 +1,10 @@
+// GH #2255: plays awith's peer, running b beside awith. awith's law is judged in awith's
+// own world: b's handler is outside it.
+import ".." as a;
+import "../../b" as b;
+
+fn main() {
+    let x = a::A { };
+    let y = b::B { };
+    println(to_string(x.r.go() + y.r.go()));
+}

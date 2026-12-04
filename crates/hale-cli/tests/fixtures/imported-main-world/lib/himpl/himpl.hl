@@ -1,0 +1,9 @@
+// GH #2255: an implementation in a library a imports, which a builds
+// into its runner: inside a's world.
+import "../x" as x;
+
+locus LH {
+    fn handle() -> Int {
+        return x::touch();
+    }
+}

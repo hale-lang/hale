@@ -1,0 +1,30 @@
+// GH #2255: a web program whose law forbids reaching `x::touch`; its
+// handler, dispatched inside `std::http::Router`, does not.
+import "../lib/law" as law;
+import "../lib/x" as x;
+
+locus Hello {
+    fn handle(ctx: std::http::Context) -> std::http::Response {
+        let n = 0;
+        return std::http::Response { status: 200 + n, content_type: "text/plain", body: "hi" };
+    }
+}
+
+locus Gate {
+    fn probe(r: std::http::Router, req: std::http::Request) -> Int {
+        let resp = r.dispatch(req);
+        return resp.status;
+    }
+}
+
+main locus A {
+    params { g: Gate = Gate { }; }
+    claims { adopt A; }
+}
+
+fn main() {
+    let r = std::http::Router { };
+    r.add("GET", "/", Hello { });
+    let req = std::http::Request { method: "GET", path: "/", body: "" };
+    println(Gate { }.probe(r, req));
+}

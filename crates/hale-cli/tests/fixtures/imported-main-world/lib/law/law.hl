@@ -1,0 +1,7 @@
+import "../x" as x;
+
+group touchy = { x::touch };
+
+constitution A {
+    a_never_touches: forbid reaches(program, touchy);
+}

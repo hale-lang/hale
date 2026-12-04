@@ -1,0 +1,19 @@
+// GH #2255, the control: a seed of its own that adopts the law and runs a
+// and b. Its world is everything it imports, b's handler included.
+import "../a" as a;
+import "../b" as b;
+import "../lib/law" as law;
+
+main locus Both {
+    params {
+        n: Int = 0;
+    }
+    claims { adopt A; }
+}
+
+fn main() {
+    let both = Both { };
+    let x = a::A { };
+    let y = b::B { };
+    println(to_string(both.n + x.r.go() + y.r.go()));
+}

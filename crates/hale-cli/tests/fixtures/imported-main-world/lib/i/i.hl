@@ -1,0 +1,13 @@
+// GH #2255: a shared interface and a runner that dispatches through it
+interface H {
+    fn handle() -> Int;
+}
+
+locus Runner {
+    params {
+        h: H;
+    }
+    fn go() -> Int {
+        return self.h.handle();
+    }
+}

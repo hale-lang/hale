@@ -57,6 +57,24 @@ pub struct Bundle<'a> {
     /// last desugar). Empty on a path that has not minted (a harness
     /// build).
     pub snapshot: crate::snapshot::Snapshot,
+    /// GH #2255: the load's seeds and what each imports, as the loader
+    /// resolved them: what an imported `main locus`'s own world is, which
+    /// its law is judged in. Empty when nothing recorded it (a bundle a
+    /// test built by hand), and then no law's world is narrowed.
+    pub seed_graph: Vec<SeedLib>,
+}
+
+/// One seed of a load ([`Bundle::seed_graph`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SeedLib {
+    /// The library's id, as its declarations are mangled under; empty
+    /// for the entry seed.
+    pub id: String,
+    /// Its declarations, by their names in the merged program: an
+    /// imported seed's mangled, the entry's as written.
+    pub decls: std::collections::BTreeSet<String>,
+    /// The ids of the libraries its own `import`s name.
+    pub imports: std::collections::BTreeSet<String>,
 }
 
 /// One file's slice of the bundle-global offset space.
@@ -87,6 +105,7 @@ impl<'a> Bundle<'a> {
             sources: Vec::new(),
             target: crate::capability::ConfiguredTarget::host(),
             snapshot: crate::snapshot::Snapshot::default(),
+            seed_graph: Vec::new(),
         }
     }
 }

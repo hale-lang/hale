@@ -1,0 +1,25 @@
+// GH #2255: a program whose law forbids reaching `x::touch`; its own
+// handler does not.
+import "../lib/i" as i;
+import "../lib/law" as law;
+
+locus AH {
+    fn handle() -> Int {
+        return 0;
+    }
+}
+
+main locus A {
+    params {
+        r: i::Runner = i::Runner { h: AH { } };
+    }
+    claims {
+        adopt A;
+        a_touches_nothing: bound touching <= 0 on paths from program;
+    }
+}
+
+fn main() {
+    let a = A { };
+    println(to_string(a.r.go()));
+}

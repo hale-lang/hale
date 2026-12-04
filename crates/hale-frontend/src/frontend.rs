@@ -409,6 +409,7 @@ pub fn collect_checkable(
         ImportRenames,
         std::collections::BTreeSet<PathBuf>,
         Vec<hale_syntax::ast::Import>,
+        Vec<hale_types::symbol::SeedLib>,
     ),
     CheckableFailure,
 > {
@@ -511,6 +512,7 @@ pub fn link_checkable(
         ImportRenames,
         std::collections::BTreeSet<PathBuf>,
         Vec<hale_syntax::ast::Import>,
+        Vec<hale_types::symbol::SeedLib>,
     ),
     CheckableFailure,
 > {
@@ -523,7 +525,7 @@ pub fn link_checkable(
     // `check` while `build` (which merges the seed) resolved it.
     let has_imports = programs.values().any(|p| !p.imports.is_empty());
     if !has_imports && programs.len() <= 1 {
-        return Ok((programs, sources, file_bases, Vec::new(), own, Vec::new()));
+        return Ok((programs, sources, file_bases, Vec::new(), own, Vec::new(), Vec::new()));
     }
 
     let union_imports: Vec<hale_syntax::ast::Import> = programs
@@ -704,9 +706,17 @@ pub fn link_checkable(
     // type resolves instead of rendering as `?`.
     hale_types::mangle::apply_qualified_path_renames(&mut program, &renames);
 
+    // GH #2255: the seeds and their imports, for the law of an imported
+    // `main locus`, judged in its own world.
+    let seeds = super::imports::seed_graph(
+        &alias_scopes,
+        &seed_cache,
+        &target_scope,
+        super::imports::declared_names(&program.items[..entry_len]).into_keys(),
+    );
     let mut out: BTreeMap<PathBuf, Program> = BTreeMap::new();
     out.insert(target.to_path_buf(), program);
-    Ok((out, path_sources, file_bases, renames, own, union_imports))
+    Ok((out, path_sources, file_bases, renames, own, union_imports, seeds))
 }
 
 /// GH #408 Phase 0: the bundle's source map, one unit per file of

@@ -1,0 +1,26 @@
+// GH #2255: a peer with no law whose `accept` admits the library's
+// `Runner` and touches.
+import "../lib/i" as i;
+import "../lib/x" as x;
+
+locus BH {
+    fn handle() -> Int {
+        return 0;
+    }
+}
+
+main locus B {
+    params {
+        got: Int = 0;
+    }
+    accept(r: i::Runner) {
+        self.got = x::touch();
+    }
+    run() {
+        i::Runner { h: BH { } };
+    }
+}
+
+fn main() {
+    B { };
+}

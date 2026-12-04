@@ -29,6 +29,32 @@ Claim [751..757] claim `guests_sign_nothing` names group `guests`, which is neve
 Claim [619..625] claim `guests_never_stamp` names group `guests`, which is never declared. Add `group guests = { … };` at the top level.
 --- crates/hale-cli/tests/fixtures/imported-main-claims/seed-missing/chat.hl ---
 Claim [832..838] claim `guests_sign_nothing` names group `guests`, which is never declared. Add `group guests = { … };` at the top level.
+--- crates/hale-cli/tests/fixtures/imported-main-world/a/main.hl ---
+Claim [316..317] unknown constitution `A` — nothing declares it
+Claim [352..360] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+--- crates/hale-cli/tests/fixtures/imported-main-world/aacc/main.hl ---
+Claim [435..436] unknown constitution `A` — nothing declares it
+Claim [471..479] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+--- crates/hale-cli/tests/fixtures/imported-main-world/aadapter/main.hl ---
+Claim [649..650] unknown constitution `A` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-world/abad/main.hl ---
+Claim [318..319] unknown constitution `A` — nothing declares it
+Claim [354..362] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+--- crates/hale-cli/tests/fixtures/imported-main-world/aparam/main.hl ---
+Claim [519..520] unknown constitution `A` — nothing declares it
+Claim [555..563] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+--- crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl ---
+Claim [329..330] unknown constitution `A` — nothing declares it
+Claim [365..373] claim `a_touches_nothing` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+--- crates/hale-cli/tests/fixtures/imported-main-world/hweb/main.hl ---
+Claim [610..611] unknown constitution `A` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-world/hwebbad/main.hl ---
+Claim [550..551] unknown constitution `A` — nothing declares it
+--- crates/hale-cli/tests/fixtures/imported-main-world/lib/law/law.hl ---
+Claim [38..46] group member `x::touch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [21..49] group `touchy` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/imported-main-world/own/main.hl ---
+Claim [288..289] unknown constitution `A` — nothing declares it
 --- crates/hale-cli/tests/fixtures/xseed-bound-adapter/control/main.hl ---
 Claim [408..411] unknown constitution `App` — nothing declares it
 --- crates/hale-cli/tests/fixtures/xseed-bound-adapter/lib/law/law.hl ---

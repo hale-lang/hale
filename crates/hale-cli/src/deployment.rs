@@ -295,7 +295,7 @@ pub fn check_fleet_seed(
         }
     };
     let (linked, linked_bases, renames) = match link {
-        Some((linked, _, bases, renames, _, _)) => (linked, bases, renames),
+        Some((linked, _, bases, renames, _, _, _)) => (linked, bases, renames),
         None => (BTreeMap::new(), Vec::new(), Vec::new()),
     };
     let merged: Vec<&TopDecl> =

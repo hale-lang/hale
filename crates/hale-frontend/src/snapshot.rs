@@ -473,6 +473,8 @@ pub struct Snapshot {
     sources: BTreeMap<PathBuf, String>,
     file_bases: Vec<(u32, PathBuf, u32)>,
     import_renames: ImportRenames,
+    /// GH #2255: [`Bundle::seed_graph`].
+    seed_graph: Vec<hale_types::symbol::SeedLib>,
     /// [`Snapshot::demangler`].
     demangler: OnceCell<hale_types::stdlib_bodies::Demangler>,
     /// The target's own `import`s, as written.
@@ -579,6 +581,7 @@ struct Loaded {
     sources: BTreeMap<PathBuf, String>,
     file_bases: Vec<(u32, PathBuf, u32)>,
     import_renames: ImportRenames,
+    seed_graph: Vec<hale_types::symbol::SeedLib>,
     entry_imports: Vec<Import>,
     unparsed: BTreeMap<PathBuf, Vec<Diag>>,
     unreadable: BTreeMap<PathBuf, String>,
@@ -664,6 +667,7 @@ impl Snapshot {
             sources: BTreeMap::new(),
             file_bases: Vec::new(),
             import_renames,
+            seed_graph: Vec::new(),
             entry_imports: Vec::new(),
             unparsed: BTreeMap::new(),
             unreadable: BTreeMap::new(),
@@ -694,6 +698,7 @@ impl Snapshot {
             sources: loaded.sources,
             file_bases: loaded.file_bases,
             import_renames: loaded.import_renames,
+            seed_graph: loaded.seed_graph,
             demangler: OnceCell::new(),
             entry_imports: loaded.entry_imports,
             source_map: Vec::new(),
@@ -1034,6 +1039,7 @@ impl Snapshot {
                 .collect(),
         );
         b.import_renames = self.import_renames.clone();
+        b.seed_graph = self.seed_graph.clone();
         b.sources = self.source_map.clone();
         b.target = self.config.target.clone();
         b.snapshot = self.identities.clone();
@@ -1617,6 +1623,17 @@ impl Snapshot {
                         d.field(seg.as_bytes());
                     }
                     d.field(mangled.as_bytes());
+                }
+                // GH #2255: the seed graph, which an import can change
+                // without adding a row (an alias already naming its
+                // library), and which decides an imported main's world.
+                d.count(self.seed_graph.len());
+                for seed in &self.seed_graph {
+                    d.field(seed.id.as_bytes());
+                    d.count(seed.imports.len());
+                    for i in &seed.imports {
+                        d.field(i.as_bytes());
+                    }
                 }
                 d.finish()
             },
@@ -2461,7 +2478,7 @@ impl Snapshot {
 fn load_whole_seed(entry: &Path, src: &dyn SourceProvider) -> Result<Loaded, CheckableFailure> {
     let (files, own, programs, sources, file_bases, effects) = parse_checkable(entry, src)?;
     let members = programs.clone();
-    let (programs, sources, file_bases, import_renames, own_files, entry_imports) =
+    let (programs, sources, file_bases, import_renames, own_files, entry_imports, seed_graph) =
         link_checkable(entry, &files, own, programs, sources, file_bases, effects, src)?;
     Ok(Loaded {
         files: own_files.iter().cloned().collect(),
@@ -2471,6 +2488,7 @@ fn load_whole_seed(entry: &Path, src: &dyn SourceProvider) -> Result<Loaded, Che
         sources,
         file_bases,
         import_renames,
+        seed_graph,
         entry_imports,
         unparsed: BTreeMap::new(),
         unreadable: BTreeMap::new(),
@@ -2542,6 +2560,7 @@ fn load_editor(entry: &Path, src: &dyn SourceProvider) -> Result<Loaded, Checkab
             sources,
             file_bases,
             import_renames: Vec::new(),
+            seed_graph: Vec::new(),
             entry_imports: Vec::new(),
             unparsed,
             unreadable,
@@ -2552,7 +2571,7 @@ fn load_editor(entry: &Path, src: &dyn SourceProvider) -> Result<Loaded, Checkab
     // What the members read, kept for a link the import graph refuses.
     let read = (own_files.clone(), sources.clone(), file_bases.clone());
     match link_checkable(seed, &files, own_files, programs, sources, file_bases, effects, src) {
-        Ok((programs, sources, file_bases, import_renames, own_files, entry_imports)) => Ok(Loaded {
+        Ok((programs, sources, file_bases, import_renames, own_files, entry_imports, seed_graph)) => Ok(Loaded {
             files,
             own_files,
             members,
@@ -2560,6 +2579,7 @@ fn load_editor(entry: &Path, src: &dyn SourceProvider) -> Result<Loaded, Checkab
             sources,
             file_bases,
             import_renames,
+            seed_graph,
             entry_imports,
             unparsed,
             unreadable,
@@ -2578,6 +2598,7 @@ fn load_editor(entry: &Path, src: &dyn SourceProvider) -> Result<Loaded, Checkab
                 sources,
                 file_bases,
                 import_renames: Vec::new(),
+                seed_graph: Vec::new(),
                 entry_imports: Vec::new(),
                 unparsed,
                 unreadable,
