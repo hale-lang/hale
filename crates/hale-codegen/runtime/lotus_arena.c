@@ -27864,6 +27864,11 @@ static void lotus_bus_local_dispatch_inbound(lotus_bus_queue_t *queue,
                                              const void *struct_payload,
                                              size_t struct_size);
 static void lotus_bus_early_flush_for_subject(const char *pattern) {
+    /* GH #2270: the registration's store, before this read of each
+     * entry's buffer; the reader fences between its buffering and its
+     * second lookup (`lotus_bus_early_buffer_then_recheck`), so one of
+     * the two sees the other. */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     for (size_t i = 0; i < g_bus_remote_count; i++) {
         lotus_bus_remote_entry_t *e = g_bus_remote_entries[i];
         if (!e->pend_head) continue;
@@ -27929,6 +27934,24 @@ static void lotus_bus_early_buffer(lotus_bus_remote_entry_t *entry,
     entry->pend_bytes += n;
     entry->ctr_buffered_early++;
     pthread_mutex_unlock(&entry->pend_lock);
+}
+
+/* GH #2270 — buffer a pre-registration message, then look again: a
+ * registration that landed between the reader's lookup (none) and the
+ * buffering flushed a buffer still empty, and the message would wait
+ * for the next datagram on the binding (forever, for a peer that sends
+ * one and waits for the answer). The fence pairs with the one in
+ * `lotus_bus_early_flush_for_subject`. Reader thread only. */
+static void lotus_bus_early_buffer_then_recheck(lotus_bus_remote_entry_t *entry,
+                                                const char *wire, size_t n,
+                                                uint64_t origin, uint64_t seq,
+                                                int have_seq)
+{
+    lotus_bus_early_buffer(entry, wire, n, origin, seq, have_seq);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (entry->pend_head && lotus_bus_find_deserializer(entry->subject)) {
+        lotus_bus_early_flush(entry);
+    }
 }
 
 /* GH #468 — teardown: free any never-flushed early messages and
@@ -28709,9 +28732,9 @@ static void lotus_bus_unix_serve(lotus_bus_remote_entry_t *entry) {
                  * seq) pair is captured now so the flushed
                  * NET_DELIVER still pairs with its NET_SEND. */
                 uint64_t ws = lotus_transport_recv_seq(t);
-                lotus_bus_early_buffer(entry, wire_buf, (size_t)n,
-                                       lotus_transport_recv_origin(t),
-                                       ws, ws != 0);
+                lotus_bus_early_buffer_then_recheck(entry, wire_buf, (size_t)n,
+                                                    lotus_transport_recv_origin(t),
+                                                    ws, ws != 0);
                 continue;
             }
             if (entry->pend_head) {
@@ -29176,8 +29199,8 @@ static void *lotus_bus_udp_reader_thread_main(void *arg) {
              * bounded, flushed on first post-registration message
              * or at the exit quiesce. Steady-state relay traffic
              * degrades to counted oldest-first eviction. */
-            lotus_bus_early_buffer(args->entry, wire, (size_t)n,
-                                   w_origin, w_seq, have_wire_seq);
+            lotus_bus_early_buffer_then_recheck(args->entry, wire, (size_t)n,
+                                                w_origin, w_seq, have_wire_seq);
             continue;
         }
         if (args->entry->pend_head) {

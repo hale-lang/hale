@@ -2970,7 +2970,11 @@ acted on. Consequences, all normative:
      counted (`buffered_early` / `dropped_early` in the
      counters dump; an empty message, or one past the cap on
      its own, is never buffered and is counted as dropped) — and flushed FIFO the moment a matching
-     registration lands. A relay-shaped program with no local
+     registration lands, including a registration that lands while the
+     reader is buffering the message: the reader looks again once it
+     has buffered, and flushes what a registration's flush missed
+     (GH #2270; before it, such a message waited for the binding's
+     next one). A relay-shaped program with no local
      subscriber degrades to the old drop behavior at the cap,
      counted instead of silent. Post-boot, a message with no
      registered deserializer remains the documented
