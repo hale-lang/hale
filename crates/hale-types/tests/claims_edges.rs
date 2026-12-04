@@ -1239,6 +1239,16 @@ fn a_recursion_that_carries_no_site_repeats_zero() {
         .find(|m| m.contains("claim `one` violated"))
         .expect("two carriers exceed one");
     assert!(primary.contains("carries 2") && !primary.contains("reachable from itself"), "{primary}");
+    // a carrier that calls itself repeats itself (review of #2265)
+    let src = bound_src(
+        "self.n = model_again(3);",
+        "@effects(is: {llm})\nfn model_again(n: Int) -> Int { if n <= 0 { return 0; } return model_again(n - 1); }",
+    );
+    let primary = diags(&src)
+        .into_iter()
+        .find(|m| m.contains("claim `one` violated"))
+        .expect("a self-recursive carrier is unbounded");
+    assert!(primary.contains("reachable from itself") && primary.contains("`model_again`"), "{primary}");
 }
 
 /// The call through `f` reaches no function value of the program (the

@@ -377,29 +377,31 @@ fn count_dim(
         }
         if let Callee::Resolved(callee) = &edge.callee {
             let mut contrib = Qty::Finite(0);
+            // a call to a declared CARRIER of the budgeted user class
+            // counts one site, a back edge's included
+            let carrier_call = matches!(dim, QuantDim::UserClass(_))
+                && summary.carries.get(callee).map_or(false, |c| c.0 & carrier_mask.0 != 0);
             if path.contains(callee) {
                 // A recursion repeats what its head carries: the back
-                // edge counts nothing here, and the head saturates when
-                // its own count ends above zero. One that carries
-                // nothing repeats zero (`loop x 0 = 0`, the law the
-                // loop arms below state; GH #2264).
+                // edge counts only its own call here (a carrier calling
+                // itself counts), and the head saturates when its count
+                // ends above zero. One that carries nothing repeats zero
+                // (`loop x 0 = 0`, the law the loop arms below state;
+                // GH #2264).
                 recursed.insert(callee.clone());
+                if carrier_call {
+                    contrib = contrib.add(Qty::Finite(1));
+                }
             } else {
                 // #382 phase 3: a call to a declared CARRIER of the
                 // budgeted user class counts one site (loop-nested is
                 // unbounded, like every per-call contributor).
-                if matches!(dim, QuantDim::UserClass(_)) {
-                    let is_carrier = summary
-                        .carries
-                        .get(callee)
-                        .map_or(false, |c| c.0 & carrier_mask.0 != 0);
-                    if is_carrier {
-                        contrib = contrib.add(if edge.loop_depth > 0 {
-                            Qty::Unbounded
-                        } else {
-                            Qty::Finite(1)
-                        });
-                    }
+                if carrier_call {
+                    contrib = contrib.add(if edge.loop_depth > 0 {
+                        Qty::Unbounded
+                    } else {
+                        Qty::Finite(1)
+                    });
                 }
                 let sub = count_dim(
                     summary, callee, dim, fanout_of, carrier_mask,

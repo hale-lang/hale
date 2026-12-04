@@ -378,6 +378,20 @@ fn a_recursion_repeats_what_it_carries() {
         "a recursion that reaches a carrier repeats it: {:?}",
         ds
     );
+    // a carrier that calls itself: the back edge is a carrier call
+    // (review of #2265)
+    let src = "effect llm;\n\
+        @effects(is: {llm})\n\
+        fn model_call(n: Int) -> Int { if n <= 0 { return 0; } return model_call(n - 1); }\n\
+        @budget(llm = 1)\n\
+        fn plan() -> Int { return model_call(3); }\n\
+        fn main() { println(plan()); }";
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|m| m.contains("budget exceeded") && m.contains("unbounded")),
+        "a carrier recursing into itself repeats itself: {:?}",
+        ds
+    );
 }
 
 /// An undeclared class as a budget key is an error with a hint.
