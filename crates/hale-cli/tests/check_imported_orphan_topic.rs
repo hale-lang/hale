@@ -183,3 +183,16 @@ fn a_librarys_own_claim_quiets_every_importer() {
     let _ = std::fs::remove_dir_all(&d);
     assert!(ok, "the library alone:\n{out}");
 }
+
+/// An imported application's main is judged in its own world: a peer's
+/// `count subscribers(topic lib::Optional) >= 0` is the peer's law, not
+/// this program's, so this program's warning stands (review of #2262).
+#[test]
+fn an_imported_applications_claim_answers_nothing_here() {
+    let peer = "import \"../lib\" as lib;\n\nmain locus Peer {\n    claims { peer_optional: count subscribers(topic lib::Optional) >= 0; }\n    params { n: Int = 0; }\n}\n\nfn main() { Peer { }; }\n";
+    let app = APP.replace("import \"../lib\" as lib;\n", "import \"../lib\" as lib;\nimport \"../peer\" as peer;\n");
+    let d = seed_with("peer_claim", LIB, &[("peer", peer), ("app", &app)]);
+    let (ok, out) = hale(&["verify"], &d.join("app"));
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(!ok && out.contains(WARNING), "the app's own orphan, warned however a peer claims it:\n{out}");
+}

@@ -10158,13 +10158,15 @@ fn bus_graph_laws(rows: &BusLawRows<'_, '_>, diags: &mut Vec<Diag>) {
 /// but has no subscriber" a claim in force answers. A `count
 /// subscribers(topic T)` claim whose range admits zero (`== 0`, `<= N`,
 /// `>= 0`) says T may go unsubscribed, so rule 9 does not warn for it:
-/// the program's own claims (a `main locus`'s, and the constitutions it
-/// adopts, through `extends`) and every library's own top-level claims,
-/// which travel with its import. The claim is judged as a claim all the
+/// the program's own claims (its entry `main locus`'s, `entry`, and the
+/// constitutions it adopts, through `extends`) and every library's own
+/// top-level claims, which travel with its import. An imported
+/// application's main is not the program's: its clauses are judged in its
+/// own world (GH #2217), so they answer nothing here. The claim is judged as a claim all the
 /// same (a subscriber to a topic claimed `== 0` violates it), so the
 /// answer is a stated law, never a suppression; a range that excludes
 /// zero (`>= 1`, `== 1`) answers nothing.
-fn rule9_answered_wires(bundle: &Bundle<'_>, top: &TopScope) -> BTreeSet<String> {
+fn rule9_answered_wires(bundle: &Bundle<'_>, top: &TopScope, entry: Option<&LocusDecl>) -> BTreeSet<String> {
     use hale_syntax::ast::{ClaimDecl, ClaimForm, ConstitutionDecl, CountCmp};
     let constitutions: BTreeMap<&str, &ConstitutionDecl> = bundle
         .programs
@@ -10179,18 +10181,15 @@ fn rule9_answered_wires(bundle: &Bundle<'_>, top: &TopScope) -> BTreeSet<String>
     let mut adopts: Vec<&str> = Vec::new();
     for p in bundle.programs.values() {
         for d in &p.items {
-            match d {
-                TopDecl::Claims(cb) => claims.extend(cb.entries.iter()),
-                TopDecl::Locus(l) if l.is_main => {
-                    for m in &l.members {
-                        if let LocusMember::Claims(cb) = m {
-                            claims.extend(cb.entries.iter());
-                            adopts.extend(cb.adopts.iter().map(|a| a.name.as_str()));
-                        }
-                    }
-                }
-                _ => {}
+            if let TopDecl::Claims(cb) = d {
+                claims.extend(cb.entries.iter());
             }
+        }
+    }
+    for m in entry.iter().flat_map(|l| l.members.iter()) {
+        if let LocusMember::Claims(cb) = m {
+            claims.extend(cb.entries.iter());
+            adopts.extend(cb.adopts.iter().map(|a| a.name.as_str()));
         }
     }
     let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -10280,7 +10279,7 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
 
     // GH #2207: a count claim in force that admits no subscriber answers
     // the published-no-subscriber warning for its topic
-    let answered = rule9_answered_wires(bundle, top);
+    let answered = rule9_answered_wires(bundle, top, entry.entry().and_then(|m| m.decl(bundle)));
 
     // 1) Declared topics — the row of their wire subject.
     let mut declared_wires: BTreeSet<&str> = BTreeSet::new();

@@ -4497,9 +4497,11 @@ main locus App {
    transport binding, or the law answers it: a `count
    subscribers(topic T)` claim in force whose range admits zero
    (`== 0`, `<= N`, `>= 0`) says T may go unsubscribed, and rule 9
-   does not warn for T. In force are the program's own claims (a
-   `main locus`'s `claims { }` and the constitutions it adopts,
-   through `extends`) and every library's own top-level `claims { }`,
+   does not warn for T. In force are the program's own claims (its
+   entry `main locus`'s `claims { }` and the constitutions it adopts,
+   through `extends`; an imported application's main is judged in its
+   own world and answers nothing here) and every library's own
+   top-level `claims { }`,
    which travels with its import, so a library that publishes a topic
    only some programs hear states `count subscribers(topic T) >= 0`
    once and quiets every program that imports it. The claim is judged
