@@ -972,11 +972,11 @@ dynamic	<hole>	on main|unresolved declaration `t::Order`
 dynamic	Fwd	on main
 dynamic	__StdHttpRouter	on main
 
-== crates/hale-cli/tests/fleet_model_soundness.rs#d630178c
+== crates/hale-cli/tests/fleet_model_soundness.rs#66be79bd
 root	OmsApp
 row	OmsApp@literal1	OmsApp	main	default
 row	OmsApp@literal1.o	Oms	main	default
-dynamic	Sink	on main	in the seed
+dynamic	Sink_Int	on main	in the seed
 
 == crates/hale-cli/tests/fleet_sign.rs#f8f68f48
 root	ClockApp

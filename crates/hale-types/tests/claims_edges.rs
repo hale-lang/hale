@@ -908,10 +908,12 @@ fn wrapper_effect_and_bound_carriers_resolve() {
 // The fail-closed backstop, for what stays genuinely untypeable
 // =====================================================================
 
-/// An INDEX-result receiver has no declared type at this layer —
-/// the backstop still refuses to certify over it.
+/// An INDEX-result receiver: its element type is the check's answer
+/// (GH #2228), so the walk follows the call to `B::work` and the claim is
+/// violated through it. It used to fail closed; a receiver the check does
+/// not type still does (`claims_typed_receivers`).
 #[test]
-fn an_index_receiver_still_fails_closed() {
+fn an_index_receiver_is_typed_by_the_check() {
     let src = r#"
         locus B { fn work(n: Int) -> Int { return n * 2; } }
         locus A {
@@ -930,11 +932,11 @@ fn an_index_receiver_still_fails_closed() {
     "#;
     let ds = diags(src);
     assert!(
-        ds.iter().any(|m| m.contains("claim `iso` cannot be certified")
-            && m.contains("receiver the compiler cannot type")),
-        "an index receiver must fail closed: {:?}",
+        ds.iter().any(|m| m.contains("claim `iso` violated") && m.contains("`A::go` -> `B::work`")),
+        "an index receiver is the element type's: {:?}",
         ds
     );
+    assert!(!ds.iter().any(|m| m.contains("cannot be certified")), "{:?}", ds);
 }
 
 /// Domain declaration guards: empty and duplicate domains are parse

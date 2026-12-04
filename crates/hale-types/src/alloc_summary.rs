@@ -2559,6 +2559,19 @@ pub fn derive_alloc_summary_over(
     bundle: &crate::symbol::Bundle<'_>,
     views: &crate::view_bindings::OwnedViewColumn,
 ) -> AllocSummary {
+    derive_alloc_summary_over_checked(bundle, views, &crate::typed_bodies::CheckedCalls::default())
+}
+
+/// [`derive_alloc_summary_over`] with what the check resolved that the
+/// walk cannot see from the syntax (`calls`: its `@raise` conversions,
+/// cursors, renderings and method receivers, GH #2228), as the check's
+/// own summary reads them: the whole copy beside the program, to hold
+/// the check's reaching summary to.
+pub fn derive_alloc_summary_over_checked(
+    bundle: &crate::symbol::Bundle<'_>,
+    views: &crate::view_bindings::OwnedViewColumn,
+    calls: &crate::typed_bodies::CheckedCalls,
+) -> AllocSummary {
     let mut identified: Vec<(&Program, &crate::snapshot::Snapshot)> =
         bundle.programs.values().map(|p| (*p, &bundle.snapshot)).collect();
     // The stdlib's analysis copy, with its own identities: a call through
@@ -2568,7 +2581,8 @@ pub fn derive_alloc_summary_over(
     {
         identified.push((program, ids));
     }
-    summarize_identified_over(&identified, &bundle.import_renames, views)
+    summarize_within(&identified, &bundle.import_renames, views, None, calls)
+        .unwrap_or_else(|_| unreachable!("every body of the stdlib's analysis copy is walked without a reach"))
 }
 
 /// The check's allocation summary, which the effect rows, the certificate
@@ -3626,6 +3640,7 @@ pub fn summarize_within(
     let no_cell_copies: BTreeMap<(u32, u32), &'static str> = BTreeMap::new();
     let no_raises: BTreeMap<(u32, u32), String> = BTreeMap::new();
     let no_cursors: BTreeSet<(u32, u32)> = BTreeSet::new();
+    let no_receivers: BTreeMap<(u32, u32), String> = BTreeMap::new();
     let no_renders: BTreeMap<(u32, u32), Vec<String>> = BTreeMap::new();
     let cell_copies: BTreeMap<usize, BTreeMap<(u32, u32), &'static str>> = identified
         .iter()
@@ -3753,6 +3768,11 @@ pub fn summarize_within(
                 .filter(|d| d.universe == SiteUniverse::User && !is_stdlib_copy(ids))
                 .and_then(|d| calls.cursors.get(&d.index))
                 .unwrap_or(&no_cursors),
+            receivers: key
+                .decl
+                .filter(|d| d.universe == SiteUniverse::User && !is_stdlib_copy(ids))
+                .and_then(|d| calls.receivers.get(&d.index))
+                .unwrap_or(&no_receivers),
             renders: key
                 .decl
                 .filter(|d| d.universe == SiteUniverse::User && !is_stdlib_copy(ids))
@@ -6300,6 +6320,10 @@ struct Walker<'a> {
     /// `bounded` or an array, by the callee's span), which the check typed:
     /// each is the collection's `at`, not a method of an untyped receiver.
     cursors: &'a BTreeSet<(u32, u32)>,
+    /// GH #2228: the method receivers the check typed, by the callee's
+    /// span ([`crate::typed_bodies::TypedBody::receivers`]): what a
+    /// receiver this walk cannot type is.
+    receivers: &'a BTreeMap<(u32, u32), String>,
     /// RFC #2035: the template functions each rendering calls, by the
     /// rendered value's span ([`crate::typed_bodies::CheckedCalls::renders`]).
     renders: &'a BTreeMap<(u32, u32), Vec<String>>,
@@ -8137,7 +8161,7 @@ impl<'a> Walker<'a> {
             {
                 Callee::Unresolved("at".to_string())
             }
-            Expr::Field { receiver, name, .. } | Expr::Path2 { receiver, name, .. } => {
+            Expr::Field { receiver, name, span: at, .. } | Expr::Path2 { receiver, name, span: at, .. } => {
                 // #382: a receiver that is a bare ident naming an
                 // IMPORT ALIAS is a qualified free-fn call
                 // (`pay::charge(n)`), not a method receiver. Any
@@ -8177,7 +8201,12 @@ impl<'a> Walker<'a> {
                     // to method calls on loci — which is the idiomatic
                     // way to do I/O in Hale, making `@no_syscall`
                     // decorative outside free-fn code.
-                    self.receiver_type_name(receiver)
+                    // GH #2228: where the syntax does not say (a call's
+                    // result, an `or`-unwrapped one, a branch value, an
+                    // array's element), the type the check gave it
+                    self.receiver_type_name(receiver).or_else(|| {
+                        self.receivers.get(&(at.start.0, at.end.0)).filter(|o| !o.is_empty()).cloned()
+                    })
                 };
                 recv_ty = owner.clone();
                 match owner {
