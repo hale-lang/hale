@@ -129,3 +129,32 @@ fn a_handler_an_adapter_binding_builds_is_inside_the_world() {
     assert!(!ok, "{out}");
     assert!(out.contains("-(dispatches i::H.handle)-> `himpl::LH::handle` -> `x::touch`"), "{out}");
 }
+
+/// A build's step to an owner's `accept` is judged in the main's world
+/// too: a peer whose `accept` admits the library locus the first program
+/// builds is no owner there, and a program whose own `accept` breaks its
+/// law is still refused through the import, `bound` included.
+#[test]
+fn a_peer_s_accept_is_outside_and_the_main_s_own_is_inside() {
+    let (ok, out) = check("bacc");
+    assert!(ok, "{out}");
+    let (ok, out) = check("a/tests/accept_test.hl");
+    assert!(ok, "{out}");
+    let (ok, out) = check("aacc/tests/solo_test.hl");
+    assert!(!ok, "{out}");
+    assert!(out.contains("claim `a::a_never_touches` violated"), "{out}");
+    assert!(out.contains("`a::A::accept` -> `x::touch`"), "{out}");
+    assert!(out.contains("claim `a::a_touches_nothing` violated"), "{out}");
+}
+
+/// `bound` is narrowed only where the main's own world would not count:
+/// a program whose own handler, a library's handler it builds, or a
+/// parameter's fan-out carries the class is refused through the import.
+#[test]
+fn a_bound_still_counts_what_the_main_s_world_carries() {
+    for target in ["abad/tests/both_test.hl", "awith/tests/both_test.hl", "aparam/tests/solo_test.hl"] {
+        let (ok, out) = check(target);
+        assert!(!ok, "{target}:\n{out}");
+        assert!(out.contains("claim `a::a_touches_nothing` violated"), "{target}:\n{out}");
+    }
+}

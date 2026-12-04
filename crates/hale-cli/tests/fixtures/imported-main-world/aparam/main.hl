@@ -22,7 +22,10 @@ main locus A {
     run() {
         println(to_string(run(AH { })));
     }
-    claims { adopt A; }
+    claims {
+        adopt A;
+        a_touches_nothing: bound touching <= 0 on paths from program;
+    }
 }
 
 fn main() {

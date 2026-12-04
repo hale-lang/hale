@@ -85,12 +85,15 @@ crates/hale-cli/tests/fixtures/imported-main-claims/app/main.hl d4275fdcef4d5b13
 crates/hale-cli/tests/fixtures/imported-main-claims/seed-adopt/chat.hl 19d0879d561f9147
 crates/hale-cli/tests/fixtures/imported-main-claims/seed-policy/policy.hl af67c9605fa68550
 crates/hale-cli/tests/fixtures/imported-main-claims/seed/chat.hl 19d0879d561f9147
+crates/hale-cli/tests/fixtures/imported-main-world/a/tests/accept_test.hl 2d94be77bd3c4fd4
 crates/hale-cli/tests/fixtures/imported-main-world/a/tests/both_test.hl 2d94be77bd3c4fd4
+crates/hale-cli/tests/fixtures/imported-main-world/aacc/tests/solo_test.hl 2d94be77bd3c4fd4
 crates/hale-cli/tests/fixtures/imported-main-world/aadapter/tests/solo_test.hl b1e7c383d7515c93
 crates/hale-cli/tests/fixtures/imported-main-world/abad/tests/both_test.hl 2d94be77bd3c4fd4
 crates/hale-cli/tests/fixtures/imported-main-world/aparam/tests/solo_test.hl b1e7c383d7515c93
 crates/hale-cli/tests/fixtures/imported-main-world/awith/tests/both_test.hl 2d94be77bd3c4fd4
 crates/hale-cli/tests/fixtures/imported-main-world/b/main.hl 06fcc894da1f5fb1
+crates/hale-cli/tests/fixtures/imported-main-world/bacc/main.hl 233815a505306410
 crates/hale-cli/tests/fixtures/imported-main-world/hpeer/main.hl 3fb215ecf381c5d6
 crates/hale-cli/tests/fixtures/imported-main-world/hweb/tests/both_test.hl 7ba49c53bd84fd5d
 crates/hale-cli/tests/fixtures/imported-main-world/hwebbad/tests/both_test.hl 7ba49c53bd84fd5d

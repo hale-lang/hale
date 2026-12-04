@@ -1,0 +1,8 @@
+// GH #2255: imports aacc alone; its own `accept` is in its world, so its
+// law is refused through the import as it is alone.
+import ".." as a;
+
+fn main() {
+    let x = a::A { };
+    println(to_string(x.r.go()));
+}

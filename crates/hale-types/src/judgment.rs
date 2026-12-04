@@ -1284,7 +1284,13 @@ pub fn judge_forbid_reaches(
                                             n2,
                                         ) => V::Interior(*ai, *n2),
                                         AbsorbedTarget::User(f2) => {
-                                            if foreign(*f2, dispatch.is_some()) {
+                                            // A build's step to another
+                                            // seed's `accept` (an owner
+                                            // the main's own code cannot
+                                            // name) is an alternative like
+                                            // a dispatch's.
+                                            let build = (*ai as usize) >= model.analyses.stdlib_absorption.len();
+                                            if foreign(*f2, dispatch.is_some() || build) {
                                                 continue;
                                             }
                                             V::User(*f2)
@@ -4318,6 +4324,11 @@ pub fn judge_bound(
                                         V::Interior(ai, *n2)
                                     }
                                     AbsorbedTarget::User(f2) => {
+                                        // A build's step to another
+                                        // seed's `accept` (GH #2255).
+                                        if ai >= cx.builds_from && cx.outside.contains(f2) {
+                                            continue;
+                                        }
                                         V::User(*f2)
                                     }
                                 };

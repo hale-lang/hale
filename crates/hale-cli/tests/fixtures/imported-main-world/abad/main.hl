@@ -13,7 +13,10 @@ main locus A {
     params {
         r: i::Runner = i::Runner { h: AH { } };
     }
-    claims { adopt A; }
+    claims {
+        adopt A;
+        a_touches_nothing: bound touching <= 0 on paths from program;
+    }
 }
 
 fn main() {

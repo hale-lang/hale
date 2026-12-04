@@ -1158,7 +1158,10 @@ Its world is its seed and the seeds that seed imports, transitively,
 as the load resolved them (GH #2255). An interface call its clauses
 reach dispatches only over the implementations that world declares,
 or the stdlib does: one that only the importer, or another imported
-main's seed, declares is no alternative there. `forbid reaches`
+main's seed, declares is no alternative there. The same holds for the
+owner a locus literal's build may bubble to: another seed's `accept`
+admitting a locus the main builds is no owner in the main's world
+(its own `accept` is). `forbid reaches`
 narrows a dispatch at a call site of the program and inside a stdlib
 body (`std::http::Router`'s dispatch to a `RouteHandler`) alike;
 `bound` narrows one at a call site of the program (a stdlib body that

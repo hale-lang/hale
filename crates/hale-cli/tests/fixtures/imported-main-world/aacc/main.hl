@@ -1,0 +1,29 @@
+// GH #2255: a program whose own `accept` admits the `Runner` it builds
+// and touches: it breaks its law through the build.
+import "../lib/i" as i;
+import "../lib/law" as law;
+import "../lib/x" as x;
+
+locus AH {
+    fn handle() -> Int {
+        return 0;
+    }
+}
+
+main locus A {
+    params {
+        r: i::Runner = i::Runner { h: AH { } };
+    }
+    accept(r: i::Runner) {
+        let n = x::touch();
+    }
+    claims {
+        adopt A;
+        a_touches_nothing: bound touching <= 0 on paths from program;
+    }
+}
+
+fn main() {
+    let a = A { };
+    println(to_string(a.r.go()));
+}
