@@ -1,5 +1,7 @@
 //! GH #2264: a `bound` claim says the same of an application checked
-//! alone and of the same application a test imports.
+//! alone and of the same application a test imports. (The application
+//! holds its client as `api::client(…)`, the one way a program holds a
+//! transport, GH #2272.)
 //!
 //! Checked alone, `program` holds the bodies of the api runtime a
 //! `std::api::http::Client` appends, which recurse (`Router::handle`);
@@ -20,22 +22,33 @@ fn touch() -> Int { return 1; }
 
 const APP: &str = r#"import "../lib" as lib;
 
+type Q { n: Int; }
+locus Svc { fn get(q: Q) -> Q { return q; } }
+api Shelf { rpc Svc::get; }
+
 locus Keys {
     fn bearer(role: String) -> String { return ""; }
 }
 
 main locus App {
     params {
-        c: std::api::http::Client = std::api::http::Client { base: "http://127.0.0.1:1", principals: Keys { } };
+        keys: Keys = Keys { };
+        shelf: api::Client = api::client(Shelf, http::Client { base: "http://127.0.0.1:1", principals: self.keys });
     }
     claims {
         never_touches: bound touching <= 0 on paths from program;
+    }
+    fn look() -> Int {
+        return match self.shelf.svc_get(Q { n: 1 }) {
+            ShelfSvcGetOutcome::Result(q) -> q.n,
+            _ -> 0,
+        };
     }
 }
 
 fn main() {
     let a = App { };
-    println(a.c.bearer_for(""));
+    println(a.look());
 }
 "#;
 
@@ -43,7 +56,7 @@ const TEST: &str = r#"import ".." as app;
 
 fn main() {
     let a = app::App { };
-    println(a.c.bearer_for(""));
+    println(a.look());
 }
 "#;
 
@@ -74,14 +87,17 @@ fn a_bound_says_the_same_alone_and_through_a_test() {
     assert!(test_ok && !test.contains("never_touches"), "through the test, the same: {test}");
 }
 
-/// The control: the principals' `bearer` touches, once. Both refuse,
-/// with the same count.
+/// The control: the principals' `bearer` touches. Both refuse, with the
+/// same count.
 #[test]
 fn a_carried_site_is_counted_alone_and_through_a_test() {
     let d = seed("touches", "return to_string(lib::touch());");
     let (alone_ok, alone) = check(&d.join("app"));
     let (test_ok, test) = check(&d.join("app/tests/app_test.hl"));
     let _ = std::fs::remove_dir_all(&d);
-    assert!(!alone_ok && alone.contains("claim `never_touches` violated") && alone.contains("carries 1 `touching`"), "{alone}");
-    assert!(!test_ok && test.contains("claim `app::never_touches` violated") && test.contains("carries 1 `touching`"), "{test}");
+    // `bearer_for` asks the principals once per role, in a loop: the
+    // carrier is reached from inside it, unbounded, on both sides
+    let reached = "carry an unbounded number of `touching` sites (limit 0) — a carrier is reached from inside a loop";
+    assert!(!alone_ok && alone.contains("claim `never_touches` violated") && alone.contains(reached), "{alone}");
+    assert!(!test_ok && test.contains("claim `app::never_touches` violated") && test.contains(reached), "{test}");
 }

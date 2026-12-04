@@ -740,6 +740,9 @@ pub fn client_laws(
     let mut diags = Vec::new();
     // the callee of each call a param's literal is, by where it starts
     let mut sites: BTreeSet<u32> = BTreeSet::new();
+    // the spans of those calls, each refused below: a transport inside one
+    // is that refusal's, not one of its own
+    let mut refused_calls: Vec<Span> = Vec::new();
     for p in programs {
         for d in p.items.iter() {
             let TopDecl::Locus(l) = d else { continue };
@@ -757,6 +760,7 @@ pub fn client_laws(
                             }
                         }
                     }
+                    refused_calls.push(e_span(e));
                     let why = match plan(programs, &shapes, renames, default_surface, param, args) {
                         Err(why) => why,
                         Ok(plan) => {
@@ -790,6 +794,45 @@ pub fn client_laws(
                  `NAME: api::Client = api::client(Surface, http::Client { … });` in its params and call \
                  `self.NAME`'s methods (spec/api.md § Calling a surface)"
                     .to_string(),
+            ));
+        });
+    }
+    // GH #2272: a transport (`http::Client`, `mcp::Client`) is the
+    // second argument of `api::client(…)` and nothing else. The expansion
+    // rewrites every site it builds to the runtime's own name, so a
+    // spelling still written is one no client holds: the runtime that
+    // declares it is appended only to a program that holds a client, so
+    // such a program does not build, and a call on the transport resolved
+    // nowhere, leaving every claim over it judged without it.
+    let imported = |segs: &[&str]| renames.iter().any(|(p, _)| p.iter().map(String::as_str).eq(segs.iter().copied()));
+    for p in programs {
+        hale_syntax::names::for_each_spelled(&p.items, &mut |s| {
+            let hale_syntax::names::Spelled::Path(segs) = s else {
+                return;
+            };
+            let names: Vec<&str> = segs.iter().map(|i| i.name.as_str()).collect();
+            let kind = match names.as_slice() {
+                ["http", "Client"] | ["std", "api", "http", "Client"] => "http",
+                ["mcp", "Client"] | ["std", "api", "mcp", "Client"] => "mcp",
+                _ => return,
+            };
+            let (Some(first), Some(last)) = (segs.first(), segs.last()) else { return };
+            let at = first.span.start.0;
+            if names.len() == 2 && imported(&names)
+                || is_client_runtime_pos(at)
+                || is_client_pos(at)
+                || refused_calls.iter().any(|c| c.start.0 <= at && at < c.end.0)
+            {
+                return;
+            }
+            diags.push(Diag::ty(
+                Span { start: first.span.start, end: last.span.end },
+                format!(
+                    "`{}` is a client's transport, written only as `api::client(…)`'s second argument: hold \
+                     the surface as `NAME: api::Client = api::client(Surface, {kind}::Client {{ … }});` and call \
+                     `self.NAME`'s methods (spec/api.md § Calling a surface)",
+                    names.join("::")
+                ),
             ));
         });
     }

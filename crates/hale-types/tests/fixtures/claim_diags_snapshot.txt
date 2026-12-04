@@ -83,7 +83,13 @@ Claim [1047..1056] claim `no_client` violated: `desks` reaches `effects(client(*
 Claim [383..438] claim `no_client`: the boundary into `effects(client(*))` is crossed by this call
 Claim [2113929443..2113929460] claim `no_client`: the forbidden destination `__ApiClient_Shelf` is declared here
 --- crates/hale-cli/tests/check_bound_alone_and_imported.rs#1 ---
-Claim [285..293] claim `never_touches` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+Claim [414..422] claim `never_touches` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
+--- crates/hale-cli/tests/check_client_transport.rs#1 ---
+Claim [707..720] claim `never_touches` violated: `desks` reaches `effects(touching)` — witness: `Desk::look` -> `__ApiClient_Shelf::svc_get` -(dispatches std::api::Client.call)-> `std::api::http::Client::call` -> `std::api::http::Client::bearer_for` -(dispatches std::api::ClientPrincipals.bearer)-> `Keys::bearer` -> `touch`
+Claim [242..249] claim `never_touches`: the boundary into `effects(touching)` is crossed by this call
+Claim [48..53] claim `never_touches`: the forbidden destination `touch` is declared here
+Claim [772..784] claim `touches_none` violated: paths from `desks` carry an unbounded number of `touching` sites (limit 0) — a carrier is reached from inside a loop in `std::api::http::Client::bearer_for`, so it repeats per iteration
+Claim [1952454492..1952454520] claim `touches_none`: this is the loop-nested carrier
 --- crates/hale-cli/tests/claims_artifact_unknowns.rs#0 ---
 Claim [360..363] claim `iso` violated: `a_side` reaches `b_side` — witness: `A::go` -> `Bridge::hop` -> `B::work`
 Claim [133..147] claim `iso`: the boundary into `b_side` is crossed by this call

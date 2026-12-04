@@ -1,4 +1,4 @@
-//! The `check_cli` integration-test binary: 33 test files of this area, kept
+//! The `check_cli` integration-test binary: 34 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
@@ -21,6 +21,8 @@ mod check_if_let;
 mod check_borrow_lifetime;
 #[path = "check_bound_alone_and_imported.rs"]
 mod check_bound_alone_and_imported;
+#[path = "check_client_transport.rs"]
+mod check_client_transport;
 #[path = "check_entry_decisions.rs"]
 mod check_entry_decisions;
 #[path = "check_entry_consumers.rs"]
