@@ -1303,6 +1303,16 @@ is what lets one entrypoint satisfy different claimsets in different
 environments: it cannot write two conflicting `adopt` lines, but it
 can be checked twice.
 
+`--env <name>` reads the manifest that declares `[environments.<name>]`,
+the one `--matrix` reads, not the nearest `hale.toml` (GH #2221). Every
+manifest at or above the target is read, and one that does not declare
+the environment is passed over, so a program with a manifest of its own
+(for its `[deps]`) is bound by the workspace's environment, as the
+matrix binds it. Where several manifests on the way declare it, the one
+whose `entrypoints` list the target binds it; when more than one lists
+it, or none does, the command is refused as ambiguous rather than one
+picked. The base is that manifest's `[claims]`.
+
 `[claims] base` is what makes "an environment may add law, never drop
 it" true of the mechanism rather than only of `extends` — every
 evaluation carries the base by construction. A workspace declaring
