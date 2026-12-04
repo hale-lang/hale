@@ -10099,6 +10099,31 @@ fn check_duplicate_members(programs: &[&Program], diags: &mut Vec<Diag>) {
 
 /// Rule 9, the orphan bus topic.
 const RULE_9: RuleId = RuleId::registered("semantics/placement", "9");
+
+// Rule 9's words, which its warnings are spelled from and
+// [`is_bus_wiring_advisory`] recognizes the published-unsubscribed one by.
+const RULE_9_TOPIC: &str = "bus topic `";
+const RULE_9_SUBJECT: &str = "bus subject `";
+const PUBLISHED_UNSUBSCRIBED: &str = "` is published but has no subscriber";
+const SUBSCRIBED_UNPUBLISHED: &str = "` is subscribed but never published";
+const DEAD_WIRING: &str = "` is declared but neither published nor subscribed";
+
+/// GH #2207: whether `d` is rule 9's warning that a topic or subject is
+/// published and nothing in the program subscribes to it. Rule 9 judges
+/// the whole program's wiring (a closed world), so the cells going
+/// nowhere are the program's wherever the publish is, an imported seed
+/// included, and the program answers it (a `subscribe`, a transport
+/// binding). `hale check` and `hale verify` drop the advisories located
+/// in a seed the target does not own (`retain_owned_advisories`); this
+/// one they keep, as `hale build` reports it. How a library declares a
+/// topic it publishes for only some programs is #2207's open second
+/// half; until it is decided, rule 9's other two warnings about an
+/// imported seed's topics stay the imported seed's.
+pub fn is_bus_wiring_advisory(d: &Diag) -> bool {
+    !d.is_error()
+        && (d.message.starts_with(RULE_9_TOPIC) || d.message.starts_with(RULE_9_SUBJECT))
+        && d.message.contains(PUBLISHED_UNSUBSCRIBED)
+}
 /// Rule 10, bus cycles.
 const RULE_10: RuleId = RuleId::registered("semantics/placement", "10");
 
@@ -10202,10 +10227,8 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
                 RULE_9,
                 span,
                 format!(
-                    "bus topic `{}` is published but has no subscriber — \
-                     the cells go nowhere. Add a `subscribe` for it, bind it \
-                     to a transport, or drop the publish.",
-                    name
+                    "{RULE_9_TOPIC}{name}{PUBLISHED_UNSUBSCRIBED} — the cells go nowhere. Add a \
+                     `subscribe` for it, bind it to a transport, or drop the publish."
                 ),
             ));
         } else if s && !p {
@@ -10214,21 +10237,15 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
                 RULE_9,
                 span,
                 format!(
-                    "bus topic `{}` is subscribed but never published — its \
-                     handler can't fire. Add a `publish` for it, bind it to a \
-                     transport, or drop the subscription.",
-                    name
+                    "{RULE_9_TOPIC}{name}{SUBSCRIBED_UNPUBLISHED} — its handler can't fire. Add a \
+                     `publish` for it, bind it to a transport, or drop the subscription."
                 ),
             ));
         } else if !p && !s {
             out.push(Violation::warning(
                 RULE_9,
                 info.span,
-                format!(
-                    "bus topic `{}` is declared but neither published nor \
-                     subscribed — it's dead wiring.",
-                    name
-                ),
+                format!("{RULE_9_TOPIC}{name}{DEAD_WIRING} — it's dead wiring."),
             ));
         }
     }
@@ -10247,10 +10264,8 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
                 RULE_9,
                 span,
                 format!(
-                    "bus subject `\"{}\"` is published but has no subscriber — \
-                     the cells go nowhere. Add a `subscribe`, bind it to a \
-                     transport, or drop the publish.",
-                    k
+                    "{RULE_9_SUBJECT}\"{k}\"{PUBLISHED_UNSUBSCRIBED} — the cells go nowhere. Add a \
+                     `subscribe`, bind it to a transport, or drop the publish."
                 ),
             ));
         } else if s && !p {
@@ -10259,10 +10274,8 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
                 RULE_9,
                 span,
                 format!(
-                    "bus subject `\"{}\"` is subscribed but never published — \
-                     its handler can't fire. Add a `publish`, bind it to a \
-                     transport, or drop the subscription.",
-                    k
+                    "{RULE_9_SUBJECT}\"{k}\"{SUBSCRIBED_UNPUBLISHED} — its handler can't fire. Add a \
+                     `publish`, bind it to a transport, or drop the subscription."
                 ),
             ));
         }

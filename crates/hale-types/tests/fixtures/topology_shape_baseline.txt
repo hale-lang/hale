@@ -9,6 +9,9 @@ crates/hale-cli/tests/api_drain_asan.rs#0 4e731e8f18dc6795
 crates/hale-cli/tests/api_drive.rs#13 e2910604a2b817eb
 crates/hale-cli/tests/api_drive.rs#14 30b1d0d65de847c9
 crates/hale-cli/tests/check_arg_parsing.rs#0 f428caff9d863411
+crates/hale-cli/tests/check_imported_orphan_topic.rs#0 7093c5def34c98c0
+crates/hale-cli/tests/check_imported_orphan_topic.rs#1 8d95b6ed57982b91
+crates/hale-cli/tests/check_imported_orphan_topic.rs#2 aed31b077761ddc3
 crates/hale-cli/tests/check_subscriber_torn_down.rs#0 96987c574cdc8df7
 crates/hale-cli/tests/check_tcp_substrate.rs#0 d02979ceff0a9187
 crates/hale-cli/tests/check_tcp_substrate.rs#1 d02979ceff0a9187

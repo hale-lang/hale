@@ -810,6 +810,14 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.q	Q	main	default
 
+== crates/hale-cli/tests/check_imported_orphan_topic.rs#d924f063
+root	App
+row	App@literal1	App	main	default
+
+== crates/hale-cli/tests/check_imported_orphan_topic.rs#de7ef19d
+root	App
+row	App@literal1	App	main	default
+
 == crates/hale-cli/tests/check_subscriber_torn_down.rs#9325c3b8
 row	Empire@main1	Empire	main	default
 

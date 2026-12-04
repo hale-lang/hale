@@ -4480,6 +4480,15 @@ main locus App {
    surface reaches handlers, not topics.) The closed-
    world gate is why this is skipped for library seeds (no `main`):
    their consumers are downstream, out of the bundle. (GH #18 #4.)
+   *Published with no subscriber* is the program's whichever seed
+   declares and publishes the topic: `hale check` and `hale verify`
+   drop the warnings located in a seed the target does not own, and
+   keep this one, as `hale build` reports it, at the imported seed's
+   publish (GH #2207). The program answers it with a `subscribe` or a
+   transport binding. Rule 9's other two warnings about an imported
+   seed's topic stay that seed's, reported by `build` alone, until
+   how a library declares a topic only some programs subscribe to is
+   decided.
    Rules 9 and 10 and the dead-receiver rule (7) are judged over
    the bus graph. The graph carries as columns what the walk
    computed: whether a topic is bound to a transport, whether a

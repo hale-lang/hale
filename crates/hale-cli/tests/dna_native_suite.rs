@@ -1170,8 +1170,18 @@ fn dna_core_host_operations_api_verify_clean() {
         // The one finding allowed, in the core: the reveal rule's warning
         // at a Postgres site that waits on `pq` taking a `Credential`
         // (spec/semantics.md § "`@sealed` and a revealed secret").
+        //
+        // And rule 9's warning, in the host and the API, that the core's
+        // workflow runtime publishes `ExecutionRefused` and nothing there
+        // subscribes: `hale build` has always said so, and `check` and
+        // `verify` say it too since GH #2207 (part 1). The runtime
+        // publishes it for a program that opts in to refusals (the
+        // workflow recovery test subscribes); how a library declares a
+        // topic only some programs subscribe to is #2207's second half.
         let deferred = |l: &&&str| {
-            target == "dna/core" && l.contains("warning:") && l.contains("Deferred: `pq` takes a `std::secret::Credential`")
+            (target == "dna/core" && l.contains("warning:") && l.contains("Deferred: `pq` takes a `std::secret::Credential`"))
+                || ((target == "dna/host" || target == "dna/api")
+                    && l.contains("warning: bus topic `dna::ExecutionRefused` is published but has no subscriber"))
         };
         let others: Vec<&&str> = findings.iter().filter(|l| !deferred(l)).collect();
         // `verify` exits 1 on any finding, the deferral too; with none it
@@ -1182,7 +1192,7 @@ fn dna_core_host_operations_api_verify_clean() {
     }
     assert!(
         failed.is_empty(),
-        "hale verify must report zero findings on dna/core (but the pq deferral), dna/host, dna/host/verb, dna/operations and dna/api.\n{}",
+        "hale verify must report zero findings on dna/core (but the pq deferral), dna/host, dna/host/verb, dna/operations and dna/api (but the ExecutionRefused deferral).\n{}",
         failed.join("\n")
     );
 }

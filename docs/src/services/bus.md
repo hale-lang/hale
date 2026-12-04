@@ -79,6 +79,8 @@ Every locus declares its bus inputs and outputs inside a `bus { }` block:
 
 Subscriptions are declarative: the runtime registers a locus's subscriptions when it is constructed (before `birth()`) and deregisters them automatically when it dissolves. Short-lived subscribers (such as per-connection loci) reuse subscription table slots as they dissolve, and any queued messages addressed to a dissolved subscriber are dropped rather than delivered to a subsequent occupant of that slot. (Note: `String` routing keys registered by dynamic subscribers remain interned until process exit.)
 
+A program (a seed with its own `main locus`) is checked as a closed world: a topic it publishes that nothing in it subscribes to, and that no transport binding carries out, gets a warning that the cells go nowhere. A library checked on its own gets none, because its consumers are elsewhere. A library's topic counts once a program imports it: if the library publishes a topic and the importing program neither subscribes to it nor binds it, `hale check`, `hale verify` and `hale build` all warn, at the library's `publish`. The program answers it with a `subscribe` or a binding.
+
 ### Dynamic Wildcard Subjects
 
 When a locus computes the target subject at runtime—such as a structured logger targeting `log.<component>`—declare a wildcard pattern in `bus { }` and send to a `String` expression:
