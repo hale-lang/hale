@@ -13041,6 +13041,7 @@ row	~.proposals	__lib_dna__core___knowledge__IdeaRows	main	inherited
 == dna/tests/law_in_force_test.hl
 root	App
 row	App@literal1	App	main	default
+row	App@literal1.receipts	__lib_dna__core___journal__FileReceipts	main	default
 shared	App@literal1.journal	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	App@literal1.v	__lib_dna__core___verification__HaleVerification #1d6c0fd7
 shared	dynamic	sites in core #da73b722
@@ -15682,6 +15683,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/workspace_test.hl
 root	App
 row	App@literal1	App	main	default
+row	App@literal1.git	__lib_dna__core___workspace__LocalGit	main	default
 -- App@literal1.gate	__lib_dna__core___workspace__MutationGateway
 row	~	__lib_dna__core___workspace__MutationGateway	main	default
 row	~.leases	__lib_dna__core___journal__MemLeases	main	inherited

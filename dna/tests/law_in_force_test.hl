@@ -44,15 +44,18 @@ fn logged() -> String {
 main locus App {
     params {
         journal: dna::Journal = dna::MemJournal { };
+        // the verification holds the receipts by name: they are `self`'s,
+        // so they outlive it (GH #2259)
+        receipts: dna::FileReceipts = dna::FileReceipts { };
         v: dna::HaleVerification = dna::HaleVerification { };
     }
     run() {
         let root = dna::scratch_root("law-in-force");
         std::io::fs::mkdir(root + "/wt") or discard;
-        let receipts = dna::FileReceipts { dir: root + "/evidence" };
+        self.receipts = dna::FileReceipts { dir: root + "/evidence" };
         self.v = dna::HaleVerification {
             hale_bin: toolchain(),
-            receipts: receipts,
+            receipts: self.receipts,
             scratch: root + "/scratch",
         };
         std::io::fs::write_file(root + "/wt/main.hl", BARE) or discard;
@@ -70,7 +73,7 @@ main locus App {
 
         // the Board ratifies the practice as law
         let doc = "{\"kind\": \"practice\", \"name\": \"standard/logs-are-structured\", \"text\": \"logs are structured\", \"law\": true}";
-        let digest = "sha256:" + receipts.store(doc);
+        let digest = "sha256:" + self.receipts.store(doc);
         let p = self.journal.append(
             self.journal.revision(),
             "knowledge.proposed",
@@ -95,7 +98,7 @@ main locus App {
         while i < self.journal.revision() {
             let e = self.journal.read(i);
             if e.kind == "evidence.check" && e.entity == "cand1" {
-                said = receipts.read(std::json::find_string_field(e.body, "output_digest"));
+                said = self.receipts.read(std::json::find_string_field(e.body, "output_digest"));
             }
             i = i + 1;
         }
