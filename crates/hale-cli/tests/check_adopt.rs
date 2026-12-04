@@ -146,3 +146,54 @@ fn adopting_into_a_program_with_no_main_locus_is_refused() {
     assert!(ok, "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// GH #2229: the source names the stdlib's constitution by its path, as
+/// the flag and an environment do: `adopt std::law::Standard;` in a
+/// main's `claims`, and `extends std::law::Standard` in a constitution
+/// the main adopts. Both were parse errors.
+#[test]
+fn the_source_adopts_and_extends_the_standard_law_by_its_path() {
+    let adopting = |text: &str, line: &str| text.replace("main locus App {\n", &format!("main locus App {{\n    claims {{ {line} }}\n"));
+    let d = seed("src_adopt", &adopting(BARE, "adopt std::law::Standard;"), None);
+    let (ok, out) = check(&d, &[]);
+    assert!(!ok && out.matches(VIOLATED).count() == 1, "{out}");
+    // with the flag as well, one adoption
+    let (ok, out) = check(&d, &["--adopt", "std::law::Standard"]);
+    assert!(!ok && out.matches(VIOLATED).count() == 1 && !out.contains("declared by two"), "{out}");
+    let _ = std::fs::remove_dir_all(&d);
+
+    let extending = format!("constitution Mine extends std::law::Standard {{ }}\n\n{}", adopting(BARE, "adopt Mine;"));
+    let d = seed("src_extends", &extending, None);
+    let (ok, out) = check(&d, &[]);
+    assert!(!ok && out.matches(VIOLATED).count() == 1, "the base's clause is the derived one's: {out}");
+    let _ = std::fs::remove_dir_all(&d);
+
+    let d = seed("src_logged", &adopting(&logged(), "adopt std::law::Standard;"), None);
+    let (ok, out) = check(&d, &[]);
+    assert!(ok, "{out}");
+    let _ = std::fs::remove_dir_all(&d);
+
+    // a name the stdlib does not declare is the check's, at the name
+    let d = seed("src_unknown", &adopting(BARE, "adopt std::law::Lenient;"), None);
+    let (ok, out) = check(&d, &[]);
+    assert!(!ok && out.contains("main.hl:14:20:") && out.contains("unknown constitution `std::law::Lenient`") && out.contains("Did you mean `std::law::Standard`?"), "{out}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Another seed's constitution is named bare across the import, so a path
+/// that is not the stdlib's is refused at the parse; and the parse resumes
+/// at `main locus`, not at `locus`, so a main's `claims` block is not then
+/// reported as one in a locus that is not `main`.
+#[test]
+fn a_path_that_is_not_the_stdlibs_is_refused_with_no_cascade() {
+    let src = format!(
+        "constitution Mine extends pol::Base {{ }}\n\n{}",
+        BARE.replace("main locus App {\n", "main locus App {\n    claims { adopt Mine; }\n")
+    );
+    let d = seed("pol_path", &src, None);
+    let (ok, out) = check(&d, &[]);
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(!ok && out.contains("`pol::Base`: a constitution another seed declares is named bare across the import (`Base`)"), "{out}");
+    assert!(!out.contains("is only valid inside `main locus`"), "no recovery cascade: {out}");
+    assert_eq!(out.matches("parse error").count(), 1, "{out}");
+}

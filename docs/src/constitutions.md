@@ -111,7 +111,7 @@ constitution Standard {
 }
 ```
 
-You can adopt `std::law::Standard` in source (`claims { adopt std::law::Standard; }`) or enforce it from the command line without editing source files using `--adopt`:
+You can adopt `std::law::Standard` in source (`claims { adopt std::law::Standard; }`), build your own base law on it (`constitution Mine extends std::law::Standard { … }`, so its clauses stay the stdlib's instead of a copy that drifts), or enforce it from the command line without editing source files using `--adopt`:
 
 ```sh
 hale check apps/front --adopt std::law::Standard

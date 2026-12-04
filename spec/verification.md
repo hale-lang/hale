@@ -1276,6 +1276,15 @@ program that adopts none loads and checks nothing more. A `std::…`
 name the module does not declare is refused by name, with the ones it
 does. Its diagnostics point into that source as `/<stdlib>/law.hl`.
 
+The source names one by the same path (GH #2229): `adopt
+std::law::Standard;` in a main's `claims { }` is the flag, and
+`constitution Mine extends std::law::Standard { … }` composes its
+clauses into `Mine` as any base's are. Either loads the module as the
+flag does, and a name it does not declare is the check's unknown
+constitution, at the name. Only the stdlib's constitution takes a
+path: another seed's is named bare across the import (`extends Base`),
+and `extends pol::Base` is a parse error saying so.
+
 | Constitution | Clauses |
 |---|---|
 | `std::law::Standard` | `logs_structured: forbid reaches(program, effects(stdio)) avoiding std::log::*;`: a program writes to standard output or standard error only through its logger (#1591). The stdlib's own lines are written through `std::log` (a binding that cannot be realized before the process exits, a role naming nobody, a listener's `ready_signal`), so a served program is judged by its own writes. |
