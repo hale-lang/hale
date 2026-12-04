@@ -69,7 +69,7 @@ main.hl:26:5: type error: claim `books_only_through_payments` violated: `storefr
 
 ### Policy Seeds and Group Vocabulary
 
-In a multi-binary repository, place shared constitutions and `group` declarations in a **policy seed** (a library directory with no `main locus`). Each binary entrypoint imports the policy seed and writes `adopt <Name>;` inside its `main locus`.
+In a multi-binary repository, place shared constitutions and `group` declarations in a **policy seed** (a library directory with no `main locus`). Each binary entrypoint imports the policy seed and writes `adopt <Name>;` inside its `main locus`. The import is there so the law's names resolve. A policy seed whose groups name another seed's declarations (`group client = { dep::* }`) imports that seed too, and a program that never builds those loci or uses their topics carries no codec for their payloads.
 
 When a constitution is adopted, its claims are evaluated against the adopting entrypoint's own closed world:
 

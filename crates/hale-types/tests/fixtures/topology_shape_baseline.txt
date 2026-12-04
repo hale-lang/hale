@@ -1347,6 +1347,7 @@ crates/hale-codegen/tests/placement_occurrences.rs#1 708cddf2a741ec06
 crates/hale-codegen/tests/placement_where_async_io.rs#0 7968a029a235efa8
 crates/hale-codegen/tests/placement_where_async_io.rs#5 29cb7a9bf8940ba1
 crates/hale-codegen/tests/placement_where_async_io.rs#6 7968a029a235efa8
+crates/hale-codegen/tests/policy_seed_no_code.rs#0 af5f0197dea01e7f
 crates/hale-codegen/tests/pool_affinity.rs#0 54e51064089beefc
 crates/hale-codegen/tests/portable_subset.rs#0 538b1364817465e5
 crates/hale-codegen/tests/portable_subset.rs#1 24d144539c4d28a6
