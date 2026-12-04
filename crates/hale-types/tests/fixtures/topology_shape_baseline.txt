@@ -594,6 +594,7 @@ crates/hale-codegen/tests/coop_to_pinned_mid_program.rs#0 3471490db01e7f45
 crates/hale-codegen/tests/coop_to_pinned_mid_program.rs#1 c1914eccfca77565
 crates/hale-codegen/tests/corpus_check_build_agreement.rs#1 863a8e9ea6961ef7
 crates/hale-codegen/tests/corpus_check_build_agreement.rs#2 ba66c5564ddfca68
+crates/hale-codegen/tests/corpus_check_build_agreement.rs#3 056c5c2605f6f600
 crates/hale-codegen/tests/cross_locus_from_method.rs#0 c220408c0fd812b7
 crates/hale-codegen/tests/cross_locus_from_method.rs#1 ed15842c6ab8690b
 crates/hale-codegen/tests/cross_locus_from_method.rs#3 80dd0ad2937056de

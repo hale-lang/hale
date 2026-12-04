@@ -4930,4 +4930,13 @@ fn main() {
 }
 "#;
     assert_eq!(build_and_run_probe(wider, "gh2204_wider"), Ok("1s2\n7\n1s2\n4\n".to_string()), "{wider}");
+    // the literal in a generic fn: its specialization's walk evaluates the
+    // default again, and lowering the specialization reads that walk's
+    // row, though the template's walk already holds the call's plain one
+    let in_generic = r#"fn wrap<U>(x: U) -> U { return x; }
+type Box { n: Int = wrap(1); }
+fn make<T>(x: T) -> Int { let b = Box { }; return b.n; }
+fn main() { println(make(1)); println(make("s")); }
+"#;
+    assert_eq!(build_and_run_probe(in_generic, "gh2204_in_generic"), Ok("1\n1\n".to_string()), "{in_generic}");
 }

@@ -1981,7 +1981,9 @@ pub struct TypingRecord {
 #[derive(Debug, Clone, Default)]
 pub struct WalkGenericCalls {
     calls: Vec<(NodeId, NodeId, Typed<GenericCall>)>,
-    specialized: Vec<(NodeId, Vec<Ty>, NodeId, Typed<GenericCall>)>,
+    /// the last field: whether a body held the call before the walk, whose
+    /// site then stays where it was
+    specialized: Vec<(NodeId, Vec<Ty>, NodeId, Typed<GenericCall>, bool)>,
     defaults: Vec<(NodeId, Vec<u32>, Option<Vec<Ty>>, NodeId, Typed<GenericCall>)>,
     monomorphs: Vec<Monomorph>,
 }
@@ -2072,9 +2074,13 @@ impl TypingRecord {
             }
             for (args, calls) in &now.specialized_generic_calls {
                 let had = before.as_ref().and_then(|b| b.specialized_generic_calls.iter().find(|(a, _)| a == args));
+                // a specialization's row is its own, kept by (body,
+                // specialization, call) even where the call's plain row is
+                // held: a generic fn's specialized walk evaluates the default
+                // again, and lowering it reads this row
                 for (call, row) in calls {
-                    if !held(call) && had.map_or(true, |(_, h)| !h.contains_key(call)) {
-                        generic.specialized.push((NodeId(*decl), args.clone(), NodeId(*call), row.clone()));
+                    if had.map_or(true, |(_, h)| !h.contains_key(call)) {
+                        generic.specialized.push((NodeId(*decl), args.clone(), NodeId(*call), row.clone(), held(call)));
                     }
                 }
             }
@@ -2138,8 +2144,12 @@ impl TypingRecord {
         for (body, call, row) in kept.calls {
             self.generic_call(body, call, row);
         }
-        for (body, args, call, row) in kept.specialized {
+        for (body, args, call, row, held) in kept.specialized {
+            let site = self.sites.get(&call.0).copied();
             self.specialized_generic_call(body, args, call, row);
+            if let (true, Some(site)) = (held, site) {
+                self.sites.insert(call.0, site);
+            }
         }
         for (body, invocations, specialization, call, row) in kept.defaults {
             self.default_generic_call(body, &invocations, specialization, call, row);
