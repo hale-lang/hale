@@ -196,3 +196,15 @@ fn an_imported_applications_claim_answers_nothing_here() {
     let _ = std::fs::remove_dir_all(&d);
     assert!(!ok && out.contains(WARNING), "the app's own orphan, warned however a peer claims it:\n{out}");
 }
+
+/// A library's `>= 0` over a topic nothing declares is still refused, at
+/// the claim: a claim that can only hold asks the check for no model, and
+/// one naming no topic is not one of those.
+#[test]
+fn a_librarys_claim_over_an_undeclared_topic_is_refused() {
+    let lib = format!("{LIB}\nclaims {{\n    optional_topic: count subscribers(topic Nope) >= 0;\n}}\n");
+    let d = seed_with("lib_unknown", &lib, &[("app", APP)]);
+    let (ok, out) = hale(&["check"], &d.join("app"));
+    let _ = std::fs::remove_dir_all(&d);
+    assert!(!ok && out.contains("claim `optional_topic` names topic `Nope`, which is never declared"), "{out}");
+}
