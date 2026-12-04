@@ -2868,6 +2868,9 @@ domain	pinned:App@literal1.s
 row	App@literal1	App	main	default
 row	App@literal1.s	Sub	pinned:App@literal1.s	entry	off owner
 
+== crates/hale-codegen/tests/corpus_check_build_agreement.rs#249031ed
+row	Holder@main1	Holder	main	default
+
 == crates/hale-codegen/tests/cross_locus_from_method.rs#11769517
 shared	Caller@main1	Caller #3e6a56f6
 
@@ -5338,6 +5341,11 @@ root	App
 row	App@literal1	App	main	default
 row	Producer@main2	Producer	main	default
 row	Sub@main1	Sub	main	default
+
+== crates/hale-codegen/tests/seam_strict_baseline.rs#35c31ba5
+root	App
+row	App@entry	App	main	default
+row	App@entry.w	Worker	main	default
 
 == crates/hale-codegen/tests/self_containing_locus.rs#4ea4d0ba
 shared	Holder@main1	Holder #5d65043f

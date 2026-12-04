@@ -1969,6 +1969,21 @@ pub struct TypingRecord {
     /// default's evaluation path, for the walk's owner to keep
     /// ([`Self::take_walk_scoped_exprs`]).
     walk_scoped_exprs: Vec<(NodeId, ExprScope, (u32, u32, u8, u64), Ty)>,
+    /// The generic calls the last closed walk instantiated, for the
+    /// walk's owner to keep ([`Self::take_walk_generic_calls`]).
+    walk_generic_calls: WalkGenericCalls,
+}
+
+/// What a closed walk instantiated, for its owner to keep (GH #2204):
+/// the generic calls it recorded (plain, specialized, and in a params
+/// default's evaluation), by the body that recorded them, and the
+/// specializations it added.
+#[derive(Debug, Clone, Default)]
+pub struct WalkGenericCalls {
+    calls: Vec<(NodeId, NodeId, Typed<GenericCall>)>,
+    specialized: Vec<(NodeId, Vec<Ty>, NodeId, Typed<GenericCall>)>,
+    defaults: Vec<(NodeId, Vec<u32>, Option<Vec<Ty>>, NodeId, Typed<GenericCall>)>,
+    monomorphs: Vec<Monomorph>,
 }
 
 /// The record as an open walk found it, kept for what the walk writes
@@ -2039,6 +2054,49 @@ impl TypingRecord {
                 })
             })
             .collect();
+        // GH #2204: and the generic calls it instantiated, with their
+        // specializations, which the owner keeps too: lowering evaluates
+        // the default where the literal is and finds its generic call's
+        // row by the call, so a row the undo dropped left a default
+        // `wrap(1)` with nothing to build from. A call some body already
+        // held before the walk keeps that row (a default is one
+        // expression whatever literal evaluates it).
+        let held = |call: &u32| matches!(undo.sites.get(call), Some(Some(_)));
+        let mut generic = WalkGenericCalls::default();
+        for (decl, before) in &undo.bodies {
+            let Some(now) = self.bodies.get(decl) else { continue };
+            for (call, row) in &now.generic_calls {
+                if !held(call) && before.as_ref().map_or(true, |b| !b.generic_calls.contains_key(call)) {
+                    generic.calls.push((NodeId(*decl), NodeId(*call), row.clone()));
+                }
+            }
+            for (args, calls) in &now.specialized_generic_calls {
+                let had = before.as_ref().and_then(|b| b.specialized_generic_calls.iter().find(|(a, _)| a == args));
+                for (call, row) in calls {
+                    if !held(call) && had.map_or(true, |(_, h)| !h.contains_key(call)) {
+                        generic.specialized.push((NodeId(*decl), args.clone(), NodeId(*call), row.clone()));
+                    }
+                }
+            }
+            for d in &now.default_calls {
+                let had = before.as_ref().and_then(|b| {
+                    b.default_calls.iter().find(|h| h.invocations == d.invocations && h.specialization == d.specialization)
+                });
+                for (call, row) in &d.calls {
+                    if had.map_or(true, |h| !h.calls.contains_key(call)) {
+                        generic.defaults.push((
+                            NodeId(*decl),
+                            d.invocations.clone(),
+                            d.specialization.clone(),
+                            NodeId(*call),
+                            row.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        generic.monomorphs = self.monomorphs.rows[undo.monomorphs.min(self.monomorphs.rows.len())..].to_vec();
+        self.walk_generic_calls = generic;
         let converted: Vec<_> = undo
             .conversion_sites
             .iter()
@@ -2063,6 +2121,29 @@ impl TypingRecord {
         put_back(&mut self.conversion_sites, undo.conversion_sites);
         self.monomorphs.truncate(undo.monomorphs);
         converted
+    }
+
+    /// The generic calls the last closed walk instantiated, taken.
+    pub fn take_walk_generic_calls(&mut self) -> WalkGenericCalls {
+        std::mem::take(&mut self.walk_generic_calls)
+    }
+
+    /// GH #2204: keep what a closed walk instantiated
+    /// ([`Self::take_walk_generic_calls`]): its specializations, and each
+    /// call's row where the walk recorded it.
+    pub fn keep_generic_calls(&mut self, kept: WalkGenericCalls) {
+        for m in kept.monomorphs {
+            self.monomorphs.insert(m);
+        }
+        for (body, call, row) in kept.calls {
+            self.generic_call(body, call, row);
+        }
+        for (body, args, call, row) in kept.specialized {
+            self.specialized_generic_call(body, args, call, row);
+        }
+        for (body, invocations, specialization, call, row) in kept.defaults {
+            self.default_generic_call(body, &invocations, specialization, call, row);
+        }
     }
 
     /// The expression rows the last closed walk recorded on a default's
@@ -3238,5 +3319,19 @@ mod tests {
         assert_eq!(kept, vec![(site(11), "New".to_string())], "only the site the record did not hold, still held");
         assert!(record.monomorphs.of(NodeId(60), &[Ty::Prim(PrimType::Float)]).is_none());
         assert_eq!(record.monomorphs.named("f_Int").map(|m| m.template), Some(NodeId(60)));
+        // GH #2204: what the walk instantiated is handed to its owner: the
+        // call no body held before (41, not 40, which `other` held) and
+        // the specializations it added
+        let generic = record.take_walk_generic_calls();
+        let calls: Vec<(NodeId, NodeId)> = generic.calls.iter().map(|(b, c, _)| (*b, *c)).collect();
+        assert_eq!(calls, vec![(fresh, NodeId(41))]);
+        let names: Vec<&str> = generic.monomorphs.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["f_Float", "f_Int"]);
+        record.keep_generic_calls(generic);
+        assert_eq!(record.sites.get(&41).copied(), Some(fresh.0));
+        assert_eq!(record.sites.get(&40).copied(), Some(other.0), "a call held before the walk stays where it was");
+        assert!(record.monomorphs.of(NodeId(60), &[Ty::Prim(PrimType::Float)]).is_some());
+        assert!(record.monomorphs.of(NodeId(61), &[Ty::Prim(PrimType::Int)]).is_some());
+        assert!(record.take_walk_generic_calls().calls.is_empty(), "taken once");
     }
 }

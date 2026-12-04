@@ -22437,6 +22437,10 @@ impl<'a> Checker<'a> {
             for (body, scope, key, ty) in self.typed.take_walk_scoped_exprs() {
                 self.typed.scoped_key(body, &scope, key, ty);
             }
+            // and its generic calls with their specializations (GH #2204):
+            // lowering builds a default's `wrap(1)` from the call's row
+            let generic = self.typed.take_walk_generic_calls();
+            self.typed.keep_generic_calls(generic);
             self.locals.closed = closed;
             if let (Some(seen), Some(at)) = (&mut self.expr_types, seen) {
                 seen.truncate(at);

@@ -4891,3 +4891,43 @@ fn an_assignment_in_a_monomorph_has_its_target_s_type() {
         "hale_cb_monomorph_place_built",
     );
 }
+
+/// GH #2204: a generic fn called in a record field's default checked
+/// clean and the build refused it ("this call has no typed-body row: the
+/// checker did not walk it"). The checker types a default at each literal
+/// that leaves it, in a walk whose rows it discards (they are not the
+/// caller's), and the generic call's row and its specialization went with
+/// them. They are kept now, as the walk's conversions are: a call in a
+/// default is one expression whatever literal evaluates it.
+#[test]
+fn a_generic_call_in_a_field_default_builds() {
+    // the issue's program, with a literal that evaluates the default
+    let issue = r#"fn wrap<T>(x: T) -> T { return x; }
+type Box { n: Int = wrap(1); }
+fn main() { let b = Box { }; println(b.n); }
+"#;
+    assert_eq!(build_and_run_probe(issue, "gh2204_issue"), Ok("1\n".to_string()), "{issue}");
+    // two specializations, a generic call nested in another, the default
+    // evaluated in two bodies, under a nested literal's default, and in a
+    // locus's params default
+    let wider = r#"fn wrap<T>(x: T) -> T { return x; }
+fn first<A, B>(a: A, b: B) -> A { return a; }
+type Box { n: Int = wrap(1); s: String = wrap("s"); m: Int = first(wrap(2), "x"); }
+type Outer { b: Box = Box { }; k: Int = 3; }
+locus Holder {
+    params { b: Box = Box { }; o: Outer = Outer { }; }
+    fn show() -> String { return to_string(self.b.n) + self.b.s + to_string(self.o.b.m); }
+}
+fn other() -> Int { let b = Box { n: 5 }; return b.n + b.m; }
+fn main() {
+    let b = Box { };
+    println(b.n, b.s, b.m);
+    println(other());
+    let h = Holder { };
+    println(h.show());
+    let o = Outer { };
+    println(o.b.n + o.k);
+}
+"#;
+    assert_eq!(build_and_run_probe(wider, "gh2204_wider"), Ok("1s2\n7\n1s2\n4\n".to_string()), "{wider}");
+}

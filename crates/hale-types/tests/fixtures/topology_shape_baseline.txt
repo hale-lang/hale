@@ -592,6 +592,8 @@ crates/hale-codegen/tests/coop_pool_run_dispatch.rs#0 eb44488d65f234d9
 crates/hale-codegen/tests/coop_pool_run_dispatch.rs#1 e70821f584d132f2
 crates/hale-codegen/tests/coop_to_pinned_mid_program.rs#0 3471490db01e7f45
 crates/hale-codegen/tests/coop_to_pinned_mid_program.rs#1 c1914eccfca77565
+crates/hale-codegen/tests/corpus_check_build_agreement.rs#1 863a8e9ea6961ef7
+crates/hale-codegen/tests/corpus_check_build_agreement.rs#2 ba66c5564ddfca68
 crates/hale-codegen/tests/cross_locus_from_method.rs#0 c220408c0fd812b7
 crates/hale-codegen/tests/cross_locus_from_method.rs#1 ed15842c6ab8690b
 crates/hale-codegen/tests/cross_locus_from_method.rs#3 80dd0ad2937056de
@@ -1435,6 +1437,7 @@ crates/hale-codegen/tests/seam_strict_baseline.rs#5 f199d7e07893d3b2
 crates/hale-codegen/tests/seam_strict_baseline.rs#6 fc108151efb4f5e9
 crates/hale-codegen/tests/seam_strict_baseline.rs#7 61e3af46692728a3
 crates/hale-codegen/tests/seam_strict_baseline.rs#8 6c6a99ba9ce10aac
+crates/hale-codegen/tests/seam_strict_baseline.rs#9 7d5a5b54fec3903b
 crates/hale-codegen/tests/self_containing_locus.rs#2 36d6cde9e9cbbdd1
 crates/hale-codegen/tests/self_containing_locus.rs#3 d2feb059c03c4831
 crates/hale-codegen/tests/self_containing_locus.rs#4 3b2673645848918f
