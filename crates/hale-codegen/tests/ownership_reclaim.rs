@@ -1,4 +1,4 @@
-//! The `ownership_reclaim` integration-test binary: 28 test files of this area, kept
+//! The `ownership_reclaim` integration-test binary: 29 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
@@ -11,6 +11,8 @@ mod accept_interface;
 mod arena_oom_is_loud;
 #[path = "birth_order_trap.rs"]
 mod birth_order_trap;
+#[path = "borrow_across_import.rs"]
+mod borrow_across_import;
 #[path = "closure_recovery_events.rs"]
 mod closure_recovery_events;
 #[path = "closure_resets_per_epoch.rs"]

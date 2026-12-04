@@ -9,8 +9,9 @@ use std::fs;
 /// `///` doc comments on the lines directly above a declaration
 /// (decorator lines like `@hot` may sit between); the generator
 /// renders every public top-level declaration — fns, loci (with
-/// their params and documented methods), types, topics, interfaces,
-/// consts — as Markdown (default, stdout or `-o`) or JSON records.
+/// their params, documented methods and claims), types, topics,
+/// interfaces, consts, groups and constitutions (with their claims) —
+/// as Markdown (default, stdout or `-o`) or JSON records.
 /// Names starting with `__` are internal and skipped. A file that
 /// doesn't parse is reported and skipped (exit 1).
 pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
@@ -718,6 +719,9 @@ pub(crate) fn doc_entries_for(
                                 ),
                             });
                         }
+                        // GH #2231: a main's claims, each with its
+                        // sentence of intent
+                        LocusMember::Claims(cb) => members.extend(doc_claims(src, cb.adopts.iter(), &cb.entries)),
                         _ => {}
                     }
                 }
@@ -873,8 +877,52 @@ pub(crate) fn doc_entries_for(
                     members: Vec::new(),
                 });
             }
+            // GH #2231: the law's vocabulary is documented as it is
+            // read: what a group means, what a constitution promises,
+            // and each of its claims
+            TopDecl::Group(g) => {
+                out.push(DocEntry {
+                    kind: "group",
+                    name: g.name.name.clone(),
+                    signature: doc_spelled(src, g.span, || format!("group {}", g.name.name)),
+                    doc: doc_comment_above(src, g.name.span.start.as_usize()),
+                    members: Vec::new(),
+                });
+            }
+            TopDecl::Constitution(c) => {
+                let mut sig = format!("constitution {}", c.name.name);
+                if !c.extends.is_empty() {
+                    let bases: Vec<&str> = c.extends.iter().map(|b| b.name.as_str()).collect();
+                    sig.push_str(&format!(" extends {}", bases.join(", ")));
+                }
+                out.push(DocEntry {
+                    kind: "constitution",
+                    name: c.name.name.clone(),
+                    signature: sig,
+                    doc: doc_comment_above(src, c.name.span.start.as_usize()),
+                    members: doc_claims(src, std::iter::empty(), &c.entries),
+                });
+            }
             _ => {}
         }
+    }
+    out
+}
+
+/// GH #2231: a claims list as members: each `adopt` line, then each
+/// claim as written with the `///` doc above it.
+fn doc_claims<'a>(
+    src: &str,
+    adopts: impl Iterator<Item = &'a hale_syntax::ast::Ident>,
+    entries: &[hale_syntax::ast::ClaimDecl],
+) -> Vec<DocMember> {
+    let mut out: Vec<DocMember> =
+        adopts.map(|a| DocMember { signature: format!("adopt {};", a.name), doc: String::new() }).collect();
+    for e in entries {
+        out.push(DocMember {
+            signature: doc_spelled(src, e.span, || format!("{}: …;", e.name.name)),
+            doc: doc_comment_above(src, e.name.span.start.as_usize()),
+        });
     }
     out
 }

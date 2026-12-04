@@ -194,7 +194,7 @@ locus Queries {
 > [!WARNING]
 > **Borrow Lifetime and Thread Constraints**
 > `hale check` enforces two invariants on every borrowed locus handle:
-> 1. **Must outlive holder**: You cannot store a function's local `let` binding or a bus handler's payload into a persistent child of `self`, return a literal that borrows `self.<field>` or a local `let`, or store an inner-block `let` into an outer binding. The sole exception is a borrowed handle read exclusively inside the holder's `birth()` hook.
+> 1. **Must outlive holder**: You cannot store a function's local `let` binding or a bus handler's payload into a persistent child of `self`, return a literal that borrows `self.<field>` or a local `let`, or store an inner-block `let` into an outer binding. This holds whichever seed declares the holder: an imported `lib::Outer { inner: i }` is refused exactly as a local `Outer { inner: i }` is. The sole exception is a borrowed handle read exclusively inside the holder's `birth()` hook.
 > 2. **Must stay on the same thread/pool**: Passing a handle across pools (e.g., borrowing a `main`-pool locus inside an `io`-pool locus) is rejected at compile time unless the target is a synchronized `@form` (`sync = serialized`). Bus messages copy values (`String`, structs) into the receiver's storage; to pass a collection from a handler to a child, copy the elements into the child's own `@form(vec)` inside `birth()`.
 
 ### Replacing a Locus Field (Break-Before-Make)

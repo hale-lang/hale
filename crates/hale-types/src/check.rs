@@ -1010,7 +1010,8 @@ fn stray_doc_diags(bundle: &Bundle<'_>) -> Vec<Diag> {
                 } else {
                     "this doc comment documents nothing: a `///` comment documents the declaration after it (a \
                      type, a field, a variant, a fn or one of its parameters, a locus or one of its params, a \
-                     constant, an interface, a topic, a role, a surface or one of its rows); write `//` for a \
+                     constant, an interface, a topic, a role, a surface or one of its rows, a group, a \
+                     constitution or one of its claims, a claim of a `claims` block); write `//` for a \
                      comment that documents nothing"
                 }
                 .to_string(),
@@ -22450,6 +22451,10 @@ impl<'a> Checker<'a> {
             for (body, scope, key, ty) in self.typed.take_walk_scoped_exprs() {
                 self.typed.scoped_key(body, &scope, key, ty);
             }
+            // and its generic calls with their specializations (GH #2204):
+            // lowering builds a default's `wrap(1)` from the call's row
+            let generic = self.typed.take_walk_generic_calls();
+            self.typed.keep_generic_calls(generic);
             self.locals.closed = closed;
             if let (Some(seen), Some(at)) = (&mut self.expr_types, seen) {
                 seen.truncate(at);

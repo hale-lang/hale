@@ -1,4 +1,4 @@
-//! The `bus_topics` integration-test binary: 26 test files of this area, kept
+//! The `bus_topics` integration-test binary: 27 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
@@ -47,6 +47,8 @@ mod placement_occurrences;
 mod publish_in_or_arm;
 #[path = "replica_keys.rs"]
 mod replica_keys;
+#[path = "policy_seed_no_code.rs"]
+mod policy_seed_no_code;
 #[path = "serializer_shape.rs"]
 mod serializer_shape;
 #[path = "sleep_drains_bus.rs"]

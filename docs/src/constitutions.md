@@ -69,7 +69,7 @@ main.hl:26:5: type error: claim `books_only_through_payments` violated: `storefr
 
 ### Policy Seeds and Group Vocabulary
 
-In a multi-binary repository, place shared constitutions and `group` declarations in a **policy seed** (a library directory with no `main locus`). Each binary entrypoint imports the policy seed and writes `adopt <Name>;` inside its `main locus`.
+In a multi-binary repository, place shared constitutions and `group` declarations in a **policy seed** (a library directory with no `main locus`). Each binary entrypoint imports the policy seed and writes `adopt <Name>;` inside its `main locus`. The import is there so the law's names resolve. A policy seed whose groups name another seed's declarations (`group client = { dep::* }`) imports that seed too, and a program that never builds those loci or uses their topics carries no codec for their payloads.
 
 When a constitution is adopted, its claims are evaluated against the adopting entrypoint's own closed world:
 
@@ -81,6 +81,23 @@ group payment_provider = { } may_be_empty;
 
 - **Built-in `program` Group**: A constitution can reference the built-in `program` group without requiring adopters to declare it. In each adopting entrypoint, `program` resolves to all loci and free functions declared in that entrypoint's own seed.
 - **Testing an Adopting Application**: A test that imports an application still checks the application's law, but judges it as the application's own: `program` means the application's seed (reported as `prog::program` for an import `as prog`), its open groups are the ones the application declares, and each of its claims, inline or adopted, reports as `prog::<claim>`. A test that plays the application's peers does not break the application's law, and a test of an application that breaks its own law still fails. An interface call the application's law reaches dispatches only over the implementations its own seed and the seeds it imports declare: a test that runs a second application beside it, implementing the same interface, does not count that application's handlers against the first one's law. A handler a library the application imports declares is still in its world (even one only the other application builds), and a law the test itself adopts still dispatches over every implementation it imports.
+
+### Documenting the Law
+
+A `///` comment documents a `group`, a `constitution` and each claim, in a constitution or in a main's `claims { }` block. A reviewer reads the law through these, so say what a group means, what a constitution promises, and each claim's intent:
+
+```hale,fragment
+/// The code that charges a card.
+group billing = { Billing };
+
+/// What every deployment promises about money.
+constitution Shop {
+    /// Billing never reaches the research store.
+    tenant_iso: forbid reaches(billing, research);
+}
+```
+
+`hale doc` renders groups and constitutions with their docs, each claim under its constitution or its main locus with its own. A doc is prose and never part of the law: two constitutions whose clauses match are the same law, whatever their docs say.
 
 ### Additive Composition (`extends`)
 
@@ -111,7 +128,7 @@ constitution Standard {
 }
 ```
 
-You can adopt `std::law::Standard` in source (`claims { adopt std::law::Standard; }`) or enforce it from the command line without editing source files using `--adopt`:
+You can adopt `std::law::Standard` in source (`claims { adopt std::law::Standard; }`), build your own base law on it (`constitution Mine extends std::law::Standard { … }`, so its clauses stay the stdlib's instead of a copy that drifts), or enforce it from the command line without editing source files using `--adopt`:
 
 ```sh
 hale check apps/front --adopt std::law::Standard
@@ -144,6 +161,8 @@ Verify a single entrypoint under a target environment or check the entire deploy
 hale check apps/front --env dev    # Checks apps/front with Shop + ShopDev
 hale check --matrix                # Checks every (entrypoint, environment) pair
 ```
+
+`--env` reads the `hale.toml` that declares the environment, the workspace manifest `--matrix` reads, wherever you run it from. A program with a `hale.toml` of its own for its `[deps]` is still checked, built and run under the workspace's environments. If two manifests above a program both declare the environment, the one that lists the program in its `entrypoints` wins, and `--env` refuses when that doesn't settle it.
 
 Key matrix rules ([Claims & the Law](./claims.md#binding-a-constitution-to-a-deployment-target)):
 

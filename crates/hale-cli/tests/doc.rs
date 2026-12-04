@@ -177,3 +177,54 @@ fn unit_dialect_declarations_render_as_written() {
     assert_eq!(sig("WireStamp").1, "type WireStamp = Time in us");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// GH #2231: the law's vocabulary is documented. A `///` on a `group`, a
+/// `constitution`, a constitution's claim and a main's claim is read, not
+/// warned at as documenting nothing, and `hale doc` renders each with its
+/// doc.
+const LAW_SRC: &str = r#"fn work() -> Int { return 1; }
+
+/// The code that does the work.
+group workers = { work };
+
+/// The program's law: the workers never print.
+constitution Law {
+    /// The workers never print.
+    workers_quiet: forbid reaches(workers, effects(stdio));
+}
+
+main locus App {
+    params { n: Int = 0; }
+    claims {
+        adopt Law;
+        /// Nor do they block.
+        never_block: forbid reaches(workers, effects(block));
+    }
+}
+
+fn main() { App { }; }
+"#;
+
+#[test]
+fn groups_constitutions_and_claims_are_documented() {
+    let dir = std::env::temp_dir().join(format!("hale_doc_test_{}_law", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let f = dir.join("app.hl");
+    std::fs::write(&f, LAW_SRC).expect("write");
+    let check = Command::new(env!("CARGO_BIN_EXE_hale")).arg("check").arg(&f).output().expect("run check");
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(check.status.success() && !stderr.contains("doc comment"), "every `///` documents something: {stderr}");
+    let out = Command::new(env!("CARGO_BIN_EXE_hale")).arg("doc").arg(&f).output().expect("run doc");
+    let md = String::from_utf8_lossy(&out.stdout).to_string();
+    let json = Command::new(env!("CARGO_BIN_EXE_hale")).arg("doc").arg("--json").arg(&f).output().expect("run doc");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(md.contains("### workers\n\n```hale\ngroup workers = { work };\n```\n\nThe code that does the work."), "{md}");
+    assert!(md.contains("### Law\n\n```hale\nconstitution Law\n```\n\nThe program's law: the workers never print."), "{md}");
+    assert!(md.contains("- `workers_quiet: forbid reaches(workers, effects(stdio));` — The workers never print."), "{md}");
+    assert!(md.contains("- `adopt Law;`"), "{md}");
+    assert!(md.contains("- `never_block: forbid reaches(workers, effects(block));` — Nor do they block."), "{md}");
+    let v: serde_json::Value = serde_json::from_slice(&json.stdout).expect("json");
+    let kinds: Vec<(&str, &str)> =
+        v.as_array().unwrap().iter().map(|e| (e["kind"].as_str().unwrap(), e["name"].as_str().unwrap())).collect();
+    assert!(kinds.contains(&("group", "workers")) && kinds.contains(&("constitution", "Law")), "{kinds:?}");
+}

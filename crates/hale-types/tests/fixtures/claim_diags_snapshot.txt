@@ -82,6 +82,8 @@ Claim [2113929443..2113929460] claim `desk_offline`: the forbidden destination `
 Claim [1047..1056] claim `no_client` violated: `desks` reaches `effects(client(*))` — witness: `Desk::look` -> `__ApiClient_Shelf::get_item`
 Claim [383..438] claim `no_client`: the boundary into `effects(client(*))` is crossed by this call
 Claim [2113929443..2113929460] claim `no_client`: the forbidden destination `__ApiClient_Shelf` is declared here
+--- crates/hale-cli/tests/check_bound_alone_and_imported.rs#1 ---
+Claim [285..293] claim `never_touches` names effect class `touching`, which is never declared. Add `effect touching;` at the top level.
 --- crates/hale-cli/tests/claims_artifact_unknowns.rs#0 ---
 Claim [360..363] claim `iso` violated: `a_side` reaches `b_side` — witness: `A::go` -> `Bridge::hop` -> `B::work`
 Claim [133..147] claim `iso`: the boundary into `b_side` is crossed by this call

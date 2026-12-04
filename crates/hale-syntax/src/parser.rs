@@ -559,6 +559,39 @@ impl Parser {
         self.expect_ident(what)
     }
 
+    /// GH #2229: a constitution an `extends` or an `adopt` names — a
+    /// bare name (one this seed or an import declares), or the stdlib's
+    /// by its path (`std::law::Standard`), as `--adopt` and an
+    /// environment name it. The path is one name, its segments joined by
+    /// `::`, spanning them all. Another seed's constitution is named bare
+    /// across the import, so a path that is not the stdlib's is refused.
+    fn expect_constitution_ref(&mut self, what: &str) -> Result<Ident, Diag> {
+        let first = self.expect_ident(what)?;
+        if !matches!(self.peek(), TokenKind::ColonColon) {
+            return Ok(first);
+        }
+        let mut name = first.name.clone();
+        let mut span = first.span;
+        while matches!(self.peek(), TokenKind::ColonColon) {
+            self.bump();
+            let seg = self.expect_ident(what)?;
+            name.push_str("::");
+            name.push_str(&seg.name);
+            span = span.merge(seg.span);
+        }
+        if first.name != "std" {
+            return Err(Diag::parse(
+                span,
+                format!(
+                    "`{name}`: a constitution another seed declares is named bare across the import \
+                     (`{}`), and only the stdlib's takes its path (`std::law::Standard`)",
+                    name.rsplit("::").next().unwrap_or(&name)
+                ),
+            ));
+        }
+        Ok(Ident::new(name, span))
+    }
+
     fn expect_ident(&mut self, what: &str) -> Result<Ident, Diag> {
         match self.peek().clone() {
             TokenKind::Ident(name) => {
@@ -762,6 +795,12 @@ impl Parser {
         // the same import token and recovery kept stopping at it).
         // The mis-ordered case is now caught explicitly in
         // `parse_program`.
+        // GH #2229: `main locus` resumes at `main`. Resuming at `locus`
+        // read `main locus App { … claims { … } }` as a plain locus, and
+        // its `claims` block as one in a locus that is not `main`, an
+        // error the author never made. Only past where recovery began,
+        // so a failure at that `main` itself still moves on.
+        let start = self.pos;
         while !matches!(
             self.peek(),
             TokenKind::Eof
@@ -770,6 +809,9 @@ impl Parser {
                 | TokenKind::Const
                 | TokenKind::Fn
         ) && !self.at_removed_module_decl()
+            && !(self.pos > start
+                && matches!(self.peek(), TokenKind::Ident(s) if s == "main")
+                && matches!(self.peek_at(1), TokenKind::Locus))
         {
             self.bump();
         }
@@ -2101,6 +2143,7 @@ impl Parser {
             may_be_empty,
             span: kw_tok.span.merge(semi.span),
             id: NodeId::NONE,
+            doc: Doc::NONE,
         })
     }
 
@@ -2180,7 +2223,7 @@ impl Parser {
         if matches!(self.peek(), TokenKind::Ident(s) if s == "extends") {
             self.bump();
             loop {
-                extends.push(self.expect_ident("base constitution")?);
+                extends.push(self.expect_constitution_ref("base constitution")?);
                 if matches!(self.peek(), TokenKind::Comma) {
                     self.bump();
                     continue;
@@ -2209,6 +2252,7 @@ impl Parser {
                 name: n.clone(),
                 form,
                 span: n.span.merge(semi.span),
+                doc: Doc::NONE,
             });
         }
         let close = self.expect(TokenKind::RBrace, "}")?;
@@ -2217,6 +2261,7 @@ impl Parser {
             extends,
             entries,
             span: kw.span.merge(close.span),
+            doc: Doc::NONE,
         })
     }
 
@@ -2234,7 +2279,7 @@ impl Parser {
             if matches!(self.peek(), TokenKind::Ident(s) if s == "adopt")
             {
                 self.bump();
-                let n = self.expect_ident("constitution name")?;
+                let n = self.expect_constitution_ref("constitution name")?;
                 self.expect(TokenKind::Semi, ";")?;
                 adopts.push(n);
                 continue;
@@ -2247,6 +2292,7 @@ impl Parser {
                 name: name.clone(),
                 form,
                 span: name.span.merge(semi.span),
+                doc: Doc::NONE,
             });
         }
         let close = self.expect(TokenKind::RBrace, "}")?;

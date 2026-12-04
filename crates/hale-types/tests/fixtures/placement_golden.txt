@@ -810,6 +810,9 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.q	Q	main	default
 
+== crates/hale-cli/tests/check_bound_alone_and_imported.rs#69f1d2e8
+dynamic	<hole>	on main|unresolved declaration `app::App`	in the seed
+
 == crates/hale-cli/tests/check_imported_orphan_topic.rs#d924f063
 root	App
 row	App@literal1	App	main	default
@@ -902,6 +905,10 @@ dynamic	<hole>	on main|unresolved declaration `dna::AutonomyBoundary`|unresolved
 
 == crates/hale-cli/tests/doc.rs#01e85cd7
 row	Room@main1	Room	main	default
+
+== crates/hale-cli/tests/doc.rs#0e981010
+root	App
+row	App@literal1	App	main	default
 
 == crates/hale-cli/tests/effects_manifest.rs#24ac8bd9
 row	Api@main2	Api	main	default
@@ -2875,6 +2882,9 @@ root	App
 domain	pinned:App@literal1.s
 row	App@literal1	App	main	default
 row	App@literal1.s	Sub	pinned:App@literal1.s	entry	off owner
+
+== crates/hale-codegen/tests/corpus_check_build_agreement.rs#249031ed
+row	Holder@main1	Holder	main	default
 
 == crates/hale-codegen/tests/cross_locus_from_method.rs#11769517
 shared	Caller@main1	Caller #3e6a56f6
@@ -5346,6 +5356,11 @@ root	App
 row	App@literal1	App	main	default
 row	Producer@main2	Producer	main	default
 row	Sub@main1	Sub	main	default
+
+== crates/hale-codegen/tests/seam_strict_baseline.rs#35c31ba5
+root	App
+row	App@entry	App	main	default
+row	App@entry.w	Worker	main	default
 
 == crates/hale-codegen/tests/self_containing_locus.rs#4ea4d0ba
 shared	Holder@main1	Holder #5d65043f
@@ -13049,6 +13064,7 @@ row	~.proposals	__lib_dna__core___knowledge__IdeaRows	main	inherited
 == dna/tests/law_in_force_test.hl
 root	App
 row	App@literal1	App	main	default
+row	App@literal1.receipts	__lib_dna__core___journal__FileReceipts	main	default
 shared	App@literal1.journal	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	App@literal1.v	__lib_dna__core___verification__HaleVerification #1d6c0fd7
 shared	dynamic	sites in core #da73b722
@@ -15690,6 +15706,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/workspace_test.hl
 root	App
 row	App@literal1	App	main	default
+row	App@literal1.git	__lib_dna__core___workspace__LocalGit	main	default
 -- App@literal1.gate	__lib_dna__core___workspace__MutationGateway
 row	~	__lib_dna__core___workspace__MutationGateway	main	default
 row	~.leases	__lib_dna__core___journal__MemLeases	main	inherited

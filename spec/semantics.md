@@ -2654,7 +2654,12 @@ For a parameter, every call site of the method is classified by the
 same table; the first caller that hands a `let` of its own frame or a
 handler payload is the witness the refusal names, and a parameter at
 the caller recurses to a bounded depth. Nothing else is refused: a
-chain the walk cannot follow is left alone, never guessed at. A
+chain the walk cannot follow is left alone, never guessed at. The
+holder's locus is decided wherever it is declared: `lib::Outer { inner:
+i }` returned from a function, its locus from an imported seed, is
+refused as `Outer { inner: i }` is in one file (GH #2259; before it, an
+imported holder's literal was never looked up, and the returned value
+read the frame's reclaimed `i`). A
 borrow the holder reads only in `birth()` is birth-scoped and sound —
 the instantiation runs inside the frame that owns the handle — which
 is the shape a resident uses to copy what it was handed before the

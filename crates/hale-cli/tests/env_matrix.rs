@@ -1289,3 +1289,69 @@ fn the_matrix_accepts_a_bearer_member_and_refuses_a_misspelled_prefix() {
     assert_ne!(code, 0, "{}", out);
     assert!(out.contains("is not a bearer name"), "{}", out);
 }
+
+// =====================================================================
+// GH #2221: `--env` reads the manifest that declares the environment
+// =====================================================================
+
+const PROD_A: &str = "[claims]\nno_base = true\n\n[environments.prod]\nconstitution = \"Prod\"\nentrypoints = [\"app-a\"]\n";
+
+/// A program with a manifest of its own (for its `[deps]`) is bound by
+/// the workspace's environment: `--env` passes over the program's
+/// manifest, which declares none, to the one `--matrix` reads. It read
+/// the nearest `hale.toml` and refused ("no environment `prod` in
+/// …/app-a/hale.toml (declared: none)"), so the law could not reach a
+/// `build` or a `run` of the one program.
+#[test]
+fn a_program_with_its_own_manifest_is_bound_by_the_workspace_environment() {
+    let r = workspace("own_manifest", PROD_A);
+    write(&r, "app-a/hale.toml", "[deps]\n");
+    let app = r.join("app-a");
+    let bin = r.join("a.bin");
+    let (matrix, m) = hale(&["check".as_ref(), "--matrix".as_ref(), r.as_os_str()]);
+    let (check, c) = hale(&["check".as_ref(), app.as_os_str(), "--env".as_ref(), "prod".as_ref()]);
+    let (build, b) =
+        hale(&["build".as_ref(), app.as_os_str(), "-o".as_ref(), bin.as_os_str(), "--env".as_ref(), "prod".as_ref()]);
+    let (run, u) = hale(&["run".as_ref(), "--env".as_ref(), "prod".as_ref(), app.as_os_str()]);
+    let _ = std::fs::remove_dir_all(&r);
+    for (verb, out, code) in [("check --matrix", &matrix, m), ("check --env", &check, c), ("build --env", &build, b), ("run --env", &run, u)] {
+        assert_ne!(code, 0, "{verb}: {out}");
+        assert!(out.contains("claim `strict` violated"), "{verb} judges the pair under `Prod`: {out}");
+        assert!(!out.contains("no environment `prod`"), "{verb}: {out}");
+    }
+}
+
+/// Two manifests on the way declaring the same environment: the one
+/// whose `entrypoints` list the program binds it, and one that does not
+/// list it is passed over.
+#[test]
+fn two_manifests_declaring_the_environment_are_told_apart_by_their_entrypoints() {
+    let r = workspace("two_manifests_listed", PROD_A);
+    // the program's own manifest declares `prod` for another seed only
+    write(&r, "app-a/hale.toml", "[claims]\nno_base = true\n\n[environments.prod]\nconstitution = \"Core\"\nentrypoints = [\"tools\"]\n");
+    let app = r.join("app-a");
+    let (out, code) = hale(&["check".as_ref(), app.as_os_str(), "--env".as_ref(), "prod".as_ref()]);
+    let _ = std::fs::remove_dir_all(&r);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("claim `strict` violated"), "the workspace's `prod`, which lists the program, binds it: {out}");
+}
+
+/// Two manifests on the way that both list the program in an
+/// environment of the same name, or that neither lists it in: which one
+/// binds it is not picked, it is refused.
+#[test]
+fn an_ambiguous_environment_is_refused() {
+    for (tag, own) in [
+        ("both", "[claims]\nno_base = true\n\n[environments.prod]\nconstitution = \"Core\"\nentrypoints = [\".\"]\n"),
+        ("neither", "[claims]\nno_base = true\n\n[environments.prod]\nconstitution = \"Core\"\nentrypoints = [\"tools\"]\n"),
+    ] {
+        let manifest = if tag == "neither" { PROD_A.replace("app-a", "app-b") } else { PROD_A.to_string() };
+        let r = workspace(&format!("ambiguous_{tag}"), &manifest);
+        write(&r, "app-a/hale.toml", own);
+        let app = r.join("app-a");
+        let (out, code) = hale(&["check".as_ref(), app.as_os_str(), "--env".as_ref(), "prod".as_ref()]);
+        let _ = std::fs::remove_dir_all(&r);
+        assert_eq!(code, 2, "{tag}: {out}");
+        assert!(out.contains("declare `[environments.prod]`") && out.contains("ambiguous"), "{tag}: {out}");
+    }
+}

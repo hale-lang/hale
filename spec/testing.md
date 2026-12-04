@@ -486,8 +486,11 @@ extension or magic name?" question above — no grammar change.
 Zero config. `hale doc [file | dir]` renders a seed's API
 reference from `///` doc comments (the convention in
 spec/tokens.md): every public top-level declaration — fns, loci
-(with params and their documented methods), types, topics,
-interfaces, consts — with its signature and doc text. Markdown to
+(with params, their documented methods and a main's `claims`), types,
+topics, interfaces, consts, groups and constitutions (with their
+claims, GH #2231) — with its signature and doc text. A claim is a
+member written as it is in the source, its doc beside it, and a
+group's signature is its declaration as written. Markdown to
 stdout by default; `-o <path>` writes it; `--json` emits one
 record per declaration (`file`/`kind`/`name`/`signature`/`doc`/
 `members`) for tooling and agents. `__`-prefixed names and `main`

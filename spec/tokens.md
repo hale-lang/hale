@@ -56,7 +56,12 @@ doc comment documents:
 - a `locus` and each of its params;
 - an `api` surface and each `rpc` row of it;
 - a `const`, an `interface` and each of its methods, a `topic` and a
-  `role`.
+  `role`;
+- a `group`, a `constitution` and each of its claims, and each claim
+  of a `claims { }` block: what a group means, what a constitution
+  promises, a claim's sentence of intent (GH #2231). The text is no
+  part of the law: a constitution's identity digests its clauses'
+  forms, never their docs.
 
 A doc comment anywhere else documents nothing: before a statement,
 a lifecycle hook, a block, an `import`, or at the end of a file. So
@@ -69,7 +74,9 @@ imported seed's are its own check's.
 
 What reads the text: the documents a surface generates (spec/api.md §
 Documenting a surface), the editor's hover, and `hale doc`
-(spec/testing.md), which renders a seed's reference. The text is
+(spec/testing.md), which renders a seed's reference: its groups and
+constitutions among the declarations, each claim under its
+constitution or its main locus with its doc. The text is
 prose, never shape: no digest, shape hash or identity covers it.
 
 ## Identifiers

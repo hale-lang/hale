@@ -404,10 +404,14 @@ The remaining verbs (#382 phases 2–5):
   semiring behind a claims surface: total sites of user class C
   reachable per invocation (a call-tree SUM, exactly
   `@budget(C = N)`'s semantics — two calls to a carrier are two
-  sites). A recursion cycle, loop-nested carrier, indirect call, or
-  computed publish subject is unbounded and violates. The witness
-  carries the count and a representative chain. Built-ins keep
-  their `@budget` spellings.
+  sites). A recursion that carries a site (the subtree of the function
+  it returns to counts one), a loop-nested carrier, an indirect call,
+  or a computed publish subject is unbounded and violates. A recursion
+  or a loop that carries no site repeats zero (`loop x 0 = 0`), so a
+  recursion the walk meets on the way, the api runtime's
+  `Router::handle` among them, decides nothing by itself (GH #2264).
+  The witness carries the count and a representative chain. Built-ins
+  keep their `@budget` spellings.
 - **`require subscribes|publishes(some G, topic T)`** — existence
   over the DECLARED bus ends (the `bus { }` blocks — "wired" is a
   declaration property).
@@ -604,8 +608,10 @@ OUTSIDE every existing `only:` contract (#354's fail-closed,
 inherited rather than re-derived). The domain must be declared
 earlier in the same file as the family. Companion:
 `@budget(<user class> = N)` bounds calls to declared carriers of a
-class along any path, with the same loop/indirect unboundedness
-rules as every per-call dimension.
+class along any path, with the same loop, recursion and indirect
+unboundedness rules as every per-call dimension: a loop or a
+recursion is unbounded when it carries what is counted, and repeats
+zero when it carries none.
 
 The value all of this is derived FROM — the typed, provenance-bearing
 `ApplicationModel`, its holes and capabilities, the laws it must
@@ -1276,6 +1282,15 @@ program that adopts none loads and checks nothing more. A `std::…`
 name the module does not declare is refused by name, with the ones it
 does. Its diagnostics point into that source as `/<stdlib>/law.hl`.
 
+The source names one by the same path (GH #2229): `adopt
+std::law::Standard;` in a main's `claims { }` is the flag, and
+`constitution Mine extends std::law::Standard { … }` composes its
+clauses into `Mine` as any base's are. Either loads the module as the
+flag does, and a name it does not declare is the check's unknown
+constitution, at the name. Only the stdlib's constitution takes a
+path: another seed's is named bare across the import (`extends Base`),
+and `extends pol::Base` is a parse error saying so.
+
 | Constitution | Clauses |
 |---|---|
 | `std::law::Standard` | `logs_structured: forbid reaches(program, effects(stdio)) avoiding std::log::*;`: a program writes to standard output or standard error only through its logger (#1591). The stdlib's own lines are written through `std::log` (a binding that cannot be realized before the process exits, a role naming nobody, a listener's `ready_signal`), so a served program is judged by its own writes. |
@@ -1302,6 +1317,16 @@ if the source had written `adopt`. Binding here rather than in source
 is what lets one entrypoint satisfy different claimsets in different
 environments: it cannot write two conflicting `adopt` lines, but it
 can be checked twice.
+
+`--env <name>` reads the manifest that declares `[environments.<name>]`,
+the one `--matrix` reads, not the nearest `hale.toml` (GH #2221). Every
+manifest at or above the target is read, and one that does not declare
+the environment is passed over, so a program with a manifest of its own
+(for its `[deps]`) is bound by the workspace's environment, as the
+matrix binds it. Where several manifests on the way declare it, the one
+whose `entrypoints` list the target binds it; when more than one lists
+it, or none does, the command is refused as ambiguous rather than one
+picked. The base is that manifest's `[claims]`.
 
 `[claims] base` is what makes "an environment may add law, never drop
 it" true of the mechanism rather than only of `extends` — every

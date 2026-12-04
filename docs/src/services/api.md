@@ -181,7 +181,7 @@ api Orders {
 - **The request.** A doc on the handler's request parameter describes the request in that row, in place of its type's.
 - **Prose is not shape.** Docs move no digest, so rewording one refuses no client. `hale api export --check` still reports a committed bundle whose docs changed, since its files differ.
 
-A `///` comment that documents nothing (above a statement, a lifecycle hook or an `import`, at the end of a file, or after code on its own line) is a warning, not an error. Write `//` for a comment that is not a doc. `hale fmt` keeps every doc comment where it is.
+A `///` comment that documents nothing (above a statement, a lifecycle hook or an `import`, at the end of a file, or after code on its own line) is a warning, not an error. A `group`, a `constitution` and a claim take a doc too ([Constitutions](../constitutions.md#documenting-the-law)). Write `//` for a comment that is not a doc. `hale fmt` keeps every doc comment where it is.
 
 ### Inspecting the Static API Inventory (`hale check --api`)
 

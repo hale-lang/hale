@@ -181,8 +181,13 @@ unit_factor       = INT_LIT , [ "/" , INT_LIT ] , [ IDENTIFIER ]
    compose with `extends`, and two composition mechanisms with
    different rules is one too many. *)
 constitution_decl = "constitution" , IDENTIFIER ,
-                    [ "extends" , IDENTIFIER , { "," , IDENTIFIER } ] ,
+                    [ "extends" , constitution_ref , { "," , constitution_ref } ] ,
                     "{" , { IDENTIFIER , ":" , claim_form , ";" } , "}" ;
+(* GH #2229: a constitution named in `extends` or `adopt` — bare (this
+   seed's, or an import's, named bare across it), or the stdlib's by its
+   path, `std::law::Standard`, as `--adopt` and an environment name it.
+   A path that does not begin with `std` is refused at the parse. *)
+constitution_ref  = IDENTIFIER , { "::" , IDENTIFIER } ;
 
 (* F.20 — structural interface. Declares a named set of method
    signatures; any locus whose method set is a superset
@@ -486,7 +491,7 @@ claims_block      = "claims" , "{" , { claim_entry } , "}" ;
    in a MAIN-LOCUS claims block — adoption fixes which world the
    clauses are evaluated against, and a library seed closes none. *)
 claim_entry       = ( IDENTIFIER , ":" , claim_form , ";" )
-                  | ( "adopt" , IDENTIFIER , ";" ) ;
+                  | ( "adopt" , constitution_ref , ";" ) ;
 claim_form        = forbid_form | only_edges_form | bound_form
                   | require_form | cover_form | route_form | count_form ;
 forbid_form       = "forbid" , "reaches" , "(" , claim_set , "," ,
