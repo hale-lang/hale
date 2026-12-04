@@ -1000,7 +1000,7 @@ type ShelfNewItem {
 
 ### Calling External Surfaces (`api::client` and `VaultPrincipals`)
 
-Bind an imported `api` surface (or a Hale `api` surface served by another process) to an `api::Client` param using `http::Client` or `mcp::Client`:
+Bind an imported `api` surface (or a Hale `api` surface served by another process) to an `api::Client` param using `http::Client` or `mcp::Client`. The transport is only ever written as `api::client(…)`'s second argument; a `http::Client { … }` held on its own is refused, since nothing can call through it:
 
 ```hale,fragment
 locus Desk {

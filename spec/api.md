@@ -3772,7 +3772,14 @@ called over \`http::Client\`", "the transport is a literal of
 api::Client\`"). A client is a param's literal and nothing else: an
 `api::client(…)` anywhere else (a `let`, an argument, a body) is refused
 ("\`api::client(…)\` builds a client, which is a param of the locus that
-calls it: …").
+calls it: …"). A transport is that call's second argument and nothing
+else: an `http::Client { … }` or `mcp::Client { … }` (or its
+`std::api::` path) written anywhere else, as a param's type or a literal
+of its own, is refused at the spelling ("\`std::api::http::Client\` is a
+client's transport, written only as \`api::client(…)\`'s second argument:
+…", GH #2272). Its runtime joins only a program that holds a client, so
+such a program never built, and its claims were judged over a world
+without the transport's calls.
 
 **A leg's tools.** **`hale api export --surface NAME --tools-for ROLES
 [target]`** prints the tools a caller acting as `ROLES` (comma separated,

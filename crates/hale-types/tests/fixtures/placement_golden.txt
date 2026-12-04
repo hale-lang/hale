@@ -810,7 +810,7 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.q	Q	main	default
 
-== crates/hale-cli/tests/check_bound_alone_and_imported.rs#69f1d2e8
+== crates/hale-cli/tests/check_bound_alone_and_imported.rs#444b74dd
 dynamic	<hole>	on main|unresolved declaration `app::App`	in the seed
 
 == crates/hale-cli/tests/check_imported_orphan_topic.rs#d924f063
