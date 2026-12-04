@@ -767,7 +767,12 @@ impl Snapshot {
                 wanted.extend(env.adopt.iter().cloned());
             }
             let std_law: Vec<&String> = wanted.iter().filter(|a| a.starts_with("std::")).collect();
-            if !std_law.is_empty() {
+            // GH #2229: the source names one too, `extends
+            // std::law::Standard` or `adopt std::law::Standard;`. The
+            // module loads as it does for the flag; a name it does not
+            // declare is the check's located "unknown constitution".
+            let in_source = snap.programs.values().any(|p| names_std_constitution(p));
+            if !std_law.is_empty() || in_source {
                 for a in &std_law {
                     if !hale_types::stdlib_law_constitutions().iter().any(|(p, _)| p == a) {
                         let known: Vec<&str> = hale_types::stdlib_law_constitutions().iter().map(|(p, _)| *p).collect();
@@ -2666,6 +2671,19 @@ fn std_law_program(file_bases: &[(u32, PathBuf, u32)]) -> Result<(Program, u32),
         }
     }
     Ok((p, end))
+}
+
+/// GH #2229: whether `p` names a stdlib constitution by its path, in a
+/// constitution's `extends` or a `claims` block's `adopt`.
+fn names_std_constitution(p: &Program) -> bool {
+    use hale_syntax::ast::{LocusMember, TopDecl};
+    let std = |n: &hale_syntax::ast::Ident| n.name.starts_with("std::");
+    p.items.iter().any(|item| match item {
+        TopDecl::Constitution(c) => c.extends.iter().any(std),
+        TopDecl::Claims(cb) => cb.adopts.iter().any(std),
+        TopDecl::Locus(l) => l.members.iter().any(|m| matches!(m, LocusMember::Claims(cb) if cb.adopts.iter().any(std))),
+        _ => false,
+    })
 }
 
 /// Whether a program of the load is the stdlib's standard constitutions
