@@ -404,10 +404,14 @@ The remaining verbs (#382 phases 2–5):
   semiring behind a claims surface: total sites of user class C
   reachable per invocation (a call-tree SUM, exactly
   `@budget(C = N)`'s semantics — two calls to a carrier are two
-  sites). A recursion cycle, loop-nested carrier, indirect call, or
-  computed publish subject is unbounded and violates. The witness
-  carries the count and a representative chain. Built-ins keep
-  their `@budget` spellings.
+  sites). A recursion that carries a site (the subtree of the function
+  it returns to counts one), a loop-nested carrier, an indirect call,
+  or a computed publish subject is unbounded and violates. A recursion
+  or a loop that carries no site repeats zero (`loop x 0 = 0`), so a
+  recursion the walk meets on the way, the api runtime's
+  `Router::handle` among them, decides nothing by itself (GH #2264).
+  The witness carries the count and a representative chain. Built-ins
+  keep their `@budget` spellings.
 - **`require subscribes|publishes(some G, topic T)`** — existence
   over the DECLARED bus ends (the `bus { }` blocks — "wired" is a
   declaration property).
@@ -604,8 +608,10 @@ OUTSIDE every existing `only:` contract (#354's fail-closed,
 inherited rather than re-derived). The domain must be declared
 earlier in the same file as the family. Companion:
 `@budget(<user class> = N)` bounds calls to declared carriers of a
-class along any path, with the same loop/indirect unboundedness
-rules as every per-call dimension.
+class along any path, with the same loop, recursion and indirect
+unboundedness rules as every per-call dimension: a loop or a
+recursion is unbounded when it carries what is counted, and repeats
+zero when it carries none.
 
 The value all of this is derived FROM — the typed, provenance-bearing
 `ApplicationModel`, its holes and capabilities, the laws it must

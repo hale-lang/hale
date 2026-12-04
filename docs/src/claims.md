@@ -326,7 +326,7 @@ one_call: bound llm <= 1 on paths from positions;
 Bounds the per-invocation call-tree sum of a user-declared effect class `C` (or `secret_use`) along any path starting from group `G`, following both call edges and bus hops:
 
 - If a function in `G` calls two helpers sequentially and each invokes an `llm` carrier once, the path cost is `2`.
-- Any carrier reachable inside a loop, recursion, unresolved indirect call, untyped receiver, or computed publish subject has an **unbounded** cost and violates any finite bound `N`.
+- Any carrier reachable inside a loop, recursion, unresolved indirect call, untyped receiver, or computed publish subject has an **unbounded** cost and violates any finite bound `N`. A loop or recursion that reaches no carrier costs nothing: repeating zero is zero, so a recursive helper (or the api runtime's request routing) that never touches the class doesn't break the bound.
 - For built-in dimensions on a single function (`alloc_per_call`, `stack_bytes`, `block_points`, `publish`, `fanout`), use [`@budget`](./effects.md#quantitative-budgets-budget).
 
 ### 4. Wiring, Encapsulation, and Attribution (`require`)
