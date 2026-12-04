@@ -2294,6 +2294,7 @@ fn build_resolved_lowered(
         ser_bound: None,
         de_checked: false,
         codec_thunks: BTreeMap::new(),
+        wire_decoders_fn: None,
         generic_fn_templates: BTreeMap::new(),
         generic_locus_templates: BTreeMap::new(),
         instantiating_program_lifetime: false,
@@ -2500,6 +2501,7 @@ fn build_resolved_lowered(
     cx.declare_builtins();
     cx.lower_program()?;
     cx.wrap_domain_fns()?;
+    cx.finish_wire_decoders()?;
 
     // GH #2111 strict mode: lowering is done; what it typed without the
     // checker's row refuses the build before anything is emitted.
@@ -5134,6 +5136,10 @@ pub(crate) struct Cx<'ctx, 'p> {
     /// fallible ABI (i1 path + sret slots), then translates the
     /// success value into the m70 buffer-fill shape.
     pub(crate) codec_thunks: BTreeMap<String, CodecThunks<'ctx>>,
+    /// GH #2230: the function `main`'s prelude calls to tell the runtime
+    /// each payload type's wire decoder, its body filled once lowering is
+    /// done ([`Cx::finish_wire_decoders`]).
+    pub(crate) wire_decoders_fn: Option<FunctionValue<'ctx>>,
     /// m62: generic free fn templates indexed by name.
     /// Populated in lower_program from FnDecls whose
     /// `generics: Vec<GenericParam>` is non-empty. Call sites
@@ -10973,29 +10979,20 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // one; a program with no bus payload emits nothing here).
         // An api codec thunk validates its own text: its own twin, so the
         // lookup (which refuses what it has no pair for) knows it.
+        // GH #2230: the calls are made in a function of their own, whose
+        // body is written once lowering is done, so a payload type
+        // nothing reads (a topic of a seed imported only for its law)
+        // registers no decoder and keeps no code.
         if !self.serializers.is_empty() || !self.codec_thunks.is_empty() {
-            let twin = self
-                .module
-                .get_function("lotus_bus_wire_decoder")
-                .expect("lotus_bus_wire_decoder declared");
-            let pairs: Vec<(FunctionValue<'ctx>, FunctionValue<'ctx>)> = self
-                .serializers
-                .values()
-                .map(|p| (p.deserialize, p.deserialize_wire))
-                .chain(self.codec_thunks.values().map(|t| (t.decode, t.decode)))
-                .collect();
-            for (local, wire) in pairs {
-                self.builder
-                    .build_call(
-                        twin,
-                        &[
-                            local.as_global_value().as_pointer_value().into(),
-                            wire.as_global_value().as_pointer_value().into(),
-                        ],
-                        "",
-                    )
-                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-            }
+            let decoders = self.module.add_function(
+                "__lotus_wire_decoders",
+                self.context.void_type().fn_type(&[], false),
+                Some(inkwell::module::Linkage::Private),
+            );
+            self.wire_decoders_fn = Some(decoders);
+            self.builder
+                .build_call(decoders, &[], "")
+                .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
         }
 
         // 2026-05-17 — flip stdout to line-buffered so `println`
@@ -11617,6 +11614,49 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     g.set_initializer(&i32_t.const_int(on as u64, false));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// GH #2230: the body of `main`'s `__lotus_wire_decoders`, once every
+    /// body has lowered: `lotus_bus_wire_decoder(local, wire)` for each
+    /// payload type whose local decoder something reads (a subscription's
+    /// registration, a create cell), and for each api codec thunk. The
+    /// runtime looks a wire decoder up through its registered local one,
+    /// so a pair no code reads could never be looked up. Registering it
+    /// anyway kept both decoders, and their codec, in a program that
+    /// carried a payload type only because an imported seed declares it:
+    /// a policy seed's own imports, for one.
+    fn finish_wire_decoders(&mut self) -> Result<(), CodegenError> {
+        let Some(decoders) = self.wire_decoders_fn else { return Ok(()) };
+        let entry = self.context.append_basic_block(decoders, "entry");
+        let at = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        self.di_begin_function();
+        let twin = self
+            .module
+            .get_function("lotus_bus_wire_decoder")
+            .expect("lotus_bus_wire_decoder declared");
+        let read = |f: &FunctionValue<'ctx>| { use inkwell::values::BasicValue; f.as_global_value().as_pointer_value().get_first_use().is_some() };
+        let pairs: Vec<(FunctionValue<'ctx>, FunctionValue<'ctx>)> = self
+            .serializers
+            .values()
+            .map(|p| (p.deserialize, p.deserialize_wire))
+            .filter(|(local, _)| read(local))
+            .chain(self.codec_thunks.values().map(|t| (t.decode, t.decode)))
+            .collect();
+        for (local, wire) in pairs {
+            self.builder
+                .build_call(
+                    twin,
+                    &[local.as_global_value().as_pointer_value().into(), wire.as_global_value().as_pointer_value().into()],
+                    "",
+                )
+                .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        }
+        self.builder.build_return(None).map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        if let Some(bb) = at {
+            self.builder.position_at_end(bb);
         }
         Ok(())
     }
