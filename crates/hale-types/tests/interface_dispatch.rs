@@ -462,12 +462,13 @@ fn a_heavy_alternative_still_violates_the_bound() {
 // `@budget(alloc_per_call)`: the guard the #382 fix left dead
 // =====================================================================
 
-/// CANARY — an untyped-receiver method call must refuse a zero-alloc
-/// budget. The #382 root fix wrote this message but only widened the
-/// `indirect` guard in the OTHER walkers; the budget's own guard
-/// still let a wrapper certify.
+/// CANARY — a method call on an array's element must not let a
+/// zero-alloc budget certify. The element's type is the check's answer
+/// (GH #2228), so the walk follows `xs[0].make(n)` into `Maker::make` and
+/// counts the `P` it builds; it used to fail the budget closed as a
+/// receiver the compiler cannot type.
 #[test]
-fn an_untyped_receiver_call_refuses_an_alloc_budget() {
+fn an_element_receiver_call_counts_against_an_alloc_budget() {
     let src = r#"
 type P { a: Int; }
 locus Maker {
@@ -485,9 +486,13 @@ fn main() { }
 "#;
     let ds = diags(src);
     assert!(
-        ds.iter().any(|m| m.contains("budget")
-            && m.contains("receiver the compiler cannot type")),
-        "an untyped-receiver call must fail the budget closed: {:?}",
+        ds.iter().any(|m| m.contains("budget exceeded")),
+        "the budget is refused: {:?}",
+        ds
+    );
+    assert!(
+        ds.iter().any(|m| m.contains("counts against `zero`'s alloc budget: a `P` instantiation")),
+        "through the element's call: {:?}",
         ds
     );
 }

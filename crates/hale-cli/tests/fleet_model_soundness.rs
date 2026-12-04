@@ -77,12 +77,16 @@ fn main() { OmsApp { }; }
 /// incomplete, so nothing downstream of it can be proved absent.
 const B_UNKNOWN: &str = r#"
 import "../lib" as t;
-locus Sink { params { n: Int = 0; } fn work(v: Int) -> Int { return v * 2; } }
+locus Sink<T> { params { v: T; n: Int = 0; } fn work(v: Int) -> Int { return v * 2; } }
 locus Oms {
     params { n: Int = 0; }
     bus { subscribe t::OrderIntent as on_intent; }
     fn on_intent(i: t::Intent) {
-        let xs = [Sink { }];
+        // an element of an array of a generic locus's instances: a
+        // receiver neither the walk nor the check's rows type (GH #2228
+        // types an element of an array of plain loci)
+        let s: Sink<Int> = Sink { v: 1 };
+        let xs = [s];
         self.n = xs[0].work(i.id);
     }
 }

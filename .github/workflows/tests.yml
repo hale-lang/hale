@@ -407,10 +407,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - *nextest-cache
       - *install-nextest
@@ -509,10 +517,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - *nextest-cache
       - *install-nextest
@@ -714,10 +730,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev lld-18 zlib1g-dev
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev lld-18 zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - *nextest-cache
       - *install-nextest
@@ -1176,10 +1200,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - name: cargo build --release --workspace
         run: cargo build --release --workspace --features hale-codegen/dynamic-llvm
@@ -1367,10 +1399,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - name: cargo build --release --workspace
         run: cargo build --release --workspace --features hale-codegen/dynamic-llvm
@@ -1652,11 +1692,19 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev \
-            qemu-user-static libc6-arm64-cross
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev \
+                qemu-user-static libc6-arm64-cross; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - name: Install zig ${{ env.ZIG_VERSION }}
         # The release tarball, pinned: zig is the cross C toolchain and
@@ -1796,10 +1844,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - name: cargo build --release --workspace
         # For `libhale_ts_shim.a` (see the cli job).
@@ -1916,10 +1972,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - name: cargo build --release --workspace
         # Build the whole workspace so `libhale_ts_shim.a` lands
@@ -2010,10 +2074,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       - name: cargo build --release --workspace
         run: cargo build --release --workspace --features hale-codegen/dynamic-llvm
@@ -2149,10 +2221,18 @@ jobs:
           # packages.microsoft.com answers 403 at times and fails the whole update;
           # nothing these jobs install comes from it
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-          sudo apt-get update
-          sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev \
-            clang-18 libclang-18-dev zlib1g-dev cmake
+          # a package fetch fails at times (one cost a merge-queue run,
+          # 2026-11-30): apt retries each download, and the whole
+          # install is tried once more
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev cmake; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
 
       # GenMC builds against LLVM 18 in a few minutes; cache the built
       # tree keyed on build_genmc.sh (which pins the GenMC commit), so

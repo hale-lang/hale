@@ -116,7 +116,7 @@ jobs:
             # packages.microsoft.com answers 403 at times and fails the whole update;
             # nothing these jobs install comes from it
             sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
-            if sudo apt-get update && sudo apt-get install -y \
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
               llvm-18-dev libpolly-18-dev libzstd-dev \
               clang-18 libclang-18-dev zlib1g-dev; then ok=1; break; fi
           done

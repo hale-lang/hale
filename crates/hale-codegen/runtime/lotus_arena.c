@@ -27856,8 +27856,14 @@ static lotus_deserialize_fn lotus_bus_find_deserializer(
  * at lotus_bus_register). `pattern` is the just-registered local
  * subscription (possibly wildcard); any binding whose concrete
  * subject it matches gets its buffered boot-window messages
- * delivered now. The unlocked pend_head read is a fast filter —
- * the flush itself re-checks under the entry lock. */
+ * delivered now. Each matching binding's buffer is read under its
+ * `pend_lock` (GH #2270): the reader buffers under that lock and then
+ * looks the deserializer up again, so either this flush takes the lock
+ * after the reader's buffering and delivers the message, or before it,
+ * and the registration (made before this call) is visible to the
+ * reader's second lookup, which flushes. An unlocked read of the
+ * buffer here raced the reader's write and could miss the message
+ * while the reader's lookup missed the registration. */
 static void lotus_bus_early_flush(lotus_bus_remote_entry_t *entry);
 static void lotus_bus_local_dispatch_inbound(lotus_bus_queue_t *queue,
                                              const char *subject,
@@ -27866,7 +27872,6 @@ static void lotus_bus_local_dispatch_inbound(lotus_bus_queue_t *queue,
 static void lotus_bus_early_flush_for_subject(const char *pattern) {
     for (size_t i = 0; i < g_bus_remote_count; i++) {
         lotus_bus_remote_entry_t *e = g_bus_remote_entries[i];
-        if (!e->pend_head) continue;
         if (!lotus_subject_match(pattern, e->subject)) continue;
         lotus_bus_early_flush(e);
     }
@@ -27911,7 +27916,7 @@ static void lotus_bus_early_buffer(lotus_bus_remote_entry_t *entry,
            (entry->pend_count >= LOTUS_BUS_EARLY_MAX_MSGS ||
             entry->pend_bytes + n > LOTUS_BUS_EARLY_MAX_BYTES)) {
         lotus_bus_early_msg_t *old = entry->pend_head;
-        entry->pend_head = old->next;
+        __atomic_store_n(&entry->pend_head, old->next, __ATOMIC_RELEASE);
         if (!entry->pend_head) entry->pend_tail = NULL;
         entry->pend_count--;
         entry->pend_bytes -= old->len;
@@ -27923,12 +27928,45 @@ static void lotus_bus_early_buffer(lotus_bus_remote_entry_t *entry,
         free(old);
     }
     if (entry->pend_tail) entry->pend_tail->next = m;
-    else                  entry->pend_head       = m;
+    else                  __atomic_store_n(&entry->pend_head, m, __ATOMIC_RELEASE);
     entry->pend_tail = m;
     entry->pend_count++;
     entry->pend_bytes += n;
     entry->ctr_buffered_early++;
     pthread_mutex_unlock(&entry->pend_lock);
+}
+
+/* GH #2270 test hook: hold the reader between its lookup that found
+ * no deserializer and its buffering of the message, so a registration
+ * lands in that window deterministically. Test-only; unset = zero cost. */
+static void lotus_bus_test_buffer_stall(void) {
+    const char *s = getenv("LOTUS_BUS_TEST_BUFFER_STALL_MS");
+    if (!s || !*s) return;
+    long ms = strtol(s, NULL, 10);
+    if (ms <= 0) return;
+    struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+}
+
+/* GH #2270 — buffer a pre-registration message, then look again: a
+ * registration that landed between the reader's lookup (none) and the
+ * buffering flushed a buffer still empty, and the message would wait
+ * for the next datagram on the binding (forever, for a peer that sends
+ * one and waits for the answer). The buffering and the registration's
+ * flush are ordered by `pend_lock` (`lotus_bus_early_flush_for_subject`),
+ * so the second lookup sees any registration that flush missed the
+ * message for, and the flush here (under the same lock) delivers it.
+ * Reader thread only. */
+static void lotus_bus_early_buffer_then_recheck(lotus_bus_remote_entry_t *entry,
+                                                const char *wire, size_t n,
+                                                uint64_t origin, uint64_t seq,
+                                                int have_seq)
+{
+    lotus_bus_test_buffer_stall();
+    lotus_bus_early_buffer(entry, wire, n, origin, seq, have_seq);
+    if (lotus_bus_find_deserializer(entry->subject)) {
+        lotus_bus_early_flush(entry);
+    }
 }
 
 /* GH #468 — teardown: free any never-flushed early messages and
@@ -27960,7 +27998,7 @@ static void lotus_bus_early_flush(lotus_bus_remote_entry_t *entry) {
     pthread_mutex_lock(&entry->pend_lock);
     while (entry->pend_head) {
         lotus_bus_early_msg_t *m = entry->pend_head;
-        entry->pend_head = m->next;
+        __atomic_store_n(&entry->pend_head, m->next, __ATOMIC_RELEASE);
         if (!entry->pend_head) entry->pend_tail = NULL;
         entry->pend_count--;
         entry->pend_bytes -= m->len;
@@ -28709,12 +28747,14 @@ static void lotus_bus_unix_serve(lotus_bus_remote_entry_t *entry) {
                  * seq) pair is captured now so the flushed
                  * NET_DELIVER still pairs with its NET_SEND. */
                 uint64_t ws = lotus_transport_recv_seq(t);
-                lotus_bus_early_buffer(entry, wire_buf, (size_t)n,
-                                       lotus_transport_recv_origin(t),
-                                       ws, ws != 0);
+                lotus_bus_early_buffer_then_recheck(entry, wire_buf, (size_t)n,
+                                                    lotus_transport_recv_origin(t),
+                                                    ws, ws != 0);
                 continue;
             }
-            if (entry->pend_head) {
+            /* GH #2270: read unlocked, so atomically: the registration's
+             * flush writes it under `pend_lock` from another thread */
+            if (__atomic_load_n(&entry->pend_head, __ATOMIC_ACQUIRE)) {
                 /* First message AFTER registration: deliver the
                  * buffered boot-window prefix FIFO before it, so
                  * arrival order survives the buffering. */
@@ -29176,11 +29216,11 @@ static void *lotus_bus_udp_reader_thread_main(void *arg) {
              * bounded, flushed on first post-registration message
              * or at the exit quiesce. Steady-state relay traffic
              * degrades to counted oldest-first eviction. */
-            lotus_bus_early_buffer(args->entry, wire, (size_t)n,
-                                   w_origin, w_seq, have_wire_seq);
+            lotus_bus_early_buffer_then_recheck(args->entry, wire, (size_t)n,
+                                                w_origin, w_seq, have_wire_seq);
             continue;
         }
-        if (args->entry->pend_head) {
+        if (__atomic_load_n(&args->entry->pend_head, __ATOMIC_ACQUIRE)) {
             lotus_bus_early_flush(args->entry);
         }
         ssize_t struct_size = deserialize(

@@ -166,6 +166,26 @@ impl Listener {
         std::thread::sleep(Duration::from_millis(50));
     }
 
+    /// Send `frame` again until `want` is printed: the subscription is live
+    /// before anything else goes out. The socket is bound before the
+    /// subscription registers, and a datagram read in that window is kept
+    /// in the early buffer and delivered only once a later one arrives, so a
+    /// first frame sent once and waited for alone could wait forever (stdout
+    /// empty after 10 s on a loaded runner). A frame of the window may be
+    /// delivered more than once; one still in flight is delivered before
+    /// the next datagram (loopback keeps the order), so this waits it out.
+    fn first_delivered(&self, probe: &UdpSocket, frame: &[u8], want: &str) {
+        let ready = Instant::now();
+        loop {
+            self.send(probe, frame);
+            if wait_for_line(&self.lines, want, Duration::from_millis(500)) {
+                break;
+            }
+            assert!(ready.elapsed() < Duration::from_secs(30), "no frame delivered within 30 s; stdout:\n{}", self.lines.lock().unwrap().join("\n"));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
     /// SIGTERM, then the program's exit status, how long it took, its stderr
     /// and its stdout.
     fn stop(mut self) -> (std::process::ExitStatus, Duration, String, String) {
@@ -313,8 +333,7 @@ fn a_string_payload_whose_announced_length_runs_past_the_frame_is_dropped() {
         f.extend_from_slice(bytes);
         f
     };
-    l.send(&probe, &frame(1, 2, b"hi"));
-    assert!(wait_for_line(&l.lines, "got tag=1 name=hi", Duration::from_secs(10)), "stdout:\n{}", l.lines.lock().unwrap().join("\n"));
+    l.first_delivered(&probe, &frame(1, 2, b"hi"), "got tag=1 name=hi");
     // a length the frame holds from its start (16 <= 20) but not after the
     // prefix (8 + 8 + 16 > 20): the old check passed it and the handler
     // read past the datagram
@@ -328,8 +347,12 @@ fn a_string_payload_whose_announced_length_runs_past_the_frame_is_dropped() {
     assert!(wait_for_line(&l.lines, "got tag=4 name=ok", Duration::from_secs(10)), "stdout:\n{}", l.lines.lock().unwrap().join("\n"));
     let (status, _, stderr, out) = l.stop();
     assert!(status.success(), "{status:?}\nstdout:\n{out}\nstderr:\n{stderr}");
-    assert_eq!(got(&out), vec!["got tag=1 name=hi", "got tag=4 name=ok"], "stdout:\n{out}\nstderr:\n{stderr}");
-    assert_eq!(counter(&stderr, "delivered"), 2, "{stderr}");
+    // the first frame once or more (resent until the subscription was
+    // live), then the one after the bad frames
+    let lines = got(&out);
+    let first = lines.iter().take_while(|l| **l == "got tag=1 name=hi").count();
+    assert!(first >= 1 && lines[first..] == ["got tag=4 name=ok"], "stdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(counter(&stderr, "delivered"), lines.len() as u64, "{stderr}");
     assert_eq!(counter(&stderr, "dropped_decode"), 3, "a lying length, a negative one, a short frame:\n{stderr}");
 }
 
@@ -351,8 +374,7 @@ fn a_bytes_length_that_wraps_its_header_sum_is_dropped() {
         f.extend_from_slice(&tail.to_le_bytes());
         f
     };
-    l.send(&probe, &frame(1, 2, b"hi", 9));
-    assert!(wait_for_line(&l.lines, "got tag=1 size=2 tail=9", Duration::from_secs(10)), "stdout:\n{}", l.lines.lock().unwrap().join("\n"));
+    l.first_delivered(&probe, &frame(1, 2, b"hi", 9), "got tag=1 size=2 tail=9");
     // the reviewer's frame: 24 bytes, tag 42, length 0xfffffffffffffff8, tail 73
     let f = frame(42, 0xffff_ffff_ffff_fff8, b"", 73);
     assert_eq!(f.len(), 24);
@@ -364,8 +386,10 @@ fn a_bytes_length_that_wraps_its_header_sum_is_dropped() {
     assert!(wait_for_line(&l.lines, "got tag=4 size=3 tail=5", Duration::from_secs(10)), "stdout:\n{}", l.lines.lock().unwrap().join("\n"));
     let (status, _, stderr, out) = l.stop();
     assert!(status.success(), "{status:?}\nstdout:\n{out}\nstderr:\n{stderr}");
-    assert_eq!(got(&out), vec!["got tag=1 size=2 tail=9", "got tag=4 size=3 tail=5"], "stdout:\n{out}\nstderr:\n{stderr}");
-    assert_eq!(counter(&stderr, "delivered"), 2, "{stderr}");
+    let lines = got(&out);
+    let first = lines.iter().take_while(|l| **l == "got tag=1 size=2 tail=9").count();
+    assert!(first >= 1 && lines[first..] == ["got tag=4 size=3 tail=5"], "stdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(counter(&stderr, "delivered"), lines.len() as u64, "{stderr}");
     assert_eq!(counter(&stderr, "dropped_decode"), 2, "the wrapping length and the -1 length:\n{stderr}");
 }
 
@@ -462,4 +486,40 @@ fn an_empty_datagram_in_the_boot_window_is_counted_as_an_early_drop() {
     assert_eq!(counter(&stderr, "dropped_early"), 1, "the empty datagram is counted as an early drop:\n{stderr}");
     assert_eq!(counter(&stderr, "delivered"), 1, "{stderr}");
     assert_eq!(counter(&stderr, "dropped_decode"), 0, "nothing reached a deserializer to be refused:\n{stderr}");
+}
+
+/// GH #2270: one datagram, sent once, whose subscription registers while
+/// the reader is between its lookup (no deserializer yet) and its buffering
+/// of the datagram. The registration's flush finds the buffer still empty;
+/// the reader then buffers the datagram and looks again, finds the
+/// registration and delivers it. It used to wait in the buffer for the
+/// binding's next datagram, which nothing sends here, so the subscriber
+/// printed nothing until it exited. `LOTUS_BUS_TEST_BOOT_HOLD_MS` holds
+/// the registration back past the datagram's arrival, and
+/// `LOTUS_BUS_TEST_BUFFER_STALL_MS` holds the reader between its lookup and
+/// its buffering past the registration.
+#[test]
+fn a_datagram_whose_registration_lands_while_it_is_buffered_is_delivered() {
+    let l = Listener::start_with(
+        "race",
+        SUBSCRIBER,
+        "evt",
+        &[("LOTUS_BUS_TEST_BOOT_HOLD_MS", "1500"), ("LOTUS_BUS_TEST_BUFFER_STALL_MS", "3000")],
+    );
+    let probe = UdpSocket::bind("127.0.0.1:0").expect("probe socket");
+    l.send(&probe, &4242i64.to_le_bytes());
+    assert!(
+        wait_for_line(&l.lines, "got n=4242", Duration::from_secs(10)),
+        "the one datagram was not delivered: it stayed buffered past its registration\nstdout:\n{}",
+        l.lines.lock().unwrap().join("\n")
+    );
+    let (status, _, stderr, out) = l.stop();
+    assert!(status.success(), "{status:?}\nstdout:\n{out}\nstderr:\n{stderr}");
+    assert_eq!(got(&out), vec!["got n=4242"], "stdout:\n{out}\nstderr:\n{stderr}");
+    // buffered once, in the window the holds open; a send that reached
+    // a slow runner's subscriber after its registration is delivered
+    // directly, which is no loss either
+    assert!(counter(&stderr, "buffered_early") <= 1, "{stderr}");
+    assert_eq!(counter(&stderr, "dropped_early"), 0, "{stderr}");
+    assert_eq!(counter(&stderr, "delivered"), 1, "{stderr}");
 }
