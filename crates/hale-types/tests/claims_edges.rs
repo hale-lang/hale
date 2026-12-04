@@ -1217,6 +1217,30 @@ fn an_unbounded_bound_names_recursion() {
     );
 }
 
+/// GH #2264: a recursion repeats what it carries, so one that carries
+/// no counted site repeats zero. `count` recurses and reaches no carrier;
+/// the planner's one carrier call is beside it, and the claim holds. The
+/// control (`an_unbounded_bound_names_recursion`) recurses into one.
+#[test]
+fn a_recursion_that_carries_no_site_repeats_zero() {
+    let src = bound_src(
+        "self.n = model_call(1) + count(3);",
+        "fn count(n: Int) -> Int { if n <= 0 { return 0; } return count(n - 1); }",
+    );
+    let ds = diags(&src);
+    assert!(!ds.iter().any(|m| m.contains("claim `one`")), "one carrier, and a recursion that carries none: {:#?}", ds);
+    // and a carrier past the limit beside it is still counted
+    let src = bound_src(
+        "self.n = model_call(1) + model_call(2) + count(3);",
+        "fn count(n: Int) -> Int { if n <= 0 { return 0; } return count(n - 1); }",
+    );
+    let primary = diags(&src)
+        .into_iter()
+        .find(|m| m.contains("claim `one` violated"))
+        .expect("two carriers exceed one");
+    assert!(primary.contains("carries 2") && !primary.contains("reachable from itself"), "{primary}");
+}
+
 /// The call through `f` reaches no function value of the program (the
 /// planner forwards a parameter of its own, and nothing reads a
 /// function as a value), so the walk cannot follow it. (`go` passed

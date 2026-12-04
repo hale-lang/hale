@@ -25,8 +25,11 @@
 //! Frame sizes are ESTIMATED from declared shapes (params, locals,
 //! payload buffers), not measured from codegen — the bound is a
 //! structural over-approximation, and the diagnostic says so. A
-//! recursive path is unbounded and reported as such (which is why
-//! `@no_recursion` composes with this rather than duplicating it).
+//! recursive path is unbounded for the stack, every level a frame, and
+//! reported as such (which is why `@no_recursion` composes with this
+//! rather than duplicating it). For the per-call counts a recursion is
+//! unbounded when it carries what is counted and repeats zero when it
+//! carries nothing, as a loop does (GH #2264).
 
 use std::collections::BTreeMap;
 
@@ -288,6 +291,7 @@ fn count_dim(
     carrier_mask: crate::stdlib_surface::EffectSet,
     path: &mut Vec<FnKey>,
     steps: &mut u32,
+    recursed: &mut std::collections::BTreeSet<FnKey>,
 ) -> Qty {
     let Some(fs) = summary.fns.get(key) else {
         return Qty::Finite(0);
@@ -368,12 +372,18 @@ fn count_dim(
         *steps += 1;
         if *steps > callgraph::MAX_STEPS {
             path.pop();
+            recursed.remove(key);
             return Qty::Unbounded;
         }
         if let Callee::Resolved(callee) = &edge.callee {
             let mut contrib = Qty::Finite(0);
             if path.contains(callee) {
-                contrib = contrib.add(Qty::Unbounded);
+                // A recursion repeats what its head carries: the back
+                // edge counts nothing here, and the head saturates when
+                // its own count ends above zero. One that carries
+                // nothing repeats zero (`loop x 0 = 0`, the law the
+                // loop arms below state; GH #2264).
+                recursed.insert(callee.clone());
             } else {
                 // #382 phase 3: a call to a declared CARRIER of the
                 // budgeted user class counts one site (loop-nested is
@@ -393,7 +403,7 @@ fn count_dim(
                 }
                 let sub = count_dim(
                     summary, callee, dim, fanout_of, carrier_mask,
-                    path, steps,
+                    path, steps, recursed,
                 );
                 contrib = contrib.add(if edge.loop_depth > 0 {
                     match sub {
@@ -419,6 +429,9 @@ fn count_dim(
         total = total.add(q);
     }
     path.pop();
+    if recursed.remove(key) && total != Qty::Finite(0) {
+        return Qty::Unbounded;
+    }
     total
 }
 
@@ -547,7 +560,7 @@ fn quantitative_report(
                     let mut steps = 0u32;
                     count_dim(
                         &summary, key, *dim, fanout_of, mask, &mut path,
-                        &mut steps,
+                        &mut steps, &mut std::collections::BTreeSet::new(),
                     )
                 }
             };

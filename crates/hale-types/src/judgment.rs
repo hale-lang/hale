@@ -4055,6 +4055,9 @@ pub fn judge_bound(
         };
         // ---- the DFS (the evaluator's site_count, over V) ----
         struct Ctx<'x> {
+            /// The vertices a back edge reached during the walk below
+            /// them: each is decided when its own walk ends.
+            recursed: std::cell::RefCell<BTreeSet<V>>,
             calls_of: &'x BTreeMap<FunctionId, Vec<CallRow>>,
             absorb_of: &'x BTreeMap<FunctionId, Vec<(u32, u32)>>,
             deliveries_of: &'x BTreeMap<(FunctionId, u32), Vec<u32>>,
@@ -4116,8 +4119,15 @@ pub fn judge_bound(
             if let Some(hit) = memo.get(&v) {
                 return Ok(hit.clone());
             }
+            // A recursion repeats what its head's subtree carries: the
+            // back edge counts nothing for now, and the head is refused
+            // when its walk ends carrying a site. One that carries none
+            // repeats zero, a sum that stays zero (L5: the api runtime's
+            // `Router::handle` recursion under a bound on a class it
+            // never reaches).
             if stack.contains(&v) {
-                return Err(UnboundedIr::Cycle(v));
+                cx.recursed.borrow_mut().insert(v);
+                return Ok((0, Vec::new()));
             }
             *steps += 1;
             if *steps > crate::callgraph::MAX_STEPS {
@@ -4523,8 +4533,12 @@ pub fn judge_bound(
                 }
             }
             stack.pop();
+            let recursed = cx.recursed.borrow_mut().remove(&v);
             if let Some(u) = unbounded {
                 return Err(u);
+            }
+            if recursed && own_n.saturating_add(total) > 0 {
+                return Err(UnboundedIr::Cycle(v));
             }
             let mut path = vec![v];
             path.extend(best_child.1);
@@ -4537,6 +4551,7 @@ pub fn judge_bound(
         let bound_here: Vec<&hale_model::BoundSend> =
             model.analyses.bound_sends.iter().filter(|b| b.main.as_deref() == main).collect();
         let cx = Ctx {
+            recursed: std::cell::RefCell::new(BTreeSet::new()),
             outside: &outside,
             calls_of: &calls_of,
             absorb_of: &absorb_of,

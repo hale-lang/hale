@@ -358,6 +358,28 @@ fn a_looped_carrier_call_is_unbounded() {
     );
 }
 
+/// GH #2264: a recursion that reaches no carrier repeats zero
+/// (`loop x 0 = 0`, as a loop's does), and one that reaches a carrier is
+/// unbounded per call.
+#[test]
+fn a_recursion_repeats_what_it_carries() {
+    let base = "effect llm;\n\
+        @effects(is: {llm})\n\
+        fn model_call(p: Int) -> Int { return p; }\n\
+        fn count(n: Int) -> Int { if n <= 0 { return BASE; } return count(n - 1); }\n\
+        @budget(llm = 1)\n\
+        fn plan(n: Int) -> Int { return model_call(n) + count(n); }\n\
+        fn main() { println(plan(5)); }";
+    let ds = diags(&base.replace("BASE", "0"));
+    assert!(!ds.iter().any(|m| m.contains("budget exceeded")), "a recursion that carries nothing adds nothing: {:?}", ds);
+    let ds = diags(&base.replace("BASE", "model_call(0)"));
+    assert!(
+        ds.iter().any(|m| m.contains("budget exceeded") && m.contains("unbounded")),
+        "a recursion that reaches a carrier repeats it: {:?}",
+        ds
+    );
+}
+
 /// An undeclared class as a budget key is an error with a hint.
 #[test]
 fn an_undeclared_budget_class_is_an_error() {
