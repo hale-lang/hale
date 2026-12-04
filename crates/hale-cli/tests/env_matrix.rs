@@ -956,7 +956,26 @@ fn a_refused_pair_leaves_the_identity_comparison_to_the_healthy_pairs() {
     let (out, err, code) = matrix_in(&r);
     let _ = std::fs::remove_dir_all(&r);
     assert_eq!(out, "=== ./refused @ prod ===\n=== ./app-a @ prod ===\n=== ./app-b @ prod ===\n\n");
-    let lines: Vec<&str> = err.lines().collect();
+    // The fixture's library publishes `Settled` and no pair subscribes:
+    // `app-a` is told so at the library's publish, as `hale build` tells
+    // it (GH #2207), in three lines; `app-b`'s `Core` adds `count
+    // subscribers(topic Settled) == 0`, which answers the warning. The
+    // refusal and the comparison are what this test reads.
+    let all: Vec<&str> = err.lines().collect();
+    let mut lines: Vec<&str> = Vec::new();
+    let mut skip = 0;
+    for l in &all {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        if l.contains("warning: bus topic `lb::Settled` is published but has no subscriber") {
+            skip = 2;
+            continue;
+        }
+        lines.push(l);
+    }
+    assert_eq!(all.len() - lines.len(), 3, "the orphan warning, for the pair no claim answers it in: {err}");
     assert_eq!(lines.len(), 7, "{err}");
     assert_eq!(
         lines[0],

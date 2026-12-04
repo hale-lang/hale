@@ -5168,9 +5168,45 @@ pub fn has_claim_surface(bundle: &crate::symbol::Bundle<'_>) -> bool {
             || fd.budget.is_some()
             || !fd.quantities.is_empty()
     }
-    fn walk(items: &[TopDecl]) -> bool {
+    // GH #2207: a block whose every clause is `count … >= 0` over a
+    // declared topic (a topic that may go unsubscribed, as rule 9 reads
+    // it) and that adopts nothing can only hold, and a holding clause
+    // reports nothing: it asks no model of the check, so a library
+    // stating one (the DNA core does) costs its importers' checks
+    // nothing. A topic no declaration answers is the model path's to
+    // report. The artifact's law rows still judge every clause.
+    let topics: BTreeSet<&str> = bundle
+        .programs
+        .values()
+        .flat_map(|p| p.items.iter())
+        .filter_map(|d| match d {
+            TopDecl::Topic(t) => Some(t.name.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let declared = |segs: &[hale_syntax::ast::Ident]| -> bool {
+        let names: Vec<&str> = segs.iter().map(|s| s.name.as_str()).collect();
+        match names.as_slice() {
+            [one] => topics.contains(one),
+            _ => bundle
+                .import_renames
+                .iter()
+                .find(|(p, _)| p.iter().map(String::as_str).eq(names.iter().copied()))
+                .is_some_and(|(_, m)| topics.contains(m.as_str())),
+        }
+    };
+    let holds_trivially = |cb: &hale_syntax::ast::ClaimsBlock| -> bool {
+        use hale_syntax::ast::{ClaimForm, CountCmp};
+        cb.adopts.is_empty()
+            && cb.entries.iter().all(|e| match &e.form {
+                ClaimForm::Count { cmp: CountCmp::Ge, n: 0, topic, .. } => declared(&topic.segments),
+                _ => false,
+            })
+    };
+    let walk = |items: &[TopDecl]| -> bool {
         items.iter().any(|item| match item {
-            TopDecl::Claims(_) | TopDecl::Constitution(_) => true,
+            TopDecl::Claims(cb) => !holds_trivially(cb),
+            TopDecl::Constitution(_) => true,
             TopDecl::Fn(f) => judged_annotation(f),
             TopDecl::Locus(l) => {
                 l.depends.is_some()
@@ -5182,7 +5218,7 @@ pub fn has_claim_surface(bundle: &crate::symbol::Bundle<'_>) -> bool {
             }
             _ => false,
         })
-    }
+    };
     bundle.programs.values().any(|p| walk(&p.items))
 }
 

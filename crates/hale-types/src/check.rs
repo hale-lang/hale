@@ -10100,6 +10100,31 @@ fn check_duplicate_members(programs: &[&Program], diags: &mut Vec<Diag>) {
 
 /// Rule 9, the orphan bus topic.
 const RULE_9: RuleId = RuleId::registered("semantics/placement", "9");
+
+// Rule 9's words, which its warnings are spelled from and
+// [`is_bus_wiring_advisory`] recognizes the published-unsubscribed one by.
+const RULE_9_TOPIC: &str = "bus topic `";
+const RULE_9_SUBJECT: &str = "bus subject `";
+const PUBLISHED_UNSUBSCRIBED: &str = "` is published but has no subscriber";
+const SUBSCRIBED_UNPUBLISHED: &str = "` is subscribed but never published";
+const DEAD_WIRING: &str = "` is declared but neither published nor subscribed";
+
+/// GH #2207: whether `d` is rule 9's warning that a topic or subject is
+/// published and nothing in the program subscribes to it. Rule 9 judges
+/// the whole program's wiring (a closed world), so the cells going
+/// nowhere are the program's wherever the publish is, an imported seed
+/// included, and the program answers it (a `subscribe`, a transport
+/// binding). `hale check` and `hale verify` drop the advisories located
+/// in a seed the target does not own (`retain_owned_advisories`); this
+/// one they keep, as `hale build` reports it. How a library declares a
+/// topic it publishes for only some programs is #2207's open second
+/// half; until it is decided, rule 9's other two warnings about an
+/// imported seed's topics stay the imported seed's.
+pub fn is_bus_wiring_advisory(d: &Diag) -> bool {
+    !d.is_error()
+        && (d.message.starts_with(RULE_9_TOPIC) || d.message.starts_with(RULE_9_SUBJECT))
+        && d.message.contains(PUBLISHED_UNSUBSCRIBED)
+}
 /// Rule 10, bus cycles.
 const RULE_10: RuleId = RuleId::registered("semantics/placement", "10");
 
@@ -10127,6 +10152,85 @@ fn bus_graph_laws(rows: &BusLawRows<'_, '_>, diags: &mut Vec<Diag>) {
         check_wildcard_publish_payloads(rows.top, diags);
     }
     diags.extend(Law { rule: RULE_10, eval: check_bus_cycles }.diags(rows));
+}
+
+/// GH #2207 (part 2, the ruling): the wire subjects whose "published
+/// but has no subscriber" a claim in force answers. A `count
+/// subscribers(topic T)` claim whose range admits zero (`== 0`, `<= N`,
+/// `>= 0`) says T may go unsubscribed, so rule 9 does not warn for it:
+/// the program's own claims (its entry `main locus`'s, `entry`, and the
+/// constitutions it adopts, through `extends`) and every library's own
+/// top-level claims, which travel with its import. An imported
+/// application's main is not the program's: its clauses are judged in its
+/// own world (GH #2217), so they answer nothing here. The claim is judged as a claim all the
+/// same (a subscriber to a topic claimed `== 0` violates it), so the
+/// answer is a stated law, never a suppression; a range that excludes
+/// zero (`>= 1`, `== 1`) answers nothing.
+fn rule9_answered_wires(bundle: &Bundle<'_>, top: &TopScope, entry: Option<&LocusDecl>) -> BTreeSet<String> {
+    use hale_syntax::ast::{ClaimDecl, ClaimForm, ConstitutionDecl, CountCmp};
+    let constitutions: BTreeMap<&str, &ConstitutionDecl> = bundle
+        .programs
+        .values()
+        .flat_map(|p| p.items.iter())
+        .filter_map(|d| match d {
+            TopDecl::Constitution(c) => Some((c.name.name.as_str(), c)),
+            _ => None,
+        })
+        .collect();
+    let mut claims: Vec<&ClaimDecl> = Vec::new();
+    let mut adopts: Vec<&str> = Vec::new();
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            if let TopDecl::Claims(cb) = d {
+                claims.extend(cb.entries.iter());
+            }
+        }
+    }
+    for m in entry.iter().flat_map(|l| l.members.iter()) {
+        if let LocusMember::Claims(cb) = m {
+            claims.extend(cb.entries.iter());
+            adopts.extend(cb.adopts.iter().map(|a| a.name.as_str()));
+        }
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    while let Some(name) = adopts.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        if let Some(c) = constitutions.get(name) {
+            claims.extend(c.entries.iter());
+            adopts.extend(c.extends.iter().map(|b| b.name.as_str()));
+        }
+    }
+    let wire_of = |segs: &[String]| -> Option<String> {
+        let key = if segs.len() == 1 {
+            segs[0].clone()
+        } else {
+            bundle.import_renames.iter().find(|(p, _)| p.as_slice() == segs).map(|(_, m)| m.clone())?
+        };
+        match top.symbols.get(&key) {
+            Some(TopSymbol::Topic(info)) if !info.wire_subject.is_empty() => Some(info.wire_subject.clone()),
+            _ => None,
+        }
+    };
+    claims
+        .into_iter()
+        .filter_map(|c| match &c.form {
+            ClaimForm::Count { publishers: false, topic, cmp, n } => {
+                let admits_zero = match cmp {
+                    CountCmp::Eq => *n == 0,
+                    CountCmp::Le => true,
+                    CountCmp::Ge => *n == 0,
+                };
+                if !admits_zero {
+                    return None;
+                }
+                let segs: Vec<String> = topic.segments.iter().map(|s| s.name.clone()).collect();
+                wire_of(&segs)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
@@ -10173,6 +10277,10 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
         })
     };
 
+    // GH #2207: a count claim in force that admits no subscriber answers
+    // the published-no-subscriber warning for its topic
+    let answered = rule9_answered_wires(bundle, top, entry.entry().and_then(|m| m.decl(bundle)));
+
     // 1) Declared topics — the row of their wire subject.
     let mut declared_wires: BTreeSet<&str> = BTreeSet::new();
     for (name, sym) in &top.symbols {
@@ -10197,16 +10305,16 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
         let hub = hub_bound.contains(name.as_str());
         let p = hub || has_pub(row);
         let s = hub || has_sub(row) || stdlib_takes(&info.wire_subject);
-        if p && !s {
+        if p && !s && answered.contains(&info.wire_subject) {
+            // the law says T may go unsubscribed, and judges it as a claim
+        } else if p && !s {
             let span = row.and_then(|r| r.published).unwrap_or(info.span);
             out.push(Violation::warning(
                 RULE_9,
                 span,
                 format!(
-                    "bus topic `{}` is published but has no subscriber — \
-                     the cells go nowhere. Add a `subscribe` for it, bind it \
-                     to a transport, or drop the publish.",
-                    name
+                    "{RULE_9_TOPIC}{name}{PUBLISHED_UNSUBSCRIBED} — the cells go nowhere. Add a \
+                     `subscribe` for it, bind it to a transport, or drop the publish."
                 ),
             ));
         } else if s && !p {
@@ -10215,21 +10323,15 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
                 RULE_9,
                 span,
                 format!(
-                    "bus topic `{}` is subscribed but never published — its \
-                     handler can't fire. Add a `publish` for it, bind it to a \
-                     transport, or drop the subscription.",
-                    name
+                    "{RULE_9_TOPIC}{name}{SUBSCRIBED_UNPUBLISHED} — its handler can't fire. Add a \
+                     `publish` for it, bind it to a transport, or drop the subscription."
                 ),
             ));
         } else if !p && !s {
             out.push(Violation::warning(
                 RULE_9,
                 info.span,
-                format!(
-                    "bus topic `{}` is declared but neither published nor \
-                     subscribed — it's dead wiring.",
-                    name
-                ),
+                format!("{RULE_9_TOPIC}{name}{DEAD_WIRING} — it's dead wiring."),
             ));
         }
     }
@@ -10248,10 +10350,8 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
                 RULE_9,
                 span,
                 format!(
-                    "bus subject `\"{}\"` is published but has no subscriber — \
-                     the cells go nowhere. Add a `subscribe`, bind it to a \
-                     transport, or drop the publish.",
-                    k
+                    "{RULE_9_SUBJECT}\"{k}\"{PUBLISHED_UNSUBSCRIBED} — the cells go nowhere. Add a \
+                     `subscribe`, bind it to a transport, or drop the publish."
                 ),
             ));
         } else if s && !p {
@@ -10260,10 +10360,8 @@ fn check_bus_graph(rows: &BusLawRows<'_, '_>, out: &mut Vec<Violation>) {
                 RULE_9,
                 span,
                 format!(
-                    "bus subject `\"{}\"` is subscribed but never published — \
-                     its handler can't fire. Add a `publish`, bind it to a \
-                     transport, or drop the subscription.",
-                    k
+                    "{RULE_9_SUBJECT}\"{k}\"{SUBSCRIBED_UNPUBLISHED} — its handler can't fire. Add a \
+                     `publish`, bind it to a transport, or drop the subscription."
                 ),
             ));
         }

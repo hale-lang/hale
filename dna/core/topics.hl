@@ -813,3 +813,13 @@ type WorkAllowance {
     at: Int = 0; // when the head admitted it: the lease is judged as of then
 }
 topic WorkAllowanceAsk { payload: WorkAllowance; subject: "dna.work.allowance"; }
+
+// The topics the core publishes for whoever opts in, which every
+// organism need not hear: a refused execution (the workflow runtime's,
+// heard where a program asks to be told) and a landed row (a head's,
+// heard by the heads that wait on one). Each may go unsubscribed, as
+// rule 9 reads it (GH #2207), and stays a claim judged in every build.
+claims {
+    execution_refusals_are_optional: count subscribers(topic ExecutionRefused) >= 0;
+    landed_rows_are_optional: count subscribers(topic RowLanded) >= 0;
+}

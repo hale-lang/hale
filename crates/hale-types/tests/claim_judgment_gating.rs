@@ -395,3 +395,26 @@ locus Sink { params { n: Int = 0; } fn take() { self.n = self.n + 1; } }
          or operand was added, add its case here"
     );
 }
+
+/// GH #2207: a library block whose every clause is `count … >= 0` over a
+/// declared topic can only hold, so it is no claim surface: the check
+/// builds no model for it (the DNA core states one, and each DNA
+/// program's check paid for a model it did not need). A range that can
+/// fail, a topic no declaration answers, or an adoption is still a
+/// surface, judged over the model.
+#[test]
+fn a_block_that_can_only_hold_is_no_claim_surface() {
+    let surface = |claims: &str| {
+        let src = format!(
+            "type Note {{ n: Int = 0; }}\ntopic Optional {{ payload: Note; subject: \"lib.optional\"; }}\n\
+             locus Source {{ bus {{ publish Optional; }} fn poke() {{ Optional <- Note {{ n: 1 }}; }} }}\n\
+             claims {{\n    {claims}\n}}\n"
+        );
+        let program = hale_syntax::parse_source(&src).expect("parse");
+        hale_types::judgment::has_claim_surface(&bundle_of(&src, &program))
+    };
+    assert!(!surface("optional: count subscribers(topic Optional) >= 0;"));
+    assert!(surface("none: count subscribers(topic Optional) == 0;"));
+    assert!(surface("unknown: count subscribers(topic Nope) >= 0;"));
+    assert!(surface("optional: count subscribers(topic Optional) >= 0;\n    some: count publishers(topic Optional) >= 1;"));
+}

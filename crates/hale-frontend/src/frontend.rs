@@ -824,7 +824,10 @@ pub fn source_map(
 }
 
 /// Drop WARNING-level diagnostics whose span resolves to a file the
-/// check target does not own. Errors always survive.
+/// check target does not own. Errors always survive, and so does rule
+/// 9's warning about the whole program's bus wiring (GH #2207): a topic
+/// an imported seed publishes and nothing in the program subscribes to
+/// is the program's to answer, and `hale build` says so.
 pub fn retain_owned_advisories(
     diags: &mut Vec<hale_syntax::Diag>,
     own_files: &std::collections::BTreeSet<PathBuf>,
@@ -834,7 +837,7 @@ pub fn retain_owned_advisories(
         return;
     }
     diags.retain(|d| {
-        if d.is_error() {
+        if d.is_error() || hale_types::check::is_bus_wiring_advisory(d) {
             return true;
         }
         match file_of_span(d.span.start.0, file_bases) {

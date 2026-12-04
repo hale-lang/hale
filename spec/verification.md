@@ -87,7 +87,7 @@ it. (GitHub issue #18 item 4.)
 
 | Check | Catches | Severity | Enforced by |
 |---|---|---|---|
-| **Orphan topic / subject** | a declared `topic` or literal subject wired to only one end — published with no subscriber, subscribed with no publisher, or used by neither | warning | `check_bus_graph` |
+| **Orphan topic / subject** | a declared `topic` or literal subject wired to only one end — published with no subscriber, subscribed with no publisher, or used by neither. Published with no subscriber is answered by a `count subscribers(topic T)` claim in force whose range admits zero (`== 0`, `<= N`, `>= 0`), the program's own or an imported library's top-level one, which is judged as a claim (GH #2207; spec/semantics.md rule 9) | warning | `check_bus_graph` |
 | **Queued bus cycle** | a publish→subscribe→publish loop spanning ≥2 loci, or an *unconditional* one within one locus with a send the intra-locus rewrite leaves on the bus — the cell hops via the cooperative queue and can spin / livelock | warning | `check_bus_cycles` |
 | **Intra-locus re-entrant cycle** | an *unconditional* self-republish loop within one locus whose every send the intra-locus rewrite turns into a direct synchronous call — it recurses on one thread without bound (stack overflow) | error | `check_bus_cycles` |
 | **Bus backpressure** | a publish inside an unbounded `while true` loop with no flow-control or exit point (`yield` / `sleep`/`tick` / an input-pacing blocking call / `break`/`return`) — floods the bus without bound | warning | `check_bus_backpressure` |
