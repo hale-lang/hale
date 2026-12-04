@@ -24175,6 +24175,23 @@ impl<'a> Checker<'a> {
         }
         self.views.note_expr(expr, ty);
         if let Expr::Call { callee, args, .. } = expr {
+            // GH #2228: a method's receiver as the check typed it, for the
+            // allocation summary's walk, which types receivers from the
+            // syntax and fails closed where it cannot
+            if let Expr::Field { receiver, span: at, .. } = callee.as_ref() {
+                if !matches!(receiver.as_ref(), Expr::KwSelf(_)) {
+                    let rt = self.view_expr_ty(receiver);
+                    let rt = match &rt {
+                        Ty::Projection(_, inner) => inner.as_ref(),
+                        t => t,
+                    };
+                    if let Ty::Named(owner) = rt {
+                        if matches!(self.top.lookup(owner), Some(TopSymbol::Locus(_) | TopSymbol::Interface(_))) {
+                            self.typed.receiver(self.body, *at, owner);
+                        }
+                    }
+                }
+            }
             let callee = self.view_callee(callee, args);
             self.views.note_callee(expr, callee);
         }

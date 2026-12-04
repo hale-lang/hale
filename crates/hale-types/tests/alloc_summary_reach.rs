@@ -18,7 +18,7 @@ use std::sync::Arc;
 use hale_frontend::frontend::LoadMode;
 use hale_frontend::snapshot::{Config, Snapshot};
 use hale_frontend::source::Disk;
-use hale_types::alloc_summary::{derive_alloc_summary_over, AllocSummary, FnKey, FnSummary};
+use hale_types::alloc_summary::{derive_alloc_summary_over_checked, AllocSummary, FnKey, FnSummary};
 use hale_types::effect_rows::derive_effect_rows;
 
 fn root() -> PathBuf {
@@ -261,7 +261,10 @@ fn every_reached_row_is_the_whole_copys() {
     ] {
         over(&root().join(target), |snap| {
             let reaching = snap.demand_alloc_summary().expect("summarized");
-            let whole = derive_alloc_summary_over(&snap.bundle(), snap.demand_owned_views().expect("viewed"));
+            // the whole copy beside the program, reading what the check
+            // resolved as the check's own summary does (GH #2228)
+            let calls = snap.demand_typed_bodies().expect("typed").checked_calls();
+            let whole = derive_alloc_summary_over_checked(&snap.bundle(), snap.demand_owned_views().expect("viewed"), &calls);
             let reached = reaching.reached.as_ref().expect("the copy is beside the program");
             assert_eq!(whole.reached.as_ref(), Some(reached), "{target}: the rows that run");
             let copy = |k: &FnKey| k.decl.is_some_and(|d| d.universe == hale_types::placement::SiteUniverse::StdlibAnalysis);

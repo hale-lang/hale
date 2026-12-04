@@ -322,9 +322,16 @@ main locus Org {
   function values of its type — § Default-on & opt-in analyses, "An
   indirect call reaches the program's function values".) And
   the **unresolved-callee backstop**: EVERY method call on a
-  receiver the summarizer cannot type (a struct-literal receiver,
-  a chained `self.a.b` field, a call result, a branch value) fails
-  closed in any judgment that traverses calls — without it,
+  receiver neither the summarizer nor the check types fails closed
+  in any judgment that traverses calls. The summarizer types a
+  receiver from the syntax (a local, `self`, a field chain, a locus
+  literal, a call of a program fn); where it cannot (a stdlib call's
+  result, an `or`-unwrapped call, a branch value, an array's element),
+  the type the check gave the receiver answers (GH #2228: the check
+  records it per method call, by the callee's span, as a locus's or an
+  interface's name, and a receiver typed two ways answers neither). A
+  receiver of an interface type dispatches to the conformers, as a
+  typed interface value does. Without the backstop,
   `forbid reaches(A, B)` certified while the forbidden path
   executed (found by the #382 soundness audit), and a name-keyed
   version was still blind to WRAPPERS reaching the target

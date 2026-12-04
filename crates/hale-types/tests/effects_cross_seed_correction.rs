@@ -153,7 +153,9 @@ fn the_replay_gate_refuses_what_it_refused() {
         let (now, before) = over_seed(&seed, |snap, rows, blind| (residue(snap, rows), residue(snap, blind)));
         // GH #2216: a call on a field of an imported seed's literal is
         // typed through the renames, so `unclassified` can leave a seed's
-        // classes; the seed is refused, or not, as it was.
+        // classes; the seed is refused, or not, as it was. GH #2228: so
+        // can a call on a receiver only the check's typing names, which
+        // is what leaves `host`'s and `host/verb`'s.
         assert!(now.is_subset(&before), "dna/{seed}: the correction added a refused class");
         assert_eq!(now.is_empty(), before.is_empty(), "dna/{seed}: the correction moved a replay refusal");
         refused.push(format!("{seed} {{{}}}", now.into_iter().collect::<Vec<_>>().join(",")));
@@ -163,8 +165,8 @@ fn the_replay_gate_refuses_what_it_refused() {
         [
             "api {syscall}",
             "core {syscall}",
-            "host {syscall,unclassified}",
-            "host/verb {syscall,unclassified}",
+            "host {syscall}",
+            "host/verb {syscall}",
             "oidc {syscall}",
             "operations {syscall}",
             "organism {syscall}",
@@ -461,6 +463,11 @@ fn host() {
     // `accept`). The renames-blind walk cannot name an imported locus a
     // literal builds, so the rows that build one (directly or through
     // what they call) read what its build does.
+    // GH #2228: a method call on a receiver only the check's typing names
+    // (a call's result, an `or`-unwrapped one, an array's element) used to
+    // fail closed as `unclassified`; the walk now follows it, so the rows
+    // that reach one (the host's and node's loops, the mains) read what it
+    // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
         601,
@@ -478,15 +485,24 @@ fn host() {
         Host::hand_compose_secrets  does={syscall,block,env,alloc}
         Host::nerves_read_now  does={syscall,block,time,entropy,env,alloc,secret_use}
         Host::no_application  does={syscall,block,alloc}
+        Host::read_model_calls  does={alloc}
+        Host::run  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         Host::say_nerves_read  does={syscall,env,alloc,stdio}
         Host::sha12  does={syscall,block,alloc}
         Host::start_memory  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Host::start_organization_launch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Host::supervise  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
+        Host::tick  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         Host::wait_nerves  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         LocalTransport::probe  does={syscall,block,alloc}
         NatsExchange::birth  does={env,alloc}
         NatsExchange::deliver  does={syscall,block,time,entropy,env,alloc,secret_use}
+        Node::act_on_reflexes  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Node::begin  does={syscall,block,env,alloc,stdio}
+        Node::express  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Node::read_instance  does={time,alloc}
+        Node::reap  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Node::tick  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationRollbackCodec::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationRollbackCodec::claimed  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationRollbackCodec::launch_claim  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -579,10 +595,12 @@ fn host() {
         heart_handover_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         heart_key  does={syscall,block,env,alloc}
         held_state  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        host_main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         host_owner  does={syscall,block,env,alloc}
         include_names  does={syscall,block,env,alloc}
         kill_tree  does={syscall,block,alloc}
         ledger_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         mapped_key_names  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         mapped_key_slots  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         memory_fence_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -600,6 +618,7 @@ fn host() {
         nerves_migrate_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         nerves_restart_hint  does={syscall,block,env,alloc}
         nerves_urls  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        node_main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         nursery_sources_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         oidc_issuer  does={syscall,block,alloc}
         organism_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

@@ -283,7 +283,7 @@ fn no_other_target_changes() {
 
 /// The targets whose dump only names more of what it calls: no verdict,
 /// no fn's tag and no advisory site moves.
-const CALL_LINES_ONLY: [(&str, usize); 39] = [
+const CALL_LINES_ONLY: [(&str, usize); 41] = [
     // The two programs that start `std::io::tcp::Listener`: since it is
     // the TCP connection substrate's, appended to the program that names
     // it, the program alone holds its connection loop too, and its call
@@ -294,6 +294,10 @@ const CALL_LINES_ONLY: [(&str, usize); 39] = [
     ("dna/oidc", 34),
     ("dna/reflexes", 68),
     ("tests/hale/api_big_reply_test.hl", 2),
+    // GH #2228: five calls on an element of an array of loci
+    // (`self.cs[0].bump()`, `ls[k].bump()`), whose type only the check
+    // names
+    ("tests/hale/array_repeat_locus_test.hl", 5),
     // the codec of an imported type, called through the alias: the
     // library's calls are named through the renames
     ("tests/hale/api_codec_import_test.hl", 2),
@@ -317,7 +321,9 @@ const CALL_LINES_ONLY: [(&str, usize); 39] = [
     // F.66's test of a list's operations: its chain's cursor over a
     // `bounded` local, as above
     ("tests/hale/bounded_methods_test.hl", 1),
-    ("tests/hale/codegen_gaps_test.hl", 10),
+    // 10, and one call on a receiver only the check's typing names
+    // (GH #2228)
+    ("tests/hale/codegen_gaps_test.hl", 11),
     // the incremental SHA-256's test: the `Sha256` locus is appended to
     // the program that names it, so only the two native calls of its
     // `std::crypto::sha256` comparisons are the renames'
@@ -338,10 +344,15 @@ const CALL_LINES_ONLY: [(&str, usize); 39] = [
     // Int` a `Use(f)` pattern binds, which name the fn values of that type
     ("tests/hale/dot_variant_patterns_test.hl", 8),
     ("tests/hale/enum_names_test.hl", 2),
+    // GH #2228: four calls on a file handle an `or raise` unwraps
+    // (`let w = std::io::file::open(path, "w") or raise; w.write_line(…)`),
+    // whose type only the check names
+    ("tests/hale/file_handle_test.hl", 4),
     // 5: the generics parity test (GH #1964): an imported seed's generic
     // fns and their specializations, called through the alias, which
-    // only the renames name
-    ("tests/hale/generics_parity_test.hl", 5),
+    // only the renames name; and two calls on a receiver only the check's
+    // typing names (GH #2228)
+    ("tests/hale/generics_parity_test.hl", 7),
     // 2: P3 2 of 3's classified correction resolves `let f = lib::add3;
     // f()` to the fn the local names, which only the renames reach; 3
     // more: E5 resolves the calls through a function value to the
@@ -959,7 +970,10 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5707,
+        // 5707, and since GH #2228 seven call lines whose receiver only the
+        // check's typing names (a call's result, an `or`-unwrapped one, an
+        // array's element): no site, verdict or fn moves with them
+        5714,
         140,
         &[
             "__lib_dna__core___batch__batch_filing",
@@ -2820,7 +2834,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5379,
+        // 5379, and the seven of GH #2228 (as `dna/host/verb` above)
+        5386,
         140,
         &[
             "__lib_dna__core___batch__batch_filing",

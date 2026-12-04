@@ -703,6 +703,14 @@ pub struct TypedBody {
     /// GH #1984: the element cursors over a collection, by the callee's
     /// span ([`CheckedCalls::cursors`]).
     pub cursors: std::collections::BTreeSet<(u32, u32)>,
+    /// GH #2228: the type a method call's receiver has, as the check typed
+    /// it, by the callee's span (`m.set` of `m.set(v)`): a locus's or an
+    /// interface's declared (merged) name. The allocation summary's walk
+    /// types a receiver from the syntax and reads this where it cannot
+    /// (a call's result, an `or`-unwrapped one, a branch value, an
+    /// array's element), so a claim over the call resolves it instead of
+    /// failing closed.
+    pub receivers: BTreeMap<(u32, u32), String>,
     /// RFC #2035: the `@display` template functions rendering each value
     /// calls, by the rendered value's span ([`CheckedCalls::renders`]).
     pub renders: BTreeMap<(u32, u32), Vec<String>>,
@@ -763,6 +771,9 @@ pub struct CheckedCalls {
     /// reached (a local, a param, a record's or a locus's field, a path
     /// of them) and whatever it is named. An element chain rides one.
     pub cursors: BTreeMap<u32, std::collections::BTreeSet<(u32, u32)>>,
+    /// GH #2228: each body's method receivers as the check typed them
+    /// ([`TypedBody::receivers`]), by the callee's span.
+    pub receivers: BTreeMap<u32, BTreeMap<(u32, u32), String>>,
     /// RFC #2035 (F.54): the `@display` template functions a rendering
     /// calls, by the rendered value's span: the value's own type's
     /// template, or what its structural rendering reaches through a
@@ -788,6 +799,9 @@ fn checked_calls_of(bodies: &BTreeMap<u32, TypedBody>) -> CheckedCalls {
         }
         if !typed.cursors.is_empty() {
             out.cursors.insert(*body, typed.cursors.clone());
+        }
+        if !typed.receivers.is_empty() {
+            out.receivers.insert(*body, typed.receivers.clone());
         }
     }
     out
@@ -2244,6 +2258,26 @@ impl TypingRecord {
 
     /// GH #1984: the call whose callee is at `callee` in the body `body` is
     /// a collection's element cursor.
+    /// GH #2228: the method call at `callee` in `body` is on a receiver
+    /// the check typed as `owner` (a locus or an interface). A receiver
+    /// typed two ways (a body walked twice) answers neither.
+    pub fn receiver(&mut self, body: NodeId, callee: Span, owner: &str) {
+        if body.is_none() {
+            return;
+        }
+        let rows = &mut self.body(body).receivers;
+        let key = (callee.start.0, callee.end.0);
+        match rows.get(&key) {
+            Some(held) if held != owner => {
+                rows.insert(key, String::new());
+            }
+            Some(_) => {}
+            None => {
+                rows.insert(key, owner.to_string());
+            }
+        }
+    }
+
     pub fn cursor(&mut self, body: NodeId, callee: Span) {
         if body.is_none() {
             return;
