@@ -18,6 +18,9 @@ main locus App {
     params {
         repo: String = "";
         journal: dna::Journal = dna::MemJournal { };
+        // the gateway holds the repository by name: it is `self`'s, so it
+        // outlives the gateway (GH #2259)
+        git: dna::LocalGit = dna::LocalGit { };
         gate: dna::MutationGateway = dna::MutationGateway { };
     }
     run() {
@@ -31,8 +34,8 @@ main locus App {
             "git\n-C\n" + repo + "\n-c\nuser.name=t\n-c\nuser.email=t@local\ncommit\n-q\n-m\nbase",
         );
         std::test::assert_eq_int(c0.code, 0, "base commit: " + c0.stderr);
-        let git = dna::LocalGit { repo: repo };
-        let base = git.head(repo);
+        self.git = dna::LocalGit { repo: repo };
+        let base = self.git.head(repo);
         std::test::assert_eq_int(len(base), 40, "base sha");
 
         // the gateway over that repository
@@ -42,7 +45,7 @@ main locus App {
                 root: repo + "/.wt",
                 base_exec_digest: "exec:abc",
             },
-            repo: git,
+            repo: self.git,
             lease_ttl: 100
         };
 
@@ -57,7 +60,7 @@ main locus App {
         let opened = self.gate.open(self.journal, "m1", base, lease.token, 11);
         std::test::assert(opened.ok, "worktree opened: " + opened.refused);
         std::test::assert_eq_str(opened.value, repo + "/.wt/m1", "named by the Mutation");
-        let head_wt = git.head(opened.value);
+        let head_wt = self.git.head(opened.value);
         std::test::assert_eq_str(head_wt, base, "detached at the base");
         let again = self.gate.open(self.journal, "m1", base, lease.token, 12);
         std::test::assert(again.ok && again.replayed, "a retried open replays the recorded path");
@@ -77,7 +80,7 @@ main locus App {
         let cand = self.gate.commit(self.journal, "m1", "s1", "v2: say v2", lease.token, 13);
         std::test::assert(cand.ok && len(cand.value) == 40, "candidate committed: " + cand.refused);
         std::test::assert(cand.value != base, "a new commit");
-        let d = git.diff(opened.value, base, cand.value);
+        let d = self.git.diff(opened.value, base, cand.value);
         std::test::assert(
             std::str::contains(d, "+fn main() { println(\"v2\"); }"),
             "the diff is the edit: " + d,
@@ -88,17 +91,17 @@ main locus App {
         );
         // and a genome that does ignore vendor/ commits its candidates too
         std::io::fs::write_file(opened.value + "/.gitignore", "/vendor/\n") or discard;
-        let ignored = git.commit_all(opened.value, "ignore vendor/");
+        let ignored = self.git.commit_all(opened.value, "ignore vendor/");
         std::test::assert(
             len(ignored) == 40,
-            "a candidate commits with vendor/ ignored: " + git.why(),
+            "a candidate commits with vendor/ ignored: " + self.git.why(),
         );
-        let d2 = git.diff(opened.value, cand.value, ignored);
+        let d2 = self.git.diff(opened.value, cand.value, ignored);
         std::test::assert(
             std::str::contains(d2, "+/vendor/") && !std::str::contains(d2, "vendor/lib.hl"),
             "the .gitignore alone: " + d2,
         );
-        std::test::assert(!git.contains(repo, cand.value), "not applied yet");
+        std::test::assert(!self.git.contains(repo, cand.value), "not applied yet");
         let cand2 = self.gate.commit(self.journal, "m1", "s1", "v2: say v2", lease.token, 14);
         std::test::assert(
             cand2.ok && cand2.replayed && cand2.value == cand.value,
@@ -108,7 +111,11 @@ main locus App {
         // ---- apply the exact candidate; a retry does not commit twice ---
         let applied = self.gate.apply(self.journal, "m1", cand.value, lease.token, 15);
         std::test::assert(applied.ok && !applied.replayed, "applied: " + applied.refused);
-        std::test::assert_eq_str(git.head(repo), cand.value, "the repository IS the candidate");
+        std::test::assert_eq_str(
+            self.git.head(repo),
+            cand.value,
+            "the repository IS the candidate",
+        );
         let log1 = sh("git\n-C\n" + repo + "\nrev-list\n--count\nHEAD");
         let retry = self.gate.apply(self.journal, "m1", cand.value, lease.token, 16);
         std::test::assert(
@@ -121,7 +128,7 @@ main locus App {
             dna::trim_nl(log1.stdout),
             "exactly one commit landed",
         );
-        std::test::assert_eq_int(git.applied, 1, "the gateway dispatched apply once");
+        std::test::assert_eq_int(self.git.applied, 1, "the gateway dispatched apply once");
 
         // ---- fencing: an expired lease's token is refused -----------------
         let late = self.gate.take("m1", "attempt-b", 200);

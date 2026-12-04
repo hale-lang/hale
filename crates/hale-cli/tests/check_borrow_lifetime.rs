@@ -275,3 +275,40 @@ fn sound_shapes_the_review_named_are_accepted() {
         assert!(ok && !out.contains(KEPT_RULE), "{tag}: {out}");
     }
 }
+
+// ---- GH #2259: a borrow across an import ---------------------------------
+
+const XSEED_LIB: &str = "locus Inner {\n    params { name: String = \"\"; }\n    fn say() -> String { return \"inner \" + self.name; }\n}\nlocus Outer {\n    params { inner: Inner; tag: String = \"\"; }\n    fn show() -> String { return self.tag + \": \" + self.inner.say(); }\n}\n";
+const XSEED_TAIL: &str = "fn main() {\n    let o = make(\"a\");\n    println(o.show());\n}\n";
+
+/// The literal's locus is the imported seed's (`lib::Outer`, a mangled
+/// name in the merged program): it was looked up by its last segment,
+/// found nothing, and the borrow was never decided, so the returned
+/// `Outer` read `make`'s reclaimed `Inner`.
+#[test]
+fn a_borrow_into_an_imported_locus_is_decided_as_in_one_file() {
+    let bad = format!(
+        "import \"lib\" as lib;\nfn make(tag: String) -> lib::Outer {{\n    let i = lib::Inner {{ name: \"built in make \" + tag }};\n    return lib::Outer {{ inner: i, tag: tag }};\n}}\n{XSEED_TAIL}"
+    );
+    let (ok, out) = check_seed(&[("main.hl", &bad), ("lib/lib.hl", XSEED_LIB)], "xseed_bad");
+    assert!(
+        !ok && out.contains(RULE) && out.contains("`lib::Outer.inner`") && out.contains("`i` is a `let` of `make`"),
+        "{out}"
+    );
+    // the control: the same program in one file, refused in the same words
+    let same = format!(
+        "{XSEED_LIB}fn make(tag: String) -> Outer {{\n    let i = Inner {{ name: \"built in make \" + tag }};\n    return Outer {{ inner: i, tag: tag }};\n}}\n{XSEED_TAIL}"
+    );
+    let (ok, out) = check(&same, "xseed_same_file");
+    assert!(!ok && out.contains(RULE) && out.contains("`Outer.inner`") && out.contains("`i` is a `let` of `make`"), "{out}");
+}
+
+#[test]
+fn an_imported_holder_that_owns_its_literal_is_sound() {
+    // a nested literal is the outer one's, across an import as in one file
+    let good = format!(
+        "import \"lib\" as lib;\nfn make(tag: String) -> lib::Outer {{\n    return lib::Outer {{ inner: lib::Inner {{ name: \"built in make \" + tag }}, tag: tag }};\n}}\n{XSEED_TAIL}"
+    );
+    let (ok, out) = check_seed(&[("main.hl", &good), ("lib/lib.hl", XSEED_LIB)], "xseed_good");
+    assert!(ok && !out.contains(RULE), "{out}");
+}
