@@ -471,7 +471,12 @@ it there (else `why`), `code` is `""` when the Record was read; `before` and
 `after` are the org chart's lines (`position <id>`, `mandate <id>`,
 `holds <id> <holder>`, `sets <id> <field> <value>`, `practice <name>`), `added`/`removed`/`unchanged`
 the lines it changes and keeps, and `pending` the Review the same steps
-still await. It writes nothing and asks nothing of a provider, so the
+still await. For steps that are chart steps alone (an amendment), it also
+answers `need` (`direct`, `review` or `blocked`), `deciders` (who may decide
+it, space-separated) and `need_why`, judged as `Commands::amend` would judge
+it for this caller now, and `pending` is the amendment the same steps still
+await; all three are "" for a batch that proposes knowledge or a refused
+plan. It writes nothing and asks nothing of a provider, so the
 standalone head answers it too; a UI previews, then applies with the
 `head` the preview names as `record_head`. It lives on `HeadCommands`
 rather than the HTTP reads because a client of the generated surface — a

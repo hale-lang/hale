@@ -5842,7 +5842,11 @@ The live half is memory's, projected from the record by the spine
   before, after, added, removed, unchanged, pending }`, the org chart's
   lines before and after and those the steps add, take out and keep, one
   a line (a position's fields as `sets <position> <field> <value>`), and
-  `pending` the Review the same steps await. A command is conditioned on
+  `pending` the Review the same steps await; for chart steps alone (an
+amendment) it also answers `need` (`direct`, `review` or `blocked`),
+`deciders` and `need_why`, judged as `Commands::amend` judges it for the
+caller at that head (`amendment_need_for`), and `pending` names the
+amendment they await (all three "" otherwise). A command is conditioned on
   `record_head` (`stale_subject` once the Record moved). The habitat UI is
   a client of the generated surface (`hale api client --surface
   HeadCommands`), and wires its affordances to these members.

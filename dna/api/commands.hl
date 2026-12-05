@@ -655,6 +655,15 @@ type BatchPreview {
     removed: String = "";
     unchanged: String = "";
     pending: String = "";
+    // GH #2274: for steps that are chart steps alone (an amendment), what
+    // it would need if this caller asked it now, judged as `Commands::amend`
+    // judges it: `direct`, `review` or `blocked`; who may decide it
+    // (space-separated); and why. All "" for a batch that proposes
+    // knowledge, or a plan refused. `pending` then names the amendment the
+    // same steps still await.
+    need: String = "";
+    deciders: String = "";
+    need_why: String = "";
 }
 // Every command's answer: the provider's result and the receipt as the
 // record wrote it (the per-operation branch filled, the rest empty).
@@ -1175,6 +1184,24 @@ locus CommandAdmission {
         let receipts = ops::GovernanceReceipts { record: dna::MemoryRecord { repo: self.root } };
         let plan = dna::batch_plan(j, receipts, d.steps);
         let diff = dna::batch_diff(plan);
+        let amending = plan.ok && dna::amendment_steps_only(plan.steps);
+        let need = if amending {
+            let bodies = dna::record_graph_bodies(j, receipts);
+            ops::amendment_need_for(
+                j,
+                self.root,
+                self.roles.person(ctx.caller),
+                asker_of(ctx) == "agent",
+                dna::native_json_string(
+                    dna::graph_body_of(bodies, "position:board"),
+                    "agents",
+                ) == "approve",
+                bodies,
+                plan.steps,
+            )
+        } else {
+            dna::AmendmentNeed { }
+        };
         return BatchPreview {
             ok: plan.ok,
             code: "",
@@ -1188,11 +1215,16 @@ locus CommandAdmission {
             added: diff.added,
             removed: diff.removed,
             unchanged: diff.unchanged,
-            pending: if plan.ok {
+            pending: if amending {
+                ops::amendment_pending(j, plan.steps)
+            } else if plan.ok {
                 dna::batch_pending(j, plan.steps)
             } else {
                 ""
-            } };
+            },
+            need: need.kind,
+            deciders: need.deciders,
+            need_why: need.why };
     }
     // The record as the standard face's index reads it (record_index.hl): a
     // read, so any authenticated caller the record knows may ask.
