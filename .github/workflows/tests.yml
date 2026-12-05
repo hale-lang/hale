@@ -692,9 +692,15 @@ jobs:
       # names, so nothing pulls anonymously from Docker Hub (rate-limited).
       - name: Pull the CI images from the mirror
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # A registry hiccup (a timeout reaching ghcr.io, an EOF mid
+          # manifest) is retried: 3 attempts 10 s and 20 s apart, failing
+          # only after the last (as apt's Acquire::Retries, #2271).
+          retry() { for attempt in 1 2 3; do "$@" && return 0; [ "$attempt" -lt 3 ] || return 1; echo "retrying in $((attempt * 10)) s: $*"; sleep $((attempt * 10)); done; }
+          echo "${{ secrets.GITHUB_TOKEN }}" > "$RUNNER_TEMP/ghcr-token"
+          retry sh -c 'docker login ghcr.io -u "$1" --password-stdin < "$2"' sh "${{ github.actor }}" "$RUNNER_TEMP/ghcr-token"
+          rm -f "$RUNNER_TEMP/ghcr-token"
           for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
-            docker pull "ghcr.io/hale-lang/${pair%%=*}"
+            retry docker pull "ghcr.io/hale-lang/${pair%%=*}"
             docker tag "ghcr.io/hale-lang/${pair%%=*}" "${pair#*=}"
           done
           # a fixture names this one by its mirror (dna::TEST_BUSYBOX); it is
@@ -1006,9 +1012,15 @@ jobs:
       # names, so nothing pulls anonymously from Docker Hub (rate-limited).
       - name: Pull the CI images from the mirror
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # A registry hiccup (a timeout reaching ghcr.io, an EOF mid
+          # manifest) is retried: 3 attempts 10 s and 20 s apart, failing
+          # only after the last (as apt's Acquire::Retries, #2271).
+          retry() { for attempt in 1 2 3; do "$@" && return 0; [ "$attempt" -lt 3 ] || return 1; echo "retrying in $((attempt * 10)) s: $*"; sleep $((attempt * 10)); done; }
+          echo "${{ secrets.GITHUB_TOKEN }}" > "$RUNNER_TEMP/ghcr-token"
+          retry sh -c 'docker login ghcr.io -u "$1" --password-stdin < "$2"' sh "${{ github.actor }}" "$RUNNER_TEMP/ghcr-token"
+          rm -f "$RUNNER_TEMP/ghcr-token"
           for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
-            docker pull "ghcr.io/hale-lang/${pair%%=*}"
+            retry docker pull "ghcr.io/hale-lang/${pair%%=*}"
             docker tag "ghcr.io/hale-lang/${pair%%=*}" "${pair#*=}"
           done
           # a fixture names this one by its mirror (dna::TEST_BUSYBOX); it is
@@ -1158,9 +1170,15 @@ jobs:
       # names, so nothing pulls anonymously from Docker Hub (rate-limited).
       - name: Pull the CI images from the mirror
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # A registry hiccup (a timeout reaching ghcr.io, an EOF mid
+          # manifest) is retried: 3 attempts 10 s and 20 s apart, failing
+          # only after the last (as apt's Acquire::Retries, #2271).
+          retry() { for attempt in 1 2 3; do "$@" && return 0; [ "$attempt" -lt 3 ] || return 1; echo "retrying in $((attempt * 10)) s: $*"; sleep $((attempt * 10)); done; }
+          echo "${{ secrets.GITHUB_TOKEN }}" > "$RUNNER_TEMP/ghcr-token"
+          retry sh -c 'docker login ghcr.io -u "$1" --password-stdin < "$2"' sh "${{ github.actor }}" "$RUNNER_TEMP/ghcr-token"
+          rm -f "$RUNNER_TEMP/ghcr-token"
           for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
-            docker pull "ghcr.io/hale-lang/${pair%%=*}"
+            retry docker pull "ghcr.io/hale-lang/${pair%%=*}"
             docker tag "ghcr.io/hale-lang/${pair%%=*}" "${pair#*=}"
           done
           # a fixture names this one by its mirror (dna::TEST_BUSYBOX); it is
@@ -1357,9 +1375,15 @@ jobs:
       # names, so nothing pulls anonymously from Docker Hub (rate-limited).
       - name: Pull the CI images from the mirror
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # A registry hiccup (a timeout reaching ghcr.io, an EOF mid
+          # manifest) is retried: 3 attempts 10 s and 20 s apart, failing
+          # only after the last (as apt's Acquire::Retries, #2271).
+          retry() { for attempt in 1 2 3; do "$@" && return 0; [ "$attempt" -lt 3 ] || return 1; echo "retrying in $((attempt * 10)) s: $*"; sleep $((attempt * 10)); done; }
+          echo "${{ secrets.GITHUB_TOKEN }}" > "$RUNNER_TEMP/ghcr-token"
+          retry sh -c 'docker login ghcr.io -u "$1" --password-stdin < "$2"' sh "${{ github.actor }}" "$RUNNER_TEMP/ghcr-token"
+          rm -f "$RUNNER_TEMP/ghcr-token"
           for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
-            docker pull "ghcr.io/hale-lang/${pair%%=*}"
+            retry docker pull "ghcr.io/hale-lang/${pair%%=*}"
             docker tag "ghcr.io/hale-lang/${pair%%=*}" "${pair#*=}"
           done
           # a fixture names this one by its mirror (dna::TEST_BUSYBOX); it is
