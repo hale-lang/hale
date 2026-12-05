@@ -94,7 +94,7 @@ fn command_guard(req: std::http::Request, origin: String) -> String {
 }
 
 // The face's call names, and the members of `HeadCommands` they stand for.
-const COMMAND_CALLS: String = "Index Org Uis Tasks PracticePropose ReviewVerdict OrganizationPropose TaskCreate TaskReassign TaskTake TaskDone TaskOpen TaskNote TaskHand PersonRetire AttemptClaim AttemptOutcome AttemptRenew AttemptRelease AttemptAllowance FrictionFile CommandLookup PositionOpen HoldFill BatchApply BatchPreview Amend AmendmentDecide Amendments Board TaskHandBack TaskVerdict TaskLink RecordRows HatSave HatContext KnowledgeEdgeLink KnowledgeEdgeUnlink KnowledgeNodePropose KnowledgeNodeRevise KnowledgeNodeRetire KnowledgeBindingBind KnowledgeBindingUnbind KnowledgeLookup AmendmentPreview";
+const COMMAND_CALLS: String = "Index Org Uis Tasks PracticePropose ReviewVerdict OrganizationPropose TaskCreate TaskReassign TaskTake TaskDone TaskOpen TaskNote TaskHand PersonRetire AttemptClaim AttemptOutcome AttemptRenew AttemptRelease AttemptAllowance FrictionFile CommandLookup BatchPreview Amend AmendmentDecide Amendments Board TaskHandBack TaskVerdict TaskLink RecordRows HatSave HatContext KnowledgeEdgeLink KnowledgeEdgeUnlink KnowledgeNodePropose KnowledgeNodeRevise KnowledgeNodeRetire KnowledgeBindingBind KnowledgeBindingUnbind KnowledgeLookup AmendmentPreview";
 
 fn command_member(call: String) -> String {
     // the reads the face's screens draw on: the record's index, its org
@@ -123,9 +123,6 @@ fn command_member(call: String) -> String {
     if call == "AttemptAllowance" { return "Commands::ask_allowance"; }
     if call == "FrictionFile" { return "Commands::file_friction"; }
     if call == "CommandLookup" { return "Commands::lookup"; }
-    if call == "PositionOpen" { return "Commands::open_position"; }
-    if call == "HoldFill" { return "Commands::fill"; }
-    if call == "BatchApply" { return "Commands::apply_batch"; }
     if call == "BatchPreview" { return "Commands::preview_batch"; }
     // GH #2274: an amendment, its verdict, and the record's amendments
     if call == "Amend" { return "Commands::amend"; }

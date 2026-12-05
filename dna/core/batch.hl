@@ -1930,7 +1930,7 @@ fn batch_diff(plan: BatchPlan) -> BatchDiff {
 
 // The Review of a batch with these normalized steps the Board has not
 // decided yet, "" when there is none: the same steps still pending are the
-// same proposal, asked once (`hale dna apply`, `Commands::apply_batch`).
+// same proposal, asked once (`hale dna apply`).
 fn batch_pending(j: Journal, steps: String) -> String {
     let mut proposed = "";
     let mut i = 0;

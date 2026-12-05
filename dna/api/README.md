@@ -363,9 +363,6 @@ the [Knowledge commands](#knowledge-commands).
 | `AmendmentDecide` | `Commands::decide_amendment` | `AmendmentVerdict { request_id, record_head, amendment, verdict, comment }` (`verdict` `approve` or `reject`) | `position` (and, checked by the head, a person on the Board other than the one who asked) |
 | `AmendmentPreview` | `Commands::preview_amendment` | `AmendmentDraft { steps }` (as `Amend` takes them), answered `AmendmentPreview { ok, code, kind, deciders, why, pending, head, revision }` (below); writes nothing | any authenticated peer |
 | `Amendments` | `Commands::amendments` | `AmendmentsAsk { limit: Int = 50 }`, answered `Amendments { ok, why, revision, amendments }` (below) | any authenticated peer |
-| `PositionOpen` | `Commands::open_position` | `PositionOpening { request_id, record_head, position, text, mandate, under }` (an amendment's `open`) | `position` |
-| `HoldFill` | `Commands::fill` | `HoldFill { request_id, record_head, position, holder }` (an amendment's `fill`; an organization's member keeps `hold.requested`) | `position` |
-| `BatchApply` | `Commands::apply_batch` | `BatchApplication { request_id, record_head, steps, pack }` (a batch's text, one step a line; chart steps alone are an amendment) | `position` |
 | `BatchPreview` | `Commands::preview_batch` | `BatchDraft { steps }`, answered `BatchPreview` (below) | any authenticated peer |
 
 The caller is the socket peer: `dna.unix.member` maps its uid to a
@@ -495,24 +492,16 @@ approval, deciders, why, decided_by, verdict }`, `state` one of `review`,
 and `agents_approve`, and lists a position a pending amendment opens as
 `state: "proposed"` with `amendment` its id.
 
-`Commands::open_position`, `Commands::fill` and `Commands::apply_batch` are
-thin wrappers that write their ask as an amendment: an opening is `open`
-(and `amend` when it states a text), a fill of a position is `fill`, a
-batch of chart steps alone is that amendment. A fill of an organization's
-member and a batch that proposes knowledge (a practice, a law, an idea, a
-retirement, a nursery, a contract) keep the rows `hale dna fill` and `hale
-dna apply` write — `hold.requested`, and a batch's receipts and rows (its
-members' `knowledge.proposed`, the family's `review.requested`,
-`batch.proposed`, `graph.requested`), the command's fields after the CLI's —
-whose receipt reads `requested`, then `proposed` (with the Review) or
-`refused` (with why), and the Board decides them through
-`Commands::verdict`. `vacate` has no command of its own: it is an
-amendment's step.
+The head's older entry points to the chart (`open_position`, `fill` and
+`apply_batch`, face calls `PositionOpen`, `HoldFill`, `BatchApply`) are gone
+(GH #2274): every change to the chart is an amendment. A batch that proposes
+knowledge, and an organization's member, go through `hale dna apply` and
+`hale dna fill`, which file the Board Review they always have.
 
 `Commands::preview_batch` is a read, ungated like `Commands::lookup`: the
 batch planned against the Record's head and not proposed, as data — `{ ok,
 code, why, application_id, head, revision, steps, before, after, added,
-removed, unchanged, pending }`. `ok` is whether `apply_batch` would propose
+removed, unchanged, pending }`. `ok` is whether the steps plan
 it there (else `why`), `code` is `""` when the Record was read; `before` and
 `after` are the org chart's lines (`position <id>`, `mandate <id>`,
 `holds <id> <holder>`, `sets <id> <field> <value>`, `practice <name>`), `added`/`removed`/`unchanged`

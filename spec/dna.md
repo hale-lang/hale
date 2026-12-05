@@ -5892,23 +5892,15 @@ the latest stands), `assign`/`unassign
   amendments, newest last: `{id, by, agent, steps, state, approval,
   deciders, why, decided_by, verdict}`. The Org read lists a position a
   pending amendment opens as `proposed`, with `amendment` its id.
-  **The older entry points are wrappers.** `Commands::open_position`
-  (`PositionOpening { request_id, record_head, position, text, mandate,
-  under }`), `Commands::fill` (`HoldFill { request_id, record_head,
-  position, holder }`) and `Commands::apply_batch` (`BatchApplication {
-  request_id, record_head, steps, pack }`), each `requires: [position]`,
-  write their ask as an amendment's steps: an opening is `open` (and
-  `amend` when it states a text), a fill of a position is `fill`, and a
-  batch of chart steps alone is that amendment. A fill of an organization
-  (a membership) and a batch that proposes knowledge (a practice, a law,
-  an idea, a retirement, a nursery, a contract's `meets`) keep their own
-  rows: `hold.requested` with the CLI's keys, and a batch's receipts kept
-  and its rows (members, `review.requested`, `batch.proposed`,
-  `graph.requested`) landed together by one ref move, `batch_filing`'s
-  bytes, the command's fields after the CLI's keys in the request row
-  (`dna.hold.fill@1`, `dna.batch.apply@1`), its receipt `requested` until
-  the organization answers it and then `proposed` with its Review, which
-  the Board decides through `Commands::verdict`. `Commands::preview_batch`
+  **The older entry points are gone.** `Commands::open_position`,
+  `Commands::fill` and `Commands::apply_batch` (operations
+  `dna.position.open@1`, `dna.hold.fill@1`, `dna.batch.apply@1`) are no
+  longer rows of the surface: every change to the chart is an amendment.
+  The head refuses those operations (`commands_unsupported`) and still
+  decodes the rows a record holds of them, so `Commands::lookup` recovers
+  such a command. A batch that proposes knowledge, and an organization's
+  member, go through `hale dna apply` and `hale dna fill`, which file the
+  Board Review they always have. `Commands::preview_batch`
   plans steps against the Record's head and writes nothing:
   `BatchPreview { ok, code, why, application_id, head, revision, steps,
   before, after, added, removed, unchanged, pending }`, the org chart's

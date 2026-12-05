@@ -71,7 +71,7 @@ fn hole_row(kind: String, entity: String, body: String) -> String {
 // ---- hale dna fill <position> <holder> [project] -------------------------
 
 // What the record says of positions and holders (ops::held_state_of, which
-// the head's `Commands::fill` and `Commands::open_position` read the same
+// the head's amendments (`fill_check_of`) read the same
 // way): every position stated or proposed, every hold, the persons it knows
 // and those it retired.
 fn held_state(root: String) -> ops::HeldState {

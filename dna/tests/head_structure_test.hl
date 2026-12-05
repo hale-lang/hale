@@ -1,33 +1,25 @@
-// dna/tests/head_structure_test.hl — every structural mutation is a head
-// command, and the UI is a client of the generated surface.
+// dna/tests/head_structure_test.hl — the structure on the head's surface.
 //
-// The composed head (dna/api/practice_review) serves `HeadCommands`, whose
-// structure rows write what the CLI verbs write: `Commands::apply_batch`
-// files a batch that proposes knowledge as `hale dna apply` files it (the
-// members' `knowledge.proposed`, the family's `review.requested`,
-// `batch.proposed` and `graph.requested`, the receipts kept first), in the
-// caller's person's name, the command's fields after the CLI's in the
-// request row. `Commands::preview_batch` plans a batch and writes nothing.
-// A batch of chart steps alone, `Commands::open_position` and
-// `Commands::fill` are amendments (GH #2274, head_amendment_test): here, where
-// no person holds the Board, each is refused with that reason.
+// The composed head (dna/api/practice_review) serves `HeadCommands`; a
+// change to the chart is an amendment (`Commands::amend`, GH #2274), and
+// `Commands::preview_batch` plans steps and writes nothing. (The older
+// `open_position`, `fill` and `apply_batch` rows are gone: head_amendment_test
+// covers amendments in full.)
 //
 // The fixture is a client of the surface through the generated one
 // (`dna/core/legs/head_commands`, `hale api client --lang hale`), over the
 // head's socket, on the todo repository `hale habitat graft` reads:
 //
-//   * unseated, the caller is listed the preview and the ungated rows only,
-//     and a batch, an opening and a fill are refused `unauthorized`, naming
+//   * unseated, the caller is listed the ungated rows only, the preview
+//     among them, and an amendment is refused `unauthorized`, naming
 //     `position`; nothing lands;
-//   * a batch the plan refuses is answered with its why and writes nothing,
-//     and the preview of a batch returns the org chart before and after, as
-//     lines, and writes nothing;
-//   * seated, a batch lands the rows `hale dna apply` writes for it, the
-//     same steps again are answered with the Review they await, and lookup
-//     recovers the command;
-//   * an opening and a fill are amendments: refused, with no person on the
-//     Board to approve them, and a fill the CLI would refuse with the CLI's
-//     why; neither writes anything.
+//   * the preview of steps returns the org chart before and after, as
+//     lines, and a plan it refuses with its why, and writes nothing;
+//   * seated, the amendment rows join the caller's slice, and the chart is
+//     read from the record alone;
+//   * an amendment the plan refuses is answered with its why and writes
+//     nothing, and one no person on the Board can approve is refused with
+//     that reason (or its fill's, checked first).
 
 import "../core" as dna;
 import "../core/legs/head_commands" as hc;
@@ -121,30 +113,12 @@ fn not_a_result(what: String) -> hc::CommandReply {
     return hc::CommandReply { code: what };
 }
 
-fn apply_reply(o: hc::CommandsApplyBatchOutcome) -> hc::CommandReply {
+fn amend_reply(o: hc::CommandsAmendOutcome) -> hc::CommandReply {
     return match o {
-        hc::CommandsApplyBatchOutcome::Result(r) -> r,
-        hc::CommandsApplyBatchOutcome::Refusal(f) -> not_a_result(refused(f)),
-        hc::CommandsApplyBatchOutcome::ServerError -> not_a_result("server_error"),
-        hc::CommandsApplyBatchOutcome::Lost(why) -> not_a_result("lost:" + why),
-    };
-}
-
-fn open_reply(o: hc::CommandsOpenPositionOutcome) -> hc::CommandReply {
-    return match o {
-        hc::CommandsOpenPositionOutcome::Result(r) -> r,
-        hc::CommandsOpenPositionOutcome::Refusal(f) -> not_a_result(refused(f)),
-        hc::CommandsOpenPositionOutcome::ServerError -> not_a_result("server_error"),
-        hc::CommandsOpenPositionOutcome::Lost(why) -> not_a_result("lost:" + why),
-    };
-}
-
-fn fill_reply(o: hc::CommandsFillOutcome) -> hc::CommandReply {
-    return match o {
-        hc::CommandsFillOutcome::Result(r) -> r,
-        hc::CommandsFillOutcome::Refusal(f) -> not_a_result(refused(f)),
-        hc::CommandsFillOutcome::ServerError -> not_a_result("server_error"),
-        hc::CommandsFillOutcome::Lost(why) -> not_a_result("lost:" + why),
+        hc::CommandsAmendOutcome::Result(r) -> r,
+        hc::CommandsAmendOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsAmendOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsAmendOutcome::Lost(why) -> not_a_result("lost:" + why),
     };
 }
 
@@ -210,15 +184,6 @@ fill api/dev ada
 fill api/reviewer bo
 ";
 
-// The same team with a practice: knowledge, so the Board's Review files it.
-const BATCH: String = "# a dev team and its practice, one Review
-open api/dev | Decides: how the api is built. May not: sign its own changes. Cites: the contract. Escalates: to the Board.
-open api/reviewer under position:api/dev | Decides: whether a change is ready. May not: write it. Cites: the change. Escalates: to the Board.
-fill api/dev ada
-fill api/reviewer bo
-practice small-diffs | Keep each change small enough to review in one sitting.
-";
-
 const MANDATE: String = "Decides: what the web client shows. May not: change the api. Cites: the screens. Escalates: to the Board.";
 
 locus App {
@@ -231,42 +196,12 @@ locus App {
             "the record takes " + kind + " " + entity,
         );
     }
-    fn apply(id: String, at: String, steps: String) -> hc::CommandReply {
-        return apply_reply(
-            hc::commands_apply_batch(
+    fn amend(id: String, at: String, steps: String) -> hc::CommandReply {
+        return amend_reply(
+            hc::commands_amend(
                 self.sock,
                 "",
-                hc::BatchApplication { request_id: id, record_head: at, steps: steps, pack: "" },
-            ),
-        );
-    }
-    fn open(id: String, at: String, position: String, mandate: String) -> hc::CommandReply {
-        return open_reply(
-            hc::commands_open_position(
-                self.sock,
-                "",
-                hc::PositionOpening {
-                    request_id: id,
-                    record_head: at,
-                    position: position,
-                    text: "The web client.",
-                    mandate: mandate,
-                    under: "",
-                },
-            ),
-        );
-    }
-    fn fill(id: String, at: String, position: String, holder: String) -> hc::CommandReply {
-        return fill_reply(
-            hc::commands_fill(
-                self.sock,
-                "",
-                hc::HoldFill {
-                    request_id: id,
-                    record_head: at,
-                    position: position,
-                    holder: holder,
-                },
+                hc::Amendment { request_id: id, record_head: at, steps: steps },
             ),
         );
     }
@@ -363,25 +298,11 @@ locus App {
         );
         let rows0 = self.rows();
         let at0 = self.head();
-        let denied = self.apply("u-1", at0, TEAM);
+        let denied = self.amend("u-1", at0, TEAM);
         std::test::assert(
-            has(denied.code, "refusal:unauthorized:Commands::apply_batch requires position")
+            has(denied.code, "refusal:unauthorized:Commands::amend requires position")
                 && has(denied.code, ":position"),
-            "a batch needs a position: " + denied.code,
-        );
-        std::test::assert(
-            has(
-                self.open("u-2", at0, "web/dev", MANDATE).code,
-                "refusal:unauthorized:Commands::open_position requires position",
-            ),
-            "an opening needs a position",
-        );
-        std::test::assert(
-            has(
-                self.fill("u-3", at0, "agent", "ada").code,
-                "refusal:unauthorized:Commands::fill requires position",
-            ),
-            "a fill needs a position",
+            "an amendment needs a position: " + denied.code,
         );
         std::test::assert_eq_int(self.rows(), rows0, "nothing an unauthorized caller asked landed");
 
@@ -427,12 +348,15 @@ locus App {
         e.member("position", ops::graph_node_id("position", "agent"));
         e.member("holder", "ada");
         self.append(j, "graph.edge", e.id(), e.body());
-        let seated = self.slice_with("Commands::apply_batch");
+        let seated = self.slice_with("Commands::amend");
         std::test::assert(
-            has(seated, "\"name\":\"Commands::open_position\"")
-                && has(seated, "\"name\":\"Commands::fill\"")
-                && has(seated, "\"name\":\"Commands::preview_batch\""),
-            "seated: the structure rows are listed: " + members_of(seated),
+            has(seated, "\"name\":\"Commands::decide_amendment\"")
+                && has(seated, "\"name\":\"Commands::preview_batch\"")
+                && !has(seated, "\"name\":\"Commands::apply_batch\"")
+                && !has(seated, "\"name\":\"Commands::open_position\"")
+                && !has(seated, "\"name\":\"Commands::fill\""),
+            "seated: the amendment rows are listed, the older entry points are gone: "
+                + members_of(seated),
         );
 
         // ---- the org chart, as the face reads it: the graph's positions
@@ -460,11 +384,11 @@ locus App {
             "no Task is handed yet: " + board.code + " " + board.why,
         );
 
-        // ---- a batch the plan refuses: its why, and no row
+        // ---- an amendment the plan refuses: its why, and no row
         let at1 = self.head();
         let rows1 = self.rows();
-        let bad = self.apply(
-            "b-0",
+        let bad = self.amend(
+            "a-0",
             at1,
             "open web/dev | Decides: the web client.\nfill web/dev ada\nfill nowhere ada\n",
         );
@@ -478,187 +402,18 @@ locus App {
                 ),
             "refused with the plan's why: " + bad.code + " " + bad.receipt.structure.why,
         );
-        std::test::assert_eq_int(self.rows(), rows1, "nothing of a refused batch is written");
-
-        // ---- the batch: the rows `hale dna apply` writes for it
-        // what the CLI files for these steps, by ada, at this head
-        let plan = dna::batch_plan(
-            dna::RecordJournal { repo: self.repo },
-            dna::MemoryReceipts { repo: self.repo },
-            BATCH,
-        );
-        let rid = "b" + dna::digest_of(at1 + "\n" + plan.steps + "ada")[7..19];
-        let filing = dna::batch_filing(plan, "ada", rid, 0, "");
-        std::test::assert(plan.ok && filing.ok, "the CLI's filing: " + plan.why + filing.why);
-        let applied = self.apply("b-1", at1, BATCH);
-        std::test::assert(
-            applied.ok && applied.code == "" && applied.receipt.state == "succeeded",
-            "the batch is proposed: " + applied.code + " " + applied.receipt.reason,
-        );
-        let st = applied.receipt.structure;
-        std::test::assert(
-            st.state == "requested"
-                && st.request_id == rid
-                && st.review_id == filing.review_id
-                && applied.receipt.review_id == filing.review_id,
-            "as the Review the CLI's filing names: " + st.state + " " + st.request_id + " "
-                + st.review_id,
-        );
-        let after = dna::RecordJournal { repo: self.repo };
-        let mut expected = filing.rows;
-        let mut i = rows1;
-        while len(expected) > 0 {
-            let nl = std::str::index_of(expected, "\n");
-            let line = expected[0..nl];
-            expected = expected[(nl + 1)..len(expected)];
-            let row = after.read(i);
-            let kind = std::json::find_string_field(line, "kind");
-            let body = std::json::find_string_field(line, "body");
-            std::test::assert(
-                row.kind == kind && row.entity == std::json::find_string_field(line, "entity"),
-                "row " + to_string(i) + " is the CLI's " + kind + ": " + row.kind + " "
-                    + row.entity,
-            );
-            std::test::assert_eq_str(after.author_of(i), "ada", "in the proposer's name");
-            if kind == "knowledge.proposed" {
-                std::test::assert_eq_str(
-                    before_field(row.body, "at"),
-                    before_field(body, "at"),
-                    "a member as the CLI proposes it",
-                );
-            }
-            else if kind == "batch.proposed" {
-                std::test::assert(
-                    std::str::starts_with(
-                        row.body,
-                        body[0..(len(body) - 1)]
-                            + ", \"command_format\": \"dna.structure-command/1\"",
-                    ),
-                    "batch.proposed begins with the CLI's bytes, the command after: " + row.body,
-                );
-                std::test::assert(
-                    row.digest == st.event_id,
-                    "the reply names the batch.proposed row",
-                );
-            } else {
-                std::test::assert_eq_str(row.body, body, kind + " is the CLI's, byte for byte");
-            }
-            i = i + 1;
-        }
-        std::test::assert_eq_int(after.revision(), i, "and nothing else");
-        let receipts = dna::MemoryReceipts { repo: self.repo };
-        std::test::assert(
-            len(receipts.read(filing.digest[7..len(filing.digest)])) > 0,
-            "the family's receipt is kept",
-        );
-        let mut rest = filing.docs;
-        while len(rest) > 0 {
-            let nl = std::str::index_of(rest, "\n");
-            std::test::assert(
-                len(receipts.read(dna::hex_digest(rest[0..nl]))) > 0,
-                "every receipt the batch files is kept",
-            );
-            rest = rest[(nl + 1)..len(rest)];
-        }
-
-        // ---- the chart lists what the batch proposes as proposed, with its Review
-        let chart2 = org_of(self.sock);
-        let dev = position_in(chart2.positions, "position:api/dev");
-        std::test::assert(
-            len(dev) > 0
-                && std::json::find_string_field(dev, "state") == "proposed"
-                && len(std::json::find_string_field(dev, "review")) > 0
-                && std::json::find_string_field(dev, "mandate") == "proposed",
-            "api/dev is proposed, with a Review that awaits the Board and a mandate proposed: "
-                + dev,
-        );
-        let reviewer = position_in(chart2.positions, "position:api/reviewer");
-        std::test::assert(
-            len(reviewer) > 0
-                && std::json::find_string_field(reviewer, "state") == "proposed"
-                && len(std::json::find_string_field(reviewer, "review")) > 0,
-            "api/reviewer is proposed, with a Review that awaits the Board: " + reviewer,
-        );
-        std::test::assert(
-            len(position_in(chart2.positions, "position:agent")) > 0
-                && std::json::find_string_field(
-                    position_in(chart2.positions, "position:agent"),
-                    "state",
-                ) == "stated",
-            "the stated position stays stated beside the proposed ones",
-        );
-
-        // ---- the same steps again: the Review they await, and no row
-        let at2 = self.head();
-        let rows2 = self.rows();
-        let again = self.apply("b-2", at2, BATCH);
-        std::test::assert(
-            again.ok
-                && again.receipt.structure.state == "already_proposed"
-                && again.receipt.structure.review_id == filing.review_id,
-            "the same batch is answered with its Review: " + again.receipt.structure.state + " "
-                + again.receipt.structure.why,
-        );
-        std::test::assert(
-            preview(self.sock, BATCH).pending == filing.review_id,
-            "and the preview names it pending",
-        );
-        let retried = self.apply("b-1", at1, BATCH);
-        std::test::assert(
-            retried.ok
-                && retried.receipt.command_id == applied.receipt.command_id
-                && retried.receipt.structure.request_id == rid,
-            "an identical retry is the same command: " + retried.code,
-        );
-        let looked = lookup_reply(
-            hc::commands_lookup(self.sock, "", hc::Lookup { request_id: "b-1" }),
-        );
-        std::test::assert(
-            looked.ok
-                && looked.receipt.operation == "dna.batch.apply"
-                && looked.receipt.structure.request_id == rid
-                && looked.receipt.structure.review_id == filing.review_id,
-            "lookup recovers the batch: " + looked.code,
-        );
-        std::test::assert_eq_int(self.rows(), rows2, "and none of these writes");
-
-        // ---- an opening and a fill: amendments, refused with no person on
-        // the Board to approve them, and writing nothing
-        let at3 = self.head();
-        let opened = self.open("p-1", at3, "web/dev", MANDATE);
-        std::test::assert(
-            opened.ok
-                && opened.receipt.structure.state == "refused"
-                && has(opened.receipt.structure.why, "no person holds the Board"),
-            "the opening is an amendment no one can approve here: " + opened.code + " "
-                + opened.receipt.structure.why,
-        );
-        let team = self.apply("b-3", at3, TEAM);
+        // ---- one no person on the Board can approve: refused, and why
+        let team = self.amend("a-1", at1, TEAM);
         std::test::assert(
             team.receipt.structure.state == "refused"
                 && (
                     has(team.receipt.structure.why, "no person holds the Board")
-                        || has(team.receipt.structure.why, "bo is no person this record knows")
+                        || has(team.receipt.structure.why, "is no person this record knows")
                 ),
-            "so is a batch of chart steps alone (its fill of bo checked first): "
+            "an amendment nobody can approve here (its fills' holders checked first): "
                 + team.receipt.structure.why,
         );
-        std::test::assert_eq_int(self.rows(), rows2, "neither writes a row");
-        let at4 = self.head();
-        let stranger = self.fill("h-0", at4, "agent", "zed");
-        std::test::assert(
-            stranger.ok
-                && stranger.receipt.structure.state == "refused"
-                && len(stranger.receipt.structure.why) > 0,
-            "a fill of a holder the record does not know is refused: "
-                + stranger.receipt.structure.why,
-        );
-        std::test::assert_eq_int(self.rows(), rows2, "and writes nothing");
-        std::test::assert_eq_str(
-            self.fill("h-stale", at1, "agent", "ada").code,
-            "stale_subject",
-            "a fill prepared against an old head is stale",
-        );
+        std::test::assert_eq_int(self.rows(), rows1, "neither writes a row");
 
         head.stop();
         std::io::fs::unlink(self.sock) or discard;

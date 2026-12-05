@@ -545,8 +545,8 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        5166,
-        141,
+        5158,
+        140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -556,7 +556,6 @@ fn verdict_changes() {
             "__lib_dna__core___amendment__amendment_touches",
             "__lib_dna__core___amendment__amendments_of",
             "__lib_dna__core___batch__batch_diff",
-            "__lib_dna__core___batch__batch_filing",
             "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___codebases__codebase_names",
             "__lib_dna__core___decision__completion_refusal",
@@ -756,7 +755,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_record__MemoryRecord::git_ok",
             "__lib_dna__core___memory_record__MemoryRecord::ids",
             "__lib_dna__core___memory_record__MemoryRecord::is_repository",
-            "__lib_dna__core___memory_record__MemoryRecord::keep_batch",
             "__lib_dna__core___memory_record__MemoryRecord::root",
             "__lib_dna__core___memory_record__MemoryRecord::setting",
             "__lib_dna__core___memory_record__RecordJournal::genesis",
@@ -895,7 +893,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 10),
-            ("once-per-invocation -> per-iteration-reclaim", 305),
+            ("once-per-invocation -> per-iteration-reclaim", 303),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 27),
         ],
         &[
@@ -993,8 +991,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5920,
-        140,
+        5915,
+        139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -1002,8 +1000,6 @@ fn verdict_changes() {
             "__lib_dna__core___amendment__amendment_state",
             "__lib_dna__core___amendment__amendment_steps_only",
             "__lib_dna__core___amendment__amendment_touches",
-            "__lib_dna__core___batch__batch_filing",
-            "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___codebase_reviews__codebase_intake",
             "__lib_dna__core___codebase_reviews__codebase_reviews_open",
             "__lib_dna__core___codebases__codebase_names",
@@ -1077,7 +1073,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_ledger__PqLedger::writer_of",
             "__lib_dna__core___memory_protected__PqProtected::kind",
             "__lib_dna__core___memory_protected__PqProtected::put",
-            "__lib_dna__core___memory_record__MemoryRecord::keep_batch",
             "__lib_dna__core___memory_record__MemoryRecord::signer",
             "__lib_dna__core___memory_record__RecordJournal::text",
             "__lib_dna__core___memory_spine__MemoryVault::has_row",
@@ -1162,7 +1157,7 @@ fn verdict_changes() {
             "__lib_iris__process_identity___main__Identity::start_ticks",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 80),
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 78),
             ("once-per-invocation -> per-iteration-reclaim", 138),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3162),
         ],
@@ -2869,8 +2864,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5592,
-        140,
+        5587,
+        139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -2878,8 +2873,6 @@ fn verdict_changes() {
             "__lib_dna__core___amendment__amendment_state",
             "__lib_dna__core___amendment__amendment_steps_only",
             "__lib_dna__core___amendment__amendment_touches",
-            "__lib_dna__core___batch__batch_filing",
-            "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___codebase_reviews__codebase_intake",
             "__lib_dna__core___codebase_reviews__codebase_reviews_open",
             "__lib_dna__core___codebases__codebase_names",
@@ -2953,7 +2946,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_ledger__PqLedger::writer_of",
             "__lib_dna__core___memory_protected__PqProtected::kind",
             "__lib_dna__core___memory_protected__PqProtected::put",
-            "__lib_dna__core___memory_record__MemoryRecord::keep_batch",
             "__lib_dna__core___memory_record__MemoryRecord::signer",
             "__lib_dna__core___memory_record__RecordJournal::text",
             "__lib_dna__core___memory_spine__MemoryVault::has_row",
@@ -3039,7 +3031,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 5),
-            ("once-per-invocation -> per-iteration-reclaim", 175),
+            ("once-per-invocation -> per-iteration-reclaim", 173),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
         &[
@@ -3063,8 +3055,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/operations",
-        3403,
-        139,
+        3398,
+        138,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -3072,8 +3064,6 @@ fn verdict_changes() {
             "__lib_dna__core___amendment__amendment_state",
             "__lib_dna__core___amendment__amendment_steps_only",
             "__lib_dna__core___amendment__amendment_touches",
-            "__lib_dna__core___batch__batch_filing",
-            "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___hat__effect_class_ok",
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_public_key",
@@ -3092,7 +3082,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_protected__PqProtected::use_dsn_env",
             "__lib_dna__core___memory_record__MemoryRecord::git",
             "__lib_dna__core___memory_record__MemoryRecord::git_out",
-            "__lib_dna__core___memory_record__MemoryRecord::keep_batch",
             "__lib_dna__core___memory_record__MemoryRecord::setting",
             "__lib_dna__core___memory_record__MemoryRecord::signer",
             "__lib_dna__core___memory_spine__MemoryVault::ensure_open",
@@ -3105,7 +3094,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
-            ("once-per-invocation -> per-iteration-reclaim", 32),
+            ("once-per-invocation -> per-iteration-reclaim", 30),
         ],
         &[
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
@@ -3124,8 +3113,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/organization_runtime",
-        3444,
-        139,
+        3439,
+        138,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -3133,8 +3122,6 @@ fn verdict_changes() {
             "__lib_dna__core___amendment__amendment_state",
             "__lib_dna__core___amendment__amendment_steps_only",
             "__lib_dna__core___amendment__amendment_touches",
-            "__lib_dna__core___batch__batch_filing",
-            "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___hat__effect_class_ok",
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_public_key",
@@ -3153,7 +3140,6 @@ fn verdict_changes() {
             "__lib_dna__core___memory_protected__PqProtected::use_dsn_env",
             "__lib_dna__core___memory_record__MemoryRecord::git",
             "__lib_dna__core___memory_record__MemoryRecord::git_out",
-            "__lib_dna__core___memory_record__MemoryRecord::keep_batch",
             "__lib_dna__core___memory_record__MemoryRecord::setting",
             "__lib_dna__core___memory_record__MemoryRecord::signer",
             "__lib_dna__core___memory_spine__MemoryVault::ensure_open",
@@ -3166,7 +3152,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
-            ("once-per-invocation -> per-iteration-reclaim", 32),
+            ("once-per-invocation -> per-iteration-reclaim", 30),
         ],
         &[
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
