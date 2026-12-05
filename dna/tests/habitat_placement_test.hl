@@ -209,11 +209,11 @@ fn main() {
     let up = dna::run_tool_timeout(600, compose + "\nup\n-d\n--build");
     std::test::assert_eq_int(up.code, 0, "the machine's sshd is up: " + up.stderr);
     let mut answered = false;
-    let mut tries = 0;
-    while !answered && tries < 60 {
+    // every wait here is `dna::wait_secs`'s, scaled as CI's load asks
+    let first_deadline = std::time::now() + dna::wait_secs(30);
+    while !answered && std::time::now() <= first_deadline {
         answered = len(dna::ssh_host_key("localhost", port)) > 0;
         if !answered { std::time::sleep(500ms); }
-        tries = tries + 1;
     }
     std::test::assert(answered, "the machine answers SSH on " + to_string(port));
     let container = dna::trim_nl(dna::run_tool(compose + "\nps\n-q\nsshd").stdout);
@@ -524,14 +524,30 @@ fn main() {
     let started_again = dna::run_tool(compose + "\nstart\nsshd");
     std::test::assert_eq_int(started_again.code, 0, "the machine answers again");
     let mut back_up = false;
-    tries = 0;
-    while !back_up && tries < 120 {
+    let mut last = "";
+    let mut probes = 0;
+    // a deadline, not a count of tries: each probe is an SSH login and
+    // a few commands on the machine, slower under CI's load
+    let back_deadline = std::time::now() + dna::wait_secs(60);
+    while !back_up && std::time::now() <= back_deadline {
         let p = in_dir(scratch, toolchain() + "\nhabitat\nhost\nprobe\nlocalhost");
         back_up = p.code == 0 && std::str::contains(p.stdout, "): ready");
+        last = "exit " + to_string(p.code) + ": " + p.stdout + p.stderr;
+        probes = probes + 1;
         if !back_up { std::time::sleep(500ms); }
-        tries = tries + 1;
     }
-    std::test::assert(back_up, "the machine answers SSH again");
+    std::test::assert(
+        back_up,
+        "the machine answers SSH again (" + to_string(probes) + " probes); the last said: " + last
+            + "; the machine: "
+            + dna::run_tool(
+                compose + "\nps\n-a\n--format\n{{.State}} {{.Status}} {{.Ports}}",
+            ).stdout
+            + "; port " + to_string(port) + " is held by: "
+            + dna::run_tool(
+                "sh\n-c\nss -ltnp 2>/dev/null | grep \":$1 \" || true\nsh\n" + to_string(port),
+            ).stdout,
+    );
     let here = in_dir(scratch, toolchain() + "\nhabitat\napply");
     std::test::assert(
         here.code == 0
