@@ -116,14 +116,13 @@ the row it writes.
 ## The structure needs a seat, not a policy
 
 This head also supports the structure (`dna/operations/structure_command.hl`):
-`dna.position.open@1`, `dna.hold.fill@1` and `dna.batch.apply@1`, the
-surface's `Commands::open_position`, `Commands::fill` and
-`Commands::apply_batch`. They take no grant from a policy file either: the
-surface's `requires: [position]` is the gate, and what the change may be is
-the organization's to propose and the Board's to decide. Each writes the rows
-its CLI verb writes, at the `record_head` it was prepared against; a batch's
-rows land together through the Record it was composed with
-(`structure_record`). See the [API README](../README.md#commands).
+amendments (`dna.amendment.propose@1`, `dna.amendment.decide@1`) and a hat's
+override (`dna.hat.save@1`), the surface's `Commands::amend`,
+`Commands::decide_amendment` and `Commands::save_hat`. They take no grant from
+a policy file either: the surface's `requires: [position]` is the gate, and
+whose approval an amendment needs is the governance graph's to say. Each lands
+its rows at the `record_head` it was prepared against, together, through the
+Record it was composed with (`structure_record`). See the [API README](../README.md#commands).
 
 ## The same operations from the CLI
 

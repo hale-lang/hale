@@ -198,7 +198,7 @@ fn held_state_of(j: AuthoredRows, receipts: dna::Receipts) -> HeldState {
 
 // The position a process's other seat is: `api/dev` for `api/reviewer`,
 // and the reverse; "" for any other position. Asked once a fill, and once
-// per admission attempt of `Commands::fill` (at most eight).
+// per admission attempt of an amendment (at most eight).
 fn hold_sibling(position: String) -> String {
     if std::str::ends_with(position, "/dev") {
         return position[0..(len(position) - 4)] + "/reviewer";
@@ -214,7 +214,7 @@ fn hold_sibling(position: String) -> String {
 // the process's other seat, under `dna.trust = local`.
 type FillCheck { why: String = ""; warning: String = ""; }
 
-// Once a fill, and once per admission attempt of `Commands::fill` (at most
+// Once a fill, and once per admission attempt of an amendment (at most
 // eight).
 fn fill_check_of(st: HeldState, trust: String, position: String, holder: String) -> FillCheck {
     if !std::str::contains(st.positions, "\n" + position + "\n") {
@@ -1264,7 +1264,7 @@ fn amendment_admission(
                 + "); a practice, an idea, a nursery or a contract is a batch's Review",
         );
     }
-    // a fill seats someone the record knows, as `Commands::fill` checks it
+    // a fill seats someone the record knows, as `hale dna fill` checks it
     let held = held_state_of(j, receipts);
     let trust = record_trust_of(location);
     let mut rest = plan.steps;

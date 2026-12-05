@@ -137,7 +137,7 @@ Authorization gates are evaluated identically over the Unix socket and HTTP base
 | --- | --- | --- |
 | `owner` | Holder of `position:board` | `propose_organization`, `reassign_task`, `retire_person` |
 | `reviewer` | Holder of `position:reviewer` | `verdict` |
-| `position` | Holder of any active position | `propose`, attempt lifecycle (`claim`, `outcome`, `renew`, `release_attempt`, `ask_allowance`), `file_friction`, `*_knowledge` mutations, org structure (`amend`, `decide_amendment`, and the wrappers `open_position`, `fill`, `apply_batch`) |
+| `position` | Holder of any active position | `propose`, attempt lifecycle (`claim`, `outcome`, `renew`, `release_attempt`, `ask_allowance`), `file_friction`, `*_knowledge` mutations, org structure (`amend`, `decide_amendment`, `save_hat`) |
 | `none` | Any authenticated person | `create_task`, `lookup`, `lookup_knowledge`, `preview_batch`, `amendments` |
 
 Over HTTP, clients invoke `POST /call/<member>` on the commands port (`8795`) with a bearer token. For browser sessions, the face server validates CSRF preconditions (exact `Origin` match, `X-Hale-Command: 1` header, and JSON content type) on `POST …/commands` and relays the request using the session's token.
@@ -175,7 +175,7 @@ amendments { limit }
         → { amendments: [{ id, by, agent, steps, state, approval, deciders, why, decided_by, verdict }] }
 ```
 
-Before submitting, a client calls `preview_amendment`: the same check `amend` runs, for the same caller, with nothing written. It says whether the draft would apply directly, go to review (and who decides), or be refused, with the reason in one sentence. A waiting amendment's `review_id` is its own id, and `warning` names who may decide it. The Org read lists a position a pending amendment would open as `proposed`, with that amendment's id. `open_position`, `fill` and `apply_batch` still work, as thin wrappers that write the same ask as an amendment. A batch that proposes knowledge (a practice, a law, an idea, a nursery, a contract) and a fill of an organization's member keep their Board Review.
+Before submitting, a client calls `preview_amendment`: the same check `amend` runs, for the same caller, with nothing written. It says whether the draft would apply directly, go to review (and who decides), or be refused, with the reason in one sentence. A waiting amendment's `review_id` is its own id, and `warning` names who may decide it. The Org read lists a position a pending amendment would open as `proposed`, with that amendment's id. The older `open_position`, `fill` and `apply_batch` commands are gone: every chart change through the head is an amendment. A batch that proposes knowledge (a practice, a law, an idea, a nursery, a contract) and an organization's member go through `hale dna apply` and `hale dna fill`, which file their Board Review.
 
 ### Batch Previews (`preview_batch`)
 
