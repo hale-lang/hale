@@ -201,7 +201,8 @@ fn head_up(
             people: people,
             socket: socket,
             commands_port: api::commands_port(),
-            command_origin: api::origin_of(port), local_name: user, token: token
+            command_origin: api::origin_of(port), local_name: user, token: token,
+            auth: api::local_ui(root)
         } }
     };
 }
