@@ -23199,6 +23199,23 @@ impl<'a> Checker<'a> {
     /// its merged name, resolved through the import table as
     /// [`Self::imported_const`] resolves a const; `None` where `E` declares
     /// no `V` (which [`Self::missing_variant`] says).
+    /// A variant of an enum the stdlib declares, by the enum's path
+    /// (`std::crypto::Profile::Nist`): the enum, under its declared
+    /// (mangled) name.
+    fn stdlib_variant(&self, path: &QualifiedName) -> Option<Ty> {
+        let (variant, head) = path.segments.split_last()?;
+        let key: Vec<&str> = head.iter().map(|s| s.name.as_str()).collect();
+        let mangled = crate::stdlib_bodies::mangled_locus_name(&key)?;
+        match self.top.symbols.get(mangled) {
+            Some(TopSymbol::Type(TypeInfo { kind: TypeKind::Enum(variants), .. }))
+                if variants.iter().any(|v| v.name == variant.name) =>
+            {
+                Some(Ty::Named(mangled.to_string()))
+            }
+            _ => None,
+        }
+    }
+
     fn imported_variant(&self, path: &QualifiedName) -> Option<Ty> {
         let (variant, head) = path.segments.split_last()?;
         if head.len() < 2 {
@@ -25398,6 +25415,14 @@ impl<'a> Checker<'a> {
             }
             Expr::Path(qn) => {
                 let is_callee = std::mem::take(&mut self.this_is_callee);
+                // F.67: a variant of an enum the stdlib declares, spelled
+                // by its path (`std::crypto::mlkem::ParamSet::K768`), is
+                // that enum, as an imported seed's `alias::E::V` is.
+                if qn.segments.first().is_some_and(|s| s.name == "std") {
+                    if let Some(ty) = self.stdlib_variant(qn) {
+                        return ty;
+                    }
+                }
                 if !is_callee && qn.segments.first().is_some_and(|s| s.name == "std") {
                     return self.stdlib_fn_value(qn);
                 }

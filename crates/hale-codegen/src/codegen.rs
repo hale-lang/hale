@@ -2930,6 +2930,20 @@ fn build_resolved_lowered(
                 cx.cells.class.name()
             )));
         };
+        // ML-KEM / ML-DSA (`pqc_runtime`) are not in the wasm32 link:
+        // PQClean's incremental SHAKE allocates with `malloc`, which the
+        // freestanding wasm runtime does not provide, so a program that
+        // reaches them is refused here, by name, rather than linked with
+        // undefined imports the loader would stub.
+        if module_references_pqc(&cx.module) {
+            return Err(CodegenError::Unsupported(
+                "std::crypto::mlkem and std::crypto::mldsa are not available on wasm32: \
+                 their vendored implementation (PQClean) allocates with malloc, which the \
+                 freestanding wasm runtime has no libc for; build for a native or cross \
+                 target (spec/crypto.md § Targets)"
+                    .to_string(),
+            ));
+        }
         link_wasm(
             &runtime_cache_dir(options),
             &obj_path,
@@ -3178,6 +3192,14 @@ fn build_resolved_lowered(
     } else {
         Vec::new()
     };
+    // ML-KEM and ML-DSA (PQClean, F.67): likewise, only into a program
+    // that reaches `lotus_mlkem_*` / `lotus_mldsa_*` (`std::crypto::mlkem`,
+    // `std::crypto::mldsa`).
+    let pqc_objs = if module_references_pqc(&cx.module) {
+        crate::pqc_runtime::pqc_objects(options, &["clang".to_string()], "", &rt_cflags)?
+    } else {
+        Vec::new()
+    };
     let mut clang = Command::new("clang");
     if let Some(sdk) = &options.macos_sdkroot {
         clang.env("SDKROOT", sdk);
@@ -3190,7 +3212,8 @@ fn build_resolved_lowered(
         .arg(&compress_o)
         .arg(&obs_o)
         .args(&h2_objs)
-        .args(&ed25519_objs);
+        .args(&ed25519_objs)
+        .args(&pqc_objs);
     if lto_active {
         // Full-LTO link: -flto pulls the Hale bitcode + the runtime
         // bitcode TUs through the LTO backend at -O3, inlining the arena
@@ -3761,6 +3784,9 @@ fn link_cross(
     if module_references_ed25519(module) {
         rt_objs.extend(crate::ed25519_runtime::ed25519_objects(options, &cc, &cc_version, &rt_cflags)?);
     }
+    if module_references_pqc(module) {
+        rt_objs.extend(crate::pqc_runtime::pqc_objects(options, &cc, &cc_version, &rt_cflags)?);
+    }
 
     let ts_shim = locate_cross_ts_shim(target, &sysroot, options);
     if ts_shim.is_none() && module_references_ts_shim(module) {
@@ -4231,6 +4257,22 @@ fn module_references_ed25519(module: &inkwell::module::Module<'_>) -> bool {
             .map(crate::ed25519_runtime::is_ed25519_symbol)
             .unwrap_or(false);
         if is_ed_symbol && func.as_global_value().get_first_use().is_some() {
+            return true;
+        }
+        f = func.get_next_function();
+    }
+    false
+}
+
+/// Whether anything still calls a `lotus_mlkem_*` / `lotus_mldsa_*`
+/// symbol: the link then needs PQClean's objects (`pqc_runtime`). Asked
+/// like `module_references_h2`.
+fn module_references_pqc(module: &inkwell::module::Module<'_>) -> bool {
+    use inkwell::values::BasicValue;
+    let mut f = module.get_first_function();
+    while let Some(func) = f {
+        let is_pqc_symbol = func.get_name().to_str().map(crate::pqc_runtime::is_pqc_symbol).unwrap_or(false);
+        if is_pqc_symbol && func.as_global_value().get_first_use().is_some() {
             return true;
         }
         f = func.get_next_function();
@@ -27267,15 +27309,23 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // GH #534: `alias::Enum::Variant` from an importer —
                 // the first two segments are the per-build rename
                 // key for the enum, the third is the variant.
+                // F.67: and a stdlib enum's, `std::crypto::Profile::Nist`
+                // (the head is the enum's path in `PATH_RENAMES`).
                 let aliased_variant: Option<(String, String)> =
-                    if qn.segments.len() == 3 {
-                        let head: Vec<&str> = qn.segments[..2]
+                    if qn.segments.len() >= 3 {
+                        let n = qn.segments.len();
+                        let head: Vec<&str> = qn.segments[..n - 1]
                             .iter()
                             .map(|s| s.name.as_str())
                             .collect();
+                        let variant = &qn.segments[n - 1].name;
                         self.mangled_for_path(&head)
-                            .filter(|m| self.user_enums.contains_key(m))
-                            .map(|m| (m, qn.segments[2].name.clone()))
+                            .filter(|m| {
+                                self.user_enums
+                                    .get(m)
+                                    .is_some_and(|e| n == 3 || e.variants.iter().any(|v| v.name == *variant))
+                            })
+                            .map(|m| (m, variant.clone()))
                     } else {
                         None
                     };
@@ -30249,7 +30299,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // the enum's mangled name and the variant.
         if segs.len() >= 3 {
             let head = &segs[..segs.len() - 1];
-            if let Some(mangled) = self.mangled_for_path(head).filter(|m| self.user_enums.contains_key(m)) {
+            // F.67: only when the enum declares the variant, so a function
+            // the stdlib names under the enum's path
+            // (`std::crypto::Profile::default()`) is that function's call.
+            let last = segs[segs.len() - 1];
+            if let Some(mangled) = self
+                .mangled_for_path(head)
+                .filter(|m| self.user_enums.get(m).is_some_and(|e| e.variants.iter().any(|v| v.name == last)))
+            {
                 let variant = qn.segments[qn.segments.len() - 1].clone();
                 let rewritten = QualifiedName {
                     segments: vec![hale_syntax::ast::Ident::new(mangled, qn.span), variant],
@@ -31604,6 +31661,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoSecp256k1PublicKeyRaw
             | Id::CryptoSecp256k1SignRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
             Id::CryptoSecp256k1RecoverRaw => self.lower_std_crypto_secp256k1_recover_raw(args, scope),
+            // ML-KEM / ML-DSA (F.67): the parameter set's number, then Bytes.
+            Id::CryptoMldsaKeygenRaw
+            | Id::CryptoMldsaSignRaw
+            | Id::CryptoMldsaVerifyRaw
+            | Id::CryptoMlkemDecapsRaw
+            | Id::CryptoMlkemEncapsRaw
+            | Id::CryptoMlkemKeygenRaw => self.lower_std_crypto_pqc_raw(id, args, scope),
             Id::CryptoRsaPssSha256Verify | Id::CryptoSecp256k1Verify => {
                 self.lower_std_crypto_verify(id, args, scope)
             }
@@ -32419,6 +32483,12 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoHmacSha384
             | Id::CryptoHmacSha512
             | Id::CryptoKeccak256
+            | Id::CryptoMldsaKeygenRaw
+            | Id::CryptoMldsaSignRaw
+            | Id::CryptoMldsaVerifyRaw
+            | Id::CryptoMlkemDecapsRaw
+            | Id::CryptoMlkemEncapsRaw
+            | Id::CryptoMlkemKeygenRaw
             | Id::CryptoRsaPssSha256Verify
             | Id::CryptoSecp256k1PublicKeyRaw
             | Id::CryptoSecp256k1RecoverRaw

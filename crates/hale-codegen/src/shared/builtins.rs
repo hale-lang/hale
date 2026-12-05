@@ -4237,6 +4237,47 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             i64_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
+        // ML-KEM (FIPS 203) and ML-DSA (FIPS 204), PQClean (`pqc_runtime`,
+        // F.67): linked only into a program that still calls one of these
+        // after the pipeline. The first argument is the parameter set
+        // (512 / 768 / 1024, or 44 / 65 / 87); every result is a Bytes,
+        // empty when an input is refused.
+        // declare ptr @lotus_mlkem_keygen(i64 set, ptr seed64)
+        self.module.add_function(
+            "lotus_mlkem_keygen",
+            ptr_t.fn_type(&[i64_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mlkem_encaps(i64 set, ptr ek, ptr m32)
+        self.module.add_function(
+            "lotus_mlkem_encaps",
+            ptr_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mlkem_decaps(i64 set, ptr dk, ptr ct)
+        self.module.add_function(
+            "lotus_mlkem_decaps",
+            ptr_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mldsa_keygen(i64 set, ptr seed32)
+        self.module.add_function(
+            "lotus_mldsa_keygen",
+            ptr_t.fn_type(&[i64_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mldsa_sign(i64 set, ptr sk, ptr msg, ptr ctx, ptr rnd32)
+        self.module.add_function(
+            "lotus_mldsa_sign",
+            ptr_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare i64 @lotus_mldsa_verify(i64 set, ptr pk, ptr msg, ptr ctx, ptr sig)
+        self.module.add_function(
+            "lotus_mldsa_verify",
+            i64_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
         // declare ptr @lotus_text_base64_encode(ptr bytes)
         let b64_encode_ty = ptr_t.fn_type(&[ptr_t.into()], false);
         self.module

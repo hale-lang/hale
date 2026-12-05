@@ -277,7 +277,8 @@ pub const AP_SOURCE: &str = concat!(
     include_str!("../hl/rand.hl"),
     "\n",
     // std::crypto: ed25519_keypair and the secp256k1 key, signature and
-    // recovery, fns over native primitives.
+    // recovery, fns over native primitives; the post-quantum surface
+    // (ML-KEM, ML-DSA, the profile; F.67) over the PQClean primitives.
     include_str!("../hl/crypto.hl"),
     "\n",
     // std::observe::Probes (GH #1477): a locus over one native
@@ -494,6 +495,27 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "crypto", "secp256k1_recover"], "__std_crypto_secp256k1_recover"),
     (&["std", "crypto", "secp256k1_sign"], "__std_crypto_secp256k1_sign"),
     (&["std", "crypto", "Sha256"], "__StdCryptoSha256"),
+    // std::crypto's post-quantum surface (crypto.hl, F.67): the profile,
+    // ML-KEM and ML-DSA with their parameter sets and sealed keys.
+    (&["std", "crypto", "Profile"], "__StdCryptoProfile"),
+    (&["std", "crypto", "Profile", "default"], "__std_crypto_profile_default"),
+    (&["std", "crypto", "mlkem", "ParamSet"], "__StdCryptoMlkemParamSet"),
+    (&["std", "crypto", "mlkem", "DecapsKey"], "__StdCryptoMlkemDecapsKey"),
+    (&["std", "crypto", "mlkem", "SharedSecret"], "__StdCryptoMlkemSharedSecret"),
+    (&["std", "crypto", "mlkem", "for_profile"], "__std_crypto_mlkem_for_profile"),
+    (&["std", "crypto", "mlkem", "keygen"], "__std_crypto_mlkem_keygen"),
+    (&["std", "crypto", "mlkem", "keygen_from_seed"], "__std_crypto_mlkem_keygen_from_seed"),
+    (&["std", "crypto", "mlkem", "encaps"], "__std_crypto_mlkem_encaps"),
+    (&["std", "crypto", "mlkem", "encaps_from_seed"], "__std_crypto_mlkem_encaps_from_seed"),
+    (&["std", "crypto", "mlkem", "decaps"], "__std_crypto_mlkem_decaps"),
+    (&["std", "crypto", "mldsa", "ParamSet"], "__StdCryptoMldsaParamSet"),
+    (&["std", "crypto", "mldsa", "SigningKey"], "__StdCryptoMldsaSigningKey"),
+    (&["std", "crypto", "mldsa", "for_profile"], "__std_crypto_mldsa_for_profile"),
+    (&["std", "crypto", "mldsa", "keygen"], "__std_crypto_mldsa_keygen"),
+    (&["std", "crypto", "mldsa", "keygen_from_seed"], "__std_crypto_mldsa_keygen_from_seed"),
+    (&["std", "crypto", "mldsa", "sign"], "__std_crypto_mldsa_sign"),
+    (&["std", "crypto", "mldsa", "sign_from_seed"], "__std_crypto_mldsa_sign_from_seed"),
+    (&["std", "crypto", "mldsa", "verify"], "__std_crypto_mldsa_verify"),
     // std::hex (hex.hl): base16 text of bytes.
     // std::time (time_rfc3339.hl): the offset-aware RFC 3339 parse.
     (&["std", "time", "parse_rfc3339"], "__std_time_parse_rfc3339"),
