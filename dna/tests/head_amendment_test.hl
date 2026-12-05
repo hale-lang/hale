@@ -239,6 +239,21 @@ fn task_in(tasks: String, id: String) -> String {
     return "";
 }
 
+fn preview_of(sock: String, steps: String) -> hc::AmendmentPreview {
+    return match hc::commands_preview_amendment(sock, "", hc::AmendmentDraft { steps: steps }) {
+        hc::CommandsPreviewAmendmentOutcome::Result(r) -> r,
+        hc::CommandsPreviewAmendmentOutcome::Refusal(f) -> hc::AmendmentPreview {
+            code: refused(f),
+        },
+        hc::CommandsPreviewAmendmentOutcome::ServerError -> hc::AmendmentPreview {
+            code: "server_error",
+        },
+        hc::CommandsPreviewAmendmentOutcome::Lost(why) -> hc::AmendmentPreview {
+            code: "lost:" + why,
+        },
+    };
+}
+
 fn amendments_of(sock: String) -> String {
     return match hc::commands_amendments(sock, "", hc::AmendmentsAsk { limit: 50 }) {
         hc::CommandsAmendmentsOutcome::Result(r) -> r.amendments,
@@ -386,7 +401,19 @@ locus App {
             "a Board holder is offered the amendment rows: " + members_of(seated),
         );
 
-        // ---- the Board's only person: it applies at once, as two rows
+        // ---- the Board's only person: the preview says it applies at once,
+        // writing nothing, and it does, as two rows
+        let rows_p = self.rows();
+        let p0 = preview_of(self.sock, "open web under board | " + CHARTER + "\n");
+        std::test::assert(
+            p0.ok
+                && p0.code == ""
+                && p0.kind == "direct"
+                && p0.deciders == "ada"
+                && len(p0.why) > 0,
+            "the preview: " + p0.code + " " + p0.kind + " " + p0.deciders + " " + p0.why,
+        );
+        std::test::assert_eq_int(self.rows(), rows_p, "a preview writes nothing");
         let rows0 = self.rows();
         let direct = self.amend("a-1", "open web under board | " + CHARTER + "\n");
         std::test::assert(
@@ -504,6 +531,11 @@ locus App {
 
         // ---- a two-person rule while ada alone holds the Board: refused
         let rows2 = self.rows();
+        let pt = preview_of(self.sock, "set board review two-person\n");
+        std::test::assert(
+            pt.kind == "refused" && has(pt.why, "a second person on the Board"),
+            "the preview says it would be refused, and why: " + pt.kind + " " + pt.why,
+        );
         let lonely = self.amend("a-tp", "set board review two-person\n");
         std::test::assert(
             lonely.receipt.structure.state == "refused"
@@ -512,24 +544,12 @@ locus App {
         );
         std::test::assert_eq_int(self.rows(), rows2, "and writes nothing");
 
-        // ---- bo joins the Board: ada's amendment waits for bo, and the
-        // preview says so before anything is written
+        // ---- bo joins the Board: ada's amendment waits for bo
         self.seat("position:board", "bo");
-        let seen = match hc::commands_preview_batch(
-            self.sock,
-            "",
-            hc::BatchDraft { steps: "open ops under board | " + OPS + "\n" },
-        ) {
-            hc::CommandsPreviewBatchOutcome::Result(r) -> r,
-            hc::CommandsPreviewBatchOutcome::Refusal(f) -> hc::BatchPreview { code: refused(f) },
-            hc::CommandsPreviewBatchOutcome::ServerError -> hc::BatchPreview {
-                code: "server_error",
-            },
-            hc::CommandsPreviewBatchOutcome::Lost(why) -> hc::BatchPreview { code: "lost:" + why },
-        };
+        let p2 = preview_of(self.sock, "open ops under board | " + OPS + "\n");
         std::test::assert(
-            seen.ok && seen.need == "review" && seen.deciders == "bo" && len(seen.need_why) > 0,
-            "the preview names the need: " + seen.code + " " + seen.need + " " + seen.deciders,
+            p2.kind == "review" && p2.deciders == "bo",
+            "with bo on the Board, the preview says bo decides: " + p2.kind + " " + p2.deciders,
         );
         let rows3 = self.rows();
         let waits = self.amend("a-2", "open ops under board | " + OPS + "\n");

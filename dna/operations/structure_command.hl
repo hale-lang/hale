@@ -1028,6 +1028,10 @@ type AmendmentAdmission {
     state: String = "refused";
     review: String = "";
     rows: String = "";
+    // what it needs, as `dna::amendment_need` said: who decides it
+    // (space-separated) and why, in one sentence
+    deciders: String = "";
+    why: String = "";
 }
 
 fn amendment_row(kind: String, entity: String, body: String, command: Bool) -> String {
@@ -1230,6 +1234,8 @@ fn amendment_admission(
     return AmendmentAdmission {
         state: if need.kind == "direct" { "applied" } else { "review" },
         rows: rows,
+        deciders: need.deciders,
+        why: need.why,
     };
 }
 

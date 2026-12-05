@@ -545,7 +545,7 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        5084,
+        5082,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",

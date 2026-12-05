@@ -623,6 +623,24 @@ type AmendmentVerdict {
     comment: String = "";
 }
 type AmendmentsAsk { limit: Int = 50; }
+// An amendment's steps, as `Amendment` carries them, to preview.
+type AmendmentDraft { steps: String = ""; }
+// What proposing `steps` would do now, for this caller, written nowhere:
+// `kind` `direct` (it would apply at once), `review` (it would wait for a
+// verdict from one of `deciders`, space-separated) or `refused`; `why` the
+// reason in one sentence; `pending` the amendment the same steps still
+// await ("" for none); `head` and `revision` the Record it was judged at.
+// `code` is "" when the Record was read, else why it was not.
+type AmendmentPreview {
+    ok: Bool = false;
+    code: String = "";
+    kind: String = "";
+    deciders: String = "";
+    why: String = "";
+    pending: String = "";
+    head: String = "";
+    revision: Int = 0;
+}
 // The record's amendments, newest last (`dna::amendments_of`): a JSON
 // array of {id, by, agent, steps, state, approval, deciders, why,
 // decided_by, verdict}; `state` `review` (awaiting a verdict from one of
@@ -655,15 +673,6 @@ type BatchPreview {
     removed: String = "";
     unchanged: String = "";
     pending: String = "";
-    // GH #2274: for steps that are chart steps alone (an amendment), what
-    // it would need if this caller asked it now, judged as `Commands::amend`
-    // judges it: `direct`, `review` or `blocked`; who may decide it
-    // (space-separated); and why. All "" for a batch that proposes
-    // knowledge, or a plan refused. `pending` then names the amendment the
-    // same steps still await.
-    need: String = "";
-    deciders: String = "";
-    need_why: String = "";
 }
 // Every command's answer: the provider's result and the receipt as the
 // record wrote it (the per-operation branch filled, the rest empty).
@@ -1093,6 +1102,55 @@ locus CommandAdmission {
             },
         );
     }
+    // What proposing an amendment would do, for this caller, now: the very
+    // admission `Commands::amend` runs (ops::amendment_admission), over the
+    // Record as captured, and nothing landed. A read.
+    fn preview_amendment(d: AmendmentDraft, ctx: std::api::Context) -> AmendmentPreview {
+        if self.personless(ctx) { return AmendmentPreview { code: "forbidden" }; }
+        if len(d.steps) == 0 || len(d.steps) > 65536 {
+            return AmendmentPreview { code: "invalid_command" };
+        }
+        let capture = ops::GovernanceCommands { record: dna::MemoryRecord { repo: self.root } };
+        let s = capture.capture();
+        if !s.ok { return AmendmentPreview { code: s.code }; }
+        let j = ops::GovernanceJournal { snapshot: s };
+        if !j.valid { return AmendmentPreview { code: "command_history_invalid" }; }
+        let receipts = ops::GovernanceReceipts { record: dna::MemoryRecord { repo: self.root } };
+        let context = self.context(ctx);
+        let a = ops::amendment_admission(
+            j,
+            receipts,
+            self.root,
+            ops::GovernanceContext {
+                application_id: s.application_id,
+                principal_mode: context.principal_mode,
+                principal_name: context.principal_name,
+            },
+            ops::GovernanceCommand {
+                operation: "dna.amendment.propose",
+                target_kind: "dna.record",
+                target_id: s.application_id,
+                steps: d.steps,
+                asker: asker_of(ctx),
+            },
+            s.head,
+        );
+        return AmendmentPreview {
+            ok: true,
+            kind: if len(a.refused) > 0 {
+                "refused"
+            } else if a.state == "applied" {
+                "direct"
+            } else {
+                "review"
+            },
+            deciders: a.deciders,
+            why: if len(a.refused) > 0 { a.refused } else { a.why },
+            pending: a.review,
+            head: s.head,
+            revision: s.revision,
+        };
+    }
     // The record's amendments (`dna::amendments_of`). A read.
     fn amendments(a: AmendmentsAsk, ctx: std::api::Context) -> Amendments {
         if self.personless(ctx) { return Amendments { why: "forbidden" }; }
@@ -1185,23 +1243,6 @@ locus CommandAdmission {
         let plan = dna::batch_plan(j, receipts, d.steps);
         let diff = dna::batch_diff(plan);
         let amending = plan.ok && dna::amendment_steps_only(plan.steps);
-        let need = if amending {
-            let bodies = dna::record_graph_bodies(j, receipts);
-            ops::amendment_need_for(
-                j,
-                self.root,
-                self.roles.person(ctx.caller),
-                asker_of(ctx) == "agent",
-                dna::native_json_string(
-                    dna::graph_body_of(bodies, "position:board"),
-                    "agents",
-                ) == "approve",
-                bodies,
-                plan.steps,
-            )
-        } else {
-            dna::AmendmentNeed { }
-        };
         return BatchPreview {
             ok: plan.ok,
             code: "",
@@ -1221,10 +1262,7 @@ locus CommandAdmission {
                 dna::batch_pending(j, plan.steps)
             } else {
                 ""
-            },
-            need: need.kind,
-            deciders: need.deciders,
-            need_why: need.why };
+            } };
     }
     // The record as the standard face's index reads it (record_index.hl): a
     // read, so any authenticated caller the record knows may ask.
@@ -1933,6 +1971,9 @@ locus Commands {
     fn amendments(a: AmendmentsAsk, ctx: std::api::Context) -> Amendments {
         return self.admission.amendments(a, ctx);
     }
+    fn preview_amendment(d: AmendmentDraft, ctx: std::api::Context) -> AmendmentPreview {
+        return self.admission.preview_amendment(d, ctx);
+    }
     fn preview_batch(d: BatchDraft, ctx: std::api::Context) -> BatchPreview {
         return self.admission.preview_batch(d, ctx);
     }
@@ -2020,6 +2061,9 @@ api HeadCommands {
     rpc Commands::amend requires: [position];
     rpc Commands::decide_amendment requires: [position];
     rpc Commands::amendments;
+    // What proposing an amendment would do for this caller, before it is
+    // proposed: the same admission, nothing written. A read.
+    rpc Commands::preview_amendment;
     // Knowledge (knowledge_commands.hl): a person of the record may ask;
     // the Knowledge policy decides what that person may change.
     rpc Commands::link_knowledge requires: [position];

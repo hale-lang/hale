@@ -135,6 +135,7 @@ fn command_member(call: String) -> String {
     if call == "Board" { return "Commands::board"; }
     if call == "TaskHandBack" { return "Commands::hand_back_task"; }
     if call == "TaskVerdict" { return "Commands::verdict_task"; }
+    if call == "AmendmentPreview" { return "Commands::preview_amendment"; }
     if call == "KnowledgeEdgeLink" { return "Commands::link_knowledge"; }
     if call == "KnowledgeEdgeUnlink" { return "Commands::unlink_knowledge"; }
     if call == "KnowledgeNodePropose" { return "Commands::propose_knowledge"; }
