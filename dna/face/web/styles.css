@@ -718,4 +718,3 @@ button.danger, button.ghost.danger { color: var(--color-coral); }
 .wears .holder { display: inline-flex; gap: var(--space-1); align-items: center; margin-right: var(--space-2); }
 .wears .av { width: 20px; height: 20px; font-size: 9px; }
 section[aria-label="Who wears what"] { overflow-x: auto; }
-

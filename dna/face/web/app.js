@@ -75,6 +75,8 @@ const S = {
   draft: [], form: null, draftCheck: null, amendments: null,
   // the hat being read on the Hats screen: its choice and the head's layers
   hat: null,
+  // the HatContext read in flight, for the choice it was asked for
+  hatPending: null,
 };
 
 // `#/<tab>[/<id>][?id=<id>&…]`: the id in the path, or as a query (a
@@ -161,7 +163,7 @@ function errorText(e) { return e instanceof ReadError ? `${e.code}: ${e.message}
 // ---- loading -------------------------------------------------------------
 
 async function loadAll() {
-  S.hat = null;
+  S.hat = null; S.hatPending = null;
   const apps = await readJson(`${API}`);
   const item = apps.data && apps.data.items && apps.data.items[0];
   if (!item) throw new ReadError(404, "no_application", "the head serves no record");
@@ -1292,6 +1294,7 @@ function renderHats(main) {
   if (!pick) { main.append(stateCard("", "the record states no positions yet")); return; }
   const { positions, pos, steps, task, wearer } = pick;
   const go = (p, t, h) => { location.hash = hatsHref(p, t, h); };
+  const read = hatRead(pos.id, task, wearer);
   const choose = el("div", { class: "hat-pick", role: "group", "aria-label": "Whose hat" },
     el("label", {}, "position", el("select", { "aria-label": "Position", onchange: ev => go(ev.target.value, "", "") },
       positions.map(p => el("option", { value: p.id, selected: p.id === pos.id ? "" : null }, p.name)))),
@@ -1302,8 +1305,8 @@ function renderHats(main) {
       pos.holders.length ? pos.holders.map(h => el("option", { value: h, selected: h === wearer ? "" : null }, nameOrYou(h) + (holderKind(h) === "person" ? "" : " (" + holderKind(h) + ")"))) : el("option", { value: "" }, "nobody: vacant"))));
   const layers = el("section", { class: "panel hat-layers", id: "hat-layers", "aria-label": "Layers" },
     el("header", {}, el("h2", {}, pos.name), el("span", { class: "note" }, wearer ? "worn by " + nameOrYou(wearer) : "vacant")),
-    choose, hatLayers(pos.id, task, wearer));
-  const edit = el("section", { class: "panel", "aria-label": "Change the hat" }, el("header", {}, el("h2", {}, "Change the hat")), hatEdits(pos, wearer));
+    choose, hatLayers(read));
+  const edit = el("section", { class: "panel", "aria-label": "Change the hat" }, el("header", {}, el("h2", {}, "Change the hat")), hatEdits(pos, wearer, read));
   const side = el("div", { class: "org-side" }, edit, S.calls.has("Amend") ? draftPanel() : "");
   main.append(el("div", { class: "hats-screen" },
     el("p", { class: "note intro" }, "A hat is a position worn by whoever holds it. When someone, a person or an agent, pulls a step, its context is rendered from layers: later layers add to the prompt, and the last one that names a model role wins. The habitat maps the role to a model."),
@@ -1311,20 +1314,36 @@ function renderHats(main) {
     wearsWhat(org, positions)));
 }
 
-// The layers as the head renders them for this hat and step, read once per
-// choice and drawn in place when they arrive.
-function hatLayers(position, task, holder) {
+// One read of the layers for this hat and step (`HatContext`), shared by
+// what the screen draws from it: kept for the choice it was asked for, and
+// never applied to another. `promise` answers the context, or null when a
+// newer choice was made before it arrived.
+function hatRead(position, task, holder) {
   const key = [position, task ? task.id : "", holder].join("|");
+  if (!S.calls.has("HatContext")) return { key, missing: true, promise: Promise.resolve(null) };
+  if (S.hat && S.hat.key === key) return { key, ctx: S.hat.ctx, promise: Promise.resolve(S.hat.ctx) };
+  if (!S.hatPending || S.hatPending.key !== key) {
+    const ask = task ? { position: "", task_id: task.id, holder } : { position, task_id: "", holder };
+    const pending = { key };
+    pending.promise = command(S.app, "HatContext", ask).then(ctx => ctx, e => ({ ok: false, why: errorText(e) })).then(ctx => {
+      if (S.hatPending !== pending) return null;
+      S.hatPending = null;
+      S.hat = { key, ctx };
+      return ctx;
+    });
+    S.hatPending = pending;
+  }
+  return { key, promise: S.hatPending.promise };
+}
+
+// The layers as the head renders them for this hat and step, drawn in place
+// when its read arrives.
+function hatLayers(read) {
   const box = el("div", { class: "hat-read" });
-  if (!S.calls.has("HatContext")) { box.append(stateCard("", "this head does not read hats yet")); return box; }
-  if (S.hat && S.hat.key === key) { box.append(drawLayers(S.hat.ctx)); return box; }
+  if (read.missing) { box.append(stateCard("", "this head does not read hats yet")); return box; }
+  if (read.ctx) { box.append(drawLayers(read.ctx)); return box; }
   box.append(el("div", { class: "receipt" }, "reading the layers…"));
-  const ask = task ? { position: "", task_id: task.id, holder } : { position, task_id: "", holder };
-  command(S.app, "HatContext", ask).then(ctx => ctx, e => ({ ok: false, why: errorText(e) })).then(ctx => {
-    S.hat = { key, ctx };
-    const here = document.querySelector("#hat-layers .hat-read");
-    if (here) here.replaceChildren(drawLayers(ctx));
-  });
+  read.promise.then(ctx => { if (ctx && box.isConnected) box.replaceChildren(drawLayers(ctx)); });
   return box;
 }
 
@@ -1357,7 +1376,7 @@ function drawLayers(ctx) {
 
 // The position's own layer as amendment steps; the wearer's own layer,
 // saved directly when the wearer is the person signed in.
-function hatEdits(pos, wearer) {
+function hatEdits(pos, wearer, read) {
   const wrap = el("div", {});
   if (S.calls.has("Amend")) {
     const prompt = el("textarea", { name: "prompt", "aria-label": "Position prompt", placeholder: "empty: the org's default" });
@@ -1381,11 +1400,21 @@ function hatEdits(pos, wearer) {
   }
   const mine = !!wearer && wearer === me() && holdsPos(pos.id);
   if (mine && S.calls.has("HatSave")) {
-    const own = (parseList(S.hat && S.hat.ctx && S.hat.ctx.layers).find(l => l.layer === "hat") || {});
-    const prompt = el("textarea", { name: "hat-prompt", "aria-label": "Your hat's prompt", placeholder: "what you add when you wear it" });
-    prompt.value = own.prompt || "";
-    const role = el("input", { name: "hat-model", list: "hat-roles", "aria-label": "Your hat's model role", value: own.model || "", placeholder: "empty: the position's" });
-    const out = el("div", {});
+    // HatSave replaces the whole layer, so the form shows the saved one
+    // first: it opens once this hat's own read arrives, and not before
+    const prompt = el("textarea", { name: "hat-prompt", "aria-label": "Your hat's prompt", placeholder: "what you add when you wear it", disabled: "" });
+    const role = el("input", { name: "hat-model", list: "hat-roles", "aria-label": "Your hat's model role", placeholder: "empty: the position's", disabled: "" });
+    const save = el("button", { class: "primary", type: "submit", disabled: "" }, "Save my hat");
+    const out = el("div", {}, el("div", { class: "receipt" }, "reading your hat…"));
+    read.promise.then(ctx => {
+      if (!ctx || !prompt.isConnected) return;
+      if (ctx.ok === false) { out.replaceChildren(el("div", { class: "receipt refused" }, ctx.why || ctx.code || "the head could not read your hat")); return; }
+      const own = parseList(ctx.layers).find(l => l.layer === "hat") || {};
+      prompt.value = own.prompt || "";
+      role.value = own.model || "";
+      for (const x of [prompt, role, save]) x.disabled = false;
+      out.replaceChildren();
+    });
     wrap.append(el("form", { class: "act", "aria-label": "Your layer", onsubmit: async ev => {
       ev.preventDefault();
       out.replaceChildren(el("div", { class: "receipt" }, "saving…"));
@@ -1393,7 +1422,7 @@ function hatEdits(pos, wearer) {
         const reply = await command(S.app, "HatSave", { request_id: requestId(), record_head: S.record.record_head, position: pos.id, prompt: prompt.value.trim(), model: role.value.trim() });
         const s = reply && reply.receipt && (reply.receipt.structure || reply.receipt);
         if (!reply || reply.ok === false || (s && s.state === "refused")) { out.replaceChildren(receiptCard(reply, "")); return; }
-        S.hat = null;
+        S.hat = null; S.hatPending = null;
         await settled(reply, "Your hat for " + pos.name + " is saved.");
       } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
     } },
@@ -1401,7 +1430,7 @@ function hatEdits(pos, wearer) {
       el("label", {}, "prompt", prompt),
       el("label", {}, "model role", role),
       el("p", { class: "note" }, "Yours alone, worn over the position's: saved directly, no amendment."),
-      el("div", { class: "actions" }, el("button", { class: "primary", type: "submit" }, "Save my hat")), out));
+      el("div", { class: "actions" }, save), out));
   } else {
     wrap.append(el("p", { class: "note" }, !wearer ? "No one holds " + pos.name + ", so no one wears this hat." : "The hat layer is " + nameOrYou(wearer) + "'s own: only they save it."));
   }
