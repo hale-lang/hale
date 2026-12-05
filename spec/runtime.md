@@ -3607,7 +3607,14 @@ primitive, `lotus_time_monotonic_ns` — it used to be inline
 `std::rand::next_int` (per call — the global RNG's mutex makes
 seed-replay unsound across threads), `std::os::getrandom`, and
 the `std::env` surface. Internal runtime clocks and config
-`getenv`s are deliberately not journaled.
+`getenv`s are deliberately not journaled. **`std::os::getrandom`'s
+bytes are withheld under every policy** (F.67, `LOTUS_OBS_RECORD_ENV=full`
+included): its entry keeps the call's identity (`n`) and the length
+drawn, never what was drawn, because those bytes are key material
+(`std::crypto::mlkem::keygen` and the other post-quantum calls draw
+their seeds through it, spec/crypto.md § Randomness). A replay draws
+live and reports the read as a named withheld divergence, as a
+withheld env value is.
 
 **File format v0.3 (PRE-STABLE).** 96-byte header (magic
 `HALEREC0`, version, pid, ring geometry, epoch anchors,

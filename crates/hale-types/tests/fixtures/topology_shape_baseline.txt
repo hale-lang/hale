@@ -1419,6 +1419,7 @@ crates/hale-codegen/tests/replay_ingress.rs#12 807923adc07ba080
 crates/hale-codegen/tests/replay_ingress.rs#9 aeb143c4742387b7
 crates/hale-codegen/tests/replay_recording.rs#0 c2311c1d78b60914
 crates/hale-codegen/tests/replay_recording.rs#1 2104bdc99012cda0
+crates/hale-codegen/tests/replay_recording.rs#2 f31883ce4beb3382
 crates/hale-codegen/tests/replay_truncated.rs#0 ecf8d9a21d01698f
 crates/hale-codegen/tests/replica_keys.rs#0 683c2ef51132a4a6
 crates/hale-codegen/tests/replica_keys.rs#1 ff124cb5971a9687
