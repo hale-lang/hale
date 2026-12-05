@@ -2421,7 +2421,12 @@ the organization, and a role the habitat maps no model to, or whose model
 returns no tool calls for a Work with hands, is said (`ok: false`,
 `why`). With no role named, the `model.rule` cascade (`task:` →
 `position:` → `contract:` → `default`) decides as it did: the layers
-extend it. A Work's hat carries the org, position and task layers (the
+extend it. A performer is briefed with them: the prompt a model is sent
+(`render_prompt`, and an agent's) says, after the position's charter and
+before the practices and the work, "How you work:" and the org's, the
+position's and the hat's prompts and the step's brief, a paragraph each (the
+task layer is the work itself); a person's brief lists them too; a hat with
+no layers renders as it did. A Work's hat carries the org, position and task layers (the
 Work is its position's, worn by no holder; its objective is the task
 layer). `Commands::hat_context` (`HatContextAsk { position, task_id,
 holder }`, a read) answers `HatContext { ok, why, position, holder,
@@ -7171,7 +7176,10 @@ Knowledge graph with (`cytoscape.min.js`, served beside them when the
 webroot has it, the screen falling back to its list without it), three
 screens over the head's surface: the org chart as the graph states it,
 drawn top-down as boxes joined by connector lines in a frame that scrolls
-sideways (**The chart and the board**, above), the
+sideways, and changed by amendments drafted step by step from a selected
+position, the draft checked with `Commands::preview_batch` before it is
+sent as one `Commands::amend`, whose answer (applied, waiting for whose
+verdict, or refused, and why) the draft then shows (**The chart and the board**, above), the
 board of handed Tasks and Reviews, and the knowledge the record holds,
 every write a command the signed-in person could issue from the CLI. The
 face serves `GET /` and those assets and `GET /app/…` from the attached project's `ui/`, and
