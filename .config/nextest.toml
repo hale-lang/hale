@@ -41,6 +41,10 @@ test-group = 'shared-fixture-dir'
 # spends the extra time. A real wedge still ends in a named failure.
 filter = 'binary(dna_native_suite)'
 slow-timeout = { period = "60s", terminate-after = 25 }
+# A slice prints each fixture's time on stderr (`slice N: <fixture> passed
+# after Ns`); shown for a passing slice too, so every run measures what
+# `slices` balances by.
+success-output = "final"
 # The suite is sliced (2026-09-19) so CI's hash partition spreads it,
 # and the slices that land on one job run beside each other
 # (2026-09-20): ports are picked free per fixture, and each slice
