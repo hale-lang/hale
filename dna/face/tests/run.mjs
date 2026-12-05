@@ -63,7 +63,8 @@ try {
   await run(hale, ['check', memoryEntry]);
   await run(hale, ['build', memoryEntry]);
   await run(process.execPath, [path.join(face, 'node_modules/@playwright/test/cli.js'),
-    'test', '--config', 'tests/playwright.config.mjs', ...process.argv.slice(2)], {
+    // the specs, or another config's cases (`screenshots.mjs` names its own)
+    'test', '--config', process.env.HALE_FACE_PLAYWRIGHT_CONFIG || 'tests/playwright.config.mjs', ...process.argv.slice(2)], {
     HALE_BIN: hale, HALE_API_BIN: api, HALE_FACE_RECORD_BIN: path.join(scratch, 'record'),
     HALE_FACE_MEMORY_BIN: path.join(scratch, 'memory'),
     // GH #1029: the native command lanes start `hale dna dev`; the owner's
