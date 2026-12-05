@@ -105,6 +105,12 @@ mutation.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.
+- `forge.spec.mjs`: with the composed head, a PR linked to a task
+  (`TaskLink`, answered with the `hale-task:` line, an unknown kind
+  refused) is a chip on its card that opens the forge, and its inspector
+  names the forge user it was made as and who wore the hat.
+- `record.spec.mjs`: with the composed head, a direct amendment shows on
+  the Record as two new rows, applied above proposed, for one entity.
 - `knowledge.spec.mjs`: the record's nodes by kind, a node's literal text with
   injected markup rendered as text, search narrows the list, and reading
   writes nothing.

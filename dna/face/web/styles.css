@@ -718,3 +718,27 @@ button.danger, button.ghost.danger { color: var(--color-coral); }
 .wears .holder { display: inline-flex; gap: var(--space-1); align-items: center; margin-right: var(--space-2); }
 .wears .av { width: 20px; height: 20px; font-size: 9px; }
 section[aria-label="Who wears what"] { overflow-x: auto; }
+
+/* ---- forge items a task's steps made ---------------------------------- */
+.card .forge { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.art { display: inline-flex; gap: var(--space-1); align-items: center; border: var(--line-hair) solid var(--color-rule-strong); padding: 0 var(--space-2); font-family: var(--font-mono); font-size: var(--size-xs); line-height: 20px; background: var(--color-bg-1); color: var(--color-text); }
+a.art:hover { border-color: var(--color-accent); text-decoration: none; }
+.art .dot { width: 7px; height: 7px; display: inline-block; background: var(--color-text-faint); }
+.art .dot.open { background: var(--color-green); }
+.art .dot.merged { background: var(--color-violet); }
+.art .dot.fail { background: var(--color-coral); }
+.forge-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); font-size: var(--size-sm); }
+
+/* ---- the record: rows newest first ------------------------------------ */
+.rows { list-style: none; margin: 0; padding: 0; display: grid; }
+.rows .row { display: grid; grid-template-columns: 7ch minmax(14ch, 18ch) minmax(0, 1fr) minmax(8ch, 12ch) auto; grid-template-areas: "seq kind entity who store" ". summary summary summary summary"; gap: 2px var(--space-3); padding: var(--space-2) 0; border-bottom: var(--line-hair) solid var(--color-rule); align-items: baseline; font-size: var(--size-sm); }
+.rows .row.new { background: var(--color-accent-muted); }
+.rows .seq { grid-area: seq; color: var(--color-text-faint); text-align: right; }
+.rows .kind { grid-area: kind; display: inline-flex; gap: var(--space-1); align-items: center; }
+.rows .entity { grid-area: entity; overflow-wrap: anywhere; color: var(--color-text-muted); }
+.rows .who { grid-area: who; display: inline-flex; gap: var(--space-1); align-items: center; }
+.rows .who .av { width: 18px; height: 18px; font-size: 9px; }
+.rows .chip { grid-area: store; }
+.rows .summary { grid-area: summary; color: var(--color-text-faint); font-size: var(--size-xs); overflow-wrap: anywhere; }
+@media (max-width: 700px) { .rows .row { grid-template-columns: 6ch minmax(0, 1fr) auto; grid-template-areas: "seq kind store" ". entity entity" ". who who" ". summary summary"; } }
+.record .more { margin-top: var(--space-3); }

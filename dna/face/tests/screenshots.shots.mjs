@@ -21,6 +21,7 @@ const VIEWS = [
     await page.getByRole('listitem', { name: 'Doing' }).locator('.card.task').first().locator('a.title').click();
   }],
   ['knowledge', 'knowledge', ''],
+  ['record', 'record', '', async page => { await expect(page.getByRole('list', { name: 'Rows' })).toBeVisible(); }],
   // an agent's hat, and yours pulling a step on the Board
   ['hats', 'hats', 'position:engineer-backend', async page => { await expect(page.getByRole('status', { name: 'Resolves to' })).toBeVisible(); }],
   ['hats-pulling', 'hats', 'position:board', async page => {
@@ -41,7 +42,7 @@ const VIEWS = [
     await expect(page.getByRole('region', { name: 'Amendment draft' }).getByRole('status')).toBeVisible();
   }],
 ];
-const NOT_YET = { record: 'the face has no Record view yet (#2274 F5)' };
+const NOT_YET = {};
 
 // The composed head, when given, writes amendments: the shots then show
 // the toy org's definitions and tasks that run them, and an amendment
