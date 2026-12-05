@@ -3459,8 +3459,14 @@ holding the step's position, or who took or did the step; it answers
 `TaskLinked { ok, code, why, task_id, user, line }`, `line` being
 `hale-task: <id>`, the line the forge item's body carries to name its task
 (`dna::task_linked_in` reads it back). A link stays with the task and its
-position whoever holds the position later. The forge's own events do not
-advance a step yet. `Commands::board` (`{limit}`, a read) answers
+position whoever holds the position later. The Org read gives each stated
+position its `forge_user` (`""` without a persona). The forge's own events
+do not advance a step yet. `Commands::record_rows` (`RowsAsk { limit,
+before }`, a read) lists the rows of the record and its Ledger read as one,
+newest first: `RecordRows { ok, code, revision, rows }`, each row `{seq,
+store, kind, entity, author, summary}` (`store` `record` or `ledger`,
+`summary` its body's first 200 bytes on one line), `before` the `seq` to
+list below. `Commands::board` (`{limit}`, a read) answers
 `{ok, code, why, revision, tasks, definitions, me, my_positions}`:
 `tasks` the newest first, each `{id, title, definition, steps, step,
 step_name, step_kind, position, state, column, by, status, assignee,

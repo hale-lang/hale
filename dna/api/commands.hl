@@ -1581,6 +1581,17 @@ locus CommandAdmission {
     fn hand_back_task(t: TaskTake, ctx: std::api::Context) -> TaskAct {
         return self.step_act(t.task_id, ctx, "handback", "", "", "");
     }
+    // GH #2274: the rows the record and its Ledger hold, newest first: the
+    // face's Record, where a direct amendment is visibly two rows. A read.
+    fn record_rows(a: RowsAsk, ctx: std::api::Context) -> RecordRows {
+        if self.personless(ctx) { return RecordRows { code: "forbidden" }; }
+        if !self.tasks_board.fresh() { return RecordRows { code: self.tasks_board.code }; }
+        return RecordRows {
+            ok: true,
+            revision: self.tasks_board.j.revision(),
+            rows: self.tasks_board.rows(a.limit, a.before),
+        };
+    }
     // GH #2274 §5: a forge item a step produced, linked to its task by
     // whoever wears the step's hat (holds its position, or took or did it),
     // made as the position's forge user.
@@ -2068,6 +2079,9 @@ locus Commands {
     fn link_task(l: TaskLink, ctx: std::api::Context) -> TaskLinked {
         return self.admission.link_task(l, ctx);
     }
+    fn record_rows(a: RowsAsk, ctx: std::api::Context) -> RecordRows {
+        return self.admission.record_rows(a, ctx);
+    }
     fn verdict_task(v: TaskVerdict, ctx: std::api::Context) -> TaskAct {
         return self.admission.verdict_task(v, ctx);
     }
@@ -2208,6 +2222,8 @@ api HeadCommands {
     rpc Commands::verdict_task;
     // GH #2274 §5: a forge item a step produced, linked to its task
     rpc Commands::link_task;
+    // GH #2274: the rows written, newest first (the face's Record). A read.
+    rpc Commands::record_rows;
     rpc Commands::retire_person requires: [owner];
     rpc Commands::claim requires: [position];
     rpc Commands::outcome requires: [position];
