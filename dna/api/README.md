@@ -387,7 +387,9 @@ surface. **An amendment is the one way the chart changes** (GH #2274,
 `Commands::amend` takes chart steps of the batch language, one a line —
 `open <name> [under <node>] | <charter>`, `fill <name> <holder>`,
 `vacate <name> <holder>`, `move <name> under <node>`, `close <name>` (the
-positions under it move up), `amend <name> | <text>`, `assign`/`unassign
+positions under it move up), `amend <name> | <text>` (its text),
+`charter <name> | <text>` (its charter restated; the Org read's `charter`
+follows the latest), `assign`/`unassign
 <name> reviews <node>`, `set <name> prompt|model|review|agents [<value>]`
 — planned whole (`dna::batch_plan`), each `fill` checked as `hale dna
 fill` checks it (same words). Whose approval it needs is computed from the
