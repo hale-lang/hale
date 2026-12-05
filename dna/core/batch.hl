@@ -17,6 +17,7 @@
 //   externalize <seed>                  internalize <contract> as <seed>
 //   retire-practice <name>
 //   nursery <source>                    (a nursery the Board trusts for packs)
+//   charter <name> | <text>             (a position's charter restated, GH #2274)
 //   set <name> <field> [<value>]        (a position's field, GH #2274; no value
 //                                        clears it: prompt, model, review, agents)
 //   define <name> | <title> | <steps>   (a task definition, GH #2274: steps are
@@ -170,7 +171,7 @@ fn batch_count(lines: String) -> Int {
 fn dna_batch_verb(verb: String) -> Bool {
     return word_in(
         verb,
-        "assign unassign close move amend set define undefine merge split expose depend externalize internalize retire-practice nursery",
+        "assign unassign close move amend charter set define undefine merge split expose depend externalize internalize retire-practice nursery",
     );
 }
 
@@ -180,6 +181,7 @@ fn batch_usage(verb: String) -> String {
     if verb == "move" { return "move <name> under <node>"; }
     if verb == "amend" { return "amend <name> | <text>"; }
     if verb == "set" { return "set <name> prompt|model|review|agents [<value>]"; }
+    if verb == "charter" { return "charter <name> | <text>"; }
     if verb == "define" {
         return "define <name> | <title> | <Step> @<position|assignee> <work|verdict>: <brief>; …";
     }
@@ -310,6 +312,26 @@ fn batch_steps(text: String) -> BatchPlan {
             }
             out.steps = out.steps + verb + "\t"
                 + (if name == "*" { name } else { batch_position(name) }) + "\t" + holder + "\n";
+            continue;
+        }
+        // GH #2274: a position's charter restated, `charter <name> | <text>`
+        if std::str::starts_with(line, "charter ") {
+            let bar = std::str::index_of(line, "|");
+            if bar < 0 {
+                out.why = at + "a position's charter is restated as `charter <name> | <text>`";
+                return out;
+            }
+            let name = std::str::trim(line[8..bar]);
+            let text = std::str::trim(line[(bar + 1)..len(line)]);
+            if !batch_word(name) {
+                out.why = at + "a position is named by one word, with no space or `|`";
+                return out;
+            }
+            if len(text) == 0 || std::str::contains(text, "\t") {
+                out.why = at + "a charter is one line of text, with no tab";
+                return out;
+            }
+            out.steps = out.steps + "charter\t" + batch_position(name) + "\t" + text + "\n";
             continue;
         }
         if std::str::starts_with(line, "amend ") {
@@ -942,6 +964,17 @@ fn batch_plan(j: Journal, receipts: Receipts, text: String) -> BatchPlan {
             } else {
                 st.order = st.order + "retire\tdefinition:task/" + p + "\n";
                 st.after = chart_without(st.after, "defines task/" + p);
+            }
+        } else if verb == "charter" {
+            if !chart_has(st.after, "position " + p) {
+                st.why = "`charter " + p + "`: no such position";
+            } else if std::str::contains("\n" + st.mandates, "\n" + p + "\t") {
+                st.why = "`charter " + p + "`: the batch states its charter already";
+            } else {
+                st.mandates = st.mandates + p + "\t" + q + "\n";
+                if !chart_has(st.after, "mandate " + p) {
+                    st.after = st.after + "mandate " + p + "\n";
+                }
             }
         } else if verb == "set" {
             let value = batch_field(step, 3);
@@ -2303,7 +2336,7 @@ fn batch_summary(steps: String) -> String {
         return named;
     }
     let mut out = "";
-    let mut verbs = "open amend set define undefine move fill vacate practice idea retire-practice nursery assign unassign close merge split expose depend externalize internalize ";
+    let mut verbs = "open amend charter set define undefine move fill vacate practice idea retire-practice nursery assign unassign close merge split expose depend externalize internalize ";
     while len(verbs) > 0 {
         let sp = std::str::index_of(verbs, " ");
         let v = verbs[0..sp];
@@ -2330,6 +2363,7 @@ fn batch_step_words(step: String) -> String {
     if verb == "vacate" { return "vacate " + a + " (" + b + ")"; }
     if verb == "move" { return "move " + a + " under " + b; }
     if verb == "amend" { return "describe " + a; }
+    if verb == "charter" { return "restate the charter of " + a; }
     if verb == "define" { return "define " + a; }
     if verb == "set" {
         let v = batch_field(step, 3);
@@ -2389,6 +2423,8 @@ fn batch_text(steps: String) -> String {
             out = out + "move " + batch_field(step, 1) + " under " + batch_field(step, 2) + "\n";
         } else if verb == "amend" {
             out = out + "amend " + batch_field(step, 1) + " | " + batch_field(step, 2) + "\n";
+        } else if verb == "charter" {
+            out = out + "charter " + batch_field(step, 1) + " | " + batch_field(step, 2) + "\n";
         } else if verb == "define" {
             out = out + "define " + batch_field(step, 1) + " | " + batch_field(step, 2) + " | "
                 + batch_field(step, 3) + "\n";

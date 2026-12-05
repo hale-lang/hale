@@ -29,7 +29,7 @@
 
 // Every step verb an amendment takes; any other batch step (a practice, an
 // idea, a nursery, a contract's meets) is the batch's own Review.
-const AMENDMENT_VERBS: String = "open fill vacate move close amend set define undefine assign unassign";
+const AMENDMENT_VERBS: String = "open fill vacate move close amend charter set define undefine assign unassign";
 
 // Whether every one of the normalized `steps` is a chart step.
 @bounded_by(steps)
