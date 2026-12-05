@@ -714,7 +714,9 @@ function amendmentsPanel() {
     el("header", {}, el("h2", {}, "Waiting for a verdict"), el("span", { class: "badge pending" }, String(pending.length))),
     el("ul", { class: "amendments" }, pending.map(a => {
       const deciders = String(a.deciders || "").split(" ").filter(Boolean);
-      const mine = !!me && deciders.includes(me) && a.by !== me && S.calls.has("AmendmentDecide");
+      // whoever asked never decides it, but a person may decide what their
+      // agent asked (the record keeps the person in `by` with `agent` set)
+      const mine = !!me && deciders.includes(me) && (a.by !== me || !!a.agent) && S.calls.has("AmendmentDecide");
       const out = el("div", {});
       return el("li", {},
         el("div", { class: "head" }, el("span", { class: "mono" }, a.id), " asked by ", el("span", { class: "holder" }, avatar(a.by), holderName(a.by)), a.agent ? el("span", { class: "note" }, " (their agent)") : ""),
