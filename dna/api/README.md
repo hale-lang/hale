@@ -744,7 +744,8 @@ dna/face/start.sh /absolute/path/project --api /absolute/path/practice_review --
 `TaskReassign` (`Commands::reassign_task`) and its separate authority policy
 are gone (GH #2274): a task moves to another position by `TaskHand`
 (`Commands::hand_task`) under the one rule. The head refuses the operation
-(`dna.task.reassign`) and still decodes the rows a record holds of it, so
+(`dna.task.reassign`), its capability is offered to no one, and it still
+decodes the rows a record holds of it, so
 `CommandLookup { request_id }` recovers such a command. The policy file still
 authorizes `PersonRetire`.
 

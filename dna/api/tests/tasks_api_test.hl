@@ -196,7 +196,10 @@ locus TaskApiCases {
             principal_mode: "local",
             principal_name: "grace",
         };
-        let change = commands.submit(
+        // GH #2274: TaskReassign is gone (a task moves by `hand_task`); the
+        // head refuses it, and the read still reads a `task.reassigned` row a
+        // record holds (a retirement's transfer writes one)
+        let refused = commands.submit(
             context,
             ops::GovernanceCommand {
                 request_id: "task-api-reassign",
@@ -208,9 +211,26 @@ locus TaskApiCases {
                 expected_assignee: "alex",
                 new_assignee: "blair" });
         std::test::assert(
-            change.ok && change.receipt.task.state == "applied",
-            "actual native reassignment fact committed",
+            !refused.ok && refused.code == "commands_unsupported",
+            "the head refuses a reassignment: " + refused.code,
         );
+        std::test::assert(
+            record.append(
+                "journal",
+                record.head("journal").id,
+                dna::Row {
+                    kind: "task.reassigned",
+                    entity: first_id,
+                    body: "{\"from\": \"alex\", \"to\": \"blair\", \"by\": \"grace\"}",
+                    author: "grace",
+                },
+                false,
+                "",
+            ).ok,
+            "a native reassignment row",
+        );
+        let moved_journal = dna::RecordJournal { repo: root };
+        let moved_id = moved_journal.read(moved_journal.revision() - 1).digest;
         let updated = self.request(root, "?id=" + dna::url_encode(first_id));
         std::test::assert_eq_int(updated.status, 200, updated.body);
         let current = self.first(updated);
@@ -247,8 +267,8 @@ locus TaskApiCases {
         let last_assignment = std::json::array_next(current_history);
         std::test::assert_eq_str(
             w.text(last_assignment.element, "event_id"),
-            change.receipt.task.event_id,
-            "command effect and current history share exact native event",
+            moved_id,
+            "the row and current history share exact native event",
         );
         std::test::assert_eq_str(
             w.text(last_assignment.element, "from"),
