@@ -26,7 +26,9 @@ type OrgAsk { limit: Int = 200; }
 // state, review, amendment}; `under` the id of the node the position sits
 // under ("" for the purpose's own), `holders` and `reviews` arrays of node
 // ids, `roles` the equipment, `mandate` `ratified` | `proposed` | `none`,
-// `charter` the mandate's text in force ("" for none), `prompt` and `model`
+// `charter` the mandate's text in force ("" for none), `forge_user` the
+// position's forge user (its persona at the habitat's forge, "" for none;
+// stated positions only), `prompt` and `model`
 // the position's own layer of a hat (GH #2274), `two_person` true when an
 // amendment touching it needs a second person and `agents_approve` true
 // when an agent acting for its holder counts as them; `state` `stated` (in
@@ -469,6 +471,11 @@ fn org_chart(root: String, limit: Int, seer: Observer) -> OrgChart {
         positions.raw_field("roles", if len(roles) > 0 { roles } else { "[]" });
         positions.string_field("mandate", org_mandate_of(mandates, id));
         positions.string_field("charter", dna::graph_body_of(charters, id));
+        // GH #2274 §5: the position's own forge user, "" when the habitat made none
+        positions.string_field(
+            "forge_user",
+            std::json::find_string_field(dna::hat_persona_json(root, id), "user"),
+        );
         positions.string_field("prompt", std::json::find_string_field(body, "prompt"));
         positions.string_field("model", std::json::find_string_field(body, "model"));
         positions.bool_field(

@@ -346,6 +346,7 @@ the [Knowledge commands](#knowledge-commands).
 | `HatSave` | `Commands::save_hat` | `HatSave { request_id, record_head, position, prompt, model }`: the caller's own layer of `position`'s hat (`model` a habitat category, `<mode>.<size>`; "" clears either), answered `CommandReply` with `receipt.structure.state` `saved` or `refused` | `position` (and, checked by the head, holding that position) |
 | `HatContext` | `Commands::hat_context` | `HatContextAsk { position, task_id, holder }`, answered `HatContext { ok, why, position, holder, layers, prompt, role, model }` (below) | any authenticated peer |
 | `TaskLink` | `Commands::link_task` | `TaskLink { task_id, kind, ref, url, step: Int = -1 }` (`kind` `pr`, `issue`, `tag` or `doc`; `step` -1 for the current one), answered `TaskLinked { ok, code, why, task_id, user, line }` | a person of the record (holding the step's position, or who took or did it) |
+| `RecordRows` | `Commands::record_rows` | `RowsAsk { limit: Int = 100, before: Int = -1 }`, answered `RecordRows { ok, code, revision, rows }`: the rows of the record and its Ledger read as one, newest first, `rows` a JSON array of `{seq, store, kind, entity, author, summary}` (`store` `record` or `ledger`, `summary` the body's first 200 bytes on one line); `before` the last `seq` for older ones | any authenticated peer |
 | `Board` | `Commands::board` | `BoardAsk { limit: Int = 500 }`, answered `Board { ok, code, why, revision, tasks, definitions, me, my_positions }` (below) | any authenticated peer |
 | `TaskNote` | `Commands::note_task` | `TaskNote { task_id, text }`, answered `TaskAct` | a person of the record |
 | `TaskHand` | `Commands::hand_task` | `TaskHand { task_id, position }`, answered `TaskAct` | a person of the record |
@@ -388,7 +389,9 @@ surface. **An amendment is the one way the chart changes** (GH #2274,
 `Commands::amend` takes chart steps of the batch language, one a line —
 `open <name> [under <node>] | <charter>`, `fill <name> <holder>`,
 `vacate <name> <holder>`, `move <name> under <node>`, `close <name>` (the
-positions under it move up), `amend <name> | <text>`, `assign`/`unassign
+positions under it move up), `amend <name> | <text>` (its text),
+`charter <name> | <text>` (its charter restated; the Org read's `charter`
+follows the latest), `assign`/`unassign
 <name> reviews <node>`, `set <name> prompt|model|review|agents [<value>]`
 — planned whole (`dna::batch_plan`), each `fill` checked as `hale dna
 fill` checks it (same words). Whose approval it needs is computed from the
@@ -465,7 +468,8 @@ step made — a PR, an issue, a tag, a doc — is linked to its task with
 `Commands::link_task` by whoever wears that step's hat (holds its
 position, or took or did the step), as the Ledger row `task.linked`
 (`{step, kind, ref, url, by, as, user}`, `user` the position's forge user).
-The board returns a task's links; the reply's `line` (`hale-task: <id>`)
+The Org read gives each stated position its `forge_user`. The board
+returns a task's links; the reply's `line` (`hale-task: <id>`)
 is what the forge item's body carries to name its task, so each item names
 the task that made it, and stays with the position when it is refilled.
 

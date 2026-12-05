@@ -475,6 +475,26 @@ locus App {
         );
         std::time::sleep(500ms);
         std::test::assert_eq_int(self.rows(), rows0 + 2, "and nothing answers it with more rows");
+        let written = match hc::commands_record_rows(
+            self.sock,
+            "",
+            hc::RowsAsk { limit: 2, before: -1 },
+        ) {
+            hc::CommandsRecordRowsOutcome::Result(r) -> r.rows,
+            hc::CommandsRecordRowsOutcome::Refusal(f) -> refused(f),
+            hc::CommandsRecordRowsOutcome::ServerError -> "server_error",
+            hc::CommandsRecordRowsOutcome::Lost(why) -> "lost:" + why,
+        };
+        std::test::assert(
+            has(written, "\"kind\": \"amendment.applied\"")
+                && has(written, "\"kind\": \"amendment.proposed\"")
+                && has(written, "\"author\": \"ada\"")
+                && std::str::index_of(written, "amendment.applied") < std::str::index_of(
+                    written,
+                    "amendment.proposed",
+                ),
+            "the Record read shows the two rows, newest first: " + written,
+        );
         let chart = org_of(self.sock);
         let web = position_in(chart.positions, "position:web");
         std::test::assert(

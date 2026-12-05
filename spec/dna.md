@@ -3459,8 +3459,14 @@ holding the step's position, or who took or did the step; it answers
 `TaskLinked { ok, code, why, task_id, user, line }`, `line` being
 `hale-task: <id>`, the line the forge item's body carries to name its task
 (`dna::task_linked_in` reads it back). A link stays with the task and its
-position whoever holds the position later. The forge's own events do not
-advance a step yet. `Commands::board` (`{limit}`, a read) answers
+position whoever holds the position later. The Org read gives each stated
+position its `forge_user` (`""` without a persona). The forge's own events
+do not advance a step yet. `Commands::record_rows` (`RowsAsk { limit,
+before }`, a read) lists the rows of the record and its Ledger read as one,
+newest first: `RecordRows { ok, code, revision, rows }`, each row `{seq,
+store, kind, entity, author, summary}` (`store` `record` or `ledger`,
+`summary` its body's first 200 bytes on one line), `before` the `seq` to
+list below. `Commands::board` (`{limit}`, a read) answers
 `{ok, code, why, revision, tasks, definitions, me, my_positions}`:
 `tasks` the newest first, each `{id, title, definition, steps, step,
 step_name, step_kind, position, state, column, by, status, assignee,
@@ -5806,7 +5812,10 @@ The live half is memory's, projected from the record by the spine
   approved or refused as a whole: `open <name> [under <node>] |
   <charter>`, `fill <name> <holder>`, `vacate <name> <holder>`, `move
   <name> under <node>`, `close <name>` (the positions under it move up,
-  under what it sat under), `amend <name> | <text>`, `assign`/`unassign
+  under what it sat under), `amend <name> | <text>` (its text, the
+sentence the chart shows), `charter <name> | <text>` (its charter
+restated: the applied amendment states it as the position's mandate, and
+the latest stands), `assign`/`unassign
   <name> reviews <node>`, and `set <name> <field> [<value>]`, which sets
   a field of the position's node (no value clears it): `prompt` and
   `model` (its layer of a hat), `review` (`two-person`: an amendment

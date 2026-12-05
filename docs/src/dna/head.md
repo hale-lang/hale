@@ -149,6 +149,7 @@ An **amendment** is the one way the org chart changes. It is one or more chart s
 ```text
 open <name> [under <node>] | <charter>     fill <name> <holder>      vacate <name> <holder>
 move <name> under <node>                    close <name>              amend <name> | <text>
+charter <name> | <text>
 set <name> prompt|model|review|agents [<value>]
 ```
 

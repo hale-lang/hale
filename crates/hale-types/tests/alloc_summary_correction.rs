@@ -545,7 +545,7 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        5153,
+        5166,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1164,7 +1164,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 80),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3137),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3162),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1252,8 +1252,9 @@ fn verdict_changes() {
             "__lib_dna__core___batch__batch_step_words StringConcat #14 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_step_words StringConcat #15 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_step_words StringConcat #16 InvokedUnboundedly",
-            "__lib_dna__core___batch__batch_step_words StringConcat #21 InvokedUnboundedly",
-            "__lib_dna__core___batch__batch_step_words StringConcat #25 InvokedUnboundedly",
+            "__lib_dna__core___batch__batch_step_words StringConcat #17 InvokedUnboundedly",
+            "__lib_dna__core___batch__batch_step_words StringConcat #22 InvokedUnboundedly",
+            "__lib_dna__core___batch__batch_step_words StringConcat #26 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_step_words StringConcat #4 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_step_words StringConcat #7 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_under StringConcat #1 InUnboundedLoop",
