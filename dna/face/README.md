@@ -31,7 +31,7 @@ browser test `tokens.spec.mjs` refuses a colour literal anywhere else.
 Fonts (IBM Plex) wait on a binary asset path in the head; the stacks fall
 back to Inter and the system until then.
 
-## Three screens
+## Five screens
 
 - **Organization** is the org chart as the graph states it, read from
   `Commands::org`, drawn top-down: the purpose at the top, then one box per
@@ -54,10 +54,10 @@ back to Inter and the system until then.
   mandate and what it signs. Every change to the chart is an **amendment**
   (`Amend`): one or more steps, applied or refused as a whole. Selecting a
   position offers its changes (a position under it, fill, vacate, move,
-  close, its description (`amend`: the sentence the chart shows, not its
-  charter), its prompt and its model role), and each adds a step
-  to the amendment being drafted beside it, which can drop a step or be
-  discarded. On every change the draft is checked as a whole with two
+  close, its charter (`charter`, the mandate in force), its description
+  (`amend`, the sentence the chart shows), its prompt and its model role),
+  and each adds a step to the amendment being drafted beside it, which can
+  drop a step or be discarded. On every change the draft is checked as a whole with two
   reads: `BatchPreview`, the chart lines it adds and takes out, and
   `AmendmentPreview`, as the head judges it for the person asking on the
   chart before the change, whether it applies directly (green), goes to
@@ -83,7 +83,11 @@ back to Inter and the system until then.
   its steps, who has taken it ("Taken by You", or the holder's name) or
   whom it waits on, and why it is stuck when no one can act (its position
   vacant, or everyone holding the verdict's position did its work); its
-  steps open on a click, each with who did it as which position. The
+  steps open on a click, each with who did it as which position. What its
+  steps made in the forge (`links`: a PR, an issue, a tag or a doc) shows
+  as chips that open the forge; the task's inspector lists them with the
+  step, the position's forge user they were made as and who wore the hat.
+  A selected position shows its own forge user (`forge_user`). The
   buttons follow one rule for the person signed in, hold the step's
   position: **Take**, **Hand back** and **Done** (`TaskTake`,
   `TaskHandBack`, `TaskDone`) on a work step, **Approve**, **Request
@@ -97,6 +101,22 @@ back to Inter and the system until then.
   pending Reviews, can be approved in one action after the count is shown
   and confirmed. The definitions the tasks run are listed beneath, each as
   its steps in order.
+- **Hats** is a position worn by whoever holds it. Pick a position, an
+  open step it would pull (`Commands::board`) and who wears it; the screen
+  shows the layers the step's context is rendered from, as the head reads
+  them (`HatContext`): the org's default, the position's, the wearer's own
+  hat, the task and the step's brief, each prompt and model role, then the
+  prompt they add up to, the role the last one names and the model the
+  habitat maps it to. The position's prompt and model role are the chart's:
+  changing them adds amendment steps to the draft shown beside them. The
+  wearer's own layer is theirs: the person signed in saves their own hat
+  for a position they hold directly (`HatSave`). "Who wears what" lists
+  every position with its wearers, its model role and its open steps.
+- **Record** is the rows written, newest first, the record's and its
+  Ledger's read as one (`RecordRows`): each row's place, kind, entity,
+  author, store and the start of its body, older rows on a button. Rows
+  written since the screen was last drawn are marked, so a direct
+  amendment visibly writes two: its proposal and its application.
 - **Knowledge** is every node the record holds, by kind, with search: a node's
   text, author, state, its bindings and edges when memory serves them, and the
   proposals as the record alone holds them when it does not. Proposing,

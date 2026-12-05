@@ -50,7 +50,7 @@ test.describe('drafting an amendment', () => {
     const { inspector, draft } = regions(page);
     await expect(draft).toContainText('0 steps');
     const changes = inspector.getByRole('group', { name: 'Change this position' });
-    for (const name of ['+ Position under', 'Fill', 'Vacate', 'Move', 'Close', 'Description', 'Prompt', 'Model role']) {
+    for (const name of ['+ Position under', 'Fill', 'Vacate', 'Move', 'Close', 'Charter', 'Description', 'Prompt', 'Model role']) {
       await expect(changes.getByRole('button', { name, exact: true })).toBeVisible();
     }
     // move api/dev under board: one step, and the chart lines it changes
@@ -107,6 +107,25 @@ test.describe('submitting an amendment', () => {
       await expect(support).toBeVisible();
       await expect(support).toHaveAccessibleName(new RegExp(`held by ${process.env.USER}`));
       await expect(draft).toContainText('0 steps');
+      expect(sent).toEqual(['Amend']);
+    });
+
+    // `charter` restates a position's charter (its mandate); `amend` its
+    // description. The inspector shows the charter in force.
+    test('a charter restated applies at once, and the inspector shows it', async ({ page, service }) => {
+      const sent = commandsSent(page);
+      await page.goto(service.url('org', { id: 'position:board' }));
+      const { inspector, draft } = regions(page);
+      await inspector.getByRole('button', { name: 'Charter', exact: true }).click();
+      const form = inspector.getByRole('form', { name: 'Charter of board' });
+      await form.getByRole('textbox', { name: 'charter' }).fill('Sets direction and decides what changes.');
+      await form.getByRole('button', { name: 'Add to amendment' }).click();
+      await expect(draft).toContainText("board's charter: Sets direction and decides what changes.");
+      await expect(draft).toContainText('charter position:board | Sets direction and decides what changes.');
+      await expectVerdict(draft, 'direct', 'Applies directly');
+      await draft.getByRole('button', { name: 'Apply amendment' }).click();
+      await expect(draft).toContainText('0 steps');
+      await expect(inspector.locator('.charter')).toHaveText('Sets direction and decides what changes.');
       expect(sent).toEqual(['Amend']);
     });
   });

@@ -73,6 +73,12 @@ const S = {
   // the amendment being drafted: its steps, the step form open on the
   // selected position, and the head's check of the draft as it stands
   draft: [], form: null, draftCheck: null, amendments: null,
+  // the hat being read on the Hats screen: its choice and the head's layers
+  hat: null,
+  // the newest row the Record screen last showed (null before the first)
+  recordSeen: null,
+  // the HatContext read in flight, for the choice it was asked for
+  hatPending: null,
 };
 
 // `#/<tab>[/<id>][?id=<id>&…]`: the id in the path, or as a query (a
@@ -86,7 +92,7 @@ function readRoute() {
   const tab = slash < 0 ? pathPart : pathPart.slice(0, slash);
   let id = slash < 0 ? "" : decodeURIComponent(pathPart.slice(slash + 1));
   if (!id && query.get("id")) id = query.get("id");
-  return { tab: ["org", "board", "knowledge"].includes(tab) ? tab : "org", id };
+  return { tab: ["org", "board", "hats", "record", "knowledge"].includes(tab) ? tab : "org", id, q: query };
 }
 function href(tab, id) { return "#/" + tab + (id ? "/" + encodeURIComponent(id) : ""); }
 
@@ -159,6 +165,7 @@ function errorText(e) { return e instanceof ReadError ? `${e.code}: ${e.message}
 // ---- loading -------------------------------------------------------------
 
 async function loadAll() {
+  S.hat = null; S.hatPending = null;
   const apps = await readJson(`${API}`);
   const item = apps.data && apps.data.items && apps.data.items[0];
   if (!item) throw new ReadError(404, "no_application", "the head serves no record");
@@ -270,6 +277,8 @@ function organization() {
       // the position's own layer of a hat: its prompt and model role (else
       // the org's default), and the charter in force
       model: p.model || "", prompt: p.prompt || "", charter: p.charter || "",
+      // the position's own user at the habitat's forge ("" for none)
+      forgeUser: p.forge_user || "",
       twoPerson: !!p.two_person, agentsApprove: !!p.agents_approve,
       state: p.state || "stated", review: p.review || "", amendment: p.amendment || "",
       mandate: { state: p.mandate === "" ? "none" : p.mandate, node: mandateOf(p.name).node },
@@ -445,6 +454,7 @@ function positionInspector(n, org) {
     el("dt", {}, "holders"), el("dd", { class: n.holders.length ? "holders" : "note" }, n.holders.length ? n.holders.map(h => el("span", { class: "holder" }, avatar(h), holderName(h), holderKind(h) === "person" ? "" : el("span", { class: "note" }, " " + holderKind(h)))) : "vacant"),
     el("dt", {}, "model role"), el("dd", { class: n.model ? "mono" : "note" }, n.model || "the org's default"),
     el("dt", {}, "prompt"), el("dd", { class: n.prompt ? "prompt" : "note" }, n.prompt || "the org's default"),
+    n.forgeUser ? el("dt", {}, "forge user") : "", n.forgeUser ? el("dd", { class: "mono" }, n.forgeUser) : "",
     n.twoPerson ? el("dt", {}, "review") : "", n.twoPerson ? el("dd", {}, "a change to it needs two people") : "",
     el("dt", {}, "open steps"), el("dd", { class: open ? "" : "note" }, open ? open + " waiting on this position" : "none"),
     el("dt", {}, "mandate"), el("dd", {}, el("span", { class: "badge " + n.mandate.state }, n.mandate.state)),
@@ -517,6 +527,7 @@ function stepActions(n, org) {
     n.holders.length ? offer("vacate", "Vacate") : "",
     !proposed && n.id !== "position:board" ? offer("move", "Move") : "",
     !proposed && n.id !== "position:board" ? offer("close", "Close", "danger") : "",
+    proposed ? "" : offer("charter", "Charter"),
     proposed ? "" : offer("text", "Description"),
     proposed ? "" : offer("prompt", "Prompt"),
     proposed ? "" : offer("model", "Model role"));
@@ -571,6 +582,13 @@ function stepForm(n, org) {
     return add([el("p", { class: "note" }, "Its positions move up to ", up ? up.name : "the top", ".", open ? ` Its ${open} open step${open === 1 ? "" : "s"} would have no one to take ${open === 1 ? "it" : "them"}.` : "")],
       () => [draftStep(`close ${n.id}`, `Close ${n.name}`)], "Close " + n.name);
   }
+  // `charter` restates the position's charter: the applied amendment
+  // states it as the mandate, and the Org read's `charter` follows it.
+  if (f.op === "charter") {
+    const text = el("input", { name: "charter", value: n.charter || "", placeholder: "what it is for, one line", required: true });
+    return add([el("label", {}, "charter", text)],
+      () => [draftStep(`charter ${n.id} | ${text.value.trim()}`, `${n.name}'s charter: ${text.value.trim()}`)], "Charter of " + n.name);
+  }
   // `amend` restates the position's description, the sentence the chart
   // shows (the Org read's `text`); its charter is a field of its own.
   if (f.op === "text") {
@@ -621,7 +639,7 @@ function draftPanel() {
   if (check.error) { panel.append(el("div", { class: "receipt refused" }, check.error)); return panel; }
   const p = check.preview;
   if (!p.ok) {
-    panel.append(el("div", { class: "verdict blocked" }, el("b", {}, "This draft can't be applied"), p.why || p.code || "refused"),
+    panel.append(el("div", { class: "verdict blocked", role: "status", "aria-label": "Approval" }, el("b", {}, "This draft can't be applied"), p.why || p.code || "refused"),
       el("div", { class: "actions" }, el("button", { type: "button", onclick: discardDraft }, "Discard")));
     return panel;
   }
@@ -992,6 +1010,7 @@ function boardCard(t) {
       active(t) ? el("span", { class: "chip" }, `${t.step_name} · ${posName(t.position) || "nobody"}`)
         : el("span", { class: "chip " + (t.status === "done" ? "ok" : "bad") }, t.status)),
     steps.length > 1 ? stepBar(t, steps) : "",
+    forgeChips(t),
     active(t) ? el("div", { class: "meta" }, t.state === "taken" && t.by
       ? ["Taken by ", el("span", { class: "holder" }, avatar(t.by), nameOf(t.by))]
       : ["Waiting on ", waitingOn(t).length ? waitingOn(t).map(h => el("span", { class: "holder" }, avatar(h), nameOf(h))) : "nobody"]) : "",
@@ -1023,6 +1042,23 @@ function timeline(t, steps) {
         h ? [" · ", nameOf(h.by), " ", h.what === "done" ? "did it" : h.what, h.as && h.as !== stepAt(t, s) ? " as " + posName(h.as) : h.as ? " as " + posName(h.as) : "", h.text && h.text !== "done" ? el("span", { class: "note" }, " · " + h.text) : ""]
           : i === t.step && active(t) && t.state === "taken" && t.by ? [" · ", nameOf(t.by), " on it"] : ""));
   }));
+}
+
+// What a task's steps made in the forge (GH #2274 §5): a PR, an issue, a
+// tag or a doc, each linking to the forge, made as its position's forge
+// user by whoever wore the hat.
+const FORGE_KINDS = { pr: "PR", issue: "issue", tag: "tag", doc: "doc" };
+function forgeChip(l) {
+  const kind = FORGE_KINDS[l.kind] || l.kind;
+  const title = `${kind} ${l.ref}${l.step_name ? " · " + l.step_name : ""}${l.user ? " · by " + l.user : ""}${l.by ? " (worn by " + holderName(l.by) + ")" : ""}`;
+  const inner = [el("span", { class: "dot " + (l.state || "") , "aria-hidden": "true" }), kind + " " + l.ref];
+  return l.url && /^https?:\/\//.test(l.url)
+    ? el("a", { class: "art", href: l.url, target: "_blank", rel: "noopener", title }, inner)
+    : el("span", { class: "art", title }, inner);
+}
+function forgeChips(t) {
+  const links = parseList(t.links);
+  return links.length ? el("div", { class: "forge", "aria-label": "In the forge" }, links.map(forgeChip)) : "";
 }
 
 // The buttons for the step, as the person signed in may act on it.
@@ -1062,6 +1098,9 @@ function boardInspector(t) {
     el("dt", {}, "task"), el("dd", { class: "mono" }, t.id)));
   if (t.stuck) wrap.append(el("div", { class: "warnline" }, sentence(t.stuck)));
   wrap.append(el("h3", {}, "steps"), timeline(t, steps));
+  const links = parseList(t.links);
+  if (links.length) wrap.append(el("h3", {}, "in the forge"), el("ul", { class: "forge-list" }, links.map(l => el("li", {},
+    forgeChip(l), " ", el("span", { class: "note" }, `${l.step_name || "step " + (l.step + 1)} · made as ${l.user || posName(l.as)}, worn by ${nameOf(l.by)}`)))));
   const acts = cardActions(t);
   if (acts) wrap.append(acts);
   const mineToWork = active(t) && (holdsPos(t.position) || holdsPos(t.assignee));
@@ -1242,6 +1281,252 @@ async function act(wrap, member, payload, said) {
     if (!reply.ok) out.classList.add("refused");
     else { S.receipt = { tab: S.route.tab, id: S.route.id, card: out }; await loadAll(); render(); }
   } catch (e) { out.classList.add("refused"); out.replaceChildren(errorText(e)); }
+}
+
+// ---- hats: a position worn by whoever holds it (GH #2274) --------------
+//
+// When a person or an agent pulls a step, its context is rendered from
+// layers, in order: the org's default, the position's, the holder's own
+// hat, the task, the definition step's brief. Prompts add up in that
+// order; the last layer naming a model role wins, and the habitat maps the
+// role to a model. The head reads them (`HatContext`). The position's
+// prompt and model role are the chart's, so changing them is an amendment
+// step; the holder's own layer is theirs, saved directly (`HatSave`).
+
+const LAYER_NAMES = { org: "Org default", position: "Position", hat: "Hat", task: "Task", step: "Step" };
+
+function hatsPick(org) {
+  const positions = statedPositions(org);
+  const q = S.route.q || new URLSearchParams();
+  const fallback = positions.find(p => p.holders.length && p.id !== "position:board") || positions[0];
+  const pos = org.byId.get(S.route.id) && org.byId.get(S.route.id).kind === "position" ? org.byId.get(S.route.id) : fallback;
+  if (!pos) return null;
+  const steps = boardTasks().filter(t => active(t) && t.position === pos.id);
+  const task = steps.find(t => t.id === q.get("task")) || null;
+  const wearer = pos.holders.includes(q.get("holder")) ? q.get("holder") : pos.holders.includes(me()) ? me() : pos.holders[0] || "";
+  return { positions, pos, steps, task, wearer };
+}
+function hatsHref(pos, task, holder) {
+  const q = new URLSearchParams();
+  if (task) q.set("task", task);
+  if (holder) q.set("holder", holder);
+  const s = q.toString();
+  return href("hats", pos) + (s ? "?" + s : "");
+}
+
+function renderHats(main) {
+  const org = organization();
+  const pick = hatsPick(org);
+  if (!pick) { main.append(stateCard("", "the record states no positions yet")); return; }
+  const { positions, pos, steps, task, wearer } = pick;
+  const go = (p, t, h) => { location.hash = hatsHref(p, t, h); };
+  const read = hatRead(pos.id, task, wearer);
+  const choose = el("div", { class: "hat-pick", role: "group", "aria-label": "Whose hat" },
+    el("label", {}, "position", el("select", { "aria-label": "Position", onchange: ev => go(ev.target.value, "", "") },
+      positions.map(p => el("option", { value: p.id, selected: p.id === pos.id ? "" : null }, p.name)))),
+    el("label", {}, "pulling", el("select", { "aria-label": "Pulling", onchange: ev => go(pos.id, ev.target.value, wearer) },
+      el("option", { value: "" }, steps.length ? "no step: the hat alone" : "no open step here"),
+      steps.map(t => el("option", { value: t.id, selected: task && t.id === task.id ? "" : null }, `${t.title} · ${t.step_name}`)))),
+    el("label", {}, "worn by", el("select", { "aria-label": "Worn by", disabled: pos.holders.length ? null : "", onchange: ev => go(pos.id, task ? task.id : "", ev.target.value) },
+      pos.holders.length ? pos.holders.map(h => el("option", { value: h, selected: h === wearer ? "" : null }, nameOrYou(h) + (holderKind(h) === "person" ? "" : " (" + holderKind(h) + ")"))) : el("option", { value: "" }, "nobody: vacant"))));
+  const layers = el("section", { class: "panel hat-layers", id: "hat-layers", "aria-label": "Layers" },
+    el("header", {}, el("h2", {}, pos.name), el("span", { class: "note" }, wearer ? "worn by " + nameOrYou(wearer) : "vacant",
+      pos.forgeUser ? [" · in the forge as ", el("span", { class: "mono" }, pos.forgeUser)] : "")),
+    choose, hatLayers(read));
+  const edit = el("section", { class: "panel", "aria-label": "Change the hat" }, el("header", {}, el("h2", {}, "Change the hat")), hatEdits(pos, wearer, read));
+  const side = el("div", { class: "org-side" }, edit, S.calls.has("Amend") ? draftPanel() : "");
+  main.append(el("div", { class: "hats-screen" },
+    el("p", { class: "note intro" }, "A hat is a position worn by whoever holds it. When someone, a person or an agent, pulls a step, its context is rendered from layers: later layers add to the prompt, and the last one that names a model role wins. The habitat maps the role to a model."),
+    el("div", { class: "org-below" }, layers, side),
+    wearsWhat(org, positions)));
+}
+
+// One read of the layers for this hat and step (`HatContext`), shared by
+// what the screen draws from it: kept for the choice it was asked for, and
+// never applied to another. `promise` answers the context, or null when a
+// newer choice was made before it arrived.
+function hatRead(position, task, holder) {
+  const key = [position, task ? task.id : "", holder].join("|");
+  if (!S.calls.has("HatContext")) return { key, missing: true, promise: Promise.resolve(null) };
+  if (S.hat && S.hat.key === key) return { key, ctx: S.hat.ctx, promise: Promise.resolve(S.hat.ctx) };
+  if (!S.hatPending || S.hatPending.key !== key) {
+    const ask = task ? { position: "", task_id: task.id, holder } : { position, task_id: "", holder };
+    const pending = { key };
+    pending.promise = command(S.app, "HatContext", ask).then(ctx => ctx, e => ({ ok: false, why: errorText(e) })).then(ctx => {
+      if (S.hatPending !== pending) return null;
+      S.hatPending = null;
+      S.hat = { key, ctx };
+      return ctx;
+    });
+    S.hatPending = pending;
+  }
+  return { key, promise: S.hatPending.promise };
+}
+
+// The layers as the head renders them for this hat and step, drawn in place
+// when its read arrives.
+function hatLayers(read) {
+  const box = el("div", { class: "hat-read" });
+  if (read.missing) { box.append(stateCard("", "this head does not read hats yet")); return box; }
+  if (read.ctx) { box.append(drawLayers(read.ctx)); return box; }
+  box.append(el("div", { class: "receipt" }, "reading the layers…"));
+  read.promise.then(ctx => { if (ctx && box.isConnected) box.replaceChildren(drawLayers(ctx)); });
+  return box;
+}
+
+function readModel(m) {
+  if (m && typeof m === "object") return m;
+  try { return JSON.parse(m || "{}"); } catch (e) { return {}; }
+}
+
+function drawLayers(ctx) {
+  if (!ctx || ctx.ok === false) return el("div", { class: "receipt refused" }, (ctx && (ctx.why || ctx.code)) || "the head could not read the layers");
+  const layers = parseList(ctx.layers);
+  const label = l => (LAYER_NAMES[l.layer] || l.layer) + (l.layer === "hat" && ctx.holder ? " (" + nameOrYou(ctx.holder) + ")" : "");
+  const row = (l, value, mono) => el("div", { class: "layer" + (value ? "" : " off") },
+    el("span", { class: "l" }, label(l), l.source ? el("span", { class: "note mono" }, " " + l.source) : ""),
+    el("span", { class: "v" + (mono ? " mono" : "") }, value || "—"));
+  const model = readModel(ctx.model);
+  return el("div", {},
+    el("h3", {}, "Prompt layers"),
+    el("div", { class: "layers", role: "list", "aria-label": "Prompt layers" }, layers.map(l => el("div", { role: "listitem" }, row(l, l.prompt, false)))),
+    el("h3", {}, "Model role"),
+    // a task or a step names no model role: the org, the position and the hat may
+    el("div", { class: "layers", role: "list", "aria-label": "Model role layers" }, layers.filter(l => l.model || ["org", "position", "hat"].includes(l.layer)).map(l => el("div", { role: "listitem" }, row(l, l.model, true)))),
+    el("div", { class: "resolved", role: "status", "aria-label": "Resolves to" },
+      "Resolves to ", el("span", { class: "chip role" }, ctx.role || model.category || "no role"),
+      ctx.role ? "" : el("span", { class: "note" }, " (no layer names one: the habitat's rule picks it)"),
+      " → ", model.model ? el("b", { class: "mono" }, model.model) : el("span", { class: "note" }, model.why || "no model"),
+      el("span", { class: "note" }, model.rule === "layer" ? " (the habitat's mapping of the role)" : model.rule ? " (the habitat's rule " + model.rule + ")" : "")),
+    ctx.prompt ? [el("h3", {}, "The prompt, added up"), el("pre", { class: "hat-prompt" }, ctx.prompt)] : "");
+}
+
+// The position's own layer as amendment steps; the wearer's own layer,
+// saved directly when the wearer is the person signed in.
+function hatEdits(pos, wearer, read) {
+  const wrap = el("div", {});
+  if (S.calls.has("Amend")) {
+    const prompt = el("textarea", { name: "prompt", "aria-label": "Position prompt", placeholder: "empty: the org's default" });
+    prompt.value = pos.prompt || "";
+    const role = el("input", { name: "model", list: "hat-roles", "aria-label": "Position model role", value: pos.model || "", placeholder: "empty: the org's default" });
+    wrap.append(el("form", { class: "act", "aria-label": "Position layer", onsubmit: ev => {
+      ev.preventDefault();
+      const p = prompt.value.replace(/\s+/g, " ").trim(), m = role.value.trim();
+      const steps = [];
+      if (p !== (pos.prompt || "")) steps.push(draftStep(`set ${pos.id} prompt${p ? " " + p : ""}`, `${pos.name}'s prompt: ${p || "the org's default"}`));
+      if (m !== (pos.model || "")) steps.push(draftStep(`set ${pos.id} model${m ? " " + m : ""}`, `${pos.name}'s model role: ${m || "the org's default"}`));
+      if (!steps.length) return;
+      S.draft.push(...steps.slice(0, -1));
+      addStep(steps[steps.length - 1]);
+    } },
+      el("h3", {}, "The position's layer"),
+      el("label", {}, "prompt", prompt),
+      el("label", {}, "model role", role), el("datalist", { id: "hat-roles" }, MODEL_ROLES.map(r => el("option", { value: r }))),
+      el("p", { class: "note" }, "Part of the chart, so a change is an amendment step: it joins the draft below."),
+      el("div", { class: "actions" }, el("button", { type: "submit" }, "Add to amendment"))));
+  }
+  const mine = !!wearer && wearer === me() && holdsPos(pos.id);
+  if (mine && S.calls.has("HatSave")) {
+    // HatSave replaces the whole layer, so the form shows the saved one
+    // first: it opens once this hat's own read arrives, and not before
+    const prompt = el("textarea", { name: "hat-prompt", "aria-label": "Your hat's prompt", placeholder: "what you add when you wear it", disabled: "" });
+    const role = el("input", { name: "hat-model", list: "hat-roles", "aria-label": "Your hat's model role", placeholder: "empty: the position's", disabled: "" });
+    const save = el("button", { class: "primary", type: "submit", disabled: "" }, "Save my hat");
+    const out = el("div", {}, el("div", { class: "receipt" }, "reading your hat…"));
+    read.promise.then(ctx => {
+      if (!ctx || !prompt.isConnected) return;
+      if (ctx.ok === false) { out.replaceChildren(el("div", { class: "receipt refused" }, ctx.why || ctx.code || "the head could not read your hat")); return; }
+      const own = parseList(ctx.layers).find(l => l.layer === "hat") || {};
+      prompt.value = own.prompt || "";
+      role.value = own.model || "";
+      for (const x of [prompt, role, save]) x.disabled = false;
+      out.replaceChildren();
+    });
+    wrap.append(el("form", { class: "act", "aria-label": "Your layer", onsubmit: async ev => {
+      ev.preventDefault();
+      out.replaceChildren(el("div", { class: "receipt" }, "saving…"));
+      try {
+        const reply = await command(S.app, "HatSave", { request_id: requestId(), record_head: S.record.record_head, position: pos.id, prompt: prompt.value.trim(), model: role.value.trim() });
+        const s = reply && reply.receipt && (reply.receipt.structure || reply.receipt);
+        if (!reply || reply.ok === false || (s && s.state === "refused")) { out.replaceChildren(receiptCard(reply, "")); return; }
+        S.hat = null; S.hatPending = null;
+        await settled(reply, "Your hat for " + pos.name + " is saved.");
+      } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
+    } },
+      el("h3", {}, "Your layer"),
+      el("label", {}, "prompt", prompt),
+      el("label", {}, "model role", role),
+      el("p", { class: "note" }, "Yours alone, worn over the position's: saved directly, no amendment."),
+      el("div", { class: "actions" }, save), out));
+  } else {
+    wrap.append(el("p", { class: "note" }, !wearer ? "No one holds " + pos.name + ", so no one wears this hat." : "The hat layer is " + nameOrYou(wearer) + "'s own: only they save it."));
+  }
+  return wrap;
+}
+
+// Every position, who wears it, and the role it names.
+function wearsWhat(org, positions) {
+  return el("section", { class: "panel", "aria-label": "Who wears what" },
+    el("header", {}, el("h2", {}, "Who wears what")),
+    el("table", { class: "wears" },
+      el("thead", {}, el("tr", {}, el("th", {}, "position"), el("th", {}, "worn by"), el("th", {}, "model role"), el("th", {}, "open steps"))),
+      el("tbody", {}, positions.map(p => el("tr", {},
+        el("td", {}, el("a", { href: hatsHref(p.id, "", "") }, p.name)),
+        el("td", {}, p.holders.length ? p.holders.map(h => el("a", { class: "holder", href: hatsHref(p.id, "", h) }, avatar(h), nameOrYou(h))) : el("span", { class: "chip warn" }, "nobody")),
+        el("td", { class: p.model ? "mono" : "note" }, p.model || "org default"),
+        el("td", { class: "mono" }, String(openAt(p.id))))))));
+}
+
+// ---- the record: the rows written, newest first (GH #2274) --------------
+//
+// Every change is rows in the record or its Ledger, read as one
+// (`RecordRows`): a direct amendment shows as two, its proposal and its
+// application. Rows written since this screen was last drawn are marked.
+
+function renderRecord(main) {
+  const panel = el("section", { class: "panel record", "aria-label": "Record" },
+    el("header", {}, el("h2", {}, "Record"), el("span", { class: "note" }, "the rows written, newest first")));
+  main.append(panel);
+  if (!S.calls.has("RecordRows")) { panel.append(stateCard("", "this head does not list its rows yet")); return; }
+  const body = el("div", { class: "rows-host" }, el("div", { class: "receipt" }, "reading the record…"));
+  panel.append(body);
+  readRows(-1).then(r => {
+    if (!r.ok) { body.replaceChildren(el("div", { class: "receipt refused" }, r.why || r.code || "the record could not be read")); return; }
+    const seen = S.recordSeen;
+    S.recordSeen = r.rows.length ? Math.max(...r.rows.map(x => x.seq)) : seen;
+    const list = el("ol", { class: "rows", "aria-label": "Rows" });
+    const add = rows => list.append(...rows.map(x => rowItem(x, seen !== null && x.seq > seen)));
+    add(r.rows);
+    const more = el("button", { type: "button", class: "ghost more" }, "Older rows");
+    let last = r.rows.length ? r.rows[r.rows.length - 1].seq : 0;
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      const older = await readRows(last);
+      if (older.ok && older.rows.length) { add(older.rows); last = older.rows[older.rows.length - 1].seq; more.disabled = false; }
+      if (!older.ok || older.rows.length < 100 || last <= 0) more.remove();
+    });
+    const newCount = seen === null ? 0 : r.rows.filter(x => x.seq > seen).length;
+    body.replaceChildren(
+      el("p", { class: "note", role: "status" }, newCount ? `${newCount} new row${newCount === 1 ? "" : "s"} since you last looked` : `revision ${r.revision}`),
+      list, r.rows.length >= 100 && last > 0 ? more : "");
+  });
+}
+
+async function readRows(before) {
+  try {
+    const r = await command(S.app, "RecordRows", { limit: 100, before });
+    return r && r.ok ? { ok: true, revision: r.revision, rows: parseList(r.rows) } : { ok: false, code: r && r.code, why: r && (r.why || (r.refusal && r.refusal.reason)) };
+  } catch (e) { return { ok: false, why: errorText(e) }; }
+}
+
+function rowItem(x, fresh) {
+  return el("li", { class: "row" + (fresh ? " new" : "") },
+    el("span", { class: "seq mono" }, String(x.seq)),
+    el("span", { class: "kind mono" }, x.kind, fresh ? el("span", { class: "chip ok" }, "new") : ""),
+    el("span", { class: "entity mono" }, x.entity),
+    el("span", { class: "who" }, x.author ? [avatar(x.author), nameOrYou(x.author)] : ""),
+    el("span", { class: "chip" + (x.store === "ledger" ? " def" : "") }, x.store),
+    el("span", { class: "summary mono" }, x.summary || ""));
 }
 
 // ---- knowledge: the graph -------------------------------------------------
@@ -1571,11 +1856,13 @@ function render() {
   main.replaceChildren();
   if (S.route.tab === "org") renderOrg(main);
   else if (S.route.tab === "board") renderBoard(main);
+  else if (S.route.tab === "hats") renderHats(main);
+  else if (S.route.tab === "record") renderRecord(main);
   else renderKnowledge(main);
   // a write's receipt stays in view on the screen it came from
   const r = S.receipt;
   if (r && r.tab === S.route.tab) {
-    const insp = main.querySelector(".insp") || main.querySelector(".node");
+    const insp = main.querySelector(".insp") || main.querySelector(".node") || main.querySelector(".hats-screen");
     if (insp) insp.prepend(r.card);
   }
   S.receipt = null;

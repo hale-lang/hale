@@ -35,7 +35,10 @@ fn habitat_brief(root: String, person: String, limit: Int, seer: Observer) -> Ha
     let hosts = habitat_hosts(root, cap);
     let allocations = habitat_allocations(root, cap, seer);
     let saplings = habitat_saplings(root, cap);
-    let charter = dna::hat_node_text(j, "position:board");
+    let charter = dna::hat_node_text(
+        dna::record_graph_bodies(j, dna::MemoryReceipts { repo: root }),
+        "position:board",
+    );
     let id = dna::record_scope(root);
     let mut out = "You are pairing with "
         + (if len(person) > 0 { person } else { "a person" })

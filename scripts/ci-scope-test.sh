@@ -13,13 +13,18 @@ base=$(git rev-parse HEAD)
 fail=0
 
 # case_ <name> <expected prose> <expected dna> <expected cli> <expected assets> <paths...>
+# (face is expected to equal dna; face_ checks a face-only verdict)
 case_() {
   local name=$1 ep=$2 ed=$3 ec=$4 ea=$5; shift 5
+  check_ "$name" "$ep" "$ed" "$ec" "$ea" "$ed" "$@"
+}
+check_() {
+  local name=$1 ep=$2 ed=$3 ec=$4 ea=$5 ef=$6; shift 6
   git checkout -q "$base" && git checkout -q -B "t-$name"
   for f in "$@"; do mkdir -p "$(dirname "$f")"; echo "$RANDOM" >> "$f"; done
   git add -A && git commit -qm "$name"
   got=$(bash "$here/ci-scope.sh" "$base" HEAD 2>/dev/null | tr '\n' ' ')
-  want="prose=$ep dna=$ed cli=$ec assets=$ea "
+  want="prose=$ep dna=$ed cli=$ec assets=$ea face=$ef "
   if [ "$got" = "$want" ]; then echo "ok   $name: $got"; else echo "FAIL $name: got '$got' want '$want'"; fail=1; fi
 }
 
@@ -58,14 +63,29 @@ case_ art-and-doc false false false false assets/readme/banner.png docs/a.md
 case_ art-and-code false false false false assets/readme/banner.png crates/hale-stdlib/hl/s.hl
 case_ art-and-dna false true  true  false assets/readme/banner.png dna/a.hl
 
+# the face alone runs the face jobs, not the DNA suite
+# check_ <name> <prose> <dna> <cli> <assets> <face> <paths...>
+check_ face-web     false false false false true dna/face/web/app.js
+check_ face-tests   false false false false true dna/face/tests/tasks.spec.mjs dna/face/tests/command-wire.mjs
+check_ face-readme  true  false false false true dna/face/README.md
+check_ face-npm     false false false false true dna/face/package.json dna/face/package-lock.json
+check_ face-and-doc false false false false true dna/face/web/styles.css docs/a.md
+check_ face-and-cli false false true  false true dna/face/web/app.js crates/hale-cli/src/main.rs
+# the face's head code is DNA's: the host builds and embeds it
+check_ face-service false true  true  false true dna/face/service/wire.hl
+check_ face-standard false true true  false true dna/face/standard/main.hl
+check_ face-start   false true  true  false true dna/face/start.sh
+check_ face-and-dna false true  true  false true dna/face/web/app.js dna/a.hl
+check_ face-art     false false false false true assets/readme/banner.png dna/face/web/app.js
+
 # a rename out of dna/ removes a source the fixtures import: both sides count
 git checkout -q "$base" && git checkout -q -B t-rename
 mkdir -p experiments && git mv dna/a.hl experiments/a.hl && git commit -qm rename
 got=$(bash "$here/ci-scope.sh" "$base" HEAD 2>/dev/null | tr '\n' ' ')
-if [ "$got" = "prose=false dna=true cli=true assets=false " ]; then echo "ok   rename-out-of-dna: $got"; else echo "FAIL rename-out-of-dna: got '$got'"; fail=1; fi
+if [ "$got" = "prose=false dna=true cli=true assets=false face=true " ]; then echo "ok   rename-out-of-dna: $got"; else echo "FAIL rename-out-of-dna: got '$got'"; fail=1; fi
 
 got=$(bash "$here/ci-scope.sh" "" HEAD 2>/dev/null | tr '\n' ' ')
-if [ "$got" = "prose=false dna=true cli=true assets=false " ]; then echo "ok   no-base: $got"; else echo "FAIL no-base: $got"; fail=1; fi
+if [ "$got" = "prose=false dna=true cli=true assets=false face=true " ]; then echo "ok   no-base: $got"; else echo "FAIL no-base: $got"; fail=1; fi
 got=$(bash "$here/ci-scope.sh" "$base" "$base" 2>/dev/null | tr '\n' ' ')
-if [ "$got" = "prose=false dna=true cli=true assets=false " ]; then echo "ok   empty: $got"; else echo "FAIL empty: $got"; fail=1; fi
+if [ "$got" = "prose=false dna=true cli=true assets=false face=true " ]; then echo "ok   empty: $got"; else echo "FAIL empty: $got"; fail=1; fi
 exit $fail

@@ -41,6 +41,10 @@ test-group = 'shared-fixture-dir'
 # spends the extra time. A real wedge still ends in a named failure.
 filter = 'binary(dna_native_suite)'
 slow-timeout = { period = "60s", terminate-after = 25 }
+# A slice prints each fixture's time on stderr (`slice N: <fixture> passed
+# after Ns`); shown for a passing slice too, so every run measures what
+# `slices` balances by.
+success-output = "final"
 # The suite is sliced (2026-09-19) so CI's hash partition spreads it,
 # and the slices that land on one job run beside each other
 # (2026-09-20): ports are picked free per fixture, and each slice
@@ -78,6 +82,21 @@ slow-timeout = { period = "60s", terminate-after = 15 }
 # to put there, only its length.
 filter = 'binary_id(hale-codegen::seam_strict_baseline) and test(=every_program_s_values_have_rows)'
 slow-timeout = { period = "60s", terminate-after = 15 }
+
+[[profile.default.overrides]]
+# The placement golden builds every seed's placement table (3,746 seeds:
+# the corpus, `tests/hale`, `dna/`), each one checked whole, the DNA's at
+# about 6 s apiece: 809 CPU-seconds, 58 s on 16 cores. On CI's four cores,
+# beside the rest of its quick partition, it took 333-461 s over eleven
+# runs on 2026-12-05 (the last test of its partition each time), against
+# the 8-minute limit above, and a loaded runner took #2288's past it. No
+# one seed is slow (none above 7 s), so the work has no cheap cut. It gets
+# 12 minutes, 1.5x the slowest of those runs. `binary_id`, not
+# `binary(...)`: the parity job runs every binary this file names with
+# `binary(...)` under libtest's threads, and this one has no shared state
+# to put there, only its length.
+filter = 'binary_id(hale-types::placement_golden) and test(=the_table_is_its_golden)'
+slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
 # UDP tests hardcode multicast groups (239.255.x) + ports; two running
