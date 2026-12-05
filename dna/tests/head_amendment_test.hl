@@ -264,6 +264,15 @@ fn hat_of(sock: String, position: String) -> hc::HatContext {
     };
 }
 
+fn link_of(o: hc::CommandsLinkTaskOutcome) -> hc::TaskLinked {
+    return match o {
+        hc::CommandsLinkTaskOutcome::Result(r) -> r,
+        hc::CommandsLinkTaskOutcome::Refusal(f) -> hc::TaskLinked { code: refused(f) },
+        hc::CommandsLinkTaskOutcome::ServerError -> hc::TaskLinked { code: "server_error" },
+        hc::CommandsLinkTaskOutcome::Lost(why) -> hc::TaskLinked { code: "lost:" + why },
+    };
+}
+
 fn amendments_of(sock: String) -> String {
     return match hc::commands_amendments(sock, "", hc::AmendmentsAsk { limit: 50 }) {
         hc::CommandsAmendmentsOutcome::Result(r) -> r.amendments,
@@ -757,6 +766,19 @@ locus App {
             "done, its history kept: " + done_t,
         );
 
+        // ---- forge links: bo did not wear Implement's hat; ada did
+        let bo_link = link_of(
+            hc::commands_link_task(
+                self.sock,
+                "",
+                hc::TaskLink { task_id: tid, kind: "pr", ref: "api#12", url: "", step: 0 },
+            ),
+        );
+        std::test::assert(
+            !bo_link.ok && bo_link.code == "refused",
+            "bo links nothing he did not do: " + bo_link.why,
+        );
+
         // ---- an amendment waiting for ada is a verdict task on the board
         let qa = self.amend("a-4", "open qa under board | " + OPS + "\n");
         let qa_id = qa.receipt.structure.request_id;
@@ -783,6 +805,24 @@ locus App {
         std::test::assert(
             qa_v.ok,
             "ada's verdict on the task: " + act_reply("verdict", qa_v.ok, qa_v.code, qa_v.why),
+        );
+        let ada_link = link_of(
+            hc::commands_link_task(
+                self.sock,
+                "",
+                hc::TaskLink { task_id: tid, kind: "pr", ref: "api#12", url: "", step: 0 },
+            ),
+        );
+        std::test::assert(
+            ada_link.ok && ada_link.line == "hale-task: " + tid,
+            "ada links the PR her Implement made, and learns the line that names the task: "
+                + ada_link.code + " " + ada_link.why,
+        );
+        let with_link = task_in(board_of(self.sock).tasks, tid);
+        std::test::assert(
+            has(std::json::find_field_raw(with_link, "links"), "\"ref\": \"api#12\"")
+                && has(std::json::find_field_raw(with_link, "links"), "\"by\": \"ada\""),
+            "the task's read returns its links: " + with_link,
         );
         std::test::assert_eq_str(
             std::json::find_string_field(

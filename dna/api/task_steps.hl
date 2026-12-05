@@ -38,6 +38,29 @@ type TaskVerdict {
 
 type BoardAsk { limit: Int = 500; }
 
+// GH #2274 §5: a forge item a task's step produced, linked to it: `kind`
+// `pr`, `issue`, `tag` or `doc`; `ref` the forge's name for it
+// (`<repo>#<n>`, a tag's name); `url` where it is; `step` the step that made
+// it (-1 = the current one).
+type TaskLink {
+    task_id: String = "";
+    kind: String = "";
+    ref: String = "";
+    url: String = "";
+    step: Int = -1;
+}
+
+// The link as it landed: the position's forge user it was made as, and the
+// line the forge item's body carries to name its task.
+type TaskLinked {
+    ok: Bool = false;
+    code: String = "";
+    why: String = "";
+    task_id: String = "";
+    user: String = "";
+    line: String = "";
+}
+
 // `tasks`: a JSON array of the board's tasks (dna::board_task_json), the
 // newest first; `definitions` the ones the chart states (one-off first).
 type Board {

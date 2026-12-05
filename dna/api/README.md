@@ -345,6 +345,7 @@ the [Knowledge commands](#knowledge-commands).
 | `TaskVerdict` | `Commands::verdict_task` | `TaskVerdict { request_id, task_id, verdict, text }` (`approve`, `changes`, `reject`), answered `TaskAct`; on an amendment's task, the amendment's verdict | a person of the record (holding the step's position, who did none of its work) |
 | `HatSave` | `Commands::save_hat` | `HatSave { request_id, record_head, position, prompt, model }`: the caller's own layer of `position`'s hat (`model` a habitat category, `<mode>.<size>`; "" clears either), answered `CommandReply` with `receipt.structure.state` `saved` or `refused` | `position` (and, checked by the head, holding that position) |
 | `HatContext` | `Commands::hat_context` | `HatContextAsk { position, task_id, holder }`, answered `HatContext { ok, why, position, holder, layers, prompt, role, model }` (below) | any authenticated peer |
+| `TaskLink` | `Commands::link_task` | `TaskLink { task_id, kind, ref, url, step: Int = -1 }` (`kind` `pr`, `issue`, `tag` or `doc`; `step` -1 for the current one), answered `TaskLinked { ok, code, why, task_id, user, line }` | a person of the record (holding the step's position, or who took or did it) |
 | `Board` | `Commands::board` | `BoardAsk { limit: Int = 500 }`, answered `Board { ok, code, why, revision, tasks, definitions, me, my_positions }` (below) | any authenticated peer |
 | `TaskNote` | `Commands::note_task` | `TaskNote { task_id, text }`, answered `TaskAct` | a person of the record |
 | `TaskHand` | `Commands::hand_task` | `TaskHand { task_id, position }`, answered `TaskAct` | a person of the record |
@@ -437,11 +438,23 @@ opened_by, history, notes, stuck, links, amendment, legacy }` — `steps`
 `[{name, at, kind, brief}]`, `column` `todo`/`doing`/`verdict`/`done`,
 `status` `active`/`done`/`rejected`/`failed`, `history` `[{step, name,
 by, as, what, text}]`, `stuck` why no one can act ("" when someone can),
-`links` the forge items its steps made (`[]` until they make any), and
+`links` the forge items its steps made, `[{step, step_name, kind, ref,
+url, by, as, user}]` (`by` who wore the hat, `as` the position, `user` the
+position's forge user it was made as), and
 `legacy` true for a task of the solo or intent rows, read as a one-off;
 an amendment awaiting a verdict is the task `amendment:<id>`.
 `definitions` is `[{name, title, steps}]`, one-off first; `me` and
 `my_positions` who asks.
+
+**A step's work lands in the forge** (GH #2274 §5). Each position has its
+own forge user (`hale dna personas`, the habitat's ledger); a forge item a
+step made — a PR, an issue, a tag, a doc — is linked to its task with
+`Commands::link_task` by whoever wears that step's hat (holds its
+position, or took or did the step), as the Ledger row `task.linked`
+(`{step, kind, ref, url, by, as, user}`, `user` the position's forge user).
+The board returns a task's links; the reply's `line` (`hale-task: <id>`)
+is what the forge item's body carries to name its task, so each item names
+the task that made it, and stays with the position when it is refilled.
 
 **A hat is layers** (GH #2274, `dna/core/hat_layers.hl`): org (`set org
 prompt|model`), position (`set <position> prompt|model`), hat (the

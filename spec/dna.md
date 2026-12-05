@@ -3448,7 +3448,19 @@ rule, refusing with why (`code: refused`); a verdict on an amendment's
 task is the amendment's (`Commands::decide_amendment`; `changes` is
 refused). `Commands::hand_task` and `Commands::note_task` move and
 annotate one as they do a solo Task. A task of the older rows is acted on
-by the solo rows as before. `Commands::board` (`{limit}`, a read) answers
+by the solo rows as before. **A step's work lands in the forge (GH #2274 §5).** A forge item a step
+produced — `pr`, `issue`, `tag` or `doc` — is linked to its task by the
+Ledger row `task.linked` (`{step, kind, ref, url, by, as, user}`: `ref` the
+forge's name for it, `by` who wore the hat, `as` the step's position,
+`user` that position's forge user, the persona the habitat made for it,
+`""` without one), written by `Commands::link_task` (`TaskLink { task_id,
+kind, ref, url, step }`, `step` -1 for the current one) for a person
+holding the step's position, or who took or did the step; it answers
+`TaskLinked { ok, code, why, task_id, user, line }`, `line` being
+`hale-task: <id>`, the line the forge item's body carries to name its task
+(`dna::task_linked_in` reads it back). A link stays with the task and its
+position whoever holds the position later. The forge's own events do not
+advance a step yet. `Commands::board` (`{limit}`, a read) answers
 `{ok, code, why, revision, tasks, definitions, me, my_positions}`:
 `tasks` the newest first, each `{id, title, definition, steps, step,
 step_name, step_kind, position, state, column, by, status, assignee,
