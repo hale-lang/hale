@@ -55,6 +55,25 @@ test.describe('hats', () => {
     await expect(layers.getByRole('list', { name: 'Prompt layers' })).toContainText('Keep every answer to three lines.');
     await expect(layers.getByRole('list', { name: 'Prompt layers' })).toContainText('Hat (You)');
 
+    // away and back: the form shows the hat as saved, and changing only its
+    // model role keeps its prompt (HatSave replaces the whole layer). The
+    // head answers the layers slowly here, so the form must wait for them.
+    await page.route('**/commands', async route => {
+      if (/"HatContext"/.test(route.request().postData() || '')) await new Promise(r => setTimeout(r, 1500));
+      await route.continue();
+    });
+    await layers.getByRole('combobox', { name: 'Position' }).selectOption('position:lead');
+    await expect(layers.getByRole('combobox', { name: 'Position' })).toHaveValue('position:lead');
+    await expect(layers.getByRole('list', { name: 'Prompt layers' })).toContainText('Plan in small steps, and name the biggest risk first.');
+    await layers.getByRole('combobox', { name: 'Position' }).selectOption('position:board');
+    await expect(mine.getByRole('textbox', { name: 'Your hat\'s prompt' })).toHaveValue('Keep every answer to three lines.');
+    await expect(mine.getByRole('button', { name: 'Save my hat' })).toBeEnabled();
+    await mine.getByRole('combobox', { name: 'Your hat\'s model role' }).fill('think.deep');
+    await mine.getByRole('button', { name: 'Save my hat' }).click();
+    await expect(layers.getByRole('list', { name: 'Model role layers' })).toContainText('think.deep');
+    await expect(layers.getByRole('list', { name: 'Prompt layers' })).toContainText('Keep every answer to three lines.');
+    await expect(layers.getByRole('status', { name: 'Resolves to' })).toContainText('think.deep');
+
     // who wears what: every position and its wearers
     const wears = page.getByRole('region', { name: 'Who wears what' });
     for (const name of ['board', 'lead', 'reviewer', 'engineer-backend', 'designer']) await expect(wears.getByRole('link', { name, exact: true })).toBeVisible();

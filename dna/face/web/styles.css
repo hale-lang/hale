@@ -742,4 +742,3 @@ a.art:hover { border-color: var(--color-accent); text-decoration: none; }
 .rows .summary { grid-area: summary; color: var(--color-text-faint); font-size: var(--size-xs); overflow-wrap: anywhere; }
 @media (max-width: 700px) { .rows .row { grid-template-columns: 6ch minmax(0, 1fr) auto; grid-template-areas: "seq kind store" ". entity entity" ". who who" ". summary summary"; } }
 .record .more { margin-top: var(--space-3); }
-
