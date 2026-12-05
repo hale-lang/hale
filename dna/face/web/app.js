@@ -140,10 +140,10 @@ function writeThemeChoice(choice) {
     localStorage.setItem(THEME_KEY, JSON.stringify({ v: 1, theme: choice.theme, follow: choice.follow, light: p.light, dark: p.dark }));
   } catch (e) { /* no storage: the choice lasts the page */ }
   applyTheme();
-  if (S.cy) render();
+  if (S.kcy) render();
 }
 applyTheme();
-if (window.matchMedia) window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { applyTheme(); if (S.cy) render(); });
+if (window.matchMedia) window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { applyTheme(); if (S.kcy) render(); });
 
 const $ = id => document.getElementById(id);
 
@@ -255,6 +255,8 @@ function organization() {
     positions = parseList(S.org.positions).map(p => ({
       id: p.id, name: p.name, kind: "position", text: p.text || "", under: p.under || "",
       holders: p.holders || [], reviews: p.reviews || [], roles: p.roles || [],
+      // the model role, where the chart names one (else the org's default)
+      model: p.model || "",
       state: p.state || "stated", review: p.review || "",
       mandate: { state: p.mandate === "" ? "none" : p.mandate, node: mandateOf(p.name).node },
     }));
@@ -299,41 +301,103 @@ function mandateOf(name) {
   return { state: m.accepted ? "ratified" : (m.projection_state || "proposed"), node: m };
 }
 
-// One node of the chart as a chip: the graph's index, and what a reader
-// without the canvas gets.
-function chip(n, current) {
-  const attrs = { class: "chip " + n.kind + (n.state === "proposed" ? " proposed" : ""), href: n.kind === "organism" ? organismFace(n) : href("org", n.id), "aria-current": n.id === current ? "true" : null };
-  if (n.kind === "organism") attrs.target = "_blank";
-  const a = el("a", attrs, el("span", { class: "name" }, n.name));
-  if (n.kind === "position") a.append(el("span", { class: "holders " + (n.holders.length ? "" : "vacant") }, n.state === "proposed" ? "proposed" : n.holders.length ? "held by " + n.holders.join(", ") : "vacant"));
-  if (n.kind === "organism") a.append(el("span", { class: "holders" }, "child organization"));
-  if (n.kind === "part") a.append(el("span", { class: "holders" }, n.nodeKind || "part"));
-  return el("li", {}, a);
+// ---- the chart: a top-down tree of boxes ---------------------------------
+
+// A holder's kind, read off its node id: a person is a bare name, a firm an
+// `organization:` node, an agent an `agent:` node (a leg's `leg:` too).
+function holderKind(h) {
+  const s = String(h || "");
+  if (s.startsWith("organization:")) return "organization";
+  if (s.startsWith("agent:") || s.startsWith("leg:")) return "agent";
+  return "person";
 }
+function holderName(h) { const s = String(h || ""); const c = s.indexOf(":"); return c < 0 ? s : s.slice(c + 1); }
+// A holder as an avatar: a ring for a person, a dashed square for an
+// agent, a plain square for an organization; the name is its title.
+function avatar(h) {
+  const k = holderKind(h), n = holderName(h);
+  const two = n.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2) || "?";
+  return el("span", { class: "av " + k, title: n + (k === "person" ? "" : " (" + k + ")"), "aria-hidden": "true" },
+    two.charAt(0).toUpperCase() + two.slice(1));
+}
+
+// The steps waiting on a position: the open Tasks handed to it or at it.
+function openAt(id) { return (S.tasks || []).filter(t => isOpen(t) && (t.assignee === id || t.position === id)).length; }
 
 // A grafted organism's face, entered signed in: the head's route hands a
 // visitor signed in here into that face with its own launch token.
 function organismFace(n) { return "/organisms/" + encodeURIComponent(n.name) + "/face"; }
 
-// Every node of the chart, roots first, each before its children.
-function chartNodes(org) {
-  const out = [];
-  const walk = n => { out.push(n); for (const c of n.children || []) walk(c); };
-  for (const r of org.roots) walk(r);
-  return out;
+// One box of the chart. A position's shows who holds it (or that it is
+// vacant, or proposed and waiting on the Board), the steps waiting on it,
+// and its model role; selecting it opens the inspector, as its link.
+function box(n, current) {
+  if (n.kind === "organism") {
+    return el("a", { class: "box organism", href: organismFace(n), target: "_blank", rel: "noopener" },
+      el("span", { class: "name" }, n.name), el("span", { class: "sub" }, "child organization"));
+  }
+  if (n.kind === "part") {
+    return el("a", { class: "box part", href: href("org", n.id), "aria-current": n.id === current ? "true" : null },
+      el("span", { class: "name" }, n.name), el("span", { class: "sub" }, n.nodeKind || "part"));
+  }
+  const proposed = n.state === "proposed";
+  const vacant = !proposed && !n.holders.length;
+  const open = openAt(n.id);
+  const said = proposed ? "proposed" : vacant ? "vacant" : "held by " + n.holders.map(holderName).join(", ");
+  const cls = ["box", "position", vacant && "vacant", proposed && "proposed", n.id === "position:board" && "root"].filter(Boolean).join(" ");
+  return el("a", { class: cls, href: href("org", n.id), "aria-current": n.id === current ? "true" : null,
+      "aria-label": n.name + ", " + said + (open ? ", " + open + " open" : "") },
+    el("span", { class: "name" }, n.name),
+    el("span", { class: "people" },
+      proposed || vacant ? el("span", { class: "flag" }, proposed ? "proposed" : "vacant") : n.holders.map(avatar),
+      open ? el("span", { class: "open", title: "steps waiting on this position" }, open + " open") : ""),
+    el("span", { class: n.model ? "role" : "role default" }, n.model || "org default"));
+}
+
+function branch(n, current) {
+  const kids = n.children || [];
+  return el("li", {}, box(n, current), kids.length ? el("ul", {}, kids.map(c => branch(c, current))) : "");
+}
+
+// The chart top-down: the purpose at the top, every position under what it
+// sits under, joined by connector lines. It is as wide as it needs to be and
+// scrolls sideways inside its own frame, never the page.
+function chartTree(org, current) {
+  const purpose = (S.org && S.org.purpose) || (S.index && S.index.purpose) || "";
+  return el("div", { class: "ocwrap", role: "group", tabindex: "0", "aria-label": "The chart, top down" },
+    el("div", { class: "oc" }, el("ul", {}, el("li", {},
+      el("div", { class: "box purpose", title: purpose },
+        el("span", { class: "sub" }, "purpose"), el("span", { class: "name" }, purpose ? purpose.split(".")[0] : "the organization")),
+      org.roots.length ? el("ul", {}, org.roots.map(r => branch(r, current))) : ""))));
+}
+
+// Bring the selected box (else the top) into the middle of the frame.
+function centreChart(frame) {
+  if (!frame.isConnected || frame.scrollWidth <= frame.clientWidth) return;
+  const target = frame.querySelector('[aria-current="true"]') || frame.querySelector(".box.purpose");
+  if (!target) return;
+  const f = frame.getBoundingClientRect(), b = target.getBoundingClientRect();
+  frame.scrollLeft += (b.left + b.width / 2) - (f.left + f.width / 2);
+}
+
+function chartLegend() {
+  const swatch = k => el("span", { class: "av " + k, "aria-hidden": "true" });
+  return el("div", { class: "oc-legend" },
+    el("span", {}, swatch("person"), "person"), el("span", {}, swatch("agent"), "agent"), el("span", {}, swatch("organization"), "organization"),
+    el("span", { class: "mono" }, "model role"), el("span", {}, "n open: steps waiting on the position"),
+    el("span", {}, "dashed: vacant, or proposed and waiting on the Board"));
 }
 
 function renderOrg(main) {
   if (S.errors.index) { main.append(stateCard("unavailable", "the record's index is unavailable: " + errorText(S.errors.index))); return; }
   const org = organization();
   const current = S.route.id;
-  const graph = el("div", { class: "graph", role: "img", "aria-label": "The org chart as a graph; the chips below list its nodes" });
+  const frame = chartTree(org, current);
   const canvas = el("section", { class: "panel", "aria-label": "Org chart" },
     el("header", {}, el("h2", {}, "Organization"), el("span", { class: "note" }, S.index && S.index.purpose ? S.index.purpose.split(".")[0] + "." : "")),
-    org.roots.length ? graph : stateCard("", "the record states no positions yet"),
-    org.roots.length ? el("ul", { class: "chips" }, chartNodes(org).map(n => chip(n, current))) : "",
+    org.roots.length ? [frame, chartLegend()] : stateCard("", "the record states no positions yet"),
   );
-  if (org.roots.length) queueMicrotask(() => drawGraph(graph, org, current));
+  if (org.roots.length) queueMicrotask(() => centreChart(frame));
   const insp = el("aside", { class: "panel insp", "aria-label": "Inspector" });
   const node = org.byId.get(current);
   if (!node) {
@@ -350,16 +414,20 @@ function renderOrg(main) {
 function positionInspector(n, org) {
   const wrap = el("div", {});
   wrap.append(el("h2", {}, n.name));
+  // its charter: what the position is for, in the record's words
+  wrap.append(el("p", { class: "charter" + (n.text && !isDefaultText(n) ? "" : " note") }, n.text && !isDefaultText(n) ? n.text : "No charter yet."));
+  const open = openAt(n.id);
   const dl = el("dl", {},
     el("dt", {}, "id"), el("dd", { class: "mono" }, n.id),
     n.state === "proposed" ? el("dt", {}, "state") : "", n.state === "proposed" ? el("dd", {}, el("span", { class: "badge proposed" }, "proposed"), n.review ? el("span", {}, " · ", el("a", { href: href("board", n.review) }, "the Review")) : "") : "",
-    el("dt", {}, "holders"), el("dd", { class: n.holders.length ? "" : "note" }, n.holders.length ? n.holders.join(", ") : "vacant"),
+    el("dt", {}, "holders"), el("dd", { class: n.holders.length ? "holders" : "note" }, n.holders.length ? n.holders.map(h => el("span", { class: "holder" }, avatar(h), holderName(h), holderKind(h) === "person" ? "" : el("span", { class: "note" }, " " + holderKind(h)))) : "vacant"),
+    el("dt", {}, "model role"), el("dd", { class: n.model ? "mono" : "note" }, n.model || "the org's default"),
+    el("dt", {}, "open steps"), el("dd", { class: open ? "" : "note" }, open ? open + " waiting on this position" : "none"),
     el("dt", {}, "mandate"), el("dd", {}, el("span", { class: "badge " + n.mandate.state }, n.mandate.state)),
     n.reviews && n.reviews.length ? el("dt", {}, "signs") : "", n.reviews && n.reviews.length ? el("dd", {}, n.reviews.map(r => el("div", { class: "mono" }, r))) : "",
     n.roles && n.roles.length ? el("dt", {}, "roles") : "", n.roles && n.roles.length ? el("dd", {}, n.roles.join(" ")) : "",
   );
   wrap.append(dl);
-  if (n.text && !isDefaultText(n)) wrap.append(el("p", { class: "text" }, n.text));
   if (n.mandate.node) wrap.append(el("p", { class: "text" }, n.mandate.node.text), el("p", { class: "note mono" }, n.mandate.node.name, " · ", n.mandate.node.id.slice(0, 19)));
   const reviews = (S.reviews || []).filter(r => r.state === "pending" && (r.id === n.review || names(r.question || "", n.name)));
   if (reviews.length) wrap.append(el("h3", {}, "waiting for approval"), el("ul", {}, reviews.map(r => el("li", {}, el("a", { href: href("board", r.id) }, r.question)))));
@@ -377,57 +445,6 @@ function positionInspector(n, org) {
 function names(q, name) {
   if (q.includes("`" + name + "`")) return true;
   return q.split(/[\s,:()]+/).includes(name);
-}
-
-// The chart drawn as a graph: one node per position, part and child
-// organization, an edge from each to what it sits under, the purpose at
-// the root. Cytoscape lays it out top-down; tapping a node selects it as
-// its chip does. Without the library (a webroot without the vendored
-// file) the chips alone are the chart.
-function drawGraph(host, org, current) {
-  if (typeof window.cytoscape !== "function") { host.replaceWith(el("p", { class: "note" }, "the graph library is not served; the chips below are the chart")); return; }
-  const css = getComputedStyle(document.documentElement);
-  const v = name => css.getPropertyValue(name).trim();
-  const elements = [{ data: { id: "purpose", label: (S.index && S.index.purpose ? S.index.purpose.split(".")[0] : "purpose"), kind: "purpose" } }];
-  for (const n of chartNodes(org)) {
-    const sub = n.kind === "position" ? (n.state === "proposed" ? "proposed" : n.holders.length ? n.holders.join(", ") : "vacant")
-      : n.kind === "organism" ? "child organization" : (n.nodeKind || "");
-    elements.push({ data: { id: n.id, label: n.name + (sub ? "\n" + sub : ""), kind: n.kind, face: n.kind === "organism" ? organismFace(n) : "" },
-      classes: [n.kind, n.state === "proposed" ? "proposed" : "", n.kind === "position" && !n.holders.length && n.state !== "proposed" ? "vacant" : "", n.id === current ? "current" : ""].filter(Boolean).join(" ") });
-  }
-  const parentOf = new Map();
-  const link = (p, cs) => { for (const c of cs || []) { parentOf.set(c.id, p.id); link(c, c.children); } };
-  for (const r of org.roots) { parentOf.set(r.id, "purpose"); link(r, r.children); }
-  // edges run from what a node sits under down to it, so the layout flows
-  // from the purpose at the top
-  for (const [c, p] of parentOf) elements.push({ data: { id: "e:" + c, source: p, target: c } });
-  if (S.cy) { try { S.cy.destroy(); } catch (e) { /* a torn-down canvas */ } }
-  const cy = window.cytoscape({
-    container: host, elements, userPanningEnabled: true, boxSelectionEnabled: false, autounselectify: true, wheelSensitivity: 0.2, minZoom: 0.3, maxZoom: 1.25,
-    style: [
-      { selector: "node", style: { shape: "round-rectangle", "background-color": v("--raised"), "border-color": v("--line-strong"), "border-width": 1,
-        label: "data(label)", color: v("--ink"), "font-family": v("--sans"), "font-size": 12, "text-wrap": "wrap", "text-max-width": 150,
-        "text-valign": "center", "text-halign": "center", width: "label", height: "label", padding: "10px", "line-height": 1.3 } },
-      { selector: "node.purpose", style: { "background-color": v("--panel"), "border-color": v("--line"), color: v("--muted") } },
-      { selector: "node.part", style: { "background-color": v("--panel"), "border-style": "solid", color: v("--muted") } },
-      { selector: "node.position", style: { "font-weight": 500 } },
-      { selector: "node.proposed", style: { "border-style": "dashed", "border-color": v("--amber"), color: v("--amber") } },
-      { selector: "node.vacant", style: { "border-color": v("--amber") } },
-      { selector: "node.organism", style: { "border-style": "dashed", "border-color": v("--cyan-dim") } },
-      { selector: "node.current", style: { "border-color": v("--cyan"), "border-width": 2 } },
-      { selector: "edge", style: { width: 1, "line-color": v("--line-strong"), "curve-style": "taxi", "taxi-direction": "downward", "taxi-turn": 24, "target-arrow-shape": "none" } },
-    ],
-    layout: { name: "breadthfirst", directed: true, roots: "#purpose", spacingFactor: 1.05, padding: 16, avoidOverlap: true },
-  });
-  cy.on("tap", "node", ev => {
-    const d = ev.target.data();
-    if (d.kind === "purpose") return;
-    if (d.kind === "organism") { if (d.face) window.open(d.face, "_blank", "noopener"); return; }
-    location.hash = href("org", d.id);
-  });
-  cy.on("mouseover", "node", () => { host.style.cursor = "pointer"; });
-  cy.on("mouseout", "node", () => { host.style.cursor = ""; });
-  S.cy = cy;
 }
 
 // The sentence the record gives a position nobody described yet.
