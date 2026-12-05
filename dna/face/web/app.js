@@ -686,16 +686,33 @@ async function submitDraft(out, text) {
   try {
     const reply = await command(S.app, "Amend", { request_id: requestId(), record_head: S.record.record_head, steps: text });
     const s = reply && reply.receipt && (reply.receipt.structure || reply.receipt);
-    if (!reply || reply.ok === false || (s && s.state === "refused")) { out.replaceChildren(receiptCard(reply, "")); return; }
+    if (!reply || reply.ok === false) { out.replaceChildren(receiptCard(reply, "")); return; }
+    if (s && s.state === "refused") { out.replaceChildren(verdictCard(s)); return; }
     const state = s && s.state;
-    const said = state === "applied" ? "Applied: the chart has changed."
-      : state === "review" ? `${s.review_id || "The amendment"} waits for a verdict${s.warning ? " from " + s.warning.split(" ").map(holderName).join(" or ") : ""}.`
-      : "Submitted: waiting for the record to answer.";
     S.draft = [];
     S.draftCheck = null;
-    await settled(reply, said);
-    if (state !== "applied" && state !== "review") follow();
+    if (state === "applied" || state === "review") {
+      S.receipt = { tab: S.route.tab, id: S.route.id, card: verdictCard(s) };
+      try { await loadAll(); } catch (e) { /* the next render says what could not be read */ }
+      render();
+    } else {
+      await settled(reply, "Submitted: waiting for the record to answer.");
+      follow();
+    }
   } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
+}
+
+// What the head answered a submitted amendment, as the draft's Approval
+// box: applied directly (green), waiting for a verdict and from whom
+// (amber), or refused (red), each with the head's reason.
+function verdictCard(s) {
+  const st = s.state;
+  const deciders = String(s.warning || "").split(" ").filter(Boolean);
+  return el("div", { class: "verdict " + (st === "applied" ? "direct" : st === "review" ? "review" : "blocked"), role: "status", "aria-label": "Verdict" },
+    el("b", {}, st === "applied" ? "Applied directly" : st === "review" ? "Goes to review" : "Refused"),
+    s.why || "",
+    st === "review" && deciders.length ? el("div", { class: "deciders" }, "Decided by ", deciders.map(d => el("span", { class: "holder" }, avatar(d), holderName(d)))) : "",
+    st === "review" && s.review_id ? el("div", { class: "note mono" }, s.review_id) : "");
 }
 
 // ---- amendments waiting for a verdict -------------------------------------
