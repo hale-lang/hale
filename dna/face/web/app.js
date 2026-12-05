@@ -75,6 +75,8 @@ const S = {
   draft: [], form: null, draftCheck: null, amendments: null,
   // the hat being read on the Hats screen: its choice and the head's layers
   hat: null,
+  // the newest row the Record screen last showed (null before the first)
+  recordSeen: null,
 };
 
 // `#/<tab>[/<id>][?id=<id>&…]`: the id in the path, or as a query (a
@@ -88,7 +90,7 @@ function readRoute() {
   const tab = slash < 0 ? pathPart : pathPart.slice(0, slash);
   let id = slash < 0 ? "" : decodeURIComponent(pathPart.slice(slash + 1));
   if (!id && query.get("id")) id = query.get("id");
-  return { tab: ["org", "board", "hats", "knowledge"].includes(tab) ? tab : "org", id, q: query };
+  return { tab: ["org", "board", "hats", "record", "knowledge"].includes(tab) ? tab : "org", id, q: query };
 }
 function href(tab, id) { return "#/" + tab + (id ? "/" + encodeURIComponent(id) : ""); }
 
@@ -273,6 +275,8 @@ function organization() {
       // the position's own layer of a hat: its prompt and model role (else
       // the org's default), and the charter in force
       model: p.model || "", prompt: p.prompt || "", charter: p.charter || "",
+      // the position's own user at the habitat's forge ("" for none)
+      forgeUser: p.forge_user || "",
       twoPerson: !!p.two_person, agentsApprove: !!p.agents_approve,
       state: p.state || "stated", review: p.review || "", amendment: p.amendment || "",
       mandate: { state: p.mandate === "" ? "none" : p.mandate, node: mandateOf(p.name).node },
@@ -448,6 +452,7 @@ function positionInspector(n, org) {
     el("dt", {}, "holders"), el("dd", { class: n.holders.length ? "holders" : "note" }, n.holders.length ? n.holders.map(h => el("span", { class: "holder" }, avatar(h), holderName(h), holderKind(h) === "person" ? "" : el("span", { class: "note" }, " " + holderKind(h)))) : "vacant"),
     el("dt", {}, "model role"), el("dd", { class: n.model ? "mono" : "note" }, n.model || "the org's default"),
     el("dt", {}, "prompt"), el("dd", { class: n.prompt ? "prompt" : "note" }, n.prompt || "the org's default"),
+    n.forgeUser ? el("dt", {}, "forge user") : "", n.forgeUser ? el("dd", { class: "mono" }, n.forgeUser) : "",
     n.twoPerson ? el("dt", {}, "review") : "", n.twoPerson ? el("dd", {}, "a change to it needs two people") : "",
     el("dt", {}, "open steps"), el("dd", { class: open ? "" : "note" }, open ? open + " waiting on this position" : "none"),
     el("dt", {}, "mandate"), el("dd", {}, el("span", { class: "badge " + n.mandate.state }, n.mandate.state)),
@@ -988,6 +993,7 @@ function boardCard(t) {
       active(t) ? el("span", { class: "chip" }, `${t.step_name} · ${posName(t.position) || "nobody"}`)
         : el("span", { class: "chip " + (t.status === "done" ? "ok" : "bad") }, t.status)),
     steps.length > 1 ? stepBar(t, steps) : "",
+    forgeChips(t),
     active(t) ? el("div", { class: "meta" }, t.state === "taken" && t.by
       ? ["Taken by ", el("span", { class: "holder" }, avatar(t.by), nameOf(t.by))]
       : ["Waiting on ", waitingOn(t).length ? waitingOn(t).map(h => el("span", { class: "holder" }, avatar(h), nameOf(h))) : "nobody"]) : "",
@@ -1019,6 +1025,23 @@ function timeline(t, steps) {
         h ? [" · ", nameOf(h.by), " ", h.what === "done" ? "did it" : h.what, h.as && h.as !== stepAt(t, s) ? " as " + posName(h.as) : h.as ? " as " + posName(h.as) : "", h.text && h.text !== "done" ? el("span", { class: "note" }, " · " + h.text) : ""]
           : i === t.step && active(t) && t.state === "taken" && t.by ? [" · ", nameOf(t.by), " on it"] : ""));
   }));
+}
+
+// What a task's steps made in the forge (GH #2274 §5): a PR, an issue, a
+// tag or a doc, each linking to the forge, made as its position's forge
+// user by whoever wore the hat.
+const FORGE_KINDS = { pr: "PR", issue: "issue", tag: "tag", doc: "doc" };
+function forgeChip(l) {
+  const kind = FORGE_KINDS[l.kind] || l.kind;
+  const title = `${kind} ${l.ref}${l.step_name ? " · " + l.step_name : ""}${l.user ? " · by " + l.user : ""}${l.by ? " (worn by " + holderName(l.by) + ")" : ""}`;
+  const inner = [el("span", { class: "dot " + (l.state || "") , "aria-hidden": "true" }), kind + " " + l.ref];
+  return l.url && /^https?:\/\//.test(l.url)
+    ? el("a", { class: "art", href: l.url, target: "_blank", rel: "noopener", title }, inner)
+    : el("span", { class: "art", title }, inner);
+}
+function forgeChips(t) {
+  const links = parseList(t.links);
+  return links.length ? el("div", { class: "forge", "aria-label": "In the forge" }, links.map(forgeChip)) : "";
 }
 
 // The buttons for the step, as the person signed in may act on it.
@@ -1058,6 +1081,9 @@ function boardInspector(t) {
     el("dt", {}, "task"), el("dd", { class: "mono" }, t.id)));
   if (t.stuck) wrap.append(el("div", { class: "warnline" }, sentence(t.stuck)));
   wrap.append(el("h3", {}, "steps"), timeline(t, steps));
+  const links = parseList(t.links);
+  if (links.length) wrap.append(el("h3", {}, "in the forge"), el("ul", { class: "forge-list" }, links.map(l => el("li", {},
+    forgeChip(l), " ", el("span", { class: "note" }, `${l.step_name || "step " + (l.step + 1)} · made as ${l.user || posName(l.as)}, worn by ${nameOf(l.by)}`)))));
   const acts = cardActions(t);
   if (acts) wrap.append(acts);
   const mineToWork = active(t) && (holdsPos(t.position) || holdsPos(t.assignee));
@@ -1286,7 +1312,8 @@ function renderHats(main) {
     el("label", {}, "worn by", el("select", { "aria-label": "Worn by", disabled: pos.holders.length ? null : "", onchange: ev => go(pos.id, task ? task.id : "", ev.target.value) },
       pos.holders.length ? pos.holders.map(h => el("option", { value: h, selected: h === wearer ? "" : null }, nameOrYou(h) + (holderKind(h) === "person" ? "" : " (" + holderKind(h) + ")"))) : el("option", { value: "" }, "nobody: vacant"))));
   const layers = el("section", { class: "panel hat-layers", id: "hat-layers", "aria-label": "Layers" },
-    el("header", {}, el("h2", {}, pos.name), el("span", { class: "note" }, wearer ? "worn by " + nameOrYou(wearer) : "vacant")),
+    el("header", {}, el("h2", {}, pos.name), el("span", { class: "note" }, wearer ? "worn by " + nameOrYou(wearer) : "vacant",
+      pos.forgeUser ? [" · in the forge as ", el("span", { class: "mono" }, pos.forgeUser)] : "")),
     choose, hatLayers(pos.id, task, wearer));
   const edit = el("section", { class: "panel", "aria-label": "Change the hat" }, el("header", {}, el("h2", {}, "Change the hat")), hatEdits(pos, wearer));
   const side = el("div", { class: "org-side" }, edit, S.calls.has("Amend") ? draftPanel() : "");
@@ -1404,6 +1431,58 @@ function wearsWhat(org, positions) {
         el("td", {}, p.holders.length ? p.holders.map(h => el("a", { class: "holder", href: hatsHref(p.id, "", h) }, avatar(h), nameOrYou(h))) : el("span", { class: "chip warn" }, "nobody")),
         el("td", { class: p.model ? "mono" : "note" }, p.model || "org default"),
         el("td", { class: "mono" }, String(openAt(p.id))))))));
+}
+
+// ---- the record: the rows written, newest first (GH #2274) --------------
+//
+// Every change is rows in the record or its Ledger, read as one
+// (`RecordRows`): a direct amendment shows as two, its proposal and its
+// application. Rows written since this screen was last drawn are marked.
+
+function renderRecord(main) {
+  const panel = el("section", { class: "panel record", "aria-label": "Record" },
+    el("header", {}, el("h2", {}, "Record"), el("span", { class: "note" }, "the rows written, newest first")));
+  main.append(panel);
+  if (!S.calls.has("RecordRows")) { panel.append(stateCard("", "this head does not list its rows yet")); return; }
+  const body = el("div", { class: "rows-host" }, el("div", { class: "receipt" }, "reading the record…"));
+  panel.append(body);
+  readRows(-1).then(r => {
+    if (!r.ok) { body.replaceChildren(el("div", { class: "receipt refused" }, r.why || r.code || "the record could not be read")); return; }
+    const seen = S.recordSeen;
+    S.recordSeen = r.rows.length ? Math.max(...r.rows.map(x => x.seq)) : seen;
+    const list = el("ol", { class: "rows", "aria-label": "Rows" });
+    const add = rows => list.append(...rows.map(x => rowItem(x, seen !== null && x.seq > seen)));
+    add(r.rows);
+    const more = el("button", { type: "button", class: "ghost more" }, "Older rows");
+    let last = r.rows.length ? r.rows[r.rows.length - 1].seq : 0;
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      const older = await readRows(last);
+      if (older.ok && older.rows.length) { add(older.rows); last = older.rows[older.rows.length - 1].seq; more.disabled = false; }
+      if (!older.ok || older.rows.length < 100 || last <= 0) more.remove();
+    });
+    const newCount = seen === null ? 0 : r.rows.filter(x => x.seq > seen).length;
+    body.replaceChildren(
+      el("p", { class: "note", role: "status" }, newCount ? `${newCount} new row${newCount === 1 ? "" : "s"} since you last looked` : `revision ${r.revision}`),
+      list, r.rows.length >= 100 && last > 0 ? more : "");
+  });
+}
+
+async function readRows(before) {
+  try {
+    const r = await command(S.app, "RecordRows", { limit: 100, before });
+    return r && r.ok ? { ok: true, revision: r.revision, rows: parseList(r.rows) } : { ok: false, code: r && r.code, why: r && (r.why || (r.refusal && r.refusal.reason)) };
+  } catch (e) { return { ok: false, why: errorText(e) }; }
+}
+
+function rowItem(x, fresh) {
+  return el("li", { class: "row" + (fresh ? " new" : "") },
+    el("span", { class: "seq mono" }, String(x.seq)),
+    el("span", { class: "kind mono" }, x.kind, fresh ? el("span", { class: "chip ok" }, "new") : ""),
+    el("span", { class: "entity mono" }, x.entity),
+    el("span", { class: "who" }, x.author ? [avatar(x.author), nameOrYou(x.author)] : ""),
+    el("span", { class: "chip" + (x.store === "ledger" ? " def" : "") }, x.store),
+    el("span", { class: "summary mono" }, x.summary || ""));
 }
 
 // ---- knowledge: the graph -------------------------------------------------
@@ -1734,6 +1813,7 @@ function render() {
   if (S.route.tab === "org") renderOrg(main);
   else if (S.route.tab === "board") renderBoard(main);
   else if (S.route.tab === "hats") renderHats(main);
+  else if (S.route.tab === "record") renderRecord(main);
   else renderKnowledge(main);
   // a write's receipt stays in view on the screen it came from
   const r = S.receipt;

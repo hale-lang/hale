@@ -31,7 +31,7 @@ browser test `tokens.spec.mjs` refuses a colour literal anywhere else.
 Fonts (IBM Plex) wait on a binary asset path in the head; the stacks fall
 back to Inter and the system until then.
 
-## Four screens
+## Five screens
 
 - **Organization** is the org chart as the graph states it, read from
   `Commands::org`, drawn top-down: the purpose at the top, then one box per
@@ -81,7 +81,11 @@ back to Inter and the system until then.
   its steps, who has taken it ("Taken by You", or the holder's name) or
   whom it waits on, and why it is stuck when no one can act (its position
   vacant, or everyone holding the verdict's position did its work); its
-  steps open on a click, each with who did it as which position. The
+  steps open on a click, each with who did it as which position. What its
+  steps made in the forge (`links`: a PR, an issue, a tag or a doc) shows
+  as chips that open the forge; the task's inspector lists them with the
+  step, the position's forge user they were made as and who wore the hat.
+  A selected position shows its own forge user (`forge_user`). The
   buttons follow one rule for the person signed in, hold the step's
   position: **Take**, **Hand back** and **Done** (`TaskTake`,
   `TaskHandBack`, `TaskDone`) on a work step, **Approve**, **Request
@@ -106,6 +110,11 @@ back to Inter and the system until then.
   wearer's own layer is theirs: the person signed in saves their own hat
   for a position they hold directly (`HatSave`). "Who wears what" lists
   every position with its wearers, its model role and its open steps.
+- **Record** is the rows written, newest first, the record's and its
+  Ledger's read as one (`RecordRows`): each row's place, kind, entity,
+  author, store and the start of its body, older rows on a button. Rows
+  written since the screen was last drawn are marked, so a direct
+  amendment visibly writes two: its proposal and its application.
 - **Knowledge** is every node the record holds, by kind, with search: a node's
   text, author, state, its bindings and edges when memory serves them, and the
   proposals as the record alone holds them when it does not. Proposing,

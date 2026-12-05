@@ -7172,7 +7172,9 @@ columns its stored step state gives, To do, Doing, Awaiting verdict and
 Done, with its steps, why it is stuck, and the step acts the signed-in
 person's positions allow), the hats (`Commands::hat_context`: a position's layers for a step and a
 wearer, the position's own changed by amendment, the wearer's saved with
-`Commands::save_hat`), and the knowledge the record holds,
+`Commands::save_hat`), the record's rows newest first
+(`Commands::record_rows`), the forge items a task's steps made as chips on
+its card, and the knowledge the record holds,
 every write a command the signed-in person could issue from the CLI. The
 face serves `GET /` and those assets and `GET /app/…` from the attached project's `ui/`, and
 passes every other request to the head as the browser sent it: method,
