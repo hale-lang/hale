@@ -36,6 +36,10 @@ test.describe('tasks for positions', () => {
     await expect(lane('To do')).toContainText('Write the release notes');
     await expect(lane('To do')).toContainText('for eng');
     expect(sent).toEqual(['TaskOpen']);
+    // the chart counts it on eng's box, a step waiting on the position
+    await page.goto(service.url('org'));
+    await expect(page.getByRole('region', { name: 'Org chart' }).getByRole('link', { name: /^eng,/ })).toContainText('1 open');
+    await page.goto(service.url('board'));
 
     // take: I hold eng, so I take it and it is in progress
     await lane('To do').getByRole('link', { name: /Write the release notes/ }).click();
