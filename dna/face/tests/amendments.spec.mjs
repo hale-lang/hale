@@ -48,7 +48,7 @@ test.describe('drafting an amendment', () => {
     const { inspector, draft } = regions(page);
     await expect(draft).toContainText('0 steps');
     const changes = inspector.getByRole('group', { name: 'Change this position' });
-    for (const name of ['+ Position under', 'Fill', 'Vacate', 'Move', 'Close', 'Charter', 'Prompt', 'Model role']) {
+    for (const name of ['+ Position under', 'Fill', 'Vacate', 'Move', 'Close', 'Description', 'Prompt', 'Model role']) {
       await expect(changes.getByRole('button', { name, exact: true })).toBeVisible();
     }
     // move api/dev under board: one step, and the chart lines it changes

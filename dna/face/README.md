@@ -54,8 +54,9 @@ back to Inter and the system until then.
   mandate and what it signs. Every change to the chart is an **amendment**
   (`Amend`): one or more steps, applied or refused as a whole. Selecting a
   position offers its changes (a position under it, fill, vacate, move,
-  close, its charter, its prompt and its model role), and each adds a step
-  to the amendment being drafted beside it, which can drop a step or be
+  close, its description (`amend`: the sentence the chart shows, not its
+  charter), its prompt and its model role), and each adds a step to the
+  amendment being drafted beside it, which can drop a step or be
   discarded. The draft is checked as a whole with `BatchPreview`, a read:
   the chart lines it adds and takes out. Sent, the head's answer shows in
   its place: applied directly (green), waiting for a verdict and from whom
