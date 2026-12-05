@@ -90,6 +90,9 @@ schema = 1
 "std::url" = { tier = "stable" }
 
 "std::api" = { tier = "experimental", why = "the api binding's surface rows are still converging (GH #1417, R-series)" }
+"std::crypto::Profile" = { tier = "experimental", why = "new (F.67, RFC #2298): the post-quantum profile; the hybrids and SLH-DSA are still to come" }
+"std::crypto::mldsa" = { tier = "experimental", why = "new (F.67, RFC #2298): ML-DSA and its sealed signing key" }
+"std::crypto::mlkem" = { tier = "experimental", why = "new (F.67, RFC #2298): ML-KEM and its sealed keys and secrets" }
 "std::diag" = { tier = "experimental", why = "counters for tests and leak hunts, not a program's interface" }
 "std::i256" = { tier = "experimental", why = "new (GH #1934)" }
 "std::io::h2" = { tier = "experimental", why = "the HTTP/2 transport is young and its hooks are all internal" }
@@ -202,6 +205,10 @@ why = "a generated index of the compiler's own families; it describes the implem
 [spec."api-description.schema.json"]
 tier = "experimental"
 why = "the api description's schema moves with spec/api.md"
+
+[spec."crypto.md"]
+tier = "experimental"
+why = "new (F.67): the post-quantum primitives; RFC #2298's hybrids, SLH-DSA and LMS join it"
 
 [spec."dna.md"]
 tier = "experimental"

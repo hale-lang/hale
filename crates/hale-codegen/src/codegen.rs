@@ -2940,7 +2940,7 @@ fn build_resolved_lowered(
                 "std::crypto::mlkem and std::crypto::mldsa are not available on wasm32: \
                  their vendored implementation (PQClean) allocates with malloc, which the \
                  freestanding wasm runtime has no libc for; build for a native or cross \
-                 target (spec/crypto.md § Targets)"
+                 target (spec/crypto.md § Implementation and targets)"
                     .to_string(),
             ));
         }

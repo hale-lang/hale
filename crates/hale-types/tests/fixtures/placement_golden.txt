@@ -8791,6 +8791,14 @@ row	App@literal1	App	main	default
 row	~	Board	main	default
 row	~.w	Worker	main	inherited
 
+== tests/hale/crypto_mldsa_test.hl
+dynamic	__StdCryptoMldsaSigningKey	on main	in the seed
+
+== tests/hale/crypto_mlkem_test.hl
+-- dynamic	sites in the seed
+dynamic	__StdCryptoMlkemDecapsKey	on main
+dynamic	__StdCryptoMlkemSharedSecret	on main
+
 == tests/hale/crypto_sha256_stream_test.hl
 template	__StdCryptoSha256@main3	unbounded (built in a loop)
 row	__StdCryptoSha256@main1	__StdCryptoSha256	main	default

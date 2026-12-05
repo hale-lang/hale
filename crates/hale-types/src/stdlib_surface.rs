@@ -788,6 +788,13 @@ pub const SURFACES: &[NsSurface] = &[
         ],
         open_prefixes: &[],
     },
+    // `std::crypto::Profile::default()`: a function under the enum's path
+    // (its variants are values by that path, `std::crypto::Profile::Nist`).
+    NsSurface {
+        ns: &["crypto", "Profile"],
+        fns: &[row!("default", PURE, _, Renamed)],
+        open_prefixes: &[],
+    },
     NsSurface {
         ns: &["crypto", "mldsa"],
         fns: &[

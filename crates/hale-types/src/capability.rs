@@ -1079,6 +1079,11 @@ const WASM_H2: Behaviour = std_wasm_reject(
     "the HTTP/2 server is nghttp2 and a TCP listener, neither of which the wasm link reaches",
     "a WebSocket bus adapter (`ws://`), or an `@ffi(\"js\")` host import",
 );
+const WASM_PQC: Behaviour = std_wasm_reject(
+    "ML-KEM and ML-DSA are PQClean's C, whose SHAKE state is allocated with `malloc`, which the \
+     freestanding wasm runtime does not provide",
+    "key establishment and signing on the host, through an `@ffi(\"js\")` host import",
+);
 const WASM_SOCKOPT: Behaviour = std_wasm_reject(
     "socket options are syscalls the browser sandbox does not have",
     "(no sockets in the browser)",
@@ -1103,6 +1108,8 @@ pub const BEHAVIOURS: &[BehaviourRow] = &[
     std_ns("io::fs", STD_NATIVE, STD_NATIVE, WASM_FS),
     std_ns("io::file", STD_NATIVE, STD_NATIVE, WASM_FS),
     std_ns("io::h2", STD_NATIVE, STD_NATIVE, WASM_H2),
+    std_ns("crypto::mlkem", STD_NATIVE, STD_NATIVE, WASM_PQC),
+    std_ns("crypto::mldsa", STD_NATIVE, STD_NATIVE, WASM_PQC),
     std_ns("io::stdin", STD_NATIVE, STD_NATIVE, WASM_STDIO),
     std_ns("io::stdout", STD_NATIVE, STD_NATIVE, WASM_STDIO),
     std_ns("term", STD_NATIVE, STD_NATIVE, WASM_TERM),
@@ -1116,6 +1123,7 @@ pub const BEHAVIOURS: &[BehaviourRow] = &[
     std_ns("cli", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("compress", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("crypto", STD_NATIVE, STD_NATIVE, STD_WASM),
+    std_ns("crypto::Profile", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("decimal", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("diag", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("env", STD_NATIVE, STD_NATIVE, WASM_ENV),

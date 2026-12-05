@@ -265,6 +265,14 @@ fn match_is_exhaustive(
                             Some(target) => (target, *v),
                             None => continue,
                         },
+                        // F.67: a stdlib enum's variant by its path
+                        // (`std::crypto::mlkem::ParamSet::K768`)
+                        [head @ .., v] if head.first() == Some(&"std") => {
+                            match crate::stdlib_bodies::mangled_locus_name(head) {
+                                Some(target) => (target, *v),
+                                None => continue,
+                            }
+                        }
                         _ => continue,
                     };
                     {

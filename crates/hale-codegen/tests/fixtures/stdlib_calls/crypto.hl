@@ -3,7 +3,8 @@
 // only through the stdlib, at expression position. Never run;
 // `stdlib_call_fixtures` builds it to IR. `ecdsa_p256_sign` can fail, so
 // it takes an `or` (S5): the empty Bytes its bare call used to answer;
-// so does `rsa_pss_sha256_sign`.
+// so does `rsa_pss_sha256_sign`. The post-quantum primitives (F.67) take
+// the parameter set's number first.
 
 fn main() {
     let b = std::bytes::from_string("message");
@@ -48,4 +49,17 @@ fn main() {
         pss_ok,
         k1_ok,
     );
+    std::crypto::__mlkem_keygen(768, b);
+    std::crypto::__mlkem_encaps(768, b, b);
+    std::crypto::__mlkem_decaps(768, b, b);
+    std::crypto::__mldsa_keygen(65, b);
+    std::crypto::__mldsa_sign(65, b, b, b, b);
+    std::crypto::__mldsa_verify(65, b, b, b, b);
+    let kem = std::crypto::__mlkem_keygen(512, b);
+    let enc = std::crypto::__mlkem_encaps(512, kem, b);
+    let dec = std::crypto::__mlkem_decaps(512, kem, enc);
+    let dsa = std::crypto::__mldsa_keygen(44, b);
+    let dsig = std::crypto::__mldsa_sign(44, dsa, b, b, b);
+    let dok = std::crypto::__mldsa_verify(44, dsa, b, b, dsig);
+    println(len(kem) + len(enc) + len(dec) + len(dsa) + len(dsig), dok);
 }

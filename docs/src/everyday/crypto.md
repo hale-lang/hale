@@ -42,6 +42,13 @@ fn main() {
 | `std::crypto::secp256k1_sign` | `fn(Bytes, Bytes) -> (Bytes, Bytes, Int) fallible(CryptoError)` | Signs `(secret, digest32)` -> `(r, s, recovery_id)`: RFC 6979 nonce, low `s` |
 | `std::crypto::secp256k1_verify` | `fn(Bytes, Bytes, Bytes) -> Bool` | Verifies `(public, digest32, r \|\| s)`; a high `s` is `false` |
 | `std::crypto::secp256k1_recover` | `fn(Bytes, Bytes, Bytes, Int) -> Bytes fallible(CryptoError)` | The 65-byte public key that signed `(digest32, r, s, recovery_id)` (`ecrecover`) |
+| `std::crypto::mlkem::keygen` | `fn(ParamSet) -> (Bytes, DecapsKey) fallible(CryptoError)` | ML-KEM (FIPS 203) key pair: the encapsulation key, and the decapsulation key sealed |
+| `std::crypto::mlkem::encaps` | `fn(ParamSet, Bytes) -> (Bytes, SharedSecret) fallible(CryptoError)` | A ciphertext for an encapsulation key, and the shared secret it carries, sealed |
+| `std::crypto::mlkem::decaps` | `fn(DecapsKey, Bytes) -> SharedSecret fallible(CryptoError)` | The shared secret a ciphertext carries for the key |
+| `std::crypto::mldsa::keygen` | `fn(ParamSet) -> (Bytes, SigningKey) fallible(CryptoError)` | ML-DSA (FIPS 204) key pair: the public key, and the signing key sealed |
+| `std::crypto::mldsa::sign` | `fn(SigningKey, Bytes, Bytes) -> Bytes fallible(CryptoError)` | Hedged signature of `(message, context)` |
+| `std::crypto::mldsa::verify` | `fn(ParamSet, Bytes, Bytes, Bytes, Bytes) -> Bool` | Verifies `(pk, message, context, signature)` |
+| `std::crypto::Profile` | `enum { Nist, Cnsa2 }`, `Profile::default()` | The program's parameter sets: `Nist` (default) is ML-KEM-768 + ML-DSA-65, `Cnsa2` ML-KEM-1024 + ML-DSA-87 |
 | `std::hex::encode` | `fn(Bytes) -> String` | Encodes bytes as lowercase hexadecimal (`2` chars per byte) |
 | `std::hex::decode` | `fn(String) -> Bytes fallible(ParseError)` | Strictly decodes hex string (case-insensitive, no `0x` or whitespace) |
 | `std::hex::digit` | `fn(Int) -> Int` | Converts an ASCII hex byte to `0..15`, or `-1` if not a hex digit |
@@ -196,6 +203,37 @@ let address = std::bytes::slice(std::crypto::keccak256(std::bytes::slice(public,
 - **Recovery** is Ethereum's `ecrecover`: it accepts ids 0 to 3 (subtract 27 from a legacy `v` first) and, like `ecrecover`, a high `s`.
 - **Refusals**: a secret key that is not 32 bytes, is zero or is not below the curve order, a digest that is not 32 bytes, or an `r`, `s` or id that names no point is a `CryptoError` whose `kind` is the function's name. No error detail ever contains key material.
 
+### Post-quantum: ML-KEM and ML-DSA (`std::crypto::mlkem`, `std::crypto::mldsa`)
+
+ML-KEM (FIPS 203) establishes a shared key and ML-DSA (FIPS 204) signs; both resist a quantum computer, which Ed25519, ECDSA and RSA do not. They are part of the runtime (PQClean's C, no system library), on every native and cross target; a `wasm32` build that uses them is refused. The full contract is [`spec/crypto.md`](https://github.com/hale-lang/hale/blob/main/spec/crypto.md).
+
+```hale,fragment
+// The parameter set is a value: the program's profile picks it.
+let kem = std::crypto::mlkem::for_profile(std::crypto::Profile::default());   // K768
+
+// The receiver makes a key pair and publishes ek.
+let (ek, dk) = std::crypto::mlkem::keygen(kem) or raise;
+
+// The sender encapsulates to ek and sends ct.
+let (ct, sent) = std::crypto::mlkem::encaps(kem, ek) or raise;
+
+// The receiver decapsulates: both now hold one secret.
+let got = std::crypto::mlkem::decaps(dk, ct) or raise;
+let key = got.derive(b"", b"my-protocol v1 session", 32);   // HKDF-SHA256
+
+// Signing, with a context string that binds the use.
+let dsa = std::crypto::mldsa::for_profile(std::crypto::Profile::default());   // D65
+let (pk, sk) = std::crypto::mldsa::keygen(dsa) or raise;
+let sig = std::crypto::mldsa::sign(sk, message, b"release-v1") or raise;
+let ok  = std::crypto::mldsa::verify(dsa, pk, message, b"release-v1", sig);
+```
+
+- **Parameter sets** are always named: `mlkem::ParamSet::{K512, K768, K1024}` and `mldsa::ParamSet::{D44, D65, D87}`. `std::crypto::Profile::Cnsa2` selects ML-KEM-1024 and ML-DSA-87 (CNSA 2.0); the default, `Nist`, ML-KEM-768 and ML-DSA-65. Store the set beside any key or signature you keep, so a later change of set is a value, not a rebuild.
+- **Secrets stay sealed.** Public keys, ciphertexts and signatures are `Bytes`; `DecapsKey`, `SigningKey` and `SharedSecret` are `@sealed` loci, so a program cannot log or publish them. A shared secret leaves only as a key derived from it (`derive`, HKDF-SHA256) or as a constant-time comparison (`matches`, `equals`).
+- **Keeping a key**: keep its seed and rebuild the pair with `keygen_from_seed` (64 bytes for ML-KEM, 32 for ML-DSA); the seed is the key.
+- **Signing is hedged** (fresh randomness each time, so two signatures differ and both verify); `sign_from_seed(sk, message, context, rnd)` with 32 zero bytes is FIPS 204's deterministic variant. A context is at most 255 bytes, and a signature verifies only under its own context.
+- **Tampering**: `decaps` of a changed or misdirected ciphertext still returns a secret, one the sender does not hold (FIPS 203's implicit rejection), so a protocol detects it when the two sides' keys disagree. Malformed keys and wrong lengths are `CryptoError`s whose detail never names key material.
+
 ---
 
 ## Random Number Generation
@@ -207,6 +245,8 @@ For security-sensitive values (cryptographic keys, nonces, salts, session IDs, a
 ```hale,fragment
 let nonce = std::os::getrandom(16) or raise;   // 16 cryptographically random Bytes
 ```
+
+What `getrandom` draws is never written to a recording (`LOTUS_OBS_RECORD`): the journal keeps the call and its length, so a recording never holds the keys its run made, and a replay draws fresh bytes.
 
 ### Non-Cryptographic PRNG (`std::rand`)
 

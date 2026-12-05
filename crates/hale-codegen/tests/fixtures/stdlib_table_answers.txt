@@ -121,6 +121,28 @@ ns std::crypto open_prefixes=[]
   __sha256_new pure
   __sha256_update pure
   sha512 pure
+  __mldsa_keygen pure
+  __mldsa_sign pure
+  __mldsa_verify pure
+  __mlkem_decaps pure
+  __mlkem_encaps pure
+  __mlkem_keygen pure
+ns std::crypto::Profile open_prefixes=[]
+  default pure
+ns std::crypto::mldsa open_prefixes=[]
+  for_profile pure
+  keygen syscall|entropy
+  keygen_from_seed pure
+  sign syscall|entropy
+  sign_from_seed pure
+  verify pure
+ns std::crypto::mlkem open_prefixes=[]
+  decaps pure
+  encaps syscall|entropy
+  encaps_from_seed pure
+  for_profile pure
+  keygen syscall|entropy
+  keygen_from_seed pure
 ns std::ring open_prefixes=[]
   __spsc_emit syscall
   __spsc_init syscall
@@ -854,8 +876,16 @@ std::compress::gzip | lookup=compress@2 | locus=false | effects=pure | sig=(Byte
 std::compress::unzstd | lookup=compress@2 | locus=false | effects=pure | sig=(Bytes) -> Bytes ! IoError | ret_ty=? | or=(Bytes, IoError) | parks=false | holds=false | unknown=- | suggest=unzstd
 std::compress::zstd | lookup=compress@2 | locus=false | effects=pure | sig=(Bytes) -> Bytes ! IoError | ret_ty=? | or=(Bytes, IoError) | parks=false | holds=false | unknown=- | suggest=zstd
 std::crypto::CryptoError | lookup=crypto@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::crypto::CryptoError` | suggest=-
+std::crypto::Profile | lookup=crypto@2 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
+std::crypto::Profile::default | lookup=crypto::Profile@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=default
 std::crypto::Sha256 | lookup=crypto@2 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=sha256
 std::crypto::__ed25519_public_key | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__ed25519_public_key
+std::crypto::__mldsa_keygen | lookup=crypto@2 | locus=false | effects=pure | sig=(Int, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__mldsa_keygen
+std::crypto::__mldsa_sign | lookup=crypto@2 | locus=false | effects=pure | sig=(Int, Bytes, Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__mldsa_sign
+std::crypto::__mldsa_verify | lookup=crypto@2 | locus=false | effects=pure | sig=(Int, Bytes, Bytes, Bytes, Bytes) -> Bool | ret_ty=Bool | or=- | parks=false | holds=false | unknown=- | suggest=__mldsa_verify
+std::crypto::__mlkem_decaps | lookup=crypto@2 | locus=false | effects=pure | sig=(Int, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__mlkem_decaps
+std::crypto::__mlkem_encaps | lookup=crypto@2 | locus=false | effects=pure | sig=(Int, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__mlkem_encaps
+std::crypto::__mlkem_keygen | lookup=crypto@2 | locus=false | effects=pure | sig=(Int, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__mlkem_keygen
 std::crypto::__secp256k1_public_key | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__secp256k1_public_key
 std::crypto::__secp256k1_recover | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Bytes, Int) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__secp256k1_recover
 std::crypto::__secp256k1_sign | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__secp256k1_sign
@@ -873,6 +903,23 @@ std::crypto::hmac_sha256 | lookup=crypto@2 | locus=false | effects=pure | sig=(B
 std::crypto::hmac_sha384 | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=hmac_sha384
 std::crypto::hmac_sha512 | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=hmac_sha512
 std::crypto::keccak256 | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=keccak256
+std::crypto::mldsa::ParamSet | lookup=crypto::mldsa@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
+std::crypto::mldsa::SigningKey | lookup=crypto::mldsa@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
+std::crypto::mldsa::for_profile | lookup=crypto::mldsa@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=for_profile
+std::crypto::mldsa::keygen | lookup=crypto::mldsa@3 | locus=false | effects=syscall|entropy | sig=- | parks=false | holds=false | unknown=- | suggest=keygen
+std::crypto::mldsa::keygen_from_seed | lookup=crypto::mldsa@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=keygen_from_seed
+std::crypto::mldsa::sign | lookup=crypto::mldsa@3 | locus=false | effects=syscall|entropy | sig=- | parks=false | holds=false | unknown=- | suggest=sign
+std::crypto::mldsa::sign_from_seed | lookup=crypto::mldsa@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=sign_from_seed
+std::crypto::mldsa::verify | lookup=crypto::mldsa@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=verify
+std::crypto::mlkem::DecapsKey | lookup=crypto::mlkem@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
+std::crypto::mlkem::ParamSet | lookup=crypto::mlkem@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
+std::crypto::mlkem::SharedSecret | lookup=crypto::mlkem@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
+std::crypto::mlkem::decaps | lookup=crypto::mlkem@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=decaps
+std::crypto::mlkem::encaps | lookup=crypto::mlkem@3 | locus=false | effects=syscall|entropy | sig=- | parks=false | holds=false | unknown=- | suggest=encaps
+std::crypto::mlkem::encaps_from_seed | lookup=crypto::mlkem@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=encaps_from_seed
+std::crypto::mlkem::for_profile | lookup=crypto::mlkem@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=for_profile
+std::crypto::mlkem::keygen | lookup=crypto::mlkem@3 | locus=false | effects=syscall|entropy | sig=- | parks=false | holds=false | unknown=- | suggest=keygen
+std::crypto::mlkem::keygen_from_seed | lookup=crypto::mlkem@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=keygen_from_seed
 std::crypto::rsa_pss_sha256_sign | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes) -> Bytes ! CryptoError | ret_ty=? | or=(Bytes, CryptoError) | parks=false | holds=false | unknown=- | suggest=rsa_pss_sha256_sign
 std::crypto::rsa_pss_sha256_verify | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Bytes) -> Bool | ret_ty=Bool | or=- | parks=false | holds=false | unknown=- | suggest=rsa_pss_sha256_verify
 std::crypto::secp256k1_public_key | lookup=crypto@2 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=secp256k1_public_key
