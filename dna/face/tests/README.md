@@ -41,6 +41,13 @@ with `test.use`:
   `HALE_NATIVE_COMMAND_API`) in place of the plain API, with an authority
   policy granting the signed-in person the Board, so chart changes reach
   the record's command service.
+- `toyOrg`: the toy org (`toy-org.mjs`), the small software shop #2274's
+  prototype models: Board (you), Lead, Reviewer (two people), two
+  Engineers, Ops, and a vacant Designer, its charters and what sits under
+  what, landed as graph rows before the head starts, with the head's own
+  person mapped to `you`. The agents (Ada, Rex) are `agent:<name>` holders.
+  `openToyTasks(page, service)` opens its dozen tasks through the head's
+  task commands from the signed-in page, some taken and done by you.
 - `recordCount`: how many practices the writer seeds.
 - `knowledge`, `organization`, `definitions`, `workflows`, `commandAdapter`:
   the provider lanes (`HALE_FACE_KNOWLEDGE_BIN`, …), each skipped when its
@@ -66,6 +73,26 @@ mutation.
   the Knowledge fixture program (`HALE_FACE_KNOWLEDGE_BIN`), and the chart
   case the composed head (`HALE_NATIVE_COMMAND_API`); each is skipped
   without them.
+- `toy-org.spec.mjs`: the toy org stays one the face draws: every position
+  with its holders and its parent (in the chart and in the `Org` read), the
+  Designer vacant, its tasks in the board's lanes.
 - `knowledge.spec.mjs`: the record's nodes by kind, a node's literal text with
   injected markup rendered as text, search narrows the list, and reading
   writes nothing.
+
+## Screenshots
+
+`tests/screenshots.mjs` shoots every view of the face over the toy org, at
+1440 px and at a phone's 390 px, for a person to review. It takes the
+environment `npm test` does and runs the same fixture through `run.mjs`
+with its own Playwright config (`screenshots.config.mjs`, the cases in
+`screenshots.shots.mjs`, which `npm test` never runs):
+
+```sh
+npm run screenshots -- /tmp/face-shots   # a directory outside the repository
+```
+
+It prints `SCREENSHOTS <dir>` and the PNGs' paths, and lists them in
+`<dir>/index.txt` with the views the face does not serve yet. Without a
+directory it makes one under the system's temporary directory, and it
+refuses one inside the repository.

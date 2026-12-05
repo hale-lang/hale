@@ -5,6 +5,7 @@
   "scripts": {
     "test": "node tests/run.mjs",
     "test:browser": "node tests/run.mjs",
+    "screenshots": "node tests/screenshots.mjs",
     "test:application": "playwright test --config tests/playwright.config.mjs application.spec.mjs"
   },
   "devDependencies": {
