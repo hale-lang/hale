@@ -164,7 +164,12 @@ function errorText(e) { return e instanceof ReadError ? `${e.code}: ${e.message}
 
 // ---- loading -------------------------------------------------------------
 
-async function loadAll() {
+// `first`: the page's first load, which returns once the base reads land
+// (the application, its reads and calls), so the page draws while the rest
+// arrive: the chart, the board and Hats say "reading the record…" until their
+// reads land, and Knowledge draws when knowledge lands. A load after a write
+// waits for everything, knowledge too, so the receipt's screen is current.
+async function loadAll(first = false) {
   S.hat = null; S.hatPending = null;
   const apps = await readJson(`${API}`);
   const item = apps.data && apps.data.items && apps.data.items[0];
@@ -174,6 +179,9 @@ async function loadAll() {
   const caps = await read(S.app, "capabilities");
   S.principal = caps.data.principal || null;
   S.reads = caps.data.reads || {};
+  // first in line: the head answers one request at a time, and knowledge
+  // needs only the application and its reads
+  const knowledge = loadKnowledge();
   S.calls = await describe(S.app);
   const jobs = [
     command(S.app, "Index", { limit: 200 }).then(x => { S.index = x; }, e => { S.errors.index = e; }),
@@ -182,7 +190,6 @@ async function loadAll() {
     // every organization's UIs, where this head is a habitat's (`Uis`)
     (S.calls.has("Uis") ? command(S.app, "Uis", { limit: 200 }).then(x => { if (x && x.ok) S.uis = parseList(x.uis); }, () => {}) : Promise.resolve()),
     command(S.app, "Org", { limit: 500 }).then(x => { if (x && x.ok) S.org = x; else S.errors.org = new ReadError(200, "org_refused", (x && (x.why || (x.refusal && x.refusal.reason))) || ""); }, e => { S.errors.org = e; }),
-    readAllKnowledge().then(x => { S.knowledge = x; }, e => { S.errors.knowledge = e; }),
     read(S.app, "dna/reviews?limit=100").then(x => { S.reviews = x.data.items; }, e => { S.errors.reviews = e; }),
     read(S.app, "dna/practices?limit=100").then(x => { S.practices = x.data.items; }, e => { S.errors.practices = e; }),
     readTasks().then(x => { S.tasks = x; }, e => { S.errors.tasks = e; }),
@@ -193,7 +200,32 @@ async function loadAll() {
     // the record's amendments, those waiting for a verdict among them
     (S.calls.has("Amendments") ? command(S.app, "Amendments", { limit: 100 }).then(x => { S.amendments = x && x.ok ? parseList(x.amendments) : []; }, () => { S.amendments = []; }) : Promise.resolve()),
   ];
-  await Promise.all(jobs);
+  if (!first) { await Promise.all([...jobs, knowledge]); return; }
+  S.reading = true;
+  Promise.all(jobs).then(() => {
+    S.reading = false;
+    if (S.drawn && S.route && READING_VIEWS.includes(S.route.tab)) render();
+  });
+}
+
+// The screens drawn from the reads `loadAll` makes besides knowledge.
+const READING_VIEWS = ["org", "board", "hats"];
+
+// Knowledge is the largest read and on the first load no other screen waits
+// for it: it lands on its own and fills in the Knowledge screen if that is
+// what is shown. A newer load supersedes an older one still in flight.
+function loadKnowledge() {
+  const mine = S.knowledgeLoad = {};
+  S.knowledgeLoading = true;
+  const land = () => {
+    if (S.knowledgeLoad !== mine) return;
+    S.knowledgeLoading = false;
+    // the Knowledge screen draws it; a chart without the head's org read
+    // takes each position's mandate from it
+    if (S.drawn && S.route && (S.route.tab === "knowledge" || (S.route.tab === "org" && !S.org))) render();
+  };
+  return readAllKnowledge().then(x => { if (S.knowledgeLoad === mine) { S.knowledge = x; S.errors.knowledge = null; } land(); },
+    e => { if (S.knowledgeLoad === mine) S.errors.knowledge = e; land(); });
 }
 
 // Handed Tasks: the surface's row, which answers wherever the head
@@ -242,6 +274,15 @@ async function readProjectedKnowledge() {
     cursor = r.data.page.next_cursor;
   }
   return items;
+}
+
+// One node with its whole text (`nodes?id=`), merged into the listed node.
+async function readNodeText(node) {
+  const r = await read(S.app, `dna/knowledge/nodes?id=${encodeURIComponent(node.id)}&limit=1`);
+  const full = (r.data.items || []).find(x => x.id === node.id);
+  if (!full || typeof full.text !== "string") throw new ReadError(404, "node_gone", "the node is no longer in memory");
+  Object.assign(node, full);
+  return node;
 }
 
 async function readNodeRelations(id) {
@@ -462,7 +503,7 @@ function positionInspector(n, org) {
     n.roles && n.roles.length ? el("dt", {}, "roles") : "", n.roles && n.roles.length ? el("dd", {}, n.roles.join(" ")) : "",
   );
   wrap.append(dl);
-  if (n.mandate.node) wrap.append(el("p", { class: "text" }, n.mandate.node.text), el("p", { class: "note mono" }, n.mandate.node.name, " · ", n.mandate.node.id.slice(0, 19)));
+  if (n.mandate.node) wrap.append(el("p", { class: "text" }, typeof n.mandate.node.text === "string" ? n.mandate.node.text : (n.mandate.node.summary || "")), el("p", { class: "note mono" }, n.mandate.node.name, " · ", n.mandate.node.id.slice(0, 19)));
   const reviews = (S.reviews || []).filter(r => r.state === "pending" && (r.id === n.review || names(r.question || "", n.name)));
   if (reviews.length) wrap.append(el("h3", {}, "waiting for approval"), el("ul", {}, reviews.map(r => el("li", {}, el("a", { href: href("board", r.id) }, r.question)))));
   return wrap;
@@ -1638,6 +1679,7 @@ const KIND_ORDER = ["purpose", "mandate", "practice", "idea", "concept", "graph"
 const REVISABLE_KINDS = ["idea", "concept", "practice", "task_concept"];
 
 function renderKnowledge(main) {
+  if (S.knowledgeLoading && S.knowledge === null) { main.append(stateCard("", "loading knowledge…")); return; }
   if (S.errors.knowledge) { main.append(stateCard("unavailable", "knowledge is unavailable: " + errorText(S.errors.knowledge))); return; }
   const nodes = S.knowledge || [];
   const search = el("input", { type: "search", placeholder: `search ${nodes.length} entries`, value: S.filter || "", "aria-label": "Search knowledge", oninput: ev => { S.filter = ev.target.value; const groups = $("kn-groups"); if (groups) groups.replaceWith(knowledgeGroups()); } });
@@ -1652,6 +1694,11 @@ function renderKnowledge(main) {
     page.append(el("h2", {}, "Knowledge"), el("p", { class: "note" }, `${nodes.length} entries: the organization's purpose, what each position is responsible for, and the practices it follows. Click one.`));
     if (S.knowledgeSource === "record") page.append(el("p", { class: "note" }, "related entries are not available here", S.knowledgeWhy ? ` (${S.knowledgeWhy})` : ""));
     if (S.calls.has("KnowledgeNodePropose")) page.append(nodeForm(null));
+  } else if (typeof node.text !== "string") {
+    // the list carries a summary: the whole text is read when it is opened
+    page.append(nodePage(node), el("p", { class: "note", role: "status" }, "reading the whole text…"));
+    readNodeText(node).then(() => { if (S.route.tab === "knowledge" && S.route.id === node.id) render(); },
+      e => { page.append(stateCard("unavailable", "the text could not be read: " + errorText(e))); });
   } else {
     page.append(nodePage(node));
     readNodeRelations(node.id).then(rel => page.append(relations(node, rel)));
@@ -1665,13 +1712,13 @@ function renderKnowledge(main) {
   // the search field itself kept
   function knowledgeGroups() {
     const q = (S.filter || "").toLowerCase();
-    const shown = nodes.filter(n => !q || (n.name || "").toLowerCase().includes(q) || (n.text || "").toLowerCase().includes(q));
+    const shown = nodes.filter(n => !q || (n.name || "").toLowerCase().includes(q) || (n.text || n.summary || "").toLowerCase().includes(q));
     const kinds = [...new Set(shown.map(n => n.kind))].sort((a, b) => (KIND_ORDER.indexOf(a) + 99) % 99 - (KIND_ORDER.indexOf(b) + 99) % 99 || a.localeCompare(b));
     return el("div", { id: "kn-groups" }, kinds.map(k => el("div", { class: "group" },
       el("h3", {}, k, " ", el("span", { class: "mono" }, String(shown.filter(n => n.kind === k).length))),
       el("ul", { class: "items" }, shown.filter(n => n.kind === k).sort((a, b) => (a.name || "").localeCompare(b.name || "")).map(n =>
         el("li", {}, el("a", { href: href("knowledge", n.id), "aria-current": n.id === S.route.id ? "true" : null },
-          n.name || n.id.slice(0, 19), el("span", { class: "sub" }, (n.text || "").slice(0, 90))))))),
+          n.name || n.id.slice(0, 19), el("span", { class: "sub" }, (n.text || n.summary || "").slice(0, 90))))))),
     ), shown.length ? "" : el("p", { class: "note", style: "padding: 8px 12px" }, "no node matches"));
   }
 }
@@ -1730,7 +1777,7 @@ function nodePage(n) {
   const practice = (S.practices || []).find(p => p.digest === n.id);
   const wrap = el("div", {},
     el("header", {}, el("h2", {}, n.name || n.id), el("span", { class: "badge " + (n.accepted ? "ratified" : n.projection_state) }, n.kind, " · ", n.accepted ? "ratified" : n.projection_state)),
-    el("p", { class: "text" }, n.text || ""),
+    el("p", { class: "text" }, typeof n.text === "string" ? n.text : (n.summary || "")),
     el("dl", {},
       el("dt", {}, "id"), el("dd", { class: "mono" }, n.id),
       el("dt", {}, "author"), el("dd", {}, n.author || ""),
@@ -1854,7 +1901,8 @@ function render() {
   renderShell();
   const main = $("main");
   main.replaceChildren();
-  if (S.route.tab === "org") renderOrg(main);
+  if (S.reading && READING_VIEWS.includes(S.route.tab)) main.append(stateCard("", "reading the record…"));
+  else if (S.route.tab === "org") renderOrg(main);
   else if (S.route.tab === "board") renderBoard(main);
   else if (S.route.tab === "hats") renderHats(main);
   else if (S.route.tab === "record") renderRecord(main);
@@ -1871,12 +1919,13 @@ function render() {
 async function boot() {
   const main = $("main");
   main.replaceChildren(stateCard("", "reading the record…"));
-  try { await loadAll(); }
+  try { await loadAll(true); }
   catch (e) {
     if (e instanceof ReadError && e.status === 401) { location.href = "/auth/login"; return; }
     main.replaceChildren(stateCard("refused", errorText(e)));
     return;
   }
+  S.drawn = true;
   render();
 }
 
