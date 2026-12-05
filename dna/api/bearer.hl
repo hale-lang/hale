@@ -139,6 +139,7 @@ fn command_member(call: String) -> String {
     // GH #2274 §4: a hat's own layer, and the layers a step renders from
     if call == "HatSave" { return "Commands::save_hat"; }
     if call == "HatContext" { return "Commands::hat_context"; }
+    if call == "AmendmentPreview" { return "Commands::preview_amendment"; }
     if call == "KnowledgeEdgeLink" { return "Commands::link_knowledge"; }
     if call == "KnowledgeEdgeUnlink" { return "Commands::unlink_knowledge"; }
     if call == "KnowledgeNodePropose" { return "Commands::propose_knowledge"; }

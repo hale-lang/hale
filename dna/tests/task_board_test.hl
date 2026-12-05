@@ -88,7 +88,12 @@ fn main() {
         "a definition's step is at a position the chart states",
     );
     j.append(j.revision(), "amendment.proposed", "a1", "{\"by\": \"ada\", \"approval\": \"self\"}");
-    j.append(j.revision(), "amendment.applied", "a1", dna::amendment_applied_body(plan, "self", "ada"));
+    j.append(
+        j.revision(),
+        "amendment.applied",
+        "a1",
+        dna::amendment_applied_body(plan, "self", "ada"),
+    );
     let bodies = dna::record_graph_bodies(j, receipts);
     std::test::assert_eq_str(
         dna::definition_steps_in(bodies, "change"),
@@ -155,14 +160,24 @@ fn main() {
     );
     std::test::assert_eq_str(dna::board_stuck(r, "lee kim"), "", "and so the task is not stuck");
     // changes: back to Implement
-    j.append(j.revision(), "task.step", "t1", act(1, "verdict", "changes", "lee", "position:reviewer"));
+    j.append(
+        j.revision(),
+        "task.step",
+        "t1",
+        act(1, "verdict", "changes", "lee", "position:reviewer"),
+    );
     board.catch_up(j);
     std::test::assert(
         board.get("t1").step == 0 && dna::board_column(board.get("t1")) == "todo",
         "changes: back a step, open",
     );
     // a stale act on a step it left changes nothing
-    j.append(j.revision(), "task.step", "t1", act(1, "verdict", "approve", "kim", "position:reviewer"));
+    j.append(
+        j.revision(),
+        "task.step",
+        "t1",
+        act(1, "verdict", "approve", "kim", "position:reviewer"),
+    );
     board.catch_up(j);
     std::test::assert(board.get("t1").step == 0, "a stale verdict is no verdict");
     // lee does the work this time: lee may no longer review it; kim may
@@ -182,7 +197,12 @@ fn main() {
         std::str::contains(dna::board_stuck(r2, "lee"), "worked on this"),
         "with lee the only reviewer, it is stuck, and says why",
     );
-    j.append(j.revision(), "task.step", "t1", act(1, "verdict", "approve", "kim", "position:reviewer"));
+    j.append(
+        j.revision(),
+        "task.step",
+        "t1",
+        act(1, "verdict", "approve", "kim", "position:reviewer"),
+    );
     j.append(j.revision(), "task.step", "t1", act(2, "done", "", "sam", "position:lead"));
     board.catch_up(j);
     let fin = board.get("t1");
@@ -283,7 +303,12 @@ fn main() {
         std::str::contains(dna::board_stuck(a2, "ada"), "who asked for it"),
         "with only its asker on the Board it is stuck",
     );
-    j.append(j.revision(), "amendment.applied", "a2", "{\"verdict\": \"approved\", \"by\": \"bo\"}");
+    j.append(
+        j.revision(),
+        "amendment.applied",
+        "a2",
+        "{\"verdict\": \"approved\", \"by\": \"bo\"}",
+    );
     board.catch_up(j);
     std::test::assert_eq_str(board.get("amendment:a2").status, "done", "decided: Done");
     std::test::assert_eq_int(board.folded, j.revision(), "each row taken once");
