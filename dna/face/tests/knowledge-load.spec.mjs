@@ -61,14 +61,14 @@ test.describe('a saturated organization\'s knowledge', () => {
       const shown = [...document.querySelectorAll('#kn-list a')].some(a => /^Knowledge 299(?!\d)/.test(a.textContent));
       if (!shown) return false;
       const reads = performance.getEntriesByType('resource').filter(r => /\/api\/hale\/v1\/applications\//.test(r.name));
-      return { now: performance.now(), reads: reads.map(r => [r.name.replace(/^.*applications\/[0-9a-f]+\//, ''), r.startTime]) };
+      return { now: performance.now(), reads: reads.map(r => [r.name.replace(/^.*applications\/[0-9a-f]+\//, ''), r.startTime, r.responseEnd]) };
     }, null, { polling: 'raf', timeout: 60_000 });
     const { now, reads } = await drawn.jsonValue();
     const order = reads.map(([name]) => name.replace(/\?.*/, ''));
     expect(order.slice(0, 2), 'knowledge is asked for right after the capabilities').toEqual(['capabilities', 'dna/knowledge/nodes']);
-    const asked = reads.find(([name]) => name.startsWith('dna/knowledge/nodes'))[1];
+    const [, asked, answered] = reads.find(([name]) => name.startsWith('dna/knowledge/nodes'));
     const took = Math.round(now - asked);
-    expect(took, `the Knowledge screen drew ${took} ms after asking`).toBeLessThan(2_000);
+    expect(took, `the Knowledge screen drew ${took} ms after asking (the head answered in ${Math.round(answered - asked)} ms)`).toBeLessThan(2_000);
     await expect(list.getByRole('link', { name: /^Knowledge 299\b/ })).toBeVisible();
   });
 });
