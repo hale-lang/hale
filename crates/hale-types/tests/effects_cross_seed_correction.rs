@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        882,
-        886,
+        891,
+        895,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -267,6 +267,7 @@ fn api() {
         CommandAdmission::index  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::org  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::place_allocation  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        CommandAdmission::preview_batch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::probe_model  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         CommandAdmission::ratify_sapling  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::saplings  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -278,25 +279,28 @@ fn api() {
         Commands::__rpc_row_1_26  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_34  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_36  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_1_43  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
-        Commands::__rpc_row_1_47  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_1_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_1_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_1_44  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
+        Commands::__rpc_row_1_48  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_1_59  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_13  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_26  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_34  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_36  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_2_43  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
-        Commands::__rpc_row_2_47  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_2_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_2_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_2_44  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
+        Commands::__rpc_row_2_48  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_2_59  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_13  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_26  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_34  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_36  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_3_43  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
-        Commands::__rpc_row_3_47  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_3_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_3_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_3_44  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
+        Commands::__rpc_row_3_48  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_3_59  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_seam_1  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_seam_2  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_seam_3  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
@@ -305,6 +309,7 @@ fn api() {
         Commands::index  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::org  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::place_allocation  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::preview_batch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::probe_model  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::ratify_sapling  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::saplings  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

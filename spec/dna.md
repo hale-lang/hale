@@ -5855,7 +5855,14 @@ The live half is memory's, projected from the record by the spine
   `command_record_head`) after its own keys. The receipt's `structure`
   branch reads `applied`, `review` (with `review_id` the amendment's id
   and `warning` its deciders) or `rejected`, and `why` what the
-  amendment needed. `Commands::amendments` lists the record's
+  amendment needed. `Commands::preview_amendment` (`AmendmentDraft { steps }`, a read)
+  answers what proposing the steps would do for the caller at the
+  Record's head, by the very admission `Commands::amend` runs and with
+  nothing landed: `AmendmentPreview { ok, code, kind, deciders, why,
+  pending, head, revision }`, `kind` `direct`, `review` or `refused`,
+  `deciders` who would decide it, `why` the reason in one sentence,
+  `pending` the amendment the same steps already await.
+  `Commands::amendments` lists the record's
   amendments, newest last: `{id, by, agent, steps, state, approval,
   deciders, why, decided_by, verdict}`. The Org read lists a position a
   pending amendment opens as `proposed`, with `amendment` its id.
@@ -5881,11 +5888,8 @@ The live half is memory's, projected from the record by the spine
   before, after, added, removed, unchanged, pending }`, the org chart's
   lines before and after and those the steps add, take out and keep, one
   a line (a position's fields as `sets <position> <field> <value>`), and
-  `pending` the Review the same steps await; for chart steps alone (an
-amendment) it also answers `need` (`direct`, `review` or `blocked`),
-`deciders` and `need_why`, judged as `Commands::amend` judges it for the
-caller at that head (`amendment_need_for`), and `pending` names the
-amendment they await (all three "" otherwise). A command is conditioned on
+  `pending` the Review the same steps await (for chart steps alone, the
+amendment they await). A command is conditioned on
   `record_head` (`stale_subject` once the Record moved). The habitat UI is
   a client of the generated surface (`hale api client --surface
   HeadCommands`), and wires its affordances to these members.
