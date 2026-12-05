@@ -412,6 +412,18 @@ fn board_did_step(t: BoardTask, step: Int, who: String) -> Bool {
     return false;
 }
 
+// Why `who` may not link a forge item to step `step` of `t` ("" when they
+// may): they wear that step's hat — hold its position (`holds`), have taken
+// it as the current step, or did it. Taking the current step lends no hat
+// for any other step.
+fn board_link_refusal(t: BoardTask, step: Int, who: String, holds: Bool) -> String {
+    if holds || board_did_step(t, step, who) { return ""; }
+    if step == t.step && t.state == "taken" && t.by == who && t.status == "active" { return ""; }
+    let mut at = t;
+    at.step = step;
+    return who + " does not wear the hat of " + board_step_position(at) + ", where that step is";
+}
+
 // A `task.linked` row's link, as the board keeps it.
 fn board_link(t: BoardTask, body: String) -> String {
     let step = std::str::parse_int(native_json_string(body, "step")) or t.step;
