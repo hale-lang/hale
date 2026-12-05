@@ -888,7 +888,10 @@ function workers(t) { return new Set((t.history || []).filter(h => h.what === "d
 function heldButBarred(t) {
   if (!active(t) || !holdsPos(t.position)) return "";
   if (t.definition === "amendment") {
-    if (t.opened_by && t.opened_by === me()) return "You asked for this amendment, so another person on the Board decides it.";
+    // whoever asked never decides it, but a person may decide what their
+    // agent asked (the amendment keeps the person in `by`, `agent` set)
+    const a = (S.amendments || []).find(x => x.id === t.amendment);
+    if (t.opened_by && t.opened_by === me() && !(a && a.agent)) return "You asked for this amendment, so another person on the Board decides it.";
     return "";
   }
   if (t.step_kind === "verdict" && workers(t).has(me())) {
