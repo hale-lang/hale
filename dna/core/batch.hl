@@ -17,6 +17,8 @@
 //   externalize <seed>                  internalize <contract> as <seed>
 //   retire-practice <name>
 //   nursery <source>                    (a nursery the Board trusts for packs)
+//   set <name> <field> [<value>]        (a position's field, GH #2274; no value
+//                                        clears it: prompt, model, review, agents)
 //
 // `#` starts a comment, and blank lines are skipped. A name is a position's,
 // with or without its `position:` prefix. A practice or an idea `for` a
@@ -164,7 +166,7 @@ fn batch_count(lines: String) -> Int {
 fn dna_batch_verb(verb: String) -> Bool {
     return word_in(
         verb,
-        "assign unassign close move amend merge split expose depend externalize internalize retire-practice nursery",
+        "assign unassign close move amend set merge split expose depend externalize internalize retire-practice nursery",
     );
 }
 
@@ -173,6 +175,7 @@ fn batch_usage(verb: String) -> String {
     if verb == "close" { return "close <name>"; }
     if verb == "move" { return "move <name> under <node>"; }
     if verb == "amend" { return "amend <name> | <text>"; }
+    if verb == "set" { return "set <name> prompt|model|review|agents [<value>]"; }
     if verb == "merge" { return "merge <name> into <name>"; }
     if verb == "split" { return "split <name> into <name> <name>"; }
     if verb == "expose" { return "expose <kind>:<node> as contract:<name>"; }
@@ -320,6 +323,30 @@ fn batch_steps(text: String) -> BatchPlan {
             out.steps = out.steps + "amend\t" + batch_position(name) + "\t" + text + "\n";
             continue;
         }
+        // GH #2274: `set <name> <field> [<value>]`, the value the rest of
+        // the line (a prompt is text); no value clears the field
+        if std::str::starts_with(line, "set ") {
+            let rest_of = std::str::trim(line[4..len(line)]);
+            let sp1 = std::str::index_of(rest_of, " ");
+            let name = if sp1 < 0 { rest_of } else { rest_of[0..sp1] };
+            let after = if sp1 < 0 { "" } else { std::str::trim(rest_of[(sp1 + 1)..len(rest_of)]) };
+            let sp2 = std::str::index_of(after, " ");
+            let field = if sp2 < 0 { after } else { after[0..sp2] };
+            let value = if sp2 < 0 { "" } else { std::str::trim(after[(sp2 + 1)..len(after)]) };
+            if !batch_word(name) || !word_in(field, POSITION_FIELDS) {
+                out.why = at + "a position's field is set as `" + batch_usage("set") + "`";
+                return out;
+            }
+            if std::str::contains(value, "\t") || len(value) > 8192 {
+                out.why = at + "a field's value is one line, with no tab";
+                return out;
+            }
+            let why = position_field_why(field, value);
+            if len(why) > 0 { out.why = at + why; return out; }
+            out.steps = out.steps + "set\t" + batch_position(name) + "\t" + field + "\t" + value
+                + "\n";
+            continue;
+        }
         let words = batch_words(line);
         let verb = batch_nth(words, 0);
         let n = batch_count(words);
@@ -401,7 +428,7 @@ fn batch_steps(text: String) -> BatchPlan {
             return out;
         }
         out.why = at + "`" + verb
-            + "` is no step a batch takes (open, fill, vacate, practice, law, idea, retire-practice, nursery, assign, unassign, close, move, amend, merge, split, expose, depend, externalize, internalize)";
+            + "` is no step a batch takes (open, fill, vacate, practice, law, idea, retire-practice, nursery, assign, unassign, close, move, amend, set, merge, split, expose, depend, externalize, internalize)";
         return out;
     }
     if len(out.steps) == 0 { out.why = "the batch has no steps"; return out; }
@@ -438,9 +465,16 @@ fn org_chart(j: Journal, receipts: Receipts) -> String {
     let mut gone = "\n";
     let mut named = "\n"; // `<digest> <name>` of practice proposals
     let mut sources = "\n"; // `<digest> <source>` of nursery proposals
+    let mut charters = "\n"; // positions an applied amendment gave a charter (GH #2274)
     let mut i = 0;
     while i < j.revision() {
         let e = j.read(i);
+        let mut stated = amendment_mandates(e);
+        while len(stated) > 0 {
+            let nl = std::str::index_of(stated, "\n");
+            charters = charters + batch_field(stated[0..nl], 0) + "\n";
+            stated = stated[(nl + 1)..len(stated)];
+        }
         if e.kind == "knowledge.proposed" && native_json_string(e.body, "kind") == "mandate" {
             mandates = mandates + e.entity + " " + native_json_string(e.body, "target") + "\n";
         }
@@ -471,7 +505,9 @@ fn org_chart(j: Journal, receipts: Receipts) -> String {
         rest = body[nl..len(body)];
         if !std::str::starts_with(id, "position:") { continue; }
         lines = lines + "position " + id + "\n";
-        if batch_mandated(mandates, ratified, retired, id) {
+        if batch_mandated(mandates, ratified, retired, id)
+            || std::str::contains(charters, "\n" + id + "\n")
+        {
             lines = lines + "mandate " + id + "\n";
         }
     }
@@ -494,9 +530,18 @@ fn org_chart(j: Journal, receipts: Receipts) -> String {
         let id = body[0..nl];
         rest = body[nl..len(body)];
         if !std::str::starts_with(id, "position:") { continue; }
-        let text = native_json_string(graph_body_of(bodies, id), "text");
+        let node = graph_body_of(bodies, id);
+        let text = native_json_string(node, "text");
         if len(text) > 0 && text != batch_default_text(id) {
             lines = lines + "keeps " + id + " " + text + "\n";
+        }
+        let mut fields = POSITION_FIELDS + " ";
+        while len(fields) > 0 {
+            let sp = std::str::index_of(fields, " ");
+            let f = fields[0..sp];
+            fields = fields[(sp + 1)..len(fields)];
+            let v = native_json_string(node, f);
+            if len(v) > 0 { lines = lines + "sets " + id + " " + f + " " + v + "\n"; }
         }
     }
     rest = g.edges;
@@ -634,7 +679,7 @@ fn batch_plan(j: Journal, receipts: Receipts, text: String) -> BatchPlan {
         rest = rest[(nl + 1)..len(rest)];
         if batch_field(step, 0) != "open" { continue; }
         let p = batch_field(step, 1);
-        let under = batch_field(step, 2);
+        let under = batch_under(g, opened, batch_field(step, 2));
         // the part it unfolds from is a node the graph states, or one the
         // batch opens: an edge to anything else is no edge
         if len(under) > 0
@@ -804,6 +849,17 @@ fn batch_plan(j: Journal, receipts: Receipts, text: String) -> BatchPlan {
                 st.why = "`amend " + p + "`: it says that already";
             }
             else { st = plan_amend(st, bodies, p, q); }
+        } else if verb == "set" {
+            let value = batch_field(step, 3);
+            let now = chart_with(st.after, "sets " + p + " " + q + " ");
+            let was = if len(now) == 0 { "" } else { now[0..std::str::index_of(now, "\n")] };
+            if !chart_has(st.after, "position " + p) {
+                st.why = "`set " + p + " " + q + "`: no such position";
+            }
+            else if was == value {
+                st.why = "`set " + p + " " + q + "`: it says that already";
+            }
+            else { st = plan_set(st, bodies, p, q, value); }
         } else if verb == "merge" {
             if p == q {
                 st.why = "`merge " + p + " into " + q + "`: a position merges into another";
@@ -1043,6 +1099,23 @@ fn batch_rows(order: String, restated: String, g: RecordGraph) -> String {
     return nodes + edges + holds + restated + retires;
 }
 
+// The node an opening's `under` names: a node id as written, or a bare
+// name as the graph states it — a seed, a work part, a position, a process,
+// in that order — else a position the batch opens; any other bare name goes
+// as written, for the plan to refuse.
+fn batch_under(g: RecordGraph, opened: String, under: String) -> String {
+    if len(under) == 0 || std::str::contains(under, ":") { return under; }
+    let mut kinds = "seed work position process ";
+    while len(kinds) > 0 {
+        let sp = std::str::index_of(kinds, " ");
+        let id = kinds[0..sp] + ":" + under;
+        kinds = kinds[(sp + 1)..len(kinds)];
+        if record_graph_has(g.nodes, id) { return id; }
+    }
+    if std::str::contains(opened, "\nposition:" + under + "\n") { return "position:" + under; }
+    return under;
+}
+
 // Whether the chart holds `line`, and the last words of every line that
 // begins with `prefix`, one a line.
 fn chart_has(chart: String, line: String) -> Bool {
@@ -1129,16 +1202,8 @@ fn plan_move(st: PlanState, p: String, q: String) -> PlanState {
 // equipment it had; nothing else about it moves.
 fn plan_amend(st: PlanState, bodies: String, p: String, text: String) -> PlanState {
     let mut out = st;
-    let old = graph_body_of(bodies, p);
-    let equipment = std::json::find_field_raw(old, "equipment");
-    let node = std::json::Builder { };
-    node.begin_object();
-    node.string_field("kind", "position");
-    node.string_field("name", p[9..len(p)]);
-    node.string_field("text", text);
-    node.raw_field("equipment", if len(equipment) > 0 { equipment } else { "{\"roles\": []}" });
-    node.end_object();
-    out.order = out.order + "node\t" + p + "\t" + node.result() + "\n";
+    let old = plan_node_body(st, bodies, p);
+    out.order = out.order + "node\t" + p + "\t" + position_body_with(old, p, "text", text) + "\n";
     let mut kept = chart_with(out.after, "keeps " + p + " ");
     while len(kept) > 0 {
         let nl = std::str::index_of(kept, "\n");
@@ -1147,6 +1212,66 @@ fn plan_amend(st: PlanState, bodies: String, p: String, text: String) -> PlanSta
     }
     if text != batch_default_text(p) { out.after = out.after + "keeps " + p + " " + text + "\n"; }
     return out;
+}
+
+// GH #2274: a position's field set (`prompt`, `model`, `review`,
+// `agents`): its node restated with the field, every other field kept.
+fn plan_set(st: PlanState, bodies: String, p: String, field: String, value: String) -> PlanState {
+    let mut out = st;
+    let old = plan_node_body(st, bodies, p);
+    out.order = out.order + "node\t" + p + "\t" + position_body_with(old, p, field, value) + "\n";
+    let now = chart_with(out.after, "sets " + p + " " + field + " ");
+    if len(now) > 0 {
+        out.after = chart_without(
+            out.after,
+            "sets " + p + " " + field + " " + now[0..std::str::index_of(now, "\n")],
+        );
+    }
+    if len(value) > 0 { out.after = out.after + "sets " + p + " " + field + " " + value + "\n"; }
+    return out;
+}
+
+// The fields a position's node carries beside its kind, name, text and
+// equipment (GH #2274): its prompt and model role, which a hat renders
+// (O3), and the two rules governance reads when an amendment touches it.
+const POSITION_FIELDS: String = "prompt model review agents";
+
+// Why `value` is no value of `field`, "" when it is one ("" clears it).
+fn position_field_why(field: String, value: String) -> String {
+    if len(value) == 0 { return ""; }
+    if field == "review" && value != "two-person" {
+        return "a position's `review` is `two-person` (a change touching it needs a second person) or nothing";
+    }
+    if field == "agents" && value != "approve" {
+        return "a position's `agents` is `approve` (an agent acting for its holder counts as them) or nothing";
+    }
+    if field == "model" && !batch_word(value) {
+        return "a model role is one word (`think.deep`, `tools.standard`)";
+    }
+    return "";
+}
+
+// A position's node body with `field` set to `value` ("" drops it), every
+// other field kept: kind, name, text, equipment, then the position fields.
+fn position_body_with(old: String, p: String, field: String, value: String) -> String {
+    let node = std::json::Builder { };
+    node.begin_object();
+    node.string_field("kind", "position");
+    node.string_field("name", p[9..len(p)]);
+    let text = if field == "text" { value } else { native_json_string(old, "text") };
+    node.string_field("text", if len(text) > 0 { text } else { batch_default_text(p) });
+    let equipment = std::json::find_field_raw(old, "equipment");
+    node.raw_field("equipment", if len(equipment) > 0 { equipment } else { "{\"roles\": []}" });
+    let mut fields = POSITION_FIELDS + " ";
+    while len(fields) > 0 {
+        let sp = std::str::index_of(fields, " ");
+        let f = fields[0..sp];
+        fields = fields[(sp + 1)..len(fields)];
+        let v = if f == field { value } else { native_json_string(old, f) };
+        if len(v) > 0 { node.string_field(f, v); }
+    }
+    node.end_object();
+    return node.result();
 }
 
 fn plan_fill(st: PlanState, p: String, h: String) -> PlanState {
@@ -1209,6 +1334,25 @@ fn plan_close(st: PlanState, g: RecordGraph, opened: String, p: String) -> PlanS
         out = plan_unassign(out, p, reviewed[0..nl]);
         reviewed = reviewed[(nl + 1)..len(reviewed)];
     }
+    // GH #2274: the positions under it move up, under what it sat under
+    let parents = chart_with(out.after, "under " + p + " ");
+    let up = if len(parents) > 0 { parents[0..std::str::index_of(parents, "\n")] } else { "" };
+    let mut lines = out.after;
+    while len(lines) > 0 {
+        let nl = std::str::index_of(lines, "\n");
+        let line = lines[0..nl];
+        lines = lines[(nl + 1)..len(lines)];
+        if !std::str::starts_with(line, "under position:") || !std::str::ends_with(line, " " + p) {
+            continue;
+        }
+        let child = line[6..(len(line) - len(p) - 1)];
+        if len(up) == 0 {
+            out.why = "`close " + p + "`: `" + child
+                + "` sits under it, and it sits under nothing to move it to";
+            return out;
+        }
+        out = plan_move(out, child, up);
+    }
     // the edges it unfolds from: the record's, and one a step before this
     // added (a move), which the chart's `under` lines carry either way
     let mut under = chart_with(out.after, "under " + p + " ");
@@ -1239,6 +1383,12 @@ fn plan_close(st: PlanState, g: RecordGraph, opened: String, p: String) -> PlanS
         let nl = std::str::index_of(kept, "\n");
         out.after = chart_without(out.after, "keeps " + p + " " + kept[0..nl]);
         kept = kept[(nl + 1)..len(kept)];
+    }
+    let mut set = chart_with(out.after, "sets " + p + " ");
+    while len(set) > 0 {
+        let nl = std::str::index_of(set, "\n");
+        out.after = chart_without(out.after, "sets " + p + " " + set[0..nl]);
+        set = set[(nl + 1)..len(set)];
     }
     return out;
 }
@@ -1310,6 +1460,24 @@ fn plan_externalize(
 
 // The body an edge has after the steps so far: restated by the batch, or
 // as the record states it ("" when neither).
+// A node's body as the plan leaves it so far: the last `node` row the
+// plan writes for it, else the graph's (so two steps on one position in a
+// batch build on each other).
+@bounded_by(st.order)
+fn plan_node_body(st: PlanState, bodies: String, id: String) -> String {
+    let mut body = "";
+    let mut rest = st.order;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = rest[0..nl];
+        rest = rest[(nl + 1)..len(rest)];
+        if batch_field(line, 0) == "node" && batch_field(line, 1) == id {
+            body = batch_field(line, 2);
+        }
+    }
+    return if len(body) > 0 { body } else { graph_body_of(bodies, id) };
+}
+
 fn plan_body(st: PlanState, bodies: String, id: String) -> String {
     let now = graph_body_of(st.restated, id);
     return if len(now) > 0 { now } else { graph_body_of(bodies, id) };
@@ -1521,6 +1689,13 @@ fn batch_mandate_text(j: Journal, receipts: Receipts, position: String) -> Strin
                 e.entity
             };
             text = native_json_string(receipts.read(raw), "text");
+        }
+        // GH #2274: a charter an applied amendment states, in record order
+        let mut stated = amendment_mandates(e);
+        while len(stated) > 0 {
+            let nl = std::str::index_of(stated, "\n");
+            if batch_field(stated[0..nl], 0) == position { text = batch_field(stated[0..nl], 1); }
+            stated = stated[(nl + 1)..len(stated)];
         }
         i = i + 1;
     }
@@ -2022,7 +2197,7 @@ fn batch_summary(steps: String) -> String {
         return named;
     }
     let mut out = "";
-    let mut verbs = "open amend move fill vacate practice idea retire-practice nursery assign unassign close merge split expose depend externalize internalize ";
+    let mut verbs = "open amend set move fill vacate practice idea retire-practice nursery assign unassign close merge split expose depend externalize internalize ";
     while len(verbs) > 0 {
         let sp = std::str::index_of(verbs, " ");
         let v = verbs[0..sp];
@@ -2049,6 +2224,10 @@ fn batch_step_words(step: String) -> String {
     if verb == "vacate" { return "vacate " + a + " (" + b + ")"; }
     if verb == "move" { return "move " + a + " under " + b; }
     if verb == "amend" { return "describe " + a; }
+    if verb == "set" {
+        let v = batch_field(step, 3);
+        return "set " + a + " " + b + (if len(v) > 0 { " to " + v } else { " to nothing" });
+    }
     if verb == "assign" || verb == "unassign" { return verb + " " + a + " reviews " + b; }
     return verb + " " + a;
 }
@@ -2103,6 +2282,10 @@ fn batch_text(steps: String) -> String {
             out = out + "move " + batch_field(step, 1) + " under " + batch_field(step, 2) + "\n";
         } else if verb == "amend" {
             out = out + "amend " + batch_field(step, 1) + " | " + batch_field(step, 2) + "\n";
+        } else if verb == "set" {
+            let v = batch_field(step, 3);
+            out = out + "set " + batch_field(step, 1) + " " + batch_field(step, 2)
+                + (if len(v) > 0 { " " + v } else { "" }) + "\n";
         } else if verb == "merge" {
             out = out + "merge " + batch_field(step, 1) + " into " + batch_field(step, 2) + "\n";
         } else if verb == "split" {

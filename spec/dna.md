@@ -1576,9 +1576,11 @@ record's.
 | `graph.requested` | record | `hale dna ingest` asks the running organization to open the Review it filed (`request_id`, `review_id`, `by`), relayed as `GraphReviewRequested` (`dna.graph.requested`) |
 | `graph.proposed` / `graph.refused` | record | the organization opened that Review (routed, its signers told), or could not; `graph.refused <row id>` is also memory's refusal of a graph row it would not project, in the record or in a ratified proposal (`kind`, `why`, `row`, `by: memory`) |
 | `graph.ingested` | record | `hale dna ingest` read the repository at a commit (entity the commit; `added`, `changed`, `retired`, the `review_id` of the one proposal it filed, `""` when nothing differed) |
-| `hold.requested` | record | someone asks the organization to propose a holder for a position — a person or an organization — or a member for an organization (`hale dna fill`, or `Commands::fill`, whose row carries the command's fields after the CLI's) |
-| `batch.proposed` | record | a batch of changes `hale dna apply` (or `vacate`, or `pack apply`) proposed as one family Review in the group `changes` (`digest`, `review_id`, `by`, `steps`, `pack` for a pack: `<name>@<version> sha256:<digest> <source>`, and `planned_on` for one planned on pending proposals, `<review id> <digest>` a line; through `Commands::apply_batch`, the command's fields after those); its `graph.requested`, under the same id, asks the organization to open the Review |
-| `position.requested` | record | someone asks the organization to open a position at run time, with its mandate (`hale dna position open`: `position`, `text`, `mandate`, `under`, `by`; `Commands::open_position` adds the command's fields after them), relayed as `PositionOpenRequested` (`dna.position.requested`) |
+| `amendment.proposed` | record | an amendment asked of the head (`Commands::amend`, or a wrapper's): `by`, `agent` (`"true"` when the person's agent asked), `steps` (normalized), `approval` (`self` or `review`), `deciders`, `why`, `pack` for a pack's, then `request_id` and the command's fields (GH #2274) |
+| `amendment.applied` / `amendment.rejected` | record | an amendment's verdict, under its id: `verdict` (`self`, `approved` or `rejected`), `by`; applied, `rows` (the graph rows it applies) and `mandates` (`{position, text}`), which every reader of the chart folds; a verdict's own row (`Commands::decide_amendment`) carries `request_id` and the command's fields after them |
+| `hold.requested` | record | someone asks the organization to propose a holder for a position — a person or an organization — or a member for an organization (`hale dna fill`, or `Commands::fill` for an organization's member, whose row carries the command's fields after the CLI's) |
+| `batch.proposed` | record | a batch of changes `hale dna apply` (or `vacate`, or `pack apply`) proposed as one family Review in the group `changes` (`digest`, `review_id`, `by`, `steps`, `pack` for a pack: `<name>@<version> sha256:<digest> <source>`, and `planned_on` for one planned on pending proposals, `<review id> <digest>` a line; through `Commands::apply_batch` for a batch that proposes knowledge, the command's fields after those; one of chart steps alone is an amendment); its `graph.requested`, under the same id, asks the organization to open the Review |
+| `position.requested` | record | someone asks the organization to open a position at run time, with its mandate (`hale dna position open`: `position`, `text`, `mandate`, `under`, `by`; `Commands::open_position` writes an amendment instead, GH #2274), relayed as `PositionOpenRequested` (`dna.position.requested`) |
 | `position.proposed` / `position.refused` | record | the organization proposed the position's node and its mandate as one family Review, group `positions` (`digest`, `review_id`), or why not (a name the graph already states, no mandate, an `under` that names no node the graph states: the CLI resolves a bare `--under <name>` to the seed, work part, position or process the graph states by that name) |
 | `hold.proposed` / `hold.refused` | record | the organization proposed it to the Board (`digest`, `review_id`), or why not; `hold.refused <hold id>` is also memory's refusal of a hold it would not project (`why`, `row`, `by: memory`) |
 | `responsibility.proposed` | record | a one-line responsibility inferred for a part, not yet ratified |
@@ -5678,48 +5680,108 @@ The live half is memory's, projected from the record by the spine
   toolchain's nursery offers `hale`, and a repository may be its own
   nursery (`repo = "."`).
   **Every mutation is a head command; the UI is a client.** A change to
-  the structure asked of the head is not a second code path: the head's
-  surface `HeadCommands` carries `Commands::open_position`
+  the structure asked of the head is not a second code path.
+  **An amendment is the one way the chart changes (GH #2274).** The head's
+  surface `HeadCommands` carries `Commands::amend` (`Amendment {
+  request_id, record_head, steps }`) and `Commands::decide_amendment`
+  (`AmendmentVerdict { request_id, record_head, amendment, verdict,
+  comment }`), each `requires: [position]`, and the read
+  `Commands::amendments` (`AmendmentsAsk { limit }`, ungated). An
+  amendment's `steps` are chart steps of the batch language, one a line,
+  approved or refused as a whole: `open <name> [under <node>] |
+  <charter>`, `fill <name> <holder>`, `vacate <name> <holder>`, `move
+  <name> under <node>`, `close <name>` (the positions under it move up,
+  under what it sat under), `amend <name> | <text>`, `assign`/`unassign
+  <name> reviews <node>`, and `set <name> <field> [<value>]`, which sets
+  a field of the position's node (no value clears it): `prompt` and
+  `model` (its layer of a hat), `review` (`two-person`: an amendment
+  touching it needs a second person) and `agents` (`approve`, on the
+  Board: an agent acting for a Board holder counts as them). A bare
+  `under` names the seed, work part, position or process the graph states
+  by that name, in that order, else a position the amendment opens. The
+  head plans the steps whole (`batch_plan`) and checks each `fill` as
+  `hale dna fill` does (a person the record knows, not retired, not a
+  process's other seat outside local trust). What the amendment needs is
+  computed from the governance graph **as it stands before the change**
+  (`dna/core/amendment.hl`): the persons holding the Board are its live
+  `holds` edges (`HoldsReader`, the reader authorization uses), and under
+  `dna.trust = local` the person asking too; the asker is the caller's
+  person, and `agent` when the call came over MCP (a person's agent).
+  - The Board's only person asking (their agent too, when the Board's
+    `agents` is `approve`) holds every approval there is: it **applies at
+    once**, as two rows, `amendment.proposed` (`approval: self`) and
+    `amendment.applied` (`verdict: self`).
+  - Otherwise it **waits for a verdict**: one row, `amendment.proposed`
+    (`approval: review`, `deciders` the persons who may give it), decided by
+    `Commands::decide_amendment` from a person holding the Board when the
+    verdict is given, never the person who asked (a person may decide what
+    their agent asked). `approve` plans the steps again against the record
+    as it then stands and lands `amendment.applied` (`verdict: approved`),
+    or is refused with why the chart moved; `reject` lands
+    `amendment.rejected`. An agent never decides one unless the Board
+    delegates to agents.
+  - An agent's amendment always waits, unless the Board delegates.
+  - A step touching a position whose `review` is `two-person` needs a
+    second person: another person on the Board decides, and with no one
+    else on the Board it is refused. Setting a two-person rule while fewer
+    than two persons hold the Board is refused too: no amendment could meet
+    it again, its own removal included.
+  - With no person on the Board, every amendment is refused.
+  Because it is judged on the chart before the change, an amendment that
+  removes the other approver waits for that approver. A refusal is a
+  receipt (`state: refused`, `structure.why`) and no row; the same steps
+  still awaiting a verdict are answered `already_proposed` with that
+  amendment. `amendment.applied` carries what it does to the chart in its
+  own body — `rows`, the graph rows in the shape a graph proposal's receipt
+  carries them, and `mandates`, `{position, text}` for each position it
+  opens — and every reader of the chart folds the row itself
+  (`dna::chart_rows_of`): the graph and its bodies, `HoldsReader` and so
+  `RecordRoles`, the structure checks, memory's projection, the org chart
+  lines, a hat's charter and the Org read. Adding one position by direct
+  amendment writes two record rows and no workflow rows. The amendment's
+  id is its `amendment.proposed` row's entity, `a` and twelve hex digits
+  of the digest of the head and the normalized steps, the asker and the
+  person; a verdict's row is filed under the amendment's id. The commands
+  are operations of the composed head's governance service
+  (`dna.amendment.propose@1`, `dna.amendment.decide@1`,
+  `dna/operations/structure_command.hl`), admitted and recovered by
+  request id as every command is: the row a command lands carries
+  `request_id` and the command's fields (`command_format:
+  dna.structure-command/1`, `command_id`, `command_payload`,
+  `command_fingerprint`, `command_authority`, `command_authority_basis`,
+  `command_record_head`) after its own keys. The receipt's `structure`
+  branch reads `applied`, `review` (with `review_id` the amendment's id
+  and `warning` its deciders) or `rejected`, and `why` what the
+  amendment needed. `Commands::amendments` lists the record's
+  amendments, newest last: `{id, by, agent, steps, state, approval,
+  deciders, why, decided_by, verdict}`. The Org read lists a position a
+  pending amendment opens as `proposed`, with `amendment` its id.
+  **The older entry points are wrappers.** `Commands::open_position`
   (`PositionOpening { request_id, record_head, position, text, mandate,
   under }`), `Commands::fill` (`HoldFill { request_id, record_head,
   position, holder }`) and `Commands::apply_batch` (`BatchApplication {
   request_id, record_head, steps, pack }`), each `requires: [position]`,
-  and the read `Commands::preview_batch` (`BatchDraft { steps }`,
-  ungated). The commands are operations of the composed head's governance
-  service (`dna.position.open@1`, `dna.hold.fill@1`, `dna.batch.apply@1`,
-  `dna/operations/structure_command.hl`), admitted and recovered by
-  request id as every command is, and their handlers write the rows the
-  CLI verbs write, in the caller's person's name: `position.requested`
-  and `hold.requested` with the CLI's keys in the CLI's order, and a
-  batch's receipts kept and its rows (members, `review.requested`,
-  `batch.proposed`, `graph.requested`) landed together by one ref move,
-  `batch_filing`'s bytes; each request row's id is the one the CLI mints
-  for the same ask by the same person at the same head (`p`, `h` or `b`
-  and twelve hex digits of the digest of the head and the ask), and the
-  command's fields (`command_format: dna.structure-command/1`,
-  `command_id`, `command_payload`, `command_fingerprint`,
-  `command_authority`, `command_authority_basis`, `command_record_head`)
-  follow the CLI's keys in the request row (`batch.proposed` for a
-  batch), so a relay and the organization read it as the CLI's. Before a
-  row the head checks what the CLI checks, over the same state: a
-  position the record states or proposes is not opened again, a fill
-  takes the CLI's `fill` refusals word for word, and a batch is planned
-  whole; a refusal is a receipt (`state: refused`, `structure.why`) and no
-  row, and the same steps still pending are answered `already_proposed`
-  with the Review they await. A command is conditioned on `record_head`
-  (`stale_subject` once the Record moved). The receipt's `structure` branch
-  (`state`, `request_id`, `review_id`, `event_id`, `why`, `warning`)
-  reads `requested` until the organization answers the request row, then
-  `proposed` with its Review or `refused` with why; the Board decides
-  through `Commands::verdict`. `vacate` is a one-step batch through
-  `apply_batch`. `Commands::preview_batch` plans a batch against the
-  Record's head and writes nothing: `BatchPreview { ok, code, why,
-  application_id, head, revision, steps, before, after, added, removed,
-  unchanged, pending }`, the org chart's lines before and after and those
-  the batch adds, takes out and keeps, one a line, and `pending` the
-  Review the same steps await. The habitat UI is a client of the
-  generated surface (`hale api client --surface HeadCommands`), and wires
-  its affordances to these members.
+  write their ask as an amendment's steps: an opening is `open` (and
+  `amend` when it states a text), a fill of a position is `fill`, and a
+  batch of chart steps alone is that amendment. A fill of an organization
+  (a membership) and a batch that proposes knowledge (a practice, a law,
+  an idea, a retirement, a nursery, a contract's `meets`) keep their own
+  rows: `hold.requested` with the CLI's keys, and a batch's receipts kept
+  and its rows (members, `review.requested`, `batch.proposed`,
+  `graph.requested`) landed together by one ref move, `batch_filing`'s
+  bytes, the command's fields after the CLI's keys in the request row
+  (`dna.hold.fill@1`, `dna.batch.apply@1`), its receipt `requested` until
+  the organization answers it and then `proposed` with its Review, which
+  the Board decides through `Commands::verdict`. `Commands::preview_batch`
+  plans steps against the Record's head and writes nothing:
+  `BatchPreview { ok, code, why, application_id, head, revision, steps,
+  before, after, added, removed, unchanged, pending }`, the org chart's
+  lines before and after and those the steps add, take out and keep, one
+  a line (a position's fields as `sets <position> <field> <value>`), and
+  `pending` the Review the same steps await. A command is conditioned on
+  `record_head` (`stale_subject` once the Record moved). The habitat UI is
+  a client of the generated surface (`hale api client --surface
+  HeadCommands`), and wires its affordances to these members.
   **Mandates (seed/structure).** Each position the graft proposes carries a
   **mandate**, proposed in the same seed right after its hole: a
   knowledge idea of kind `mandate` (family `mandate`, `author: hale habitat

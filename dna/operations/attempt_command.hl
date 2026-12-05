@@ -575,15 +575,21 @@ locus AttemptCommandCodec {
             {
                 proposed = proposed + e.entity + "\n";
             }
-            if e.kind == "knowledge.ratified"
-                && std::str::contains(proposed, "\n" + e.entity + "\n")
+            // GH #2274: an applied amendment carries its rows itself
+            if (
+                e.kind == "knowledge.ratified"
+                    && std::str::contains(proposed, "\n" + e.entity + "\n")
+            )
+                || e.kind == "amendment.applied"
             {
                 let raw = if std::str::starts_with(e.entity, "sha256:") {
                     e.entity[7..len(e.entity)]
                 } else {
                     e.entity
                 };
-                let rows = dna::proposal_rows(receipts.read(raw));
+                let rows = dna::proposal_rows(
+                    if e.kind == "amendment.applied" { e.body } else { receipts.read(raw) },
+                );
                 if std::str::contains(
                     rows,
                     "\"kind\": \"graph.node\", \"entity\": " + dna::record_json_quote(base) + ",",

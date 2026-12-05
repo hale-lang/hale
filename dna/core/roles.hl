@@ -276,6 +276,22 @@ locus HoldsReader {
             }
             return;
         }
+        // GH #2274: an applied amendment carries its rows in its own body
+        if e.kind == "amendment.applied" {
+            let mut it = std::json::array_first(amendment_graph_rows(e));
+            while !it.done {
+                let kind = std::json::find_string_field(it.element, "kind");
+                let entity = std::json::find_string_field(it.element, "entity");
+                let body = std::json::find_string_field(it.element, "body");
+                if kind == "graph.edge" && std::json::find_string_field(body, "kind") == "holds" {
+                    self.add(entity, body);
+                }
+                // a closed position takes its holds with it, as a row's does
+                if kind == "graph.retired" { self.drop(entity, true); }
+                it = std::json::array_next(it);
+            }
+            return;
+        }
         if e.kind == "graph.retired" { self.drop(e.entity, true); return; }
         if e.kind == "hold.refused" { self.drop(e.entity, false); return; }
         if e.kind == "person.retired" {
@@ -312,6 +328,30 @@ locus HoldsReader {
             if !gone { kept = kept + line + "\n"; }
         }
         self.live = kept;
+    }
+    // Who holds `position` in their own name, space-separated, in the
+    // order the record seated them (GH #2274: the Board's persons, whose
+    // approval an amendment needs).
+    @bounded_by(self.live)
+    fn holders_of(position: String) -> String {
+        let mut out = "";
+        let mut rest = self.live[1..len(self.live)];
+        while len(rest) > 0 {
+            let nl = std::str::index_of(rest, "\n");
+            let line = rest[0..nl];
+            rest = rest[(nl + 1)..len(rest)];
+            let t1 = std::str::index_of(line, "\t");
+            let tail = line[(t1 + 1)..len(line)];
+            let t2 = std::str::index_of(tail, "\t");
+            let holder = tail[(t2 + 1)..len(tail)];
+            if tail[0..t2] == position
+                && !std::str::starts_with(holder, "organization:")
+                && !word_in(holder, out)
+            {
+                out = if len(out) > 0 { out + " " + holder } else { holder };
+            }
+        }
+        return out;
     }
     // Whether `person` holds `position`: in their own name, or as a member
     // of an organization that holds it (GH #1123) — the route's reading of

@@ -231,6 +231,21 @@ fn hat_node_text(j: Journal, id: String) -> String {
             out = std::json::find_string_field(e.body, "text");
         }
         if e.kind == "graph.retired" && e.entity == id { out = ""; }
+        // GH #2274: a node an applied amendment restates or retires
+        let mut it = std::json::array_first(amendment_graph_rows(e));
+        while !it.done {
+            if std::json::find_string_field(it.element, "entity") == id {
+                let k = std::json::find_string_field(it.element, "kind");
+                if k == "graph.node" {
+                    out = std::json::find_string_field(
+                        std::json::find_string_field(it.element, "body"),
+                        "text",
+                    );
+                }
+                if k == "graph.retired" { out = ""; }
+            }
+            it = std::json::array_next(it);
+        }
         i = i + 1;
     }
     return out;

@@ -1,0 +1,361 @@
+// dna/core/amendment.hl — an amendment, the one way the chart changes
+// (GH #2274 §1–2).
+//
+// An amendment is one or more steps, approved or refused as a whole: the
+// chart steps of the batch language (batch.hl) — `open`, `fill`, `vacate`,
+// `move`, `close`, `amend` and `set` — planned whole by `batch_plan` as a
+// batch is. What it needs is computed from the governance graph as it
+// stands BEFORE the change (`amendment_need`):
+//
+//   - the requester already holds every approval it needs (in the default
+//     organization: they are the Board's only person) — it applies at once,
+//     as two rows, `amendment.proposed` and `amendment.applied` (verdict
+//     `self`);
+//   - otherwise it waits for a verdict from a Board person other than the
+//     requester (`amendment.proposed` with `approval: review`), and the
+//     verdict is `amendment.applied` (verdict `approved`) or
+//     `amendment.rejected`;
+//   - an agent's amendment (a person's agent, over MCP) always waits, unless
+//     the Board delegates (`set board agents approve`);
+//   - a position whose `review` is `two-person` needs a second person for any
+//     amendment that touches it; a Board with no one else refuses it, with
+//     the reason, as it does when no person holds the Board.
+//
+// `amendment.applied` carries what it does to the chart in its own body —
+// the graph rows, in the shape a graph proposal's receipt carries them, and
+// the charters (mandates) of the positions it opens — so every reader of
+// the chart folds the row itself (`amendment_graph_rows`), and adding one
+// position writes two record rows and no workflow rows.
+
+// Every step verb an amendment takes; any other batch step (a practice, an
+// idea, a nursery, a contract's meets) is the batch's own Review.
+const AMENDMENT_VERBS: String = "open fill vacate move close amend set assign unassign";
+
+// Whether every one of the normalized `steps` is a chart step.
+@bounded_by(steps)
+fn amendment_steps_only(steps: String) -> Bool {
+    let mut rest = steps;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let verb = batch_field(rest[0..nl], 0);
+        rest = rest[(nl + 1)..len(rest)];
+        if !word_in(verb, AMENDMENT_VERBS) { return false; }
+    }
+    return len(steps) > 0;
+}
+
+// The positions the normalized `steps` touch, one a line: each step's
+// position, and the node a step puts a position under.
+@bounded_by(steps)
+fn amendment_touches(steps: String) -> String {
+    let mut out = "\n";
+    let mut rest = steps;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let step = rest[0..nl];
+        rest = rest[(nl + 1)..len(rest)];
+        let verb = batch_field(step, 0);
+        let p = batch_field(step, 1);
+        if std::str::starts_with(p, "position:") && !std::str::contains(out, "\n" + p + "\n") {
+            out = out + p + "\n";
+        }
+        let under = if verb == "open" || verb == "move" { batch_field(step, 2) } else { "" };
+        if std::str::starts_with(under, "position:")
+            && !std::str::contains(out, "\n" + under + "\n")
+        {
+            out = out + under + "\n";
+        }
+    }
+    return out;
+}
+
+// What an amendment needs, judged on the chart before it: `direct` (it
+// applies now), `review` (a verdict from one of `deciders`, space-separated)
+// or `blocked` (no verdict can approve it as the organization stands);
+// `why` says so in a sentence.
+type AmendmentNeed {
+    kind: String = "";
+    deciders: String = "";
+    why: String = "";
+}
+
+// `board` is the persons who hold the Board, space-separated (a holder of
+// the record, never an agent); `requester` the person asking; `agent` true
+// when their agent asks for them; `agents_ok` true when the Board delegates
+// to agents (`set board agents approve`); `two_person` the first position the
+// steps touch whose `review` is `two-person`, "" for none.
+fn amendment_need(
+    board: String,
+    requester: String,
+    agent: Bool,
+    agents_ok: Bool,
+    two_person: String
+) -> AmendmentNeed {
+    if len(std::str::trim(board)) == 0 {
+        return AmendmentNeed {
+            kind: "blocked",
+            why: "no person holds the Board, so no one can approve an amendment; fill the Board first",
+        };
+    }
+    let on_board = word_in(requester, board);
+    let others = std::str::trim(
+        std::str::replace(" " + board + " ", " " + requester + " ", " "),
+    );
+    if agent && !agents_ok {
+        return AmendmentNeed {
+            kind: "review",
+            deciders: board,
+            why: "an agent asked for it, and an agent is never the sole authority: a person on the Board decides",
+        };
+    }
+    if !on_board {
+        return AmendmentNeed {
+            kind: "review",
+            deciders: board,
+            why: requester + " does not hold the Board, so a person on the Board decides",
+        };
+    }
+    if len(two_person) > 0 {
+        if len(others) == 0 {
+            return AmendmentNeed {
+                kind: "blocked",
+                why: "a change to " + batch_bare(two_person)
+                    + " needs two people, and no one else holds the Board; fill the Board with a second person first",
+            };
+        }
+        return AmendmentNeed {
+            kind: "review",
+            deciders: others,
+            why: "a change to " + batch_bare(two_person)
+                + " needs two people, so another person on the Board decides",
+        };
+    }
+    if len(others) == 0 {
+        return AmendmentNeed {
+            kind: "direct",
+            deciders: requester,
+            why: requester + " is the Board's only person, so theirs is the only approval there is",
+        };
+    }
+    return AmendmentNeed {
+        kind: "review",
+        deciders: others,
+        why: "the Board has another person, so another person on the Board decides",
+    };
+}
+
+// `amendment.proposed`'s body: who asked (and whether their agent did), the
+// normalized steps, and what the amendment needs.
+fn amendment_proposed_body(
+    by: String,
+    agent: Bool,
+    steps: String,
+    need: AmendmentNeed,
+    pack: String
+) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("by", by);
+    if agent { b.string_field("agent", "true"); }
+    b.string_field("steps", steps);
+    b.string_field("approval", if need.kind == "direct" { "self" } else { "review" });
+    b.string_field("deciders", need.deciders);
+    b.string_field("why", need.why);
+    if len(pack) > 0 { b.string_field("pack", pack); }
+    b.end_object();
+    return b.result();
+}
+
+// `amendment.applied`'s body: the verdict (`self` or `approved`) and who
+// gave it, then what the plan does to the chart — its graph rows, as a
+// graph proposal's receipt carries them, and the charters it states.
+@bounded_by(plan)
+fn amendment_applied_body(plan: BatchPlan, verdict: String, by: String) -> String {
+    let g = std::json::Builder { };
+    g.begin_object();
+    g.string_field("verdict", verdict);
+    g.string_field("by", by);
+    g.begin_array_field("rows");
+    let mut rest = plan.graph;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = rest[0..nl];
+        rest = rest[(nl + 1)..len(rest)];
+        let what = batch_field(line, 0);
+        g.begin_object();
+        g.string_field(
+            "kind",
+            if what == "node" {
+                "graph.node"
+            } else if what == "retire" {
+                "graph.retired"
+            } else {
+                "graph.edge"
+            },
+        );
+        g.string_field("entity", batch_field(line, 1));
+        g.string_field("body", if what == "retire" { "{}" } else { batch_field(line, 2) });
+        g.end_object();
+    }
+    g.end_array();
+    g.begin_array_field("mandates");
+    rest = plan.mandates;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = rest[0..nl];
+        rest = rest[(nl + 1)..len(rest)];
+        g.begin_object();
+        g.string_field("position", batch_field(line, 0));
+        g.string_field("text", batch_field(line, 1));
+        g.end_object();
+    }
+    g.end_array();
+    g.end_object();
+    return g.result();
+}
+
+// The graph rows an `amendment.applied` row carries, as a JSON array ("" for
+// any other row): every reader of the chart folds them where it folds a
+// ratified graph proposal's.
+fn amendment_graph_rows(e: Event) -> String {
+    if e.kind != "amendment.applied" { return ""; }
+    let rows = std::json::find_field_raw(e.body, "rows");
+    return if std::str::starts_with(rows, "[") { rows } else { "" };
+}
+
+// The charters an `amendment.applied` row states, `<position>\t<text>` a
+// line ("" for any other row).
+@bounded_by(e)
+fn amendment_mandates(e: Event) -> String {
+    if e.kind != "amendment.applied" { return ""; }
+    let raw = std::json::find_field_raw(e.body, "mandates");
+    if !std::str::starts_with(raw, "[") { return ""; }
+    let mut out = "";
+    let mut it = std::json::array_first(raw);
+    while !it.done {
+        let p = std::json::find_string_field(it.element, "position");
+        let t = std::json::find_string_field(it.element, "text");
+        if len(p) > 0 { out = out + p + "\t" + t + "\n"; }
+        it = std::json::array_next(it);
+    }
+    return out;
+}
+
+// The charter `amendment.applied` rows state for `position`, the latest
+// winning, "" for none.
+@bounded_by(j)
+fn amendment_mandate_of(j: Journal, position: String) -> String {
+    let mut text = "";
+    let mut i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.kind == "amendment.applied" {
+            let mut rest = amendment_mandates(e);
+            while len(rest) > 0 {
+                let nl = std::str::index_of(rest, "\n");
+                let line = rest[0..nl];
+                rest = rest[(nl + 1)..len(rest)];
+                if batch_field(line, 0) == position { text = batch_field(line, 1); }
+            }
+        }
+        i = i + 1;
+    }
+    return text;
+}
+
+// The record's amendments, newest last, as one JSON array of objects: `id`,
+// `by`, `agent`, `steps` (as written back), `state` (`review`, `applied` or
+// `rejected`), `approval` (`self` or `review`), `deciders`, `why`, and for a
+// decided one `decided_by` and `verdict` (`self`, `approved` or
+// `rejected`). At most `limit`, the newest.
+@bounded_by(j)
+fn amendments_of(j: Journal, limit: Int) -> String {
+    let mut ids = "\n";
+    let mut n = 0;
+    let mut i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.kind == "amendment.proposed" { ids = ids + e.entity + "\n"; n = n + 1; }
+        i = i + 1;
+    }
+    let mut skip = if limit > 0 && n > limit { n - limit } else { 0 };
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut rest = ids[1..len(ids)];
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let id = rest[0..nl];
+        rest = rest[(nl + 1)..len(rest)];
+        if skip > 0 { skip = skip - 1; continue; }
+        let mut proposed = Event { };
+        let mut decided = Event { };
+        i = 0;
+        while i < j.revision() {
+            let e = j.read(i);
+            if e.entity == id && e.kind == "amendment.proposed" && len(proposed.kind) == 0 {
+                proposed = e;
+            }
+            if e.entity == id
+                && (e.kind == "amendment.applied" || e.kind == "amendment.rejected")
+                && len(decided.kind) == 0
+            {
+                decided = e;
+            }
+            i = i + 1;
+        }
+        b.begin_object();
+        b.string_field("id", id);
+        b.string_field("by", native_json_string(proposed.body, "by"));
+        b.bool_field("agent", native_json_string(proposed.body, "agent") == "true");
+        b.string_field("steps", batch_text(native_json_string(proposed.body, "steps")));
+        b.string_field(
+            "state",
+            if decided.kind == "amendment.applied" {
+                "applied"
+            } else if decided.kind == "amendment.rejected" {
+                "rejected"
+            } else {
+                "review"
+            },
+        );
+        b.string_field("approval", native_json_string(proposed.body, "approval"));
+        b.string_field("deciders", native_json_string(proposed.body, "deciders"));
+        b.string_field("why", native_json_string(proposed.body, "why"));
+        b.string_field("decided_by", native_json_string(decided.body, "by"));
+        b.string_field(
+            "verdict",
+            if decided.kind == "amendment.rejected" {
+                "rejected"
+            } else {
+                native_json_string(decided.body, "verdict")
+            },
+        );
+        b.end_object();
+    }
+    b.end_array();
+    return b.result();
+}
+
+// The `amendment.proposed` row for `id`, and whether a verdict answered it.
+type AmendmentState {
+    found: Bool = false;
+    decided: Bool = false;
+    proposed: Event = Event { };
+}
+
+@bounded_by(j)
+fn amendment_state(j: Journal, id: String) -> AmendmentState {
+    let mut out = AmendmentState { };
+    let mut i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.entity == id {
+            if e.kind == "amendment.proposed" && !out.found { out.found = true; out.proposed = e; }
+            if e.kind == "amendment.applied" || e.kind == "amendment.rejected" {
+                out.decided = true;
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}

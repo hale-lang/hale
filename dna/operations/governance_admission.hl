@@ -1066,6 +1066,9 @@ locus GovernanceCommands {
             } else if e.kind == "position.requested"
                 || e.kind == "hold.requested"
                 || e.kind == "batch.proposed"
+                || e.kind == "amendment.proposed"
+                || e.kind == "amendment.applied"
+                || e.kind == "amendment.rejected"
             {
                 // a change to the structure: the CLI's rows carry no command
                 // fields; only a row naming this command id is ours to verify
@@ -2470,6 +2473,48 @@ locus GovernanceCommands {
                 let receipts = GovernanceReceipts { record: dna::MemoryRecord { repo: location } };
                 let who = context.principal_name;
                 let row_id = structure.request_id_of(command, s.head, who);
+                // GH #2274: an amendment, or its verdict
+                if structure.amending(command.operation) {
+                    if self.structure_record.identity() != s.application_id {
+                        return GovernanceResult { code: "commands_unsupported" };
+                    }
+                    let a = amendment_admission(j, receipts, location, context, command, s.head);
+                    if len(a.refused) > 0 {
+                        return self.refusal(
+                            s,
+                            structure.refused(context, command, a.state, a.refused, a.review),
+                        );
+                    }
+                    if !self.unchanged(s) { continue; }
+                    let landed = self.publish_batch(s, context, command, grant, a.rows);
+                    if landed.ok {
+                        let after = GovernanceSnapshot {
+                            ok: true,
+                            application_id: s.application_id,
+                            head: landed.head,
+                            revision: s.revision + landed.count,
+                        };
+                        return self.result(
+                            after,
+                            j,
+                            GovernanceAdmission {
+                                ok: true,
+                                command_id: id,
+                                fingerprint: structure.fingerprint(context, command),
+                                context: context,
+                                command: command,
+                                sequence: s.revision + landed.index,
+                                event_id: landed.id,
+                                native_body: landed.body,
+                                entity: structure.entity_of(command, s.head, who),
+                            },
+                        );
+                    }
+                    if landed.code == "stale" { continue; }
+                    if !landed.unknown { return GovernanceResult { code: landed.code }; }
+                    uncertain = true;
+                    continue;
+                }
                 if command.operation == "dna.batch.apply" {
                     if self.structure_record.identity() != s.application_id {
                         return GovernanceResult { code: "commands_unsupported" };
@@ -2960,8 +3005,12 @@ locus GovernanceCommands {
             rest = rest[(nl + 1)..len(rest)];
             let kind = std::json::find_string_field(line, "kind");
             let mut text = std::json::find_string_field(line, "body");
-            if kind == "batch.proposed" {
-                text = structure.batch_fact(context, c, grant, s.head, text);
+            // the command's own row: a batch's `batch.proposed`, or an
+            // amendment's row marked so (GH #2274)
+            let commanded = kind == "batch.proposed"
+                || std::json::find_string_field(line, "command") == "1";
+            if commanded {
+                text = structure.command_fact(context, c, grant, s.head, text);
                 if text == "" { return StructureLanded { code: "invalid_command" }; }
                 body = text;
             }
@@ -2974,7 +3023,7 @@ locus GovernanceCommands {
             // a row's id is its digest over the one before it
             let built = dna::event_digest(parent, row.kind, row.entity, row.body);
             batch.push(row);
-            if kind == "batch.proposed" { at = index; event = built; }
+            if commanded { at = index; event = built; }
             parent = built;
             index = index + 1;
         }

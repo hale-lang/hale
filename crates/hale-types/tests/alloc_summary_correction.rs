@@ -537,11 +537,24 @@ fn verdict_changes() {
     // (`let a = db::Args { }; a.add(…)` handed only to a query that keeps
     // nothing of it) is the call's own, so the 57 insert sites GH #2216
     // made advisory sites are none; no other site, verdict or call moves.
+    // GH #2274: a seed whose head admits amendments (api, host, the
+    // operations) reaches dna/core's amendment fns and
+    // `HoldsReader::holders_of`, invoked unboundedly as every handler's
+    // callee is; the chart's folds of `amendment.applied` name more calls
+    // in every seed over the core, and the host's verbs gain the new
+    // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        4818,
+        4968,
         141,
         &[
+            "__lib_dna__core___amendment__amendment_applied_body",
+            "__lib_dna__core___amendment__amendment_need",
+            "__lib_dna__core___amendment__amendment_proposed_body",
+            "__lib_dna__core___amendment__amendment_state",
+            "__lib_dna__core___amendment__amendment_steps_only",
+            "__lib_dna__core___amendment__amendment_touches",
+            "__lib_dna__core___amendment__amendments_of",
             "__lib_dna__core___batch__batch_diff",
             "__lib_dna__core___batch__batch_filing",
             "__lib_dna__core___batch__batch_pending",
@@ -763,6 +776,7 @@ fn verdict_changes() {
             "__lib_dna__core___organization_launch__OrganizationLaunchCodec::rollback_launch_body",
             "__lib_dna__core___organization_launch__OrganizationLaunchCodec::rollback_launched_body",
             "__lib_dna__core___record__MemRecord::signer",
+            "__lib_dna__core___roles__HoldsReader::holders_of",
             "__lib_dna__core___roles__RecordRoles::member_mapped",
             "__lib_dna__core___roles__RecordRoles::service",
             "__lib_dna__core___roles__RecordRoles::service_mapped",
@@ -872,7 +886,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 10),
-            ("once-per-invocation -> per-iteration-reclaim", 279),
+            ("once-per-invocation -> per-iteration-reclaim", 294),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 27),
         ],
         &[
@@ -970,12 +984,15 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        // 5707, and since GH #2228 seven call lines whose receiver only the
-        // check's typing names (a call's result, an `or`-unwrapped one, an
-        // array's element): no site, verdict or fn moves with them
-        5714,
+        5813,
         140,
         &[
+            "__lib_dna__core___amendment__amendment_applied_body",
+            "__lib_dna__core___amendment__amendment_need",
+            "__lib_dna__core___amendment__amendment_proposed_body",
+            "__lib_dna__core___amendment__amendment_state",
+            "__lib_dna__core___amendment__amendment_steps_only",
+            "__lib_dna__core___amendment__amendment_touches",
             "__lib_dna__core___batch__batch_filing",
             "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___codebase_reviews__codebase_intake",
@@ -1075,6 +1092,7 @@ fn verdict_changes() {
             "__lib_dna__core___organization_launch__OrganizationLaunchCodec::rollback_launch_body",
             "__lib_dna__core___organization_launch__OrganizationLaunchCodec::rollback_launched_body",
             "__lib_dna__core___record__MemRecord::signer",
+            "__lib_dna__core___roles__HoldsReader::holders_of",
             "__lib_dna__core__pond__db___args__Args::add",
             "__lib_dna__core__pond__realtime__nats___client__NatsClient::open",
             "__lib_dna__operations___governance_policy__FixedAuthority::authorize",
@@ -1136,8 +1154,8 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 80),
-            ("once-per-invocation -> per-iteration-reclaim", 123),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3010),
+            ("once-per-invocation -> per-iteration-reclaim", 138),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3065),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1224,9 +1242,13 @@ fn verdict_changes() {
             "__lib_dna__core___batch__batch_step_words StringConcat #11 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_step_words StringConcat #14 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_step_words StringConcat #15 InvokedUnboundedly",
-            "__lib_dna__core___batch__batch_step_words StringConcat #19 InvokedUnboundedly",
+            "__lib_dna__core___batch__batch_step_words StringConcat #20 InvokedUnboundedly",
+            "__lib_dna__core___batch__batch_step_words StringConcat #24 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_step_words StringConcat #4 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_step_words StringConcat #7 InvokedUnboundedly",
+            "__lib_dna__core___batch__batch_under StringConcat #1 InUnboundedLoop",
+            "__lib_dna__core___batch__batch_under StringConcat #2 InUnboundedLoop",
+            "__lib_dna__core___batch__batch_under StringConcat #5 InvokedUnboundedly",
             "__lib_dna__core___batch__batch_usage StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___batch__pack_adopted_steps StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___batch__plan_amend StringConcat #1 InvokedUnboundedly",
@@ -1253,6 +1275,8 @@ fn verdict_changes() {
             "__lib_dna__core___batch__plan_open StringConcat #17 InvokedUnboundedly",
             "__lib_dna__core___batch__plan_open StringConcat #22 InvokedUnboundedly",
             "__lib_dna__core___batch__plan_open StringConcat #6 InvokedUnboundedly",
+            "__lib_dna__core___batch__plan_set StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___batch__plan_set StringConcat #15 InvokedUnboundedly",
             "__lib_dna__core___batch__plan_unassign StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___batch__plan_vacate StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___codebase_reviews__intake_row StringConcat #1 InvokedUnboundedly",
@@ -2834,10 +2858,15 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        // 5379, and the seven of GH #2228 (as `dna/host/verb` above)
-        5386,
+        5485,
         140,
         &[
+            "__lib_dna__core___amendment__amendment_applied_body",
+            "__lib_dna__core___amendment__amendment_need",
+            "__lib_dna__core___amendment__amendment_proposed_body",
+            "__lib_dna__core___amendment__amendment_state",
+            "__lib_dna__core___amendment__amendment_steps_only",
+            "__lib_dna__core___amendment__amendment_touches",
             "__lib_dna__core___batch__batch_filing",
             "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___codebase_reviews__codebase_intake",
@@ -2937,6 +2966,7 @@ fn verdict_changes() {
             "__lib_dna__core___organization_launch__OrganizationLaunchCodec::rollback_launch_body",
             "__lib_dna__core___organization_launch__OrganizationLaunchCodec::rollback_launched_body",
             "__lib_dna__core___record__MemRecord::signer",
+            "__lib_dna__core___roles__HoldsReader::holders_of",
             "__lib_dna__core__pond__db___args__Args::add",
             "__lib_dna__core__pond__realtime__nats___client__NatsClient::open",
             "__lib_dna__operations___governance_policy__FixedAuthority::authorize",
@@ -2998,7 +3028,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 5),
-            ("once-per-invocation -> per-iteration-reclaim", 160),
+            ("once-per-invocation -> per-iteration-reclaim", 175),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
         &[
@@ -3022,9 +3052,15 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/operations",
-        3197,
+        3296,
         139,
         &[
+            "__lib_dna__core___amendment__amendment_applied_body",
+            "__lib_dna__core___amendment__amendment_need",
+            "__lib_dna__core___amendment__amendment_proposed_body",
+            "__lib_dna__core___amendment__amendment_state",
+            "__lib_dna__core___amendment__amendment_steps_only",
+            "__lib_dna__core___amendment__amendment_touches",
             "__lib_dna__core___batch__batch_filing",
             "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___hat__effect_class_ok",
@@ -3053,11 +3089,12 @@ fn verdict_changes() {
             "__lib_dna__core___memory_spine__MemoryVault::keep",
             "__lib_dna__core___memory_spine__MemoryVault::redaction_of",
             "__lib_dna__core___record__MemRecord::signer",
+            "__lib_dna__core___roles__HoldsReader::holders_of",
             "__lib_dna__core__pond__db___args__Args::add",
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
-            ("once-per-invocation -> per-iteration-reclaim", 17),
+            ("once-per-invocation -> per-iteration-reclaim", 32),
         ],
         &[
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
@@ -3076,9 +3113,15 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/organization_runtime",
-        3238,
+        3337,
         139,
         &[
+            "__lib_dna__core___amendment__amendment_applied_body",
+            "__lib_dna__core___amendment__amendment_need",
+            "__lib_dna__core___amendment__amendment_proposed_body",
+            "__lib_dna__core___amendment__amendment_state",
+            "__lib_dna__core___amendment__amendment_steps_only",
+            "__lib_dna__core___amendment__amendment_touches",
             "__lib_dna__core___batch__batch_filing",
             "__lib_dna__core___batch__batch_pending",
             "__lib_dna__core___hat__effect_class_ok",
@@ -3107,11 +3150,12 @@ fn verdict_changes() {
             "__lib_dna__core___memory_spine__MemoryVault::keep",
             "__lib_dna__core___memory_spine__MemoryVault::redaction_of",
             "__lib_dna__core___record__MemRecord::signer",
+            "__lib_dna__core___roles__HoldsReader::holders_of",
             "__lib_dna__core__pond__db___args__Args::add",
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
-            ("once-per-invocation -> per-iteration-reclaim", 17),
+            ("once-per-invocation -> per-iteration-reclaim", 32),
         ],
         &[
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
@@ -3126,7 +3170,7 @@ fn verdict_changes() {
     // loci; 139 more call lines name what they call, 137 inserts are listed.
     pinned_with_inserts(
         "dna/ui",
-        2030,
+        2074,
         137,
         &[
             "__lib_dna__core___knowledge__url_encode",
@@ -3356,15 +3400,13 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/core",
-        1996,
+        2040,
         137,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
         ],
-        &[
-        ],
-        &[
-        ],
+        &[],
+        &[],
     );
     // GH #2216: a call on a literal of an imported seed's locus
     // (`let a = db::Args { }; a.add(…)`) types its receiver through the
@@ -3377,15 +3419,13 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
-        2063,
+        2107,
         137,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
         ],
-        &[
-        ],
-        &[
-        ],
+        &[],
+        &[],
     );
     // GH #2216: a call on a literal of an imported seed's locus
     // (`let a = db::Args { }; a.add(…)`) types its receiver through the
@@ -3398,16 +3438,14 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organization_source",
-        2069,
+        2113,
         137,
         &[
             "__lib_dna__core___memory_record__MemoryRecord::identity",
             "__lib_dna__core__pond__db___args__Args::add",
         ],
-        &[
-        ],
-        &[
-        ],
+        &[],
+        &[],
     );
 }
 

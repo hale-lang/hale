@@ -44,6 +44,11 @@ type GovernanceCommand {
     // outcome and its evidence. Every other variant requires all empty.
     performer_kind: String = "";
     performer: String = "";
+    // GH #2274: who asks an amendment or its verdict for the caller's
+    // person: "" the person, `agent` their agent (over MCP). The handler
+    // sets it from the transport, never the payload. Every other variant
+    // requires it empty.
+    asker: String = "";
     effect_class: String = ""; // the performer's effect class (GH #946): effect_free | idempotent | uncertain; on a claim, the filter; on an outcome, the evidence
     capabilities: String = "";
     data_classes: String = "";

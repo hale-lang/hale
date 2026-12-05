@@ -1,0 +1,554 @@
+// dna/tests/head_amendment_test.hl — an amendment through the head
+// (GH #2274 §1–2): the one way the chart changes, approved from the
+// governance graph as it stands before the change.
+//
+// The composed head (dna/api/practice_review) on the todo repository
+// `hale habitat graft` reads, ada mapped to this uid, the Board stated and
+// held by ada alone:
+//   * ada's amendment opening a position applies at once: two record rows,
+//     `amendment.proposed` and `amendment.applied` (verdict `self`), no
+//     workflow rows, and the Org read states the position with its charter;
+//   * `PositionOpen` and `HoldFill` are thin wrappers that write theirs;
+//   * a two-person rule set while one person holds the Board is refused;
+//   * with bo on the Board too, ada's amendment waits for bo (one row, the
+//     Org read lists the position as proposed under the amendment); ada may
+//     not decide her own; her attempt to vacate bo is judged with bo still
+//     there, and waits for bo;
+//   * mapped as bo, the verdicts land: approved applies the amendment as one
+//     row, rejected leaves the Board as it was.
+
+import "../core" as dna;
+import "../core/legs/head_commands" as hc;
+import "../operations" as ops;
+
+fn toolchain() -> String {
+    if std::env::var_exists("HALE_BIN") { return std::env::var("HALE_BIN"); }
+    return "hale";
+}
+
+fn source() -> String {
+    let given = if std::env::var_exists("HALE_DNA_SOURCE") {
+        std::env::var("HALE_DNA_SOURCE")
+    } else {
+        "."
+    };
+    return dna::trim_nl(dna::run_tool("sh\n-c\ncd \"$1\" && pwd\nsh\n" + given).stdout);
+}
+
+// The composed head's binary: the one the suite names, else built from the
+// source tree here, out of the tree, into the fixture's scratch.
+fn head_binary(scratch: String) -> String {
+    if std::env::var_exists("HALE_NATIVE_HEAD_API")
+        && std::io::fs::file_exists(std::env::var("HALE_NATIVE_HEAD_API"))
+    {
+        return std::env::var("HALE_NATIVE_HEAD_API");
+    }
+    let out = scratch + "/practice_review";
+    let built = dna::run_tool_timeout(
+        600,
+        toolchain() + "\nbuild\n" + source() + "/dna/api/practice_review\n-o\n" + out,
+    );
+    std::test::assert_eq_int(built.code, 0, "the composed head builds: " + built.stderr);
+    return out;
+}
+
+fn in_dir(dir: String, argv: String) -> dna::RunResult {
+    return dna::run_tool_timeout(
+        900,
+        "sh\n-c\ncd \"$1\" && unset ANTHROPIC_API_KEY OPENAI_API_KEY && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off && shift && exec \"$@\"\nsh\n"
+            + dir + "\n" + argv,
+    );
+}
+
+locus Proc {
+    params {
+        child: std::process::Child = std::process::Child { };
+    }
+
+    fn start(argv: String) -> Bool {
+        let spawned = std::process::spawn(argv) or std::process::Child { };
+        std::process::adopt(self.child, spawned);
+        return self.child.pid > 0;
+    }
+
+    fn stop() {
+        std::process::signal(self.child, 15) or discard;
+        let mut i = 0;
+        while i < 300 {
+            let code = std::process::try_wait(self.child) or - 3;
+            if code != -2 { return; }
+            std::time::sleep(20ms);
+            i = i + 1;
+        }
+        std::process::kill(self.child) or discard;
+    }
+}
+
+fn has(s: String, needle: String) -> Bool {
+    return std::str::contains(s, needle);
+}
+
+// The member names a surface's served description lists, space-separated.
+fn members_of(description: String) -> String {
+    let mut out = "";
+    let mut it = std::json::array_first(std::json::find_field_raw(description, "members"));
+    while !it.done {
+        let name = std::json::find_string_field(it.element, "name");
+        out = out + (if len(out) > 0 { " " } else { "" }) + name;
+        it = std::json::array_next(it);
+    }
+    return out;
+}
+
+fn refused(f: hc::ApiRefusal) -> String {
+    return "refusal:" + f.kind + ":" + f.reason + ":" + f.requires;
+}
+
+// A reply that is not the handler's: its code says what came instead.
+fn not_a_result(what: String) -> hc::CommandReply {
+    return hc::CommandReply { code: what };
+}
+
+fn open_reply(o: hc::CommandsOpenPositionOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsOpenPositionOutcome::Result(r) -> r,
+        hc::CommandsOpenPositionOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsOpenPositionOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsOpenPositionOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+
+fn fill_reply(o: hc::CommandsFillOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsFillOutcome::Result(r) -> r,
+        hc::CommandsFillOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsFillOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsFillOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+
+fn lookup_reply(o: hc::CommandsLookupOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsLookupOutcome::Result(r) -> r,
+        hc::CommandsLookupOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsLookupOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsLookupOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+
+fn org_of(sock: String) -> hc::OrgChart {
+    return match hc::commands_org(sock, "", hc::OrgAsk { limit: 200 }) {
+        hc::CommandsOrgOutcome::Result(r) -> r,
+        hc::CommandsOrgOutcome::Refusal(f) -> hc::OrgChart { why: refused(f) },
+        hc::CommandsOrgOutcome::ServerError -> hc::OrgChart { why: "server_error" },
+        hc::CommandsOrgOutcome::Lost(why) -> hc::OrgChart { why: "lost:" + why },
+    };
+}
+
+// The JSON object in `positions` whose `id` is `id`, "" when none.
+fn position_in(positions: String, id: String) -> String {
+    let mut it = std::json::array_first(positions);
+    while !it.done {
+        if std::json::find_string_field(it.element, "id") == id { return it.element; }
+        it = std::json::array_next(it);
+    }
+    return "";
+}
+
+fn amend_reply(o: hc::CommandsAmendOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsAmendOutcome::Result(r) -> r,
+        hc::CommandsAmendOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsAmendOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsAmendOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+
+fn decide_reply(o: hc::CommandsDecideAmendmentOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsDecideAmendmentOutcome::Result(r) -> r,
+        hc::CommandsDecideAmendmentOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsDecideAmendmentOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsDecideAmendmentOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+
+fn amendments_of(sock: String) -> String {
+    return match hc::commands_amendments(sock, "", hc::AmendmentsAsk { limit: 50 }) {
+        hc::CommandsAmendmentsOutcome::Result(r) -> r.amendments,
+        hc::CommandsAmendmentsOutcome::Refusal(f) -> refused(f),
+        hc::CommandsAmendmentsOutcome::ServerError -> "server_error",
+        hc::CommandsAmendmentsOutcome::Lost(why) -> "lost:" + why,
+    };
+}
+
+// The amendment `id` in the read's array, "" when none.
+fn amendment_in(listed: String, id: String) -> String {
+    let mut it = std::json::array_first(listed);
+    while !it.done {
+        if std::json::find_string_field(it.element, "id") == id { return it.element; }
+        it = std::json::array_next(it);
+    }
+    return "";
+}
+
+const CHARTER: String = "Decides: what the web client shows. May not: change the api. Cites: the screens. Escalates: to the Board.";
+const OPS: String = "Decides: how it is deployed. May not: change the code. Cites: the runbook. Escalates: to the Board.";
+
+locus App {
+    params { repo: String = ""; sock: String = ""; me: String = ""; }
+    fn head() -> String { return dna::MemoryRecord { repo: self.repo }.head("journal").id; }
+    fn rows() -> Int { return dna::RecordJournal { repo: self.repo }.revision(); }
+    fn row(i: Int) -> dna::Event { return dna::RecordJournal { repo: self.repo }.read(i); }
+    fn append(kind: String, entity: String, body: String) {
+        let j = dna::RecordJournal { repo: self.repo };
+        std::test::assert(
+            j.append(j.revision(), kind, entity, body).ok,
+            "the record takes " + kind + " " + entity,
+        );
+    }
+    fn seat(position: String, holder: String) {
+        let e = ops::GraphEdge { kind: "holds" };
+        e.member("position", position);
+        e.member("holder", holder);
+        self.append("graph.edge", e.id(), e.body());
+    }
+    fn amend(id: String, steps: String) -> hc::CommandReply {
+        return amend_reply(
+            hc::commands_amend(
+                self.sock,
+                "",
+                hc::Amendment { request_id: id, record_head: self.head(), steps: steps },
+            ),
+        );
+    }
+    fn decide(id: String, amendment: String, verdict: String) -> hc::CommandReply {
+        return decide_reply(
+            hc::commands_decide_amendment(
+                self.sock,
+                "",
+                hc::AmendmentVerdict {
+                    request_id: id,
+                    record_head: self.head(),
+                    amendment: amendment,
+                    verdict: verdict,
+                    comment: "",
+                },
+            ),
+        );
+    }
+    // Map this uid to `who`, and move the record so the head reads it again.
+    fn become(who: String) {
+        let mapped = dna::run_tool(
+            "sh\n-c\ncd \"$1\" && git config --replace-all dna.unix.member \"uid:$2=$3\"\nsh\n"
+                + self.repo + "\n" + self.me + "\n" + who,
+        );
+        std::test::assert_eq_int(mapped.code, 0, "mapped to " + who + ": " + mapped.stderr);
+        self.append("fixture.moved", "to:" + who, "{}");
+        std::time::sleep(1200ms);
+    }
+    // The description once it lists `name`: the record moved, and the
+    // exposure's roles read it within their one-second bound.
+    fn slice_with(name: String) -> String {
+        let mut d = hc::api_describe(self.sock, "");
+        let mut tries = 0;
+        while tries < 60 && !has(d, "\"name\":\"" + name + "\"") {
+            std::time::sleep(200ms);
+            d = hc::api_describe(self.sock, "");
+            tries = tries + 1;
+        }
+        return d;
+    }
+    run() {
+        self.me = std::str::trim(dna::run_tool("id\n-u").stdout);
+        let scratch = dna::scratch_root("head-amendment");
+        dna::reap_on_exit(scratch);
+        let binary = head_binary(scratch);
+
+        // ---- the todo repository grafted, ada this uid, local trust out
+        self.repo = scratch + "/todo";
+        let made = dna::run_tool(
+            "sh\n-c\nmkdir -p \"$1\" && cp -r \"$2/dna/tests/onboarding/todo/.\" \"$1/\" && cd \"$1\" && git init -q -b main && git config user.name t && git config user.email t@dna && git add -A && git commit -q -m todo\nsh\n"
+                + self.repo + "\n" + source(),
+        );
+        std::test::assert_eq_int(made.code, 0, "the todo fixture: " + made.stderr);
+        let init = in_dir(
+            self.repo,
+            dna::in_habitat(toolchain() + "\nhabitat\ngraft\n.\n--attach\n--no-library"),
+        );
+        std::test::assert_eq_int(init.code, 0, "hale habitat graft: " + init.stdout + init.stderr);
+        let configured = dna::run_tool(
+            "sh\n-c\ncd \"$1\" && mkdir -p .hale/dna && (git config --unset-all dna.trust || true) && git config --replace-all dna.unix.member \"uid:$2=ada\"\nsh\n"
+                + self.repo + "\n" + self.me,
+        );
+        std::test::assert_eq_int(configured.code, 0, "ada is this uid: " + configured.stderr);
+        std::test::assert_eq_str(
+            dna::memory_fixture(self.repo),
+            "",
+            "the record is born in memory",
+        );
+        // the Board stated and held by ada alone
+        self.append(
+            "graph.node",
+            "position:board",
+            ops::graph_node_body("position", "board", "The Board.", ""),
+        );
+        self.seat("position:board", "ada");
+        let record = dna::MemoryRecord { repo: self.repo };
+        let policy = "{\"format\":\"dna.practice-review-authority/1\",\"application_id\":\""
+            + record.identity()
+            + "\",\"grants\":[{\"mode\":\"local\",\"name\":\"ada\",\"authority\":\"board\",\"practice_propose\":false,\"review_verdict\":false,\"recover\":true}]}";
+        std::io::fs::write_file(self.repo + "/.hale/dna/authority.json", policy) or discard;
+
+        self.sock = scratch + "/head.sock";
+        let port = dna::free_port(0);
+        let head = Proc { };
+        let argv = "sh\n-c\ncd \"$1\" && export USER=ada HALE_DNA_DISCOVER=off GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HALE_DNA_TRUSTED_LOCAL=1 HALE_DNA_COMMAND_POLICY=\"$1/.hale/dna/authority.json\" HALE_DNA_RPC_SOCKET=\"$4\" && unset HALE_DNA_MEMORY_DSN_OWNER HALE_DNA_MEMORY_DSN_SPINE && exec \"$2\" \"$1\" \"$3\" >\"$1/.hale/head.log\" 2>&1\nsh\n"
+            + self.repo + "\n" + binary + "\n" + to_string(port) + "\n" + self.sock;
+        std::test::assert(head.start(argv), "the composed head started");
+        let fd = std::io::unix::connect_wait(self.sock, 30s) or - 1;
+        std::test::assert(
+            fd >= 0,
+            "the head's surface is listening: "
+                + (std::io::fs::read_file(self.repo + "/.hale/head.log") or ""),
+        );
+        std::io::tcp::__close_fd(fd);
+        let seated = self.slice_with("Commands::amend");
+        std::test::assert(
+            has(seated, "\"name\":\"Commands::decide_amendment\"")
+                && has(seated, "\"name\":\"Commands::amendments\""),
+            "a Board holder is offered the amendment rows: " + members_of(seated),
+        );
+
+        // ---- the Board's only person: it applies at once, as two rows
+        let rows0 = self.rows();
+        let direct = self.amend("a-1", "open web under board | " + CHARTER + "\n");
+        std::test::assert(
+            direct.ok
+                && direct.receipt.state == "succeeded"
+                && direct.receipt.structure.state == "applied",
+            "applied at once: " + direct.code + " " + direct.receipt.reason + " "
+                + direct.receipt.structure.why,
+        );
+        std::test::assert_eq_int(self.rows(), rows0 + 2, "two record rows, and no workflow rows");
+        let proposed = self.row(rows0);
+        let applied = self.row(rows0 + 1);
+        std::test::assert(
+            proposed.kind == "amendment.proposed"
+                && applied.kind == "amendment.applied"
+                && proposed.entity == applied.entity
+                && proposed.entity == direct.receipt.structure.request_id,
+            "amendment.proposed, then amendment.applied, one id: " + proposed.kind + " "
+                + applied.kind,
+        );
+        std::test::assert(
+            dna::native_json_string(proposed.body, "approval") == "self"
+                && dna::native_json_string(applied.body, "verdict") == "self"
+                && dna::native_json_string(applied.body, "by") == "ada",
+            "self-authorized, and the record says so: " + applied.body,
+        );
+        std::time::sleep(500ms);
+        std::test::assert_eq_int(self.rows(), rows0 + 2, "and nothing answers it with more rows");
+        let chart = org_of(self.sock);
+        let web = position_in(chart.positions, "position:web");
+        std::test::assert(
+            std::json::find_string_field(web, "state") == "stated"
+                && std::json::find_string_field(web, "under") == "position:board"
+                && std::json::find_string_field(web, "mandate") == "ratified"
+                && std::json::find_string_field(web, "charter") == CHARTER,
+            "the Org read states it, under the Board, its charter in force: " + web,
+        );
+        let looked = lookup_reply(
+            hc::commands_lookup(self.sock, "", hc::Lookup { request_id: "a-1" }),
+        );
+        std::test::assert(
+            looked.ok
+                && looked.receipt.operation == "dna.amendment.propose"
+                && looked.receipt.structure.state == "applied",
+            "lookup recovers the amendment: " + looked.code + " " + looked.receipt.structure.state,
+        );
+
+        // ---- the wrappers: an opening and a fill are amendments
+        let rows1 = self.rows();
+        let opened = open_reply(
+            hc::commands_open_position(
+                self.sock,
+                "",
+                hc::PositionOpening {
+                    request_id: "p-1",
+                    record_head: self.head(),
+                    position: "docs",
+                    text: "",
+                    mandate: CHARTER,
+                    under: "web",
+                },
+            ),
+        );
+        std::test::assert(
+            opened.ok && opened.receipt.structure.state == "applied",
+            "PositionOpen writes an amendment: " + opened.code + " " + opened.receipt.structure.why,
+        );
+        let filled = fill_reply(
+            hc::commands_fill(
+                self.sock,
+                "",
+                hc::HoldFill {
+                    request_id: "h-1",
+                    record_head: self.head(),
+                    position: "web",
+                    holder: "ada",
+                },
+            ),
+        );
+        std::test::assert(
+            filled.ok && filled.receipt.structure.state == "applied",
+            "HoldFill writes an amendment: " + filled.code + " " + filled.receipt.structure.why,
+        );
+        std::test::assert_eq_int(self.rows(), rows1 + 4, "two rows each");
+        let stranger = fill_reply(
+            hc::commands_fill(
+                self.sock,
+                "",
+                hc::HoldFill {
+                    request_id: "h-0",
+                    record_head: self.head(),
+                    position: "web",
+                    holder: "zed",
+                },
+            ),
+        );
+        std::test::assert(
+            stranger.receipt.structure.state == "refused"
+                && has(stranger.receipt.structure.why, "zed is no person this record knows"),
+            "a fill checks its holder as HoldFill did: " + stranger.receipt.structure.why,
+        );
+        let chart1 = org_of(self.sock);
+        std::test::assert(
+            has(
+                std::json::find_field_raw(position_in(chart1.positions, "position:web"), "holders"),
+                "\"ada\"",
+            )
+                && std::json::find_string_field(
+                    position_in(chart1.positions, "position:docs"),
+                    "under",
+                )
+                == "position:web",
+            "ada holds web; docs sits under it",
+        );
+
+        // ---- a two-person rule while ada alone holds the Board: refused
+        let rows2 = self.rows();
+        let lonely = self.amend("a-tp", "set board review two-person\n");
+        std::test::assert(
+            lonely.receipt.structure.state == "refused"
+                && has(lonely.receipt.structure.why, "a second person on the Board"),
+            "a rule no one could meet again is refused: " + lonely.receipt.structure.why,
+        );
+        std::test::assert_eq_int(self.rows(), rows2, "and writes nothing");
+
+        // ---- bo joins the Board: ada's amendment waits for bo
+        self.seat("position:board", "bo");
+        let rows3 = self.rows();
+        let waits = self.amend("a-2", "open ops under board | " + OPS + "\n");
+        let pending = waits.receipt.structure.request_id;
+        std::test::assert(
+            waits.ok
+                && waits.receipt.structure.state == "review"
+                && waits.receipt.structure.review_id == pending
+                && waits.receipt.structure.warning == "bo",
+            "a verdict from bo: " + waits.receipt.structure.state + " "
+                + waits.receipt.structure.warning + " " + waits.receipt.structure.why,
+        );
+        std::test::assert_eq_int(
+            self.rows(),
+            rows3 + 1,
+            "one row: the amendment, awaiting its verdict",
+        );
+        let ops_pos = position_in(org_of(self.sock).positions, "position:ops");
+        std::test::assert(
+            std::json::find_string_field(ops_pos, "state") == "proposed"
+                && std::json::find_string_field(ops_pos, "amendment") == pending,
+            "the Org read lists it as proposed, under the amendment: " + ops_pos,
+        );
+        let own = self.decide("v-0", pending, "approve");
+        std::test::assert(
+            own.receipt.structure.state == "refused"
+                && has(own.receipt.structure.why, "never decides it"),
+            "ada may not decide her own: " + own.receipt.structure.why,
+        );
+        // removing the other approver is judged with them still there
+        let grab = self.amend("a-3", "vacate board bo\n");
+        let grabbed = grab.receipt.structure.request_id;
+        std::test::assert(
+            grab.receipt.structure.state == "review" && grab.receipt.structure.warning == "bo",
+            "vacating bo waits for bo: " + grab.receipt.structure.state + " "
+                + grab.receipt.structure.why,
+        );
+        std::test::assert_eq_int(
+            self.rows(),
+            rows3 + 2,
+            "the refusal wrote nothing; the vacate one row",
+        );
+
+        // ---- bo decides
+        self.become("bo");
+        let rows4 = self.rows();
+        let yes = self.decide("v-1", pending, "approve");
+        std::test::assert(
+            yes.ok && yes.receipt.structure.state == "applied",
+            "bo approves: " + yes.code + " " + yes.receipt.structure.why,
+        );
+        std::test::assert_eq_int(
+            self.rows(),
+            rows4 + 1,
+            "the verdict is one row, amendment.applied",
+        );
+        std::test::assert(
+            self.row(rows4).kind == "amendment.applied"
+                && self.row(rows4).entity == pending
+                && dna::native_json_string(self.row(rows4).body, "verdict") == "approved",
+            "approved, under the amendment's id",
+        );
+        std::test::assert_eq_str(
+            std::json::find_string_field(
+                position_in(org_of(self.sock).positions, "position:ops"),
+                "state",
+            ),
+            "stated",
+            "ops is stated",
+        );
+        let no = self.decide("v-2", grabbed, "reject");
+        std::test::assert(
+            no.ok && no.receipt.structure.state == "rejected",
+            "bo rejects the vacate: " + no.code + " " + no.receipt.structure.why,
+        );
+        std::test::assert(
+            has(
+                std::json::find_field_raw(
+                    position_in(org_of(self.sock).positions, "position:board"),
+                    "holders",
+                ),
+                "\"bo\"",
+            ),
+            "bo still holds the Board",
+        );
+        let listed = amendments_of(self.sock);
+        std::test::assert(
+            std::json::find_string_field(amendment_in(listed, pending), "state") == "applied"
+                && std::json::find_string_field(amendment_in(listed, pending), "decided_by") == "bo"
+                && std::json::find_string_field(
+                    amendment_in(listed, grabbed),
+                    "state",
+                ) == "rejected",
+            "the record's amendments: " + listed,
+        );
+
+        head.stop();
+        std::io::fs::unlink(self.sock) or discard;
+        dna::scratch_done(scratch);
+    }
+}
+
+fn main() {
+    App { };
+}
