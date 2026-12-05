@@ -62,6 +62,7 @@ type CommandRequest {
     performer_kind: String = "";
     performer: String = "";
     asker: String = ""; // GH #2274: `agent` when a person's agent asks (the handler sets it)
+    model: String = ""; // GH #2274: a hat's model role (`dna.hat.save`)
     effect_class: String = "";
     capabilities: String = "";
     data_classes: String = "";
@@ -623,6 +624,39 @@ type AmendmentVerdict {
     comment: String = "";
 }
 type AmendmentsAsk { limit: Int = 50; }
+// GH #2274 §4: a hat's own layer, saved by whoever holds the position, for
+// themselves: a prompt added after the position's, and a model role
+// (`<mode>.<size>`, a category of the habitat's) that wins over theirs;
+// "" clears either.
+type HatSave {
+    request_id: String = "";
+    record_head: String = "";
+    position: String = "";
+    prompt: String = "";
+    model: String = "";
+}
+// The context a step is rendered from: `position`'s hat, worn by `holder`
+// ("" = the caller), on the board task `task_id` ("" = none), whose
+// current step then names the position.
+type HatContextAsk {
+    position: String = "";
+    task_id: String = "";
+    holder: String = "";
+}
+// The layers (`[{layer, source, prompt, model}]`, org, position, hat, task,
+// step), the prompt they add up to, the model role the last of them named
+// ("" when none did) and the model that fills it (`model_choice_json`: by
+// the role, or by the `model.rule` cascade when no layer names one).
+type HatContext {
+    ok: Bool = false;
+    why: String = "";
+    position: String = "";
+    holder: String = "";
+    layers: String = "[]";
+    prompt: String = "";
+    role: String = "";
+    model: String = "{}";
+}
 // The record's amendments, newest last (`dna::amendments_of`): a JSON
 // array of {id, by, agent, steps, state, approval, deciders, why,
 // decided_by, verdict}; `state` `review` (awaiting a verdict from one of
@@ -693,6 +727,7 @@ fn native_of(command: CommandRequest) -> ops::GovernanceCommand {
         performer_kind: command.performer_kind,
         performer: command.performer,
         asker: command.asker,
+        model: command.model,
         effect_class: command.effect_class,
         capabilities: command.capabilities,
         data_classes: command.data_classes,
@@ -1083,6 +1118,57 @@ locus CommandAdmission {
                 asker: asker_of(ctx),
             },
         );
+    }
+    // GH #2274 §4: a hat's own layer, and the layers a step renders from.
+    fn save_hat(h: HatSave, ctx: std::api::Context) -> CommandReply {
+        return self.submit(
+            ctx,
+            CommandRequest {
+                request_id: h.request_id,
+                operation: "dna.hat.save",
+                target_kind: "dna.position",
+                target_id: seat_named(h.position, false),
+                subject_digest: h.record_head,
+                record_head: h.record_head,
+                text: std::str::trim(h.prompt),
+                model: std::str::trim(h.model),
+                asker: asker_of(ctx),
+            },
+        );
+    }
+    fn hat_context(a: HatContextAsk, ctx: std::api::Context) -> HatContext {
+        if self.personless(ctx) { return HatContext { why: "forbidden" }; }
+        let mut position = if len(a.position) > 0 { seat_named(a.position, false) } else { "" };
+        let mut task = "";
+        let mut brief = "";
+        if len(a.task_id) > 0 {
+            if !self.tasks_board.fresh() { return HatContext { why: self.tasks_board.code }; }
+            let t = self.tasks_board.board.get(a.task_id);
+            if len(t.id) == 0 { return HatContext { why: "no task " + a.task_id }; }
+            position = dna::board_step_position(t);
+            task = t.title;
+            brief = dna::batch_field(dna::board_step_line(t), 3);
+        }
+        if len(position) == 0 { return HatContext { why: "which position?" }; }
+        let holder = if len(a.holder) > 0 { a.holder } else { self.roles.person(ctx.caller) };
+        let j = dna::RecordJournal { repo: self.root, author: "api" };
+        let moved = j.refresh();
+        let bodies = dna::record_graph_bodies(j, dna::MemoryReceipts { repo: self.root });
+        if len(dna::graph_body_of(bodies, position)) == 0 {
+            return HatContext { why: "the chart states no position " + position };
+        }
+        let hl = dna::hat_layers(j, bodies, position, holder, task, brief);
+        return HatContext {
+            ok: true,
+            position: position,
+            holder: holder,
+            layers: hl.layers,
+            prompt: hl.prompt,
+            role: hl.role,
+            model: dna::model_choice_json(
+                dna::model_resolve_layered(j, hl.role, position, "", "", "[]"),
+            ),
+        };
     }
     // The record's amendments (`dna::amendments_of`). A read.
     fn amendments(a: AmendmentsAsk, ctx: std::api::Context) -> Amendments {
@@ -1901,6 +1987,13 @@ locus Commands {
     fn amendments(a: AmendmentsAsk, ctx: std::api::Context) -> Amendments {
         return self.admission.amendments(a, ctx);
     }
+    // GH #2274 §4: a hat's own layer, and the layers a step renders from
+    fn save_hat(h: HatSave, ctx: std::api::Context) -> CommandReply {
+        return self.admission.save_hat(h, ctx);
+    }
+    fn hat_context(a: HatContextAsk, ctx: std::api::Context) -> HatContext {
+        return self.admission.hat_context(a, ctx);
+    }
     fn preview_batch(d: BatchDraft, ctx: std::api::Context) -> BatchPreview {
         return self.admission.preview_batch(d, ctx);
     }
@@ -1988,6 +2081,10 @@ api HeadCommands {
     rpc Commands::amend requires: [position];
     rpc Commands::decide_amendment requires: [position];
     rpc Commands::amendments;
+    // GH #2274 §4: a hat is layers. Its holder saves their own (the head
+    // checks they hold the position); the layers are a read.
+    rpc Commands::save_hat requires: [position];
+    rpc Commands::hat_context;
     // Knowledge (knowledge_commands.hl): a person of the record may ask;
     // the Knowledge policy decides what that person may change.
     rpc Commands::link_knowledge requires: [position];

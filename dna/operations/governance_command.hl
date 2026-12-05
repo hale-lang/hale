@@ -49,6 +49,9 @@ type GovernanceCommand {
     // sets it from the transport, never the payload. Every other variant
     // requires it empty.
     asker: String = "";
+    // GH #2274: a hat's model role (`dna.hat.save`); every other variant
+    // requires it empty.
+    model: String = "";
     effect_class: String = ""; // the performer's effect class (GH #946): effect_free | idempotent | uncertain; on a claim, the filter; on an outcome, the evidence
     capabilities: String = "";
     data_classes: String = "";

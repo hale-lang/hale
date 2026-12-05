@@ -365,7 +365,13 @@ locus StructureCommandCodec {
                     || operation == "dna.batch.apply"
                     || operation == "dna.amendment.propose"
                     || operation == "dna.amendment.decide"
+                    || operation == "dna.hat.save"
             );
+    }
+    // GH #2274: a row whose command keys are spliced after its own: an
+    // amendment's, its verdict's, or a hat's override (`dna.hat.save`).
+    fn spliced(operation: String) -> Bool {
+        return self.amending(operation) || operation == "dna.hat.save";
     }
     // GH #2274: an amendment (`dna.amendment.propose`) or its verdict
     // (`dna.amendment.decide`).
@@ -374,7 +380,8 @@ locus StructureCommandCodec {
     }
     // Every other variant leaves the structure fields empty.
     fn absent(c: GovernanceCommand) -> Bool {
-        return c.mandate == "" && c.under == "" && c.steps == "" && c.pack == "" && c.asker == "";
+        return c.mandate == "" && c.under == "" && c.steps == "" && c.pack == "" && c.asker == ""
+            && c.model == "";
     }
     // A seat named as the CLI names it: `position:<name>` (or, for a fill,
     // `organization:<name>`), one word with no `|`.
@@ -403,6 +410,20 @@ locus StructureCommandCodec {
         {
             return false;
         }
+        if c.operation == "dna.hat.save" {
+            return c.target_kind == "dna.position"
+                && self.seat(c.target_id, false)
+                && common.bounded(c.text, 8192, false, true)
+                && common.bounded(c.model, 128, false, false)
+                && dna::model_role_ok(c.model)
+                && (c.asker == "" || c.asker == "agent")
+                && c.rationale == "" && c.expected_review_state == "" && c.verdict == ""
+                && c.comment == "" && c.expected_assignee == "" && c.source_head == ""
+                && c.dependency_source == "" && c.dependency_digest == "" && c.source_text == ""
+                && c.outcome == "" && c.to == "" && c.ask_kind == "" && c.mandate == ""
+                && c.under == "" && c.new_assignee == "" && c.steps == "" && c.pack == "";
+        }
+        if c.model != "" { return false; }
         if self.amending(c.operation) {
             if (c.asker != "" && c.asker != "agent")
                 || c.rationale != ""
@@ -506,11 +527,12 @@ locus StructureCommandCodec {
         self.field(b, "holder", c.new_assignee);
         self.field(b, "steps", c.steps); self.field(b, "pack", c.pack);
         // GH #2274: an amendment's own keys, after every structure command's
-        if self.amending(c.operation) {
+        if self.spliced(c.operation) {
             self.field(b, "verdict", c.verdict);
             self.field(b, "comment", c.comment);
             self.field(b, "asker", c.asker);
         }
+        if c.operation == "dna.hat.save" { self.field(b, "model", c.model); }
         b.append_str("}"); return std::str::from_bytes(b.snapshot() or raise);
     }
     fn fingerprint(context: GovernanceContext, c: GovernanceCommand) -> String {
@@ -526,7 +548,9 @@ locus StructureCommandCodec {
             || !syntax.valid(document)
             || !fields.fields(
                 document,
-                if self.amending(common.string(document, "operation")) {
+                if common.string(document, "operation") == "dna.hat.save" {
+                    keys + " verdict comment asker model"
+                } else if self.amending(common.string(document, "operation")) {
                     keys + " verdict comment asker"
                 } else {
                     keys
@@ -558,7 +582,8 @@ locus StructureCommandCodec {
             pack: common.string(document, "pack"),
             verdict: common.string(document, "verdict"),
             comment: common.string(document, "comment"),
-            asker: common.string(document, "asker") };
+            asker: common.string(document, "asker"),
+            model: common.string(document, "model") };
         return if self.valid(context, c) && self.canonical(context, c) == document {
             c
         } else {
@@ -595,6 +620,7 @@ locus StructureCommandCodec {
         if c.operation == "dna.amendment.decide" {
             return if c.verdict == "approve" { "amendment.applied" } else { "amendment.rejected" };
         }
+        if c.operation == "dna.hat.save" { return "hat.override"; }
         return self.row_kind(c.operation);
     }
     fn proposed_kind(operation: String) -> String {
@@ -634,6 +660,13 @@ locus StructureCommandCodec {
         if c.operation == "dna.amendment.decide" {
             return structure_request_id("d", head, c.target_id + "\n" + c.verdict + "\n" + by);
         }
+        if c.operation == "dna.hat.save" {
+            return structure_request_id(
+                "s",
+                head,
+                c.target_id + "\n" + c.text + "\n" + c.model + "\n" + c.asker + "\n" + by,
+            );
+        }
         return structure_request_id("b", head, dna::batch_steps(c.steps).steps + by);
     }
     // The entity an amendment's row is filed under: the amendment's id, a
@@ -641,6 +674,8 @@ locus StructureCommandCodec {
     fn entity_of(c: GovernanceCommand, head: String, by: String) -> String {
         return if c.operation == "dna.amendment.decide" {
             c.target_id
+        } else if c.operation == "dna.hat.save" {
+            "hat:" + by + "@" + c.target_id
         } else {
             self.request_id_of(c, head, by)
         };
@@ -744,7 +779,7 @@ locus StructureCommandCodec {
         cli: String
     ) -> String {
         if !self.valid(context, c)
-            || !self.amending(c.operation)
+            || !self.spliced(c.operation)
             || !self.grant_ok(grant)
             || len(cli) < 2
             || !std::str::ends_with(cli, "}")
@@ -767,7 +802,7 @@ locus StructureCommandCodec {
         head: String,
         cli: String
     ) -> String {
-        if self.amending(c.operation) { return self.amendment_fact(context, c, grant, head, cli); }
+        if self.spliced(c.operation) { return self.amendment_fact(context, c, grant, head, cli); }
         return self.batch_fact(context, c, grant, head, cli);
     }
     // A request row this head wrote, verified: the command it carries, its
@@ -807,13 +842,15 @@ locus StructureCommandCodec {
         }
         let request_id = self.request_id_of(c, head, context.principal_name);
         if e.entity != self.entity_of(c, head, context.principal_name) { return StructureFact { }; }
-        if self.amending(c.operation) {
+        if self.spliced(c.operation) {
             // the body's own keys, then `request_id` and the command's
             let cut = std::str::index_of(e.body, ", \"request_id\": ");
             if cut < 0 { return StructureFact { }; }
             let cli = e.body[0..cut] + "}";
             let own = if c.operation == "dna.amendment.propose" {
                 "by agent steps approval deciders why pack"
+            } else if c.operation == "dna.hat.save" {
+                "by position prompt model"
             } else {
                 "verdict by rows mandates why"
             };
@@ -934,6 +971,21 @@ locus StructureCommandCodec {
     // row's own id).
     fn project(j: dna::Journal, a: GovernanceAdmission) -> GovernanceReceipt {
         let c = a.command; let context = a.context;
+        if c.operation == "dna.hat.save" && !a.unknown {
+            return self.receipt_of(
+                context,
+                c,
+                a.command_id,
+                a.fingerprint,
+                "succeeded",
+                "",
+                StructureCommandOutcome {
+                    state: "saved",
+                    request_id: a.entity,
+                    event_id: a.event_id,
+                },
+            );
+        }
         if self.amending(c.operation) && !a.unknown {
             // an amendment's state: decided by a later verdict, else what
             // its proposal said it needs; a verdict's is its own
@@ -1123,6 +1175,38 @@ fn amendment_admission(
     let bodies = dna::record_graph_bodies(j, receipts);
     let agents_ok = dna::native_json_string(dna::graph_body_of(bodies, "position:board"), "agents")
         == "approve";
+    // GH #2274: a hat's override, saved directly by whoever holds the
+    // position, for themselves
+    if c.operation == "dna.hat.save" {
+        if agent {
+            return amendment_refused(
+                "a hat is saved by the person who wears it, not by their agent",
+            );
+        }
+        if len(dna::graph_body_of(bodies, c.target_id)) == 0 {
+            return amendment_refused("`" + c.target_id + "` is no position the chart states");
+        }
+        let seats = dna::HoldsReader { };
+        seats.reset(location);
+        let mut i = 0;
+        while i < j.revision() { seats.take(j.read(i)); i = i + 1; }
+        if !seats.holds(who, c.target_id) && !dna::record_trust_local(location) {
+            return amendment_refused(
+                who + " does not hold " + c.target_id + ", so has no hat there to save",
+            );
+        }
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("by", who);
+        b.string_field("position", c.target_id);
+        b.string_field("prompt", c.text);
+        b.string_field("model", c.model);
+        b.end_object();
+        return AmendmentAdmission {
+            state: "saved",
+            rows: amendment_row("hat.override", "hat:" + who + "@" + c.target_id, b.result(), true),
+        };
+    }
     if c.operation == "dna.amendment.decide" {
         let st = dna::amendment_state(j, c.target_id);
         if !st.found {

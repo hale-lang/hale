@@ -16,7 +16,7 @@ hale dna work loop --as position:agent --parallel 1 --once
 | Component | Engineering Role | Source Location |
 | --- | --- | --- |
 | **Legs** (`hale dna work`) | CLI verbs, performer dispatch, and supervised worker loop | `dna/core/legs` (vendored as `vendor/dna/legs`), `dna/org/work.hl` |
-| **Hat** | Deterministic, structured per-Work context package fetched per attempt | `dna/core/hat.hl` |
+| **Hat** | Deterministic, structured per-Work context package fetched per attempt, rendered from layers: org, position, the holder's own, task, step | `dna/core/hat.hl`, `dna/core/hat_layers.hl` |
 | **Hands** (`legs::Hands`) | Sandboxed execution interfaces for Git, GitHub (`gh`), Hale/Go toolchains, and lease management | `dna/core/legs/hands.hl`, `dna/core/contracts.hl`, `dna/core/tools.hl` |
 | **Voice** (`ModelBackend`) | LLM client router, credential vault bindings, budget gate, and record/replay tape | `dna/org/models.hl`, `dna/core/models.hl`, `dna/core/tape.hl` |
 
@@ -384,3 +384,15 @@ File hands (`read`, `edit`, `check`, `test`, `fmt`, `patch`) operate inside a pe
 | `` `<name>` is not a hand of this Work `` / `` `<path>` is outside the worktree `` | The tool is not granted by the Work's output contract, or the path contains `..`, `.git`, control characters, or symlinks escaping the worktree. |
 | `unresolved` | An `uncertain` performer failed to settle or let its lease expire. Inspect `hale dna history <attempt>` and resolve with `hale dna effect resolve attempt:<attempt> --outcome ok\|failed`. |
 | `declined` | The spine's budget gate refused spend because the budget window is exhausted ([The spine](./spine.md)). |
+
+## A Hat Is Layers
+
+A hat is a position worn by whoever holds it. Its context is built from five layers, in this order:
+
+1. **org**: the organization's default (`set org prompt …`, `set org model …`);
+2. **position**: the position's own prompt and model role, changed by amendment (`set <position> prompt …`);
+3. **hat**: the holder's own override, saved directly by them (`Commands::save_hat`);
+4. **task**: what the task asks;
+5. **step**: the definition's brief for the current step.
+
+Prompts add up in that order. The last layer that names a **model role** (a habitat category such as `think.deep` or `tools.standard`) wins, and the habitat maps the role to a model. When no layer names one, the existing `model.rule` cascade decides. `Commands::hat_context` returns the layers as well as the result, so you can see where each part came from.

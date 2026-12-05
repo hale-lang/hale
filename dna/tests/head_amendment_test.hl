@@ -23,6 +23,9 @@
 //     board reading each step from stored state;
 //   * an amendment that waits for ada is a verdict task on the board, and
 //     ada's verdict on the task is the amendment's verdict.
+// Then a hat is layers (GH #2274 §4): ada saves her own hat for web, and the
+// context read gives the layers, her prompt after the position's and her
+// model role winning; a hat for a position she does not hold is refused.
 
 import "../core" as dna;
 import "../core/legs/head_commands" as hc;
@@ -237,6 +240,28 @@ fn task_in(tasks: String, id: String) -> String {
         it = std::json::array_next(it);
     }
     return "";
+}
+
+fn hat_reply(o: hc::CommandsSaveHatOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsSaveHatOutcome::Result(r) -> r,
+        hc::CommandsSaveHatOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsSaveHatOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsSaveHatOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+
+fn hat_of(sock: String, position: String) -> hc::HatContext {
+    return match hc::commands_hat_context(
+        sock,
+        "",
+        hc::HatContextAsk { position: position, task_id: "", holder: "" },
+    ) {
+        hc::CommandsHatContextOutcome::Result(r) -> r,
+        hc::CommandsHatContextOutcome::Refusal(f) -> hc::HatContext { why: refused(f) },
+        hc::CommandsHatContextOutcome::ServerError -> hc::HatContext { why: "server_error" },
+        hc::CommandsHatContextOutcome::Lost(why) -> hc::HatContext { why: "lost:" + why },
+    };
 }
 
 fn amendments_of(sock: String) -> String {
@@ -749,6 +774,60 @@ locus App {
             ),
             "stated",
             "is the amendment's verdict: qa is stated",
+        );
+
+        // ---- a hat is layers: ada's own, for web
+        let pos_set = self.amend(
+            "a-5",
+            "set web prompt Write the test first.\nset web model tools.standard\n",
+        );
+        std::test::assert(
+            pos_set.receipt.structure.state == "review",
+            "the position's layer is an amendment (bo decides): " + pos_set.receipt.structure.state,
+        );
+        let saved = hat_reply(
+            hc::commands_save_hat(
+                self.sock,
+                "",
+                hc::HatSave {
+                    request_id: "hat-1",
+                    record_head: self.head(),
+                    position: "web",
+                    prompt: "Be strict about tests.",
+                    model: "tools.deep",
+                },
+            ),
+        );
+        std::test::assert(
+            saved.ok && saved.receipt.structure.state == "saved",
+            "ada saves her hat: " + saved.code + " " + saved.receipt.structure.why,
+        );
+        let worn = hat_of(self.sock, "web");
+        std::test::assert(
+            worn.ok && worn.holder == "ada" && worn.role == "tools.deep"
+                && has(worn.prompt, "Be strict about tests.")
+                && has(worn.layers, "\"layer\": \"hat\""),
+            "the context read gives the layers and the result: " + worn.why + " " + worn.prompt
+                + " "
+                + worn.role,
+        );
+        let elsewhere = hat_reply(
+            hc::commands_save_hat(
+                self.sock,
+                "",
+                hc::HatSave {
+                    request_id: "hat-2",
+                    record_head: self.head(),
+                    position: "docs",
+                    prompt: "x",
+                    model: "",
+                },
+            ),
+        );
+        std::test::assert(
+            elsewhere.receipt.structure.state == "refused"
+                && has(elsewhere.receipt.structure.why, "does not hold"),
+            "no hat where she holds nothing: " + elsewhere.receipt.structure.why,
         );
 
         head.stop();

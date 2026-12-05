@@ -2401,6 +2401,42 @@ admitted attempt to the performer of the kind the admission names.
 
 ## Legs: the hat, the claim and the outcome
 
+**A hat is layers (GH #2274, `dna/core/hat_layers.hl`).** A step's
+context is rendered from five layers, in order: **org** (the
+organization's default, the graph node `definition:org`, set by the
+amendment step `set org prompt|model <value>`); **position** (the
+position node's `prompt` and `model`, `set <position> prompt|model`,
+changed by amendment); **hat** (the holder's own override for that
+position, the record row `hat.override`, entity `hat:<holder>@<position>`,
+`{by, position, prompt, model}`, written by `Commands::save_hat` —
+`HatSave { request_id, record_head, position, prompt, model }`, operation
+`dna.hat.save@1`, admitted and recovered as every structure command is,
+refused unless the caller holds the position (or under `dna.trust =
+local`), and never from an agent: a hat is its holder's); **task** (what
+the task asks); and **step** (the definition's brief for the current
+step). Prompts add up in that order, a blank line between. The last layer
+that names a **model role** wins; a role is a habitat category
+(`<mode>.<size>`, a `model.category` entity), mapped to a model outside
+the organization, and a role the habitat maps no model to, or whose model
+returns no tool calls for a Work with hands, is said (`ok: false`,
+`why`). With no role named, the `model.rule` cascade (`task:` →
+`position:` → `contract:` → `default`) decides as it did: the layers
+extend it. A Work's hat carries the org, position and task layers (the
+Work is its position's, worn by no holder; its objective is the task
+layer). `Commands::hat_context` (`HatContextAsk { position, task_id,
+holder }`, a read) answers `HatContext { ok, why, position, holder,
+layers, prompt, role, model }` for `position`'s hat worn by `holder` (the
+caller when ""), on a board task when `task_id` names one (its current
+step then names the position, and its title and the step's brief are the
+task and step layers): `layers` `[{layer, source, prompt, model}]`, the
+prompt they add up to, the role the last of them named, and the model
+that fills it (`model_choice_json`). **"Role", after this:** a
+position's **model role** is a habitat category, and the head's gate
+labels (`requires: [position]`, `[owner]`, `[reviewer]`) read as "holds
+a position", "holds the Board" and "holds the reviewer position"; the
+word still names an API binding's `role` (a gate of a served surface,
+spec/api.md) and an edge member's `role` in the graph's vocabulary.
+
 The spine's whole API to a leg is three things (GH #946): the hat as a
 read, `dna.attempt.claim`, and `dna.attempt.outcome`. A leg holds
 nothing between tasks and has no database role; the owner still admits
@@ -2443,7 +2479,10 @@ memory is named to it.
   category is filled only by a model that returns tool calls), the size of its
   most specific `model.rule`, a task's override only inside the permitted
   sizes, the model the `model.category` row names, the rule that decided
-  it, or why no model fills the category); the data class; the history of
+  it, or why no model fills the category; a model role a layer names wins,
+  below); the hat's **layers** (`layers`, `prompt`, present when the
+  org's, the position's or the hat's layer names anything, so a hat that
+  names none keeps its body and digest); the data class; the history of
   the execution the Work belongs to, as facts (the head replays only
   that execution's facts, its root task's id and every id under it,
   child tasks included, and refuses `context_read_limit` past 512
