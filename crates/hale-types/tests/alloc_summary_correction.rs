@@ -330,9 +330,10 @@ const CALL_LINES_ONLY: [(&str, usize); 43] = [
     ("tests/hale/crypto_sha256_stream_test.hl", 2),
     // F.67's tests: calls of the sealed keys' and shared secrets' methods
     // (`matches`, `equals`, `derive`, `encaps_key`, `public_key`,
-    // `param_set`), whose locus types only the renames name
+    // `param_set`) in `crypto_pqc.hl`, appended to a program that names
+    // it, whose locus types only the renames name
     ("tests/hale/crypto_mldsa_test.hl", 5),
-    ("tests/hale/crypto_mlkem_test.hl", 19),
+    ("tests/hale/crypto_mlkem_test.hl", 15),
     // RFC #2035's test: the library's `ticket`, called through the alias,
     // which only the renames name, and the 41 `@display` template calls its
     // renderings make, which the check records from the rendered values'

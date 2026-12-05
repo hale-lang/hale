@@ -203,9 +203,14 @@ domain; its README names the upstream commit). They are portable C99
 with no assembly. `runtime/lotus_pqc.c` is the glue (`lotus_mlkem_*`,
 `lotus_mldsa_*`): bytes in, bytes out, the FIPS 203 § 7 input checks,
 constant-time comparison of `H(ek)`, and wiping of its secret
-intermediates. The units are compiled once per flag set into the
-runtime's object cache and linked only into a program that still calls
-`lotus_mlkem_*` / `lotus_mldsa_*` after optimization, natively and in a
+intermediates. The Hale half (the functions, the enums and the sealed loci) is
+`crates/hale-stdlib/hl/crypto_pqc.hl`, appended only to a program that
+names `std::crypto::mlkem`, `std::crypto::mldsa` or
+`std::crypto::Profile`, since every declaration of the bundled standard
+library is lowered into every program. The C units are compiled once
+per flag set into the runtime's object cache and linked only into a
+program that still calls `lotus_mlkem_*` / `lotus_mldsa_*` after
+optimization, natively and in a
 cross build (linux x86_64 and arm64, macOS arm64, the musl targets).
 
 **wasm32: not available.** PQClean's incremental SHAKE allocates its

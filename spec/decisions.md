@@ -5241,7 +5241,11 @@ with no dependence on the host's OpenSSL (spec/crypto.md):
 - *Implementation.* PQClean's `clean` C (CC0, portable C99, no
   assembly), vendored unmodified under `runtime/third_party/pqclean`,
   behind `runtime/lotus_pqc.c`, which draws no entropy, checks FIPS 203
-  § 7.2 / § 7.3 before use and wipes its secret intermediates. It is
+  § 7.2 / § 7.3 before use and wipes its secret intermediates. The Hale
+  half is `crypto_pqc.hl`, appended only to a program that names
+  `std::crypto::mlkem`, `std::crypto::mldsa` or `std::crypto::Profile`
+  (every bundled stdlib declaration is lowered into every program, so it
+  would otherwise grow `fn main() { }`). The C is
   compiled into the runtime object cache and linked only into a program
   that reaches it, natively and in a cross build. A wasm32 build that
   reaches it is refused: PQClean's SHAKE allocates with `malloc`, which

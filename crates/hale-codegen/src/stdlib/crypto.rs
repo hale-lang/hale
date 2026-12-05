@@ -888,7 +888,7 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
     /// `__mldsa_verify(set, pk, message, context, signature)` (Bool). The
     /// first argument is the parameter set's number, an `Int`; the rest
     /// are Bytes. A refused input answers an empty Bytes (0 for a
-    /// verification), which `crypto.hl`'s bodies turn into a CryptoError.
+    /// verification), which `crypto_pqc.hl`'s bodies turn into a CryptoError.
     fn lower_std_crypto_pqc_raw(
         &mut self,
         id: IntrinsicId,

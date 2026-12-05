@@ -344,7 +344,7 @@ pub const LOCUS_PATHS: &[&[&str]] = &[
     &["std", "cli", "Resolver"],
     // the incremental SHA-256 (crypto.hl)
     &["std", "crypto", "Sha256"],
-    // the post-quantum surface's types (crypto.hl, F.67)
+    // the post-quantum surface's types (crypto_pqc.hl, F.67, appended on demand)
     &["std", "crypto", "Profile"],
     &["std", "crypto", "mldsa", "ParamSet"],
     &["std", "crypto", "mldsa", "SigningKey"],
@@ -778,7 +778,8 @@ pub const SURFACES: &[NsSurface] = &[
             // runtime (F.67): the parameter set as its number (512 / 768 /
             // 1024, 44 / 65 / 87), Bytes in and Bytes out, an empty
             // result for a refused input. Pure: no entropy inside — the
-            // Hale bodies (`crypto.hl`) draw it and pass it in.
+            // Hale bodies (`crypto_pqc.hl`, appended to a program that
+            // names one) draw it and pass it in.
             row!("__mldsa_keygen", PURE, [Int, Bytes] -> Bytes, Intrinsic(CryptoMldsaKeygenRaw)),
             row!("__mldsa_sign", PURE, [Int, Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoMldsaSignRaw)),
             row!("__mldsa_verify", PURE, [Int, Bytes, Bytes, Bytes, Bytes] -> Bool, Intrinsic(CryptoMldsaVerifyRaw)),

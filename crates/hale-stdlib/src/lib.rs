@@ -88,6 +88,15 @@ pub const HTTP_READ_SOURCE: &str = include_str!("../hl/http_read.hl");
 /// and a program that hashes no stream carries none of it.
 pub const SHA256_SOURCE: &str = include_str!("../hl/crypto_sha256.hl");
 
+/// spec/crypto.md's post-quantum half (`crypto_pqc.hl`, F.67): ML-KEM,
+/// ML-DSA, `std::crypto::Profile` and the sealed loci that hold their
+/// secrets. Every stdlib declaration is lowered into every program, so it
+/// is appended only to a program that names `std::crypto::mlkem`,
+/// `std::crypto::mldsa` or `std::crypto::Profile`
+/// (`hale_types::rpc_expand`), and a program that uses none of them
+/// carries none of it.
+pub const PQC_SOURCE: &str = include_str!("../hl/crypto_pqc.hl");
+
 /// The observe backends (`observe.hl`, GH #1592),
 /// `std::observe::Scrape` and `std::observe::Otlp`. Every stdlib declaration is lowered
 /// into every program, so it is appended only to a program whose main
@@ -277,8 +286,7 @@ pub const AP_SOURCE: &str = concat!(
     include_str!("../hl/rand.hl"),
     "\n",
     // std::crypto: ed25519_keypair and the secp256k1 key, signature and
-    // recovery, fns over native primitives; the post-quantum surface
-    // (ML-KEM, ML-DSA, the profile; F.67) over the PQClean primitives.
+    // recovery, fns over native primitives.
     include_str!("../hl/crypto.hl"),
     "\n",
     // std::observe::Probes (GH #1477): a locus over one native
@@ -495,8 +503,9 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "crypto", "secp256k1_recover"], "__std_crypto_secp256k1_recover"),
     (&["std", "crypto", "secp256k1_sign"], "__std_crypto_secp256k1_sign"),
     (&["std", "crypto", "Sha256"], "__StdCryptoSha256"),
-    // std::crypto's post-quantum surface (crypto.hl, F.67): the profile,
-    // ML-KEM and ML-DSA with their parameter sets and sealed keys.
+    // std::crypto's post-quantum surface (crypto_pqc.hl, F.67, appended on
+    // demand): the profile, ML-KEM and ML-DSA with their parameter sets
+    // and sealed keys.
     (&["std", "crypto", "Profile"], "__StdCryptoProfile"),
     (&["std", "crypto", "Profile", "default"], "__std_crypto_profile_default"),
     (&["std", "crypto", "mlkem", "ParamSet"], "__StdCryptoMlkemParamSet"),
