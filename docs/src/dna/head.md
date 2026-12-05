@@ -168,11 +168,13 @@ amend { request_id, record_head: head, steps }
         → receipt.structure { state: applied | review | refused, request_id, review_id, why, warning }
 decide_amendment { request_id, record_head: head, amendment, verdict: approve | reject, comment }
         → receipt.structure { state: applied | rejected | refused, why }
+preview_amendment { steps }
+        → { kind: direct | review | refused, deciders, why, pending, head, revision }   (writes nothing)
 amendments { limit }
         → { amendments: [{ id, by, agent, steps, state, approval, deciders, why, decided_by, verdict }] }
 ```
 
-A waiting amendment's `review_id` is its own id, and `warning` names who may decide it. The Org read lists a position a pending amendment would open as `proposed`, with that amendment's id. `open_position`, `fill` and `apply_batch` still work, as thin wrappers that write the same ask as an amendment. A batch that proposes knowledge (a practice, a law, an idea, a nursery, a contract) and a fill of an organization's member keep their Board Review.
+Before submitting, a client calls `preview_amendment`: the same check `amend` runs, for the same caller, with nothing written. It says whether the draft would apply directly, go to review (and who decides), or be refused, with the reason in one sentence. A waiting amendment's `review_id` is its own id, and `warning` names who may decide it. The Org read lists a position a pending amendment would open as `proposed`, with that amendment's id. `open_position`, `fill` and `apply_batch` still work, as thin wrappers that write the same ask as an amendment. A batch that proposes knowledge (a practice, a law, an idea, a nursery, a contract) and a fill of an organization's member keep their Board Review.
 
 ### Batch Previews (`preview_batch`)
 

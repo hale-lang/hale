@@ -39,6 +39,11 @@ type TaskOpen {
     request_id: String = "";
     outcome: String = "";
     position: String = "";
+    // GH #2274: the definition it runs (`one-off`, or one the chart
+    // states) and the repository its work lands in; "" for both writes the
+    // solo rows, which the board reads as a one-off (task_steps.hl)
+    definition: String = "";
+    repo: String = "";
 }
 
 // An update on an open Task, as text.

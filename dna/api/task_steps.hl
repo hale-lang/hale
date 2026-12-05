@@ -1,0 +1,180 @@
+// dna/api/task_steps.hl — every task runs a definition, through the head
+// (GH #2274 §3, dna/core/task_board.hl).
+//
+// The head keeps one board (`HeadBoard`): the record and its Ledger as one
+// routed journal, folded a row at a time, so a read takes only the rows
+// that landed since the last (no read replays the journal). Its rows:
+//
+//   - `Commands::open_task` (`TaskOpen { request_id, outcome, position,
+//     definition, repo }`): a task running `definition` ("" is the
+//     built-in one-off) for the position, as `task.opened` with the
+//     definition's steps as they stand;
+//   - `Commands::take_task`, `Commands::hand_back_task`,
+//     `Commands::complete_task` and `Commands::verdict_task` act on its
+//     current step, as `task.step`: one rule, the caller holds the step's
+//     position; a verdict is never given by whoever did a work step; a
+//     task's verdict on an amendment is that amendment's verdict
+//     (`Commands::decide_amendment`);
+//   - `Commands::hand_task` moves the position the task is for, and
+//     `Commands::note_task` posts an update, as before;
+//   - `Commands::board` reads every task: its definition, steps, current
+//     step and its state, the column it stands in, who acts, its history,
+//     its links and why it is stuck, and the definitions the chart states.
+//
+// A task of the older rows (a solo Task opened before, intent planning's)
+// reads as a one-off and is acted on as before (solo_tasks.hl).
+import "../core" as dna;
+import "../operations" as ops;
+
+// A verdict on a task's current verdict step: `approve`, `changes` (back a
+// step) or `reject`. `request_id` makes a retry the same verdict on an
+// amendment's task.
+type TaskVerdict {
+    request_id: String = "";
+    task_id: String = "";
+    verdict: String = "";
+    text: String = "";
+}
+
+type BoardAsk { limit: Int = 500; }
+
+// `tasks`: a JSON array of the board's tasks (dna::board_task_json), the
+// newest first; `definitions` the ones the chart states (one-off first).
+type Board {
+    ok: Bool = false;
+    code: String = "";
+    why: String = "";
+    revision: Int = 0;
+    tasks: String = "[]";
+    definitions: String = "[]";
+    me: String = "";
+    my_positions: String = "";
+}
+
+// The head's board, kept between calls.
+locus HeadBoard {
+    params {
+        root: String = ".";
+        ready: Bool = false;
+        ledger: dna::MemoryLedger = dna::MemoryLedger { };
+        record: dna::RecordJournal = dna::RecordJournal { };
+        j: dna::RoutedJournal = dna::RoutedJournal { };
+        board: dna::TaskBoard = dna::TaskBoard { };
+        seats: dna::HoldsReader = dna::HoldsReader { };
+        // the definition nodes the chart states, `<id>\t<body>` a line
+        definitions: String = "\n";
+        code: String = "";
+    }
+    // The board as of now: every row past the last taken. False, with
+    // `code`, when the Ledger cannot be reached. The journals are built
+    // once, the first time the Ledger is reachable (`ready`), and kept for
+    // the head's life: bounded by that one build, not by the calls.
+    @unbounded
+    fn fresh() -> Bool {
+        if !self.ready {
+            self.ledger = dna::MemoryLedger { repo: self.root, dsn_env: dna::HEAD_DSN_ENV };
+            if !self.ledger.ready() { self.code = "task_source_unavailable"; return false; }
+            self.record = dna::RecordJournal { repo: self.root, author: "api" };
+            self.j = dna::RoutedJournal { record: self.record, ledger: self.ledger };
+            self.seats.reset(self.root);
+            self.ready = true;
+        }
+        let moved = self.j.refresh();
+        while self.board.folded < self.j.revision() {
+            let e = self.j.read(self.board.folded);
+            self.board.take(e);
+            self.seats.take(e);
+            self.define(e);
+            self.board.folded = self.board.folded + 1;
+        }
+        return true;
+    }
+    fn holders(position: String) -> String { return self.seats.holders_of(position); }
+    // A row's effect on the definitions: a graph row naming one, or one a
+    // ratified proposal or an applied amendment carries.
+    fn define(e: dna::Event) {
+        if (e.kind == "graph.node" || e.kind == "graph.retired")
+            && std::str::starts_with(e.entity, "definition:task/")
+        {
+            self.definitions = if e.kind == "graph.node" {
+                dna::graph_body_put(self.definitions, e.entity, e.body)
+            } else {
+                dna::graph_body_drop(self.definitions, e.entity)
+            };
+            return;
+        }
+        if e.kind != "amendment.applied" && e.kind != "knowledge.ratified" { return; }
+        let carried = dna::chart_rows_of(e, dna::MemoryReceipts { repo: self.root });
+        let mut it = std::json::array_first(carried);
+        while !it.done {
+            let id = std::json::find_string_field(it.element, "entity");
+            if std::str::starts_with(id, "definition:task/") {
+                let k = std::json::find_string_field(it.element, "kind");
+                self.definitions = if k == "graph.retired" {
+                    dna::graph_body_drop(self.definitions, id)
+                } else {
+                    dna::graph_body_put(
+                        self.definitions,
+                        id,
+                        std::json::find_string_field(it.element, "body"),
+                    )
+                };
+            }
+            it = std::json::array_next(it);
+        }
+    }
+    fn ledger_at() -> Int { return self.ledger.revision(); }
+}
+
+// The role that names a position, as `RecordRoles` reads one: `owner` for
+// the Board, else its name with `_` for `/`.
+fn role_of(position: String) -> String {
+    if position == "position:board" { return "owner"; }
+    return std::str::replace(position[9..len(position)], "/", "_");
+}
+
+fn step_row(
+    t: dna::BoardTask,
+    action: String,
+    verdict: String,
+    who: String,
+    text: String
+) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("step", to_string(t.step));
+    b.string_field("action", action);
+    b.string_field("verdict", verdict);
+    b.string_field("by", who);
+    b.string_field("as", dna::board_step_position(t));
+    b.string_field("text", text);
+    b.end_object();
+    return b.result();
+}
+
+fn board_act(t: dna::BoardTask, ok: Bool, code: String, why: String) -> TaskAct {
+    return TaskAct {
+        ok: ok,
+        code: code,
+        why: why,
+        task_id: t.id,
+        state: dna::board_column(t),
+        assignee: t.by,
+        position: dna::board_step_position(t),
+    };
+}
+
+// The Ledger row `kind` for `t`, written at the revision the board read it
+// at: the act as it lands, or why not.
+fn board_write(
+    root: String,
+    at: Int,
+    kind: String,
+    t: dna::BoardTask,
+    body: String,
+    who: String
+) -> TaskAct {
+    let wrote = solo_write(root, at, kind, t.id, body, who, "");
+    if len(wrote) > 0 { return solo_refused_write(t.id, wrote); }
+    return board_act(t, true, "", "");
+}

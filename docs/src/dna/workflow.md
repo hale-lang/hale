@@ -253,6 +253,20 @@ The face offers the same steps for a case that needs no evidence. They are the h
 - **Take it** makes a case yours when it is unassigned or handed to a position you hold (`task.reassigned` to you).
 - **Mark done** closes a case that is yours, unassigned, or handed to a position you hold, with what you did as text (`task.done`, `by <you>: <text>`).
 
+### Every task runs a definition
+
+Every task runs a **definition**: ordered steps, each at a position (or at the task's assignee) and each either **work** or a **verdict**. A one-off is built in: one work step, "Do it", at the assignee. An organization adds its own with an amendment:
+
+```text
+define change-request | Change request | Implement @assignee work: Open a PR.; Review @reviewer verdict: Only real blockers.; Merge @lead work: Merge it.
+```
+
+`hale dna pack apply task-definitions` adopts five examples: Change request, Bug, Release, Incident and Spike.
+
+A task stores its current step and that step's state, so the board's columns are stored state: **To do**, **Doing**, **Awaiting verdict**, **Done**. One rule decides who acts: you may take, hand back, finish or decide a step if you hold its position. Whoever did a task's work can't give its verdict. A task whose every reviewer worked on it, or whose step sits at a vacant position, shows as stuck with the reason. An amendment waiting for a verdict is a task too, with one verdict step at the Board.
+
+The head's rows are `Commands::open_task` (with a `definition` and a `repo`), `take_task`, `hand_back_task`, `complete_task`, `verdict_task` (`approve`, `changes` or `reject`) and the read `Commands::board`.
+
 ### Tasks for positions
 
 The board also opens work without an organization: **Add task** takes what needs doing and a position from the chart, and the Task is on the board at once, for that position (`Commands::open_task`: a `task.born` and a `task.handed` to the position). Whoever holds the position works it, a person or an agent:

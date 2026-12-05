@@ -1,0 +1,300 @@
+// dna/tests/task_board_test.hl — every task runs a definition (GH #2274 §3,
+// dna/core/task_board.hl).
+//
+//   * a definition is an amendment's `define` step: a graph node with its
+//     steps, listed beside the built-in one-off;
+//   * a task's current step and its state are stored, and the board's
+//     column is a projection of them: To do, Doing, Awaiting verdict, Done;
+//   * one rule: hold the step's position; and whoever did a task's work
+//     never gives its verdict — a task whose every verdict holder worked on
+//     it says it is stuck, and so does a step at a vacant position;
+//   * `changes` sends a task back a step, `reject` ends it;
+//   * the older rows (a solo Task's) read as a one-off, and an amendment
+//     that waits for a verdict as a task at the Board;
+//   * the fold takes each row once.
+
+import "../core" as dna;
+
+const CHARTER: String = "Decides: it. May not: anything else. Cites: the code. Escalates: to the Board.";
+
+fn opened(title: String, definition: String, steps: String, assignee: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("title", title);
+    b.string_field("definition", definition);
+    b.string_field("steps", steps);
+    b.string_field("assignee", assignee);
+    b.string_field("repo", "api");
+    b.string_field("by", "ada");
+    b.end_object();
+    return b.result();
+}
+
+fn act(step: Int, action: String, verdict: String, by: String, as_: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("step", to_string(step));
+    b.string_field("action", action);
+    b.string_field("verdict", verdict);
+    b.string_field("by", by);
+    b.string_field("as", as_);
+    b.string_field("text", "");
+    b.end_object();
+    return b.result();
+}
+
+fn main() {
+    // ---- definitions: steps written once, normalized, written back
+    let d = dna::definition_steps_of(
+        "Implement @assignee work: Open a PR. ; Review @reviewer verdict: Only real blockers. ; Merge @lead work: Merge it.",
+    );
+    std::test::assert(d.ok, "the steps parse: " + d.why);
+    std::test::assert_eq_str(
+        d.steps,
+        "Implement\t$assignee\twork\tOpen a PR.\nReview\tposition:reviewer\tverdict\tOnly real blockers.\nMerge\tposition:lead\twork\tMerge it.\n",
+        "normalized",
+    );
+    std::test::assert_eq_str(
+        dna::definition_steps_text(d.steps),
+        "Implement @assignee work: Open a PR.; Review @reviewer verdict: Only real blockers.; Merge @lead work: Merge it.",
+        "and written back",
+    );
+    std::test::assert(
+        !dna::definition_steps_of("Do @lead maybe: x").ok,
+        "a step is work or a verdict",
+    );
+
+    // ---- a chart: lead (sam), reviewer (lee, kim), eng (ada, lee), design vacant
+    let j = dna::MemJournal { };
+    let scratch = dna::scratch_root("task-board");
+    let receipts = dna::FileReceipts { dir: scratch + "/r" };
+    let plan = dna::batch_plan(
+        j,
+        receipts,
+        "open board | " + CHARTER + "\nopen lead under board | " + CHARTER
+            + "\nopen reviewer under board | "
+            + CHARTER + "\nopen eng under lead | " + CHARTER + "\nopen design under lead | "
+            + CHARTER
+            + "\nfill lead sam\nfill reviewer lee\nfill reviewer kim\nfill eng ada\nfill eng lee\n"
+            + "define change | Change request | Implement @assignee work: Open a PR.; Review @reviewer verdict: Only real blockers.; Merge @lead work: Merge it.\n",
+    );
+    std::test::assert(plan.ok, "the chart and its definition plan: " + plan.why);
+    std::test::assert(
+        std::str::contains(plan.after, "defines task/change\n"),
+        "the chart lists the definition: " + plan.after,
+    );
+    std::test::assert(
+        !dna::batch_plan(j, receipts, "define bad | Bad | Do @nowhere work: x\n").ok,
+        "a definition's step is at a position the chart states",
+    );
+    j.append(0, "amendment.proposed", "a1", "{\"by\": \"ada\", \"approval\": \"self\"}");
+    j.append(1, "amendment.applied", "a1", dna::amendment_applied_body(plan, "self", "ada"));
+    let bodies = dna::record_graph_bodies(j, receipts);
+    std::test::assert_eq_str(
+        dna::definition_steps_in(bodies, "change"),
+        d.steps,
+        "the definition as the chart states it",
+    );
+    let defs = dna::definitions_json(bodies);
+    std::test::assert(
+        std::str::starts_with(defs, "[{\"name\": \"one-off\"")
+            && std::str::contains(defs, "\"name\": \"change\", \"title\": \"Change request\""),
+        "one-off first, then the organization's: " + defs,
+    );
+
+    // ---- a change request, run through its steps
+    j.append(
+        2,
+        "task.opened",
+        "t1",
+        opened("Fix the login loop", "change", d.steps, "position:eng"),
+    );
+    let board = dna::TaskBoard { };
+    board.catch_up(j);
+    let t = board.get("t1");
+    std::test::assert_eq_str(dna::board_column(t), "todo", "opened: To do");
+    std::test::assert_eq_str(
+        dna::board_step_position(t),
+        "position:eng",
+        "Implement is at the assignee",
+    );
+    std::test::assert(
+        len(dna::board_refusal(t, "sam", "position:lead", "take")) > 0,
+        "sam holds no eng",
+    );
+    std::test::assert_eq_str(
+        dna::board_refusal(t, "ada", "position:eng", "take"),
+        "",
+        "ada holds eng",
+    );
+    j.append(3, "task.step", "t1", act(0, "take", "", "ada", "position:eng"));
+    board.catch_up(j);
+    std::test::assert_eq_str(dna::board_column(board.get("t1")), "doing", "taken: Doing");
+    std::test::assert(
+        len(
+            dna::board_refusal(board.get("t1"), "lee", "position:eng position:reviewer", "done"),
+        ) > 0,
+        "the step is ada's",
+    );
+    j.append(4, "task.step", "t1", act(0, "done", "", "ada", "position:eng"));
+    board.catch_up(j);
+    let r = board.get("t1");
+    std::test::assert(r.step == 1 && dna::board_column(r) == "verdict", "Review: Awaiting verdict");
+    std::test::assert(
+        std::str::contains(
+            dna::board_refusal(r, "ada", "position:eng position:reviewer", "verdict"),
+            "can't give its verdict",
+        )
+            || len(dna::board_refusal(r, "ada", "position:eng", "verdict")) > 0,
+        "ada holds no reviewer",
+    );
+    std::test::assert_eq_str(
+        dna::board_refusal(r, "lee", "position:eng position:reviewer", "verdict"),
+        "",
+        "lee may",
+    );
+    std::test::assert_eq_str(dna::board_stuck(r, "lee kim"), "", "and so the task is not stuck");
+    // changes: back to Implement
+    j.append(5, "task.step", "t1", act(1, "verdict", "changes", "lee", "position:reviewer"));
+    board.catch_up(j);
+    std::test::assert(
+        board.get("t1").step == 0 && dna::board_column(board.get("t1")) == "todo",
+        "changes: back a step, open",
+    );
+    // a stale act on a step it left changes nothing
+    j.append(6, "task.step", "t1", act(1, "verdict", "approve", "kim", "position:reviewer"));
+    board.catch_up(j);
+    std::test::assert(board.get("t1").step == 0, "a stale verdict is no verdict");
+    // lee does the work this time: lee may no longer review it; kim may
+    j.append(7, "task.step", "t1", act(0, "done", "", "lee", "position:eng"));
+    board.catch_up(j);
+    let r2 = board.get("t1");
+    std::test::assert(
+        std::str::contains(
+            dna::board_refusal(r2, "lee", "position:eng position:reviewer", "verdict"),
+            "can't give its verdict",
+        ),
+        "separation of duties: "
+            + dna::board_refusal(r2, "lee", "position:eng position:reviewer", "verdict"),
+    );
+    std::test::assert_eq_str(dna::board_stuck(r2, "lee kim"), "", "kim still may");
+    std::test::assert(
+        std::str::contains(dna::board_stuck(r2, "lee"), "worked on this"),
+        "with lee the only reviewer, it is stuck, and says why",
+    );
+    j.append(8, "task.step", "t1", act(1, "verdict", "approve", "kim", "position:reviewer"));
+    j.append(9, "task.step", "t1", act(2, "done", "", "sam", "position:lead"));
+    board.catch_up(j);
+    let fin = board.get("t1");
+    std::test::assert(fin.status == "done" && dna::board_column(fin) == "done", "merged: Done");
+    let json = dna::board_task_json(fin, "sam");
+    std::test::assert(
+        std::str::contains(json, "\"definition\": \"change\"")
+            && std::str::contains(json, "\"what\": \"approve\"")
+            && std::str::contains(json, "\"links\": []"),
+        "the board read's task: " + json,
+    );
+
+    // ---- reject ends it; a vacant position is stuck
+    j.append(
+        10,
+        "task.opened",
+        "t2",
+        opened("Empty states", "one-off", dna::ONE_OFF_STEPS, "position:design"),
+    );
+    board.catch_up(j);
+    std::test::assert(
+        std::str::contains(dna::board_stuck(board.get("t2"), ""), "design is vacant"),
+        "a vacant position: " + dna::board_stuck(board.get("t2"), ""),
+    );
+    j.append(
+        11,
+        "task.step",
+        "t2",
+        "{\"action\": \"hand\", \"to\": \"position:eng\", \"by\": \"sam\"}",
+    );
+    board.catch_up(j);
+    std::test::assert_eq_str(
+        dna::board_step_position(board.get("t2")),
+        "position:eng",
+        "handed to eng",
+    );
+
+    // ---- the older rows read as a one-off; an amendment waiting is a task
+    j.append(12, "task.born", "p1", "Order chargers");
+    j.append(
+        13,
+        "task.handed",
+        "p1",
+        "{\"assignee\": \"position:lead\", \"position\": \"position:lead\", \"by\": \"ada\"}",
+    );
+    j.append(
+        14,
+        "task.reassigned",
+        "p1",
+        "{\"from\": \"position:lead\", \"to\": \"sam\", \"by\": \"sam\"}",
+    );
+    j.append(
+        15,
+        "amendment.proposed",
+        "a2",
+        "{\"by\": \"ada\", \"approval\": \"review\", \"deciders\": \"bo\", \"steps\": \"open\\tposition:ops\\t\\tx\\n\"}",
+    );
+    board.catch_up(j);
+    let p1 = board.get("p1");
+    std::test::assert(
+        p1.legacy
+            && p1.definition == "one-off"
+            && dna::board_column(p1) == "doing"
+            && p1.by == "sam",
+        "a solo Task taken: a one-off, Doing",
+    );
+    let a2 = board.get("amendment:a2");
+    std::test::assert(
+        a2.definition == "amendment" && dna::board_column(a2) == "verdict"
+            && dna::board_step_position(a2) == "position:board",
+        "an amendment waiting is a verdict task at the Board",
+    );
+    std::test::assert(
+        std::str::contains(dna::board_stuck(a2, "ada"), "who asked for it"),
+        "with only its asker on the Board it is stuck",
+    );
+    j.append(16, "amendment.applied", "a2", "{\"verdict\": \"approved\", \"by\": \"bo\"}");
+    board.catch_up(j);
+    std::test::assert_eq_str(board.get("amendment:a2").status, "done", "decided: Done");
+    std::test::assert_eq_int(board.folded, j.revision(), "each row taken once");
+
+    // ---- the example pack: five definitions an organization adopts
+    // the suite runs a fixture from a temporary directory and names the
+    // source tree in HALE_DNA_SOURCE
+    let src = if std::env::var_exists("HALE_DNA_SOURCE") {
+        std::env::var("HALE_DNA_SOURCE")
+    } else {
+        "."
+    };
+    let pack = std::io::fs::read_file(src + "/dna/nursery/packs/task-definitions.pack") or "";
+    std::test::assert(len(pack) > 0, "the pack is in the nursery");
+    let adopted = dna::batch_plan(
+        j,
+        receipts,
+        std::str::replace(
+            std::str::replace(std::str::replace(pack, "{lead}", "lead"), "{reviewer}", "reviewer"),
+            "{ops}",
+            "lead",
+        ),
+    );
+    std::test::assert(adopted.ok, "the pack plans: " + adopted.why);
+    std::test::assert(dna::amendment_steps_only(adopted.steps), "as an amendment");
+    let mut k = 0;
+    let mut names = "change-request bug release incident spike ";
+    while len(names) > 0 {
+        let sp = std::str::index_of(names, " ");
+        std::test::assert(
+            std::str::contains(adopted.after, "defines task/" + names[0..sp] + "\n"),
+            "it defines " + names[0..sp],
+        );
+        names = names[(sp + 1)..len(names)];
+        k = k + 1;
+    }
+    dna::scratch_done(scratch);
+}

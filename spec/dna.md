@@ -3354,6 +3354,70 @@ hand-off are the assignee's, a holder's of the position the Task is for or
 handed to, the opener's or the Board's, on a handed Task. No organization
 admits such a Task: it is the Ledger's rows and the people who work it.
 
+**Every task runs a definition (GH #2274, `dna/core/task_board.hl`,
+`dna/api/task_steps.hl`).** A definition is ordered steps, each with a
+name, a place (a position, or `$assignee`: the position the task is for),
+a kind (`work` or `verdict`) and a brief. Two are built in: `one-off`
+(one work step, "Do it", at the assignee) and `amendment` (one verdict
+step at the Board). Every other is the organization's: a graph node
+`definition:task/<name>` (`{kind: definition, name: task/<name>, title,
+steps}`, the steps `<name>\t<at>\t<kind>\t<brief>` a line) an amendment
+states with the chart step `define <name> | <title> | <Step> @<position
+| assignee> <work | verdict>: <brief>; …` (each place a position the
+chart states or the amendment opens; at most 32 steps; no `;` in a
+brief) and retires with `undefine <name>`; the chart lists it as
+`defines task/<name>`. The toolchain's nursery ships the example pack
+`task-definitions` (`change-request`: Implement, Review, Merge; `bug`:
+Triage, Fix, Verify; `release`: Freeze, Build, Announce; `incident`:
+Mitigate, Postmortem; `spike`: Investigate, Decide), its places the pack's
+`lead`, `reviewer` and `ops` parameters (`board` by default).
+A task stores its current step and that step's state in the Ledger:
+`task.opened` (`{title, definition, steps, assignee, repo, by}`, `steps`
+the definition's as it stood when the task opened, so a later amendment
+to the definition moves no running task) and `task.step` (`{step,
+action, verdict, by, as, to, text}`, `action` `take`, `handback`,
+`done`, `verdict` or `hand`). A `task.step` naming a step other than
+the current one changes nothing. `done` and an `approve` verdict open
+the next step or end the task `done`; `changes` reopens the step before;
+`reject` ends it `rejected`; `hand` moves the assignee position. The
+board's columns are a projection of that stored state, never a client's:
+`todo` (the step open), `doing` (taken), `verdict` (a verdict step,
+awaiting one) and `done` (ended). The board reads the older rows as
+tasks too — a solo Task's or intent planning's (`task.born`,
+`task.handed`, `task.reassigned`, `task.done`, `task.failed`) as a
+one-off, and an amendment awaiting its verdict (`amendment.proposed`,
+`approval: review`, until `amendment.applied` or `amendment.rejected`)
+as `amendment:<id>`, a task running `amendment`. The head keeps the
+board and feeds it the rows past the last it took, so no read replays
+the journal. **One rule authorizes a step:** whoever holds its position
+(as the record's roles say, local trust and a firm's seat included) may
+take it, hand it back, report it done or give its verdict. **Separation
+of duties:** whoever did a task's work steps never gives its verdict; a
+task whose every holder of the verdict's position did its work, or whose
+step is at a vacant position, says it is stuck and why, as does an
+amendment's task whose only Board holder asked for it. The head's rows:
+`Commands::open_task` with a `definition` (`one-off` or one the chart
+states) and a `repo` writes `task.opened` under an id `t<hex>` drawn
+from the caller and the request (refused `unknown_definition`, or
+`unknown_position`); with no definition it writes the solo rows above,
+which the board reads as a one-off. `Commands::take_task`,
+`Commands::complete_task` (`done`, taking it in the same call),
+`Commands::hand_back_task` (`{task_id}`) and `Commands::verdict_task`
+(`{request_id, task_id, verdict, text}`, `verdict` `approve`,
+`changes` or `reject`) act on a board task's current step under the
+rule, refusing with why (`code: refused`); a verdict on an amendment's
+task is the amendment's (`Commands::decide_amendment`; `changes` is
+refused). `Commands::hand_task` and `Commands::note_task` move and
+annotate one as they do a solo Task. A task of the older rows is acted on
+by the solo rows as before. `Commands::board` (`{limit}`, a read) answers
+`{ok, code, why, revision, tasks, definitions, me, my_positions}`:
+`tasks` the newest first, each `{id, title, definition, steps, step,
+step_name, step_kind, position, state, column, by, status, assignee,
+repo, opened_by, history, notes, stuck, links, amendment, legacy}`
+(`history` the steps done and verdicts given, `{step, name, by, as,
+what, text}`), and `definitions` the chart's, one-off first, each `{name,
+title, steps}`.
+
 The completion is judged against what the admission bound — the
 assignee (moved by `task.reassigned`), whether evidence is required,
 which practice — never against a practice in force later: a practice
@@ -5752,7 +5816,14 @@ The live half is memory's, projected from the record by the spine
   `command_record_head`) after its own keys. The receipt's `structure`
   branch reads `applied`, `review` (with `review_id` the amendment's id
   and `warning` its deciders) or `rejected`, and `why` what the
-  amendment needed. `Commands::amendments` lists the record's
+  amendment needed. `Commands::preview_amendment` (`AmendmentDraft { steps }`, a read)
+  answers what proposing the steps would do for the caller at the
+  Record's head, by the very admission `Commands::amend` runs and with
+  nothing landed: `AmendmentPreview { ok, code, kind, deciders, why,
+  pending, head, revision }`, `kind` `direct`, `review` or `refused`,
+  `deciders` who would decide it, `why` the reason in one sentence,
+  `pending` the amendment the same steps already await.
+  `Commands::amendments` lists the record's
   amendments, newest last: `{id, by, agent, steps, state, approval,
   deciders, why, decided_by, verdict}`. The Org read lists a position a
   pending amendment opens as `proposed`, with `amendment` its id.
@@ -5778,7 +5849,8 @@ The live half is memory's, projected from the record by the spine
   before, after, added, removed, unchanged, pending }`, the org chart's
   lines before and after and those the steps add, take out and keep, one
   a line (a position's fields as `sets <position> <field> <value>`), and
-  `pending` the Review the same steps await. A command is conditioned on
+  `pending` the Review the same steps await (for chart steps alone, the
+amendment they await). A command is conditioned on
   `record_head` (`stale_subject` once the Record moved). The habitat UI is
   a client of the generated surface (`hale api client --surface
   HeadCommands`), and wires its affordances to these members.

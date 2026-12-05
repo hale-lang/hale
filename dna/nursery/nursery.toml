@@ -77,3 +77,10 @@ repo = "toolchain:saplings/hale"
 revision = "embedded"
 digest = "sha256:495126fbfb6bf33bcc8471f79867f2c7bb1801810510c9b217cc06c40a68d1c1"
 packs = ["hale-organism"]
+
+[[pack]]
+name = "task-definitions"
+version = "1"
+path = "packs/task-definitions.pack"
+summary = "example task definitions: a change request, a bug, a release, an incident and a spike"
+params = { lead = "board", reviewer = "board", ops = "board" }

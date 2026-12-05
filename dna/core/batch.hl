@@ -19,6 +19,10 @@
 //   nursery <source>                    (a nursery the Board trusts for packs)
 //   set <name> <field> [<value>]        (a position's field, GH #2274; no value
 //                                        clears it: prompt, model, review, agents)
+//   define <name> | <title> | <steps>   (a task definition, GH #2274: steps are
+//                                        `<Step> @<position|assignee> <work|verdict>: <brief>`,
+//                                        `;` between them)
+//   undefine <name>
 //
 // `#` starts a comment, and blank lines are skipped. A name is a position's,
 // with or without its `position:` prefix. A practice or an idea `for` a
@@ -166,7 +170,7 @@ fn batch_count(lines: String) -> Int {
 fn dna_batch_verb(verb: String) -> Bool {
     return word_in(
         verb,
-        "assign unassign close move amend set merge split expose depend externalize internalize retire-practice nursery",
+        "assign unassign close move amend set define undefine merge split expose depend externalize internalize retire-practice nursery",
     );
 }
 
@@ -176,6 +180,10 @@ fn batch_usage(verb: String) -> String {
     if verb == "move" { return "move <name> under <node>"; }
     if verb == "amend" { return "amend <name> | <text>"; }
     if verb == "set" { return "set <name> prompt|model|review|agents [<value>]"; }
+    if verb == "define" {
+        return "define <name> | <title> | <Step> @<position|assignee> <work|verdict>: <brief>; …";
+    }
+    if verb == "undefine" { return "undefine <name>"; }
     if verb == "merge" { return "merge <name> into <name>"; }
     if verb == "split" { return "split <name> into <name> <name>"; }
     if verb == "expose" { return "expose <kind>:<node> as contract:<name>"; }
@@ -323,6 +331,37 @@ fn batch_steps(text: String) -> BatchPlan {
             out.steps = out.steps + "amend\t" + batch_position(name) + "\t" + text + "\n";
             continue;
         }
+        // GH #2274: a task definition, `define <name> | <title> | <steps>`
+        if std::str::starts_with(line, "define ") {
+            let rest_of = line[7..len(line)];
+            let b1 = std::str::index_of(rest_of, "|");
+            let tail = if b1 < 0 { "" } else { rest_of[(b1 + 1)..len(rest_of)] };
+            let b2 = std::str::index_of(tail, "|");
+            if b1 < 0 || b2 < 0 {
+                out.why = at + "a definition is written `" + batch_usage("define") + "`";
+                return out;
+            }
+            let name = std::str::trim(rest_of[0..b1]);
+            let title = std::str::trim(tail[0..b2]);
+            let steps = definition_steps_of(tail[(b2 + 1)..len(tail)]);
+            if !batch_word(name)
+                || std::str::contains(name, ":")
+                || name == "one-off"
+                || name == "amendment"
+            {
+                out.why = at
+                    + "a definition is named by one word, not `one-off` or `amendment` (built in)";
+                return out;
+            }
+            if len(title) == 0 || std::str::contains(title, "\t") {
+                out.why = at + "a definition has a title of one line";
+                return out;
+            }
+            if !steps.ok { out.why = at + steps.why; return out; }
+            out.steps = out.steps + "define\t" + name + "\t" + title + "\t"
+                + definition_steps_text(steps.steps) + "\n";
+            continue;
+        }
         // GH #2274: `set <name> <field> [<value>]`, the value the rest of
         // the line (a prompt is text); no value clears the field
         if std::str::starts_with(line, "set ") {
@@ -361,6 +400,10 @@ fn batch_steps(text: String) -> BatchPlan {
                 return out;
             }
             out.steps = out.steps + verb + "\t" + batch_position(a1) + "\t" + a3 + "\n";
+            continue;
+        }
+        if verb == "undefine" && n == 2 && batch_word(a1) {
+            out.steps = out.steps + "undefine\t" + a1 + "\n";
             continue;
         }
         if verb == "close" && n == 2 {
@@ -581,6 +624,17 @@ fn org_chart(j: Journal, receipts: Receipts) -> String {
         if std::str::starts_with(id, "seed:") { lines = lines + "part " + id + "\n"; }
     }
     lines = lines + batch_meets_lines(record_graph_bodies(j, receipts));
+    // GH #2274: the task definitions the chart states
+    rest = g.nodes;
+    while len(rest) > 1 {
+        let body = rest[1..len(rest)];
+        let nl = std::str::index_of(body, "\n");
+        let id = body[0..nl];
+        rest = body[nl..len(body)];
+        if std::str::starts_with(id, "definition:task/") {
+            lines = lines + "defines " + id[11..len(id)] + "\n";
+        }
+    }
     // the practices in force, by name
     rest = named;
     while len(rest) > 1 {
@@ -849,6 +903,31 @@ fn batch_plan(j: Journal, receipts: Receipts, text: String) -> BatchPlan {
                 st.why = "`amend " + p + "`: it says that already";
             }
             else { st = plan_amend(st, bodies, p, q); }
+        } else if verb == "define" {
+            let steps = definition_steps_of(batch_field(step, 3)).steps;
+            let mut rest_steps = steps;
+            while len(rest_steps) > 0 && len(st.why) == 0 {
+                let nl2 = std::str::index_of(rest_steps, "\n");
+                let at_ = batch_field(rest_steps[0..nl2], 1);
+                rest_steps = rest_steps[(nl2 + 1)..len(rest_steps)];
+                if at_ != "$assignee" && !chart_has(st.after, "position " + at_) {
+                    st.why = "`define " + p + "`: a step is at " + at_
+                        + ", no position the graph states or the batch opens";
+                }
+            }
+            if len(st.why) == 0 {
+                let id = "definition:task/" + p;
+                st.order = st.order + "node\t" + id + "\t" + definition_body(p, q, steps) + "\n";
+                st.after = chart_without(st.after, "defines task/" + p);
+                st.after = st.after + "defines task/" + p + "\n";
+            }
+        } else if verb == "undefine" {
+            if !chart_has(st.after, "defines task/" + p) {
+                st.why = "`undefine " + p + "`: no such definition";
+            } else {
+                st.order = st.order + "retire\tdefinition:task/" + p + "\n";
+                st.after = chart_without(st.after, "defines task/" + p);
+            }
         } else if verb == "set" {
             let value = batch_field(step, 3);
             let now = chart_with(st.after, "sets " + p + " " + q + " ");
@@ -2197,7 +2276,7 @@ fn batch_summary(steps: String) -> String {
         return named;
     }
     let mut out = "";
-    let mut verbs = "open amend set move fill vacate practice idea retire-practice nursery assign unassign close merge split expose depend externalize internalize ";
+    let mut verbs = "open amend set define undefine move fill vacate practice idea retire-practice nursery assign unassign close merge split expose depend externalize internalize ";
     while len(verbs) > 0 {
         let sp = std::str::index_of(verbs, " ");
         let v = verbs[0..sp];
@@ -2224,6 +2303,7 @@ fn batch_step_words(step: String) -> String {
     if verb == "vacate" { return "vacate " + a + " (" + b + ")"; }
     if verb == "move" { return "move " + a + " under " + b; }
     if verb == "amend" { return "describe " + a; }
+    if verb == "define" { return "define " + a; }
     if verb == "set" {
         let v = batch_field(step, 3);
         return "set " + a + " " + b + (if len(v) > 0 { " to " + v } else { " to nothing" });
@@ -2282,6 +2362,9 @@ fn batch_text(steps: String) -> String {
             out = out + "move " + batch_field(step, 1) + " under " + batch_field(step, 2) + "\n";
         } else if verb == "amend" {
             out = out + "amend " + batch_field(step, 1) + " | " + batch_field(step, 2) + "\n";
+        } else if verb == "define" {
+            out = out + "define " + batch_field(step, 1) + " | " + batch_field(step, 2) + " | "
+                + batch_field(step, 3) + "\n";
         } else if verb == "set" {
             let v = batch_field(step, 3);
             out = out + "set " + batch_field(step, 1) + " " + batch_field(step, 2)

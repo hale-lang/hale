@@ -339,8 +339,11 @@ the [Knowledge commands](#knowledge-commands).
 | `OrganizationPropose` | `Commands::propose_organization` | `OrganizationProposal { request_id, source_head, module_digest, dependency_source, dependency_digest, record_head, source_text, rationale }` | `owner` |
 | `TaskCreate` | `Commands::create_task` | `TaskCreation { request_id, record_head, outcome, to, kind }` | any authenticated peer |
 | `TaskReassign` | `Commands::reassign_task` | `TaskReassignment { request_id, task_id, assignment_digest, assignee, to }` | `owner` |
-| `TaskOpen` | `Commands::open_task` | `TaskOpen { request_id, outcome, position }`, answered `TaskAct` (below) | a person of the record |
-| `TaskTake` | `Commands::take_task` | `TaskTake { task_id }`, answered `TaskAct` | a person of the record |
+| `TaskOpen` | `Commands::open_task` | `TaskOpen { request_id, outcome, position, definition, repo }`, answered `TaskAct` (below); a `definition` (`one-off` or one the chart states) opens a task that runs it (`task.opened`), none writes the solo rows | a person of the record |
+| `TaskTake` | `Commands::take_task` | `TaskTake { task_id }`, answered `TaskAct`; a board task's current step, under the one rule | a person of the record |
+| `TaskHandBack` | `Commands::hand_back_task` | `TaskTake { task_id }`, answered `TaskAct`: the step the caller took, open again | a person of the record (who took it) |
+| `TaskVerdict` | `Commands::verdict_task` | `TaskVerdict { request_id, task_id, verdict, text }` (`approve`, `changes`, `reject`), answered `TaskAct`; on an amendment's task, the amendment's verdict | a person of the record (holding the step's position, who did none of its work) |
+| `Board` | `Commands::board` | `BoardAsk { limit: Int = 500 }`, answered `Board { ok, code, why, revision, tasks, definitions, me, my_positions }` (below) | any authenticated peer |
 | `TaskNote` | `Commands::note_task` | `TaskNote { task_id, text }`, answered `TaskAct` | a person of the record |
 | `TaskHand` | `Commands::hand_task` | `TaskHand { task_id, position }`, answered `TaskAct` | a person of the record |
 | `TaskDone` | `Commands::complete_task` | `TaskDone { task_id, text }`, answered `TaskAct` | a person of the record |
@@ -354,6 +357,7 @@ the [Knowledge commands](#knowledge-commands).
 | `CommandLookup` | `Commands::lookup` | `Lookup { request_id }` | any authenticated peer |
 | `Amend` | `Commands::amend` | `Amendment { request_id, record_head, steps }` (chart steps, one a line; below) | `position` |
 | `AmendmentDecide` | `Commands::decide_amendment` | `AmendmentVerdict { request_id, record_head, amendment, verdict, comment }` (`verdict` `approve` or `reject`) | `position` (and, checked by the head, a person on the Board other than the one who asked) |
+| `AmendmentPreview` | `Commands::preview_amendment` | `AmendmentDraft { steps }` (as `Amend` takes them), answered `AmendmentPreview { ok, code, kind, deciders, why, pending, head, revision }` (below); writes nothing | any authenticated peer |
 | `Amendments` | `Commands::amendments` | `AmendmentsAsk { limit: Int = 50 }`, answered `Amendments { ok, why, revision, amendments }` (below) | any authenticated peer |
 | `PositionOpen` | `Commands::open_position` | `PositionOpening { request_id, record_head, position, text, mandate, under }` (an amendment's `open`) | `position` |
 | `HoldFill` | `Commands::fill` | `HoldFill { request_id, record_head, position, holder }` (an amendment's `fill`; an organization's member keeps `hold.requested`) | `position` |
@@ -362,7 +366,7 @@ the [Knowledge commands](#knowledge-commands).
 
 The caller is the socket peer: `dna.unix.member` maps its uid to a
 person, and rows record `local/<person>`. `TaskCreate`,
-`CommandLookup`, `BatchPreview` and `Amendments` need no role — any authenticated peer may call them; so do the surface's reads the face draws its screens from, `Commands::index`, `Commands::org` (the org chart: the graph's positions, stated and proposed, with what each sits under, holds and signs) and `Commands::tasks` (the handed Tasks, from the record and its Ledger as one), which the face calls through the same `POST …/commands` relay as `Index`, `Org` and `Tasks`;
+`CommandLookup`, `BatchPreview`, `Amendments` and `Board` need no role — any authenticated peer may call them; so do the surface's reads the face draws its screens from, `Commands::index`, `Commands::org` (the org chart: the graph's positions, stated and proposed, with what each sits under, holds and signs) and `Commands::tasks` (the handed Tasks, from the record and its Ledger as one), which the face calls through the same `POST …/commands` relay as `Index`, `Org` and `Tasks`;
 the other calls are refused `unauthorized` (naming what the row requires)
 unless the mapped person holds the named role. Every reply is a `CommandReply { ok, code, application_id, head,
 revision, receipt }`, its receipt exactly what an HTTP command receipt
@@ -401,6 +405,18 @@ is their person, and `agent` when the call came over MCP.
   two-person rule while fewer than two persons hold the Board is refused.
 - No person on the Board: refused.
 
+**Before proposing, a client asks what proposing would do:**
+`Commands::preview_amendment { steps }` runs the very admission
+`Commands::amend` runs (`ops::amendment_admission`), for this caller (their
+agent when over MCP), at the Record's head as captured, and lands nothing.
+`kind` is `direct` (it would apply at once), `review` (it would wait for one
+of `deciders`, space-separated) or `refused`; `why` is the reason in one
+sentence (what the amendment needs, or why it would be refused: the plan, a
+fill's check, no person on the Board, a two-person rule); `pending` names the
+amendment the same steps already await (then `kind` is `refused`); `head`
+and `revision` are the Record it was judged at, and `code` is `""` when the
+Record was read.
+
 `Commands::decide_amendment { amendment, verdict: "approve" | "reject" }`
 is given by a person holding the Board when they give it, never the one
 who asked (a person may decide what their agent asked), and never by an
@@ -414,6 +430,29 @@ it (the Org read, roles, memory, `hale dna chart`). A refusal is a receipt
 still awaiting a verdict are answered `already_proposed` with that
 amendment's id. A command is conditioned on `record_head`
 (`stale_subject` once the Record moved).
+
+**Every task runs a definition** (GH #2274, `task_steps.hl`). A definition
+is ordered steps, each at a position or `$assignee` and each `work` or a
+`verdict`: the built-in `one-off` (one work step at the assignee), the
+built-in `amendment` (one verdict at the Board), or one an amendment
+`define`s (the nursery's `task-definitions` pack adopts five). A task
+stores its current step and its state (`task.opened`, `task.step` in the
+Ledger), and one rule authorizes a step: hold its position; whoever did a
+task's work never gives its verdict. `TaskAct.state` is the task's
+column after the act (`todo`, `doing`, `verdict`, `done`), `assignee` who
+took the step, `position` the step's; a refusal is `ok: false`, `code:
+"refused"` and `why`. `Commands::board` is the read: `tasks` a JSON array,
+newest first, of `{ id, title, definition, steps, step, step_name,
+step_kind, position, state, column, by, status, assignee, repo,
+opened_by, history, notes, stuck, links, amendment, legacy }` — `steps`
+`[{name, at, kind, brief}]`, `column` `todo`/`doing`/`verdict`/`done`,
+`status` `active`/`done`/`rejected`/`failed`, `history` `[{step, name,
+by, as, what, text}]`, `stuck` why no one can act ("" when someone can),
+`links` the forge items its steps made (`[]` until they make any), and
+`legacy` true for a task of the solo or intent rows, read as a one-off;
+an amendment awaiting a verdict is the task `amendment:<id>`.
+`definitions` is `[{name, title, steps}]`, one-off first; `me` and
+`my_positions` who asks.
 
 `Commands::amendments { limit }` is a read: the record's amendments, newest
 last, `amendments` a JSON array of `{ id, by, agent, steps, state,
@@ -445,7 +484,9 @@ it there (else `why`), `code` is `""` when the Record was read; `before` and
 `after` are the org chart's lines (`position <id>`, `mandate <id>`,
 `holds <id> <holder>`, `sets <id> <field> <value>`, `practice <name>`), `added`/`removed`/`unchanged`
 the lines it changes and keeps, and `pending` the Review the same steps
-still await. It writes nothing and asks nothing of a provider, so the
+still await (for steps that are chart steps alone, the amendment they
+await; `Commands::preview_amendment` says what proposing them would do). It
+writes nothing and asks nothing of a provider, so the
 standalone head answers it too; a UI previews, then applies with the
 `head` the preview names as `record_head`. It lives on `HeadCommands`
 rather than the HTTP reads because a client of the generated surface — a
