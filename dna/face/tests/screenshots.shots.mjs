@@ -32,7 +32,7 @@ const VIEWS = [
   ['chart-draft', 'org', 'position:lead', async page => {
     const insp = page.getByRole('complementary', { name: 'Inspector' });
     await insp.getByRole('button', { name: 'Model role', exact: true }).click();
-    await insp.getByRole('combobox', { name: 'model role' }).fill('think.deep');
+    await insp.getByRole('combobox', { name: 'model role' }).fill('think.standard');
     await insp.getByRole('button', { name: 'Add to amendment' }).click();
     await insp.getByRole('button', { name: '+ Position under', exact: true }).click();
     await insp.getByRole('textbox', { name: 'name' }).fill('support');

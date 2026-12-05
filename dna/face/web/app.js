@@ -622,7 +622,7 @@ function draftPanel() {
   if (check.error) { panel.append(el("div", { class: "receipt refused" }, check.error)); return panel; }
   const p = check.preview;
   if (!p.ok) {
-    panel.append(el("div", { class: "verdict blocked" }, el("b", {}, "This draft can't be applied"), p.why || p.code || "refused"),
+    panel.append(el("div", { class: "verdict blocked", role: "status", "aria-label": "Approval" }, el("b", {}, "This draft can't be applied"), p.why || p.code || "refused"),
       el("div", { class: "actions" }, el("button", { type: "button", onclick: discardDraft }, "Discard")));
     return panel;
   }
