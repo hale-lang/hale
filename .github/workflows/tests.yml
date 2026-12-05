@@ -2,10 +2,11 @@ name: tests
 
 # Runs the workspace test suite on every pull request targeting
 # main and on every push to main. A pull request runs the compiler
-# suites (quick, codegen, the sanitizers); the DNA and face jobs only
-# when its diff reaches DNA (`scope.dna`), the cli jobs only when it
-# reaches the cli family or DNA (`scope.cli`), both from
-# scripts/ci-scope.sh; parity and cross never. The merge group runs
+# suites (quick, codegen, the sanitizers); the DNA job only when its
+# diff reaches DNA (`scope.dna`), the face jobs only when it reaches the
+# face or DNA (`scope.face`), the cli jobs only when it reaches the cli
+# family or DNA (`scope.cli`), all from scripts/ci-scope.sh; parity and
+# cross never. The merge group runs
 # every job, and so does a push to main whatever its diff, so a change
 # is tested whole before it lands and a stack is tested as the
 # combination it becomes. Linux-only at v1; the macos
@@ -132,10 +133,13 @@ jobs:
       # binary, and `quick` + `docs` run exactly those.
       code: ${{ steps.classify.outputs.substrate }}
       # Whether the diff reaches DNA (its tree, its host code, what its
-      # jobs run) and whether it reaches the cli family or DNA
-      # (scripts/ci-scope.sh lists the paths): the DNA and face jobs,
-      # and the cli jobs, run on a pull request only when these are true.
+      # jobs run), whether it reaches the face (its browser app and
+      # tests) or DNA, and whether it reaches the cli family or DNA
+      # (scripts/ci-scope.sh lists the paths): the DNA job, the face
+      # jobs and the cli jobs run on a pull request only when these are
+      # true. A face-only diff runs the face jobs and not the DNA suite.
       dna: ${{ steps.classify.outputs.dna }}
+      face: ${{ steps.classify.outputs.face }}
       cli: ${{ steps.classify.outputs.cli }}
       # The diff only touches the README and its art (assets/): no test
       # job runs, on a pull request, in the merge queue or on main's push.
@@ -154,10 +158,10 @@ jobs:
             verdict="$(bash scripts/ci-scope.sh "${{ github.event.merge_group.base_sha }}" HEAD)"
             if printf '%s\n' "$verdict" | grep -qx 'assets=true'; then
               echo "merge group only touches README art: no test job runs"
-              { echo "substrate=false"; echo "dna=false"; echo "cli=false"; echo "assets=true"; } >> "$GITHUB_OUTPUT"
+              { echo "substrate=false"; echo "dna=false"; echo "cli=false"; echo "assets=true"; echo "face=false"; } >> "$GITHUB_OUTPUT"
             else
               echo "merge group: every job runs"
-              { echo "substrate=true"; echo "dna=true"; echo "cli=true"; echo "assets=false"; } >> "$GITHUB_OUTPUT"
+              { echo "substrate=true"; echo "dna=true"; echo "cli=true"; echo "assets=false"; echo "face=true"; } >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
@@ -194,7 +198,7 @@ jobs:
           else
             echo "substrate=true" >> "$GITHUB_OUTPUT"
           fi
-          printf '%s\n' "$verdict" | grep -E '^(dna|cli|assets)=' >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$verdict" | grep -E '^(dna|cli|assets|face)=' >> "$GITHUB_OUTPUT"
 
   # Every CHANGELOG fragment (unreleased/<pr>.md) declares its breaking
   # changes: a `Breaking: none` line or a `### Breaking` heading with a
@@ -1102,7 +1106,9 @@ jobs:
   # has no observer, so neither job builds iris (fuse-hl). Their own
   # jobs, on the same build the dna partitions make, so their minutes
   # never sit on the critical path of a partition that is already the
-  # longest.
+  # longest. On a pull request they run when the diff reaches the face
+  # or DNA (`scope.face`): a face-only diff runs them and not the DNA
+  # suite.
   #
   # Each job builds the API and the head for itself rather than one
   # handing its builds to the other. A hand-off (an artifact, or a cache
@@ -1115,7 +1121,7 @@ jobs:
   face-api:
     name: face (DNA API + head)
     needs: scope
-    if: needs.scope.outputs.assets != 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.dna == 'true')
+    if: needs.scope.outputs.assets != 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.face == 'true')
     runs-on: ubuntu-24.04
     # GH #985: the API's Knowledge tests migrate a record into this
     # Postgres with the owner's DSN and read it as the head; without it
@@ -1311,7 +1317,7 @@ jobs:
   face-browser:
     name: face (browser, ${{ matrix.shard }}/2)
     needs: scope
-    if: needs.scope.outputs.assets != 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.dna == 'true')
+    if: needs.scope.outputs.assets != 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.face == 'true')
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
