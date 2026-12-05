@@ -123,3 +123,42 @@ export async function openToyTasks(page, service) {
   const refused = replies.filter(r => !r.reply || r.reply.ok === false);
   if (refused.length) throw new Error('the toy org\'s tasks were refused:\n' + refused.map(r => `${r.call} ${r.outcome}: ${JSON.stringify(r.reply)}`).join('\n'));
 }
+
+// The toy org's own definitions, as the prototype's: `[name, title, steps]`,
+// the steps as an amendment's `define` writes them.
+export const TOY_DEFINITIONS = [
+  ['change-request', 'Change request', 'Implement @assignee work: Open a PR.; Review @reviewer verdict: Only real blockers.; Merge @lead work: Merge it.'],
+  ['bug', 'Bug', 'Triage @lead work: Reproduce it and say how bad.; Fix @assignee work: Fix it, with a test.; Verify @reviewer verdict: Check the fix.'],
+];
+// Tasks that run them: `[title, definition, position, repo]`.
+export const TOY_RUNS = [
+  ['Rate-limit the public API', 'change-request', 'engineer-backend', 'api'],
+  ['Dark mode for settings', 'change-request', 'engineer-frontend', 'web'],
+  ['Login fails on Safari', 'bug', 'engineer-frontend', 'web'],
+  ['Disk fills on the build runner', 'bug', 'ops', 'infra'],
+];
+
+// Through the composed head, which writes amendments: you, the Board's only
+// person, state the definitions and put Sam on the Board in one amendment
+// (applied directly); the tasks above are opened; then Kim's fill of the
+// Designer waits for Sam's verdict.
+export async function amendToyOrg(page, service) {
+  const replies = await page.evaluate(async ([path, defs, runs]) => {
+    const headNow = async () => (await (await fetch('/api/hale/v1/applications', { credentials: 'same-origin' })).json()).source.record_head;
+    const call = async (name, payload) => (await fetch(path + '/commands', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Hale-Command': '1' },
+      body: JSON.stringify({ call: name, payload }) })).json();
+    const amend = async steps => call('Amend', { request_id: 'toy-' + crypto.randomUUID(), record_head: await headNow(), steps });
+    const out = [await amend(defs.map(([n, t, s]) => `define ${n} | ${t} | ${s}\n`).join('') + 'fill position:board sam\n')];
+    for (const [title, definition, position, repo] of runs) {
+      out.push(await call('TaskOpen', { request_id: 'toy-' + crypto.randomUUID(), outcome: title, position: 'position:' + position, definition, repo }));
+    }
+    out.push(await amend('fill position:designer kim\n'));
+    return out;
+  }, [service.apiPath, TOY_DEFINITIONS, TOY_RUNS]);
+  const state = r => r && r.receipt && (r.receipt.structure || r.receipt).state;
+  const opened = replies.slice(1, -1);
+  if (state(replies[0]) !== 'applied' || state(replies[replies.length - 1]) !== 'review' || opened.some(r => !r || r.ok === false)) {
+    throw new Error('the toy org\'s amendments: ' + JSON.stringify(replies));
+  }
+}

@@ -66,7 +66,10 @@ const S = {
   // who is signed in, as the Tasks read says: the person, the positions
   // they hold and whether they hold the Board; the board shows their Tasks
   // unless they ask for everyone's
-  seat: { me: "", positions: [], board: false }, everyone: false,
+  seat: { me: "", positions: [], board: false },
+  // the board the head keeps (`Board`), its filters, the cards whose steps
+  // are open, and whether Done shows more than its last five
+  board: null, bf: { who: "all", def: "all", q: "" }, openCards: new Set(), showDone: false,
   // the amendment being drafted: its steps, the step form open on the
   // selected position, and the head's check of the draft as it stands
   draft: [], form: null, draftCheck: null, amendments: null,
@@ -98,7 +101,7 @@ function el(tag, attrs, ...children) {
     else if (k === "text") n.textContent = v;
     else n.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) {
+  for (const c of children.flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;
     n.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
@@ -176,6 +179,10 @@ async function loadAll() {
     read(S.app, "dna/reviews?limit=100").then(x => { S.reviews = x.data.items; }, e => { S.errors.reviews = e; }),
     read(S.app, "dna/practices?limit=100").then(x => { S.practices = x.data.items; }, e => { S.errors.practices = e; }),
     readTasks().then(x => { S.tasks = x; }, e => { S.errors.tasks = e; }),
+    // the board: every task with the definition it runs and where it stands
+    (S.calls.has("Board") ? command(S.app, "Board", { limit: 500 }).then(x => {
+      S.board = x && x.ok ? { tasks: parseList(x.tasks), definitions: parseList(x.definitions), me: x.me || "", positions: String(x.my_positions || "").split(" ").filter(Boolean) } : null;
+    }, () => { S.board = null; }) : Promise.resolve()),
     // the record's amendments, those waiting for a verdict among them
     (S.calls.has("Amendments") ? command(S.app, "Amendments", { limit: 100 }).then(x => { S.amendments = x && x.ok ? parseList(x.amendments) : []; }, () => { S.amendments = []; }) : Promise.resolve()),
   ];
@@ -246,7 +253,7 @@ async function readNodeRelations(id) {
 
 // ---- the organization: positions from the index, mandates from knowledge ----
 
-function parseList(s) { try { const v = JSON.parse(s || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+function parseList(s) { if (Array.isArray(s)) return s; try { const v = JSON.parse(s || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
 
 // Positions as a tree. A position `a/b` sits under the position `a` when
 // the record states one, else under the part `a`; a bare name sits under the
@@ -329,7 +336,7 @@ function avatar(h) {
 }
 
 // The steps waiting on a position: the open Tasks handed to it or at it.
-function openAt(id) { return (S.tasks || []).filter(t => isOpen(t) && (t.assignee === id || t.position === id)).length; }
+function openAt(id) { return boardTasks().filter(t => active(t) && t.position === id).length; }
 
 // A grafted organism's face, entered signed in: the head's route hands a
 // visitor signed in here into that face with its own launch token.
@@ -621,16 +628,19 @@ function draftPanel() {
   const lines = [...(p.added || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono add" }, "+ " + l)),
                  ...(p.removed || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono del" }, "- " + l))];
   panel.append(el("div", { class: "preview" }, el("div", { class: "diff" }, ...(lines.length ? lines : [el("div", { class: "note" }, "this changes nothing")]))));
-  // whose approval it needs, as the head judges it on the chart before the change
-  const need = p.need || "";
-  const deciders = String(p.deciders || "").split(" ").filter(Boolean);
+  // whose approval it needs, as the head judges it for the person asking on
+  // the chart before the change: applies directly, goes to review (and who
+  // decides), or refused, with the reason
+  const v = approvalOf(check);
+  const need = v.kind;
   panel.append(need
-    ? el("div", { class: "verdict " + need, role: "status" },
-        el("b", {}, need === "direct" ? "Applies directly" : need === "review" ? "Goes to review" : "Can't be approved"),
-        p.need_why || "",
-        need === "review" && deciders.length ? el("div", { class: "deciders" }, "Decided by ", deciders.map(d => el("span", { class: "holder" }, avatar(d), holderName(d)))) : "")
-    : el("div", { class: "verdict", role: "status" }, el("b", {}, "Approval"), "The head says whether it applies directly or goes to review when it is submitted."));
-  if (p.pending) panel.append(el("p", { class: "note" }, "The same steps already wait for a verdict: ", el("span", { class: "mono" }, p.pending)));
+    ? el("div", { class: "verdict " + need, role: "status", "aria-label": "Approval" },
+        el("b", {}, need === "direct" ? "Applies directly" : need === "review" ? "Goes to review" : "Can't be applied"),
+        v.why || "",
+        need === "review" && v.deciders.length ? el("div", { class: "deciders" }, "Decided by ", v.deciders.map(d => el("span", { class: "holder" }, avatar(d), nameOrYou(d)))) : "")
+    : el("div", { class: "verdict", role: "status", "aria-label": "Approval" }, el("b", {}, "Approval"), "This head does not say before submitting whether the draft applies directly or goes to review."));
+  const pending = (check.approval && check.approval.pending) || p.pending;
+  if (pending) panel.append(el("p", { class: "note" }, "The same steps already wait for a verdict: ", el("span", { class: "mono" }, pending)));
   const out = el("div", {});
   panel.append(el("div", { class: "actions" },
     need === "blocked" || !lines.length ? "" : el("button", { type: "button", class: "primary", onclick: () => submitDraft(out, text) }, need === "direct" ? "Apply amendment" : "Propose amendment"),
@@ -638,13 +648,32 @@ function draftPanel() {
   return panel;
 }
 
+// The head's approval answer for the draft (`AmendmentPreview`), or, from
+// a head without that read, what its `BatchPreview` says of it: `kind`
+// direct, review or blocked ("" when the head says nothing), who decides
+// and why.
+function approvalOf(check) {
+  const a = check.approval || check.preview || {};
+  const raw = String(a.kind || a.need || "");
+  const kind = raw === "refused" || raw === "blocked" ? "blocked" : raw === "direct" || raw === "review" ? raw : "";
+  const deciders = String(a.deciders || a.decided_by || "").split(/[\s,]+/).filter(Boolean);
+  return { kind, deciders, why: a.why || a.reason || a.need_why || "" };
+}
+function nameOrYou(who) { const me = S.seat.me || (S.principal && S.principal.name) || ""; return who === me ? "You" : holderName(who); }
+
 function discardDraft() { S.draft = []; S.draftCheck = null; render(); }
 
 // Checks the draft against the record's head, then redraws the draft
 // alone, so a form being typed in is left as it is.
 async function checkDraft(text) {
   let check;
-  try { check = { text, preview: await command(S.app, "BatchPreview", { steps: text }) }; }
+  try {
+    const [preview, approval] = await Promise.all([
+      command(S.app, "BatchPreview", { steps: text }),
+      S.calls.has("AmendmentPreview") ? command(S.app, "AmendmentPreview", { steps: text }).catch(e => ({ ok: false, why: errorText(e) })) : Promise.resolve(null),
+    ]);
+    check = { text, preview, approval };
+  }
   catch (e) { check = { text, error: errorText(e) }; }
   if (draftText() !== text) return;
   S.draftCheck = check;
@@ -795,53 +824,301 @@ function receiptWhy(reply) {
   return why ? el("div", { class: "note" }, why) : "";
 }
 
-// ---- the board: reviews and handed tasks as columns ---------------------
+// ---- the board: every task runs a definition (GH #2274) -----------------
+//
+// The head keeps the board (`Board`): each task with the definition it
+// runs, the step it stands at and that step's state, so the columns are a
+// projection of what the record stores, never worked out here. To do (the
+// step open), Doing (taken), Awaiting verdict (a verdict step), Done.
+// One rule authorizes a step: hold its position. The buttons a card offers
+// follow it for whoever is signed in; the head is the authority, and says
+// why when it refuses.
 
-function renderBoard(main) {
-  const reviews = S.reviews || [];
-  const tasks = (S.tasks || []).filter(t => S.everyone || mineTask(t));
-  // The lanes a person expects of a board. The record's words map onto
-  // them: a Task handed to nobody is backlog, handed to someone is to do,
-  // one its assignee took, in a transfer or waiting on something is in progress, a Review
-  // the Board has not decided is in review, and a decided Task or a settled
-  // Review is done.
-  const open = t => !["done", "delivered", "decided", "refused", "retired"].includes(t.state);
-  const inProgress = t => open(t) && (t.taken || t.state.startsWith("transfer") || !!t.waiting);
-  const columns = [
-    { key: "backlog", title: "Backlog", items: tasks.filter(t => open(t) && !inProgress(t) && !t.assignee).map(taskCard), unavailable: S.errors.tasks },
-    { key: "todo", title: "To do", items: tasks.filter(t => open(t) && !inProgress(t) && t.assignee).map(taskCard), unavailable: S.errors.tasks },
-    { key: "doing", title: "In progress", items: tasks.filter(inProgress).map(taskCard), unavailable: S.errors.tasks },
-    { key: "review", title: "In review", items: reviews.filter(r => r.state === "pending").map(reviewCard) },
-    { key: "done", title: "Done", items: [
-      ...tasks.filter(t => !open(t)).map(taskCard),
-      ...reviews.filter(r => r.state === "settled").slice().reverse().slice(0, 40).map(reviewCard),
-    ], unavailable: S.errors.tasks && !reviews.some(r => r.state === "settled") ? S.errors.tasks : null },
-  ];
-  const pending = reviews.filter(r => r.state === "pending");
-  const board = el("div", { class: "board", role: "list" }, columns.map(c => el("section", { class: "column", role: "listitem", "aria-label": c.title },
-    el("header", {}, el("h2", {}, c.title), el("span", { class: "n" }, c.unavailable ? "" : String(c.items.length)),
-      c.key === "review" && pending.length > 1 && S.calls.has("ReviewVerdict") ? approveAll(pending) : ""),
-    c.unavailable ? el("div", { class: "empty", title: errorText(c.unavailable) }, "tasks are not readable from this head yet (", c.unavailable.code, ")")
-      : c.items.length ? el("ul", { class: "cards" }, c.items) : el("div", { class: "empty" }, "nothing here"),
-  )));
-  const current = S.route.id;
-  const insp = el("aside", { class: "panel insp", "aria-label": "Inspector" });
-  const review = reviews.find(r => r.id === current);
-  const task = tasks.find(t => t.id === current);
-  if (review) insp.append(reviewInspector(review));
-  else if (task) insp.append(taskInspector(task));
-  else insp.append(el("h2", {}, "Select a card"), el("p", { class: "note" }, "A card is a task someone is doing, or a change waiting for approval. Click one to see it."));
-  // the lanes take the width; the selected card opens beneath them
-  const toggle = el("div", { class: "seg", role: "group", "aria-label": "Whose tasks" },
-    el("button", { type: "button", "aria-pressed": String(!S.everyone), onclick: () => { S.everyone = false; render(); } }, "My tasks"),
-    el("button", { type: "button", "aria-pressed": String(S.everyone), onclick: () => { S.everyone = true; render(); } }, "Everyone's"));
-  main.append(el("div", { class: "board-screen" },
-    el("div", { class: "board-bar" }, S.calls.has("TaskOpen") ? newTaskForm() : "", toggle),
-    el("div", { class: "board-wrap" }, board), insp));
+const COLUMNS = [["todo", "To do"], ["doing", "Doing"], ["verdict", "Awaiting verdict"], ["done", "Done"]];
+
+// The board's tasks: the head's, or, from a head without the `Board` read,
+// the handed Tasks read as one-offs.
+function boardTasks() {
+  if (S.board) return S.board.tasks;
+  return (S.tasks || []).map(t => {
+    const open = isOpen(t);
+    const pos = t.position || (isPosition(t.assignee) ? t.assignee : "");
+    return {
+      id: t.id, title: t.outcome || t.id, definition: "one-off", steps: [{ name: "Do it", at: "$assignee", kind: "work", brief: "" }],
+      step: 0, step_name: "Do it", step_kind: "work", position: pos, assignee: pos,
+      state: !open ? "done" : t.taken ? "taken" : "open", column: !open ? "done" : t.taken ? "doing" : "todo",
+      by: t.taken ? t.assignee : "", status: open ? "active" : (t.state === "failed" ? "failed" : "done"),
+      opened_by: t.opened_by || "", history: [], notes: 0, stuck: "", links: [], amendment: "", legacy: true, solo: t,
+    };
+  });
+}
+function definitionsOf() {
+  const given = S.board ? S.board.definitions : [];
+  return given.length ? given : [{ name: "one-off", title: "One-off", steps: [{ name: "Do it", at: "$assignee", kind: "work" }] }];
+}
+function definitionTitle(name) { const d = definitionsOf().find(x => x.name === name); return d ? d.title || d.name : name === "amendment" ? "Amendment" : name; }
+function stepsOf(x) {
+  if (Array.isArray(x)) return x;
+  return String(x || "").split("\n").filter(Boolean).map(l => { const [name, at, kind, brief] = l.split("\t"); return { name, at, kind, brief }; });
+}
+// Where a step is: its position, or the position the task is for.
+function stepAt(t, s) { return s.at === "$assignee" ? t.assignee : s.at; }
+
+const me = () => (S.board && S.board.me) || S.seat.me || "";
+const myPositions = () => (S.board ? S.board.positions : S.seat.positions);
+function holdsPos(id) { return !!id && (myPositions().includes(id) || (id === "position:board" && S.seat.board)); }
+function nameOf(who) { return who && who === me() ? "You" : holderName(who); }
+const active = t => t.status === "active";
+// Waiting on my hats: an active task whose step is at a position I hold.
+const onMyHats = t => active(t) && holdsPos(t.position);
+function workers(t) { return new Set((t.history || []).filter(h => h.what === "done").map(h => h.by)); }
+
+// Why the person signed in cannot act on a step they hold ("" when they can).
+function heldButBarred(t) {
+  if (!active(t) || !holdsPos(t.position)) return "";
+  if (t.definition === "amendment") {
+    // whoever asked never decides it, but a person may decide what their
+    // agent asked (the amendment keeps the person in `by`, `agent` set)
+    const a = (S.amendments || []).find(x => x.id === t.amendment);
+    if (t.opened_by && t.opened_by === me() && !(a && a.agent)) return "You asked for this amendment, so another person on the Board decides it.";
+    return "";
+  }
+  if (t.step_kind === "verdict" && workers(t).has(me())) {
+    const others = holdersOf(t.position).filter(h => h !== me());
+    return `You did the work on this, so you can't give the verdict. ${others.length ? "Another " + posName(t.position) + " can." : "No one else holds " + posName(t.position) + "."}`;
+  }
+  return "";
+}
+function holdersOf(id) { const p = parseList(S.org && S.org.positions).find(x => x.id === id); return p ? (p.holders || []) : []; }
+
+// Who the card waits on: the step's holders, an amendment's deciders.
+function waitingOn(t) {
+  if (t.definition === "amendment") {
+    const a = (S.amendments || []).find(x => x.id === t.amendment);
+    if (a && a.deciders) return String(a.deciders).split(" ").filter(Boolean);
+  }
+  return holdersOf(t.position);
 }
 
-// What a Review is about, when its row carries no question: the
-// proposal it decides, by name.
+function matchesFilter(t) {
+  const f = S.bf;
+  if (f.def !== "all" && t.definition !== f.def) return false;
+  if (f.who === "mine" && !onMyHats(t)) return false;
+  if (f.who !== "all" && f.who !== "mine" && t.position !== f.who && t.assignee !== f.who) return false;
+  if (f.q) {
+    const q = f.q.toLowerCase();
+    if (![t.title, t.id, t.repo].some(x => String(x || "").toLowerCase().includes(q))) return false;
+  }
+  return true;
+}
+
+function renderBoard(main) {
+  const all = boardTasks();
+  const tasks = all.filter(matchesFilter);
+  // a Review the Knowledge policy asks for waits for a verdict too, and a
+  // settled one is done; the Board's (`Waiting on my hats` when I hold it)
+  const allReviews = S.reviews || [];
+  const shown = r => S.bf.def === "all" && (S.bf.who === "all" || S.bf.who === "position:board" || (S.bf.who === "mine" && r.state === "pending" && S.seat.board))
+    && (!S.bf.q || [reviewTitle(r), r.id].some(x => String(x).toLowerCase().includes(S.bf.q.toLowerCase())));
+  const pendingOf = rs => rs.filter(r => r.state === "pending");
+  const settledOf = rs => rs.filter(r => r.state === "settled").slice().reverse();
+  const reviews = allReviews.filter(shown);
+  const stuck = all.filter(t => t.stuck).length;
+  const counted = k => all.filter(t => t.column === k).length + (k === "verdict" ? pendingOf(allReviews).length : k === "done" ? settledOf(allReviews).length : 0);
+  const counts = el("div", { class: "counts", "aria-label": "Counts" },
+    COLUMNS.map(([k, l]) => el("span", { class: "chip" }, `${l}: ${counted(k)}`)),
+    el("span", { class: "chip" + (stuck ? " warn" : "") }, `Stuck: ${stuck}`));
+  const columns = COLUMNS.map(([key, title]) => {
+    let items = tasks.filter(t => t.column === key).map(boardCard);
+    if (key === "verdict") items = items.concat(pendingOf(reviews).map(reviewCard));
+    if (key === "done") items = items.concat(settledOf(reviews).map(reviewCard));
+    const total = items.length;
+    if (key === "done" && !S.showDone) items = items.slice(0, 5);
+    const unavailable = !S.board && S.errors.tasks;
+    return el("section", { class: "column", role: "listitem", "aria-label": title },
+      el("header", {}, el("h2", {}, title), el("span", { class: "n" }, unavailable ? "" : String(total)),
+        key === "verdict" && pendingOf(reviews).length > 1 && S.calls.has("ReviewVerdict") ? approveAll(pendingOf(reviews)) : ""),
+      unavailable ? el("div", { class: "empty", title: errorText(unavailable) }, "tasks are not readable from this head yet (", unavailable.code, ")")
+        : items.length ? el("ul", { class: "cards" }, items) : el("div", { class: "empty" }, "nothing here"),
+      key === "done" && total > 5 ? el("button", { type: "button", class: "ghost more", onclick: () => { S.showDone = !S.showDone; render(); } }, S.showDone ? "Show the last 5" : `Show all ${total}`) : "");
+  });
+  const board = el("div", { class: "board", role: "list" }, columns);
+  const current = S.route.id;
+  const insp = el("aside", { class: "panel insp", "aria-label": "Inspector" });
+  const review = (S.reviews || []).find(r => r.id === current);
+  const task = all.find(t => t.id === current);
+  if (task) insp.append(boardInspector(task));
+  else if (review) insp.append(reviewInspector(review));
+  else insp.append(el("h2", {}, "Select a card"), el("p", { class: "note" }, "Every task runs a definition, even a one-off: its column is where its current step stands. Click a card's title to see it."));
+  main.append(el("div", { class: "board-screen" },
+    S.calls.has("TaskOpen") ? newTaskForm() : "",
+    el("div", { class: "board-bar" }, boardFilters(), counts),
+    el("div", { class: "board-wrap" }, board), insp,
+    definitionsList()));
+}
+
+function boardFilters() {
+  const f = S.bf;
+  const who = el("select", { "aria-label": "Whose tasks", onchange: ev => { f.who = ev.target.value; render(); } },
+    el("option", { value: "all" }, "Everyone's"), el("option", { value: "mine", selected: f.who === "mine" ? "" : null }, "Waiting on my hats"),
+    statedPositions(organization()).map(p => el("option", { value: p.id, selected: f.who === p.id ? "" : null }, p.name)));
+  const def = el("select", { "aria-label": "By definition", onchange: ev => { f.def = ev.target.value; render(); } },
+    el("option", { value: "all" }, "Every definition"),
+    [...definitionsOf(), { name: "amendment", title: "Amendment" }].map(d => el("option", { value: d.name, selected: f.def === d.name ? "" : null }, d.title || d.name)));
+  const q = el("input", { type: "search", "aria-label": "Search", placeholder: "search titles, ids, repos", value: f.q });
+  // the list follows each key; the field keeps its focus and caret
+  q.addEventListener("input", () => {
+    f.q = q.value;
+    const at = q.selectionStart;
+    render();
+    const again = document.querySelector('.filters input[type="search"]');
+    if (again) { again.focus(); again.setSelectionRange(at, at); }
+  });
+  return el("div", { class: "filters", role: "search", "aria-label": "Filter the board" }, who, def, q);
+}
+
+// One card: its definition, the step it stands at and where, the steps as
+// a bar, who has it or whom it waits on, why it is stuck, its steps on a
+// click, and what the person signed in may do with it.
+function boardCard(t) {
+  const steps = stepsOf(t.steps);
+  const open = S.openCards.has(t.id);
+  const barred = heldButBarred(t);
+  const cls = ["card", "task", onMyHats(t) && "mine", t.stuck && "stuck"].filter(Boolean).join(" ");
+  return el("li", {}, el("article", { class: cls, "aria-label": t.title, "aria-current": t.id === S.route.id ? "true" : null },
+    el("a", { class: "title", href: href("board", t.id) }, t.title),
+    el("div", { class: "chips" },
+      el("span", { class: "chip def" }, definitionTitle(t.definition)),
+      active(t) ? el("span", { class: "chip" }, `${t.step_name} · ${posName(t.position) || "nobody"}`)
+        : el("span", { class: "chip " + (t.status === "done" ? "ok" : "bad") }, t.status)),
+    steps.length > 1 ? stepBar(t, steps) : "",
+    active(t) ? el("div", { class: "meta" }, t.state === "taken" && t.by
+      ? ["Taken by ", el("span", { class: "holder" }, avatar(t.by), nameOf(t.by))]
+      : ["Waiting on ", waitingOn(t).length ? waitingOn(t).map(h => el("span", { class: "holder" }, avatar(h), nameOf(h))) : "nobody"]) : "",
+    t.stuck ? el("div", { class: "warnline" }, sentence(t.stuck)) : "",
+    barred ? el("div", { class: "warnline" }, barred) : "",
+    el("button", { type: "button", class: "ghost steps-toggle", "aria-expanded": String(open), onclick: () => { open ? S.openCards.delete(t.id) : S.openCards.add(t.id); render(); } },
+      open ? "Hide steps" : `Steps (${Math.min(t.step + (active(t) ? 1 : 0), steps.length) || steps.length}/${steps.length})`),
+    open ? timeline(t, steps) : "",
+    cardActions(t)));
+}
+function sentence(s) { s = String(s).trim(); return s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : "."); }
+
+function stepBar(t, steps) {
+  const state = i => !active(t) || i < t.step ? "done" : i === t.step ? "cur" : "";
+  return el("div", { class: "stepbar", role: "img", "aria-label": active(t) ? `Step ${t.step + 1} of ${steps.length}` : `All ${steps.length} steps ${t.status}` },
+    steps.map((s, i) => el("span", { class: state(i), title: s.name })));
+}
+
+// The steps, each with where it is and, once done, who did it as which
+// position.
+function timeline(t, steps) {
+  const hist = t.history || [];
+  return el("ol", { class: "timeline", "aria-label": "Steps of " + t.title }, steps.map((s, i) => {
+    const h = hist.filter(x => x.step === i).pop();
+    const cls = !active(t) || i < t.step ? "done" : i === t.step ? "cur" : "";
+    const at = posName(stepAt(t, s)) || "the task's position";
+    return el("li", { class: cls }, el("span", { class: "m", "aria-hidden": "true" }),
+      el("span", {}, el("b", {}, s.name), " @ ", at, s.kind === "verdict" ? el("span", { class: "note" }, " · verdict") : "",
+        h ? [" · ", nameOf(h.by), " ", h.what === "done" ? "did it" : h.what, h.as && h.as !== stepAt(t, s) ? " as " + posName(h.as) : h.as ? " as " + posName(h.as) : "", h.text && h.text !== "done" ? el("span", { class: "note" }, " · " + h.text) : ""]
+          : i === t.step && active(t) && t.state === "taken" && t.by ? [" · ", nameOf(t.by), " on it"] : ""));
+  }));
+}
+
+// The buttons for the step, as the person signed in may act on it.
+function cardActions(t) {
+  if (!active(t) || !holdsPos(t.position) || heldButBarred(t)) return "";
+  const out = [];
+  const go = (member, payload, said) => () => act(document.querySelector(".insp") || document.body, member, payload, said);
+  const n = stepsOf(t.steps).length;
+  if (t.step_kind === "work") {
+    if (t.state === "open" && S.calls.has("TaskTake")) out.push(el("button", { type: "button", class: "primary", onclick: go("TaskTake", { task_id: t.id }, `${t.title}: taken`) }, "Take"));
+    if (t.state === "taken" && t.by === me()) {
+      if (S.calls.has("TaskDone")) out.push(el("button", { type: "button", class: "primary", onclick: go("TaskDone", { task_id: t.id, text: "done" }, `${t.title}: ${t.step_name} done`) }, t.step + 1 < n ? "Done: next step" : "Done"));
+      if (S.calls.has("TaskHandBack") && !t.legacy) out.push(el("button", { type: "button", onclick: go("TaskHandBack", { task_id: t.id }, `${t.title}: handed back`) }, "Hand back"));
+    }
+  } else if (t.step_kind === "verdict" && S.calls.has("TaskVerdict")) {
+    const verdict = (v, label, cls) => el("button", { type: "button", class: cls || "", onclick: go("TaskVerdict", { request_id: requestId(), task_id: t.id, verdict: v, text: "" }, `${t.title}: ${label.toLowerCase()}`) }, label);
+    out.push(verdict("approve", "Approve", "primary"));
+    if (t.definition !== "amendment") out.push(verdict("changes", "Request changes"));
+    out.push(verdict("reject", "Reject", "danger"));
+  }
+  return out.length ? el("div", { class: "actions" }, out) : "";
+}
+
+// The selected task: what it runs, where it stands, its steps, and the
+// changes its holder may make (an update, another position).
+function boardInspector(t) {
+  const steps = stepsOf(t.steps);
+  const wrap = el("div", {}, el("h2", {}, t.title));
+  wrap.append(el("dl", {},
+    el("dt", {}, "runs"), el("dd", {}, el("span", { class: "chip def" }, definitionTitle(t.definition))),
+    el("dt", {}, "column"), el("dd", {}, (COLUMNS.find(c => c[0] === t.column) || [, t.column])[1], active(t) ? "" : " · " + t.status),
+    active(t) ? el("dt", {}, "step") : "", active(t) ? el("dd", {}, `${t.step + 1} of ${steps.length}: ${t.step_name} @ ${posName(t.position)}`) : "",
+    t.assignee ? el("dt", {}, "for") : "", t.assignee ? el("dd", {}, posName(t.assignee)) : "",
+    t.opened_by ? el("dt", {}, "opened by") : "", t.opened_by ? el("dd", {}, nameOf(t.opened_by)) : "",
+    t.repo ? el("dt", {}, "repo") : "", t.repo ? el("dd", { class: "mono" }, t.repo) : "",
+    t.notes ? el("dt", {}, "updates") : "", t.notes ? el("dd", {}, String(t.notes)) : "",
+    el("dt", {}, "task"), el("dd", { class: "mono" }, t.id)));
+  if (t.stuck) wrap.append(el("div", { class: "warnline" }, sentence(t.stuck)));
+  wrap.append(el("h3", {}, "steps"), timeline(t, steps));
+  const acts = cardActions(t);
+  if (acts) wrap.append(acts);
+  const mineToWork = active(t) && (holdsPos(t.position) || holdsPos(t.assignee));
+  if (mineToWork && S.calls.has("TaskNote")) {
+    const text = el("textarea", { name: "update", placeholder: "what happened, a link, what is next", "aria-label": "Update" });
+    wrap.append(el("form", { class: "act", "aria-label": "Post an update", onsubmit: ev => {
+      ev.preventDefault();
+      if (text.value.trim()) act(wrap, "TaskNote", { task_id: t.id, text: text.value.trim() }, "update posted");
+    } }, el("h3", {}, "Post an update"), text, el("div", { class: "actions" }, el("button", { type: "submit" }, "Post update"))));
+  }
+  if (mineToWork && t.definition !== "amendment" && S.calls.has("TaskHand") && (!t.legacy || (t.solo && t.solo.reassignment_supported))) {
+    const to = el("select", { name: "to", "aria-label": "Hand to" }, ...positionOptions("", t.assignee));
+    wrap.append(el("form", { class: "act", "aria-label": "Hand to another position", onsubmit: ev => {
+      ev.preventDefault();
+      if (to.value) act(wrap, "TaskHand", { task_id: t.id, position: to.value }, "handed to " + posName(to.value));
+    } }, el("h3", {}, "Hand to another position"), to, el("div", { class: "actions" }, el("button", { type: "submit" }, "Hand it over"))));
+  }
+  return wrap;
+}
+
+// The definitions the board's tasks run, each as its steps in order.
+function definitionsList() {
+  const defs = definitionsOf();
+  return el("section", { class: "panel defs", "aria-label": "Definitions" },
+    el("header", {}, el("h2", {}, "Definitions"), el("span", { class: "note" }, "what a task runs, step by step")),
+    el("ul", { class: "defs-list" }, defs.map(d => el("li", {}, el("span", { class: "chip def" }, d.title || d.name), " ",
+      stepsOf(d.steps).map((s, i) => [i ? " → " : "", el("span", {}, s.name, el("span", { class: "note" }, " @ " + (s.at === "$assignee" ? "the task's position" : posName(s.at)) + (s.kind === "verdict" ? ", verdict" : "")))])))));
+}
+
+function reviewTitle(r) {
+  if (r.question) return r.question;
+  const p = (S.practices || []).find(x => x.review_id === r.id || x.digest === r.knowledge_digest);
+  if (p) return `ratify ${p.kind} ${p.name}`;
+  const n = (S.knowledge || []).find(x => x.id === r.knowledge_digest);
+  if (n) return `ratify ${n.kind} ${n.name || ""}`.trim();
+  return r.id;
+}
+
+function reviewCard(r) {
+  return el("li", {}, el("article", { class: "card review", "aria-label": reviewTitle(r), "aria-current": r.id === S.route.id ? "true" : null },
+    el("a", { class: "title", href: href("board", r.id) }, reviewTitle(r)),
+    el("div", { class: "chips" }, el("span", { class: "chip def" }, "Review"), r.state === "pending" ? "" : el("span", { class: "chip " + (/reject|declin|refus/.test(r.settled || r.outcome || "") ? "bad" : "ok") }, r.settled || r.outcome || "settled")),
+    el("div", { class: "meta" }, r.state === "pending" ? (r.required_authority === "board" ? "waiting for the Board" : `waiting for ${r.required_authority}`) : (r.settled || r.outcome), " · ", el("span", { class: "mono" }, r.id)),
+  ));
+}
+
+// ---- tasks: tickets for the chart's positions ---------------------------
+
+const posName = id => String(id || "").replace(/^position:/, "");
+const isPosition = id => String(id || "").startsWith("position:");
+function isOpen(t) { return !["done", "delivered", "decided", "refused", "retired", "failed", "cancelled", "declined", "timeout", "escalated"].includes(t.state); }
+// The positions a Task can go to: every stated one, with who holds it.
+function positionOptions(selected, except) {
+  return statedPositions(organization()).filter(p => p.id !== except).map(p => el("option", { value: p.id, selected: p.id === selected ? "" : null },
+    p.name + (p.holders.length ? " (" + p.holders.map(holderName).join(", ") + ")" : " (vacant)")));
+}
+
 // A fresh organization opens its whole starting chart as pending Reviews:
 // the Board's seat, each position, each mandate, the seeded practices. One
 // action approves them all, each its own verdict in the person's name,
@@ -875,62 +1152,6 @@ function approveAll(pending) {
     follow();
   }
   return wrap;
-}
-
-function reviewTitle(r) {
-  if (r.question) return r.question;
-  const p = (S.practices || []).find(x => x.review_id === r.id || x.digest === r.knowledge_digest);
-  if (p) return `ratify ${p.kind} ${p.name}`;
-  const n = (S.knowledge || []).find(x => x.id === r.knowledge_digest);
-  if (n) return `ratify ${n.kind} ${n.name || ""}`.trim();
-  return r.id;
-}
-
-function reviewCard(r) {
-  return el("li", {}, el("a", { class: "card", href: href("board", r.id), "aria-current": r.id === S.route.id ? "true" : null },
-    el("span", { class: "title" }, reviewTitle(r)),
-    el("span", { class: "meta" }, r.state === "pending" ? (r.required_authority === "board" ? "waiting for the board" : `waiting for ${r.required_authority}`) : (r.settled || r.outcome), " · ", el("span", { class: "mono" }, r.id)),
-  ));
-}
-function taskCard(t) {
-  return el("li", {}, el("a", { class: "card", href: href("board", t.id), "aria-current": t.id === S.route.id ? "true" : null },
-    el("span", { class: "title" }, t.outcome || t.id),
-    el("span", { class: "meta" }, taskWho(t), t.waiting ? " · waiting on " + t.waiting : "", isOpen(t) ? "" : " · " + t.state),
-  ));
-}
-
-// ---- tasks: tickets for the chart's positions ---------------------------
-
-const posName = id => String(id || "").replace(/^position:/, "");
-const isPosition = id => String(id || "").startsWith("position:");
-function isOpen(t) { return !["done", "delivered", "decided", "refused", "retired", "failed", "cancelled", "declined", "timeout", "escalated"].includes(t.state); }
-function iHold(id) { return S.seat.board || S.seat.positions.includes(id); }
-// Mine: for a position I hold, or with me working on it.
-function mineTask(t) {
-  const me = S.seat.me;
-  return (me && t.assignee === me) || S.seat.positions.includes(t.assignee) || S.seat.positions.includes(t.position);
-}
-// Who a Task is for and who is on it, in words.
-function taskWho(t) {
-  const pos = t.position ? posName(t.position) : "";
-  if (!t.assignee) return "nobody yet";
-  if (isPosition(t.assignee)) return "for " + posName(t.assignee);
-  return (pos ? "for " + pos + " · " : "") + t.assignee + (!isOpen(t) ? "" : t.taken ? " is on it" : "");
-}
-function canTake(t) {
-  return isOpen(t) && t.state === "handed" && t.assignee !== S.seat.me && (!t.assignee || (isPosition(t.assignee) && iHold(t.assignee)));
-}
-function canWork(t) {
-  const me = S.seat.me;
-  return isOpen(t) && t.state === "handed" && !!me && (t.assignee === me || t.opened_by === me || iHold(t.position) || iHold(t.assignee));
-}
-function canFinish(t) {
-  return isOpen(t) && t.state === "handed" && (!t.assignee || t.assignee === S.seat.me || (isPosition(t.assignee) && iHold(t.assignee)));
-}
-// The positions a Task can go to: every stated one, with who holds it.
-function positionOptions(selected, except) {
-  return statedPositions(organization()).filter(p => p.id !== except).map(p => el("option", { value: p.id, selected: p.id === selected ? "" : null },
-    p.name + (p.holders.length ? " (" + p.holders.join(", ") + ")" : " (vacant)")));
 }
 
 function reviewInspector(r) {
@@ -979,79 +1200,37 @@ function knownPeople() {
 }
 function peopleList(id) { return el("datalist", { id }, knownPeople().map(p => el("option", { value: p }))); }
 
-// A new task, from the board: what needs doing and the position whose
-// holder does it, mine by default.
+// A new task, from the board: what needs doing, the definition it runs
+// (a one-off by default), the position it is for (mine by default) and,
+// optionally, the repository its steps work in.
 function newTaskForm() {
   const outcome = el("input", { name: "outcome", placeholder: "what needs doing, in a line", required: true, "aria-label": "What needs doing" });
-  const position = el("select", { name: "position", required: true, "aria-label": "For position" }, ...positionOptions(S.seat.positions.find(p => p !== "position:board") || S.seat.positions[0] || ""));
+  const definition = el("select", { name: "definition", "aria-label": "Definition" },
+    definitionsOf().filter(d => d.name !== "amendment").map(d => el("option", { value: d.name }, d.title || d.name)));
+  const position = el("select", { name: "position", required: true, "aria-label": "For position" }, ...positionOptions(myPositions().find(p => p !== "position:board") || myPositions()[0] || ""));
+  const repo = el("input", { name: "repo", placeholder: "repo (optional)", "aria-label": "Repository" });
   const out = el("div", {});
-  const form = el("form", { class: "new-task", "aria-label": "New task", onsubmit: async ev => {
+  return el("form", { class: "new-task panel", "aria-label": "New task", onsubmit: async ev => {
     ev.preventDefault();
     out.replaceChildren(el("div", { class: "receipt" }, "adding…"));
     try {
-      const reply = await command(S.app, "TaskOpen", { request_id: requestId(), outcome: outcome.value.trim(), position: position.value });
+      const payload = { request_id: requestId(), outcome: outcome.value.trim(), position: position.value };
+      // a head without definitions takes the solo rows' call as it was
+      if (S.board) { payload.definition = definition.value; payload.repo = repo.value.trim(); }
+      const reply = await command(S.app, "TaskOpen", payload);
       if (!reply || reply.ok === false) { out.replaceChildren(receiptCard(reply, "")); return; }
-      S.receipt = { tab: "board", id: reply.task_id, card: el("div", { class: "receipt" }, "added for ", posName(position.value), ": ", outcome.value.trim()) };
+      S.receipt = { tab: "board", id: reply.task_id, card: el("div", { class: "receipt" }, "opened for ", posName(position.value), ": ", outcome.value.trim()) };
       await loadAll();
-      if (!S.everyone && !(S.tasks || []).some(t => t.id === reply.task_id && mineTask(t))) S.everyone = true;
+      const made = boardTasks().find(t => t.id === reply.task_id);
+      if (made && !matchesFilter(made)) S.bf = { who: "all", def: "all", q: "" };
       location.hash = href("board", reply.task_id);
       render();
     } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
   } },
-    outcome, position,
-    el("button", { class: "primary", type: "submit" }, "Add task"),
+    outcome, S.board ? definition : "", position, S.board ? repo : "",
+    el("button", { class: "primary", type: "submit" }, "Open task"),
     out,
   );
-  return form;
-}
-
-function taskInspector(t) {
-  const wrap = el("div", {}, el("h2", {}, t.outcome || t.id));
-  wrap.append(el("dl", {},
-    el("dt", {}, "state"), el("dd", {}, el("span", { class: "badge" }, isOpen(t) ? (t.taken ? "in progress" : "to do") : t.state), t.waiting ? " · waiting on " + t.waiting : ""),
-    t.position || isPosition(t.assignee) ? el("dt", {}, "for") : "", t.position || isPosition(t.assignee) ? el("dd", {}, posName(t.position || t.assignee)) : "",
-    t.assignee && !isPosition(t.assignee) ? el("dt", {}, "working on it") : "", t.assignee && !isPosition(t.assignee) ? el("dd", {}, t.assignee) : "",
-    t.opened_by ? el("dt", {}, "opened by") : "", t.opened_by ? el("dd", {}, t.opened_by) : "",
-    t.result ? el("dt", {}, "result") : "", t.result ? el("dd", { class: "text" }, t.result.replace(/^by [^:]*: /, "")) : "",
-    t.obligation ? el("dt", {}, "done when") : "", t.obligation ? el("dd", {}, t.obligation, t.evidence_required ? " · evidence required" : "") : "",
-    el("dt", {}, "task"), el("dd", { class: "mono" }, t.id),
-  ));
-  if (canTake(t) && S.calls.has("TaskTake")) {
-    wrap.append(el("div", { class: "actions" }, el("button", { class: "primary", type: "button", onclick: () => act(wrap, "TaskTake", { task_id: t.id }, "you are on it") }, "Take it")));
-  }
-  if (canWork(t) && S.calls.has("TaskNote")) {
-    const text = el("textarea", { name: "update", placeholder: "what happened, a link, what is next", "aria-label": "Update" });
-    wrap.append(el("form", { class: "act", "aria-label": "Post an update", onsubmit: ev => {
-      ev.preventDefault();
-      if (text.value.trim()) act(wrap, "TaskNote", { task_id: t.id, text: text.value.trim() }, "update posted");
-    } }, el("h3", {}, "Post an update"), text, el("div", { class: "actions" }, el("button", { type: "submit" }, "Post update"))));
-  }
-  if (canWork(t) && S.calls.has("TaskHand") && t.reassignment_supported) {
-    const to = el("select", { name: "to", "aria-label": "Hand to" }, ...positionOptions("", t.position || t.assignee));
-    wrap.append(el("form", { class: "act", "aria-label": "Hand to another position", onsubmit: ev => {
-      ev.preventDefault();
-      if (to.value) act(wrap, "TaskHand", { task_id: t.id, position: to.value }, "handed to " + posName(to.value));
-    } }, el("h3", {}, "Hand to another position"), to, el("div", { class: "actions" }, el("button", { type: "submit" }, "Hand it over"))));
-  }
-  if (canFinish(t) && S.calls.has("TaskDone")) {
-    const text = el("input", { name: "done", placeholder: "what was done (optional)", "aria-label": "What was done" });
-    wrap.append(el("form", { class: "act", "aria-label": "Mark done", onsubmit: ev => {
-      ev.preventDefault();
-      act(wrap, "TaskDone", { task_id: t.id, text: text.value.trim() || "done" }, "marked done");
-    } }, el("h3", {}, "Finish"), text, el("div", { class: "actions" }, el("button", { class: "primary", type: "submit" }, "Mark done"))));
-  }
-  const hist = Array.isArray(t.history) ? t.history : [];
-  if (hist.length) wrap.append(el("h3", {}, "history"), el("ul", { class: "history" }, hist.map((h, i) => el("li", {}, historyLine(h, i)))));
-  return wrap;
-}
-
-// One line of a Task's history, in words.
-function historyLine(h, i) {
-  const by = h.by ? el("span", { class: "note" }, " · " + h.by) : "";
-  if (h.kind === "task.noted") return el("span", {}, el("span", { class: "update" }, h.text || ""), by);
-  if (h.kind === "task.reassigned") return el("span", {}, h.to === h.by ? h.to + " took it" : "given to " + h.to, h.to === h.by ? "" : by);
-  if (h.kind === "task.handed") return el("span", {}, (i === 0 ? "opened for " : "handed to ") + (isPosition(h.to) ? posName(h.to) : h.to || "nobody"), by);
-  return el("span", {}, (h.kind || "").replace(/^task\./, ""), " ", h.to || "", by);
 }
 
 async function act(wrap, member, payload, said) {
