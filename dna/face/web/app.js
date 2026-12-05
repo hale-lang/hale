@@ -619,19 +619,16 @@ function draftPanel() {
   const lines = [...(p.added || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono add" }, "+ " + l)),
                  ...(p.removed || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono del" }, "- " + l))];
   panel.append(el("div", { class: "preview" }, el("div", { class: "diff" }, ...(lines.length ? lines : [el("div", { class: "note" }, "this changes nothing")]))));
-  // whose approval it needs, as the head judges it for the person asking on
-  // the chart before the change: applies directly, goes to review (and who
-  // decides), or refused, with the reason
-  const v = approvalOf(check);
-  const need = v.kind;
+  // whose approval it needs, as the head judges it on the chart before the change
+  const need = p.need || "";
+  const deciders = String(p.deciders || "").split(" ").filter(Boolean);
   panel.append(need
-    ? el("div", { class: "verdict " + need, role: "status", "aria-label": "Approval" },
-        el("b", {}, need === "direct" ? "Applies directly" : need === "review" ? "Goes to review" : "Can't be applied"),
-        v.why || "",
-        need === "review" && v.deciders.length ? el("div", { class: "deciders" }, "Decided by ", v.deciders.map(d => el("span", { class: "holder" }, avatar(d), nameOrYou(d)))) : "")
-    : el("div", { class: "verdict", role: "status", "aria-label": "Approval" }, el("b", {}, "Approval"), "This head does not say before submitting whether the draft applies directly or goes to review."));
-  const pending = (check.approval && check.approval.pending) || p.pending;
-  if (pending) panel.append(el("p", { class: "note" }, "The same steps already wait for a verdict: ", el("span", { class: "mono" }, pending)));
+    ? el("div", { class: "verdict " + need, role: "status" },
+        el("b", {}, need === "direct" ? "Applies directly" : need === "review" ? "Goes to review" : "Can't be approved"),
+        p.need_why || "",
+        need === "review" && deciders.length ? el("div", { class: "deciders" }, "Decided by ", deciders.map(d => el("span", { class: "holder" }, avatar(d), holderName(d)))) : "")
+    : el("div", { class: "verdict", role: "status" }, el("b", {}, "Approval"), "The head says whether it applies directly or goes to review when it is submitted."));
+  if (p.pending) panel.append(el("p", { class: "note" }, "The same steps already wait for a verdict: ", el("span", { class: "mono" }, p.pending)));
   const out = el("div", {});
   panel.append(el("div", { class: "actions" },
     need === "blocked" || !lines.length ? "" : el("button", { type: "button", class: "primary", onclick: () => submitDraft(out, text) }, need === "direct" ? "Apply amendment" : "Propose amendment"),
@@ -639,32 +636,13 @@ function draftPanel() {
   return panel;
 }
 
-// The head's approval answer for the draft (`AmendmentPreview`), or, from
-// a head without that read, what its `BatchPreview` says of it: `kind`
-// direct, review or blocked ("" when the head says nothing), who decides
-// and why.
-function approvalOf(check) {
-  const a = check.approval || check.preview || {};
-  const raw = String(a.kind || a.need || "");
-  const kind = raw === "refused" || raw === "blocked" ? "blocked" : raw === "direct" || raw === "review" ? raw : "";
-  const deciders = String(a.deciders || a.decided_by || "").split(/[\s,]+/).filter(Boolean);
-  return { kind, deciders, why: a.why || a.reason || a.need_why || "" };
-}
-function nameOrYou(who) { const me = S.seat.me || (S.principal && S.principal.name) || ""; return who === me ? "You" : holderName(who); }
-
 function discardDraft() { S.draft = []; S.draftCheck = null; render(); }
 
 // Checks the draft against the record's head, then redraws the draft
 // alone, so a form being typed in is left as it is.
 async function checkDraft(text) {
   let check;
-  try {
-    const [preview, approval] = await Promise.all([
-      command(S.app, "BatchPreview", { steps: text }),
-      S.calls.has("AmendmentPreview") ? command(S.app, "AmendmentPreview", { steps: text }).catch(e => ({ ok: false, why: errorText(e) })) : Promise.resolve(null),
-    ]);
-    check = { text, preview, approval };
-  }
+  try { check = { text, preview: await command(S.app, "BatchPreview", { steps: text }) }; }
   catch (e) { check = { text, error: errorText(e) }; }
   if (draftText() !== text) return;
   S.draftCheck = check;
@@ -679,16 +657,33 @@ async function submitDraft(out, text) {
   try {
     const reply = await command(S.app, "Amend", { request_id: requestId(), record_head: S.record.record_head, steps: text });
     const s = reply && reply.receipt && (reply.receipt.structure || reply.receipt);
-    if (!reply || reply.ok === false || (s && s.state === "refused")) { out.replaceChildren(receiptCard(reply, "")); return; }
+    if (!reply || reply.ok === false) { out.replaceChildren(receiptCard(reply, "")); return; }
+    if (s && s.state === "refused") { out.replaceChildren(verdictCard(s)); return; }
     const state = s && s.state;
-    const said = state === "applied" ? "Applied: the chart has changed."
-      : state === "review" ? `${s.review_id || "The amendment"} waits for a verdict${s.warning ? " from " + s.warning.split(" ").map(holderName).join(" or ") : ""}.`
-      : "Submitted: waiting for the record to answer.";
     S.draft = [];
     S.draftCheck = null;
-    await settled(reply, said);
-    if (state !== "applied" && state !== "review") follow();
+    if (state === "applied" || state === "review") {
+      S.receipt = { tab: S.route.tab, id: S.route.id, card: verdictCard(s) };
+      try { await loadAll(); } catch (e) { /* the next render says what could not be read */ }
+      render();
+    } else {
+      await settled(reply, "Submitted: waiting for the record to answer.");
+      follow();
+    }
   } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
+}
+
+// What the head answered a submitted amendment, as the draft's Approval
+// box: applied directly (green), waiting for a verdict and from whom
+// (amber), or refused (red), each with the head's reason.
+function verdictCard(s) {
+  const st = s.state;
+  const deciders = String(s.warning || "").split(" ").filter(Boolean);
+  return el("div", { class: "verdict " + (st === "applied" ? "direct" : st === "review" ? "review" : "blocked"), role: "status", "aria-label": "Verdict" },
+    el("b", {}, st === "applied" ? "Applied directly" : st === "review" ? "Goes to review" : "Refused"),
+    s.why || "",
+    st === "review" && deciders.length ? el("div", { class: "deciders" }, "Decided by ", deciders.map(d => el("span", { class: "holder" }, avatar(d), holderName(d)))) : "",
+    st === "review" && s.review_id ? el("div", { class: "note mono" }, s.review_id) : "");
 }
 
 // ---- amendments waiting for a verdict -------------------------------------

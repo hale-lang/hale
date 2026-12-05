@@ -78,9 +78,8 @@ mutation.
   (`HALE_NATIVE_COMMAND_API`), a new position with its holder applies at
   once as one `Amend`, and on the toy org, once the Board has a second
   person, the next amendment waits for that person's verdict, listed with
-  its deciders and outlined on the chart. Before each is sent, the draft
-  shows the head's verdict (`AmendmentPreview`): applies directly, or goes
-  to review with who decides.
+  its deciders and outlined on the chart; each time the head's answer
+  shows, applied directly or going to review with who decides.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.

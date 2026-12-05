@@ -56,12 +56,10 @@ back to Inter and the system until then.
   position offers its changes (a position under it, fill, vacate, move,
   close, its charter, its prompt and its model role), and each adds a step
   to the amendment being drafted beside it, which can drop a step or be
-  discarded. On every change the draft is checked as a whole with two
-  reads: `BatchPreview`, the chart lines it adds and takes out, and
-  `AmendmentPreview`, as the head judges it for the person asking on the
-  chart before the change, whether it applies directly (green), goes to
-  review (amber, with who decides) or is refused (red), and why, before
-  anything is sent. Applying it lands at once; one that goes to review is listed under
+  discarded. The draft is checked as a whole with `BatchPreview`, a read:
+  the chart lines it adds and takes out. Sent, the head's answer shows in
+  its place: applied directly (green), waiting for a verdict and from whom
+  (amber), or refused (red), each with the head's reason. Applying it lands at once; one that goes to review is listed under
   "Waiting for a verdict" (`Amendments`) with who may decide it, the
   positions it touches outlined on the chart, and a person who may decide
   it approves or rejects it there (`AmendmentDecide`). After a change or a

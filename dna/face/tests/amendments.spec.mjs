@@ -3,16 +3,15 @@ import { isWrite } from './command-wire.mjs';
 
 // An amendment is the one way the chart changes (GH #2274). Selecting a
 // position offers its changes; each adds a step to a draft, which the head
-// checks as a whole with two reads: `BatchPreview`, the chart lines it adds
-// and takes out, and `AmendmentPreview`, whether it applies directly, goes
-// to review (and who decides) or is refused, and why.
-// Submitting sends it as one `Amend`.
+// checks as a whole (`BatchPreview`, a read): the chart lines it adds and
+// takes out. Submitting sends it as one `Amend`, and the head's answer,
+// applied directly or waiting for a verdict from whom, and why, shows.
 
 // The face's reads, the draft's check among them, are no writes.
-const READ_LINE = /^\s*\{\s*"(describe|call"\s*:\s*"(Index|Org|Uis|Tasks|Amendments|AmendmentPreview|BatchPreview)")/;
+const READ_LINE = /^\s*\{\s*"(describe|call"\s*:\s*"(Index|Org|Uis|Tasks|Amendments|BatchPreview)")/;
 const isMutation = request => isWrite(request) && !READ_LINE.test(request.postData() || '');
 // The calls the face sends that write, by name.
-const READS = new Set(['Index', 'Org', 'Uis', 'Tasks', 'Amendments', 'AmendmentPreview', 'BatchPreview']);
+const READS = new Set(['Index', 'Org', 'Uis', 'Tasks', 'Amendments', 'BatchPreview']);
 function commandsSent(page) {
   const sent = [];
   page.on('request', request => {
@@ -28,11 +27,10 @@ const regions = page => ({
   inspector: page.getByRole('complementary', { name: 'Inspector' }),
   draft: page.getByRole('region', { name: 'Amendment draft' }),
 });
-// The head's verdict on the draft before it is sent (`AmendmentPreview`):
-// green when it applies directly, amber when it goes to review, with the
-// reason and who decides.
-async function expectVerdict(draft, kind, word, decider) {
-  const status = draft.getByRole('status', { name: 'Approval' });
+// What the head answered once the amendment was sent: applied directly
+// (green) or waiting for a verdict (amber), with the reason and who decides.
+async function expectVerdict(page, kind, word, decider) {
+  const status = page.getByRole('status', { name: 'Verdict' });
   await expect(status).toContainText(word);
   await expect(status).toHaveClass(new RegExp('\\b' + kind + '\\b'));
   if (decider) await expect(status.locator('.deciders')).toContainText(decider);
@@ -101,8 +99,8 @@ test.describe('submitting an amendment', () => {
       await expect(draft).toContainText('2 steps');
       await expect(draft).toContainText('Open support under board');
       await expect(draft).toContainText(`${process.env.USER} holds support`);
-      await expectVerdict(draft, 'direct', 'Applies directly');
-      await draft.getByRole('button', { name: 'Apply amendment' }).click();
+      await draft.getByRole('button', { name: /amendment$/ }).click();
+      await expectVerdict(page, 'direct', 'Applied directly');
       const support = box(chart, 'support');
       await expect(support).toBeVisible();
       await expect(support).toHaveAccessibleName(new RegExp(`held by ${process.env.USER}`));
@@ -124,27 +122,17 @@ test.describe('submitting an amendment', () => {
       await inspector.getByRole('button', { name: 'Fill', exact: true }).click();
       await inspector.getByRole('combobox', { name: 'who' }).fill('sam');
       await inspector.getByRole('button', { name: 'Add to amendment' }).click();
-      await expectVerdict(draft, 'direct', 'Applies directly');
-      await draft.getByRole('button', { name: 'Apply amendment' }).click();
+      await draft.getByRole('button', { name: /amendment$/ }).click();
+      await expectVerdict(page, 'direct', 'Applied directly');
       await expect(box(chart, 'board')).toHaveAccessibleName(/held by .*sam/);
 
       await box(chart, 'designer').click();
       await inspector.getByRole('button', { name: 'Fill', exact: true }).click();
       await inspector.getByRole('combobox', { name: 'who' }).fill('kim');
       await inspector.getByRole('button', { name: 'Add to amendment' }).click();
-      await expectVerdict(draft, 'review', 'Goes to review', 'sam');
-      await draft.getByRole('button', { name: 'Propose amendment' }).click();
+      await draft.getByRole('button', { name: /amendment$/ }).click();
+      await expectVerdict(page, 'review', 'Goes to review', 'sam');
       const waiting = page.getByRole('region', { name: 'Waiting for a verdict' });
-      await expect(waiting).toContainText('kim');
-      // the same steps again: refused before anything is sent, and why
-      await box(chart, 'designer').click();
-      await inspector.getByRole('button', { name: 'Fill', exact: true }).click();
-      await inspector.getByRole('combobox', { name: 'who' }).fill('kim');
-      await inspector.getByRole('button', { name: 'Add to amendment' }).click();
-      await expectVerdict(draft, 'blocked', 'Can\'t be applied');
-      await expect(draft.getByRole('status', { name: 'Approval' })).toContainText('already proposed');
-      await expect(draft.getByRole('button', { name: /amendment$/ })).toHaveCount(0);
-      await draft.getByRole('button', { name: 'Discard' }).click();
       await expect(waiting).toContainText('fill');
       await expect(waiting).toContainText('kim');
       await expect(waiting).toContainText('Decided by');
