@@ -22,7 +22,10 @@ test.describe('hats', () => {
     await expect(layers.getByRole('combobox', { name: 'Worn by' })).toHaveValue('agent:ada');
     const prompts = layers.getByRole('list', { name: 'Prompt layers' });
     for (const name of ['Org default', 'Position', 'Hat (ada)', 'Task', 'Step']) await expect(prompts).toContainText(name);
-    await expect(layers.getByRole('status', { name: 'Resolves to' })).toBeVisible();
+    // the position names tools.standard, which the habitat maps to a model
+    await expect(layers.getByRole('list', { name: 'Prompt layers' })).toContainText('Write the failing test before the fix.');
+    await expect(layers.getByRole('status', { name: 'Resolves to' })).toContainText('tools.standard');
+    await expect(layers.getByRole('status', { name: 'Resolves to' })).toContainText('claude-sonnet-5-5');
     // the hat layer is ada's own: not yours to save
     const change = page.getByRole('region', { name: 'Change the hat' });
     await expect(change.getByRole('form', { name: 'Your layer' })).toHaveCount(0);
@@ -37,6 +40,7 @@ test.describe('hats', () => {
     await expect(draft).toContainText('0 steps');
     await expect(layers.getByRole('list', { name: 'Model role layers' })).toContainText('think.deep');
     await expect(layers.getByRole('status', { name: 'Resolves to' })).toContainText('think.deep');
+    await expect(layers.getByRole('status', { name: 'Resolves to' })).toContainText('claude-opus-5-5');
 
     // the Board, worn by you, pulling a step there: your own layer saves directly
     await layers.getByRole('combobox', { name: 'Position' }).selectOption('position:board');
