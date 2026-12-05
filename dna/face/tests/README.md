@@ -93,7 +93,8 @@ mutation.
   review with who decides, or, for the same steps proposed again, refused.
   An amendment an agent asked for on your behalf (stated in the record
   before the head starts, through the harness's `rows`) is yours to decide:
-  Approve sends one `AmendmentDecide` and the chart changes.
+  Approve sends one `AmendmentDecide` and the chart changes; from its
+  Board card, Approve sends one `TaskVerdict` and the task is done.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.

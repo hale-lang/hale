@@ -192,5 +192,23 @@ test.describe('submitting an amendment', () => {
       await expect(page.getByRole('region', { name: 'Waiting for a verdict' })).toHaveCount(0);
       expect(sent).toEqual(['AmendmentDecide']);
     });
+
+    // The same amendment on the Board: its task awaits your verdict, and
+    // its card offers it, as the Org screen's list does.
+    test('is decided from its Board card by the person it asked for', async ({ page, service }) => {
+      const sent = commandsSent(page);
+      await page.goto(service.url('board'));
+      const lane = name => page.getByRole('listitem', { name });
+      const card = lane('Awaiting verdict').locator('.card', { hasText: 'designer' });
+      await expect(card).toBeVisible();
+      await expect(card).not.toContainText('You asked for this amendment');
+      const answered = page.waitForResponse(r => r.url().endsWith('/commands') && /"TaskVerdict"/.test(r.request().postData() || ''));
+      await card.getByRole('button', { name: 'Approve' }).click();
+      const reply = await (await answered).json();
+      expect(reply.ok, JSON.stringify(reply)).toBe(true);
+      await expect(lane('Done').locator('.card', { hasText: 'designer' })).toBeVisible();
+      await expect(lane('Awaiting verdict').locator('.card', { hasText: 'designer' })).toHaveCount(0);
+      expect(sent).toEqual(['TaskVerdict']);
+    });
   });
 });
