@@ -25,11 +25,13 @@ test.describe('the toy org', () => {
         headers: { 'Content-Type': 'application/json', 'X-Hale-Command': '1' }, body: JSON.stringify({ call: 'Org', payload: { limit: 50 } }) });
       return JSON.parse((await res.json()).positions);
     }, service.apiPath);
-    for (const [name, under, , holders] of TOY_POSITIONS) {
+    for (const [name, under, charter, holders] of TOY_POSITIONS) {
       const p = org.find(x => x.id === 'position:' + name);
       expect(p, name).toBeTruthy();
       expect(p.under, name).toBe(under ? 'position:' + under : '');
       expect([...p.holders].sort(), name).toEqual([...holders].sort());
+      // its charter is in force, so it can be filled
+      expect(p.charter, name).toBe(charter);
     }
 
     await openToyTasks(page, service);

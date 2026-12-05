@@ -10,8 +10,12 @@
 // an agent is seated as an `agent:<name>` holder that has written a row of
 // its own first. Designer is stated and held by nobody.
 //
-// Later items extend this as the API grows: definitions, amendments and
-// forge links.
+// Each position's charter is in force (a hold sits on a mandated position,
+// GH #2274): the toy org's founding amendment, by you as the Board's only
+// person, states them, as the rows an applied amendment writes
+// (`amendment.proposed`, then `amendment.applied` with its `mandates`).
+//
+// Later items extend this as the API grows: definitions and forge links.
 import { appendRecordRow, recordState } from './record-memory.mjs';
 import { mapPeer } from './record-seats.mjs';
 
@@ -75,6 +79,23 @@ export function seatToyOrg(root, env) {
         JSON.stringify({ kind: 'holds', members: [{ role: 'position', node }, { role: 'holder', node: holder }] }));
     }
   }
+  stateCharters(root);
+}
+
+// The founding amendment's id, as `Commands::amendments` lists it.
+export const TOY_CHARTERS = 'toy-charters';
+
+function stateCharters(root) {
+  if (has(root, `"kind": "amendment.applied", "entity": ${JSON.stringify(TOY_CHARTERS)}`)) return;
+  const steps = TOY_POSITIONS.map(([name, , text]) => `amend position:${name} | ${text}\n`).join('');
+  appendRecordRow(root, 'amendment.proposed', TOY_CHARTERS, JSON.stringify({
+    by: YOU, steps, approval: 'self', deciders: YOU,
+    why: `${YOU} is the Board's only person, so theirs is the only approval there is`,
+  }), YOU);
+  appendRecordRow(root, 'amendment.applied', TOY_CHARTERS, JSON.stringify({
+    verdict: 'self', by: YOU, rows: [],
+    mandates: TOY_POSITIONS.map(([name, , text]) => ({ position: 'position:' + name, text })),
+  }), YOU);
 }
 
 // The tasks, through the head's commands relay from the signed-in page, as

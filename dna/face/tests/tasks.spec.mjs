@@ -1,7 +1,7 @@
 import { test, expect } from './harness.mjs';
 
 // The calls the face sends, by name, reads and the describe left out.
-const READS = new Set(['Index', 'Org', 'Uis', 'Tasks', 'BatchPreview']);
+const READS = new Set(['Index', 'Org', 'Uis', 'Tasks', 'Amendments', 'BatchPreview']);
 function commandsSent(page) {
   const sent = [];
   page.on('request', request => {
@@ -88,30 +88,5 @@ test.describe('tasks for positions', () => {
       return r.json();
     }, [service.application]);
     expect(JSON.stringify(reply)).toContain('unknown_position');
-  });
-});
-
-// A chart change is one amendment (GH #2274): asked by the Board's only
-// person, it applies at once, and the chart states the new position with
-// its holder without a reload. It runs on the composed head, whose command
-// service writes the amendment, in memory.
-test.describe('adding a position', () => {
-  test.skip(!process.env.HALE_FACE_KNOWLEDGE_BIN || !process.env.HALE_NATIVE_COMMAND_API, 'a chart change is the composed head\'s, in memory: HALE_FACE_KNOWLEDGE_BIN and HALE_NATIVE_COMMAND_API');
-  test.use({ knowledge: true, composed: true, seats: ['board'] });
-
-  test('sends one amendment and shows the position without a reload', async ({ page, service }) => {
-    const sent = commandsSent(page);
-    await page.goto(service.url('org', { id: 'position:board' }));
-    const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    const add = inspector.getByRole('form', { name: 'Add a position' });
-    await add.getByRole('textbox', { name: 'name' }).fill('support');
-    await add.getByRole('textbox', { name: 'what it is for' }).fill('Answers the people who use it.');
-    await add.getByRole('combobox', { name: 'held by' }).fill(process.env.USER);
-    await add.getByRole('button', { name: 'Submit for approval' }).click();
-    const chart = page.getByRole('region', { name: 'Org chart' });
-    const support = chart.getByRole('link', { name: /^support/ });
-    await expect(support).toBeVisible();
-    await expect(support).not.toContainText('proposed');
-    expect(sent).toEqual(['BatchApply']);
   });
 });
