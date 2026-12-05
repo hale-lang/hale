@@ -278,12 +278,16 @@ locus Api {
                 }
                 if len(given) > 0 {
                     let mut shell = self.web.response(path);
-                    shell.headers = shell.headers + "\r\nSet-Cookie: dna_local=" + self.token
-                        + "; HttpOnly; SameSite=Strict; Path=/";
+                    shell.headers = shell.headers + "\r\nSet-Cookie: "
+                        + self.auth.set_cookie(
+                            "local",
+                            self.token,
+                            "HttpOnly; SameSite=Strict; Path=/",
+                        );
                     return shell;
                 }
                 if !token_matches(
-                    dna::cookie_value(std::http::header(req, "Cookie"), "dna_local"),
+                    self.auth.cookie(req, "local"),
                     self.token,
                 ) {
                     return http.error(
@@ -298,14 +302,14 @@ locus Api {
                 let sent = std::http::header(req, "X-Hale-Token");
                 if !token_matches(sent, self.token)
                     && !token_matches(
-                        dna::cookie_value(std::http::header(req, "Cookie"), "dna_local"),
+                        self.auth.cookie(req, "local"),
                         self.token,
                     )
                 {
                     return http.error(
                         401,
                         "unauthenticated",
-                        "a mutation carries the launch token: the dna_local cookie the head's URL set, or X-Hale-Token",
+                        "a mutation carries the launch token: the cookie the head's URL set, or X-Hale-Token",
                         false,
                     );
                 }
@@ -366,12 +370,12 @@ locus Api {
                 return self.auth.finish_sign_in(
                     code.text,
                     state.text,
-                    dna::cookie_value(std::http::header(req, "Cookie"), "dna_signin"),
+                    self.auth.cookie(req, "signin"),
                 );
             }
             if path == "/auth/logout" {
                 self.auth.end_session(req);
-                return ui::redirect("/auth/login", "dna_session=; Max-Age=0; Path=/");
+                return ui::redirect("/auth/login", self.auth.clear_cookie("session", "/"));
             }
             // GH #989: a caller that is not a browser presents its ID token
             // as a bearer, verified against the issuer's keys; a browser
@@ -1067,6 +1071,12 @@ fn local_person(root: String) -> String {
 // each subject is (`dna.oidc.member`). The discovery document and the
 // issuer's signing keys are read now, once: a head that cannot read them
 // does not start, and never falls back to anything.
+// GH #2295: a trusted-local head's auth holds only its cookies' names
+// (its `local` cookie), scoped to the head over `root`.
+fn local_ui(root: String) -> ui::Ui {
+    return ui::Ui { cookies: dna::HeadCookies { scope: dna::head_cookie_scope(root) } };
+}
+
 fn oidc_ui(record: dna::MemoryRecord, port: Int, label: String) -> ui::Ui {
     let issuer = record.setting("oidc.issuer");
     let client = record.setting("oidc.client");
@@ -1094,6 +1104,7 @@ fn oidc_ui(record: dna::MemoryRecord, port: Int, label: String) -> ui::Ui {
         redirect_uri: redirect_uri,
         members: members.stdout,
         pinned: record.setting("oidc.key"),
+        cookies: dna::HeadCookies { scope: dna::head_cookie_scope(record.repo) },
     };
     if !auth.discovered() {
         eprintln(
@@ -1561,6 +1572,7 @@ fn serve_with_people(
                 command_origin: command_origin,
                 local_name: user,
                 token: token,
+                auth: local_ui(root),
             },
         } };
 }

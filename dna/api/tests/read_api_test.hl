@@ -309,8 +309,8 @@ locus Cases {
             "the URL the head printed opens it: " + opened.body,
         );
         std::test::assert(
-            std::str::contains(dna::response_header(opened.headers, "Set-Cookie"), "dna_local="),
-            "and sets the session cookie: " + opened.headers,
+            std::str::starts_with(dna::response_header(opened.headers, "Set-Cookie"), "dna_local_"),
+            "and sets the session cookie, named for this head (GH #2295): " + opened.headers,
         );
         f.stop();
     }
@@ -711,7 +711,7 @@ locus Cases {
         std::test::assert(
             !std::str::contains(
                 dna::response_header(unmapped.headers, "Set-Cookie"),
-                "dna_session=",
+                "dna_session",
             ),
             "unmapped receives no session",
         );
@@ -759,7 +759,7 @@ locus Cases {
         let again = f.sign_in(""); std::test::assert_eq_int(again.status, 302, again.body);
         let old_session = fixture::cookie(again);
         std::test::assert(
-            std::str::starts_with(old_session, "dna_session=") && len(old_session) > 20,
+            std::str::starts_with(old_session, "dna_session_") && len(old_session) > 20,
             "second sign-in really created a session",
         );
         f.validate(
