@@ -287,7 +287,40 @@ type GraphQuery {
     after_second: String = "";
     after_third: String = "";
     limit: Int = 25;
+    // GH #2296: a list that leaves each node's text out (`fields=summary`),
+    // so up to 500 fit one page
+    summary: Bool = false;
 }
+// GH #2296: a node's summary on a knowledge list: its text's first 200
+// bytes, cut back to a whole UTF-8 character, whitespace collapsed to single
+// spaces, with "..." when the text goes on.
+fn knowledge_summary(text: String) -> String {
+    let cap = 200;
+    let mut end = if len(text) > cap { cap } else { len(text) };
+    // never inside a character: back off over continuation bytes
+    while end > 0 && end < len(text) && std::str::byte_at_unchecked(text, end) >= 128
+        && std::str::byte_at_unchecked(text, end) < 192
+    {
+        end = end - 1;
+    }
+    let b = std::bytes::BytesBuilder { };
+    let mut space = false;
+    let mut i = 0;
+    while i < end {
+        let c = std::str::byte_at_unchecked(text, i);
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            space = true;
+        } else {
+            if space && b.len() > 0 { b.append_u8(32); }
+            space = false;
+            b.append_u8(c);
+        }
+        i = i + 1;
+    }
+    let out = std::str::from_bytes(b.snapshot() or raise);
+    return if end < len(text) { out + "..." } else { out };
+}
+
 interface KnowledgeReadPolicy { fn visible(id: String) -> Bool; }
 interface GraphSink {
     fn node(row: Stored) -> Bool;
@@ -346,7 +379,9 @@ locus GraphRules {
         if q.kind != "nodes" && q.kind != "edges" && q.kind != "bindings" {
             return "invalid_query";
         }
-        if q.limit < 1 || q.limit > 100 { return "invalid_query"; }
+        if q.limit < 1 || q.limit > (if q.summary { 500 } else { 100 }) {
+            return "invalid_query";
+        }
         if q.kind == "edges" && (len(q.id) == 0 || len(q.target) > 0) { return "invalid_query"; }
         if q.kind == "nodes" && (len(q.after_second) > 0 || len(q.after_third) > 0) {
             return "invalid_query";
@@ -859,7 +894,14 @@ locus Pq {
             if !policy.visible(key.first) { continue; }
             if query.kind == "edges" && !policy.visible(key.second) { continue; }
             if visible == query.limit { page.has_more = true; break; }
-            if !rules.emit(rows.csv, query.kind, sink) { return self.graph_abort("read_limit"); }
+            // GH #2296: a sink that takes no more (the response's byte budget)
+            // ends the page at the last row it took, its cursor there; only a
+            // row that alone is more than the budget refuses the read
+            if !rules.emit(rows.csv, query.kind, sink) {
+                if visible == 0 { return self.graph_abort("read_limit"); }
+                page.has_more = true;
+                break;
+            }
             visible = visible + 1;
             page.last_first = key.first; page.last_second = key.second; page.last_third = key.third;
         }
