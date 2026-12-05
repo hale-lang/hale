@@ -15,6 +15,8 @@ mod portable_subset;
 mod shadow_capability_lowering;
 #[path = "target_lifecycle_cells.rs"]
 mod target_lifecycle_cells;
+#[path = "wasm_libc_brk.rs"]
+mod wasm_libc_brk;
 #[path = "wasm_import_backstop.rs"]
 mod wasm_import_backstop;
 #[path = "wasm_target.rs"]
