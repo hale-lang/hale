@@ -33,9 +33,13 @@ fn toolchain() -> String {
 
 // `argv` in `dir`, the habitat's memory and nerves its own allocations and
 // the head a fixture's trusted-local one.
-fn in_dir(dir: String, argv: String) -> dna::RunResult {
+fn in_dir(dir: String, argv: String) -> dna::RunResult { return in_dir_within(dir, argv, 900); }
+
+// `in_dir`, ended after `secs` seconds (exit 124): a wait's probe gets no
+// more than the wait has left.
+fn in_dir_within(dir: String, argv: String, secs: Int) -> dna::RunResult {
     return dna::run_tool_timeout(
-        900,
+        if secs < 1 { 1 } else { secs },
         "sh\n-c\ncd \"$1\" && shift && unset HALE_DNA_MEMORY_DSN_OWNER HALE_DNA_NATS_URL_OWNER ANTHROPIC_API_KEY OPENAI_API_KEY && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_TRUSTED_LOCAL=1 && exec \"$@\"\nsh\n"
             + dir + "\n" + argv,
     );
@@ -211,8 +215,14 @@ fn main() {
     let mut answered = false;
     // every wait here is `dna::wait_secs`'s, scaled as CI's load asks
     let first_deadline = std::time::now() + dna::wait_secs(30);
-    while !answered && std::time::now() <= first_deadline {
-        answered = len(dna::ssh_host_key("localhost", port)) > 0;
+    while !answered && std::time::now() < first_deadline {
+        // a scan bounded by what the wait has left (`host add` below
+        // reads the key through the habitat's own scan)
+        let scan = dna::run_tool_timeout(
+            first_deadline - std::time::now(),
+            "ssh-keyscan\n-T\n5\n-p\n" + to_string(port) + "\n127.0.0.1",
+        );
+        answered = scan.code == 0 && std::str::contains(scan.stdout, "ssh-");
         if !answered { std::time::sleep(500ms); }
     }
     std::test::assert(answered, "the machine answers SSH on " + to_string(port));
@@ -529,8 +539,13 @@ fn main() {
     // a deadline, not a count of tries: each probe is an SSH login and
     // a few commands on the machine, slower under CI's load
     let back_deadline = std::time::now() + dna::wait_secs(60);
-    while !back_up && std::time::now() <= back_deadline {
-        let p = in_dir(scratch, toolchain() + "\nhabitat\nhost\nprobe\nlocalhost");
+    while !back_up && std::time::now() < back_deadline {
+        // a probe that outlives the wait ends with it (exit 124), a failed try
+        let p = in_dir_within(
+            scratch,
+            toolchain() + "\nhabitat\nhost\nprobe\nlocalhost",
+            back_deadline - std::time::now(),
+        );
         back_up = p.code == 0 && std::str::contains(p.stdout, "): ready");
         last = "exit " + to_string(p.code) + ": " + p.stdout + p.stderr;
         probes = probes + 1;
