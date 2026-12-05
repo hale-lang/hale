@@ -101,6 +101,101 @@ const HEAVY: [&str; 12] = [
     "first_run_test.hl",
 ];
 
+/// The heavy fixtures that run alone in their slice, and every other
+/// fixture's measured time, by which the rest are dealt. Each slice runs
+/// 1500 s at most (`slow-timeout` in .config/nextest.toml). Before this,
+/// light fixtures went round-robin and `dogfood_voice_test`'s slice ran
+/// 1097-1449 s (main and three merge-queue runs, 2026-12-04/05), and
+/// spreading them evenly by count put three that are not light in one
+/// slice (1112 s). The slices print each fixture's time (`slice N: <fixture>
+/// passed after Ns`, shown for a passing slice too), so the table below is
+/// one run's (2026-12-05, #2282): every fixture of 45 s or more, and each
+/// heavy fixture; any other counts `LIGHT_SECS`. Measure again when a
+/// slice runs past 1050 s (70%).
+const SOLO: [&str; 3] = ["dogfood_voice_test.hl", "legs_test.hl", "first_run_test.hl"];
+
+/// A fixture the table does not name: the median of those under 45 s.
+const LIGHT_SECS: u32 = 15;
+
+/// The fixtures' measured seconds on CI (one run, 2026-12-05).
+const MEASURED: &[(&str, u32)] = &[
+    ("legs_test.hl", 747),
+    ("dogfood_voice_test.hl", 514),
+    ("first_run_test.hl", 445),
+    ("head_amendment_test.hl", 409),
+    ("solo_no_model_test.hl", 401),
+    ("head_roles_test.hl", 391),
+    ("hosted_hat_test.hl", 376),
+    ("habitat_pairing_test.hl", 350),
+    ("oidc_head_test.hl", 297),
+    ("head_structure_test.hl", 261),
+    ("head_surface_durable_test.hl", 247),
+    ("habitat_up_test.hl", 195),
+    ("habitat_saplings_test.hl", 173),
+    ("acceptance_homelab_test.hl", 159),
+    ("books_slice_test.hl", 156),
+    ("habitat_placement_test.hl", 133),
+    ("body_lease_blocked_test.hl", 130),
+    ("body_lease_start_test.hl", 124),
+    ("structure_test.hl", 124),
+    ("habitat_forget_test.hl", 116),
+    ("integration_task_test.hl", 114),
+    ("senses_reflex_test.hl", 108),
+    ("habitat_up_host_test.hl", 108),
+    ("body_claim_expired_test.hl", 103),
+    ("attempt_commands_test.hl", 95),
+    ("receipt_retention_test.hl", 94),
+    ("graph_holes_test.hl", 94),
+    ("habitat_operator_face_test.hl", 92),
+    ("repository_sense_test.hl", 91),
+    ("graph_holds_test.hl", 90),
+    ("sdlc_exit_test.hl", 83),
+    ("relay_repeated_request_test.hl", 78),
+    ("grant_resources_test.hl", 72),
+    ("two_owners_test.hl", 72),
+    ("organization_source_request_test.hl", 69),
+    ("nerves_loss_test.hl", 68),
+    ("forge_forgejo_test.hl", 67),
+    ("nerves_compose_test.hl", 66),
+    ("habitat_face_test.hl", 64),
+    ("habitat_hosts_test.hl", 62),
+    ("faces_named_start_test.hl", 61),
+    ("workflow_catalog_test.hl", 58),
+    ("heart_reading_test.hl", 54),
+    ("lease_epoch_test.hl", 54),
+    ("graph_ingest_test.hl", 48),
+    ("workflow_edit_outcomes_test.hl", 48),
+    ("init_with_test.hl", 47),
+];
+
+fn measured_secs(name: &str) -> u32 {
+    MEASURED.iter().find(|(n, _)| *n == name).map_or(LIGHT_SECS, |(_, s)| *s)
+}
+
+/// Every slice's fixtures: heavy fixture `k` opens slice `k` (`HEAVY`, which
+/// picks its job), a solo one (`SOLO`) alone; the rest, the slowest first,
+/// each go to the slice that has the least measured time so far (ties to
+/// the lower slice), among those that take them.
+fn slices() -> Vec<Vec<PathBuf>> {
+    let files = fixture_files();
+    let name = |p: &PathBuf| p.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string();
+    let mut out: Vec<Vec<PathBuf>> = vec![Vec::new(); SLICES];
+    let mut load = vec![0u32; SLICES];
+    for (k, f) in files.iter().take(HEAVY.len()).enumerate() {
+        out[k].push(f.clone());
+        load[k] += measured_secs(&name(f));
+    }
+    let open: Vec<usize> = (0..SLICES).filter(|k| *k >= HEAVY.len() || !SOLO.contains(&HEAVY[*k])).collect();
+    let mut rest: Vec<&PathBuf> = files.iter().skip(HEAVY.len()).collect();
+    rest.sort_by(|a, b| measured_secs(&name(b)).cmp(&measured_secs(&name(a))).then_with(|| name(a).cmp(&name(b))));
+    for f in rest {
+        let k = *open.iter().min_by_key(|k| (load[**k], **k)).expect("a slice that takes fixtures");
+        load[k] += measured_secs(&name(f));
+        out[k].push(f.clone());
+    }
+    out
+}
+
 fn fixture_files() -> Vec<PathBuf> {
     let dir = repo_root().join("dna/tests");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -882,9 +977,9 @@ fn slice_habitat(tag: &str, dsn: Option<&str>, mine: &[&PathBuf]) -> Option<Slic
 }
 
 fn run_fixture_slice(slice: usize) {
-    let files = fixture_files();
-    assert!(!files.is_empty(), "no DNA fixtures under dna/tests");
-    let mine: Vec<&PathBuf> = files.iter().enumerate().filter(|(i, _)| i % SLICES == slice).map(|(_, f)| f).collect();
+    let all = slices();
+    assert!(all.iter().any(|s| !s.is_empty()), "no DNA fixtures under dna/tests");
+    let mine: Vec<&PathBuf> = all[slice].iter().collect();
     let tag = slice_tag(slice);
     // Held to the end of the slice, and dropped on the way out of a
     // failure too (GH #909).
@@ -987,16 +1082,24 @@ fn a_slice_database_edits_only_the_database_of_the_dsn() {
 #[test]
 fn the_slices_cover_every_fixture_once() {
     let files = fixture_files();
-    let mut covered = 0;
-    for slice in 0..SLICES {
-        covered += files.iter().enumerate().filter(|(i, _)| i % SLICES == slice).count();
-    }
-    assert_eq!(covered, files.len(), "every fixture belongs to exactly one slice");
-    // no slice carries two of the heavy fixtures
+    let all = slices();
+    let mut seen: Vec<&PathBuf> = all.iter().flatten().collect();
+    assert_eq!(seen.len(), files.len(), "every fixture belongs to exactly one slice");
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), files.len(), "and to only one");
+    let name = |p: &PathBuf| p.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string();
     for (k, heavy) in HEAVY.iter().enumerate() {
-        let slice = files.iter().position(|p| p.file_name().and_then(|f| f.to_str()) == Some(*heavy)).expect("a heavy fixture") % SLICES;
-        assert_eq!(slice, k, "{heavy} opens slice {k}");
+        // each heavy fixture opens its slice, and no slice carries two
+        assert_eq!(name(&all[k][0]), *heavy, "{heavy} opens slice {k}");
+        assert_eq!(all[k].iter().filter(|p| HEAVY.contains(&name(p).as_str())).count(), 1, "slice {k} carries one heavy fixture");
+        if SOLO.contains(heavy) {
+            assert_eq!(all[k].len(), 1, "{heavy} runs alone in slice {k}");
+        }
     }
+    // by the measured times, every slice keeps 30% of its 1500 s
+    let worst = all.iter().map(|s| s.iter().map(|p| measured_secs(&name(p))).sum::<u32>()).max().unwrap();
+    assert!(worst <= 1050, "a slice measures {worst} s, past 70% of its 1500 s");
 }
 
 /// GH #872: the leftover-process guard blames only what its own slice

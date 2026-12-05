@@ -695,3 +695,26 @@ button.danger, button.ghost.danger { color: var(--color-coral); }
 .amendments .head { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
 .amendments .line { color: var(--color-text-muted); font-size: var(--size-xs); margin: var(--space-1) 0; overflow-wrap: anywhere; }
 .insp dd.prompt { white-space: pre-wrap; }
+
+/* ---- hats: the layers a step's context is rendered from --------------- */
+.hats-screen { display: grid; gap: var(--space-4); min-width: 0; }
+.hats-screen .intro { margin: 0; max-width: 80ch; }
+.hat-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-2); margin-bottom: var(--space-3); }
+.hat-pick label { display: grid; gap: var(--space-1); font-size: var(--size-xs); color: var(--color-text-muted); }
+.layers { display: grid; gap: var(--space-1); }
+.layer { display: grid; grid-template-columns: 16ch minmax(0, 1fr); gap: var(--space-3); padding: var(--space-1) var(--space-2); background: var(--color-bg-2); border-left: var(--line-rule) solid var(--color-accent); }
+.layer.off { border-left-color: var(--color-rule-strong); color: var(--color-text-faint); }
+.layer .l { color: var(--color-text-muted); font-size: var(--size-xs); }
+.layer .l .note { display: block; font-size: var(--size-xs); color: var(--color-text-faint); overflow-wrap: anywhere; }
+.hat-layers h3 { margin-top: var(--space-3); }
+.layer .v { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .layer { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+.resolved { margin-top: var(--space-3); display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.chip.role { color: var(--color-accent); border-color: var(--color-accent); }
+.hat-prompt { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--color-bg-2); padding: var(--space-2) var(--space-3); margin: 0; font-size: var(--size-sm); }
+.wears { width: 100%; border-collapse: collapse; font-size: var(--size-sm); }
+.wears th { text-align: left; font-weight: 500; font-size: var(--size-xs); color: var(--color-text-faint); text-transform: uppercase; letter-spacing: 0.06em; padding: var(--space-1) var(--space-2); border-bottom: var(--line-hair) solid var(--color-rule-strong); }
+.wears td { padding: var(--space-1) var(--space-2); border-bottom: var(--line-hair) solid var(--color-rule); vertical-align: middle; }
+.wears .holder { display: inline-flex; gap: var(--space-1); align-items: center; margin-right: var(--space-2); }
+.wears .av { width: 20px; height: 20px; font-size: 9px; }
+section[aria-label="Who wears what"] { overflow-x: auto; }

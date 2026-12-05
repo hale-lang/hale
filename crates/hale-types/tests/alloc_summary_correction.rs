@@ -596,6 +596,7 @@ fn verdict_changes() {
             "__lib_dna__core___ssh_provider__ssh_probe",
             "__lib_dna__core___task_board__board_column",
             "__lib_dna__core___task_board__board_did_step",
+            "__lib_dna__core___task_board__board_link_refusal",
             "__lib_dna__core___task_board__board_refusal",
             "__lib_dna__core___task_board__board_step_kind",
             "__lib_dna__core___task_board__board_step_position",
@@ -893,7 +894,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 10),
-            ("once-per-invocation -> per-iteration-reclaim", 303),
+            ("once-per-invocation -> per-iteration-reclaim", 304),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 27),
         ],
         &[

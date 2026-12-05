@@ -21,11 +21,18 @@ const VIEWS = [
     await page.getByRole('listitem', { name: 'Doing' }).locator('.card.task').first().locator('a.title').click();
   }],
   ['knowledge', 'knowledge', ''],
+  // an agent's hat, and yours pulling a step on the Board
+  ['hats', 'hats', 'position:engineer-backend', async page => { await expect(page.getByRole('status', { name: 'Resolves to' })).toBeVisible(); }],
+  ['hats-pulling', 'hats', 'position:board', async page => {
+    const pulling = page.getByRole('combobox', { name: 'Pulling' });
+    await pulling.selectOption(await pulling.locator('option').nth(1).getAttribute('value'));
+    await expect(page.getByRole('status', { name: 'Resolves to' })).toBeVisible();
+  }],
   // an amendment being drafted on the selected position, the head's check beside it
   ['chart-draft', 'org', 'position:lead', async page => {
     const insp = page.getByRole('complementary', { name: 'Inspector' });
     await insp.getByRole('button', { name: 'Model role', exact: true }).click();
-    await insp.getByRole('combobox', { name: 'model role' }).fill('think.deep');
+    await insp.getByRole('combobox', { name: 'model role' }).fill('think.standard');
     await insp.getByRole('button', { name: 'Add to amendment' }).click();
     await insp.getByRole('button', { name: '+ Position under', exact: true }).click();
     await insp.getByRole('textbox', { name: 'name' }).fill('support');
@@ -34,7 +41,7 @@ const VIEWS = [
     await expect(page.getByRole('region', { name: 'Amendment draft' }).getByRole('status')).toBeVisible();
   }],
 ];
-const NOT_YET = { hats: 'the face has no Hats view yet (#2274 F4)', record: 'the face has no Record view yet (#2274 F5)' };
+const NOT_YET = { record: 'the face has no Record view yet (#2274 F5)' };
 
 // The composed head, when given, writes amendments: the shots then show
 // the toy org's definitions and tasks that run them, and an amendment
