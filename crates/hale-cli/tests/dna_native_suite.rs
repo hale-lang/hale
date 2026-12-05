@@ -101,6 +101,31 @@ const HEAVY: [&str; 12] = [
     "first_run_test.hl",
 ];
 
+/// The heavy fixtures that run alone in their slice. Measured on main and
+/// the merge queue (2026-12-04/05, four runs), each slice runs 1500 s at
+/// most (`slow-timeout` in .config/nextest.toml): `dogfood_voice_test`'s
+/// slice ran 1097-1449 s and `first_run_test`'s 888-1163 s with eight light
+/// fixtures beside each, `legs_test`'s 851-934 s, every other slice 129-744
+/// s. So these three take no light fixture, and the light fixtures are
+/// dealt round-robin over the other slices (`slices`).
+const SOLO: [&str; 3] = ["dogfood_voice_test.hl", "legs_test.hl", "first_run_test.hl"];
+
+/// Every slice's fixtures: heavy fixture `k` opens slice `k` (`HEAVY`), a
+/// solo one (`SOLO`) alone, and the rest follow in listing order, dealt
+/// round-robin over the slices that take light fixtures.
+fn slices() -> Vec<Vec<PathBuf>> {
+    let files = fixture_files();
+    let mut out: Vec<Vec<PathBuf>> = vec![Vec::new(); SLICES];
+    for (k, f) in files.iter().take(HEAVY.len()).enumerate() {
+        out[k].push(f.clone());
+    }
+    let open: Vec<usize> = (0..SLICES).filter(|k| *k >= HEAVY.len() || !SOLO.contains(&HEAVY[*k])).collect();
+    for (j, f) in files.iter().skip(HEAVY.len()).enumerate() {
+        out[open[j % open.len()]].push(f.clone());
+    }
+    out
+}
+
 fn fixture_files() -> Vec<PathBuf> {
     let dir = repo_root().join("dna/tests");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -882,9 +907,9 @@ fn slice_habitat(tag: &str, dsn: Option<&str>, mine: &[&PathBuf]) -> Option<Slic
 }
 
 fn run_fixture_slice(slice: usize) {
-    let files = fixture_files();
-    assert!(!files.is_empty(), "no DNA fixtures under dna/tests");
-    let mine: Vec<&PathBuf> = files.iter().enumerate().filter(|(i, _)| i % SLICES == slice).map(|(_, f)| f).collect();
+    let all = slices();
+    assert!(all.iter().any(|s| !s.is_empty()), "no DNA fixtures under dna/tests");
+    let mine: Vec<&PathBuf> = all[slice].iter().collect();
     let tag = slice_tag(slice);
     // Held to the end of the slice, and dropped on the way out of a
     // failure too (GH #909).
@@ -987,16 +1012,24 @@ fn a_slice_database_edits_only_the_database_of_the_dsn() {
 #[test]
 fn the_slices_cover_every_fixture_once() {
     let files = fixture_files();
-    let mut covered = 0;
-    for slice in 0..SLICES {
-        covered += files.iter().enumerate().filter(|(i, _)| i % SLICES == slice).count();
-    }
-    assert_eq!(covered, files.len(), "every fixture belongs to exactly one slice");
-    // no slice carries two of the heavy fixtures
+    let all = slices();
+    let mut seen: Vec<&PathBuf> = all.iter().flatten().collect();
+    assert_eq!(seen.len(), files.len(), "every fixture belongs to exactly one slice");
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), files.len(), "and to only one");
+    let name = |p: &PathBuf| p.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string();
     for (k, heavy) in HEAVY.iter().enumerate() {
-        let slice = files.iter().position(|p| p.file_name().and_then(|f| f.to_str()) == Some(*heavy)).expect("a heavy fixture") % SLICES;
-        assert_eq!(slice, k, "{heavy} opens slice {k}");
+        // each heavy fixture opens its slice, and no slice carries two
+        assert_eq!(name(&all[k][0]), *heavy, "{heavy} opens slice {k}");
+        assert_eq!(all[k].iter().filter(|p| HEAVY.contains(&name(p).as_str())).count(), 1, "slice {k} carries one heavy fixture");
+        if SOLO.contains(heavy) {
+            assert_eq!(all[k].len(), 1, "{heavy} runs alone in slice {k}");
+        }
     }
+    // the light fixtures are dealt evenly over the slices that take them
+    let light: Vec<usize> = (0..SLICES).filter(|k| *k >= HEAVY.len() || !SOLO.contains(&HEAVY[*k])).map(|k| all[k].iter().filter(|p| !HEAVY.contains(&name(p).as_str())).count()).collect();
+    assert!(light.iter().max().unwrap() - light.iter().min().unwrap() <= 1, "light fixtures per slice: {light:?}");
 }
 
 /// GH #872: the leftover-process guard blames only what its own slice
