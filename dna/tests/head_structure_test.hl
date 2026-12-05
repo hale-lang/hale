@@ -636,8 +636,12 @@ locus App {
         let team = self.apply("b-3", at3, TEAM);
         std::test::assert(
             team.receipt.structure.state == "refused"
-                && has(team.receipt.structure.why, "no person holds the Board"),
-            "so is a batch of chart steps alone: " + team.receipt.structure.why,
+                && (
+                    has(team.receipt.structure.why, "no person holds the Board")
+                        || has(team.receipt.structure.why, "bo is no person this record knows")
+                ),
+            "so is a batch of chart steps alone (its fill of bo checked first): "
+                + team.receipt.structure.why,
         );
         std::test::assert_eq_int(self.rows(), rows2, "neither writes a row");
         let at4 = self.head();
