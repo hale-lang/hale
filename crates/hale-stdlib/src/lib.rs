@@ -88,6 +88,14 @@ pub const HTTP_READ_SOURCE: &str = include_str!("../hl/http_read.hl");
 /// and a program that hashes no stream carries none of it.
 pub const SHA256_SOURCE: &str = include_str!("../hl/crypto_sha256.hl");
 
+/// spec/crypto.md's authenticated encryption, BLAKE2b, key derivations
+/// and X25519 with their sealed keys (`crypto_monocypher.hl`, F.68).
+/// Every stdlib declaration is lowered into every program, so it is
+/// appended only to a program that names one of its paths
+/// (`hale_types::rpc_expand`), and a program that uses none of them
+/// carries none of it.
+pub const MONOCYPHER_SOURCE: &str = include_str!("../hl/crypto_monocypher.hl");
+
 /// The observe backends (`observe.hl`, GH #1592),
 /// `std::observe::Scrape` and `std::observe::Otlp`. Every stdlib declaration is lowered
 /// into every program, so it is appended only to a program whose main
@@ -277,8 +285,7 @@ pub const AP_SOURCE: &str = concat!(
     include_str!("../hl/rand.hl"),
     "\n",
     // std::crypto: ed25519_keypair and the secp256k1 key, signature and
-    // recovery, fns over native primitives; spec/crypto.md's AEAD,
-    // BLAKE2b, HKDF, Argon2id and X25519 with their sealed keys.
+    // recovery, fns over native primitives.
     include_str!("../hl/crypto.hl"),
     "\n",
     // std::observe::Probes (GH #1477): a locus over one native
@@ -495,8 +502,9 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "crypto", "secp256k1_recover"], "__std_crypto_secp256k1_recover"),
     (&["std", "crypto", "secp256k1_sign"], "__std_crypto_secp256k1_sign"),
     (&["std", "crypto", "Sha256"], "__StdCryptoSha256"),
-    // spec/crypto.md (crypto.hl): BLAKE2b, HKDF-SHA256, Argon2id, the
-    // sealed shared secret, X25519 and XChaCha20-Poly1305.
+    // spec/crypto.md (crypto_monocypher.hl, appended on demand): BLAKE2b,
+    // HKDF-SHA256, Argon2id, the sealed shared secret, X25519 and
+    // XChaCha20-Poly1305.
     (&["std", "crypto", "argon2id"], "__std_crypto_argon2id"),
     (&["std", "crypto", "argon2id_with"], "__std_crypto_argon2id_with"),
     (&["std", "crypto", "blake2b"], "__std_crypto_blake2b"),

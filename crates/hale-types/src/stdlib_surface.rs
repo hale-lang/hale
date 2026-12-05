@@ -344,7 +344,8 @@ pub const LOCUS_PATHS: &[&[&str]] = &[
     &["std", "cli", "Resolver"],
     // the incremental SHA-256 (crypto.hl)
     &["std", "crypto", "Sha256"],
-    // spec/crypto.md's sealed values (crypto.hl): a shared secret, an
+    // spec/crypto.md's sealed values (crypto_monocypher.hl, appended on
+    // demand): a shared secret, an
     // X25519 secret key and an XChaCha20-Poly1305 key
     &["std", "crypto", "SharedSecret"],
     &["std", "crypto", "aead", "xchacha20poly1305", "Key"],
@@ -728,7 +729,8 @@ pub const SURFACES: &[NsSurface] = &[
             // X25519 over Monocypher (`lotus_monocypher.c`), Bytes in and
             // Bytes out, an empty result for a refused input (the AEAD
             // open's first byte is its status). The surface is the Hale
-            // bodies in `crypto.hl` (the `Renamed` rows here and under
+            // bodies in `crypto_monocypher.hl`, appended only to a program
+            // that names one (the `Renamed` rows here and under
             // `crypto::x25519` / `crypto::aead::xchacha20poly1305`), which
             // check every input and name every refusal; HKDF-SHA256 is a
             // body over `hmac_sha256`.
@@ -798,7 +800,7 @@ pub const SURFACES: &[NsSurface] = &[
         open_prefixes: &[],
     },
     // spec/crypto.md: XChaCha20-Poly1305 with its sealed key, and X25519
-    // with its sealed secret key (crypto.hl). `keygen` draws from
+    // with its sealed secret key (crypto_monocypher.hl). `keygen` draws from
     // `std::os::getrandom`.
     NsSurface {
         ns: &["crypto", "aead", "xchacha20poly1305"],

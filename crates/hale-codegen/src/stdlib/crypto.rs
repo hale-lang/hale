@@ -183,7 +183,7 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
     /// `__argon2id(password, salt, key, ad, memory_kib, passes, lanes,
     /// size)`, `__x25519_public_key(secret)` and `__x25519(secret,
     /// public)`. Bytes and Int in, Bytes out, the result in the caller's
-    /// arena; a refused input answers an empty Bytes, which `crypto.hl`'s
+    /// arena; a refused input answers an empty Bytes, which `crypto_monocypher.hl`'s
     /// bodies (the surface) never pass and turn into a CryptoError.
     fn lower_std_crypto_monocypher_raw(
         &mut self,

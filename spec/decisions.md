@@ -5242,7 +5242,8 @@ four.
 - *Implementation.* `runtime/lotus_monocypher.c` beside the Ed25519
   glue, linked only into a program that reaches it, natively, in a
   cross build and on wasm32 (Argon2id's work area from the bundled
-  libc's `malloc`). The surface is Hale bodies in `crypto.hl` over
+  libc's `malloc`). The surface is Hale bodies in `crypto_monocypher.hl`, appended
+  only to a program that names one of its paths, over
   `__`-named primitives that answer an empty `Bytes` for a refused
   input.
 

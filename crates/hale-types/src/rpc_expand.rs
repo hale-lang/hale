@@ -704,7 +704,7 @@ pub fn runtime_source_at(pos: u32) -> Option<(&'static str, &'static str, usize)
 /// none of them; a stdlib module's declarations
 /// ([`crate::stdlib_modules`]) read them here, so `std::io::tcp::*`
 /// holds `std::io::tcp::Listener` (GH #2218).
-pub const RUNTIME_FILES: [(u32, &str, &str); 11] = [
+pub const RUNTIME_FILES: [(u32, &str, &str); 12] = [
     (RUNTIME_BASE, "api_rpc.hl", hale_stdlib::API_RUNTIME_SOURCE),
     (REST_FALLBACK_BASE, "api_rest_fallback.hl", hale_stdlib::API_REST_FALLBACK_SOURCE),
     (crate::client_expand::CLIENT_RUNTIME_BASE, "api_client.hl", hale_stdlib::API_CLIENT_SOURCE),
@@ -716,6 +716,7 @@ pub const RUNTIME_FILES: [(u32, &str, &str); 11] = [
     (OBSERVE_BASE, "observe.hl", hale_stdlib::OBSERVE_SOURCE),
     (HTTP_READ_BASE, "http_read.hl", hale_stdlib::HTTP_READ_SOURCE),
     (SHA256_BASE, "crypto_sha256.hl", hale_stdlib::SHA256_SOURCE),
+    (MONOCYPHER_BASE, "crypto_monocypher.hl", hale_stdlib::MONOCYPHER_SOURCE),
 ];
 
 /// Where `api_rest_fallback.hl` parses: past the client binding's runtime,
@@ -987,6 +988,17 @@ pub fn is_sha256_pos(pos: u32) -> bool {
     (SHA256_BASE..SHA256_BASE + hale_stdlib::SHA256_SOURCE.len() as u32).contains(&pos)
 }
 
+/// Where `crypto_monocypher.hl` parses (spec/crypto.md, F.68): past the
+/// incremental SHA-256, whose 16 KiB it leaves room for, up to the end of
+/// the runtime's space (48 KiB).
+pub const MONOCYPHER_BASE: u32 = SHA256_BASE + 0x0000_4000;
+
+/// Whether an offset is in the appended source of spec/crypto.md's AEAD,
+/// BLAKE2b, key derivations and X25519.
+pub fn is_monocypher_pos(pos: u32) -> bool {
+    (MONOCYPHER_BASE..MONOCYPHER_BASE + hale_stdlib::MONOCYPHER_SOURCE.len() as u32).contains(&pos)
+}
+
 /// Whether an offset is in the streamed body readers' appended source.
 pub fn is_http_read_pos(pos: u32) -> bool {
     (HTTP_READ_BASE..HTTP_READ_BASE + hale_stdlib::HTTP_READ_SOURCE.len() as u32).contains(&pos)
@@ -1000,14 +1012,16 @@ pub fn is_observe_pos(pos: u32) -> bool {
 /// Whether an offset is in stdlib source appended to the program because
 /// it names it, and not in the stdlib copy: the TCP substrate's, the
 /// observe backends', the client binding's (`client_expand`), the
-/// streamed body readers' or the incremental SHA-256's. A `std::` path to
-/// one of its loci names the program's declaration.
+/// streamed body readers', the incremental SHA-256's or spec/crypto.md's
+/// AEAD, hashes, key derivations and X25519's. A `std::` path to one of
+/// its loci names the program's declaration.
 pub fn is_appended_stdlib_pos(pos: u32) -> bool {
     is_tcp_serve_pos(pos)
         || is_observe_pos(pos)
         || crate::client_expand::is_client_runtime_pos(pos)
         || is_http_read_pos(pos)
         || is_sha256_pos(pos)
+        || is_monocypher_pos(pos)
 }
 
 /// The backends of `std::observe`, once, for a program whose main locus
@@ -1177,6 +1191,48 @@ fn inject_sha256(programs: &mut [&mut Program]) {
     }
 }
 
+/// The names under `std::crypto` that `crypto_monocypher.hl` declares or
+/// opens: its two namespaces and its functions and locus at the top.
+const MONOCYPHER_NAMES: &[&str] = &[
+    "aead",
+    "x25519",
+    "argon2id",
+    "argon2id_with",
+    "blake2b",
+    "blake2b_keyed",
+    "constant_time_eq",
+    "hkdf_sha256",
+    "hkdf_sha256_expand",
+    "hkdf_sha256_extract",
+    "SharedSecret",
+];
+
+/// Whether the programs name a path of `crypto_monocypher.hl`:
+/// `std::crypto::aead::…`, `std::crypto::x25519::…` or one of its
+/// functions or loci under `std::crypto`.
+fn mentions_monocypher(programs: &[&mut Program]) -> bool {
+    spells(programs, &|w| w[1] == "std" && w[2] == "crypto" && MONOCYPHER_NAMES.contains(&w[3]))
+}
+
+/// spec/crypto.md's AEAD, BLAKE2b, key derivations and X25519, once, for a
+/// program that names one of them (`hale_stdlib::MONOCYPHER_SOURCE`): a
+/// program that uses none carries none of it.
+fn inject_monocypher(programs: &mut [&mut Program]) {
+    let have = programs
+        .iter()
+        .any(|p| p.items.iter().any(|d| matches!(d, TopDecl::Locus(l) if l.name.name == "__StdCryptoSharedSecret")));
+    if have || programs.is_empty() {
+        return;
+    }
+    match parse_source_at(hale_stdlib::MONOCYPHER_SOURCE, MONOCYPHER_BASE) {
+        Ok(rt) => programs[0].items.extend(rt.items),
+        Err(ds) => eprintln!(
+            "rpc_expand: spec/crypto.md's primitives did not parse: {}",
+            ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
+        ),
+    }
+}
+
 /// Whether the programs name `std::io::tcp::Listener`.
 fn mentions_tcp_listener(programs: &[&mut Program]) -> bool {
     spells(programs, &|w| w[0] == "std" && w[1] == "io" && w[2] == "tcp" && w[3] == "Listener")
@@ -1314,6 +1370,9 @@ pub fn expand(
     }
     if mentions_sha256(programs) {
         inject_sha256(programs);
+    }
+    if mentions_monocypher(programs) {
+        inject_monocypher(programs);
     }
     let hubs = crate::hub_expand::declares_a_hub(programs);
     if !mentions_runtime(programs) && !hubs {

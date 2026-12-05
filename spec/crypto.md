@@ -272,9 +272,16 @@ glue (`lotus_aead_xchacha20poly1305_seal` / `_open`, `lotus_blake2b`,
 `lotus_argon2id`, `lotus_x25519` / `_public_key`): bytes in, bytes out,
 an empty result for any input it will not compute, its secret
 intermediates wiped with `crypto_wipe`. The surface is the Hale bodies
-in `crates/hale-stdlib/hl/crypto.hl` over the `__`-named primitives,
-which check every input first and name each refusal; HKDF-SHA256 is Hale
-over the runtime's HMAC-SHA256. Monocypher's tag comparisons and its
+in `crates/hale-stdlib/hl/crypto_monocypher.hl` over the `__`-named
+primitives, which check every input first and name each refusal;
+HKDF-SHA256 is Hale over the runtime's HMAC-SHA256. That file is not
+part of the bundled standard library: it is appended only to a program
+that names one of its paths (`std::crypto::aead::…`,
+`std::crypto::x25519::…`, or `blake2b`, `blake2b_keyed`, `argon2id`,
+`argon2id_with`, `hkdf_sha256`, `hkdf_sha256_extract`,
+`hkdf_sha256_expand`, `constant_time_eq` or `SharedSecret` under
+`std::crypto`), so a program that uses none of them carries none of its
+code, as `std::crypto::Sha256`'s file is. Monocypher's tag comparisons and its
 X25519 ladder are constant time; the Hale comparisons of secrets
 (`matches`, `equals`) accumulate the difference over every byte.
 

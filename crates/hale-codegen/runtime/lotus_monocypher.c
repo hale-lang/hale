@@ -3,7 +3,7 @@
  * XChaCha20-Poly1305 (`crypto_aead_lock` / `crypto_aead_unlock`, the
  * construction of draft-irtf-cfrg-xchacha), BLAKE2b (RFC 7693, plain and
  * keyed), Argon2id (RFC 9106) and X25519 (RFC 7748). spec/crypto.md is
- * the contract; the Hale bodies in `crates/hale-stdlib/hl/crypto.hl`
+ * the contract; the Hale bodies in `crates/hale-stdlib/hl/crypto_monocypher.hl`
  * check every length and parameter and turn a refusal into a
  * CryptoError, so these functions answer an empty Bytes for anything
  * they will not compute and never say why.
@@ -114,7 +114,7 @@ void *lotus_blake2b(const void *key_b, const void *msg_b, int64_t size) {
 /* `std::crypto::__argon2id(password, salt, key, ad, memory_kib, passes,
  * lanes, size)`: the `size`-byte Argon2id tag (RFC 9106, version 0x13)
  * with the secret `key` and associated data `ad` (each may be empty), or
- * an empty Bytes when a parameter is outside what `crypto.hl` admits
+ * an empty Bytes when a parameter is outside what `crypto_monocypher.hl` admits
  * (lanes 1..2^24-1, memory at least 8 KiB per lane and below 2^32 KiB,
  * passes 1..2^32-1, size 4..1024, a salt of at least 8 bytes, every
  * length below 2^32) or the work area (`memory_kib` KiB) cannot be

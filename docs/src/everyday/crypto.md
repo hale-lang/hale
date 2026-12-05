@@ -113,7 +113,7 @@ On x86-64 CPUs with the SHA extensions, the compression runs on them. On aarch64
 
 ## Encryption, key derivation & key agreement
 
-These primitives come from Monocypher, compiled into the runtime (no system library, and supported on `--target wasm32`). Every algorithm is in the name of the call and every cost is an argument, so changing one is changing a value, never a rebuild.
+These primitives come from Monocypher, compiled into the runtime (no system library, and supported on `--target wasm32`). Their code joins only a program that names one of them, so a program that uses none carries none of it. Every algorithm is in the name of the call and every cost is an argument, so changing one is changing a value, never a rebuild.
 
 ### Secret keys are sealed
 
