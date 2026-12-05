@@ -260,12 +260,21 @@ async function readAllKnowledge() {
   }));
 }
 
+// The list carries each node's summary, not its text (`fields=summary`, up
+// to 500 a page); a node's text is read when it is opened. A head that
+// predates the summary list refuses the field, and the whole list is read.
 async function readProjectedKnowledge() {
   S.knowledgeSource = "memory";
+  try { return await readKnowledgePages("fields=summary&limit=500"); }
+  catch (e) { if (!(e instanceof ReadError) || e.status !== 400) throw e; }
+  return readKnowledgePages("limit=100");
+}
+
+async function readKnowledgePages(shape) {
   const items = [];
   let cursor = null, snapshot = null;
   for (let page = 0; page < 20; page++) {
-    let q = "dna/knowledge/nodes?limit=100";
+    let q = `dna/knowledge/nodes?${shape}`;
     if (cursor) q += `&cursor=${encodeURIComponent(cursor)}&snapshot=${encodeURIComponent(snapshot)}`;
     const r = await read(S.app, q);
     items.push(...(r.data.items || []));
