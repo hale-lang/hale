@@ -85,7 +85,8 @@ mutation.
   draft the head checks with `BatchPreview` (a read: nothing is written),
   a step comes out, the draft is discarded; with the composed head
   (`HALE_NATIVE_COMMAND_API`), a new position with its holder applies at
-  once as one `Amend`, and on the toy org, once the Board has a second
+  once as one `Amend`, a charter restated (`charter`) applies and the
+  inspector shows it, and on the toy org, once the Board has a second
   person, the next amendment waits for that person's verdict, listed with
   its deciders and outlined on the chart, and on the board a task awaiting
   a verdict that is not its asker's to give. Before each is sent, the draft

@@ -525,6 +525,7 @@ function stepActions(n, org) {
     n.holders.length ? offer("vacate", "Vacate") : "",
     !proposed && n.id !== "position:board" ? offer("move", "Move") : "",
     !proposed && n.id !== "position:board" ? offer("close", "Close", "danger") : "",
+    proposed ? "" : offer("charter", "Charter"),
     proposed ? "" : offer("text", "Description"),
     proposed ? "" : offer("prompt", "Prompt"),
     proposed ? "" : offer("model", "Model role"));
@@ -578,6 +579,13 @@ function stepForm(n, org) {
     const open = openAt(n.id);
     return add([el("p", { class: "note" }, "Its positions move up to ", up ? up.name : "the top", ".", open ? ` Its ${open} open step${open === 1 ? "" : "s"} would have no one to take ${open === 1 ? "it" : "them"}.` : "")],
       () => [draftStep(`close ${n.id}`, `Close ${n.name}`)], "Close " + n.name);
+  }
+  // `charter` restates the position's charter: the applied amendment
+  // states it as the mandate, and the Org read's `charter` follows it.
+  if (f.op === "charter") {
+    const text = el("input", { name: "charter", value: n.charter || "", placeholder: "what it is for, one line", required: true });
+    return add([el("label", {}, "charter", text)],
+      () => [draftStep(`charter ${n.id} | ${text.value.trim()}`, `${n.name}'s charter: ${text.value.trim()}`)], "Charter of " + n.name);
   }
   // `amend` restates the position's description, the sentence the chart
   // shows (the Org read's `text`); its charter is a field of its own.
