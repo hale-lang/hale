@@ -88,8 +88,9 @@ mutation.
   once as one `Amend`, and on the toy org, once the Board has a second
   person, the next amendment waits for that person's verdict, listed with
   its deciders and outlined on the chart, and on the board a task awaiting
-  a verdict that is not its asker's to give. The approval verdict before
-  submitting is asserted whenever the head's check answers it (`need`).
+  a verdict that is not its asker's to give. Before each is sent, the draft
+  shows the head's verdict (`AmendmentPreview`): applies directly, goes to
+  review with who decides, or, for the same steps proposed again, refused.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.

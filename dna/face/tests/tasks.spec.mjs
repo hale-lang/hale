@@ -1,7 +1,7 @@
 import { test, expect } from './harness.mjs';
 
 // The calls the face sends, by name, reads and the describe left out.
-const READS = new Set(['Index', 'Org', 'Uis', 'Tasks', 'Board', 'Amendments', 'BatchPreview']);
+const READS = new Set(['Index', 'Org', 'Uis', 'Tasks', 'Board', 'Amendments', 'AmendmentPreview', 'BatchPreview']);
 function commandsSent(page) {
   const sent = [];
   page.on('request', request => {

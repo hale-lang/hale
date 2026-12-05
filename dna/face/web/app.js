@@ -626,16 +626,19 @@ function draftPanel() {
   const lines = [...(p.added || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono add" }, "+ " + l)),
                  ...(p.removed || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono del" }, "- " + l))];
   panel.append(el("div", { class: "preview" }, el("div", { class: "diff" }, ...(lines.length ? lines : [el("div", { class: "note" }, "this changes nothing")]))));
-  // whose approval it needs, as the head judges it on the chart before the change
-  const need = p.need || "";
-  const deciders = String(p.deciders || "").split(" ").filter(Boolean);
+  // whose approval it needs, as the head judges it for the person asking on
+  // the chart before the change: applies directly, goes to review (and who
+  // decides), or refused, with the reason
+  const v = approvalOf(check);
+  const need = v.kind;
   panel.append(need
-    ? el("div", { class: "verdict " + need, role: "status" },
-        el("b", {}, need === "direct" ? "Applies directly" : need === "review" ? "Goes to review" : "Can't be approved"),
-        p.need_why || "",
-        need === "review" && deciders.length ? el("div", { class: "deciders" }, "Decided by ", deciders.map(d => el("span", { class: "holder" }, avatar(d), holderName(d)))) : "")
-    : el("div", { class: "verdict", role: "status" }, el("b", {}, "Approval"), "The head says whether it applies directly or goes to review when it is submitted."));
-  if (p.pending) panel.append(el("p", { class: "note" }, "The same steps already wait for a verdict: ", el("span", { class: "mono" }, p.pending)));
+    ? el("div", { class: "verdict " + need, role: "status", "aria-label": "Approval" },
+        el("b", {}, need === "direct" ? "Applies directly" : need === "review" ? "Goes to review" : "Can't be applied"),
+        v.why || "",
+        need === "review" && v.deciders.length ? el("div", { class: "deciders" }, "Decided by ", v.deciders.map(d => el("span", { class: "holder" }, avatar(d), nameOrYou(d)))) : "")
+    : el("div", { class: "verdict", role: "status", "aria-label": "Approval" }, el("b", {}, "Approval"), "This head does not say before submitting whether the draft applies directly or goes to review."));
+  const pending = (check.approval && check.approval.pending) || p.pending;
+  if (pending) panel.append(el("p", { class: "note" }, "The same steps already wait for a verdict: ", el("span", { class: "mono" }, pending)));
   const out = el("div", {});
   panel.append(el("div", { class: "actions" },
     need === "blocked" || !lines.length ? "" : el("button", { type: "button", class: "primary", onclick: () => submitDraft(out, text) }, need === "direct" ? "Apply amendment" : "Propose amendment"),
@@ -643,13 +646,32 @@ function draftPanel() {
   return panel;
 }
 
+// The head's approval answer for the draft (`AmendmentPreview`), or, from
+// a head without that read, what its `BatchPreview` says of it: `kind`
+// direct, review or blocked ("" when the head says nothing), who decides
+// and why.
+function approvalOf(check) {
+  const a = check.approval || check.preview || {};
+  const raw = String(a.kind || a.need || "");
+  const kind = raw === "refused" || raw === "blocked" ? "blocked" : raw === "direct" || raw === "review" ? raw : "";
+  const deciders = String(a.deciders || a.decided_by || "").split(/[\s,]+/).filter(Boolean);
+  return { kind, deciders, why: a.why || a.reason || a.need_why || "" };
+}
+function nameOrYou(who) { const me = S.seat.me || (S.principal && S.principal.name) || ""; return who === me ? "You" : holderName(who); }
+
 function discardDraft() { S.draft = []; S.draftCheck = null; render(); }
 
 // Checks the draft against the record's head, then redraws the draft
 // alone, so a form being typed in is left as it is.
 async function checkDraft(text) {
   let check;
-  try { check = { text, preview: await command(S.app, "BatchPreview", { steps: text }) }; }
+  try {
+    const [preview, approval] = await Promise.all([
+      command(S.app, "BatchPreview", { steps: text }),
+      S.calls.has("AmendmentPreview") ? command(S.app, "AmendmentPreview", { steps: text }).catch(e => ({ ok: false, why: errorText(e) })) : Promise.resolve(null),
+    ]);
+    check = { text, preview, approval };
+  }
   catch (e) { check = { text, error: errorText(e) }; }
   if (draftText() !== text) return;
   S.draftCheck = check;

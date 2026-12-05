@@ -7104,7 +7104,9 @@ webroot has it, the screen falling back to its list without it), three
 screens over the head's surface: the org chart as the graph states it,
 drawn top-down as boxes joined by connector lines in a frame that scrolls
 sideways, and changed by amendments drafted step by step from a selected
-position, the draft checked with `Commands::preview_batch` before it is
+position, the draft checked on every change with `Commands::preview_batch`
+(the chart lines it changes) and the amendment preview (whether it applies
+directly, goes to review and to whom, or is refused, and why) before it is
 sent as one `Commands::amend` (**The chart and the board**, above), the
 board (`Commands::board`: every task by the definition it runs, in the
 columns its stored step state gives, To do, Doing, Awaiting verdict and
