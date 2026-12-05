@@ -1069,6 +1069,7 @@ locus GovernanceCommands {
                 || e.kind == "amendment.proposed"
                 || e.kind == "amendment.applied"
                 || e.kind == "amendment.rejected"
+                || e.kind == "hat.override"
             {
                 // a change to the structure: the CLI's rows carry no command
                 // fields; only a row naming this command id is ours to verify
@@ -2473,8 +2474,8 @@ locus GovernanceCommands {
                 let receipts = GovernanceReceipts { record: dna::MemoryRecord { repo: location } };
                 let who = context.principal_name;
                 let row_id = structure.request_id_of(command, s.head, who);
-                // GH #2274: an amendment, or its verdict
-                if structure.amending(command.operation) {
+                // GH #2274: an amendment, its verdict, or a hat's override
+                if structure.spliced(command.operation) {
                     if self.structure_record.identity() != s.application_id {
                         return GovernanceResult { code: "commands_unsupported" };
                     }

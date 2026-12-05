@@ -1,0 +1,184 @@
+// dna/core/hat_layers.hl — a hat is layers (GH #2274 §4).
+//
+// When a person or an agent pulls a step, its context is rendered from
+// layers, in this order:
+//
+//   1. org      — the organization's default (`set org prompt|model`, the
+//                 graph node `definition:org`);
+//   2. position — the position's prompt and model role (`set <position>
+//                 prompt|model`, fields of its node), changed by amendment;
+//   3. hat      — the holder's own override for that position (`hat.override`,
+//                 entity `hat:<holder>@<position>`), saved directly by the
+//                 holder (`Commands::save_hat`);
+//   4. task     — the task: what it asks;
+//   5. step     — the definition's brief for the current step.
+//
+// Prompts add up in that order. The last layer that names a model role
+// wins, and the role is a category of the habitat's (`model.category`,
+// `<mode>.<size>`), mapped to a model outside the organization. With no
+// role named, the existing cascade decides (`model_resolve`: `task:` →
+// `position:` → `contract:` → `default`); the layers extend it, they do not
+// replace it.
+
+// One layer: which, where it came from, its prompt and its model role.
+fn hat_layer_json(
+    b: std::json::Builder,
+    layer: String,
+    source: String,
+    prompt: String,
+    model: String
+) {
+    b.begin_object();
+    b.string_field("layer", layer);
+    b.string_field("source", source);
+    b.string_field("prompt", prompt);
+    b.string_field("model", model);
+    b.end_object();
+}
+
+// The latest `hat.override` for `holder` at `position`: its body, "" for none.
+@bounded_by(j)
+fn hat_override_of(j: Journal, holder: String, position: String) -> String {
+    let id = "hat:" + holder + "@" + position;
+    let mut body = "";
+    let mut i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.kind == "hat.override" && e.entity == id { body = e.body; }
+        i = i + 1;
+    }
+    return body;
+}
+
+// What the layers make: each layer (a JSON array), the prompt they add up
+// to, and the model role the last of them named ("" when none did).
+type HatLayers {
+    layers: String = "[]";
+    prompt: String = "";
+    role: String = "";
+}
+
+// The layers for `holder` wearing `position`'s hat on a task (`task` what
+// it asks, "" for none) at a step (`brief`, "" for none). `bodies` is the
+// chart (`record_graph_bodies`).
+fn hat_layers(
+    j: Journal,
+    bodies: String,
+    position: String,
+    holder: String,
+    task: String,
+    brief: String
+) -> HatLayers {
+    let org = graph_body_of(bodies, "definition:org");
+    let pos = graph_body_of(bodies, position);
+    let hat = if len(holder) > 0 { hat_override_of(j, holder, position) } else { "" };
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut prompt = "";
+    let mut role = "";
+    let mut k = 0;
+    while k < 5 {
+        let layer = if k == 0 {
+            "org"
+        } else if k == 1 {
+            "position"
+        } else if k == 2 {
+            "hat"
+        } else if k == 3 {
+            "task"
+        } else {
+            "step"
+        };
+        let source = if k == 0 {
+            "definition:org"
+        } else if k == 1 {
+            position
+        } else if k == 2 {
+            if len(holder) > 0 { "hat:" + holder + "@" + position } else { "" }
+        } else {
+            ""
+        };
+        let p = if k == 0 {
+            native_json_string(org, "prompt")
+        } else if k == 1 {
+            native_json_string(pos, "prompt")
+        } else if k == 2 {
+            native_json_string(hat, "prompt")
+        } else if k == 3 {
+            task
+        } else {
+            brief
+        };
+        let m = if k == 0 {
+            native_json_string(org, "model")
+        } else if k == 1 {
+            native_json_string(pos, "model")
+        } else if k == 2 {
+            native_json_string(hat, "model")
+        } else {
+            ""
+        };
+        hat_layer_json(b, layer, source, p, m);
+        if len(p) > 0 { prompt = if len(prompt) > 0 { prompt + "\n\n" + p } else { p }; }
+        if len(m) > 0 { role = m; }
+        k = k + 1;
+    }
+    b.end_array();
+    return HatLayers { layers: b.result(), prompt: prompt, role: role };
+}
+
+// The model for a Work whose layers named `role`: that category of the
+// habitat's, refused with why when the habitat maps none or the hands need
+// tool calls it does not return; with no role, the cascade beneath
+// (`model_resolve`).
+fn model_resolve_layered(
+    j: Journal,
+    role: String,
+    position: String,
+    owed: String,
+    task_id: String,
+    hands: String
+) -> ModelChoice {
+    if len(role) == 0 { return model_resolve(j, position, owed, task_id, hands); }
+    let dot = std::str::index_of(role, ".");
+    let mode = if dot > 0 { role[0..dot] } else { "" };
+    let size = if dot > 0 { role[(dot + 1)..len(role)] } else { "" };
+    let c = model_category_of(j, role);
+    if len(c.model) == 0 {
+        return ModelChoice {
+            mode: mode,
+            size: size,
+            category: role,
+            rule: "layer",
+            why: "the habitat maps no model to the role " + role + " (`model.category`)",
+        };
+    }
+    if model_mode_of(hands) != "think" && !c.tool_calls {
+        return ModelChoice {
+            mode: mode,
+            size: size,
+            category: role,
+            model: c.model,
+            rule: "layer",
+            why: "the Work has hands, and " + role + "'s model returns no tool calls",
+        };
+    }
+    return ModelChoice {
+        ok: true,
+        mode: mode,
+        size: size,
+        category: role,
+        model: c.model,
+        endpoint: c.endpoint,
+        key_vault: c.key_vault,
+        rule: "layer",
+        tool_calls: c.tool_calls,
+    };
+}
+
+// Whether `role` is written as a model role: `<mode>.<size>`, one word.
+fn model_role_ok(role: String) -> Bool {
+    if len(role) == 0 { return true; }
+    let dot = std::str::index_of(role, ".");
+    return dot > 0 && batch_word(role) && dot + 1 < len(role);
+}

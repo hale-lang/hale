@@ -343,6 +343,8 @@ the [Knowledge commands](#knowledge-commands).
 | `TaskTake` | `Commands::take_task` | `TaskTake { task_id }`, answered `TaskAct`; a board task's current step, under the one rule | a person of the record |
 | `TaskHandBack` | `Commands::hand_back_task` | `TaskTake { task_id }`, answered `TaskAct`: the step the caller took, open again | a person of the record (who took it) |
 | `TaskVerdict` | `Commands::verdict_task` | `TaskVerdict { request_id, task_id, verdict, text }` (`approve`, `changes`, `reject`), answered `TaskAct`; on an amendment's task, the amendment's verdict | a person of the record (holding the step's position, who did none of its work) |
+| `HatSave` | `Commands::save_hat` | `HatSave { request_id, record_head, position, prompt, model }`: the caller's own layer of `position`'s hat (`model` a habitat category, `<mode>.<size>`; "" clears either), answered `CommandReply` with `receipt.structure.state` `saved` or `refused` | `position` (and, checked by the head, holding that position) |
+| `HatContext` | `Commands::hat_context` | `HatContextAsk { position, task_id, holder }`, answered `HatContext { ok, why, position, holder, layers, prompt, role, model }` (below) | any authenticated peer |
 | `Board` | `Commands::board` | `BoardAsk { limit: Int = 500 }`, answered `Board { ok, code, why, revision, tasks, definitions, me, my_positions }` (below) | any authenticated peer |
 | `TaskNote` | `Commands::note_task` | `TaskNote { task_id, text }`, answered `TaskAct` | a person of the record |
 | `TaskHand` | `Commands::hand_task` | `TaskHand { task_id, position }`, answered `TaskAct` | a person of the record |
@@ -366,7 +368,7 @@ the [Knowledge commands](#knowledge-commands).
 
 The caller is the socket peer: `dna.unix.member` maps its uid to a
 person, and rows record `local/<person>`. `TaskCreate`,
-`CommandLookup`, `BatchPreview`, `Amendments` and `Board` need no role — any authenticated peer may call them; so do the surface's reads the face draws its screens from, `Commands::index`, `Commands::org` (the org chart: the graph's positions, stated and proposed, with what each sits under, holds and signs) and `Commands::tasks` (the handed Tasks, from the record and its Ledger as one), which the face calls through the same `POST …/commands` relay as `Index`, `Org` and `Tasks`;
+`CommandLookup`, `BatchPreview`, `Amendments`, `Board` and `HatContext` need no position held — any authenticated peer may call them; so do the surface's reads the face draws its screens from, `Commands::index`, `Commands::org` (the org chart: the graph's positions, stated and proposed, with what each sits under, holds and signs) and `Commands::tasks` (the handed Tasks, from the record and its Ledger as one), which the face calls through the same `POST …/commands` relay as `Index`, `Org` and `Tasks`;
 the other calls are refused `unauthorized` (naming what the row requires)
 unless the mapped person holds the named role. Every reply is a `CommandReply { ok, code, application_id, head,
 revision, receipt }`, its receipt exactly what an HTTP command receipt
@@ -385,7 +387,9 @@ surface. **An amendment is the one way the chart changes** (GH #2274,
 `Commands::amend` takes chart steps of the batch language, one a line —
 `open <name> [under <node>] | <charter>`, `fill <name> <holder>`,
 `vacate <name> <holder>`, `move <name> under <node>`, `close <name>` (the
-positions under it move up), `amend <name> | <text>`, `assign`/`unassign
+positions under it move up), `amend <name> | <text>` (its text),
+`charter <name> | <text>` (its charter restated; the Org read's `charter`
+follows the latest), `assign`/`unassign
 <name> reviews <node>`, `set <name> prompt|model|review|agents [<value>]`
 — planned whole (`dna::batch_plan`), each `fill` checked as `hale dna
 fill` checks it (same words). Whose approval it needs is computed from the
@@ -453,6 +457,20 @@ by, as, what, text}]`, `stuck` why no one can act ("" when someone can),
 an amendment awaiting a verdict is the task `amendment:<id>`.
 `definitions` is `[{name, title, steps}]`, one-off first; `me` and
 `my_positions` who asks.
+
+**A hat is layers** (GH #2274, `dna/core/hat_layers.hl`): org (`set org
+prompt|model`), position (`set <position> prompt|model`), hat (the
+holder's own, `Commands::save_hat`), task, step. Prompts add up in that
+order; the last layer naming a model role wins, the role a habitat
+category, and with none named the `model.rule` cascade decides.
+`Commands::hat_context` reads them for `position`'s hat worn by `holder`
+("" = the caller), or for a board task's current step (`task_id`):
+`layers` is `[{layer, source, prompt, model}]` (`layer` `org`,
+`position`, `hat`, `task`, `step`), `prompt` what they add up to, `role`
+the last role named ("" for none) and `model` the model that fills it
+(`{ok, mode, size, category, model, rule, why}`, `rule: "layer"` when a
+layer's role decided). A gate below reads as holding a position:
+`position` any, `owner` the Board, `reviewer` the reviewer position.
 
 `Commands::amendments { limit }` is a read: the record's amendments, newest
 last, `amendments` a JSON array of `{ id, by, agent, steps, state,

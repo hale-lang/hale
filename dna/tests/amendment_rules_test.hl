@@ -185,6 +185,38 @@ fn main() {
     while i < j.revision() { seats.take(j.read(i)); i = i + 1; }
     std::test::assert(seats.holds("ada", "position:web/dev"), "authorization reads the same hold");
 
+    // ---- `charter` restates a position's charter: the latest stands
+    let re = dna::batch_plan(
+        j,
+        receipts,
+        "charter web/dev | Decides: the web client and its tests.\n",
+    );
+    std::test::assert(
+        re.ok && dna::amendment_steps_only(re.steps),
+        "charter is a chart step: " + re.why,
+    );
+    j.append(j.revision(), "amendment.proposed", "a9", "{\"by\": \"ada\"}");
+    j.append(
+        j.revision(),
+        "amendment.applied",
+        "a9",
+        dna::amendment_applied_body(re, "self", "ada"),
+    );
+    std::test::assert_eq_str(
+        dna::amendment_mandate_of(j, "position:web/dev"),
+        "Decides: the web client and its tests.",
+        "the charter follows",
+    );
+    std::test::assert_eq_str(
+        dna::batch_mandate_text(j, receipts, "position:web/dev"),
+        "Decides: the web client and its tests.",
+        "as every charter reader reads it",
+    );
+    std::test::assert(
+        !dna::batch_plan(j, receipts, "charter nowhere | x\n").ok,
+        "only a position the chart states",
+    );
+
     // ---- two `set`s on one position build on each other, and `close` moves
     // what sits under it up
     let more = dna::batch_plan(

@@ -76,6 +76,7 @@ pub const FILES: &[EmbeddedFile] = core![
     "forgejo",
     "handoff",
     "hat",
+    "hat_layers",
     "infrastructure",
     "journal",
     "knowledge",

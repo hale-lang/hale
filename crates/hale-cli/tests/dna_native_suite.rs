@@ -1285,6 +1285,7 @@ fn dna_fixture_set_is_complete() {
             "handoff_test.hl",
             "hands_test.hl",
             "harness_test.hl",
+            "hat_layers_test.hl",
             "hat_persona_test.hl",
             "head_amendment_test.hl",
             "head_roles_test.hl",

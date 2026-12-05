@@ -1,0 +1,175 @@
+// dna/tests/hat_layers_test.hl — a hat is layers (GH #2274 §4,
+// dna/core/hat_layers.hl).
+//
+//   * the layers are org, position, hat, task and step, in that order;
+//   * prompts add up; the last layer that names a model role wins, and the
+//     role maps to the habitat's `model.category`; with none named the
+//     `model.rule` cascade decides;
+//   * the org's and a position's are amendment steps (`set org …`,
+//     `set <position> …`); a hat's is its holder's own row, read for that
+//     holder alone;
+//   * a model role is written `<mode>.<size>`.
+
+import "../core" as dna;
+import "../core/legs" as legs;
+
+const CHARTER: String = "Decides: it. May not: anything else. Cites: the code. Escalates: to the Board.";
+
+fn layer(layers: String, k: Int, key: String) -> String {
+    let mut it = std::json::array_first(layers);
+    let mut i = 0;
+    while !it.done {
+        if i == k { return std::json::find_string_field(it.element, key); }
+        it = std::json::array_next(it);
+        i = i + 1;
+    }
+    return "";
+}
+
+fn main() {
+    let j = dna::MemJournal { };
+    let scratch = dna::scratch_root("hat-layers");
+    let receipts = dna::FileReceipts { dir: scratch + "/r" };
+    std::test::assert(
+        !dna::batch_steps("set org review two-person\n").ok,
+        "the org's default is its prompt and its model",
+    );
+    std::test::assert(
+        !dna::batch_steps("set org model deep\n").ok,
+        "a model role is <mode>.<size>",
+    );
+    let plan = dna::batch_plan(
+        j,
+        receipts,
+        "open eng | " + CHARTER + "\nfill eng ada\n"
+            + "set org prompt You work for Toy Co. Be brief.\nset org model do.standard\n"
+            + "set eng prompt Write the test first.\nset eng model tools.standard\n",
+    );
+    std::test::assert(plan.ok, "the layers plan: " + plan.why);
+    std::test::assert(
+        std::str::contains(plan.after, "sets definition:org model do.standard\n"),
+        "the chart lists the org's default: " + plan.after,
+    );
+    j.append(0, "amendment.proposed", "a1", "{\"by\": \"ada\", \"approval\": \"self\"}");
+    j.append(1, "amendment.applied", "a1", dna::amendment_applied_body(plan, "self", "ada"));
+    j.append(
+        2,
+        "model.category",
+        "tools.deep",
+        "{\"category\": \"tools.deep\", \"model\": \"coder-large\", \"tool_calls\": true}",
+    );
+    j.append(
+        3,
+        "model.category",
+        "tools.standard",
+        "{\"category\": \"tools.standard\", \"model\": \"coder\", \"tool_calls\": true}",
+    );
+    let bodies = dna::record_graph_bodies(j, receipts);
+
+    // ---- without a hat of her own: org, position, task, step
+    let a = dna::hat_layers(j, bodies, "position:eng", "ada", "Fix the login loop", "Open a PR.");
+    std::test::assert_eq_str(
+        a.prompt,
+        "You work for Toy Co. Be brief.\n\nWrite the test first.\n\nFix the login loop\n\nOpen a PR.",
+        "prompts add up, in order",
+    );
+    std::test::assert_eq_str(a.role, "tools.standard", "the position's role is the last named");
+    std::test::assert(
+        layer(a.layers, 0, "layer") == "org" && layer(a.layers, 2, "layer") == "hat"
+            && layer(a.layers, 4, "prompt") == "Open a PR.",
+        "the layers, each: " + a.layers,
+    );
+
+    // ---- ada saves her own hat: it adds a prompt and wins the role
+    j.append(
+        4,
+        "hat.override",
+        "hat:ada@position:eng",
+        "{\"by\": \"ada\", \"position\": \"position:eng\", \"prompt\": \"Be strict about tests.\", \"model\": \"tools.deep\"}",
+    );
+    let b = dna::hat_layers(j, bodies, "position:eng", "ada", "", "");
+    std::test::assert_eq_str(
+        b.prompt,
+        "You work for Toy Co. Be brief.\n\nWrite the test first.\n\nBe strict about tests.",
+        "her layer after the position's",
+    );
+    std::test::assert_eq_str(b.role, "tools.deep", "and her role wins");
+    let m = dna::model_resolve_layered(j, b.role, "position:eng", "", "", "[]");
+    std::test::assert(
+        m.ok && m.model == "coder-large" && m.rule == "layer",
+        "mapped by the habitat: " + m.why,
+    );
+    // lee wearing the same position does not wear ada's hat
+    std::test::assert_eq_str(
+        dna::hat_layers(j, bodies, "position:eng", "lee", "", "").role,
+        "tools.standard",
+        "a hat is its holder's",
+    );
+
+    // ---- a role the habitat does not map is said; none named, the cascade
+    let missing = dna::model_resolve_layered(j, "think.deep", "position:eng", "", "", "[]");
+    std::test::assert(
+        !missing.ok && std::str::contains(missing.why, "maps no model"),
+        "unmapped: " + missing.why,
+    );
+    let none = dna::model_resolve_layered(j, "", "position:eng", "", "", "[]");
+    std::test::assert(none.rule != "layer", "no role named: the cascade beneath decides");
+
+    // ---- the performer's brief carries the layers: a Work routed to eng
+    // wears eng's hat, and what a model is sent says how it works, after
+    // its charter and before the practices and the work
+    let hat = dna::hat_compose(
+        j,
+        dna::HatInputs {
+            work_id: "w1",
+            task_id: "t1",
+            objective: "Fix the login loop",
+            output_contract: "Patch",
+            requires: "position:eng",
+        },
+        dna::ContextPackage { },
+        false,
+    );
+    let body = dna::hat_json(hat);
+    std::test::assert(
+        std::str::contains(body, "\"layers\": [")
+            && std::str::contains(body, "Write the test first."),
+        "the hat carries its layers: " + body,
+    );
+    let prompt = legs::render(body, "prompt");
+    std::test::assert(
+        std::str::contains(
+            prompt,
+            "How you work:\nYou work for Toy Co. Be brief.\n\nWrite the test first.\n",
+        ),
+        "the brief carries the org's and the position's prompts: " + prompt,
+    );
+    std::test::assert(
+        std::str::index_of(prompt, "Your charter: ") < std::str::index_of(prompt, "How you work:")
+            && std::str::index_of(prompt, "How you work:") < std::str::index_of(
+                prompt,
+                "The work: Fix the login loop",
+            ),
+        "after the charter, before the work: " + prompt,
+    );
+    std::test::assert(std::str::contains(prompt, "`Patch`"), "the contract framing stays");
+    std::test::assert(
+        std::str::contains(legs::render(body, "agent"), "Write the test first."),
+        "and so does an agent's",
+    );
+    std::test::assert(
+        std::str::contains(legs::render(body, "text"), "how to work (the hat's layers):"),
+        "and a person's brief",
+    );
+    std::test::assert(
+        !std::str::contains(
+            legs::render(
+                "{\"position\": {\"id\": \"position:x\"}, \"objective\": \"o\"}",
+                "prompt",
+            ),
+            "How you work",
+        ),
+        "a hat with no layers renders as it did",
+    );
+    dna::scratch_done(scratch);
+}

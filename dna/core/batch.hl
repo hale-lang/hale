@@ -17,6 +17,7 @@
 //   externalize <seed>                  internalize <contract> as <seed>
 //   retire-practice <name>
 //   nursery <source>                    (a nursery the Board trusts for packs)
+//   charter <name> | <text>             (a position's charter restated, GH #2274)
 //   set <name> <field> [<value>]        (a position's field, GH #2274; no value
 //                                        clears it: prompt, model, review, agents)
 //   define <name> | <title> | <steps>   (a task definition, GH #2274: steps are
@@ -170,7 +171,7 @@ fn batch_count(lines: String) -> Int {
 fn dna_batch_verb(verb: String) -> Bool {
     return word_in(
         verb,
-        "assign unassign close move amend set define undefine merge split expose depend externalize internalize retire-practice nursery",
+        "assign unassign close move amend charter set define undefine merge split expose depend externalize internalize retire-practice nursery",
     );
 }
 
@@ -180,6 +181,7 @@ fn batch_usage(verb: String) -> String {
     if verb == "move" { return "move <name> under <node>"; }
     if verb == "amend" { return "amend <name> | <text>"; }
     if verb == "set" { return "set <name> prompt|model|review|agents [<value>]"; }
+    if verb == "charter" { return "charter <name> | <text>"; }
     if verb == "define" {
         return "define <name> | <title> | <Step> @<position|assignee> <work|verdict>: <brief>; …";
     }
@@ -312,6 +314,26 @@ fn batch_steps(text: String) -> BatchPlan {
                 + (if name == "*" { name } else { batch_position(name) }) + "\t" + holder + "\n";
             continue;
         }
+        // GH #2274: a position's charter restated, `charter <name> | <text>`
+        if std::str::starts_with(line, "charter ") {
+            let bar = std::str::index_of(line, "|");
+            if bar < 0 {
+                out.why = at + "a position's charter is restated as `charter <name> | <text>`";
+                return out;
+            }
+            let name = std::str::trim(line[8..bar]);
+            let text = std::str::trim(line[(bar + 1)..len(line)]);
+            if !batch_word(name) {
+                out.why = at + "a position is named by one word, with no space or `|`";
+                return out;
+            }
+            if len(text) == 0 || std::str::contains(text, "\t") {
+                out.why = at + "a charter is one line of text, with no tab";
+                return out;
+            }
+            out.steps = out.steps + "charter\t" + batch_position(name) + "\t" + text + "\n";
+            continue;
+        }
         if std::str::starts_with(line, "amend ") {
             let bar = std::str::index_of(line, "|");
             if bar < 0 {
@@ -382,8 +404,15 @@ fn batch_steps(text: String) -> BatchPlan {
             }
             let why = position_field_why(field, value);
             if len(why) > 0 { out.why = at + why; return out; }
-            out.steps = out.steps + "set\t" + batch_position(name) + "\t" + field + "\t" + value
-                + "\n";
+            // GH #2274: `set org prompt|model` is the organization's default
+            // layer of every hat, the node `definition:org`
+            if name == "org" && field != "prompt" && field != "model" {
+                out.why = at + "the organization's default is its `prompt` and its `model`";
+                return out;
+            }
+            out.steps = out.steps + "set\t"
+                + (if name == "org" { "definition:org" } else { batch_position(name) })
+                + "\t" + field + "\t" + value + "\n";
             continue;
         }
         let words = batch_words(line);
@@ -624,6 +653,14 @@ fn org_chart(j: Journal, receipts: Receipts) -> String {
         if std::str::starts_with(id, "seed:") { lines = lines + "part " + id + "\n"; }
     }
     lines = lines + batch_meets_lines(record_graph_bodies(j, receipts));
+    // GH #2274: the organization's default layer of a hat
+    let org = graph_body_of(record_graph_bodies(j, receipts), "definition:org");
+    if len(native_json_string(org, "prompt")) > 0 {
+        lines = lines + "sets definition:org prompt " + native_json_string(org, "prompt") + "\n";
+    }
+    if len(native_json_string(org, "model")) > 0 {
+        lines = lines + "sets definition:org model " + native_json_string(org, "model") + "\n";
+    }
     // GH #2274: the task definitions the chart states
     rest = g.nodes;
     while len(rest) > 1 {
@@ -928,11 +965,22 @@ fn batch_plan(j: Journal, receipts: Receipts, text: String) -> BatchPlan {
                 st.order = st.order + "retire\tdefinition:task/" + p + "\n";
                 st.after = chart_without(st.after, "defines task/" + p);
             }
+        } else if verb == "charter" {
+            if !chart_has(st.after, "position " + p) {
+                st.why = "`charter " + p + "`: no such position";
+            } else if std::str::contains("\n" + st.mandates, "\n" + p + "\t") {
+                st.why = "`charter " + p + "`: the batch states its charter already";
+            } else {
+                st.mandates = st.mandates + p + "\t" + q + "\n";
+                if !chart_has(st.after, "mandate " + p) {
+                    st.after = st.after + "mandate " + p + "\n";
+                }
+            }
         } else if verb == "set" {
             let value = batch_field(step, 3);
             let now = chart_with(st.after, "sets " + p + " " + q + " ");
             let was = if len(now) == 0 { "" } else { now[0..std::str::index_of(now, "\n")] };
-            if !chart_has(st.after, "position " + p) {
+            if p != "definition:org" && !chart_has(st.after, "position " + p) {
                 st.why = "`set " + p + " " + q + "`: no such position";
             }
             else if was == value {
@@ -1324,8 +1372,8 @@ fn position_field_why(field: String, value: String) -> String {
     if field == "agents" && value != "approve" {
         return "a position's `agents` is `approve` (an agent acting for its holder counts as them) or nothing";
     }
-    if field == "model" && !batch_word(value) {
-        return "a model role is one word (`think.deep`, `tools.standard`)";
+    if field == "model" && !model_role_ok(value) {
+        return "a model role is a habitat category, `<mode>.<size>` (`think.deep`, `tools.standard`)";
     }
     return "";
 }
@@ -1333,6 +1381,18 @@ fn position_field_why(field: String, value: String) -> String {
 // A position's node body with `field` set to `value` ("" drops it), every
 // other field kept: kind, name, text, equipment, then the position fields.
 fn position_body_with(old: String, p: String, field: String, value: String) -> String {
+    if p == "definition:org" {
+        let org = std::json::Builder { };
+        org.begin_object();
+        org.string_field("kind", "definition");
+        org.string_field("name", "org");
+        let prompt = if field == "prompt" { value } else { native_json_string(old, "prompt") };
+        let model = if field == "model" { value } else { native_json_string(old, "model") };
+        if len(prompt) > 0 { org.string_field("prompt", prompt); }
+        if len(model) > 0 { org.string_field("model", model); }
+        org.end_object();
+        return org.result();
+    }
     let node = std::json::Builder { };
     node.begin_object();
     node.string_field("kind", "position");
@@ -2276,7 +2336,7 @@ fn batch_summary(steps: String) -> String {
         return named;
     }
     let mut out = "";
-    let mut verbs = "open amend set define undefine move fill vacate practice idea retire-practice nursery assign unassign close merge split expose depend externalize internalize ";
+    let mut verbs = "open amend charter set define undefine move fill vacate practice idea retire-practice nursery assign unassign close merge split expose depend externalize internalize ";
     while len(verbs) > 0 {
         let sp = std::str::index_of(verbs, " ");
         let v = verbs[0..sp];
@@ -2303,6 +2363,7 @@ fn batch_step_words(step: String) -> String {
     if verb == "vacate" { return "vacate " + a + " (" + b + ")"; }
     if verb == "move" { return "move " + a + " under " + b; }
     if verb == "amend" { return "describe " + a; }
+    if verb == "charter" { return "restate the charter of " + a; }
     if verb == "define" { return "define " + a; }
     if verb == "set" {
         let v = batch_field(step, 3);
@@ -2362,6 +2423,8 @@ fn batch_text(steps: String) -> String {
             out = out + "move " + batch_field(step, 1) + " under " + batch_field(step, 2) + "\n";
         } else if verb == "amend" {
             out = out + "amend " + batch_field(step, 1) + " | " + batch_field(step, 2) + "\n";
+        } else if verb == "charter" {
+            out = out + "charter " + batch_field(step, 1) + " | " + batch_field(step, 2) + "\n";
         } else if verb == "define" {
             out = out + "define " + batch_field(step, 1) + " | " + batch_field(step, 2) + " | "
                 + batch_field(step, 3) + "\n";

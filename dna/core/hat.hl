@@ -52,6 +52,11 @@ type Hat {
     hands: String = "[]"; // the tools a performer gets, a JSON array of specs (`tools_json`)
     validators: String = ""; // the hands that judge the outcome, space-separated
     model: String = "{}"; // the model the mapping resolved for the Work, with the rule that chose it (`model_choice_json`)
+    // GH #2274: the hat's layers (hat_layers.hl) and the prompt they add up
+    // to; "" for a hat whose org, position and hat layers name nothing,
+    // whose body is as it was
+    layers: String = "";
+    prompt: String = "";
     knowledge_bindings: String = "";
     practices: String = "[]"; // a JSON array of {id, name, text, kind, author}
     practices_n: Int = 0;
@@ -388,6 +393,17 @@ fn hat_compose(j: Journal, w: HatInputs, pkg: ContextPackage, ready: Bool) -> Ha
             }
         );
     let hands = tools_json(grant);
+    // GH #2274: the layers a Work's hat renders: no holder's own layer
+    // (the Work is the position's), its objective as the task's
+    let hl = hat_layers(
+        j,
+        record_graph_bodies(j, MemoryReceipts { repo: w.root }),
+        position,
+        "",
+        w.objective,
+        "",
+    );
+    let layered = len(hl.role) > 0 || hl.prompt != w.objective;
     let h = Hat {
         ok: true,
         work_id: w.work_id,
@@ -405,7 +421,11 @@ fn hat_compose(j: Journal, w: HatInputs, pkg: ContextPackage, ready: Bool) -> Ha
         requires: w.requires,
         effects: hat_effects_of(w.requires), cost_ceiling: w.cost_ceiling,
         tool_grant: grant, hands: hands, validators: owed.validators,
-        model: model_choice_json(model_resolve(j, position, w.output_contract, w.task_id, hands)),
+        model: model_choice_json(
+            model_resolve_layered(j, hl.role, position, w.output_contract, w.task_id, hands),
+        ),
+        layers: if layered { hl.layers } else { "" },
+        prompt: if layered { hl.prompt } else { "" },
         knowledge_bindings: w.knowledge_bindings, history: w.history, head: w.head,
         codebase: if cb.present { codebase_body(cb) } else { "" },
         integration: task_integration(j, w.task_id)
@@ -453,6 +473,10 @@ fn hat_body(h: Hat) -> String {
     b.raw_field("hands", h.hands);
     b.string_field("validators", h.validators);
     b.raw_field("model", h.model);
+    if len(h.layers) > 0 {
+        b.raw_field("layers", h.layers);
+        b.string_field("prompt", h.prompt);
+    }
     b.string_field("knowledge_bindings", h.knowledge_bindings);
     b.raw_field("practices", h.practices);
     b.string_field("practices_status", h.practices_status);
