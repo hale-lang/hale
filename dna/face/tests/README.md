@@ -79,7 +79,10 @@ mutation.
   once as one `Amend`, and on the toy org, once the Board has a second
   person, the next amendment waits for that person's verdict, listed with
   its deciders and outlined on the chart; each time the head's answer
-  shows, applied directly or going to review with who decides.
+  shows, applied directly or going to review with who decides. An
+  amendment an agent asked for on your behalf (stated in the record before
+  the head starts, through the harness's `rows`) is yours to decide: Approve
+  sends one `AmendmentDecide` and the chart changes.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.
