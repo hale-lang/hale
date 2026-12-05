@@ -8,7 +8,6 @@ import ".." as api;
 import "../../core" as dna;
 import "../../operations" as ops;
 import "../../organization_source" as orgsource;
-import "../../organization_runtime" as runtime;
 
 // The composed head serves the head's surface (GH #1417): it holds the
 // record's command locus, `api::Commands`, and serves dna/api's
@@ -99,8 +98,7 @@ fn head_up(
     definitions: ops::WorkflowCatalogProvider,
     commands: PracticeReviewCommands,
     people: PracticeReviewCommands,
-    authority: ops::GovernanceAuthority,
-    runtime: api::OrganizationRuntimeProvider
+    authority: ops::GovernanceAuthority
 ) {
     let record = dna::MemoryRecord { repo: root };
     let configured = record.git("config\n--get\ndna.principal");
@@ -146,8 +144,6 @@ fn head_up(
                 people: people,
                 socket: socket,
                 commands_port: api::commands_port(),
-                organization_candidates: api::OrganizationCandidateWire { authority: authority },
-                organization_runtime: runtime,
                 command_origin: api::origin_of(port),
                 mode: "oidc",
                 auth: auth,
@@ -205,8 +201,6 @@ fn head_up(
             people: people,
             socket: socket,
             commands_port: api::commands_port(),
-            organization_candidates: api::OrganizationCandidateWire { authority: authority },
-            organization_runtime: runtime,
             command_origin: api::origin_of(port), local_name: user, token: token
         } }
     };
@@ -350,17 +344,7 @@ fn serve(root: String, port: Int, policy_path: String, webroot: String) {
     println("hale dna practice-review api: authority basis ", policy.basis);
     // GH #995: the organization's catalog, as the organization admits it
     let definitions = ops::ProjectWorkflowCatalog { root: root };
-    // This optional reader is meaningful only in the same local deployment
-    // root and PID namespace as Host. The status route checks the separate
-    // recovery/read grant before invoking it; native identity proofs may still
-    // return unavailable. No configured source policy keeps the old default.
-    if source_policy.valid {
-        let current = runtime::OrganizationRuntime { root: root };
-        head_up(root, port, web, definitions, commands, people, candidates_authority, current);
-    } else {
-        let absent = api::NoOrganizationRuntime { };
-        head_up(root, port, web, definitions, commands, people, candidates_authority, absent);
-    }
+    head_up(root, port, web, definitions, commands, people, candidates_authority);
 }
 
 fn main() {

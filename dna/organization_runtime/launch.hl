@@ -15,7 +15,7 @@ type OrganizationLaunchBasis {
 locus OrganizationLaunchSource {
     params { root: String = ""; }
     fn basis(id: String) -> OrganizationLaunchBasis {
-        let authority = HostAuthority { root: self.root };
+        let authority = dna::HostAuthority { root: self.root };
         let j = dna::RecordJournal { repo: self.root };
         let view = ops::OrganizationProjection { };
         let application = ops::OrganizationApplication { };
@@ -79,7 +79,7 @@ locus OrganizationLaunchSource {
             && a.applied_event_id == b.applied.digest && a.restart_event_id == b.handoff.digest;
     }
     fn fact(kind: String, id: String) -> dna::Event {
-        let authority = HostAuthority { root: self.root };
+        let authority = dna::HostAuthority { root: self.root };
         let j = dna::RecordJournal { repo: self.root };
         let codec = dna::OrganizationSourceRequestCodec { };
         let e = codec.fact(j, kind, id);
@@ -105,7 +105,7 @@ locus OrganizationLaunchSource {
         return OrganizationProcess { pid: std::str::parse_int(raw) or - 1, dir: dir, name: "org" };
     }
     fn scope(a: dna::OrganizationLaunchAttempt, leases: dna::MemoryLeases) -> Bool {
-        let authority = HostAuthority { root: self.root };
+        let authority = dna::HostAuthority { root: self.root };
         let codec = dna::OrganizationLaunchCodec { }; let process = identity::Identity { };
         if !codec.valid(a)
             || a.source_owner != authority.owner()
@@ -118,7 +118,7 @@ locus OrganizationLaunchSource {
             && lease.present
             && lease.holder == a.body_holder
             && lease.token == a.body_token
-            && lease.expires > std::time::now() + FENCE_MARGIN;
+            && lease.expires > std::time::now() + dna::FENCE_MARGIN;
     }
     fn live(
         a: dna::OrganizationLaunchAttempt,
@@ -174,60 +174,5 @@ locus OrganizationLaunchSource {
         } else {
             dna::OrganizationLaunchExit { }
         };
-    }
-}
-
-// Caller authorization remains the owning API's responsibility. All identity
-// arguments are checked against native Record evidence before inspecting a PID.
-locus OrganizationRuntime {
-    params {
-        root: String = "";
-        // the reader's own handle on the leases (GH #985), held for its life
-        memory: dna::Memory = dna::Memory { };
-    }
-    birth() { self.memory.point(self.root, dna::own_dsn_env()); }
-    fn current(
-        application_id: String,
-        request_id: String,
-        attempt_id: String
-    ) -> dna::OrganizationRuntimeAssociation {
-        let source = OrganizationLaunchSource { root: self.root };
-        let codec = dna::OrganizationLaunchCodec { };
-        let e = source.fact("organization.source.launch_requested", attempt_id);
-        let a = codec.decode_attempt(e);
-        if !codec.valid(a)
-            || a.application_id != application_id
-            || a.request_id != request_id
-            || a.attempt_id != attempt_id
-        {
-            return dna::OrganizationRuntimeAssociation { };
-        }
-        let basis = source.basis(a.mutation_id);
-        if !source.matches(a, basis) { return dna::OrganizationRuntimeAssociation { }; }
-        let launched = source.launched(a); let live = source.live(a, self.memory.leases);
-        let pid = std::str::parse_int(
-            std::str::trim(std::io::fs::read_file(self.root + "/.hale/dna/org.pid") or ""),
-        ) or
-            - 1;
-        if !launched.valid
-            || !live.valid
-            || pid != launched.pid
-            || live.pid != launched.pid
-            || live.process_key != launched.process_key
-            || live.process_started != launched.process_started {
-                return dna::OrganizationRuntimeAssociation { };
-            }
-        return dna::OrganizationRuntimeAssociation {
-            available: true,
-            application_id: application_id,
-            request_id: request_id,
-            attempt_id: a.attempt_id,
-            launch_event_id: launched.launch_event_id,
-            candidate_commit: a.candidate_commit,
-            binary_digest: a.binary_digest,
-            topology_digest: a.topology_digest,
-            topology_shape: a.topology_shape,
-            pid: live.pid,
-            process_key: live.process_key };
     }
 }

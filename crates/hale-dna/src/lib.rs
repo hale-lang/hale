@@ -77,6 +77,7 @@ pub const FILES: &[EmbeddedFile] = core![
     "handoff",
     "hat",
     "hat_layers",
+    "host_authority",
     "infrastructure",
     "journal",
     "knowledge",
@@ -279,7 +280,6 @@ pub const OPERATION_FILES: &[EmbeddedFile] = at![
     "dna/operations/organization_admission.hl",
     "dna/operations/organization_application.hl",
     "dna/operations/organization_command.hl",
-    "dna/operations/organization_impact.hl",
     "dna/operations/organization_json.hl",
     "dna/operations/organization_policy.hl",
     "dna/operations/organization_projection.hl",
@@ -300,7 +300,6 @@ pub const OPERATION_FILES: &[EmbeddedFile] = at![
 /// guard and publish its declared source (`dna/organization_source`).
 /// They travel with the host for the same reason `dna/operations` does.
 pub const ORGANIZATION_FILES: &[EmbeddedFile] = at![
-    "dna/organization_runtime/authority.hl",
     "dna/organization_runtime/launch.hl",
     "dna/organization_runtime/process.hl",
     "dna/organization_source/organization_dependencies.hl",
@@ -379,11 +378,7 @@ pub const HEAD_FILES: &[EmbeddedFile] = at![
     "dna/api/knowledge_memory.hl",
     "dna/api/main.hl",
     "dna/api/org_chart.hl",
-    "dna/api/organization_candidate.hl",
-    "dna/api/organization_drafts.hl",
-    "dna/api/organization_impact.hl",
     "dna/api/organization_list.hl",
-    "dna/api/organization_status.hl",
     "dna/api/people.hl",
     "dna/api/record_index.hl",
     "dna/api/solo_tasks.hl",
