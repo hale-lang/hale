@@ -56,9 +56,9 @@ locus TaskWire {
         );
     }
     fn read(context: CommandContext, query: Query) -> std::http::Response {
-        let http = Http { }; let status = OrganizationStatusWire { };
+        let http = Http { };
         let record = dna::MemoryRecord { repo: context.root };
-        if context.principal_mode != "local" || status.trust(record) != "local" {
+        if context.principal_mode != "local" || record_trust(record) != "local" {
             return self.unavailable("task_source_unavailable");
         }
         let capture = ops::GovernanceCommands { record: record }; let source = capture.capture();
@@ -101,7 +101,7 @@ locus TaskWire {
         record: dna::MemoryRecord,
         j: dna::Journal
     ) -> std::http::Response {
-        let http = Http { }; let status = OrganizationStatusWire { };
+        let http = Http { };
         let visible = ops::Queries { j: j, routed: true };
         let p = ops::TaskProjection { j: j, visibility: visible, routed: true };
         if !p.load() { return self.unavailable(p.code); }
@@ -156,7 +156,7 @@ locus TaskWire {
         b.end_object();
         let record_now = record.head("journal");
         if !record_now.ok { return http.unreadable(record_now); }
-        if record_now.id != source.head || status.trust(record) != "local" {
+        if record_now.id != source.head || record_trust(record) != "local" {
             return http.error(
                 409,
                 "snapshot_changed",
@@ -166,4 +166,13 @@ locus TaskWire {
         }
         return http.success(context.source, b.result());
     }
+}
+
+// The record's trust mode (`dna.trust`; "local" when unset), as the Task
+// reads have always checked it.
+fn record_trust(record: dna::MemoryRecord) -> String {
+    let read = record.git("config\n--get\ndna.trust");
+    if read.code != 0 && read.code != 1 { return "unavailable"; }
+    let mode = dna::trim_nl(read.stdout);
+    return if mode == "" { "local" } else { mode };
 }

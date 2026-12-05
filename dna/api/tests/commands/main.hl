@@ -515,10 +515,6 @@ fn head_up(
             people: api::NoPeople { },
             socket: socket,
             commands_port: api::commands_port(),
-            organization_candidates: api::OrganizationCandidateWire {
-                authority: ops::NoGovernanceAuthority { },
-            },
-            organization_runtime: api::NoOrganizationRuntime { },
             command_origin: "http://127.0.0.1:" + to_string(port), local_name: user, token: token
         } }
     };

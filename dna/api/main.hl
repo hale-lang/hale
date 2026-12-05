@@ -190,8 +190,6 @@ locus Api {
         socket: String = ""; // where the commands are: the head's api binding
         commands_port: Int = 0; // and its HTTP transport, which a session's command is relayed to
         token: String = ""; // the local session's launch token (see launch_token); "" = no local session
-        organization_candidates: OrganizationCandidateWire = OrganizationCandidateWire { };
-        organization_runtime: OrganizationRuntimeProvider = NoOrganizationRuntime { };
         command_origin: String = "";
         // Reuse only the established session/authentication methods. Never
         // dispatch Ui.handle, whose legacy routes include domain mutations.
@@ -238,10 +236,7 @@ locus Api {
             && len(path) > len(API_PREFIX) + 10
             && !std::str::contains(path[(len(API_PREFIX) + 1)..(len(path) - 9)], "/");
         let draft_path = std::str::starts_with(path, API_PREFIX + "/")
-            && (
-                std::str::ends_with(path, "/dna/definitions/draft")
-                    || std::str::ends_with(path, "/dna/organization/draft")
-            );
+            && std::str::ends_with(path, "/dna/definitions/draft");
         // Preserve the standalone head's existing unsupported-mutation behavior.
         // A command provider opens command submission. Draft POST is separate
         // read preparation and requires a real catalog plus a configured origin.
@@ -517,32 +512,8 @@ locus Api {
         if path == prefix + "/dna/reviews/candidate" {
             return self.review_candidate_read(command_context, query, raw_query);
         }
-        if path == prefix + "/dna/organization/source-status" {
-            let status = OrganizationStatusWire { };
-            return status.read(
-                command_context,
-                query,
-                raw_query,
-                self.organization_candidates,
-                self.organization_runtime,
-            );
-        }
-        if path == prefix + "/dna/organization/source-impact" {
-            let impact = OrganizationImpactWire { };
-            return impact.read(command_context, query, raw_query, self.organization_candidates);
-        }
         if path == prefix + "/dna/definitions/draft" {
             return self.definition_draft_handle(req, cut >= 0, command_context);
-        }
-        if path == prefix + "/dna/organization/draft" {
-            let authoring = OrganizationDraftWire { };
-            return authoring.handle(
-                req,
-                cut >= 0,
-                command_context,
-                self.organization,
-                self.origin(),
-            );
         }
         if path == prefix + "/capabilities" {
             if len(raw_query) > 0 {
@@ -567,18 +538,6 @@ locus Api {
                 live,
                 self.relay_port() > 0,
             );
-            let authoring = OrganizationDraftWire { };
-            let command_wire = CommandWire { };
-            if self.organization.allow_drafts
-                && self.organization.declared()
-                && command_wire.origin_valid(self.origin())
-            {
-                return http.success(
-                    source,
-                    capabilities[0..(len(capabilities) - 1)] + ",\"organization_drafts\":"
-                        + authoring.capability() + "}",
-                );
-            }
             return http.success(source, capabilities);
         }
         if knowledge_path {
@@ -661,9 +620,7 @@ locus Api {
                 if len(r.id) == 0 {
                     return http.error(404, "review_not_found", "no such review", false);
                 }
-                b.raw_value(
-                    wire.review(self.organization_candidates.review_row(command_context, r)),
-                );
+                b.raw_value(wire.review(r));
             }
             index = index + 1;
         }
@@ -834,9 +791,6 @@ locus Api {
             return http.error(503, "record_malformed", "the candidate source is invalid", false);
         }
         let row = ops::review_row(journal, query.id);
-        if self.organization_candidates.source_review(row) {
-            return self.organization_candidates.read(context, source, journal, query.id);
-        }
         let commands = ops::KnowledgeCommands { };
         if !commands.active_person(journal, context.principal_name) {
             return http.error(
@@ -1452,8 +1406,7 @@ fn serve_with_source_commands(
     commands: CommandProvider,
     authority: ops::GovernanceAuthority
 ) {
-    let absent = NoOrganizationRuntime { };
-    serve_with_source_runtime(root, port, web, definitions, commands, authority, absent);
+    serve_with_source_runtime(root, port, web, definitions, commands, authority);
 }
 
 // Optional trusted host association. Historical status stays useful when absent.
@@ -1463,11 +1416,10 @@ fn serve_with_source_runtime(
     web: WebAssets,
     definitions: ops::WorkflowCatalogProvider,
     commands: CommandProvider,
-    authority: ops::GovernanceAuthority,
-    runtime: OrganizationRuntimeProvider
+    authority: ops::GovernanceAuthority
 ) {
     let absent = NoPeople { };
-    serve_with_people(root, port, web, definitions, commands, authority, runtime, absent);
+    serve_with_people(root, port, web, definitions, commands, authority, absent);
 }
 // The head: the HTTP reads, and the commands on the api binding's socket,
 // gated by the record (dna::RecordRoles) and admitted by `commands`.
@@ -1478,7 +1430,6 @@ fn serve_with_people(
     definitions: ops::WorkflowCatalogProvider,
     commands: CommandProvider,
     authority: ops::GovernanceAuthority,
-    runtime: OrganizationRuntimeProvider,
     people: PeopleProvider
 ) {
     if port < 0
@@ -1501,7 +1452,6 @@ fn serve_with_people(
     // Knowledge commands admitted into the record here
     let knowledge = LocalKnowledge { root: root };
     let knowledge_commands = LocalKnowledgeCommands { root: root };
-    let organization_candidates = OrganizationCandidateWire { authority: authority };
     let command_label = if commands.supported("dna.practice.propose", "1")
         || commands.supported("dna.review.verdict", "1")
     {
@@ -1551,8 +1501,6 @@ fn serve_with_people(
                     knowledge: knowledge,
                     people: people,
                     socket: socket,
-                    organization_candidates: organization_candidates,
-                    organization_runtime: runtime,
                     command_origin: command_origin,
                     mode: "oidc",
                     auth: auth,
@@ -1610,8 +1558,6 @@ fn serve_with_people(
                 knowledge: knowledge,
                 people: people,
                 socket: socket,
-                organization_candidates: organization_candidates,
-                organization_runtime: runtime,
                 command_origin: command_origin,
                 local_name: user,
                 token: token,
