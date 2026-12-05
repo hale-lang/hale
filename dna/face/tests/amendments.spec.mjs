@@ -165,4 +165,32 @@ test.describe('submitting an amendment', () => {
       await expect(task.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     });
   });
+
+  // An agent asked for this one on your behalf: the record keeps you as
+  // who asked, with `agent` set, and the head lets you decide what your
+  // agent asked. On the toy org's Board of one, the face must offer you
+  // the verdict, or the amendment could never be decided.
+  test.describe('an agent\'s amendment', () => {
+    const steps = 'fill position:designer kim\n';
+    test.use({ knowledge: true, composed: true, toyOrg: true, rows: [['amendment.proposed', 'agent-charter', JSON.stringify({
+      by: 'you', agent: 'true', steps, approval: 'review', deciders: 'you',
+      why: 'your agent asked, so you decide',
+    }), 'you']] });
+
+    test('is decided by the person it asked for', async ({ page, service }) => {
+      const sent = commandsSent(page);
+      await page.goto(service.url('org', { id: 'position:designer' }));
+      const waiting = page.getByRole('region', { name: 'Waiting for a verdict' });
+      const item = waiting.getByRole('listitem').filter({ hasText: 'agent-charter' });
+      await expect(item).toContainText('(their agent)');
+      await expect(item.locator('.deciders')).toContainText(/Decided by \S*you/);
+      const answered = page.waitForResponse(r => r.url().endsWith('/commands') && /"AmendmentDecide"/.test(r.request().postData() || ''));
+      await item.getByRole('button', { name: 'Approve' }).click();
+      const reply = await (await answered).json();
+      expect(reply.receipt.structure.state, JSON.stringify(reply)).toBe('applied');
+      await expect(box(page.getByRole('region', { name: 'Org chart' }), 'designer')).toHaveAccessibleName(/held by .*kim/);
+      await expect(page.getByRole('region', { name: 'Waiting for a verdict' })).toHaveCount(0);
+      expect(sent).toEqual(['AmendmentDecide']);
+    });
+  });
 });

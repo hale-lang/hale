@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment, boundedNative, memoryOwner, launchToken, graftEnvironment, ensureHabitat, graft } from './environment.mjs';
 import { seatGraph, seatRecord, statePositions, unseatGraph } from './record-seats.mjs';
 import { YOU, seatToyOrg } from './toy-org.mjs';
-import { recordState, ledgerRows } from './record-memory.mjs';
+import { recordState, ledgerRows, appendRecordRow } from './record-memory.mjs';
 import { freePorts, commandsAnnounced } from './command-wire.mjs';
 
 // An organization fixture's ownership (GH #1123): acme holds the
@@ -86,11 +86,14 @@ export const test = base.extend({
   // The toy org (`toy-org.mjs`): its chart seated before the head starts,
   // the head's own person mapped to `you`, who holds the Board.
   toyOrg: [false, { option: true }],
+  // Record rows stated before the head starts, `[kind, entity, body,
+  // author]`, after the chart: what the head reads as already written.
+  rows: [[], { option: true }],
   // The composed head (`dna/api/practice_review`, HALE_NATIVE_COMMAND_API)
   // in place of the plain API, so chart changes reach the record's command
   // service: its authority policy grants the signed-in person the Board.
   composed: [false, { option: true }],
-  service: async ({ recordCount, organization, organizationDrafts, definitions, knowledge, workflows, commandSubject, commandAdapter, seats, vacant, composed, toyOrg }, use, testInfo) => {
+  service: async ({ recordCount, organization, organizationDrafts, definitions, knowledge, workflows, commandSubject, commandAdapter, seats, vacant, composed, toyOrg, rows }, use, testInfo) => {
     const root = await mkdtemp('/tmp/hale-face-browser.');
     const env = isolatedEnvironment();
     if (organizationDrafts) env.HALE_DNA_ORG_DRAFTS = "1";
@@ -157,6 +160,7 @@ export const test = base.extend({
       if (seats.length) seatRecord(root, env, env.USER, seats);
       if (vacant.length) statePositions(root, env, vacant);
       if (toyOrg) seatToyOrg(root, env);
+      for (const [kind, entity, body, author] of rows) appendRecordRow(root, kind, entity, body, author);
       if (composed) {
         const policy = path.join(root, '.hale/authority.json');
         await mkdir(path.dirname(policy), { recursive: true });
