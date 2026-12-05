@@ -50,17 +50,23 @@ back to Inter and the system until then.
   face with its own launch token: the face you open is the
   horizon, and its chart is its own record's. The chart takes the screen's
   width, and selecting a position opens beneath it its
-  charter, its holders, its model role, its open steps, its mandate and what
-  it signs. Every change to the chart is one
-  batch (`BatchApply`), one Board Review: adding a position (its name, what
-  it sits under, one line on what it is for, and optionally who holds it:
-  `open` and `fill` in the same batch), assigning someone (`fill`), and, on a
-  stated position, saying what it does, moving it and retiring it (`amend`,
-  `move`, `close`, each checked first with `BatchPreview`). The head writes
-  the Review at once, so the change shows dashed in the chart and its
-  Review under `In review` straight away; after a change or a verdict the
-  face reads the chart and the Reviews again every 2 s for a minute, so an
-  approved change shows as stated without a reload.
+  charter, its holders, its model role, its prompt, its open steps, its
+  mandate and what it signs. Every change to the chart is an **amendment**
+  (`Amend`): one or more steps, applied or refused as a whole. Selecting a
+  position offers its changes (a position under it, fill, vacate, move,
+  close, its description (`amend`: the sentence the chart shows, not its
+  charter), its prompt and its model role), and each adds a step to the
+  amendment being drafted beside it, which can drop a step or be
+  discarded. The draft is checked as a whole with `BatchPreview`, a read:
+  the chart lines it adds and takes out. Sent, the head's answer shows in
+  its place: applied directly (green), waiting for a verdict and from whom
+  (amber), or refused (red), each with the head's reason. Applying it lands at once; one that goes to review is listed under
+  "Waiting for a verdict" (`Amendments`) with who may decide it, the
+  positions it touches outlined on the chart, and a person who may decide
+  it approves or rejects it there (`AmendmentDecide`). After a change or a
+  verdict the face reads the chart, the Reviews and the amendments again
+  every 2 s for a minute, so a change decided elsewhere shows without a
+  reload.
 - **Board** is the handed Tasks (`Commands::tasks`, from the record and its
   Ledger as one), by default the signed-in person's (**My tasks**: for a
   position they hold, or theirs to work; **Everyone's** shows all), and the

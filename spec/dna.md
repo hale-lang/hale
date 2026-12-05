@@ -7153,7 +7153,10 @@ Knowledge graph with (`cytoscape.min.js`, served beside them when the
 webroot has it, the screen falling back to its list without it), three
 screens over the head's surface: the org chart as the graph states it,
 drawn top-down as boxes joined by connector lines in a frame that scrolls
-sideways (**The chart and the board**, above), the
+sideways, and changed by amendments drafted step by step from a selected
+position, the draft checked with `Commands::preview_batch` before it is
+sent as one `Commands::amend`, whose answer (applied, waiting for whose
+verdict, or refused, and why) the draft then shows (**The chart and the board**, above), the
 board of handed Tasks and Reviews, and the knowledge the record holds,
 every write a command the signed-in person could issue from the CLI. The
 face serves `GET /` and those assets and `GET /app/…` from the attached project's `ui/`, and
