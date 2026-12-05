@@ -91,6 +91,9 @@ mutation.
   a verdict that is not its asker's to give. Before each is sent, the draft
   shows the head's verdict (`AmendmentPreview`): applies directly, goes to
   review with who decides, or, for the same steps proposed again, refused.
+  An amendment an agent asked for on your behalf (stated in the record
+  before the head starts, through the harness's `rows`) is yours to decide:
+  Approve sends one `AmendmentDecide` and the chart changes.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.
