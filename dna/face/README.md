@@ -55,33 +55,48 @@ back to Inter and the system until then.
   (`Amend`): one or more steps, applied or refused as a whole. Selecting a
   position offers its changes (a position under it, fill, vacate, move,
   close, its description (`amend`: the sentence the chart shows, not its
-  charter), its prompt and its model role), and each adds a step to the
-  amendment being drafted beside it, which can drop a step or be
-  discarded. The draft is checked as a whole with `BatchPreview`, a read:
-  the chart lines it adds and takes out. Sent, the head's answer shows in
-  its place: applied directly (green), waiting for a verdict and from whom
-  (amber), or refused (red), each with the head's reason. Applying it lands at once; one that goes to review is listed under
+  charter), its prompt and its model role), and each adds a step
+  to the amendment being drafted beside it, which can drop a step or be
+  discarded. On every change the draft is checked as a whole with two
+  reads: `BatchPreview`, the chart lines it adds and takes out, and
+  `AmendmentPreview`, as the head judges it for the person asking on the
+  chart before the change, whether it applies directly (green), goes to
+  review (amber, with who decides) or is refused (red), and why, before
+  anything is sent. Once sent, the head's answer takes the draft's place in
+  the same colours: applied, waiting for whose verdict, or refused. Applying it lands at once; one that goes to review is listed under
   "Waiting for a verdict" (`Amendments`) with who may decide it, the
   positions it touches outlined on the chart, and a person who may decide
   it approves or rejects it there (`AmendmentDecide`). After a change or a
   verdict the face reads the chart, the Reviews and the amendments again
   every 2 s for a minute, so a change decided elsewhere shows without a
   reload.
-- **Board** is the handed Tasks (`Commands::tasks`, from the record and its
-  Ledger as one), by default the signed-in person's (**My tasks**: for a
-  position they hold, or theirs to work; **Everyone's** shows all), and the
-  Reviews in the lanes a board is read by: `Backlog`
-  (a Task handed to nobody), `To do` (handed to someone), `In progress` (taken by its assignee, in
-  a transfer, or waiting on something), `In review` (a Review the Board has
-  not decided) and `Done` (a decided Task, a settled Review). A fresh
-  organization opens its whole starting chart as pending Reviews, so the
-  `In review` lane offers to approve them all in one action, each its own
-  verdict in the person's name, after the count is shown and confirmed. A card opens the Review or the Task; a verdict
-  (`ReviewVerdict`) is the record's command. **Add task** opens a Task for a
-  position the chart states (`TaskOpen`), shown under `To do` at once; a
-  Task's holder takes it (`TaskTake`), posts updates (`TaskNote`), hands it
-  to another position (`TaskHand`) and marks it done with a line on what
-  was done (`TaskDone`), and its history lists each step with its author.
+- **Board** is the head's board (`Commands::board`): every task runs a
+  definition, even a one-off, and its column is where its current step
+  stands, as the record stores it: `To do` (the step open), `Doing`
+  (taken), `Awaiting verdict` (a verdict step; an amendment waiting for a
+  verdict is a task here, and so is a Review the Knowledge policy asks
+  for) and `Done` (ended, and settled Reviews; the last five, with a
+  button for the rest). Above the lanes, the count in each and how many
+  are stuck, and filters: whose (everyone's, waiting on my hats, or one
+  position's), by definition, and a search over titles, ids and repos.
+  A card shows its definition, the step it stands at and where, a bar of
+  its steps, who has taken it ("Taken by You", or the holder's name) or
+  whom it waits on, and why it is stuck when no one can act (its position
+  vacant, or everyone holding the verdict's position did its work); its
+  steps open on a click, each with who did it as which position. The
+  buttons follow one rule for the person signed in, hold the step's
+  position: **Take**, **Hand back** and **Done** (`TaskTake`,
+  `TaskHandBack`, `TaskDone`) on a work step, **Approve**, **Request
+  changes** and **Reject** (`TaskVerdict`) on a verdict, never for whoever
+  did the task's work, nor an amendment's asker, and the card says why.
+  **Open task** opens a task with its definition, the position it is for
+  and an optional repo (`TaskOpen`). Selecting a card opens it beneath the
+  lanes, where its holder posts updates (`TaskNote`) and hands it to
+  another position (`TaskHand`); a Review opens there with its verdict
+  (`ReviewVerdict`), and a fresh organization's starting chart, all
+  pending Reviews, can be approved in one action after the count is shown
+  and confirmed. The definitions the tasks run are listed beneath, each as
+  its steps in order.
 - **Knowledge** is every node the record holds, by kind, with search: a node's
   text, author, state, its bindings and edges when memory serves them, and the
   proposals as the record alone holds them when it does not. Proposing,

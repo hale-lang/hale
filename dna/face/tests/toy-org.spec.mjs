@@ -38,11 +38,10 @@ test.describe('the toy org', () => {
     // the face read the record before the tasks were opened: read it again
     await page.goto(service.url('board'));
     await page.reload();
-    await page.getByRole('button', { name: 'Everyone\'s' }).click();
     const lane = name => page.getByRole('listitem', { name });
     const count = end => TOY_TASKS.filter(t => t[2] === end).length;
-    await expect(lane('To do').locator('.card')).toHaveCount(count('open'));
-    await expect(lane('In progress').locator('.card')).toHaveCount(count('taken'));
+    await expect(lane('To do').locator('.card.task')).toHaveCount(count('open'));
+    await expect(lane('Doing').locator('.card.task')).toHaveCount(count('taken'));
     for (const [outcome, , end] of TOY_TASKS) {
       if (end === 'done') await expect(lane('Done')).toContainText(outcome);
     }
