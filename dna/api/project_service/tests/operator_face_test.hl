@@ -86,17 +86,18 @@ fn row_call(
     );
 }
 
-// The session cookie a jar holds, as `name=value`.
+// The session cookie a jar holds, as `name=value`: the head's own name
+// (`dna_session_<scope>`, GH #2295) and its value, the jar's last two fields.
 fn cookie_of(jar: String) -> String {
     let text = std::io::fs::read_file(jar) or "";
-    let at = std::str::index_of(text, "dna_session");
+    let at = std::str::index_of(text, "\tdna_session");
     if at < 0 { return ""; }
-    let rest = text[at..len(text)];
+    let rest = text[(at + 1)..len(text)];
     let end = std::str::index_of(rest, "\n");
-    let value = std::str::trim(
-        std::str::replace(if end < 0 { rest } else { rest[0..end] }, "dna_session\t", ""),
-    );
-    return "dna_session=" + value;
+    let line = std::str::trim(if end < 0 { rest } else { rest[0..end] });
+    let tab = std::str::index_of(line, "\t");
+    if tab < 0 { return ""; }
+    return line[0..tab] + "=" + line[(tab + 1)..len(line)];
 }
 
 fn main() {
