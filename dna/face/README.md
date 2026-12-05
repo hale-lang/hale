@@ -121,7 +121,13 @@ back to Inter and the system until then.
   text, author, state, its bindings and edges when memory serves them, and the
   proposals as the record alone holds them when it does not. Proposing,
   revising and retiring a node (`KnowledgeNode*`) go to the record's Knowledge
-  policy.
+  policy. The list carries each node's summary (`fields=summary`), not its
+  text, which is read when the node is opened; a head without the summary
+  list is read whole. Knowledge is the page's first read and holds no other
+  screen: the page draws as soon as the application and its reads are known,
+  the chart, the board, Hats and the Record say "reading the record…" until
+  their own reads land, and Knowledge says "loading knowledge…" until its list
+  does.
 
 Every call is `POST /api/hale/v1/applications/<id>/commands` with
 `{"call": <name>, "payload": {…}}`, the reads (`Index`, `Org`, `Tasks`) and the

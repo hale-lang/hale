@@ -55,6 +55,8 @@ with `test.use`:
   amendment, opens tasks that run them, and leaves Kim's fill of the
   Designer waiting for Sam's verdict.
 - `recordCount`: how many practices the writer seeds.
+- `saturated`: each seeded node's text is 4–8 KB, as a grafted
+  organization's knowledge is; with `recordCount` up to 400.
 - `knowledge`, `organization`, `definitions`, `workflows`, `commandAdapter`:
   the provider lanes (`HALE_FACE_KNOWLEDGE_BIN`, …), each skipped when its
   binary is not supplied.
@@ -114,6 +116,11 @@ mutation.
 - `knowledge.spec.mjs`: the record's nodes by kind, a node's literal text with
   injected markup rendered as text, search narrows the list, and reading
   writes nothing.
+- `knowledge-load.spec.mjs`: knowledge holds no other screen (the chart draws
+  while its list is held back, and Knowledge says it is loading), the list
+  carries summaries and an opened entry reads its whole text, and on a
+  saturated org (300 entries of 4–8 KB) knowledge is the first read after the
+  capabilities and its list is drawn within 2 s of asking.
 
 ## Screenshots
 

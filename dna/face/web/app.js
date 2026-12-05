@@ -164,11 +164,12 @@ function errorText(e) { return e instanceof ReadError ? `${e.code}: ${e.message}
 
 // ---- loading -------------------------------------------------------------
 
-// `first`: the page's first load, which returns once the base reads land
-// (the application, its reads and calls), so the page draws while the rest
-// arrive: the chart, the board and Hats say "reading the record…" until their
-// reads land, and Knowledge draws when knowledge lands. A load after a write
-// waits for everything, knowledge too, so the receipt's screen is current.
+// `first`: the page's first load, which returns once the application and
+// its reads are known, so the page draws while the rest arrive: the chart,
+// the board, Hats and the Record say "reading the record…" until the calls
+// the head offers (`describe`) and their reads land, and Knowledge draws its
+// list when knowledge lands, its forms once the calls are known. A load
+// after a write waits for everything, so the receipt's screen is current.
 async function loadAll(first = false) {
   S.hat = null; S.hatPending = null;
   const apps = await readJson(`${API}`);
@@ -182,7 +183,24 @@ async function loadAll(first = false) {
   // first in line: the head answers one request at a time, and knowledge
   // needs only the application and its reads
   const knowledge = loadKnowledge();
+  if (first) {
+    S.calls = new Set();
+    S.reading = true;
+    const done = () => {
+      S.reading = false;
+      if (S.drawn && S.route && READING_VIEWS.includes(S.route.tab)) render();
+    };
+    readTheRest().then(done, done);
+    return;
+  }
+  await Promise.all([readTheRest(), knowledge]);
+}
+
+// The calls the head offers, then every read but knowledge's.
+async function readTheRest() {
   S.calls = await describe(S.app);
+  // Knowledge, drawn before the calls were known, gains its forms
+  if (S.reading && S.drawn && S.route && S.route.tab === "knowledge" && !S.knowledgeLoading) render();
   const jobs = [
     command(S.app, "Index", { limit: 200 }).then(x => { S.index = x; }, e => { S.errors.index = e; }),
     // the org chart row; a head without it answers a malformed-call
@@ -200,16 +218,11 @@ async function loadAll(first = false) {
     // the record's amendments, those waiting for a verdict among them
     (S.calls.has("Amendments") ? command(S.app, "Amendments", { limit: 100 }).then(x => { S.amendments = x && x.ok ? parseList(x.amendments) : []; }, () => { S.amendments = []; }) : Promise.resolve()),
   ];
-  if (!first) { await Promise.all([...jobs, knowledge]); return; }
-  S.reading = true;
-  Promise.all(jobs).then(() => {
-    S.reading = false;
-    if (S.drawn && S.route && READING_VIEWS.includes(S.route.tab)) render();
-  });
+  await Promise.all(jobs);
 }
 
-// The screens drawn from the reads `loadAll` makes besides knowledge.
-const READING_VIEWS = ["org", "board", "hats"];
+// The screens drawn from the calls and the reads besides knowledge.
+const READING_VIEWS = ["org", "board", "hats", "record"];
 
 // Knowledge is the largest read and on the first load no other screen waits
 // for it: it lands on its own and fills in the Knowledge screen if that is
@@ -1698,7 +1711,8 @@ function renderKnowledge(main) {
   // the graph: the selected entry and what it relates to, two steps out;
   // with none selected, every entry by kind and the relations memory holds
   const graph = el("div", { class: "graph kgraph", role: "img", "aria-label": node ? "The entry and what it relates to" : "Every entry, by kind" });
-  queueMicrotask(() => drawKnowledgeGraph(graph, nodes, node));
+  // after the list is painted: laying out hundreds of entries takes a while
+  requestAnimationFrame(() => setTimeout(() => { if (graph.isConnected) drawKnowledgeGraph(graph, nodes, node); }, 0));
   if (!node) {
     page.append(el("h2", {}, "Knowledge"), el("p", { class: "note" }, `${nodes.length} entries: the organization's purpose, what each position is responsible for, and the practices it follows. Click one.`));
     if (S.knowledgeSource === "record") page.append(el("p", { class: "note" }, "related entries are not available here", S.knowledgeWhy ? ` (${S.knowledgeWhy})` : ""));
