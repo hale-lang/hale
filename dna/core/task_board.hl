@@ -1,0 +1,586 @@
+// dna/core/task_board.hl — every task runs a definition (GH #2274 §3).
+//
+// A definition is ordered steps, each at a position (or `$assignee`, the
+// position the task is for) and each `work` or a `verdict`, with a brief.
+// Two are built in: `one-off` (one work step, "Do it", at the assignee) and
+// `amendment` (one verdict step at the Board, for an amendment that waits
+// for one). Every other definition is the organization's own: a graph node
+// `definition:task/<name>` an amendment states (`define`, batch.hl), as the
+// example pack does.
+//
+// A task stores its current step and that step's state, so the board's
+// columns are a projection of stored state, never worked out by a client:
+//   - `task.opened` (the Ledger's): `title`, `definition`, `steps` (the
+//     definition's steps as they stood when it opened, so a later amendment
+//     to the definition moves no running task), `assignee` (a position),
+//     `repo`, `by`;
+//   - `task.step` (the Ledger's): `step` (the step it acts on), `action`
+//     (`take`, `handback`, `done`, `verdict`, `hand`), `verdict`
+//     (`approve`, `changes`, `reject`), `by`, `as` (the position they act
+//     as), `to` (a hand's new assignee), `text`.
+// A row naming a step other than the current one changes nothing (a stale
+// act). `done` and an `approve` move to the next step, open, or end the
+// task `done`; `changes` sends it back a step, open; `reject` ends it
+// `rejected`.
+//
+// The board also reads the tasks of the older paths as one-offs (a solo
+// Task's `task.born`, `task.handed`, `task.reassigned`, `task.done`,
+// `task.failed`, and intent planning's tasks, which write the same rows),
+// and every amendment that waits for a verdict (`amendment.proposed`,
+// approval `review`, until `amendment.applied` or `amendment.rejected`) as a
+// task running `amendment`, its id `amendment:<id>`.
+//
+// The fold takes each row once (`TaskBoard.take`): a reader keeps it and
+// feeds it the rows past the last it took, so no read replays the journal.
+
+// A definition's steps, normalized: `<name>\t<at>\t<kind>\t<brief>` a line,
+// `at` `$assignee` or a position id, `kind` `work` or `verdict`.
+const ONE_OFF_STEPS: String = "Do it\t$assignee\twork\tDo what the task says, then mark it done.\n";
+const AMENDMENT_STEPS: String = "Verdict\tposition:board\tverdict\tApprove or reject the amendment.\n";
+
+// The definitions' steps as an amendment writes them: `<Step> @<position |
+// assignee> <work | verdict>: <brief>`, `;` between steps. Normalized, or
+// `why` not.
+type DefinitionSteps {
+    ok: Bool = false;
+    why: String = "";
+    steps: String = "";
+}
+
+@bounded_by(text)
+fn definition_steps_of(text: String) -> DefinitionSteps {
+    let mut out = "";
+    let mut rest = text + ";";
+    let mut n = 0;
+    while len(rest) > 0 {
+        let semi = std::str::index_of(rest, ";");
+        let raw = std::str::trim(rest[0..semi]);
+        rest = rest[(semi + 1)..len(rest)];
+        if len(raw) == 0 { continue; }
+        n = n + 1;
+        let at = std::str::index_of(raw, " @");
+        let colon = std::str::index_of(raw, ":");
+        let usage = "step " + to_string(n)
+            + " is written `<Step> @<position | assignee> <work | verdict>: <brief>`";
+        if at <= 0 || colon < at { return DefinitionSteps { why: usage }; }
+        let name = std::str::trim(raw[0..at]);
+        let words = std::str::trim(raw[(at + 2)..colon]);
+        let sp = std::str::index_of(words, " ");
+        if sp <= 0 { return DefinitionSteps { why: usage }; }
+        let where_ = std::str::trim(words[0..sp]);
+        let kind = std::str::trim(words[(sp + 1)..len(words)]);
+        let brief = std::str::trim(raw[(colon + 1)..len(raw)]);
+        if len(name) == 0 || std::str::contains(name, "\t") || std::str::contains(brief, "\t") {
+            return DefinitionSteps { why: usage };
+        }
+        if kind != "work" && kind != "verdict" {
+            return DefinitionSteps {
+                why: "step " + to_string(n) + " is `work` or a `verdict`, not `" + kind + "`",
+            };
+        }
+        if !batch_word(where_) { return DefinitionSteps { why: usage }; }
+        let place = if where_ == "assignee" { "$assignee" } else { batch_position(where_) };
+        out = out + name + "\t" + place + "\t" + kind + "\t" + brief + "\n";
+    }
+    if len(out) == 0 { return DefinitionSteps { why: "a definition has at least one step" }; }
+    if n > 32 { return DefinitionSteps { why: "a definition has at most 32 steps" }; }
+    return DefinitionSteps { ok: true, steps: out };
+}
+
+// Normalized steps written back as an amendment writes them, one line.
+@bounded_by(steps)
+fn definition_steps_text(steps: String) -> String {
+    let mut out = "";
+    let mut rest = steps;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = rest[0..nl];
+        rest = rest[(nl + 1)..len(rest)];
+        let at = batch_field(line, 1);
+        out = out + (if len(out) > 0 { "; " } else { "" }) + batch_field(line, 0) + " @"
+            + (if at == "$assignee" { "assignee" } else { batch_bare(at) }) + " "
+            + batch_field(line, 2)
+            + ": " + batch_field(line, 3);
+    }
+    return out;
+}
+
+// A definition node's body: its title and its steps.
+fn definition_body(name: String, title: String, steps: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("kind", "definition");
+    b.string_field("name", "task/" + name);
+    b.string_field("title", title);
+    b.string_field("steps", steps);
+    b.end_object();
+    return b.result();
+}
+
+// The steps of the definition `name` as the chart states it now ("" for
+// none): a built-in's, or the node's.
+fn definition_steps_in(bodies: String, name: String) -> String {
+    if name == "one-off" || len(name) == 0 { return ONE_OFF_STEPS; }
+    if name == "amendment" { return AMENDMENT_STEPS; }
+    return native_json_string(graph_body_of(bodies, "definition:task/" + name), "steps");
+}
+
+// Every definition the chart states, the built-in one-off first, as a JSON
+// array of {name, title, steps: [{name, at, kind, brief}]}.
+@bounded_by(bodies)
+fn definitions_json(bodies: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    definition_object(b, "one-off", "One-off", ONE_OFF_STEPS);
+    let mut rest = bodies;
+    while len(rest) > 1 {
+        let body = rest[1..len(rest)];
+        let nl = std::str::index_of(body, "\n");
+        let line = body[0..nl];
+        rest = body[nl..len(body)];
+        if !std::str::starts_with(line, "definition:task/") { continue; }
+        let tab = std::str::index_of(line, "\t");
+        let node = line[(tab + 1)..len(line)];
+        definition_object(
+            b,
+            line[16..tab],
+            native_json_string(node, "title"),
+            native_json_string(node, "steps"),
+        );
+    }
+    b.end_array();
+    return b.result();
+}
+
+fn definition_object(b: std::json::Builder, name: String, title: String, steps: String) {
+    b.begin_object();
+    b.string_field("name", name);
+    b.string_field("title", title);
+    b.raw_field("steps", steps_json(steps));
+    b.end_object();
+}
+
+// Normalized steps as a JSON array of {name, at, kind, brief}.
+@bounded_by(steps)
+fn steps_json(steps: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_array();
+    let mut rest = steps;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = rest[0..nl];
+        rest = rest[(nl + 1)..len(rest)];
+        b.begin_object();
+        b.string_field("name", batch_field(line, 0));
+        b.string_field("at", batch_field(line, 1));
+        b.string_field("kind", batch_field(line, 2));
+        b.string_field("brief", batch_field(line, 3));
+        b.end_object();
+    }
+    b.end_array();
+    return b.result();
+}
+
+// One task as the board folds it.
+type BoardTask {
+    id: String = "";
+    title: String = "";
+    definition: String = "one-off";
+    steps: String = "";
+    assignee: String = ""; // the position the task is for (`$assignee`)
+    repo: String = "";
+    opened_by: String = "";
+    step: Int = 0;
+    state: String = "open"; // the current step's: open, taken, done
+    by: String = ""; // who took the current step
+    status: String = "active"; // active, done, rejected, failed
+    workers: String = "\n"; // who did a work step, one a line
+    history: String = ""; // one JSON object a line: {step, name, by, as, what, text}
+    notes: Int = 0;
+    amendment: String = ""; // the amendment a verdict task decides
+    deciders: String = ""; // an amendment's: who may decide it
+    proposer: String = ""; // an amendment's: who asked
+    legacy: Bool = false; // a task of the older rows, read as a one-off
+    seq: Int = 0; // the row it opened at
+}
+
+@form(vec) locus BoardTasks { capacity { heap rows of BoardTask; } }
+
+// The tasks of a record and its Ledger, folded a row at a time.
+locus TaskBoard {
+    params {
+        tasks: BoardTasks = BoardTasks { };
+        index: String = "\n"; // `<id>\t<slot>` a line
+        folded: Int = 0; // the rows taken
+    }
+    fn slot(id: String) -> Int {
+        let key = "\n" + id + "\t";
+        let at = std::str::index_of(self.index, key);
+        if at < 0 { return -1; }
+        let rest = self.index[(at + len(key))..len(self.index)];
+        return std::str::parse_int(rest[0..std::str::index_of(rest, "\n")]) or - 1;
+    }
+    fn get(id: String) -> BoardTask {
+        let i = self.slot(id);
+        if i < 0 { return BoardTask { }; }
+        return self.tasks.get(i) or BoardTask { };
+    }
+    fn put(t: BoardTask) {
+        let i = self.slot(t.id);
+        if i < 0 {
+            self.index = self.index + t.id + "\t" + to_string(self.tasks.len()) + "\n";
+            self.tasks.push(t);
+        } else {
+            self.tasks.set(i, t) or discard;
+        }
+    }
+    fn len() -> Int { return self.tasks.len(); }
+    fn at(i: Int) -> BoardTask { return self.tasks.get(i) or BoardTask { }; }
+    // Every row of `j` past the last taken.
+    @bounded_by(j)
+    fn catch_up(j: Journal) {
+        while self.folded < j.revision() {
+            self.take(j.read(self.folded));
+            self.folded = self.folded + 1;
+        }
+    }
+    fn take(e: Event) {
+        if e.kind == "task.opened" {
+            if self.slot(e.entity) >= 0 { return; }
+            self.put(
+                BoardTask {
+                    id: e.entity,
+                    title: native_json_string(e.body, "title"),
+                    definition: native_json_string(e.body, "definition"),
+                    steps: native_json_string(e.body, "steps"),
+                    assignee: native_json_string(e.body, "assignee"),
+                    repo: native_json_string(e.body, "repo"),
+                    opened_by: native_json_string(e.body, "by"),
+                    seq: e.seq,
+                },
+            );
+            return;
+        }
+        if e.kind == "task.step" {
+            let t = self.get(e.entity);
+            if len(t.id) == 0 || t.status != "active" { return; }
+            self.put(board_step(t, e.body));
+            return;
+        }
+        if e.kind == "task.noted" {
+            let t = self.get(e.entity);
+            if len(t.id) == 0 { return; }
+            let mut u = t;
+            u.notes = u.notes + 1;
+            self.put(u);
+            return;
+        }
+        // the older rows, read as a one-off
+        if e.kind == "task.born" {
+            if self.slot(e.entity) >= 0 { return; }
+            self.put(
+                BoardTask {
+                    id: e.entity,
+                    title: e.body,
+                    steps: ONE_OFF_STEPS,
+                    legacy: true,
+                    seq: e.seq,
+                },
+            );
+            return;
+        }
+        if e.kind == "task.handed" || e.kind == "task.reassigned" {
+            let t = self.get(e.entity);
+            if len(t.id) == 0 || !t.legacy || t.status != "active" { return; }
+            let mut u = t;
+            let to = if e.kind == "task.reassigned" {
+                native_json_string(e.body, "to")
+            } else {
+                native_json_string(e.body, "assignee")
+            };
+            let position = native_json_string(e.body, "position");
+            if len(u.opened_by) == 0 { u.opened_by = native_json_string(e.body, "by"); }
+            if std::str::starts_with(position, "position:") { u.assignee = position; }
+            if std::str::starts_with(to, "position:") || len(to) == 0 {
+                if std::str::starts_with(to, "position:") { u.assignee = to; }
+                u.state = "open";
+                u.by = "";
+            } else {
+                u.state = "taken";
+                u.by = to;
+            }
+            self.put(u);
+            return;
+        }
+        if e.kind == "task.done" || e.kind == "task.failed" {
+            let t = self.get(e.entity);
+            if len(t.id) == 0 || !t.legacy || t.status != "active" { return; }
+            let mut u = t;
+            u.status = if e.kind == "task.done" { "done" } else { "failed" };
+            u.state = "done";
+            u.history = u.history + board_history(0, "Do it", u.by, u.assignee, "done", e.body);
+            self.put(u);
+            return;
+        }
+        // an amendment that waits for a verdict is a task at the Board
+        if e.kind == "amendment.proposed" && native_json_string(e.body, "approval") == "review" {
+            let id = "amendment:" + e.entity;
+            if self.slot(id) >= 0 { return; }
+            self.put(
+                BoardTask {
+                    id: id,
+                    title: "Amendment: " + batch_summary(native_json_string(e.body, "steps")),
+                    definition: "amendment",
+                    steps: AMENDMENT_STEPS,
+                    assignee: "position:board",
+                    opened_by: native_json_string(e.body, "by"),
+                    amendment: e.entity,
+                    deciders: native_json_string(e.body, "deciders"),
+                    proposer: native_json_string(e.body, "by"),
+                    seq: e.seq,
+                },
+            );
+            return;
+        }
+        if e.kind == "amendment.applied" || e.kind == "amendment.rejected" {
+            let t = self.get("amendment:" + e.entity);
+            if len(t.id) == 0 || t.status != "active" { return; }
+            let mut u = t;
+            let who = native_json_string(e.body, "by");
+            u.status = if e.kind == "amendment.applied" { "done" } else { "rejected" };
+            u.state = "done";
+            u.history = u.history
+                + board_history(
+                    0,
+                    "Verdict",
+                    who,
+                    "position:board",
+                    if e.kind == "amendment.applied" { "approve" } else { "reject" },
+                    native_json_string(e.body, "why"),
+                );
+            self.put(u);
+        }
+    }
+}
+
+fn board_history(
+    step: Int,
+    name: String,
+    by: String,
+    as_: String,
+    what: String,
+    text: String
+) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.int_field("step", step);
+    b.string_field("name", name);
+    b.string_field("by", by);
+    b.string_field("as", as_);
+    b.string_field("what", what);
+    b.string_field("text", text);
+    b.end_object();
+    return b.result() + "\n";
+}
+
+// How many steps `t` runs.
+fn board_steps(t: BoardTask) -> Int {
+    let mut n = 0;
+    let mut rest = t.steps;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        rest = rest[(nl + 1)..len(rest)];
+        n = n + 1;
+    }
+    return n;
+}
+
+// The current step's line of `t` ("" when it ended).
+fn board_step_line(t: BoardTask) -> String {
+    let mut k = 0;
+    let mut rest = t.steps;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        if k == t.step { return rest[0..nl]; }
+        rest = rest[(nl + 1)..len(rest)];
+        k = k + 1;
+    }
+    return "";
+}
+
+// The position the current step is at: its own, or the task's assignee.
+fn board_step_position(t: BoardTask) -> String {
+    let at = batch_field(board_step_line(t), 1);
+    return if at == "$assignee" { t.assignee } else { at };
+}
+
+fn board_step_kind(t: BoardTask) -> String { return batch_field(board_step_line(t), 2); }
+
+// A `task.step` row taken: a stale step changes nothing.
+fn board_step(t: BoardTask, body: String) -> BoardTask {
+    let action = native_json_string(body, "action");
+    let who = native_json_string(body, "by");
+    let mut u = t;
+    if action == "hand" {
+        let to = native_json_string(body, "to");
+        if std::str::starts_with(to, "position:") { u.assignee = to; u.state = "open"; u.by = ""; }
+        return u;
+    }
+    let step = std::str::parse_int(native_json_string(body, "step")) or - 1;
+    if step != t.step { return t; }
+    let line = board_step_line(t);
+    let name = batch_field(line, 0);
+    let as_ = native_json_string(body, "as");
+    let text = native_json_string(body, "text");
+    if action == "take" { u.state = "taken"; u.by = who; return u; }
+    if action == "handback" { u.state = "open"; u.by = ""; return u; }
+    if action == "done" {
+        u.history = u.history + board_history(t.step, name, who, as_, "done", text);
+        if !std::str::contains(u.workers, "\n" + who + "\n") { u.workers = u.workers + who + "\n"; }
+        return board_advance(u);
+    }
+    if action == "verdict" {
+        let v = native_json_string(body, "verdict");
+        u.history = u.history + board_history(t.step, name, who, as_, v, text);
+        if v == "approve" { return board_advance(u); }
+        if v == "changes" {
+            u.step = if t.step > 0 { t.step - 1 } else { 0 };
+            u.state = "open";
+            u.by = "";
+            return u;
+        }
+        if v == "reject" { u.status = "rejected"; u.state = "done"; return u; }
+    }
+    return t;
+}
+
+fn board_advance(t: BoardTask) -> BoardTask {
+    let mut u = t;
+    if t.step + 1 < board_steps(t) {
+        u.step = t.step + 1;
+        u.state = "open";
+        u.by = "";
+    } else {
+        u.status = "done";
+        u.state = "done";
+    }
+    return u;
+}
+
+// The board column `t` stands in: `todo`, `doing`, `verdict` (awaiting a
+// verdict) or `done`.
+fn board_column(t: BoardTask) -> String {
+    if t.status != "active" { return "done"; }
+    if board_step_kind(t) == "verdict" { return "verdict"; }
+    return if t.state == "taken" { "doing" } else { "todo" };
+}
+
+// Why no one can act on `t`'s current step, as everyone sees it ("" when
+// someone can): `holders` is who holds its position, space-separated.
+fn board_stuck(t: BoardTask, holders: String) -> String {
+    if t.status != "active" { return ""; }
+    let pos = board_step_position(t);
+    if len(pos) == 0 { return "it is handed to no position"; }
+    if len(std::str::trim(holders)) == 0 {
+        return batch_bare(pos) + " is vacant, so no one can take this step";
+    }
+    if len(t.amendment) > 0 {
+        if len(
+            std::str::trim(std::str::replace(" " + holders + " ", " " + t.proposer + " ", " ")),
+        ) == 0 {
+            return "only " + t.proposer
+                + ", who asked for it, holds the Board, so no one can decide it";
+        }
+        return "";
+    }
+    if board_step_kind(t) == "verdict" {
+        let mut rest = std::str::trim(holders) + " ";
+        while len(rest) > 0 {
+            let sp = std::str::index_of(rest, " ");
+            let h = rest[0..sp];
+            rest = rest[(sp + 1)..len(rest)];
+            if len(h) > 0 && !std::str::contains(t.workers, "\n" + h + "\n") { return ""; }
+        }
+        return "everyone holding " + batch_bare(pos)
+            + " worked on this, so no one can give the verdict";
+    }
+    return "";
+}
+
+// Why `who` (holding `positions`, space-separated position ids; `board`
+// when they hold the Board) may not `action` `t`'s current step, "" when
+// they may: hold the step's position, and never give the verdict on work
+// they did. `action` is `take`, `handback`, `done` or `verdict`.
+fn board_refusal(t: BoardTask, who: String, positions: String, action: String) -> String {
+    if t.status != "active" { return "the task is " + t.status; }
+    let pos = board_step_position(t);
+    let kind = board_step_kind(t);
+    let name = batch_field(board_step_line(t), 0);
+    if !word_in(pos, positions) {
+        return who + " does not hold " + batch_bare(pos) + ", where the step `" + name + "` is";
+    }
+    if action == "verdict" {
+        if kind != "verdict" { return "`" + name + "` is work, not a verdict: report it done"; }
+        if std::str::contains(t.workers, "\n" + who + "\n") {
+            return who + " did the work on this, so " + who + " can't give its verdict";
+        }
+        return "";
+    }
+    if kind == "verdict" {
+        return "`" + name + "` is a verdict: approve it, ask for changes or reject it";
+    }
+    if action == "take" && t.state == "taken" {
+        return if t.by == who {
+            ""
+        } else {
+            "`" + name + "` is " + t.by + "'s; they hand it back first"
+        };
+    }
+    if action == "handback" && (t.state != "taken" || t.by != who) {
+        return "`" + name + "` is not " + who + "'s to hand back";
+    }
+    if action == "done" && t.state == "taken" && t.by != who {
+        return "`" + name + "` is " + t.by + "'s";
+    }
+    return "";
+}
+
+// `t` as the board read gives it: {id, title, definition, steps, step,
+// step_name, step_kind, position, state, column, by, status, assignee,
+// repo, opened_by, history, notes, stuck, links, amendment, legacy}.
+fn board_task_json(t: BoardTask, holders: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("id", t.id);
+    b.string_field("title", t.title);
+    b.string_field("definition", if len(t.definition) > 0 { t.definition } else { "one-off" });
+    b.raw_field("steps", steps_json(t.steps));
+    b.int_field("step", t.step);
+    b.string_field("step_name", batch_field(board_step_line(t), 0));
+    b.string_field("step_kind", board_step_kind(t));
+    b.string_field("position", board_step_position(t));
+    b.string_field("state", t.state);
+    b.string_field("column", board_column(t));
+    b.string_field("by", t.by);
+    b.string_field("status", t.status);
+    b.string_field("assignee", t.assignee);
+    b.string_field("repo", t.repo);
+    b.string_field("opened_by", t.opened_by);
+    let h = std::json::Builder { };
+    h.begin_array();
+    let mut rest = t.history;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        h.raw_value(rest[0..nl]);
+        rest = rest[(nl + 1)..len(rest)];
+    }
+    h.end_array();
+    b.raw_field("history", h.result());
+    b.int_field("notes", t.notes);
+    b.string_field("stuck", board_stuck(t, holders));
+    b.raw_field("links", "[]");
+    b.string_field("amendment", t.amendment);
+    b.bool_field("legacy", t.legacy);
+    b.end_object();
+    return b.result();
+}

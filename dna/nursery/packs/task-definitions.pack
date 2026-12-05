@@ -1,0 +1,10 @@
+# task-definitions: the example definitions a task can run (GH #2274).
+#   hale dna pack apply task-definitions [--set lead=<position>] [--set reviewer=<position>] [--set ops=<position>]
+# Each is ordered steps, each at a position or at the task's assignee, each
+# work or a verdict. The built-in one-off (one work step at the assignee)
+# needs no definition.
+define change-request | Change request | Implement @assignee work: Make the change on a branch and open a PR.; Review @{reviewer} verdict: Review the PR for correctness, tests and the spec.; Merge @{lead} work: Merge the reviewed PR.
+define bug | Bug | Triage @{lead} work: Confirm it, set its priority and pick who fixes it.; Fix @assignee work: Fix it with a regression test, in a PR that closes the issue.; Verify @{reviewer} verdict: Check the fix and its test, and approving merges it.
+define release | Release | Freeze @{lead} work: Pick what ships and freeze main.; Build @{ops} work: Tag, build and deploy to staging, then production.; Announce @{lead} work: Write the release notes.
+define incident | Incident | Mitigate @{ops} work: Stop the bleeding, and say what you did.; Postmortem @{lead} work: Write what happened, why, and what changes.
+define spike | Spike | Investigate @assignee work: Find out, and write it up as a short doc.; Decide @{lead} verdict: Accept the write-up, or send it back.

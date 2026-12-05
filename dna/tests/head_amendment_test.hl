@@ -16,6 +16,13 @@
 //     there, and waits for bo;
 //   * mapped as bo, the verdicts land: approved applies the amendment as one
 //     row, rejected leaves the Board as it was.
+// Then every task runs a definition (GH #2274 §3, task_steps.hl):
+//   * a task opened for web runs a two-step definition; bo, who holds no
+//     web, may not take it; ada takes it and reports it done, and may not
+//     give its verdict on work she did; bo approves it and it is done, the
+//     board reading each step from stored state;
+//   * an amendment that waits for ada is a verdict task on the board, and
+//     ada's verdict on the task is the amendment's verdict.
 
 import "../core" as dna;
 import "../core/legs/head_commands" as hc;
@@ -171,6 +178,65 @@ fn decide_reply(o: hc::CommandsDecideAmendmentOutcome) -> hc::CommandReply {
         hc::CommandsDecideAmendmentOutcome::ServerError -> not_a_result("server_error"),
         hc::CommandsDecideAmendmentOutcome::Lost(why) -> not_a_result("lost:" + why),
     };
+}
+
+fn act_reply(what: String, ok: Bool, code: String, why: String) -> String {
+    return what + ":" + (if ok { "ok" } else { code + ":" + why });
+}
+
+fn board_of(sock: String) -> hc::Board {
+    return match hc::commands_board(sock, "", hc::BoardAsk { limit: 200 }) {
+        hc::CommandsBoardOutcome::Result(r) -> r,
+        hc::CommandsBoardOutcome::Refusal(f) -> hc::Board { why: refused(f) },
+        hc::CommandsBoardOutcome::ServerError -> hc::Board { why: "server_error" },
+        hc::CommandsBoardOutcome::Lost(why) -> hc::Board { why: "lost:" + why },
+    };
+}
+
+fn act_of_open(o: hc::CommandsOpenTaskOutcome) -> hc::TaskAct {
+    return match o {
+        hc::CommandsOpenTaskOutcome::Result(r) -> r,
+        hc::CommandsOpenTaskOutcome::Refusal(f) -> hc::TaskAct { code: refused(f) },
+        hc::CommandsOpenTaskOutcome::ServerError -> hc::TaskAct { code: "server_error" },
+        hc::CommandsOpenTaskOutcome::Lost(why) -> hc::TaskAct { code: "lost:" + why },
+    };
+}
+
+fn act_of_take(o: hc::CommandsTakeTaskOutcome) -> hc::TaskAct {
+    return match o {
+        hc::CommandsTakeTaskOutcome::Result(r) -> r,
+        hc::CommandsTakeTaskOutcome::Refusal(f) -> hc::TaskAct { code: refused(f) },
+        hc::CommandsTakeTaskOutcome::ServerError -> hc::TaskAct { code: "server_error" },
+        hc::CommandsTakeTaskOutcome::Lost(why) -> hc::TaskAct { code: "lost:" + why },
+    };
+}
+
+fn act_of_done(o: hc::CommandsCompleteTaskOutcome) -> hc::TaskAct {
+    return match o {
+        hc::CommandsCompleteTaskOutcome::Result(r) -> r,
+        hc::CommandsCompleteTaskOutcome::Refusal(f) -> hc::TaskAct { code: refused(f) },
+        hc::CommandsCompleteTaskOutcome::ServerError -> hc::TaskAct { code: "server_error" },
+        hc::CommandsCompleteTaskOutcome::Lost(why) -> hc::TaskAct { code: "lost:" + why },
+    };
+}
+
+fn act_of_verdict(o: hc::CommandsVerdictTaskOutcome) -> hc::TaskAct {
+    return match o {
+        hc::CommandsVerdictTaskOutcome::Result(r) -> r,
+        hc::CommandsVerdictTaskOutcome::Refusal(f) -> hc::TaskAct { code: refused(f) },
+        hc::CommandsVerdictTaskOutcome::ServerError -> hc::TaskAct { code: "server_error" },
+        hc::CommandsVerdictTaskOutcome::Lost(why) -> hc::TaskAct { code: "lost:" + why },
+    };
+}
+
+// The task `id` in the board's array, "" when none.
+fn task_in(tasks: String, id: String) -> String {
+    let mut it = std::json::array_first(tasks);
+    while !it.done {
+        if std::json::find_string_field(it.element, "id") == id { return it.element; }
+        it = std::json::array_next(it);
+    }
+    return "";
 }
 
 fn amendments_of(sock: String) -> String {
@@ -541,6 +607,148 @@ locus App {
                     "state",
                 ) == "rejected",
             "the record's amendments: " + listed,
+        );
+
+        // ---- every task runs a definition: a reviewed change for web
+        self.append(
+            "graph.node",
+            "definition:task/reviewed",
+            dna::definition_body(
+                "reviewed",
+                "Reviewed change",
+                "Implement\t$assignee\twork\tMake the change.\nReview\tposition:board\tverdict\tCheck it.\n",
+            ),
+        );
+        let opened_t = act_of_open(
+            hc::commands_open_task(
+                self.sock,
+                "",
+                hc::TaskOpen {
+                    request_id: "t-1",
+                    outcome: "Fix the login loop",
+                    position: "web",
+                    definition: "reviewed",
+                    repo: "api",
+                },
+            ),
+        );
+        let tid = opened_t.task_id;
+        std::test::assert(
+            opened_t.ok && len(tid) > 0,
+            "bo opens a task: " + opened_t.code + " " + opened_t.why,
+        );
+        let listed_t = task_in(board_of(self.sock).tasks, tid);
+        std::test::assert(
+            std::json::find_string_field(listed_t, "definition") == "reviewed"
+                && std::json::find_string_field(listed_t, "column") == "todo"
+                && std::json::find_string_field(listed_t, "step_name") == "Implement"
+                && std::json::find_string_field(listed_t, "position") == "position:web",
+            "on the board, to do, at Implement for web: " + listed_t,
+        );
+        let bo_take = act_of_take(
+            hc::commands_take_task(self.sock, "", hc::TaskTake { task_id: tid }),
+        );
+        std::test::assert(
+            !bo_take.ok && has(bo_take.why, "does not hold web"),
+            "bo holds no web: " + act_reply("take", bo_take.ok, bo_take.code, bo_take.why),
+        );
+        self.become("ada");
+        let ada_take = act_of_take(
+            hc::commands_take_task(self.sock, "", hc::TaskTake { task_id: tid }),
+        );
+        std::test::assert(
+            ada_take.ok,
+            "ada takes it: " + act_reply("take", ada_take.ok, ada_take.code, ada_take.why),
+        );
+        std::test::assert_eq_str(
+            std::json::find_string_field(task_in(board_of(self.sock).tasks, tid), "column"),
+            "doing",
+            "Doing",
+        );
+        let ada_done = act_of_done(
+            hc::commands_complete_task(self.sock, "", hc::TaskDone { task_id: tid, text: "fixed" }),
+        );
+        std::test::assert(
+            ada_done.ok,
+            "ada reports it done: " + act_reply("done", ada_done.ok, ada_done.code, ada_done.why),
+        );
+        let review = task_in(board_of(self.sock).tasks, tid);
+        std::test::assert(
+            std::json::find_string_field(review, "column") == "verdict"
+                && std::json::find_string_field(review, "step_name") == "Review",
+            "Review, awaiting its verdict: " + review,
+        );
+        let own_v = act_of_verdict(
+            hc::commands_verdict_task(
+                self.sock,
+                "",
+                hc::TaskVerdict { request_id: "v-a", task_id: tid, verdict: "approve", text: "" },
+            ),
+        );
+        std::test::assert(
+            !own_v.ok && has(own_v.why, "did the work on this"),
+            "ada did the work, so ada gives no verdict: "
+                + act_reply("verdict", own_v.ok, own_v.code, own_v.why),
+        );
+        self.become("bo");
+        let bo_v = act_of_verdict(
+            hc::commands_verdict_task(
+                self.sock,
+                "",
+                hc::TaskVerdict {
+                    request_id: "v-b",
+                    task_id: tid,
+                    verdict: "approve",
+                    text: "good",
+                },
+            ),
+        );
+        std::test::assert(
+            bo_v.ok,
+            "bo approves: " + act_reply("verdict", bo_v.ok, bo_v.code, bo_v.why),
+        );
+        let done_t = task_in(board_of(self.sock).tasks, tid);
+        std::test::assert(
+            std::json::find_string_field(done_t, "column") == "done"
+                && std::json::find_string_field(done_t, "status") == "done"
+                && has(std::json::find_field_raw(done_t, "history"), "\"what\": \"approve\""),
+            "done, its history kept: " + done_t,
+        );
+
+        // ---- an amendment waiting for ada is a verdict task on the board
+        let qa = self.amend("a-4", "open qa under board | " + OPS + "\n");
+        let qa_id = qa.receipt.structure.request_id;
+        std::test::assert(qa.receipt.structure.state == "review", "bo's amendment waits for ada");
+        let qa_task = task_in(board_of(self.sock).tasks, "amendment:" + qa_id);
+        std::test::assert(
+            std::json::find_string_field(qa_task, "definition") == "amendment"
+                && std::json::find_string_field(qa_task, "column") == "verdict",
+            "a verdict task at the Board: " + qa_task,
+        );
+        self.become("ada");
+        let qa_v = act_of_verdict(
+            hc::commands_verdict_task(
+                self.sock,
+                "",
+                hc::TaskVerdict {
+                    request_id: "v-qa",
+                    task_id: "amendment:" + qa_id,
+                    verdict: "approve",
+                    text: "",
+                },
+            ),
+        );
+        std::test::assert(
+            qa_v.ok,
+            "ada's verdict on the task: " + act_reply("verdict", qa_v.ok, qa_v.code, qa_v.why),
+        );
+        std::test::assert_eq_str(
+            std::json::find_string_field(
+                position_in(org_of(self.sock).positions, "position:qa"),
+                "state",
+            ),
+            "stated",
+            "is the amendment's verdict: qa is stated",
         );
 
         head.stop();

@@ -1381,6 +1381,7 @@ fn dna_fixture_set_is_complete() {
             "structure_test.hl",
             "supersession_test.hl",
             "support_test.hl",
+            "task_board_test.hl",
             "task_decide_test.hl",
             "task_evidence_test.hl",
             "tool_loop_test.hl",

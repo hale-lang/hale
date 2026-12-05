@@ -738,8 +738,10 @@ locus CommandAdmission {
         // what the habitat's providers last observed of each allocation, and
         // the time a read observing them has (habitat_rows.hl `Observer`)
         seer: Observer = Observer { };
+        // GH #2274: the board, kept between calls and fed only new rows
+        tasks_board: HeadBoard = HeadBoard { };
     }
-    birth() { self.reader.root = self.root; }
+    birth() { self.reader.root = self.root; self.tasks_board.root = self.root; }
     // The caller as the record knows them: the person `dna.unix.member`
     // maps the peer to — or, for a line the head forwarded under a
     // verified OIDC subject, the person `dna.oidc.member` maps it to
@@ -1304,7 +1306,147 @@ locus CommandAdmission {
             board: self.roles.holds(ctx.caller, "owner"),
         };
     }
+    // GH #2274 (task_steps.hl): the board, and the acts on a task's
+    // current step. A task of the older rows is acted on as before.
+    fn board(a: BoardAsk, ctx: std::api::Context) -> Board {
+        if self.personless(ctx) { return Board { why: "forbidden" }; }
+        if !self.tasks_board.fresh() { return Board { code: self.tasks_board.code }; }
+        let cap = if a.limit < 1 { 1 } else if a.limit > 2000 { 2000 } else { a.limit };
+        let b = std::json::Builder { };
+        b.begin_array();
+        let mut i = self.tasks_board.board.len() - 1;
+        let mut n = 0;
+        while i >= 0 && n < cap {
+            let t = self.tasks_board.board.at(i);
+            b.raw_value(
+                dna::board_task_json(t, self.tasks_board.holders(dna::board_step_position(t))),
+            );
+            i = i - 1;
+            n = n + 1;
+        }
+        b.end_array();
+        let seat = self.task_seat(ctx);
+        return Board {
+            ok: true,
+            revision: self.tasks_board.board.folded,
+            tasks: b.result(),
+            definitions: dna::definitions_json(self.tasks_board.definitions),
+            me: seat.who,
+            my_positions: seat.positions,
+        };
+    }
+    // The positions of `t`'s current step `ctx`'s person holds: the step's,
+    // when the record's roles say they hold it (local trust and a firm's
+    // seat as everywhere), else none.
+    fn step_positions(t: dna::BoardTask, ctx: std::api::Context) -> String {
+        let pos = dna::board_step_position(t);
+        if len(pos) == 0 { return ""; }
+        return if self.roles.holds(ctx.caller, role_of(pos)) { pos } else { "" };
+    }
+    // An act on a board task's current step: `take`, `handback`, `done`,
+    // `verdict`. Refused with why under the one rule.
+    fn step_act(
+        id: String,
+        ctx: std::api::Context,
+        action: String,
+        verdict: String,
+        text: String,
+        request: String
+    ) -> TaskAct {
+        let seat = self.task_seat(ctx);
+        if len(seat.who) == 0 {
+            return task_act_refused(
+                id,
+                "forbidden",
+                "a task's step is acted on by a person of the record",
+            );
+        }
+        if !self.tasks_board.fresh() {
+            return task_act_refused(id, self.tasks_board.code, "the Ledger is not reachable");
+        }
+        let t = self.tasks_board.board.get(id);
+        if len(t.id) == 0 { return task_act_refused(id, "not_found", "no task " + id); }
+        let why = dna::board_refusal(t, seat.who, self.step_positions(t, ctx), action);
+        if len(why) > 0 { return board_act(t, false, "refused", why); }
+        if action == "take" && t.state == "taken" && t.by == seat.who {
+            return board_act(t, true, "", "");
+        }
+        if len(t.amendment) > 0 {
+            // a task's verdict on an amendment is the amendment's verdict
+            if verdict == "changes" {
+                return board_act(
+                    t,
+                    false,
+                    "refused",
+                    "an amendment is approved or rejected as a whole",
+                );
+            }
+            let reply = self.decide_amendment(
+                AmendmentVerdict {
+                    request_id: if len(request) > 0 {
+                        request
+                    } else {
+                        "task-" + id + "-" + verdict
+                    },
+                    record_head: dna::MemoryRecord { repo: self.root }.head("journal").id,
+                    amendment: t.amendment,
+                    verdict: verdict,
+                    comment: text,
+                },
+                ctx,
+            );
+            let st = reply.receipt.structure;
+            if !reply.ok || st.state == "refused" {
+                return board_act(
+                    t,
+                    false,
+                    if len(reply.code) > 0 { reply.code } else { "refused" },
+                    st.why,
+                );
+            }
+            return board_act(t, true, "", "");
+        }
+        return board_write(
+            self.root,
+            self.tasks_board.ledger_at(),
+            "task.step",
+            t,
+            step_row(t, action, verdict, seat.who, text),
+            seat.who,
+        );
+    }
+    // Whether the board holds `id` as a task of its own (not of the older
+    // rows, which the solo path acts on).
+    fn on_board(id: String) -> Bool {
+        if !self.tasks_board.fresh() { return false; }
+        let t = self.tasks_board.board.get(id);
+        return len(t.id) > 0 && !t.legacy;
+    }
+    fn hand_back_task(t: TaskTake, ctx: std::api::Context) -> TaskAct {
+        return self.step_act(t.task_id, ctx, "handback", "", "", "");
+    }
+    fn verdict_task(v: TaskVerdict, ctx: std::api::Context) -> TaskAct {
+        if v.verdict != "approve" && v.verdict != "changes" && v.verdict != "reject" {
+            return task_act_refused(
+                v.task_id,
+                "invalid_verdict",
+                "a verdict is approve, changes or reject",
+            );
+        }
+        if len(v.text) > 8192 {
+            return task_act_refused(v.task_id, "invalid_text", "at most 8192 bytes");
+        }
+        return self.step_act(
+            v.task_id,
+            ctx,
+            "verdict",
+            v.verdict,
+            std::str::trim(v.text),
+            v.request_id,
+        );
+    }
     fn take_task(t: TaskTake, ctx: std::api::Context) -> TaskAct {
+        if self.on_board(t.task_id) { return self.step_act(t.task_id, ctx, "take", "", "", ""); }
         let seat = self.task_seat(ctx);
         if len(seat.who) == 0 {
             return task_act_refused(
@@ -1324,6 +1466,12 @@ locus CommandAdmission {
                 "a Task is reported done by a person of the record",
             );
         }
+        if self.on_board(d.task_id) {
+            if len(d.text) > 8192 {
+                return task_act_refused(d.task_id, "invalid_text", "at most 8192 bytes");
+            }
+            return self.step_act(d.task_id, ctx, "done", "", std::str::trim(d.text), "");
+        }
         return solo_done(self.root, d.task_id, d.text, seat);
     }
     fn open_task(o: TaskOpen, ctx: std::api::Context) -> TaskAct {
@@ -1331,7 +1479,71 @@ locus CommandAdmission {
         if len(seat.who) == 0 {
             return task_act_refused("", "forbidden", "a Task is opened by a person of the record");
         }
+        if len(o.definition) > 0 { return self.open_on_board(o, seat); }
         return solo_open(self.root, o, seat);
+    }
+    // GH #2274: a task running a definition, as `task.opened`.
+    fn open_on_board(o: TaskOpen, seat: TaskSeat) -> TaskAct {
+        let rid = std::str::trim(o.request_id);
+        if len(rid) == 0 || len(rid) > 128 {
+            return task_act_refused("", "invalid_request", "a request id, 1 to 128 bytes");
+        }
+        let title = std::str::trim(o.outcome);
+        if len(title) == 0 || len(title) > 8192 {
+            return task_act_refused("", "invalid_outcome", "what needs doing: 1 to 8192 bytes");
+        }
+        let repo = std::str::trim(o.repo);
+        if len(repo) > 256 || std::str::contains(repo, " ") {
+            return task_act_refused("", "invalid_repo", "a repository is one word");
+        }
+        let position = position_id(o.position);
+        if !chart_states(self.root, position) {
+            return task_act_refused(
+                "",
+                "unknown_position",
+                "the chart states no position " + position[9..len(position)],
+            );
+        }
+        if !self.tasks_board.fresh() {
+            return task_act_refused("", self.tasks_board.code, "the Ledger is not reachable");
+        }
+        if o.definition == "amendment" {
+            return task_act_refused(
+                "",
+                "unknown_definition",
+                "an amendment's task is opened by the amendment",
+            );
+        }
+        let steps = dna::definition_steps_in(self.tasks_board.definitions, o.definition);
+        if len(steps) == 0 {
+            return task_act_refused(
+                "",
+                "unknown_definition",
+                "the chart states no definition " + o.definition,
+            );
+        }
+        let d = dna::digest_of(seat.who + "\n" + rid);
+        let id = "t" + d[7..23];
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("title", title);
+        b.string_field("definition", o.definition);
+        b.string_field("steps", steps);
+        b.string_field("assignee", position);
+        b.string_field("repo", repo);
+        b.string_field("by", seat.who);
+        b.end_object();
+        let wrote = solo_write(
+            self.root,
+                -1,
+            "task.opened",
+            id,
+            b.result(),
+            seat.who,
+            "task-open:" + d[7..len(d)],
+        );
+        if len(wrote) > 0 { return solo_refused_write(id, wrote); }
+        return TaskAct { ok: true, task_id: id, state: "todo", assignee: "", position: position };
     }
     fn note_task(n: TaskNote, ctx: std::api::Context) -> TaskAct {
         let seat = self.task_seat(ctx);
@@ -1342,7 +1554,47 @@ locus CommandAdmission {
                 "an update is posted by a person of the record",
             );
         }
+        if self.on_board(n.task_id) {
+            let t = self.tasks_board.board.get(n.task_id);
+            let text = std::str::trim(n.text);
+            if len(text) == 0 || len(text) > 8192 {
+                return task_act_refused(
+                    n.task_id,
+                    "invalid_text",
+                    "the update, as text: 1 to 8192 bytes",
+                );
+            }
+            if !self.works_on(t, ctx, seat) {
+                return task_act_refused(
+                    n.task_id,
+                    "forbidden",
+                    "an update is posted by whoever works the task, holds its position or opened it",
+                );
+            }
+            let b = std::json::Builder { };
+            b.begin_object();
+            b.string_field("by", seat.who);
+            b.string_field("text", text);
+            b.end_object();
+            return board_write(
+                self.root,
+                self.tasks_board.ledger_at(),
+                "task.noted",
+                t,
+                b.result(),
+                seat.who,
+            );
+        }
         return solo_note(self.root, n, seat);
+    }
+    // Whether `seat` works `t`: it opened it, took its step, holds the
+    // position it is for or its step's, or holds the Board.
+    fn works_on(t: dna::BoardTask, ctx: std::api::Context, seat: TaskSeat) -> Bool {
+        return seat.board
+            || t.opened_by == seat.who
+            || t.by == seat.who
+            || (len(t.assignee) > 0 && self.roles.holds(ctx.caller, role_of(t.assignee)))
+            || len(self.step_positions(t, ctx)) > 0;
     }
     fn hand_task(h: TaskHand, ctx: std::api::Context) -> TaskAct {
         let seat = self.task_seat(ctx);
@@ -1351,6 +1603,41 @@ locus CommandAdmission {
                 h.task_id,
                 "forbidden",
                 "a Task is handed on by a person of the record",
+            );
+        }
+        if self.on_board(h.task_id) {
+            let t = self.tasks_board.board.get(h.task_id);
+            let position = position_id(h.position);
+            if !chart_states(self.root, position) {
+                return task_act_refused(
+                    h.task_id,
+                    "unknown_position",
+                    "the chart states no position " + position[9..len(position)],
+                );
+            }
+            if t.status != "active" {
+                return board_act(t, false, "refused", "the task is " + t.status);
+            }
+            if !self.works_on(t, ctx, seat) {
+                return task_act_refused(
+                    h.task_id,
+                    "forbidden",
+                    "a task is handed on by whoever opened it, holds its position or holds the Board",
+                );
+            }
+            let b = std::json::Builder { };
+            b.begin_object();
+            b.string_field("action", "hand");
+            b.string_field("to", position);
+            b.string_field("by", seat.who);
+            b.end_object();
+            return board_write(
+                self.root,
+                self.tasks_board.ledger_at(),
+                "task.step",
+                t,
+                b.result(),
+                seat.who,
             );
         }
         return solo_hand(self.root, h, seat);
@@ -1538,6 +1825,16 @@ locus Commands {
     fn take_task(t: TaskTake, ctx: std::api::Context) -> TaskAct {
         return self.admission.take_task(t, ctx);
     }
+    // GH #2274: the board, and a task's step handed back or given its verdict
+    fn board(a: BoardAsk, ctx: std::api::Context) -> Board {
+        return self.admission.board(a, ctx);
+    }
+    fn hand_back_task(t: TaskTake, ctx: std::api::Context) -> TaskAct {
+        return self.admission.hand_back_task(t, ctx);
+    }
+    fn verdict_task(v: TaskVerdict, ctx: std::api::Context) -> TaskAct {
+        return self.admission.verdict_task(v, ctx);
+    }
     fn complete_task(d: TaskDone, ctx: std::api::Context) -> TaskAct {
         return self.admission.complete_task(d, ctx);
     }
@@ -1657,6 +1954,12 @@ api HeadCommands {
     rpc Commands::open_task;
     rpc Commands::note_task;
     rpc Commands::hand_task;
+    // GH #2274 (task_steps.hl): every task runs a definition; the board
+    // reads them, and a step is handed back or given its verdict by whoever
+    // holds its position (the head checks it, as the solo rows do).
+    rpc Commands::board;
+    rpc Commands::hand_back_task;
+    rpc Commands::verdict_task;
     rpc Commands::retire_person requires: [owner];
     rpc Commands::claim requires: [position];
     rpc Commands::outcome requires: [position];
