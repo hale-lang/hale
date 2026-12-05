@@ -84,6 +84,21 @@ filter = 'binary_id(hale-codegen::seam_strict_baseline) and test(=every_program_
 slow-timeout = { period = "60s", terminate-after = 15 }
 
 [[profile.default.overrides]]
+# The placement golden builds every seed's placement table (3,746 seeds:
+# the corpus, `tests/hale`, `dna/`), each one checked whole, the DNA's at
+# about 6 s apiece: 809 CPU-seconds, 58 s on 16 cores. On CI's four cores,
+# beside the rest of its quick partition, it took 333-461 s over eleven
+# runs on 2026-12-05 (the last test of its partition each time), against
+# the 8-minute limit above, and a loaded runner took #2288's past it. No
+# one seed is slow (none above 7 s), so the work has no cheap cut. It gets
+# 12 minutes, 1.5x the slowest of those runs. `binary_id`, not
+# `binary(...)`: the parity job runs every binary this file names with
+# `binary(...)` under libtest's threads, and this one has no shared state
+# to put there, only its length.
+filter = 'binary_id(hale-types::placement_golden) and test(=the_table_is_its_golden)'
+slow-timeout = { period = "60s", terminate-after = 12 }
+
+[[profile.default.overrides]]
 # UDP tests hardcode multicast groups (239.255.x) + ports; two running
 # concurrently cross-talk / collide on the group:port pair (the #178
 # loopback flake class). Serialize them against each other.
