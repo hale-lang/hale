@@ -471,6 +471,13 @@ locus GovernanceCommands {
         if !codec.context_valid(context) || !self.supported(operation, version) {
             return GovernanceCapability { reason: "Unsupported command context." };
         }
+        // GH #2274: a task moves by `hand_task` under the one rule; the
+        // head still recovers an earlier reassignment, and offers no new one
+        if operation == "dna.task.reassign" {
+            return GovernanceCapability {
+                reason: "Tasks move by TaskHand under the one rule; TaskReassign is gone.",
+            };
+        }
         let s = self.capture();
         if !s.ok || s.application_id != context.application_id {
             return GovernanceCapability { reason: "The Record is unavailable." };
