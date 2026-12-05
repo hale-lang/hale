@@ -30,6 +30,14 @@
 // approval `review`, until `amendment.applied` or `amendment.rejected`) as a
 // task running `amendment`, its id `amendment:<id>`.
 //
+// A step's work lands in the forge (GH #2274 §5): `task.linked` (the
+// Ledger's) records a forge item a step produced — `{step, kind, ref, url,
+// by, as, user}`, `kind` `pr`, `issue`, `tag` or `doc`, `ref` the forge's
+// name for it (`<repo>#<n>`, a tag), `by` who wore the hat, `as` the
+// position, `user` the position's forge user it was made as — and the
+// board returns a task's links. Each forge item names its task by a line
+// in its body (`task_link_line`).
+//
 // The fold takes each row once (`TaskBoard.take`): a reader keeps it and
 // feeds it the rows past the last it took, so no read replays the journal.
 
@@ -198,6 +206,7 @@ type BoardTask {
     history: String = ""; // one JSON object a line: {step, name, by, as, what, text}
     notes: Int = 0;
     amendment: String = ""; // the amendment a verdict task decides
+    links: String = ""; // one JSON object a line: {step, step_name, kind, ref, url, by, as, user}
     deciders: String = ""; // an amendment's: who may decide it
     proposer: String = ""; // an amendment's: who asked
     legacy: Bool = false; // a task of the older rows, read as a one-off
@@ -265,6 +274,14 @@ locus TaskBoard {
             let t = self.get(e.entity);
             if len(t.id) == 0 || t.status != "active" { return; }
             self.put(board_step(t, e.body));
+            return;
+        }
+        if e.kind == "task.linked" {
+            let t = self.get(e.entity);
+            if len(t.id) == 0 { return; }
+            let mut u = t;
+            u.links = u.links + board_link(t, e.body);
+            self.put(u);
             return;
         }
         if e.kind == "task.noted" {
@@ -361,6 +378,76 @@ locus TaskBoard {
             self.put(u);
         }
     }
+}
+
+// The kinds of forge item a step may link.
+const LINK_KINDS: String = "pr issue tag doc";
+
+// The line a forge item's body carries to name the task that made it.
+fn task_link_line(task_id: String) -> String { return "hale-task: " + task_id; }
+
+// The task a forge item's body names (`task_link_line`), "" for none.
+fn task_linked_in(body: String) -> String {
+    let at = std::str::index_of(body, "hale-task: ");
+    if at < 0 { return ""; }
+    let rest = body[(at + 11)..len(body)];
+    let nl = std::str::index_of(rest, "\n");
+    return std::str::trim(if nl < 0 { rest } else { rest[0..nl] });
+}
+
+// Whether `who` did (or gave the verdict on) step `step` of `t`.
+@bounded_by(t)
+fn board_did_step(t: BoardTask, step: Int, who: String) -> Bool {
+    let mut rest = t.history;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = rest[0..nl];
+        rest = rest[(nl + 1)..len(rest)];
+        if native_json_string(line, "by") == who
+            && (std::str::parse_int(std::json::find_field_raw(line, "step")) or - 1) == step
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Why `who` may not link a forge item to step `step` of `t` ("" when they
+// may): they wear that step's hat — hold its position (`holds`), have taken
+// it as the current step, or did it. Taking the current step lends no hat
+// for any other step.
+fn board_link_refusal(t: BoardTask, step: Int, who: String, holds: Bool) -> String {
+    if holds || board_did_step(t, step, who) { return ""; }
+    if step == t.step && t.state == "taken" && t.by == who && t.status == "active" { return ""; }
+    let mut at = t;
+    at.step = step;
+    return who + " does not wear the hat of " + board_step_position(at) + ", where that step is";
+}
+
+// A `task.linked` row's link, as the board keeps it.
+fn board_link(t: BoardTask, body: String) -> String {
+    let step = std::str::parse_int(native_json_string(body, "step")) or t.step;
+    let mut k = 0;
+    let mut name = "";
+    let mut rest = t.steps;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        if k == step { name = batch_field(rest[0..nl], 0); }
+        rest = rest[(nl + 1)..len(rest)];
+        k = k + 1;
+    }
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.int_field("step", step);
+    b.string_field("step_name", name);
+    b.string_field("kind", native_json_string(body, "kind"));
+    b.string_field("ref", native_json_string(body, "ref"));
+    b.string_field("url", native_json_string(body, "url"));
+    b.string_field("by", native_json_string(body, "by"));
+    b.string_field("as", native_json_string(body, "as"));
+    b.string_field("user", native_json_string(body, "user"));
+    b.end_object();
+    return b.result() + "\n";
 }
 
 fn board_history(
@@ -578,7 +665,16 @@ fn board_task_json(t: BoardTask, holders: String) -> String {
     b.raw_field("history", h.result());
     b.int_field("notes", t.notes);
     b.string_field("stuck", board_stuck(t, holders));
-    b.raw_field("links", "[]");
+    let l = std::json::Builder { };
+    l.begin_array();
+    let mut lrest = t.links;
+    while len(lrest) > 0 {
+        let nl = std::str::index_of(lrest, "\n");
+        l.raw_value(lrest[0..nl]);
+        lrest = lrest[(nl + 1)..len(lrest)];
+    }
+    l.end_array();
+    b.raw_field("links", l.result());
     b.string_field("amendment", t.amendment);
     b.bool_field("legacy", t.legacy);
     b.end_object();

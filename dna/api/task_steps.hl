@@ -38,6 +38,48 @@ type TaskVerdict {
 
 type BoardAsk { limit: Int = 500; }
 
+// GH #2274 §5: a forge item a task's step produced, linked to it: `kind`
+// `pr`, `issue`, `tag` or `doc`; `ref` the forge's name for it
+// (`<repo>#<n>`, a tag's name); `url` where it is; `step` the step that made
+// it (-1 = the current one).
+type TaskLink {
+    task_id: String = "";
+    kind: String = "";
+    ref: String = "";
+    url: String = "";
+    step: Int = -1;
+}
+
+// The rows written, newest first: at most `limit`, below `before` (-1 =
+// from the newest).
+type RowsAsk {
+    limit: Int = 100;
+    before: Int = -1;
+}
+
+// `rows`: a JSON array, newest first, of {seq, store, kind, entity, author,
+// summary}: `seq` its place in the record and the Ledger read as one, `store`
+// `record` or `ledger`, `summary` its body's first 200 bytes on one line.
+// `revision` is how many rows there are; ask again with `before` the last
+// `seq` for older ones.
+type RecordRows {
+    ok: Bool = false;
+    code: String = "";
+    revision: Int = 0;
+    rows: String = "[]";
+}
+
+// The link as it landed: the position's forge user it was made as, and the
+// line the forge item's body carries to name its task.
+type TaskLinked {
+    ok: Bool = false;
+    code: String = "";
+    why: String = "";
+    task_id: String = "";
+    user: String = "";
+    line: String = "";
+}
+
 // `tasks`: a JSON array of the board's tasks (dna::board_task_json), the
 // newest first; `definitions` the ones the chart states (one-off first).
 type Board {
@@ -90,6 +132,40 @@ locus HeadBoard {
         return true;
     }
     fn holders(position: String) -> String { return self.seats.holders_of(position); }
+    // The rows written, newest first, below `before` (GH #2274, the face's
+    // Record).
+    fn rows(limit: Int, before: Int) -> String {
+        let cap = if limit < 1 { 1 } else if limit > 1000 { 1000 } else { limit };
+        let b = std::json::Builder { };
+        b.begin_array();
+        let mut i = if before < 0 || before > self.j.revision() {
+            self.j.revision() - 1
+        } else {
+            before - 1
+        };
+        let mut n = 0;
+        while i >= 0 && n < cap {
+            let e = self.j.read(i);
+            let ledger = self.j.from_ledger(i);
+            let at = self.j.index_of(i);
+            let flat = std::str::replace(std::str::replace(e.body, "\n", " "), "\r", " ");
+            b.begin_object();
+            b.int_field("seq", i);
+            b.string_field("store", if ledger { "ledger" } else { "record" });
+            b.string_field("kind", e.kind);
+            b.string_field("entity", e.entity);
+            b.string_field(
+                "author",
+                if ledger { self.ledger.author_of(at) } else { self.record.author_of(at) },
+            );
+            b.string_field("summary", if len(flat) > 200 { flat[0..200] } else { flat });
+            b.end_object();
+            i = i - 1;
+            n = n + 1;
+        }
+        b.end_array();
+        return b.result();
+    }
     // A row's effect on the definitions: a graph row naming one, or one a
     // ratified proposal or an applied amendment carries.
     fn define(e: dna::Event) {

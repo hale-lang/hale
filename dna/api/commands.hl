@@ -1581,6 +1581,94 @@ locus CommandAdmission {
     fn hand_back_task(t: TaskTake, ctx: std::api::Context) -> TaskAct {
         return self.step_act(t.task_id, ctx, "handback", "", "", "");
     }
+    // GH #2274: the rows the record and its Ledger hold, newest first: the
+    // face's Record, where a direct amendment is visibly two rows. A read.
+    fn record_rows(a: RowsAsk, ctx: std::api::Context) -> RecordRows {
+        if self.personless(ctx) { return RecordRows { code: "forbidden" }; }
+        if !self.tasks_board.fresh() { return RecordRows { code: self.tasks_board.code }; }
+        return RecordRows {
+            ok: true,
+            revision: self.tasks_board.j.revision(),
+            rows: self.tasks_board.rows(a.limit, a.before),
+        };
+    }
+    // GH #2274 §5: a forge item a step produced, linked to its task by
+    // whoever wears the step's hat (holds its position, or took or did it),
+    // made as the position's forge user.
+    fn link_task(l: TaskLink, ctx: std::api::Context) -> TaskLinked {
+        let seat = self.task_seat(ctx);
+        if len(seat.who) == 0 {
+            return TaskLinked {
+                code: "forbidden",
+                why: "a link is made by a person of the record",
+            };
+        }
+        if !dna::word_in(l.kind, dna::LINK_KINDS) {
+            return TaskLinked {
+                code: "invalid_kind",
+                why: "a forge item is a pr, an issue, a tag or a doc",
+            };
+        }
+        let r = std::str::trim(l.ref);
+        if len(r) == 0 || len(r) > 512 || std::str::contains(r, "\n") || len(l.url) > 2048 {
+            return TaskLinked {
+                code: "invalid_ref",
+                why: "the item's ref, one line of 1 to 512 bytes, and a url of at most 2048",
+            };
+        }
+        if !self.on_board(l.task_id) {
+            return TaskLinked {
+                code: "not_found",
+                why: "no task " + l.task_id + " runs a definition",
+            };
+        }
+        let t = self.tasks_board.board.get(l.task_id);
+        let step = if l.step < 0 { t.step } else { l.step };
+        if step >= dna::board_steps(t) {
+            return TaskLinked {
+                code: "invalid_step",
+                why: "the task has no step " + to_string(step),
+            };
+        }
+        let mut at = t;
+        at.step = step;
+        let pos = dna::board_step_position(at);
+        let why = dna::board_link_refusal(
+            t,
+            step,
+            seat.who,
+            self.roles.holds(ctx.caller, role_of(pos)),
+        );
+        if len(why) > 0 { return TaskLinked { code: "refused", why: why }; }
+        let user = std::json::find_string_field(dna::hat_persona_json(self.root, pos), "user");
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("step", to_string(step));
+        b.string_field("kind", l.kind);
+        b.string_field("ref", r);
+        b.string_field("url", std::str::trim(l.url));
+        b.string_field("by", seat.who);
+        b.string_field("as", pos);
+        b.string_field("user", user);
+        b.end_object();
+        let wrote = solo_write(
+            self.root,
+            self.tasks_board.ledger_at(),
+            "task.linked",
+            t.id,
+            b.result(),
+            seat.who,
+            "",
+        );
+        if len(wrote) > 0 {
+            return TaskLinked {
+                code: if wrote == "stale" { "stale" } else { "record_refused" },
+                why: wrote,
+                task_id: t.id,
+            };
+        }
+        return TaskLinked { ok: true, task_id: t.id, user: user, line: dna::task_link_line(t.id) };
+    }
     fn verdict_task(v: TaskVerdict, ctx: std::api::Context) -> TaskAct {
         if v.verdict != "approve" && v.verdict != "changes" && v.verdict != "reject" {
             return task_act_refused(
@@ -1988,6 +2076,12 @@ locus Commands {
     fn hand_back_task(t: TaskTake, ctx: std::api::Context) -> TaskAct {
         return self.admission.hand_back_task(t, ctx);
     }
+    fn link_task(l: TaskLink, ctx: std::api::Context) -> TaskLinked {
+        return self.admission.link_task(l, ctx);
+    }
+    fn record_rows(a: RowsAsk, ctx: std::api::Context) -> RecordRows {
+        return self.admission.record_rows(a, ctx);
+    }
     fn verdict_task(v: TaskVerdict, ctx: std::api::Context) -> TaskAct {
         return self.admission.verdict_task(v, ctx);
     }
@@ -2126,6 +2220,10 @@ api HeadCommands {
     rpc Commands::board;
     rpc Commands::hand_back_task;
     rpc Commands::verdict_task;
+    // GH #2274 §5: a forge item a step produced, linked to its task
+    rpc Commands::link_task;
+    // GH #2274: the rows written, newest first (the face's Record). A read.
+    rpc Commands::record_rows;
     rpc Commands::retire_person requires: [owner];
     rpc Commands::claim requires: [position];
     rpc Commands::outcome requires: [position];

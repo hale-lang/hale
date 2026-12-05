@@ -267,6 +267,8 @@ A task stores its current step and that step's state, so the board's columns are
 
 The head's rows are `Commands::open_task` (with a `definition` and a `repo`), `take_task`, `hand_back_task`, `complete_task`, `verdict_task` (`approve`, `changes` or `reject`) and the read `Commands::board`.
 
+A step's work lands in the forge as its position's forge user: a PR, an issue, a tag or a doc. Whoever wore the hat links the item to the task (`Commands::link_task`), the board shows each task's links, and the item's body carries `hale-task: <id>` to name the task that made it.
+
 ### Tasks for positions
 
 The board also opens work without an organization: **Add task** takes what needs doing and a position from the chart, and the Task is on the board at once, for that position (`Commands::open_task`: a `task.born` and a `task.handed` to the position). Whoever holds the position works it, a person or an agent:
