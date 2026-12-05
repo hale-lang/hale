@@ -130,8 +130,12 @@ static void *lotus_argon2_area;
 static size_t lotus_argon2_area_size;
 static void *lotus_argon2_work(size_t n) {
     if (n > lotus_argon2_area_size) {
-        lotus_argon2_area = malloc(n);
-        lotus_argon2_area_size = lotus_argon2_area ? n : 0;
+        /* a larger area, or this call refused: the one already held stays
+         * for the calls that fit it */
+        void *grown = malloc(n);
+        if (!grown) return NULL;
+        lotus_argon2_area = grown;
+        lotus_argon2_area_size = n;
     }
     return lotus_argon2_area;
 }

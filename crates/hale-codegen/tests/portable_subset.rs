@@ -367,3 +367,30 @@ fn the_portable_subset_prints_the_same_bytes_natively_and_under_node() {
     });
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// #2302 review: on wasm32 a larger Argon2id work area that cannot be had
+/// (one past wasm32's 4 GiB) is that call's refusal, and the area the
+/// module already holds stays for the calls that fit it: the same check
+/// again answers the same tag. Wasm32 only: natively the large area would
+/// be granted (and filled).
+#[test]
+fn argon2id_on_wasm32_keeps_its_area_when_a_larger_one_is_refused() {
+    let missing: Vec<&str> = ["clang", "wasm-ld", "node"].into_iter().filter(|t| tool(t).is_none()).collect();
+    if !missing.is_empty() {
+        eprintln!("SKIP: {} not found", missing.join(", "));
+        return;
+    }
+    let node = tool("node").expect("checked above");
+    let src = r#"
+        fn main() {
+            let first = std::crypto::argon2id_with(b"password", b"saltsalt", b"", b"", 65536, 1, 1, 32) or b"";
+            let larger = std::crypto::argon2id_with(b"password", b"saltsalt", b"", b"", 4190000, 1, 1, 32) or b"refused";
+            let again = std::crypto::argon2id_with(b"password", b"saltsalt", b"", b"", 65536, 1, 1, 32) or b"";
+            println("first=", len(first), " larger=" + std::str::from_bytes(larger), " again=", len(again), " same=", std::crypto::constant_time_eq(first, again));
+        }
+    "#;
+    let program = hale_syntax::parse_source(src).expect("parses");
+    let out = run_wasm("argon2_refused_growth", src, &program, Entry::Main, &node).expect("runs under node");
+    assert_eq!(out.trim(), "first=32 larger=refused again=32 same=true", "{out}");
+}
+

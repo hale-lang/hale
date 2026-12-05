@@ -56,7 +56,13 @@ fn __std_crypto_blake2b_keyed(
     if len(key) > 64 {
         fail CryptoError { kind: "blake2b", detail: "the key is longer than 64 bytes" };
     }
-    return std::crypto::__blake2b(key, message, size);
+    let digest = std::crypto::__blake2b(key, message, size);
+    // the digest, or nothing: any other length is the runtime's allocation
+    // failing, never a MAC
+    if len(digest) != size {
+        fail CryptoError { kind: "blake2b", detail: "the digest could not be allocated" };
+    }
+    return digest;
 }
 
 /// HKDF-Extract with SHA-256 (RFC 5869 § 2.2): the 32-byte pseudorandom
@@ -245,7 +251,11 @@ fn __std_crypto_x25519_public_key(secret: Bytes) -> Bytes fallible(CryptoError) 
     if len(secret) != 32 {
         fail CryptoError { kind: "x25519", detail: "the secret key is not 32 bytes" };
     }
-    return std::crypto::__x25519_public_key(secret);
+    let public = std::crypto::__x25519_public_key(secret);
+    if len(public) != 32 {
+        fail CryptoError { kind: "x25519", detail: "the public key could not be allocated" };
+    }
+    return public;
 }
 
 /// X25519(secret, public) (RFC 7748 § 5): the 32-byte raw shared secret.
@@ -277,7 +287,11 @@ fn __std_crypto_x25519_keygen_from_seed(
     if len(seed) != 32 {
         fail CryptoError { kind: "x25519_keygen", detail: "the seed is not 32 bytes" };
     }
-    return (std::crypto::__x25519_public_key(seed), __StdCryptoX25519SecretKey { sk: seed });
+    let public = std::crypto::__x25519_public_key(seed);
+    if len(public) != 32 {
+        fail CryptoError { kind: "x25519_keygen", detail: "the public key could not be allocated" };
+    }
+    return (public, __StdCryptoX25519SecretKey { sk: seed });
 }
 
 /// A fresh X25519 key pair, `(public, sk)`, from 32 bytes of

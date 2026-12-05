@@ -42,13 +42,19 @@ void *malloc(size_t n) {
     /* 16-byte align (matches the arena's max scalar alignment). */
     g_brk = (g_brk + 15u) & ~(size_t)15u;
     size_t p = g_brk;
+    /* a request past the 32-bit address space is refused, not wrapped
+     * round to a small break that would hand out memory already in use */
+    if (n > (size_t)-1 - g_brk) return 0;
     g_brk += n;
     size_t have = wasm_mem_bytes();
     if (g_brk > have) {
         size_t need = g_brk - have;
         size_t pages = (need + 65535u) / 65536u;
         if (__builtin_wasm_memory_grow(0, (long)pages) == (size_t)-1) {
-            return 0; /* OOM */
+            /* OOM: the break goes back, so a refused request leaves the
+             * memory a later, smaller one can still have */
+            g_brk = p;
+            return 0;
         }
     }
     return (void *)p;
