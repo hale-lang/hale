@@ -2614,71 +2614,10 @@ locus GovernanceCommands {
                 continue;
             }
             if command.operation == "dna.task.reassign" {
-                // the move is the Ledger's row, as the Task's history is
-                if !attempt_memory { return GovernanceResult { code: "commands_unsupported" }; }
-                let receipts = if len(self.record.location()) > 0 {
-                    GovernanceReceipts {
-                        record: dna::MemoryRecord { repo: self.record.location() },
-                    }
-                } else {
-                    receipts_over(self.record)
-                };
-                let queries = Queries { j: rj, receipts: receipts, routed: true };
-                let view = TaskProjection { j: rj, visibility: queries, routed: true };
-                if !view.load() { return GovernanceResult { code: "command_history_invalid" }; }
-                let subject = view.task_of(command.target_id);
-                if subject.id == ""
-                    || subject.state != "handed"
-                    || subject.assignment_digest != command.subject_digest
-                    || subject.assignee != command.expected_assignee
-                {
-                    return GovernanceResult { code: "stale_subject" };
-                }
-                if !subject.reassignment_supported {
-                    return GovernanceResult { code: "commands_unsupported" };
-                }
-                if !self.task_authority.eligible(context, subject.assignee, rj, true)
-                    || !self.task_authority.eligible(context, command.new_assignee, rj, true)
-                {
-                    return GovernanceResult { code: "forbidden" };
-                }
-                if !self.unchanged(s) { continue; }
-                // fenced on the Ledger this reassignment was validated over: a
-                // move another writer landed since is seen by the next attempt
-                let fence = self.ledger_fence(rj, ledger);
-                let task = TaskCommandCodec { };
-                let fact = task.fact(context, command, grant, fence.head);
-                let landed = self.land_ledger_row_at(
-                    fence,
-                    ledger,
-                    dna::Row {
-                        kind: "task.reassigned",
-                        entity: command.target_id,
-                        author: context.principal_name,
-                        body: fact,
-                    },
-                    id,
-                );
-                if landed.ok {
-                    let moved = rj.refresh();
-                    return self.result_routed(
-                        s,
-                        rj,
-                        GovernanceAdmission {
-                            ok: true,
-                            command_id: id,
-                            fingerprint: task.fingerprint(context, command),
-                            context: context,
-                            command: command,
-                            sequence: self.seq_of(rj, landed.id),
-                            event_id: landed.id,
-                            native_body: fact,
-                        },
-                    );
-                }
-                if landed.error == "stale" { continue; }
-                uncertain = true;
-                continue;
+                // GH #2274: TaskReassign and its separate policy are gone; a task
+                // moves by `hand_task` under the one rule. The codec still decodes
+                // the rows a record holds of it, so `lookup` recovers such a command.
+                return GovernanceResult { code: "commands_unsupported" };
             }
             if command.operation == "dna.organization.propose" {
                 if command.record_head != s.head {

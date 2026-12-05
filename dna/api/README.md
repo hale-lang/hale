@@ -338,8 +338,7 @@ the [Knowledge commands](#knowledge-commands).
 | `ReviewVerdict` | `Commands::verdict` | `ReviewDecision { request_id, review_id, subject_digest, verdict, comment }` | `reviewer` |
 | `OrganizationPropose` | `Commands::propose_organization` | `OrganizationProposal { request_id, source_head, module_digest, dependency_source, dependency_digest, record_head, source_text, rationale }` | `owner` |
 | `TaskCreate` | `Commands::create_task` | `TaskCreation { request_id, record_head, outcome, to, kind }` | any authenticated peer |
-| `TaskReassign` | `Commands::reassign_task` | `TaskReassignment { request_id, task_id, assignment_digest, assignee, to }` | `owner` |
-| `TaskOpen` | `Commands::open_task` | `TaskOpen { request_id, outcome, position, definition, repo }`, answered `TaskAct` (below); a `definition` (`one-off` or one the chart states) opens a task that runs it (`task.opened`), none writes the solo rows | a person of the record |
+| `TaskOpen` | `Commands::open_task` | `TaskOpen { request_id, outcome, position, definition, repo }`, answered `TaskAct` (below): a task running `definition` (`one-off` when "", or one the chart states), as `task.opened` | a person of the record |
 | `TaskTake` | `Commands::take_task` | `TaskTake { task_id }`, answered `TaskAct`; a board task's current step, under the one rule | a person of the record |
 | `TaskHandBack` | `Commands::hand_back_task` | `TaskTake { task_id }`, answered `TaskAct`: the step the caller took, open again | a person of the record (who took it) |
 | `TaskVerdict` | `Commands::verdict_task` | `TaskVerdict { request_id, task_id, verdict, text }` (`approve`, `changes`, `reject`), answered `TaskAct`; on an amendment's task, the amendment's verdict | a person of the record (holding the step's position, who did none of its work) |
@@ -742,29 +741,12 @@ under `<root>/.hale/dna/face/` when the operator wrote none:
 dna/face/start.sh /absolute/path/project --api /absolute/path/practice_review --port 8792
 ```
 
-`TaskReassign` ([Commands](#commands)) requires `owner`; `/capabilities`
-carries no profile for it. Read access or a selected working locus
-does not grant this operation. Its payload is `TaskReassignment {
-request_id, task_id, assignment_digest, assignee, to }`.
-
-Use the exact returned Task ID, assignment digest and current assignee. The
-service checks these and current eligibility in the captured Record, then admits
-one `task.reassigned` fact at the exact predecessor. This fact is both the
-durable command identity and the assignment effect. The same Task remains open;
-its obligation, acceptance, evidence and prior assignment history are preserved.
-No Body, Host or Knowledge memory is needed for this direct operation.
-The whole request is bounded to 32768 encoded bytes, request keys to 128 bytes
-and person/Task identities to 256 bytes.
-
-The receipt's `task` fields distinguish `applied` from `unknown`, preserving
-exact `from`, `to` and native `event_id`. A recorded reply alone proves no effect. Fresh
-Task readback is separate from the recorded receipt and may show later changes.
-The application/principal/request key shares the existing Practice/Review/Organization
-namespace; different operation or content conflicts. Recover only through
-`CommandLookup { request_id }`, with the same application prefix and current
-receipt grant. `recover` is independent of `reassign`, so an operator may retain
-lookup after new writes are denied. Lookup does not repeat the mutation and
-resolves the original receipt even after the Task changes.
+`TaskReassign` (`Commands::reassign_task`) and its separate authority policy
+are gone (GH #2274): a task moves to another position by `TaskHand`
+(`Commands::hand_task`) under the one rule. The head refuses the operation
+(`dna.task.reassign`) and still decodes the rows a record holds of it, so
+`CommandLookup { request_id }` recovers such a command. The policy file still
+authorizes `PersonRetire`.
 
 `/dna/tasks` reads the record and its Ledger as one (`basis.memory` is
 `record+ledger`), and the `task.reassigned` fact is the Ledger's row, written under the head's role and keyed by the

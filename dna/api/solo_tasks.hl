@@ -2,11 +2,12 @@
 // taking a handed Task and reporting it done, as rows of the head's surface
 // (phase 4, the solo path).
 //
-// A person opens a Task for a position the chart states (`TaskOpen`): a
-// `task.born` and a `task.handed` to `position:<p>`, with no organization and
-// no model; whoever holds the position (a person or an agent) takes it, posts
-// updates (`TaskNote`, a `task.noted`), hands it to another position
-// (`TaskHand`, another `task.handed`) and reports it done.
+// A Task of these older rows — a `task.born` and a `task.handed` to
+// `position:<p>`, as a solo Task was opened before GH #2274 and as intent
+// planning still hands its work — is taken by whoever holds the position (a
+// person or an agent), updated (`TaskNote`, a `task.noted`), handed to
+// another position (`TaskHand`, another `task.handed`) and reported done.
+// The head opens every new task running a definition (task_steps.hl).
 //
 // With no model mapped the organism's work is a person's: an ask the leader
 // could not plan is handed, unassigned, and a leg's Work is a case. Two rows
@@ -39,9 +40,8 @@ type TaskOpen {
     request_id: String = "";
     outcome: String = "";
     position: String = "";
-    // GH #2274: the definition it runs (`one-off`, or one the chart
-    // states) and the repository its work lands in; "" for both writes the
-    // solo rows, which the board reads as a one-off (task_steps.hl)
+    // GH #2274: the definition it runs (`one-off` when "", or one the
+    // chart states) and the repository its work lands in (task_steps.hl)
     definition: String = "";
     repo: String = "";
 }
@@ -324,54 +324,6 @@ fn solo_refused_write(id: String, wrote: String) -> TaskAct {
         if wrote == "stale" { "stale" } else { "record_refused" },
         if wrote == "stale" { "the Task moved; read it again" } else { wrote },
     );
-}
-
-fn solo_open(root: String, o: TaskOpen, seat: TaskSeat) -> TaskAct {
-    let who = seat.who;
-    let rid = std::str::trim(o.request_id);
-    if len(rid) == 0 || len(rid) > 128 {
-        return task_act_refused("", "invalid_request", "a request id, 1 to 128 bytes");
-    }
-    let outcome = std::str::trim(o.outcome);
-    if len(outcome) == 0 || len(outcome) > 8192 {
-        return task_act_refused("", "invalid_outcome", "what needs doing: 1 to 8192 bytes");
-    }
-    let position = position_id(o.position);
-    if !chart_states(root, position) {
-        return task_act_refused(
-            "",
-            "unknown_position",
-            "the chart states no position " + position[9..len(position)],
-        );
-    }
-    let ledger = dna::MemoryLedger { repo: root, dsn_env: dna::HEAD_DSN_ENV };
-    if !ledger.ready() {
-        return task_act_refused("", "task_source_unavailable", "the Ledger is not reachable");
-    }
-    // the same request is the same Task: its id comes from the request, and
-    // memory answers a request it has seen as it landed
-    let d = dna::digest_of(who + "\n" + rid);
-    let id = "p" + d[7..23];
-    let request = "task-open:" + d[7..len(d)];
-    let born = solo_write(root, -1, "task.born", id, outcome, who, request + ":born");
-    if len(born) > 0 { return solo_refused_write(id, born); }
-    let handed = solo_hand_row(
-        root,
-            -1,
-        id,
-        position,
-        who,
-        "opened by " + who,
-        request + ":handed",
-    );
-    if len(handed) > 0 { return solo_refused_write(id, handed); }
-    return TaskAct {
-        ok: true,
-        task_id: id,
-        state: "handed",
-        assignee: position,
-        position: position,
-    };
 }
 
 fn solo_note(root: String, n: TaskNote, seat: TaskSeat) -> TaskAct {

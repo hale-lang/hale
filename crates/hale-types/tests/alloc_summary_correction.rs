@@ -545,7 +545,7 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        5158,
+        5155,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -991,7 +991,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5915,
+        5914,
         139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -2864,7 +2864,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5587,
+        5586,
         139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3055,7 +3055,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/operations",
-        3398,
+        3397,
         138,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3113,7 +3113,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/organization_runtime",
-        3439,
+        3438,
         138,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",

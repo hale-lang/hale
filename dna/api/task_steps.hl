@@ -8,7 +8,7 @@
 //   - `Commands::open_task` (`TaskOpen { request_id, outcome, position,
 //     definition, repo }`): a task running `definition` ("" is the
 //     built-in one-off) for the position, as `task.opened` with the
-//     definition's steps as they stand;
+//     definition's steps as they stand (the only way the head opens one);
 //   - `Commands::take_task`, `Commands::hand_back_task`,
 //     `Commands::complete_task` and `Commands::verdict_task` act on its
 //     current step, as `task.step`: one rule, the caller holds the step's
@@ -22,7 +22,8 @@
 //     its links and why it is stuck, and the definitions the chart states.
 //
 // A task of the older rows (a solo Task opened before, intent planning's)
-// reads as a one-off and is acted on as before (solo_tasks.hl).
+// reads as a one-off and is acted on as before (solo_tasks.hl); the head
+// opens none of those any more.
 import "../core" as dna;
 import "../operations" as ops;
 

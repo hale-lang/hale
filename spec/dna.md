@@ -3380,10 +3380,11 @@ handed Task that names no assignee becomes the caller's, a
 refused `evidence_required` where the bound practice wants evidence, and
 by memory's gate for anyone but the assignee).
 
-A person also opens a Task for a position the chart states, and whoever
-holds that position, a person or an agent, works it, through three more
-rows answering the same shape with the Task's `position`:
-`Commands::open_task` (`{request_id, outcome, position}`: a `task.born`
+A solo Task opened before GH #2274 is worked by whoever holds its
+position, a person or an agent, through three more rows answering the
+same shape with the Task's `position` (`Commands::open_task` now opens a
+task running a definition, below; it used to write `{request_id, outcome,
+position}` as a `task.born`
 whose body is the outcome and a `task.handed` whose `assignee` and
 `position` are the position's id, under an id `p<hex>` drawn from the
 caller and the request, outside the organization's `t<N>`; refused
@@ -3443,8 +3444,12 @@ amendment's task whose only Board holder asked for it. The head's rows:
 `Commands::open_task` with a `definition` (`one-off` or one the chart
 states) and a `repo` writes `task.opened` under an id `t<hex>` drawn
 from the caller and the request (refused `unknown_definition`, or
-`unknown_position`); with no definition it writes the solo rows above,
-which the board reads as a one-off. `Commands::take_task`,
+`unknown_position`); with no definition it runs the built-in one-off (GH
+#2274: the head opens no solo rows any more; the board reads those a record
+holds as one-offs). `Commands::reassign_task` and its separate authority
+policy are gone: a task moves by `Commands::hand_task` under the one rule,
+and the head refuses `dna.task.reassign` while still decoding the rows a
+record holds of it. `Commands::take_task`,
 `Commands::complete_task` (`done`, taking it in the same call),
 `Commands::hand_back_task` (`{task_id}`) and `Commands::verdict_task`
 (`{request_id, task_id, verdict, text}`, `verdict` `approve`,

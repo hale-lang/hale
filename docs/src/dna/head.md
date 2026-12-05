@@ -135,7 +135,7 @@ Authorization gates are evaluated identically over the Unix socket and HTTP base
 
 | Gate | Required Seat | `HeadCommands` Operations |
 | --- | --- | --- |
-| `owner` | Holder of `position:board` | `propose_organization`, `reassign_task`, `retire_person` |
+| `owner` | Holder of `position:board` | `propose_organization`, `retire_person` |
 | `reviewer` | Holder of `position:reviewer` | `verdict` |
 | `position` | Holder of any active position | `propose`, attempt lifecycle (`claim`, `outcome`, `renew`, `release_attempt`, `ask_allowance`), `file_friction`, `*_knowledge` mutations, org structure (`amend`, `decide_amendment`, `save_hat`) |
 | `none` | Any authenticated person | `create_task`, `lookup`, `lookup_knowledge`, `preview_batch`, `amendments` |
