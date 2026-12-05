@@ -159,6 +159,8 @@ locus Ui {
         exchange: CodeExchange = CodeExchange { };
         pending: PendingSignIns = PendingSignIns { };
         sessions: Sessions = Sessions { };
+        // GH #2295: the names of this head's cookies, scoped to the head
+        cookies: dna::HeadCookies = dna::HeadCookies { };
     }
     // The issuer's endpoints and signing keys, from its discovery document
     // and its JWKS, once: a head reads them at start (GH #989).
@@ -257,7 +259,7 @@ locus Ui {
     }
     // The ID token a request's session signed in with ("" when none is live).
     fn session_token(req: std::http::Request) -> String {
-        let id = dna::cookie_value(std::http::header(req, "Cookie"), "dna_session");
+        let id = dna::head_cookie_read(self.cookies, req, "session");
         if len(id) == 0 { return ""; }
         let now = std::time::now();
         let mut i = 0;
@@ -270,7 +272,7 @@ locus Ui {
     }
     // The subject a request's session signed in as ("" when none is live).
     fn session_subject(req: std::http::Request) -> String {
-        let id = dna::cookie_value(std::http::header(req, "Cookie"), "dna_session");
+        let id = dna::head_cookie_read(self.cookies, req, "session");
         if len(id) == 0 { return ""; }
         let now = std::time::now();
         let mut i = 0;
@@ -333,7 +335,12 @@ locus Ui {
                 + dna::url_encode(self.client)
                 + "&redirect_uri=" + dna::url_encode(self.redirect_uri)
                 + "&scope=openid%20email&state=" + state + "&nonce=" + nonce,
-            "dna_signin=" + binding + "; HttpOnly; SameSite=Lax; Path=/auth" + secure);
+            dna::head_cookie_set(
+                self.cookies,
+                "signin",
+                binding,
+                "HttpOnly; SameSite=Lax; Path=/auth" + secure,
+            ));
     }
     // The nonce of the sign-in `state` names, consumed; "" when unknown,
     // older than ten minutes, or not started by this browser (a mismatch
@@ -436,11 +443,19 @@ locus Ui {
         } else {
             ""
         };
-        return redirect("/", "dna_session=" + id + "; HttpOnly; SameSite=Lax; Path=/" + secure);
+        return redirect(
+            "/",
+            dna::head_cookie_set(
+                self.cookies,
+                "session",
+                id,
+                "HttpOnly; SameSite=Lax; Path=/" + secure,
+            ),
+        );
     }
     // The member a request's session maps to ("" when none is live).
     fn session_name(req: std::http::Request) -> String {
-        let id = dna::cookie_value(std::http::header(req, "Cookie"), "dna_session");
+        let id = dna::head_cookie_read(self.cookies, req, "session");
         if len(id) == 0 { return ""; }
         let now = std::time::now();
         let mut i = 0;
@@ -452,13 +467,23 @@ locus Ui {
         return "";
     }
     fn end_session(req: std::http::Request) {
-        let id = dna::cookie_value(std::http::header(req, "Cookie"), "dna_session");
+        let id = dna::head_cookie_read(self.cookies, req, "session");
         let mut i = 0;
         while i < self.sessions.len() {
             let s = self.sessions.get(i) or Session { };
             if len(id) > 0 && s.id == id { self.sessions.set(i, Session { }) or discard; }
             i = i + 1;
         }
+    }
+    // GH #2295: the head's own cookies, through its names (dna::HeadCookies)
+    fn cookie(req: std::http::Request, kind: String) -> String {
+        return dna::head_cookie_read(self.cookies, req, kind);
+    }
+    fn set_cookie(kind: String, value: String, attributes: String) -> String {
+        return dna::head_cookie_set(self.cookies, kind, value, attributes);
+    }
+    fn clear_cookie(kind: String, path: String) -> String {
+        return dna::head_cookie_clear(self.cookies, kind, path);
     }
     fn authority_of(name: String) -> String {
         return if std::str::contains(
@@ -481,12 +506,15 @@ locus Ui {
                 return self.finish_sign_in(
                     std::http::query_param(ctx.params, "code"),
                     std::http::query_param(ctx.params, "state"),
-                    dna::cookie_value(std::http::header(req, "Cookie"), "dna_signin"),
+                    dna::head_cookie_read(self.cookies, req, "signin"),
                 );
             }
             if std::http::is_route(ctx, "GET", "/auth/logout") {
                 self.end_session(req);
-                return redirect("/auth/login", "dna_session=; Max-Age=0; Path=/");
+                return redirect(
+                    "/auth/login",
+                    dna::head_cookie_clear(self.cookies, "session", "/"),
+                );
             }
             signed_in = self.session_name(req);
             if len(signed_in) == 0 {
@@ -571,6 +599,8 @@ fn main() {
             members: git_config("dna.oidc.member", true),
             board: git_config("dna.oidc.board", false),
             pinned: git_config("dna.oidc.key", false),
+            // GH #2295: its cookies named for the record it serves
+            cookies: dna::HeadCookies { scope: dna::head_cookie_scope(".") },
         };
         // GH #989: the issuer's discovery document and signing keys, once, now
         if !ui.discovered() {

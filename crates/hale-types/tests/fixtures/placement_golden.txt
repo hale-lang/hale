@@ -9741,6 +9741,13 @@ shared	dynamic	sites in core #8e1938c5
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in the stdlib #c3a51769
 
+== dna/api/project_service/tests/two_heads_cookies_test.hl
+row	__StdProcessChild@main1	__StdProcessChild	main	default
+dynamic	__lib_dna__api__project_service__tests__fixture___main__HeadFixture	on main	in api/project_service/tests
+shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
+shared	dynamic	sites in core #de2fb49b
+shared	dynamic	sites in the stdlib #919aadb4
+
 == dna/api/tests/allocation_links_test.hl
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 
@@ -15840,6 +15847,7 @@ hole	Head@literal2.srv.handler.knowledge	reuse `knowledge`
 hole	Head@literal2.srv.handler.knowledge	unresolved declaration `KnowledgeProvider`
 hole	Head@literal2.srv.handler.people	reuse `people`
 hole	Head@literal2.srv.handler.people	unresolved declaration `PeopleProvider`
+hole	Head@literal2.srv.handler.auth	unenumerable initializer
 hole	Head@literal2.commands.admission.provider	reuse `commands`
 hole	Head@literal2.commands.admission.provider	unresolved declaration `CommandProvider`
 hole	Head@literal2.commands.knowledge.provider	reuse `knowledge_commands`
@@ -15854,7 +15862,6 @@ row	Head@literal2.bearer	LaunchBearer	main	default
 row	Http@main1	Http	main	default
 row	WebAssets@main2	WebAssets	main	default
 row	__lib_dna__operations___definitions__ProjectWorkflowCatalog@main3	__lib_dna__operations___definitions__ProjectWorkflowCatalog	main	default
-dynamic	__StdSecretCredential	on pool:io	in ui
 shared	Head@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	Head@literal1.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	Head@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
@@ -15863,64 +15870,13 @@ row	~	OidcBearer	main	default
 row	~.auth	__lib_dna__ui___main__Ui	main	inherited
 shared	Head@literal1.commands	Commands #02d4bef0
 shared	Head@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
--- Head@literal1.srv	__StdHttpServer
-row	~	__StdHttpServer	pool:io	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:io	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
-row	~.conns.handler	__StdHttpResponder	pool:io	inherited
-row	~.conns.handler.handler	Api	pool:io	inherited
-row	~.handler	Api	pool:io	inherited
-row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
-row	~.handler.definitions	<hole>	pool:io	inherited
-row	~.handler.knowledge	<hole>	pool:io	inherited
-row	~.handler.organization	__lib_dna__organization_source___organization_source__OrganizationSource	pool:io	inherited
-row	~.handler.people	<hole>	pool:io	inherited
-row	~.handler.roles	__lib_dna__core___roles__RecordRoles	pool:io	inherited
-row	~.handler.roles.git	__lib_dna__core___memory_record__RecordJournal	pool:io	inherited
-row	~.handler.roles.git.signer	__lib_dna__core___memory_record__RecordSigner	pool:io	inherited
-row	~.handler.roles.git.store	__lib_dna__core___memory_record__PqRecord	pool:io	inherited
-row	~.handler.roles.git.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.git.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.roles.git.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.roles.git.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
-row	~.handler.web	WebAssets	pool:io	inherited
-row	~.relay	__StdIoTcpRelay	pool:io	inherited
+shared	Head@literal1.srv	__StdHttpServer #899b7cff
 shared	Head@literal2.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	Head@literal2.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	Head@literal2.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
 shared	Head@literal2.commands	Commands #02d4bef0
 shared	Head@literal2.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
--- Head@literal2.srv	__StdHttpServer
-row	~	__StdHttpServer	pool:io	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:io	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
-row	~.conns.handler	__StdHttpResponder	pool:io	inherited
-row	~.conns.handler.handler	Api	pool:io	inherited
-row	~.handler	Api	pool:io	inherited
-row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
-row	~.handler.auth.exchange	__lib_dna__ui___main__CodeExchange	pool:io	inherited
-row	~.handler.auth.pending	__lib_dna__ui___main__PendingSignIns	pool:io	inherited
-row	~.handler.auth.sessions	__lib_dna__ui___main__Sessions	pool:io	inherited
-row	~.handler.definitions	<hole>	pool:io	inherited
-row	~.handler.knowledge	<hole>	pool:io	inherited
-row	~.handler.organization	__lib_dna__organization_source___organization_source__OrganizationSource	pool:io	inherited
-row	~.handler.people	<hole>	pool:io	inherited
-row	~.handler.roles	__lib_dna__core___roles__RecordRoles	pool:io	inherited
-row	~.handler.roles.git	__lib_dna__core___memory_record__RecordJournal	pool:io	inherited
-row	~.handler.roles.git.signer	__lib_dna__core___memory_record__RecordSigner	pool:io	inherited
-row	~.handler.roles.git.store	__lib_dna__core___memory_record__PqRecord	pool:io	inherited
-row	~.handler.roles.git.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.git.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.roles.git.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.roles.git.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
-row	~.handler.web	WebAssets	pool:io	inherited
-row	~.relay	__StdIoTcpRelay	pool:io	inherited
+shared	Head@literal2.srv	__StdHttpServer #899b7cff
 -- dynamic	sites in api
 dynamic	CommandWire	on pool:io
 dynamic	ContextWire	on pool:io
@@ -16087,6 +16043,7 @@ hole	PracticeReviewHead@literal2.srv.handler.definitions	reuse `definitions`
 hole	PracticeReviewHead@literal2.srv.handler.definitions	unresolved declaration `__lib_dna__operations___definitions__WorkflowCatalogProvider`
 hole	PracticeReviewHead@literal2.srv.handler.people	reuse `people`
 hole	PracticeReviewHead@literal2.srv.handler.people	unresolved declaration `__lib_dna__api___people__PeopleProvider`
+hole	PracticeReviewHead@literal2.srv.handler.auth	unenumerable initializer
 hole	PracticeReviewHead@literal2.commands.admission.provider	reuse `commands`
 hole	PracticeReviewHead@literal2.commands.admission.provider	unresolved declaration `__lib_dna__api___commands__CommandProvider`
 hole	PracticeReviewHead@literal2.commands.knowledge.provider	reuse `knowledge_commands`
@@ -16099,7 +16056,6 @@ row	PracticeReviewHead@literal1	PracticeReviewHead	main	default
 row	PracticeReviewHead@literal2	PracticeReviewHead	main	default
 row	PracticeReviewHead@literal2.bearer	__lib_dna__api___bearer__LaunchBearer	main	default
 row	__lib_dna__api___http__Http@main1	__lib_dna__api___http__Http	main	default
-dynamic	__StdSecretCredential	on pool:io	in ui
 shared	PracticeReviewHead@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal1.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
@@ -16108,100 +16064,13 @@ row	~	__lib_dna__api___bearer__OidcBearer	main	default
 row	~.auth	__lib_dna__ui___main__Ui	main	inherited
 shared	PracticeReviewHead@literal1.commands	__lib_dna__api___commands__Commands #653e4c7d
 shared	PracticeReviewHead@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
--- PracticeReviewHead@literal1.srv	__StdHttpServer
-row	~	__StdHttpServer	pool:io	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:io	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
-row	~.conns.handler	__StdHttpResponder	pool:io	inherited
-row	~.conns.handler.handler	__lib_dna__api___main__Api	pool:io	inherited
-row	~.handler	__lib_dna__api___main__Api	pool:io	inherited
-row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
-row	~.handler.definitions	<hole>	pool:io	inherited
-row	~.handler.knowledge	__lib_dna__api___knowledge_memory__LocalKnowledge	pool:io	inherited
-row	~.handler.knowledge.memory	__lib_dna__core___memory_spine__Memory	pool:io	inherited
-row	~.handler.knowledge.memory.leases	__lib_dna__core___memory_spine__MemoryLeases	pool:io	inherited
-row	~.handler.knowledge.memory.leases.store	__lib_dna__core___memory_ledger__PqLeaseStore	pool:io	inherited
-row	~.handler.knowledge.memory.leases.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.knowledge.memory.leases.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.knowledge.memory.ledger	__lib_dna__core___memory_spine__MemoryLedger	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.leases	__lib_dna__core___memory_ledger__PqLeaseStore	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.leases.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.leases.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store	__lib_dna__core___memory_ledger__PqLedger	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.writers	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.knowledge.store	__lib_dna__core___memory_store__Pq	pool:io	inherited
-row	~.handler.knowledge.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.knowledge.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.organization	__lib_dna__organization_source___organization_source__OrganizationSource	pool:io	inherited
-row	~.handler.people	<hole>	pool:io	inherited
-row	~.handler.roles	__lib_dna__core___roles__RecordRoles	pool:io	inherited
-row	~.handler.roles.git	__lib_dna__core___memory_record__RecordJournal	pool:io	inherited
-row	~.handler.roles.git.signer	__lib_dna__core___memory_record__RecordSigner	pool:io	inherited
-row	~.handler.roles.git.store	__lib_dna__core___memory_record__PqRecord	pool:io	inherited
-row	~.handler.roles.git.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.git.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.roles.git.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.roles.git.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
-row	~.handler.web	__lib_dna__api___web__WebAssets	pool:io	inherited
-row	~.relay	__StdIoTcpRelay	pool:io	inherited
+shared	PracticeReviewHead@literal1.srv	__StdHttpServer #f02629a8
 shared	PracticeReviewHead@literal2.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal2.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal2.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
 shared	PracticeReviewHead@literal2.commands	__lib_dna__api___commands__Commands #653e4c7d
 shared	PracticeReviewHead@literal2.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
--- PracticeReviewHead@literal2.srv	__StdHttpServer
-row	~	__StdHttpServer	pool:io	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:io	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
-row	~.conns.handler	__StdHttpResponder	pool:io	inherited
-row	~.conns.handler.handler	__lib_dna__api___main__Api	pool:io	inherited
-row	~.handler	__lib_dna__api___main__Api	pool:io	inherited
-row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
-row	~.handler.auth.exchange	__lib_dna__ui___main__CodeExchange	pool:io	inherited
-row	~.handler.auth.pending	__lib_dna__ui___main__PendingSignIns	pool:io	inherited
-row	~.handler.auth.sessions	__lib_dna__ui___main__Sessions	pool:io	inherited
-row	~.handler.definitions	<hole>	pool:io	inherited
-row	~.handler.knowledge	__lib_dna__api___knowledge_memory__LocalKnowledge	pool:io	inherited
-row	~.handler.knowledge.memory	__lib_dna__core___memory_spine__Memory	pool:io	inherited
-row	~.handler.knowledge.memory.leases	__lib_dna__core___memory_spine__MemoryLeases	pool:io	inherited
-row	~.handler.knowledge.memory.leases.store	__lib_dna__core___memory_ledger__PqLeaseStore	pool:io	inherited
-row	~.handler.knowledge.memory.leases.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.knowledge.memory.leases.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.knowledge.memory.ledger	__lib_dna__core___memory_spine__MemoryLedger	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.leases	__lib_dna__core___memory_ledger__PqLeaseStore	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.leases.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.leases.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store	__lib_dna__core___memory_ledger__PqLedger	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.knowledge.memory.ledger.store.writers	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.knowledge.store	__lib_dna__core___memory_store__Pq	pool:io	inherited
-row	~.handler.knowledge.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.knowledge.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.organization	__lib_dna__organization_source___organization_source__OrganizationSource	pool:io	inherited
-row	~.handler.people	<hole>	pool:io	inherited
-row	~.handler.roles	__lib_dna__core___roles__RecordRoles	pool:io	inherited
-row	~.handler.roles.git	__lib_dna__core___memory_record__RecordJournal	pool:io	inherited
-row	~.handler.roles.git.signer	__lib_dna__core___memory_record__RecordSigner	pool:io	inherited
-row	~.handler.roles.git.store	__lib_dna__core___memory_record__PqRecord	pool:io	inherited
-row	~.handler.roles.git.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.git.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.roles.git.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.roles.git.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
-row	~.handler.web	__lib_dna__api___web__WebAssets	pool:io	inherited
-row	~.relay	__StdIoTcpRelay	pool:io	inherited
+shared	PracticeReviewHead@literal2.srv	__StdHttpServer #f02629a8
 -- dynamic	sites in api
 dynamic	__StdBytesBytesBuilder	on main|pool:commands|pool:io
 dynamic	__StdIoTcpStream	on pool:io
@@ -18991,6 +18860,32 @@ row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
 row	~.handler.web	__lib_dna__api___web__WebAssets	pool:io	inherited
 row	~.relay	__StdIoTcpRelay	pool:io	inherited
 
+== shared __StdHttpServer #899b7cff
+row	~	__StdHttpServer	pool:io	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:io	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
+row	~.conns.handler	__StdHttpResponder	pool:io	inherited
+row	~.conns.handler.handler	Api	pool:io	inherited
+row	~.handler	Api	pool:io	inherited
+row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
+row	~.handler.definitions	<hole>	pool:io	inherited
+row	~.handler.knowledge	<hole>	pool:io	inherited
+row	~.handler.organization	__lib_dna__organization_source___organization_source__OrganizationSource	pool:io	inherited
+row	~.handler.people	<hole>	pool:io	inherited
+row	~.handler.roles	__lib_dna__core___roles__RecordRoles	pool:io	inherited
+row	~.handler.roles.git	__lib_dna__core___memory_record__RecordJournal	pool:io	inherited
+row	~.handler.roles.git.signer	__lib_dna__core___memory_record__RecordSigner	pool:io	inherited
+row	~.handler.roles.git.store	__lib_dna__core___memory_record__PqRecord	pool:io	inherited
+row	~.handler.roles.git.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
+row	~.handler.roles.git.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
+row	~.handler.roles.git.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
+row	~.handler.roles.git.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
+row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	inherited
+row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
+row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
+row	~.handler.web	WebAssets	pool:io	inherited
+row	~.relay	__StdIoTcpRelay	pool:io	inherited
+
 == shared __StdHttpServer #969ca977
 row	~	__StdHttpServer	pool:web	entry	off owner
 row	~.conns	__StdIoTcpConnections	pool:web	inherited
@@ -19026,6 +18921,50 @@ row	~.conns.handler	__StdHttpResponder	pool:io	inherited
 row	~.conns.handler.handler	__lib_dna__oidc___stub__StubIssuer	pool:io	inherited
 row	~.handler	__lib_dna__oidc___stub__StubIssuer	pool:io	inherited
 row	~.handler.codes	__lib_dna__oidc___stub__IssuedCodes	pool:io	inherited
+row	~.relay	__StdIoTcpRelay	pool:io	inherited
+
+== shared __StdHttpServer #f02629a8
+row	~	__StdHttpServer	pool:io	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:io	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
+row	~.conns.handler	__StdHttpResponder	pool:io	inherited
+row	~.conns.handler.handler	__lib_dna__api___main__Api	pool:io	inherited
+row	~.handler	__lib_dna__api___main__Api	pool:io	inherited
+row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
+row	~.handler.definitions	<hole>	pool:io	inherited
+row	~.handler.knowledge	__lib_dna__api___knowledge_memory__LocalKnowledge	pool:io	inherited
+row	~.handler.knowledge.memory	__lib_dna__core___memory_spine__Memory	pool:io	inherited
+row	~.handler.knowledge.memory.leases	__lib_dna__core___memory_spine__MemoryLeases	pool:io	inherited
+row	~.handler.knowledge.memory.leases.store	__lib_dna__core___memory_ledger__PqLeaseStore	pool:io	inherited
+row	~.handler.knowledge.memory.leases.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
+row	~.handler.knowledge.memory.leases.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
+row	~.handler.knowledge.memory.ledger	__lib_dna__core___memory_spine__MemoryLedger	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.leases	__lib_dna__core___memory_ledger__PqLeaseStore	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.leases.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.leases.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.store	__lib_dna__core___memory_ledger__PqLedger	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
+row	~.handler.knowledge.memory.ledger.store.writers	__lib_dna__core___journal__Authors	pool:io	inherited
+row	~.handler.knowledge.store	__lib_dna__core___memory_store__Pq	pool:io	inherited
+row	~.handler.knowledge.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
+row	~.handler.knowledge.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
+row	~.handler.organization	__lib_dna__organization_source___organization_source__OrganizationSource	pool:io	inherited
+row	~.handler.people	<hole>	pool:io	inherited
+row	~.handler.roles	__lib_dna__core___roles__RecordRoles	pool:io	inherited
+row	~.handler.roles.git	__lib_dna__core___memory_record__RecordJournal	pool:io	inherited
+row	~.handler.roles.git.signer	__lib_dna__core___memory_record__RecordSigner	pool:io	inherited
+row	~.handler.roles.git.store	__lib_dna__core___memory_record__PqRecord	pool:io	inherited
+row	~.handler.roles.git.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
+row	~.handler.roles.git.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
+row	~.handler.roles.git.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
+row	~.handler.roles.git.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
+row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	inherited
+row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
+row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
+row	~.handler.web	__lib_dna__api___web__WebAssets	pool:io	inherited
 row	~.relay	__StdIoTcpRelay	pool:io	inherited
 
 == shared __StdHttpServer #f0b4fa8d

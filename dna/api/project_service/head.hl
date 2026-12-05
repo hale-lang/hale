@@ -758,7 +758,7 @@ locus Head {
     fn organism_face(req: std::http::Request, path: String, person: String) -> std::http::Response {
         let launched = len(self.cfg.token) > 0
             && api::token_matches(
-                dna::cookie_value(std::http::header(req, "Cookie"), "dna_local"),
+                self.auth.cookie(req, "local"),
                 self.cfg.token,
             );
         let signed_in = self.cfg.principal_mode == "oidc" && len(person) > 0;
@@ -1638,7 +1638,7 @@ locus Head {
             }
             // Signing in is for the person who started the head: the URL it
             // printed carries a launch token (0600 in its state directory),
-            // which opens `/` once and sets the dna_local cookie; only a
+            // which opens `/` once and sets the head's `local` cookie; only a
             // browser carrying it may start or finish a sign-in, so another
             // account on this machine cannot sign in through the loopback
             // provider as the person it signs in
@@ -1654,11 +1654,15 @@ locus Head {
                 }
                 return ui::redirect(
                     "/auth/login",
-                    "dna_local=" + self.cfg.token + "; HttpOnly; SameSite=Lax; Path=/",
+                    self.auth.set_cookie(
+                        "local",
+                        self.cfg.token,
+                        "HttpOnly; SameSite=Lax; Path=/",
+                    ),
                 );
             }
             let launched = api::token_matches(
-                dna::cookie_value(std::http::header(req, "Cookie"), "dna_local"),
+                self.auth.cookie(req, "local"),
                 self.cfg.token,
             );
             if (path == "/auth/login" || path == "/auth/callback") && !launched {
@@ -1686,12 +1690,12 @@ locus Head {
                 return self.auth.finish_sign_in(
                     code.text,
                     state.text,
-                    dna::cookie_value(std::http::header(req, "Cookie"), "dna_signin"),
+                    self.auth.cookie(req, "signin"),
                 );
             }
             if path == "/auth/logout" {
                 self.auth.end_session(req);
-                return ui::redirect("/auth/login", "dna_session=; Max-Age=0; Path=/");
+                return ui::redirect("/auth/login", self.auth.clear_cookie("session", "/"));
             }
             // a service — a program with no person behind it — presents
             // its token (the issuer's `client_credentials` grant) as a
@@ -1786,11 +1790,15 @@ locus Head {
                 if len(given) > 0 {
                     return ui::redirect(
                         "/",
-                        "dna_local=" + self.cfg.token + "; HttpOnly; SameSite=Strict; Path=/",
+                        self.auth.set_cookie(
+                            "local",
+                            self.cfg.token,
+                            "HttpOnly; SameSite=Strict; Path=/",
+                        ),
                     );
                 }
                 if !api::token_matches(
-                    dna::cookie_value(std::http::header(req, "Cookie"), "dna_local"),
+                    self.auth.cookie(req, "local"),
                     self.cfg.token,
                 ) {
                     return self.error(
@@ -1814,14 +1822,14 @@ locus Head {
                 let sent = std::http::header(req, "X-Hale-Token");
                 if !api::token_matches(sent, self.cfg.token)
                     && !api::token_matches(
-                        dna::cookie_value(std::http::header(req, "Cookie"), "dna_local"),
+                        self.auth.cookie(req, "local"),
                         self.cfg.token,
                     )
                 {
                     return self.error(
                         401,
                         "unauthenticated",
-                        "a mutation carries the launch token: the dna_local cookie the head's URL set, or X-Hale-Token",
+                        "a mutation carries the launch token: the cookie the head's URL set, or X-Hale-Token",
                         false,
                     );
                 }
