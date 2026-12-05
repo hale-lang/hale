@@ -8,7 +8,6 @@
 // spells the store: the one implementation is `dna::MemoryRecord`.
 
 import "../core" as dna;
-import "../organization_runtime" as org_runtime;
 
 const JOURNAL: String = "journal";
 
@@ -24,7 +23,7 @@ fn write_text(path: String, text: String) -> Bool fallible(IoError) {
 }
 
 fn record_head(root: String) -> dna::Head {
-    let authority = org_runtime::HostAuthority { root: root };
+    let authority = dna::HostAuthority { root: root };
     return authority.record_head();
 }
 
@@ -41,19 +40,19 @@ fn genome_remote(repo: String) -> String {
 // record's key for the organism's parts, a key the record enrolled for a
 // person — `hale dna signers`, GH #1590).
 fn trust_mode(root: String) -> String {
-    let authority = org_runtime::HostAuthority { root: root };
+    let authority = dna::HostAuthority { root: root };
     return authority.trust();
 }
 
 // GH #664: the organization this clone's body is (`git config dna.owner`,
 // the name of its `organization` node, GH #1123), "" when unnamed.
 fn owner_here(root: String) -> String {
-    let authority = org_runtime::HostAuthority { root: root };
+    let authority = dna::HostAuthority { root: root };
     return authority.owner();
 }
 // Whether this body is one of a shared record's: it names its organization.
 fn shared_here(root: String) -> Bool {
-    let authority = org_runtime::HostAuthority { root: root };
+    let authority = dna::HostAuthority { root: root };
     return authority.shared();
 }
 // GH #1123: the graph's ownership, read from memory as the head reads it
@@ -160,7 +159,7 @@ fn ownership_note(root: String, to: String) -> String {
 }
 
 fn row_verified(root: String, sha: String) -> Bool {
-    let authority = org_runtime::HostAuthority { root: root };
+    let authority = dna::HostAuthority { root: root };
     return authority.row_verified(sha);
 }
 
@@ -585,7 +584,7 @@ const HOST_TICK: Duration = 1s;
 // The body fence stops the organism this many seconds before the lease
 // it could last prove expires; another body can take the lease only once
 // it has expired.
-const FENCE_MARGIN: Int = org_runtime::FENCE_MARGIN;
+const FENCE_MARGIN: Int = dna::FENCE_MARGIN;
 
 type BodyLease {
     ok: Bool = true; // false: the remote could not be read (a partition)
@@ -609,12 +608,12 @@ fn body_holder(root: String) -> String {
 // shared record (`owner/<owner>`), `body` when the organization is the
 // one owner. Its token is the epoch every write the body makes carries.
 fn store_lease_key(root: String) -> String {
-    let authority = org_runtime::HostAuthority { root: root };
+    let authority = dna::HostAuthority { root: root };
     return authority.lease_key();
 }
 
 fn body_lease_from_store(repo: String, memory: dna::Memory) -> BodyLease {
-    let authority = org_runtime::HostAuthority { root: repo };
+    let authority = dna::HostAuthority { root: repo };
     let l = authority.store_lease(memory.leases);
     return BodyLease {
         ok: l.ok,
@@ -629,7 +628,7 @@ fn body_lease_from_store(repo: String, memory: dna::Memory) -> BodyLease {
 // The lease as memory has it; `ok` false when memory could not be
 // reached. `sha` carries the token.
 fn body_lease_read(repo: String, memory: dna::Memory) -> BodyLease {
-    let authority = org_runtime::HostAuthority { root: repo };
+    let authority = dna::HostAuthority { root: repo };
     let l = authority.body_lease(memory.leases);
     return BodyLease {
         ok: l.ok,

@@ -15,7 +15,7 @@ type OrganizationLaunchBasis {
 locus OrganizationLaunchSource {
     params { root: String = ""; }
     fn basis(id: String) -> OrganizationLaunchBasis {
-        let authority = HostAuthority { root: self.root };
+        let authority = dna::HostAuthority { root: self.root };
         let j = dna::RecordJournal { repo: self.root };
         let view = ops::OrganizationProjection { };
         let application = ops::OrganizationApplication { };
@@ -79,7 +79,7 @@ locus OrganizationLaunchSource {
             && a.applied_event_id == b.applied.digest && a.restart_event_id == b.handoff.digest;
     }
     fn fact(kind: String, id: String) -> dna::Event {
-        let authority = HostAuthority { root: self.root };
+        let authority = dna::HostAuthority { root: self.root };
         let j = dna::RecordJournal { repo: self.root };
         let codec = dna::OrganizationSourceRequestCodec { };
         let e = codec.fact(j, kind, id);
@@ -105,7 +105,7 @@ locus OrganizationLaunchSource {
         return OrganizationProcess { pid: std::str::parse_int(raw) or - 1, dir: dir, name: "org" };
     }
     fn scope(a: dna::OrganizationLaunchAttempt, leases: dna::MemoryLeases) -> Bool {
-        let authority = HostAuthority { root: self.root };
+        let authority = dna::HostAuthority { root: self.root };
         let codec = dna::OrganizationLaunchCodec { }; let process = identity::Identity { };
         if !codec.valid(a)
             || a.source_owner != authority.owner()
@@ -118,7 +118,7 @@ locus OrganizationLaunchSource {
             && lease.present
             && lease.holder == a.body_holder
             && lease.token == a.body_token
-            && lease.expires > std::time::now() + FENCE_MARGIN;
+            && lease.expires > std::time::now() + dna::FENCE_MARGIN;
     }
     fn live(
         a: dna::OrganizationLaunchAttempt,
