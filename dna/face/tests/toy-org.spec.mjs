@@ -25,22 +25,23 @@ test.describe('the toy org', () => {
         headers: { 'Content-Type': 'application/json', 'X-Hale-Command': '1' }, body: JSON.stringify({ call: 'Org', payload: { limit: 50 } }) });
       return JSON.parse((await res.json()).positions);
     }, service.apiPath);
-    for (const [name, under, , holders] of TOY_POSITIONS) {
+    for (const [name, under, charter, holders] of TOY_POSITIONS) {
       const p = org.find(x => x.id === 'position:' + name);
       expect(p, name).toBeTruthy();
       expect(p.under, name).toBe(under ? 'position:' + under : '');
       expect([...p.holders].sort(), name).toEqual([...holders].sort());
+      // its charter is in force, so it can be filled
+      expect(p.charter, name).toBe(charter);
     }
 
     await openToyTasks(page, service);
     // the face read the record before the tasks were opened: read it again
     await page.goto(service.url('board'));
     await page.reload();
-    await page.getByRole('button', { name: 'Everyone\'s' }).click();
     const lane = name => page.getByRole('listitem', { name });
     const count = end => TOY_TASKS.filter(t => t[2] === end).length;
-    await expect(lane('To do').locator('.card')).toHaveCount(count('open'));
-    await expect(lane('In progress').locator('.card')).toHaveCount(count('taken'));
+    await expect(lane('To do').locator('.card.task')).toHaveCount(count('open'));
+    await expect(lane('Doing').locator('.card.task')).toHaveCount(count('taken'));
     for (const [outcome, , end] of TOY_TASKS) {
       if (end === 'done') await expect(lane('Done')).toContainText(outcome);
     }

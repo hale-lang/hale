@@ -45,9 +45,15 @@ with `test.use`:
   prototype models: Board (you), Lead, Reviewer (two people), two
   Engineers, Ops, and a vacant Designer, its charters and what sits under
   what, landed as graph rows before the head starts, with the head's own
-  person mapped to `you`. The agents (Ada, Rex) are `agent:<name>` holders.
+  person mapped to `you`, and its charters in force through a founding
+  amendment's rows (a hold sits on a mandated position). With `composed`,
+  the head's grant names `you`. The agents (Ada, Rex) are `agent:<name>` holders.
   `openToyTasks(page, service)` opens its dozen tasks through the head's
   task commands from the signed-in page, some taken and done by you.
+  `amendToyOrg(page, service)`, through the composed head, states its
+  definitions (Change request, Bug) and puts Sam on the Board in one
+  amendment, opens tasks that run them, and leaves Kim's fill of the
+  Designer waiting for Sam's verdict.
 - `recordCount`: how many practices the writer seeds.
 - `knowledge`, `organization`, `definitions`, `workflows`, `commandAdapter`:
   the provider lanes (`HALE_FACE_KNOWLEDGE_BIN`, …), each skipped when its
@@ -62,17 +68,29 @@ mutation.
 - `organization.spec.mjs`: the chart draws the record's seated positions with
   their holders, the inspector shows a position and its mandate state, an
   unknown id selects nothing, and reading writes nothing.
-- `board.spec.mjs`: a pending Review needs a verdict and a settled one is
-  settled, a card opens its Review with its question, the handed Tasks column
-  says why it is empty on a head that cannot read the Ledger.
-- `tasks.spec.mjs`: a Task opened for a position, taken, updated, handed to
-  another position and back, and marked done, one command each, on the
-  board without a reload; a Task for a position the chart does not state is
-  refused; adding a position with its holder is one `BatchApply`, shown as
-  proposed at once with its Review under In review. It needs memory through
-  the Knowledge fixture program (`HALE_FACE_KNOWLEDGE_BIN`), and the chart
-  case the composed head (`HALE_NATIVE_COMMAND_API`); each is skipped
-  without them.
+- `board.spec.mjs`: a pending Review awaits a verdict and a settled one is
+  done, a card opens its Review with its question, the To do lane says why
+  it is empty on a head that cannot read the Ledger; with the composed head,
+  a task running a definition an amendment states moves step by step, its
+  bar and steps following, and its verdict is barred to the one who did its
+  work, who is told why, the task saying it is stuck.
+- `tasks.spec.mjs`: a one-off opened for a position, taken ("Taken by
+  You"), handed back, taken again and done, one command each, on the board
+  without a reload, its steps saying who did each as which position; one at
+  a vacant position is stuck and says why; the whose, by-position and
+  search filters; a task for a position the chart does not state is
+  refused. It needs memory through the Knowledge fixture program
+  (`HALE_FACE_KNOWLEDGE_BIN`), and is skipped without it.
+- `amendments.spec.mjs`: a selected position's changes add steps to a
+  draft the head checks with `BatchPreview` (a read: nothing is written),
+  a step comes out, the draft is discarded; with the composed head
+  (`HALE_NATIVE_COMMAND_API`), a new position with its holder applies at
+  once as one `Amend`, and on the toy org, once the Board has a second
+  person, the next amendment waits for that person's verdict, listed with
+  its deciders and outlined on the chart, and on the board a task awaiting
+  a verdict that is not its asker's to give. Before each is sent, the draft
+  shows the head's verdict (`AmendmentPreview`): applies directly, goes to
+  review with who decides, or, for the same steps proposed again, refused.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.

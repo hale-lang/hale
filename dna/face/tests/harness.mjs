@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isolatedEnvironment, boundedNative, memoryOwner, launchToken, graftEnvironment, ensureHabitat, graft } from './environment.mjs';
 import { seatGraph, seatRecord, statePositions, unseatGraph } from './record-seats.mjs';
-import { seatToyOrg } from './toy-org.mjs';
+import { YOU, seatToyOrg } from './toy-org.mjs';
 import { recordState, ledgerRows } from './record-memory.mjs';
 import { freePorts, commandsAnnounced } from './command-wire.mjs';
 
@@ -161,7 +161,7 @@ export const test = base.extend({
         const policy = path.join(root, '.hale/authority.json');
         await mkdir(path.dirname(policy), { recursive: true });
         await writeFile(policy, JSON.stringify({ format: 'dna.practice-review-authority/1', application_id: JSON.parse(await readFile(path.join(root, 'fixture.json'), 'utf8')).application,
-          grants: [{ mode: 'local', name: env.USER, authority: 'board', practice_propose: true, review_verdict: true, recover: true }] }));
+          grants: [{ mode: 'local', name: toyOrg ? YOU : env.USER, authority: 'board', practice_propose: true, review_verdict: true, recover: true }] }));
         env.HALE_DNA_COMMAND_POLICY = policy;
       }
       const data = JSON.parse(await readFile(path.join(root, 'fixture.json'), 'utf8'));
