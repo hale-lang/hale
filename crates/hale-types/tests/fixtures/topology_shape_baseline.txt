@@ -1356,6 +1356,7 @@ crates/hale-codegen/tests/portable_subset.rs#0 538b1364817465e5
 crates/hale-codegen/tests/portable_subset.rs#1 24d144539c4d28a6
 crates/hale-codegen/tests/portable_subset.rs#10 1f1631407be445d5
 crates/hale-codegen/tests/portable_subset.rs#11 d4275fdcef4d5b13
+crates/hale-codegen/tests/portable_subset.rs#12 d4275fdcef4d5b13
 crates/hale-codegen/tests/portable_subset.rs#2 f21fbc665a9c2254
 crates/hale-codegen/tests/portable_subset.rs#3 d4275fdcef4d5b13
 crates/hale-codegen/tests/portable_subset.rs#4 d4275fdcef4d5b13

@@ -512,7 +512,16 @@ fn __std_crypto_xchacha20poly1305_seal(
     if len(nonce) != 24 {
         fail CryptoError { kind: "xchacha20poly1305_seal", detail: "the nonce is not 24 bytes" };
     }
-    return key.__seal(nonce, plaintext, ad);
+    let sealed = key.__seal(nonce, plaintext, ad);
+    // the ciphertext and its tag, or nothing: a result of any other length
+    // is the runtime's allocation failing, never a sealed message
+    if len(sealed) != len(plaintext) + 16 {
+        fail CryptoError {
+            kind: "xchacha20poly1305_seal",
+            detail: "the sealed message could not be allocated",
+        };
+    }
+    return sealed;
 }
 
 /// XChaCha20-Poly1305 decryption: the plaintext of `sealed` (ciphertext

@@ -254,6 +254,24 @@ const PROGRAMS: &[(&str, Entry, &str)] = &[
         }
         "#,
     ),
+    // #2302 review: Argon2id's work area is reused on wasm32, whose `free`
+    // reclaims nothing: 70 checks of 64 MiB in one instance stay within
+    // wasm32's 4 GiB, where an area a call (4.4 GiB) would not.
+    (
+        "monocypher_argon2_reuse",
+        Entry::Main,
+        r#"
+        fn main() {
+            let mut i = 0;
+            let mut tag = b"";
+            while i < 70 {
+                tag = std::crypto::argon2id_with(b"password", b"saltsalt", b"", b"", 65536, 1, 1, 32) or b"";
+                i = i + 1;
+            }
+            println("checks=", i, " tag=" + std::hex::encode(tag));
+        }
+        "#,
+    ),
     (
         "portable_stdlib",
         Entry::Main,

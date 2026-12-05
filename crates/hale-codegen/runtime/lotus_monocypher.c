@@ -119,6 +119,31 @@ void *lotus_blake2b(const void *key_b, const void *msg_b, int64_t size) {
  * passes 1..2^32-1, size 4..1024, a salt of at least 8 bytes, every
  * length below 2^32) or the work area (`memory_kib` KiB) cannot be
  * allocated. */
+/* Argon2id's work area. On wasm32 the bundled libc's `free` reclaims
+ * nothing (a bump allocator), so a fresh area per call would grow the
+ * module's memory by `memory_kib` KiB on every password check; there the
+ * one area is kept and reused while it is large enough (the module is
+ * single-threaded), wiped after each use. Natively each call takes its own
+ * area and frees it. */
+#if defined(__wasm__)
+static void *lotus_argon2_area;
+static size_t lotus_argon2_area_size;
+static void *lotus_argon2_work(size_t n) {
+    if (n > lotus_argon2_area_size) {
+        lotus_argon2_area = malloc(n);
+        lotus_argon2_area_size = lotus_argon2_area ? n : 0;
+    }
+    return lotus_argon2_area;
+}
+static void lotus_argon2_done(void *work, size_t n) { crypto_wipe(work, n); }
+#else
+static void *lotus_argon2_work(size_t n) { return malloc(n); }
+static void lotus_argon2_done(void *work, size_t n) {
+    crypto_wipe(work, n);
+    free(work);
+}
+#endif
+
 void *lotus_argon2id(const void *pass_b, const void *salt_b, const void *key_b, const void *ad_b,
                      int64_t memory_kib, int64_t passes, int64_t lanes, int64_t size) {
     const int64_t u32max = 0xffffffffLL;
@@ -130,7 +155,7 @@ void *lotus_argon2id(const void *pass_b, const void *salt_b, const void *key_b, 
     }
     if ((uint64_t)memory_kib > (uint64_t)SIZE_MAX / 1024u) return lotus_mono_empty();
     size_t work_bytes = (size_t)memory_kib * 1024u;
-    void *work = malloc(work_bytes);
+    void *work = lotus_argon2_work(work_bytes);
     if (!work) return lotus_mono_empty();
     uint8_t tag[1024];
     crypto_argon2_config config = {
@@ -152,8 +177,7 @@ void *lotus_argon2id(const void *pass_b, const void *salt_b, const void *key_b, 
         .ad_size = (uint32_t)lotus_mono_len(ad_b),
     };
     crypto_argon2(tag, (uint32_t)size, work, config, inputs, extras);
-    crypto_wipe(work, work_bytes);
-    free(work);
+    lotus_argon2_done(work, work_bytes);
     void *out = lotus_mono_blob(tag, size);
     crypto_wipe(tag, sizeof tag);
     return out;
