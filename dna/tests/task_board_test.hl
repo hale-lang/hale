@@ -232,6 +232,36 @@ fn main() {
         "the task's links: " + linked,
     );
     std::test::assert(dna::board_did_step(board.get("t1"), 0, "lee"), "lee did Implement");
+    // two positions, one task: whoever takes a later step wears only its hat
+    j.append(
+        j.revision(),
+        "task.opened",
+        "t9",
+        opened("Two hats", "change", d.steps, "position:eng"),
+    );
+    j.append(j.revision(), "task.step", "t9", act(0, "done", "", "ada", "position:eng"));
+    j.append(j.revision(), "task.step", "t9", act(1, "take", "", "kim", "position:reviewer"));
+    board.catch_up(j);
+    let t9 = board.get("t9");
+    std::test::assert(t9.step == 1 && t9.by == "kim", "kim took Review");
+    std::test::assert_eq_str(
+        dna::board_link_refusal(t9, 1, "kim", false),
+        "",
+        "kim links to the step she took",
+    );
+    std::test::assert(
+        std::str::contains(
+            dna::board_link_refusal(t9, 0, "kim", false),
+            "does not wear the hat of position:eng",
+        ),
+        "but not to Implement, eng's, which she neither holds nor did",
+    );
+    std::test::assert_eq_str(dna::board_link_refusal(t9, 0, "ada", false), "", "ada did Implement");
+    std::test::assert_eq_str(
+        dna::board_link_refusal(t9, 0, "lee", true),
+        "",
+        "a holder of eng may",
+    );
     std::test::assert(!dna::board_did_step(board.get("t1"), 0, "sam"), "sam did not");
     std::test::assert_eq_str(
         dna::task_linked_in("Fix the loop.\n\n" + dna::task_link_line("t1") + "\n"),
