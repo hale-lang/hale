@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        888,
-        892,
+        880,
+        884,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -282,7 +282,7 @@ fn api() {
         Commands::__rpc_row_1_40  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_1_46  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_1_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_1_57  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_12  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_24  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -291,7 +291,7 @@ fn api() {
         Commands::__rpc_row_2_40  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_2_46  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_2_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_2_57  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_12  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_24  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -300,7 +300,7 @@ fn api() {
         Commands::__rpc_row_3_40  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_3_46  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_3_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_3_57  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_seam_1  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_seam_2  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_seam_3  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
@@ -383,7 +383,6 @@ fn api() {
         solo_hand  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_hand_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_note  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        solo_open  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_take  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_write  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

@@ -1,7 +1,7 @@
 // The head's Task commands on a record with a Ledger (every record kept in
 // memory has one from its first rows, GH #1590): a Task's rows are the
 // Ledger's, and the head writes them there under its role, as
-// a leg's (`dna.task.create`, `dna.task.reassign`); a retirement lands its
+// a leg's (`dna.task.create`; `dna.task.reassign` is refused, GH #2274); a retirement lands its
 // transfers in the Ledger first and its own row in the record after them,
 // the rows `hale dna retire` writes there. Each is recovered by its
 // request, and read back over the record and its Ledger as one. Memory is
@@ -162,13 +162,12 @@ locus LedgerTaskCases {
             "an ask prepared at a head the record left is a stale subject",
         );
 
-        // ---- reassign: the move is the Ledger's row
+        // ---- reassign is no separate path (GH #2274): a task moves by
+        // `hand_task` under the one rule, and the head refuses the operation
         let capability = provider.capability(operator, "dna.task.reassign", "1");
         std::test::assert(
-            capability.available
-                && capability.authorized
-                && std::str::contains(capability.recipients, "bob"),
-            "the operator may move Tasks: " + capability.reason + " " + capability.recipients,
+            !capability.available || !capability.authorized,
+            "no one is offered a move: " + capability.reason,
         );
         let both = dna::RoutedJournal {
             record: dna::RecordJournal { repo: self.repo },
@@ -194,47 +193,17 @@ locus LedgerTaskCases {
         };
         let moved = provider.submit(operator, move);
         std::test::assert(
-            moved.ok
-                && moved.receipt.state == "succeeded"
-                && moved.receipt.task.state == "applied"
-                && moved.receipt.task.to == "bob",
-            "the move is admitted: " + moved.code,
+            !moved.ok && moved.code == "commands_unsupported",
+            "the move is refused: " + moved.code,
         );
         std::test::assert_eq_int(
             self.ledger_rows("task.reassigned", "t1"),
-            1,
-            "one task.reassigned row, in the Ledger",
-        );
-        std::test::assert(
-            provider.lookup(operator, "move-1").ok && provider.submit(operator, move).ok,
-            "recovered, and a retry is its lookup",
-        );
-        std::test::assert_eq_int(self.ledger_rows("task.reassigned", "t1"), 1, "still one row");
-        std::test::assert_eq_str(
-            provider.submit(operator, move).receipt.task.event_id,
-            moved.receipt.task.event_id,
-            "the same row",
-        );
-        let aba = ops::GovernanceCommand {
-            request_id: "move-2",
-            operation: "dna.task.reassign",
-            application_id: app,
-            target_kind: "dna.task",
-            target_id: "t1",
-            subject_digest: subject.assignment_digest,
-            expected_assignee: "alice",
-            new_assignee: "charlie",
-        };
-        std::test::assert_eq_str(
-            provider.submit(operator, aba).code,
-            "stale_subject",
-            "a move prepared against the old assignment is a stale subject",
+            0,
+            "and no task.reassigned row lands",
         );
 
-        // ---- a race: two moves of t3 validated over the same Ledger. The
-        // fence is the Ledger revision a move was validated over: one that
-        // landed since makes the other's append stale, and the next attempt
-        // validates it again, against where the Task is now
+        // ---- the Ledger's fence: a row validated over a revision another
+        // landed past is stale, so of two writers at one fence one lands
         self.hand("t3", "alice");
         let racing = dna::MemoryLedger { repo: self.repo, dsn_env: "HALE_DNA_MEMORY_DSN_OWNER" };
         let snapshot = dna::RoutedJournal {
@@ -242,63 +211,43 @@ locus LedgerTaskCases {
             ledger: racing,
         };
         let fence = provider.ledger_fence(snapshot, racing);
-        let seen = ops::TaskProjection {
-            j: snapshot,
-            visibility: ops::Queries { j: snapshot, routed: true },
-            routed: true,
-        };
-        std::test::assert(
-            seen.load() && seen.task_of("t3").assignee == "alice",
-            "t3 is alice's, as both moves read it",
+        let first = provider.land_ledger_row_at(
+            fence,
+            racing,
+            dna::Row {
+                kind: "knowledge.consulted",
+                entity: "fence-probe",
+                author: "operator",
+                body: "{}",
+            },
+            "race-first",
         );
-        let held = seen.task_of("t3");
-        let to_bob = ops::GovernanceCommand {
-            request_id: "race-bob",
-            operation: "dna.task.reassign",
-            application_id: app,
-            target_kind: "dna.task",
-            target_id: "t3",
-            subject_digest: held.assignment_digest,
-            expected_assignee: "alice",
-            new_assignee: "bob",
-        };
-        let to_charlie = ops::GovernanceCommand {
-            request_id: "race-charlie",
-            operation: "dna.task.reassign",
-            application_id: app,
-            target_kind: "dna.task",
-            target_id: "t3",
-            subject_digest: held.assignment_digest,
-            expected_assignee: "alice",
-            new_assignee: "charlie",
-        };
-        std::test::assert(provider.submit(operator, to_bob).ok, "alice to bob lands first");
+        std::test::assert(first.ok, "the first row at the fence lands: " + first.error);
         let late = provider.land_ledger_row_at(
             fence,
             racing,
-            dna::Row { kind: "task.reassigned", entity: "t3", author: "operator", body: "{}" },
-            "race-charlie-raw",
+            dna::Row {
+                kind: "knowledge.consulted",
+                entity: "fence-probe",
+                author: "operator",
+                body: "{}",
+            },
+            "race-second",
         );
         std::test::assert(
             !late.ok && late.error == "stale",
             "a row fenced on the Ledger before it is stale: " + late.error,
         );
-        let refused = provider.submit(operator, to_charlie);
-        std::test::assert(
-            !refused.ok && refused.code == "stale_subject",
-            "validated again, alice to charlie names a move that is no longer there: "
-                + refused.code,
-        );
         std::test::assert_eq_int(
-            self.ledger_rows("task.reassigned", "t3"),
+            self.ledger_rows("knowledge.consulted", "fence-probe"),
             1,
-            "exactly one move of t3 landed",
+            "exactly one landed",
         );
 
-        // ---- retire: alice still holds t2; the transfer first, then the retirement
+        // ---- retire: alice still holds t1, t2 and t3; the transfers first, then the retirement
         let read = provider.retirement_read(operator, "alice");
         std::test::assert(
-            read.ok && read.authorized && read.plan.state == "active" && read.plan.transferred == 1,
+            read.ok && read.authorized && read.plan.state == "active" && read.plan.transferred == 3,
             "alice's retirement is planned over both memories: " + read.code,
         );
         let retire = ops::GovernanceCommand {
@@ -316,7 +265,7 @@ locus LedgerTaskCases {
             retired.ok
                 && retired.receipt.state == "succeeded"
                 && p.state == "applied"
-                && p.transferred == 1
+                && p.transferred == 3
                 && p.to == "charlie"
                 && p.event_id != "",
             "the retirement is admitted: " + retired.code + " " + p.state,
@@ -344,7 +293,7 @@ locus LedgerTaskCases {
         std::test::assert(
             recovered.ok
                 && recovered.receipt.person.event_id == p.event_id
-                && recovered.receipt.person.transferred == 1,
+                && recovered.receipt.person.transferred == 3,
             "recovered by its request: " + recovered.code,
         );
         std::test::assert(
@@ -364,7 +313,8 @@ locus LedgerTaskCases {
         std::test::assert(
             after.load()
                 && after.task_of("t2").assignee == "charlie"
-                && after.task_of("t1").assignee == "bob",
+                && after.task_of("t1").assignee == "charlie"
+                && after.task_of("t3").assignee == "charlie",
             "the Tasks read where they moved",
         );
         let gone = provider.retirement_read(operator, "alice");

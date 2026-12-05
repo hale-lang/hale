@@ -499,13 +499,6 @@ type TaskCreation {
     to: String = "";
     kind: String = "";
 }
-type TaskReassignment {
-    request_id: String = "";
-    task_id: String = "";
-    assignment_digest: String = "";
-    assignee: String = "";
-    to: String = "";
-}
 type PersonRetirement {
     request_id: String = "";
     person: String = "";
@@ -922,20 +915,6 @@ locus CommandAdmission {
                 outcome: t.outcome,
                 to: t.to,
                 ask_kind: t.kind,
-            },
-        );
-    }
-    fn reassign_task(t: TaskReassignment, ctx: std::api::Context) -> CommandReply {
-        return self.submit(
-            ctx,
-            CommandRequest {
-                request_id: t.request_id,
-                operation: "dna.task.reassign",
-                target_kind: "dna.task",
-                target_id: t.task_id,
-                subject_digest: t.assignment_digest,
-                expected_assignee: t.assignee,
-                new_assignee: t.to,
             },
         );
     }
@@ -1631,8 +1610,10 @@ locus CommandAdmission {
         if len(seat.who) == 0 {
             return task_act_refused("", "forbidden", "a Task is opened by a person of the record");
         }
-        if len(o.definition) > 0 { return self.open_on_board(o, seat); }
-        return solo_open(self.root, o, seat);
+        // GH #2274: every task runs a definition; none named is the one-off
+        let mut asked = o;
+        if len(asked.definition) == 0 { asked.definition = "one-off"; }
+        return self.open_on_board(asked, seat);
     }
     // GH #2274: a task running a definition, as `task.opened`.
     fn open_on_board(o: TaskOpen, seat: TaskSeat) -> TaskAct {
@@ -1890,9 +1871,6 @@ locus Commands {
     fn create_task(t: TaskCreation, ctx: std::api::Context) -> CommandReply {
         return self.admission.create_task(t, ctx);
     }
-    fn reassign_task(t: TaskReassignment, ctx: std::api::Context) -> CommandReply {
-        return self.admission.reassign_task(t, ctx);
-    }
     fn retire_person(p: PersonRetirement, ctx: std::api::Context) -> CommandReply {
         return self.admission.retire_person(p, ctx);
     }
@@ -2103,7 +2081,6 @@ api HeadCommands {
     rpc Commands::verdict requires: [reviewer];
     rpc Commands::propose_organization requires: [owner];
     rpc Commands::create_task;
-    rpc Commands::reassign_task requires: [owner];
     // The solo path (solo_tasks.hl): a person of the record opens a Task for
     // a position the chart states, takes one handed to nobody or to a
     // position they hold, posts updates, hands it to another position, and
