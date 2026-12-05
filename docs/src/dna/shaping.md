@@ -408,6 +408,7 @@ nothing proposed (--dry-run)
 | `close <pos>` | Closes `<pos>` and removes its holders and `reviews` edges; the positions under it move up, under what it sat under (`position:board` can never be closed). |
 | `move <pos> under <node>` | Moves `<pos>` under another node of the chart: the edge it unfolds from is retired and one from `<node>` added; its mandate, holders and `reviews` edges stay. A bare `<node>` names a position. Refused for the Board, for a node under `<pos>` itself, and when it is there already. |
 | `amend <pos> \| <text>` | Restates what `<pos>` keeps, the sentence the chart shows for it, keeping its equipment and fields; nothing else about it moves. |
+| `charter <pos> \| <text>` | Restates `<pos>`'s charter (its mandate); the latest stands. `amend` changes the sentence the chart shows, `charter` what the position decides. |
 | `set <pos> <field> [<value>]` | Sets a field of `<pos>`: `prompt` and `model` (the position's layer of a hat), `review two-person` (an amendment touching it needs a second person) or, on the Board, `agents approve` (an agent acting for a Board member counts as them). No value clears it. The chart lists each as `sets <pos> <field> <value>`. |
 | `expose seed:<name> as contract:<path>` | Declares that `seed:<name>` serves `contract:<path>`. |
 | `depend seed:<name> on contract:<path>` | Declares that `seed:<name>` consumes `contract:<path>`. |

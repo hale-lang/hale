@@ -5794,7 +5794,10 @@ The live half is memory's, projected from the record by the spine
   approved or refused as a whole: `open <name> [under <node>] |
   <charter>`, `fill <name> <holder>`, `vacate <name> <holder>`, `move
   <name> under <node>`, `close <name>` (the positions under it move up,
-  under what it sat under), `amend <name> | <text>`, `assign`/`unassign
+  under what it sat under), `amend <name> | <text>` (its text, the
+sentence the chart shows), `charter <name> | <text>` (its charter
+restated: the applied amendment states it as the position's mandate, and
+the latest stands), `assign`/`unassign
   <name> reviews <node>`, and `set <name> <field> [<value>]`, which sets
   a field of the position's node (no value clears it): `prompt` and
   `model` (its layer of a hat), `review` (`two-person`: an amendment
