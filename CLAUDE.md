@@ -94,16 +94,21 @@ so two shapes are invisible to it and land on whoever types
 
 **A pull request runs the compiler suites; the merge queue runs
 everything.** `scripts/ci-scope.sh <base> <head>` prints `prose=`,
-`dna=` and `cli=`. `dna` is true for a change under `dna/` or `iris/`,
+`dna=`, `cli=`, `assets=` and `face=`. `dna` is true for a change under `dna/`
+(but the face's browser parts, below) or `iris/`,
 the host code that runs them (`hale-dna`, `hale-iris`, hale-cli's dna,
 iris, fleet and mcp verbs, the generated API clients and its `dna_*`
 tests), the DNA suite and its
 support code, the workflows, `.config`, `scripts/` or the API contract
 programs. `cli` is true when `dna` is, or for a change to hale-cli and
-the crates only it builds, `tests/hale` or the workspace manifests. Both
-are true when the base is unknown or the diff empty. A PR runs the
-`dna` and `face` jobs only when `dna` is true, the `cli` jobs only when
-`cli` is, and never `parity` or `cross`: a compiler PR's checks are
+the crates only it builds, `tests/hale` or the workspace manifests. `face` is true
+when `dna` is, or for a change only to the face's browser app, browser
+tests, notes or npm manifests (`dna/face/web`, `dna/face/tests`,
+`dna/face/*.md`, `dna/face/package*.json`); the face's head code
+(`dna/face/service`, `standard`, `examples`, `start.sh`) stays a DNA
+path. All three are true when the base is unknown or the diff empty. A
+PR runs the `dna` job only when `dna` is true, the `face` jobs only when
+`face` is, the `cli` jobs only when `cli` is, and never `parity` or `cross`: a compiler PR's checks are
 `quick`, `codegen`, the sanitizers and the `hale fmt --check` gate in
 the codegen build. The merge queue runs the full suite on the merge
 group before anything reaches `main`, and `main`'s own push run is the

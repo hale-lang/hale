@@ -6,19 +6,23 @@
 # prints, on stdout, one line each:
 #   prose=true|false  every changed path is prose (docs, spec, notes, ...)
 #   dna=true|false    the diff touches DNA's own tree, the host code that
-#                     runs it, or what its jobs run: the DNA and face
-#                     jobs run on the pull request
+#                     runs it, or what its jobs run: the DNA job runs on
+#                     the pull request (and the face jobs: face is true)
 #   cli=true|false    the diff touches the cli family (hale-cli and the
 #                     crates only it builds, tests/hale, the manifests),
 #                     or dna is true: the cli jobs run on the pull request
 #   assets=true|false every changed path is README art: assets/ or the
 #                     root README.md, which nothing builds or tests; no
 #                     test job runs, on a pull request or in the queue
+#   face=true|false   the diff touches the face (dna/face's browser app,
+#                     its browser tests, its notes and npm manifests), or
+#                     dna is true: the face jobs run on the pull request;
+#                     a diff only there leaves dna false
 # Otherwise the merge queue and main's push run every job whatever these
 # say.
 #
 # Fails SAFE: an unusable base or head, or an empty diff, is
-# prose=false dna=true cli=true assets=false. The workflow redirects the
+# prose=false dna=true cli=true assets=false face=true. The workflow redirects the
 # output into $GITHUB_OUTPUT; run it by hand to see what a branch would
 # trigger.
 set -uo pipefail
@@ -26,7 +30,7 @@ set -uo pipefail
 base="${1:-}"
 head="${2:-HEAD}"
 
-verdict() { echo "prose=$1"; echo "dna=$2"; echo "cli=$3"; echo "assets=${4:-false}"; }
+verdict() { echo "prose=$1"; echo "dna=$2"; echo "cli=$3"; echo "assets=${4:-false}"; echo "face=${5:-true}"; }
 
 if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null \
   || ! git cat-file -e "$head^{commit}" 2>/dev/null; then
@@ -60,6 +64,12 @@ prose='^(README|AGENTS|CHANGELOG|CONTRIBUTING|LICENSE|SECURITY)|^(docs|spec|note
 # job on every PR before anything reaches main (2026-10-16).
 dna='^(dna|iris|\.github/workflows|\.config|scripts|tests/api-contract|tests/hale/api/client)/|^crates/(hale-dna|hale-iris)/|^crates/hale-cli/src/(dna/|api_gen/|dna\.rs$|iris\.rs$|fleet[a-z_]*\.rs$|mcp\.rs$)|^crates/hale-cli/tests/dna_'
 dna_suite='^crates/hale-cli/tests/(dna_native_suite\.rs|support/|fixtures/)'
+# The face alone (2026-12-05): its browser app, its browser tests, its
+# notes and its npm manifests. Only the face jobs exercise these, so a
+# diff only here runs them and not the DNA suite. The face's head code
+# (dna/face/service, standard, examples, start.sh) is a seed the DNA host
+# builds and embeds, and stays a DNA path.
+face='^dna/face/(web|tests)/|^dna/face/[^/]*\.md$|^dna/face/package(-lock)?\.json$'
 # Paths that run the cli jobs on a pull request (as does any DNA path):
 # hale-cli and the crates only it builds, the in-language suite the cli
 # jobs run (tests/hale), and the workspace manifests.
@@ -67,7 +77,8 @@ cli='^crates/(hale-cli|hale-lsp|hale-frontend|hale-ts-shim)/|^tests/hale/|^Cargo
 
 nonassets=$(printf '%s\n' "$changed" | grep -cvE "$assets" || true)
 nonprose=$(printf '%s\n' "$changed" | grep -cvE "$prose" || true)
-hit=$(printf '%s\n' "$changed" | grep -cE "$dna" || true)
+hit=$(printf '%s\n' "$changed" | grep -E "$dna" | grep -cvE "$face" || true)
+facehit=$(printf '%s\n' "$changed" | grep -cE "$face" || true)
 suite=$(printf '%s\n' "$changed" | grep -cE "$dna_suite" || true)
 clihit=$(printf '%s\n' "$changed" | grep -cE "$cli" || true)
 
@@ -77,4 +88,6 @@ if [ "${hit:-1}" -gt 0 ] || [ "${suite:-0}" -gt 0 ]; then d=true; fi
 c=$d
 if [ "${clihit:-1}" -gt 0 ]; then c=true; fi
 a=false; [ "${nonassets:-1}" -eq 0 ] && a=true
-verdict "$p" "$d" "$c" "$a"
+f=$d
+if [ "${facehit:-0}" -gt 0 ]; then f=true; fi
+verdict "$p" "$d" "$c" "$a" "$f"
