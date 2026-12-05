@@ -403,8 +403,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        1970,
-        1970,
+        1971,
+        1971,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -694,10 +694,12 @@ fn operations() {
     // what they call) read what its build does.
     pinned(
         "operations",
-        554,
+        552,
         574,
         "
+        AttemptCommandCodec::claim_kind  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         AttemptCommandCodec::graph_position  does={alloc}
+        AttemptCommandCodec::known_position  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         AttemptCommandCodec::receipts_ok  does={alloc}
         DefinitionCodec::field_allowed  does={alloc}
         DefinitionDrafts::recapture  does={syscall,block,env,alloc}

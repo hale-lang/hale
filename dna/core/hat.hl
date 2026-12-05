@@ -225,35 +225,11 @@ fn hat_knowledge_targets(
     return out + " " + position;
 }
 
-// The text of the record's graph node for an id ("" when none): the
-// latest `graph.node` row for it, a retirement taking it back.
-fn hat_node_text(j: Journal, id: String) -> String {
-    let mut out = "";
-    let mut i = 0;
-    while i < j.revision() {
-        let e = j.read(i);
-        if e.kind == "graph.node" && e.entity == id {
-            out = std::json::find_string_field(e.body, "text");
-        }
-        if e.kind == "graph.retired" && e.entity == id { out = ""; }
-        // GH #2274: a node an applied amendment restates or retires
-        let mut it = std::json::array_first(amendment_graph_rows(e));
-        while !it.done {
-            if std::json::find_string_field(it.element, "entity") == id {
-                let k = std::json::find_string_field(it.element, "kind");
-                if k == "graph.node" {
-                    out = std::json::find_string_field(
-                        std::json::find_string_field(it.element, "body"),
-                        "text",
-                    );
-                }
-                if k == "graph.retired" { out = ""; }
-            }
-            it = std::json::array_next(it);
-        }
-        i = i + 1;
-    }
-    return out;
+// The text of the record's graph node for an id ("" when none), read from
+// the chart's bodies (`record_graph_bodies`): a node a row, a ratified
+// proposal or an applied amendment states, a retirement taking it back.
+fn hat_node_text(bodies: String, id: String) -> String {
+    return std::json::find_string_field(graph_body_of(bodies, id), "text");
 }
 
 // What a hat is composed from: the Work as its owner, or the head that
@@ -395,9 +371,10 @@ fn hat_compose(j: Journal, w: HatInputs, pkg: ContextPackage, ready: Bool) -> Ha
     let hands = tools_json(grant);
     // GH #2274: the layers a Work's hat renders: no holder's own layer
     // (the Work is the position's), its objective as the task's
+    let bodies = record_graph_bodies(j, MemoryReceipts { repo: w.root });
     let hl = hat_layers(
         j,
-        record_graph_bodies(j, MemoryReceipts { repo: w.root }),
+        bodies,
         position,
         "",
         w.objective,
@@ -411,7 +388,7 @@ fn hat_compose(j: Journal, w: HatInputs, pkg: ContextPackage, ready: Bool) -> Ha
         step_id: w.step_id,
         attempt_id: w.attempt_id,
         performer_kind: w.performer_kind,
-        position_id: position, charter: hat_node_text(j, position),
+        position_id: position, charter: hat_node_text(bodies, position),
         persona: hat_persona_json(w.root, position),
         objective: w.objective,
         target: w.target,

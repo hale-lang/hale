@@ -227,14 +227,12 @@ locus HoldsReader {
     params {
         location: String = ""; // the record whose stored documents a ratified proposal's rows are read from ("" = none)
         live: String = "\n"; // `<id>\t<position>\t<holder>` per line
-        proposed: String = "\n"; // graph proposals seen, one entity per line
         retired: String = "\n"; // people retired from the record, one per line
     }
     // Empty, to be fed the record again from its first row.
     fn reset(location: String) {
         self.location = location;
         self.live = "\n";
-        self.proposed = "\n";
         self.retired = "\n";
     }
     @bounded_by(record)
@@ -243,42 +241,17 @@ locus HoldsReader {
             self.add(e.entity, e.body);
             return;
         }
-        if e.kind == "knowledge.proposed"
-            && std::json::find_string_field(e.body, "kind") == "graph"
-        {
-            self.proposed = self.proposed + e.entity + "\n";
-            return;
-        }
-        if e.kind == "knowledge.ratified"
-            && std::str::contains(self.proposed, "\n" + e.entity + "\n")
-            && len(self.location) > 0
-        {
-            let raw = if std::str::starts_with(e.entity, "sha256:") {
-                e.entity[7..len(e.entity)]
-            } else {
-                e.entity
-            };
-            let mut rest = proposal_rows(MemoryRecord { repo: self.location }.body(raw).text);
-            while len(rest) > 0 {
-                let nl = std::str::index_of(rest, "\n");
-                let row = if nl < 0 { rest } else { rest[0..nl] };
-                rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
-                let body = std::json::find_string_field(row, "body");
-                if std::json::find_string_field(row, "kind") == "graph.edge"
-                    && std::json::find_string_field(body, "kind") == "holds"
-                {
-                    self.add(std::json::find_string_field(row, "entity"), body);
-                }
-                // a hold left (a batch's `vacate`, a re-ingest's retirement)
-                if std::json::find_string_field(row, "kind") == "graph.retired" {
-                    self.drop(std::json::find_string_field(row, "entity"), false);
-                }
-            }
-            return;
-        }
-        // GH #2274: an applied amendment carries its rows in its own body
-        if e.kind == "amendment.applied" {
-            let mut it = std::json::array_first(amendment_graph_rows(e));
+        // GH #2274: the rows a ratified graph proposal (read from the record
+        // at `location`) or an applied amendment carries (`chart_rows_of`)
+        let carried = if e.kind == "amendment.applied" {
+            chart_rows_of(e, FileReceipts { })
+        } else if e.kind == "knowledge.ratified" && len(self.location) > 0 {
+            chart_rows_of(e, MemoryReceipts { repo: self.location })
+        } else {
+            ""
+        };
+        if len(carried) > 0 {
+            let mut it = std::json::array_first(carried);
             while !it.done {
                 let kind = std::json::find_string_field(it.element, "kind");
                 let entity = std::json::find_string_field(it.element, "entity");
@@ -286,8 +259,10 @@ locus HoldsReader {
                 if kind == "graph.edge" && std::json::find_string_field(body, "kind") == "holds" {
                     self.add(entity, body);
                 }
-                // a closed position takes its holds with it, as a row's does
-                if kind == "graph.retired" { self.drop(entity, true); }
+                // a hold left (a batch's `vacate`, a re-ingest's retirement);
+                // a position an amendment closes takes its holds with it, as a
+                // row's retirement does
+                if kind == "graph.retired" { self.drop(entity, e.kind == "amendment.applied"); }
                 it = std::json::array_next(it);
             }
             return;

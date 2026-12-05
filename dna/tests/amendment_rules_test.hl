@@ -184,6 +184,31 @@ fn main() {
     i = 0;
     while i < j.revision() { seats.take(j.read(i)); i = i + 1; }
     std::test::assert(seats.holds("ada", "position:web/dev"), "authorization reads the same hold");
+    // one step folds the chart for every reader (GH #2274): an applied
+    // amendment's rows, and a direct row as itself
+    std::test::assert_eq_str(
+        dna::chart_rows_at(j.read(4), receipts),
+        dna::amendment_graph_rows(j.read(4)),
+        "an amendment's rows are the ones it carries",
+    );
+    let lone = dna::Event { kind: "graph.node", entity: "position:x", body: "{\"text\": \"x\"}" };
+    std::test::assert(
+        std::str::contains(dna::chart_rows_at(lone, receipts), "\"entity\":\"position:x\"")
+            || std::str::contains(dna::chart_rows_at(lone, receipts), "\"entity\": \"position:x\""),
+        "a row is itself: " + dna::chart_rows_at(lone, receipts),
+    );
+    std::test::assert_eq_str(
+        dna::chart_rows_at(j.read(3), receipts),
+        "[]",
+        "a proposal states none",
+    );
+    // a hat's charter reads the node an amendment states
+    std::test::assert(
+        len(dna::native_json_string(node, "text")) > 0
+            && dna::hat_node_text(dna::record_graph_bodies(j, receipts), "position:web/dev")
+            == dna::native_json_string(node, "text"),
+        "the hat reads the amended node's text",
+    );
 
     // ---- `charter` restates a position's charter: the latest stands
     let re = dna::batch_plan(

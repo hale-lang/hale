@@ -5863,10 +5863,17 @@ the latest stands), `assign`/`unassign
   amendment. `amendment.applied` carries what it does to the chart in its
   own body — `rows`, the graph rows in the shape a graph proposal's receipt
   carries them, and `mandates`, `{position, text}` for each position it
-  opens — and every reader of the chart folds the row itself
-  (`dna::chart_rows_of`): the graph and its bodies, `HoldsReader` and so
-  `RecordRoles`, the structure checks, memory's projection, the org chart
-  lines, a hat's charter and the Org read. Adding one position by direct
+  opens — and the chart is one fold over the record: `dna::chart_rows_at`
+  turns each row into the chart rows it states (a `graph.*` row as itself,
+  a ratified graph proposal's or an applied amendment's as the rows it
+  carries, `dna::chart_rows_of`), and the graph and its bodies
+  (`record_graph`, `record_graph_bodies`), `HoldsReader` and so
+  `RecordRoles`, whether a performer's position is one the chart states,
+  the org chart lines, a hat's charter (read from the bodies, so a node a
+  ratified hole states has its text too) and the Org read all fold those
+  rows. Two readers keep their own folds on purpose: the structure checks'
+  held state also counts proposals still pending, and memory's projection
+  is the writer the chart's tables are kept by. Adding one position by direct
   amendment writes two record rows and no workflow rows. The amendment's
   id is its `amendment.proposed` row's entity, `a` and twelve hex digits
   of the digest of the head and the normalized steps, the asker and the
