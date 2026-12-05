@@ -11,6 +11,8 @@ type KnowledgeQuery {
     cursor: String = "";
     snapshot: String = "";
     limit: Int = 25;
+    // GH #2296: `fields=summary` lists nodes with their summary and no text
+    fields: String = "";
 }
 type KnowledgeRequest {
     source: Source;
@@ -115,9 +117,12 @@ locus KnowledgeWire {
                 if len(value.text) > 256 { return KnowledgeQuery { }; } q.snapshot = value.text;
             }
             else if key.text == "limit" {
-                let limit = http.integer(value.text, 100);
+                let limit = http.integer(value.text, 500);
                 if limit < 1 || to_string(limit) != value.text { return KnowledgeQuery { }; }
                 q.limit = limit;
+            }
+            else if key.text == "fields" {
+                if value.text != "summary" { return KnowledgeQuery { }; } q.fields = value.text;
             } else { return KnowledgeQuery { }; }
             if amp < 0 { break; }
             start = start + amp + 1;
@@ -127,6 +132,12 @@ locus KnowledgeWire {
             return KnowledgeQuery { };
         }
         if kind != "nodes" && len(q.id) == 0 { return KnowledgeQuery { }; }
+        // a summary-only list is of nodes, up to 500 a page; any other, 100
+        if q.limit > (if q.fields == "summary" { 500 } else { 100 })
+            || (q.fields == "summary" && kind != "nodes")
+        {
+            return KnowledgeQuery { };
+        }
         if len(q.id) > 0 && !dna::digest_well_formed(q.id) { return KnowledgeQuery { }; }
         if len(q.snapshot) > 0 && !dna::digest_well_formed(q.snapshot) {
             return KnowledgeQuery { };
@@ -147,18 +158,24 @@ locus KnowledgeWire {
         b.int_field("limit", request.query.limit);
         b.string_field("cursor", request.query.cursor);
         b.string_field("snapshot", request.query.snapshot);
+        b.string_field("fields", request.query.fields);
         b.end_object();
         return b.result();
     }
     fn row(row: String, request: KnowledgeRequest) -> Bool {
         if request.kind == "nodes" {
+            // GH #2296: every node carries its summary; a summary-only list
+            // leaves its text out
+            let text = if request.query.fields == "summary" { "" } else { "text " };
             if !self.fields(
                 row,
-                "id kind text author projection_state revision accepted name supersedes ratified_seq source_provenance",
+                "id kind " + text
+                    + "summary author projection_state revision accepted name supersedes ratified_seq source_provenance",
             )
                 || !self.texts(
                     row,
-                    "id kind text author projection_state revision name supersedes ratified_seq",
+                    "id kind " + text
+                        + "summary author projection_state revision name supersedes ratified_seq",
                 )
             {
                 return false;

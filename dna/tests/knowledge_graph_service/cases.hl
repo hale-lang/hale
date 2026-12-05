@@ -21,7 +21,9 @@ fn request_json(r: api::GraphRequest) -> String {
     b.string_field("reader", r.reader);
     b.string_field("kind", r.kind);
     b.string_field("id", r.id); b.string_field("target", r.target); b.int_field("limit", r.limit);
-    b.string_field("cursor", r.cursor); b.string_field("snapshot", r.snapshot); b.end_object();
+    b.string_field("cursor", r.cursor); b.string_field("snapshot", r.snapshot);
+    if len(r.fields) > 0 { b.string_field("fields", r.fields); }
+    b.end_object();
     return b.result();
 }
 
@@ -326,6 +328,121 @@ locus GraphCases {
             special,
             "escaped graph strings round trip",
         );
+        store.close(); service.close(); self.unmigrate();
+    }
+    // GH #2296: a page sized by bytes. 150 nodes of 12,000 bytes each: a
+    // `limit=100` page of them is past the 1 MiB body cap, so the read answers
+    // what fits, `has_more` and a cursor at the next node, and the pages
+    // together hold every node once. A summary-only list (`fields=summary`)
+    // carries each node's summary and no text, and lists all 150 in one page.
+    fn paged_by_bytes() {
+        let q0 = self.query();
+        let spine = self.spine(); let head = self.head();
+        let store = dna::Pq { conn: dna::pq_conn(spine), record_id: q0.record_id };
+        std::test::assert(store.open(), "paged store open: " + store.last_error());
+        let mut n = 0;
+        while n < 150 {
+            let bytes = std::bytes::BytesBuilder { };
+            bytes.append_str("node " + to_string(n) + " ");
+            let mut k = 0;
+            while k < 12000 { bytes.append_u8(97 + (k + n) % 26); k = k + 1; }
+            let text = std::str::clone(bytes.text_view());
+            let document = "{\"kind\":\"practice\",\"text\":\"" + text
+                + "\",\"author\":\"org\",\"target\":\"org\"}";
+            let id = "sha256:" + self.f.receipts.store(document);
+            self.f.append("knowledge.ratified", id, "{\"class\":\"goal\"}");
+            std::test::assert(
+                store.upsert(
+                    dna::Idea {
+                        id: id,
+                        kind: "practice",
+                        text: text,
+                        author: "org",
+                        provenance: "ratified",
+                        accepted: true,
+                        revision: 1,
+                    },
+                    n + 1,
+                ),
+                "a paged node",
+            );
+            n = n + 1;
+        }
+        let q = self.query();
+        std::test::assert(
+            stamp(store, self.f.journal.revision(), q.record_head),
+            "the paged projection stamped at the record's head",
+        );
+        let service = graph_service(self.f.root, spine, head);
+        let mut paged = q;
+        paged.limit = 100;
+        let mut seen = 0;
+        let mut pages = 0;
+        let mut shortened = false;
+        let mut ids = "\n";
+        while pages < 10 {
+            let response = self.raw(service, request_json(paged));
+            std::test::assert_eq_int(
+                response.status,
+                200,
+                "a page past the cap is shortened, not refused: " + response.body,
+            );
+            std::test::assert(len(response.body) <= 1048576, "every page is within the cap");
+            let page = self.json.page(response.body);
+            let returned = self.json.integer(page, "returned");
+            std::test::assert(returned > 0, "each page answers what fits");
+            if returned < 100 && self.json.boolean(page, "has_more") { shortened = true; }
+            let mut it = std::json::array_first(self.json.items(response.body));
+            while !it.done {
+                let id = self.json.string(it.element, "id");
+                std::test::assert(!std::str::contains(ids, "\n" + id + "\n"), "no node twice");
+                ids = ids + id + "\n";
+                it = std::json::array_next(it);
+            }
+            seen = seen + returned;
+            pages = pages + 1;
+            if !self.json.boolean(page, "has_more") { break; }
+            paged.cursor = self.json.string(page, "next_cursor");
+            paged.snapshot = self.json.string(page, "snapshot");
+        }
+        std::test::assert(shortened, "a page stopped short of its limit at the cap");
+        std::test::assert_eq_int(seen, 150, "the pages hold every node once");
+        std::test::assert(pages >= 2, "more than one page: " + to_string(pages));
+
+        // the summary-only list: every node, one page, no text
+        let mut listed = q;
+        listed.limit = 500;
+        listed.fields = "summary";
+        let list = self.raw(service, request_json(listed));
+        std::test::assert_eq_int(list.status, 200, list.body);
+        let lpage = self.json.page(list.body);
+        std::test::assert_eq_int(self.json.integer(lpage, "returned"), 150, "all 150 in one page");
+        std::test::assert(!self.json.boolean(lpage, "has_more"), "and no more");
+        let first = self.json.first(list.body);
+        std::test::assert(
+            len(self.json.raw(first, "text")) == 0,
+            "a summary-only item has no text",
+        );
+        let summary = self.json.string(first, "summary");
+        std::test::assert(
+            std::str::starts_with(summary, "node ") && std::str::ends_with(summary, "...")
+                && len(summary) <= 203,
+            "its summary is the text's start: " + summary,
+        );
+        std::test::assert(len(list.body) < 100000, "a small page: " + to_string(len(list.body)));
+        // a full item carries its summary beside its text
+        let mut one = q;
+        one.limit = 1;
+        let full = self.json.first(self.raw(service, request_json(one)).body);
+        std::test::assert(
+            len(self.json.raw(full, "text")) > 12000
+                && std::str::starts_with(self.json.string(full, "summary"), "node "),
+            "a full item carries its text and its summary",
+        );
+        // a summary-only list is of nodes, and at most 500
+        let mut over = listed;
+        over.limit = 501;
+        std::test::assert_eq_int(self.raw(service, request_json(over)).status, 400, "501 refused");
         store.close(); service.close(); self.unmigrate();
     }
     // GH #1026: a row lands with its stamp in one transaction, so a projector
@@ -770,6 +887,9 @@ fn run_cases(owner: String) {
     let large = fixture::Fixture { root: root + "/large-cached", port: 1 };
     let large_cases = GraphCases { f: large, owner: owner };
     large_cases.large_cached();
+    let paged = fixture::Fixture { root: root + "/paged-by-bytes", port: 1 };
+    let paged_cases = GraphCases { f: paged, owner: owner };
+    paged_cases.paged_by_bytes();
     let interrupted = fixture::Fixture { root: root + "/interrupted-projection", port: 1 };
     let interrupted_cases = GraphCases { f: interrupted, owner: owner };
     interrupted_cases.interrupted_projection();

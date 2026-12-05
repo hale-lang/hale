@@ -435,11 +435,21 @@ locus GraphCases {
             "org\n|é",
             label + ": binding author is not joined or normalized",
         );
-        let reject = CaptureGraph { budget: 1 };
+        // GH #2296: a sink that takes no more ends the page at the last row it
+        // took, with a cursor there; one that takes not even the first row
+        // (a row alone past the budget) refuses the read
+        let full = CaptureGraph { budget: 1 };
+        let shortened = graph.read_graph(dna::GraphQuery { }, policy, full);
+        std::test::assert(
+            shortened.ok && shortened.has_more && full.nodes.len() == 1
+                && shortened.last_first == (full.nodes.get(0) or dna::Stored { }).idea.id,
+            label + ": a full sink ends the page at its last row: " + shortened.error,
+        );
+        let reject = CaptureGraph { budget: 0 };
         let rejected = graph.read_graph(dna::GraphQuery { }, policy, reject);
         std::test::assert(
             !rejected.ok && rejected.error == "read_limit",
-            label + ": sink refuses whole page",
+            label + ": a sink that takes no row refuses the read",
         );
         std::test::assert(
             rejected.last_first == "" && !rejected.has_more,

@@ -56,6 +56,7 @@ locus KnowledgeHost {
         if request.kind == "nodes" {
             b.begin_object(); b.string_field("id", NODE); b.string_field("kind", "principle");
             b.raw_field("text", "\"Native \\u0061 \\u00e9 \\ud83e\\udded\"");
+            b.string_field("summary", "Native a é 🧭");
             b.string_field("author", "alice");
             b.string_field("projection_state", "ratified");
             b.string_field("revision", "-9223372036854775808");

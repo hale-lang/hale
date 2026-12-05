@@ -18,6 +18,8 @@ type GraphRequest {
     id: String = "";
     target: String = "";
     limit: Int = 25;
+    // GH #2296: "summary" lists nodes with their summary and no text
+    fields: String = "";
     cursor: String = "";
     snapshot: String = "";
     first: String = "";
@@ -66,7 +68,10 @@ locus GraphHttp {
         }
         return true;
     }
-    fn fields(body: String, strings: String, integers: String) -> Bool {
+    // Every key of `body` is one of `strings`, `integers` or `optional`;
+    // every one of `strings` is present and a string (an `optional` one, a
+    // string when present).
+    fn fields(body: String, strings: String, integers: String, optional: String) -> Bool {
         if !self.syntax.valid(body) || !std::str::starts_with(std::str::trim(body), "{") {
             return false;
         }
@@ -75,8 +80,9 @@ locus GraphHttp {
             let key = std::json::obj_key_string(it, body);
             let mut found = false;
             let mut i = 0;
-            while i < dna::word_count(strings + " " + integers) {
-                if dna::nth_word(strings + " " + integers, i) == key { found = true; }
+            let names = strings + " " + integers + " " + optional;
+            while i < dna::word_count(names) {
+                if dna::nth_word(names, i) == key { found = true; }
                 i = i + 1;
             }
             if !found { return false; }
@@ -122,6 +128,7 @@ locus GraphHttp {
                 body,
                 "record_id record_head record_revision reader kind id target cursor snapshot",
                 "limit",
+                "fields",
             )
         {
             return GraphRequest { };
@@ -136,7 +143,8 @@ locus GraphHttp {
             target: self.text(body, "target"),
             limit: std::json::find_int_field(body, "limit"),
             cursor: self.text(body, "cursor"),
-            snapshot: self.text(body, "snapshot")
+            snapshot: self.text(body, "snapshot"),
+            fields: self.text(body, "fields")
         };
         if len(r.record_id) == 0
             || !self.plain(r.record_id, 128)
@@ -152,7 +160,9 @@ locus GraphHttp {
         if revision < 1
             || to_string(revision) != r.record_revision
             || r.limit < 1
-            || r.limit > 100
+            || r.limit > (if r.fields == "summary" { 500 } else { 100 })
+            || (r.fields != "" && r.fields != "summary")
+            || (r.fields == "summary" && r.kind != "nodes")
         {
             return GraphRequest { };
         }
@@ -172,7 +182,7 @@ locus GraphHttp {
         if len(r.cursor) > 0 {
             if len(r.snapshot) == 0 { return GraphRequest { }; }
             let cursor = self.unhex(r.cursor);
-            if !self.fields(cursor, "snapshot kind id target limit first second third", "") {
+            if !self.fields(cursor, "snapshot kind id target limit first second third", "", "") {
                 return GraphRequest { };
             }
             if self.text(cursor, "snapshot") != r.snapshot
@@ -203,6 +213,7 @@ locus GraphHttp {
             after_second: r.second,
             after_third: r.third,
             limit: r.limit,
+            summary: r.fields == "summary",
         };
     }
     fn record_budget(record: dna::Journal) -> Bool {
@@ -264,6 +275,9 @@ locus GraphItems {
         count: Int = 0;
         size: Int = 0;
         target: String = "";
+        // GH #2296: the page's item cap, and whether nodes carry no text
+        most: Int = 100;
+        summary_only: Bool = false;
     }
     // Native graph text can approach the response budget. The current stdlib
     // quote helper retains one growing String prefix per byte; encode each
@@ -293,7 +307,7 @@ locus GraphItems {
         return std::str::from_bytes(bytes.snapshot() or raise);
     }
     fn append(item: String) -> Bool {
-        if len(item) > 1000000 - self.size || self.count >= 100 { return false; }
+        if len(item) > 1000000 - self.size || self.count >= self.most { return false; }
         if self.count > 0 { self.bytes.append_str(","); }
         self.bytes.append_str(item);
         self.count = self.count + 1;
@@ -311,7 +325,8 @@ locus GraphItems {
         b.begin_object();
         b.raw_field("id", self.quote(i.id));
         b.raw_field("kind", self.quote(i.kind));
-        b.raw_field("text", self.quote(i.text));
+        if !self.summary_only { b.raw_field("text", self.quote(i.text)); }
+        b.raw_field("summary", self.quote(dna::knowledge_summary(i.text)));
         b.raw_field("author", self.quote(i.author));
         b.raw_field("projection_state", self.quote(i.provenance));
         b.string_field("revision", to_string(i.revision));
@@ -412,7 +427,12 @@ fn graph_read(
     {
         return http.error(409, "snapshot_changed");
     }
-    let items = GraphItems { target: r.target, policy: policy };
+    let items = GraphItems {
+        target: r.target,
+        policy: policy,
+        most: r.limit,
+        summary_only: r.fields == "summary",
+    };
     let page = graph.read_graph(http.query(r), policy, items);
     if !page.ok {
         return http.error(

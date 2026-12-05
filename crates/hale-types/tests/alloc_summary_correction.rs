@@ -545,7 +545,7 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        4823,
+        4830,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -572,6 +572,7 @@ fn verdict_changes() {
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_public_key",
             "__lib_dna__core___memory_record__row_signer",
+            "__lib_dna__core___memory_store__knowledge_summary",
             "__lib_dna__core___ownership__approver_owner",
             "__lib_dna__core___placement__habitat_latest",
             "__lib_dna__core___principal__audience_names",
@@ -866,7 +867,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 10),
-            ("once-per-invocation -> per-iteration-reclaim", 286),
+            ("once-per-invocation -> per-iteration-reclaim", 289),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 27),
         ],
         &[
@@ -964,7 +965,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5903,
+        5907,
         139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -2840,7 +2841,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5575,
+        5579,
         139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3034,7 +3035,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/operations",
-        3383,
+        3387,
         138,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3093,7 +3094,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/organization_runtime",
-        3427,
+        3431,
         138,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3148,7 +3149,7 @@ fn verdict_changes() {
     // loci; 139 more call lines name what they call, 137 inserts are listed.
     pinned_with_inserts(
         "dna/ui",
-        2176,
+        2180,
         137,
         &[
             "__lib_dna__core___knowledge__url_encode",
@@ -3378,7 +3379,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/core",
-        2142,
+        2146,
         137,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3397,7 +3398,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
-        2209,
+        2213,
         137,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3416,7 +3417,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organization_source",
-        2215,
+        2219,
         137,
         &[
             "__lib_dna__core___memory_record__MemoryRecord::identity",

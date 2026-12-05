@@ -7505,7 +7505,14 @@ opened on the first read and held for the process's life; a projection
 that has not reached the record's head answers
 `knowledge_projection_unavailable` until the spine's tick applies it,
 and without the DSN Knowledge reads are unsupported
-(`knowledge_unsupported`). It admits Knowledge commands — the
+(`knowledge_unsupported`). A Knowledge page is sized by bytes as well as by
+its `limit` (GH #2296): it holds the items whose rendering fits the 1 MiB
+response, so a page of long nodes answers what fits with `has_more` and a
+cursor at the next item, and only a single item that alone passes the cap is
+refused (`knowledge_read_limit`). Every node carries `summary` (its text's
+first 200 bytes, cut back to a whole character, whitespace collapsed, `...`
+when the text goes on), and `fields=summary` lists nodes without their
+`text`, up to 500 a page. It admits Knowledge commands — the
 `*_knowledge` members of its surface, requiring `position`, reached over
 its HTTP exposure like its other commands — into the
 record in the same process, under the explicit authority policy in the
