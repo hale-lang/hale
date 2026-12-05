@@ -357,6 +357,7 @@ the [Knowledge commands](#knowledge-commands).
 | `CommandLookup` | `Commands::lookup` | `Lookup { request_id }` | any authenticated peer |
 | `Amend` | `Commands::amend` | `Amendment { request_id, record_head, steps }` (chart steps, one a line; below) | `position` |
 | `AmendmentDecide` | `Commands::decide_amendment` | `AmendmentVerdict { request_id, record_head, amendment, verdict, comment }` (`verdict` `approve` or `reject`) | `position` (and, checked by the head, a person on the Board other than the one who asked) |
+| `AmendmentPreview` | `Commands::preview_amendment` | `AmendmentDraft { steps }` (as `Amend` takes them), answered `AmendmentPreview { ok, code, kind, deciders, why, pending, head, revision }` (below); writes nothing | any authenticated peer |
 | `Amendments` | `Commands::amendments` | `AmendmentsAsk { limit: Int = 50 }`, answered `Amendments { ok, why, revision, amendments }` (below) | any authenticated peer |
 | `PositionOpen` | `Commands::open_position` | `PositionOpening { request_id, record_head, position, text, mandate, under }` (an amendment's `open`) | `position` |
 | `HoldFill` | `Commands::fill` | `HoldFill { request_id, record_head, position, holder }` (an amendment's `fill`; an organization's member keeps `hold.requested`) | `position` |
@@ -403,6 +404,18 @@ is their person, and `agent` when the call came over MCP.
   person on the Board decides; with none, it is refused. Setting a
   two-person rule while fewer than two persons hold the Board is refused.
 - No person on the Board: refused.
+
+**Before proposing, a client asks what proposing would do:**
+`Commands::preview_amendment { steps }` runs the very admission
+`Commands::amend` runs (`ops::amendment_admission`), for this caller (their
+agent when over MCP), at the Record's head as captured, and lands nothing.
+`kind` is `direct` (it would apply at once), `review` (it would wait for one
+of `deciders`, space-separated) or `refused`; `why` is the reason in one
+sentence (what the amendment needs, or why it would be refused: the plan, a
+fill's check, no person on the Board, a two-person rule); `pending` names the
+amendment the same steps already await (then `kind` is `refused`); `head`
+and `revision` are the Record it was judged at, and `code` is `""` when the
+Record was read.
 
 `Commands::decide_amendment { amendment, verdict: "approve" | "reject" }`
 is given by a person holding the Board when they give it, never the one
@@ -471,7 +484,9 @@ it there (else `why`), `code` is `""` when the Record was read; `before` and
 `after` are the org chart's lines (`position <id>`, `mandate <id>`,
 `holds <id> <holder>`, `sets <id> <field> <value>`, `practice <name>`), `added`/`removed`/`unchanged`
 the lines it changes and keeps, and `pending` the Review the same steps
-still await. It writes nothing and asks nothing of a provider, so the
+still await (for steps that are chart steps alone, the amendment they
+await; `Commands::preview_amendment` says what proposing them would do). It
+writes nothing and asks nothing of a provider, so the
 standalone head answers it too; a UI previews, then applies with the
 `head` the preview names as `record_head`. It lives on `HeadCommands`
 rather than the HTTP reads because a client of the generated surface — a

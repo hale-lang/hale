@@ -1028,6 +1028,10 @@ type AmendmentAdmission {
     state: String = "refused";
     review: String = "";
     rows: String = "";
+    // what it needs, as `dna::amendment_need` said: who decides it
+    // (space-separated) and why, in one sentence
+    deciders: String = "";
+    why: String = "";
 }
 
 fn amendment_row(kind: String, entity: String, body: String, command: Bool) -> String {
@@ -1210,21 +1214,7 @@ fn amendment_admission(
             review: pending,
         };
     }
-    let board = amendment_board(j, location, who);
-    // a two-person rule set while one person holds the Board could never be
-    // met again, its own removal included: it waits for a second person
-    if std::str::contains(plan.steps, "\treview\ttwo-person\n") && dna::word_count(board) < 2 {
-        return amendment_refused(
-            "a two-person rule needs a second person on the Board to ever be met; fill the Board with a second person first",
-        );
-    }
-    let need = dna::amendment_need(
-        board,
-        who,
-        agent,
-        agents_ok,
-        amendment_two_person(bodies, plan.steps),
-    );
+    let need = amendment_need_for(j, location, who, agent, agents_ok, bodies, plan.steps);
     if need.kind == "blocked" { return amendment_refused(need.why); }
     let id = structure.request_id_of(c, head, who);
     let mut rows = amendment_row(
@@ -1244,5 +1234,33 @@ fn amendment_admission(
     return AmendmentAdmission {
         state: if need.kind == "direct" { "applied" } else { "review" },
         rows: rows,
+        deciders: need.deciders,
+        why: need.why,
     };
+}
+
+// What an amendment of the normalized `steps` needs, asked by `who` (their
+// agent when `agent`), judged on the chart as it stands: the Board's
+// persons (`amendment_board`), whether the Board delegates to agents, and
+// the first `review two-person` position the steps touch. A two-person rule
+// set while fewer than two persons hold the Board is `blocked`, since no
+// amendment could meet it again. `Commands::amend` admits by it, and
+// `Commands::preview_batch` answers it before anything is written.
+fn amendment_need_for(
+    j: dna::Journal,
+    location: String,
+    who: String,
+    agent: Bool,
+    agents_ok: Bool,
+    bodies: String,
+    steps: String
+) -> dna::AmendmentNeed {
+    let board = amendment_board(j, location, who);
+    if std::str::contains(steps, "\treview\ttwo-person\n") && dna::word_count(board) < 2 {
+        return dna::AmendmentNeed {
+            kind: "blocked",
+            why: "a two-person rule needs a second person on the Board to ever be met; fill the Board with a second person first",
+        };
+    }
+    return dna::amendment_need(board, who, agent, agents_ok, amendment_two_person(bodies, steps));
 }
