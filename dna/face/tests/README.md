@@ -85,7 +85,8 @@ mutation.
   draft the head checks with `BatchPreview` (a read: nothing is written),
   a step comes out, the draft is discarded; with the composed head
   (`HALE_NATIVE_COMMAND_API`), a new position with its holder applies at
-  once as one `Amend`, and on the toy org, once the Board has a second
+  once as one `Amend`, a charter restated (`charter`) applies and the
+  inspector shows it, and on the toy org, once the Board has a second
   person, the next amendment waits for that person's verdict, listed with
   its deciders and outlined on the chart, and on the board a task awaiting
   a verdict that is not its asker's to give. Before each is sent, the draft
@@ -95,6 +96,12 @@ mutation.
   before the head starts, through the harness's `rows`) is yours to decide:
   Approve sends one `AmendmentDecide` and the chart changes; from its
   Board card, Approve sends one `TaskVerdict` and the task is done.
+- `hats.spec.mjs`: on the toy org with the composed head, the Hats screen
+  shows a hat's prompt and model-role layers and what they resolve to
+  (`HatContext`); the position's model role goes to the draft and applies
+  as one amendment; your own hat saves directly (`HatSave`). Back on a
+  saved hat, with the head answering slowly, its form opens with the
+  saved layer and changing only the model role keeps the prompt.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.
