@@ -8,10 +8,10 @@ import { isWrite } from './command-wire.mjs';
 // Submitting sends it as one `Amend`.
 
 // The face's reads, the draft's check among them, are no writes.
-const READ_LINE = /^\s*\{\s*"(describe|call"\s*:\s*"(Index|Org|Uis|Tasks|Amendments|BatchPreview)")/;
+const READ_LINE = /^\s*\{\s*"(describe|call"\s*:\s*"(Index|Org|Uis|Tasks|Board|Amendments|BatchPreview)")/;
 const isMutation = request => isWrite(request) && !READ_LINE.test(request.postData() || '');
 // The calls the face sends that write, by name.
-const READS = new Set(['Index', 'Org', 'Uis', 'Tasks', 'Amendments', 'BatchPreview']);
+const READS = new Set(['Index', 'Org', 'Uis', 'Tasks', 'Board', 'Amendments', 'BatchPreview']);
 function commandsSent(page) {
   const sent = [];
   page.on('request', request => {
@@ -158,6 +158,14 @@ test.describe('submitting an amendment', () => {
       await expect(box(chart, 'designer')).toHaveClass(/\bpending\b/);
       await expect(box(chart, 'designer')).toContainText('vacant');
       expect(sent).toEqual(['Amend', 'Amend']);
+      // on the board it is a task awaiting the Board's verdict, not yours to give
+      await page.goto(service.url('board'));
+      const task = page.getByRole('listitem', { name: 'Awaiting verdict' }).getByRole('article', { name: /^Amendment: / });
+      await expect(task).toContainText('Amendment');
+      await expect(task).toContainText('Waiting on');
+      await expect(task).toContainText('sam');
+      await expect(task).toContainText('You asked for this amendment');
+      await expect(task.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     });
   });
 });

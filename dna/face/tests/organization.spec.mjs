@@ -2,8 +2,8 @@ import { test, expect } from './harness.mjs';
 import { isWrite } from './command-wire.mjs';
 
 // The face reads through the commands relay too: a POST whose line is a
-// read call (`Index`, `Org`, `Tasks`, `Amendments`, `BatchPreview`) or the describe is no write.
-const READ_LINE = /^\s*\{\s*"(describe|call"\s*:\s*"(Index|Org|Uis|Tasks|Amendments|BatchPreview)")/;
+// read call (`Index`, `Org`, `Tasks`, `Board`, `Amendments`, `BatchPreview`) or the describe is no write.
+const READ_LINE = /^\s*\{\s*"(describe|call"\s*:\s*"(Index|Org|Uis|Tasks|Board|Amendments|BatchPreview)")/;
 const isMutation = request => isWrite(request) && !READ_LINE.test(request.postData() || '');
 
 // The org chart top-down, as the graph states it: the purpose at the top,

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test, expect } from './harness.mjs';
-import { openToyTasks } from './toy-org.mjs';
+import { amendToyOrg, openToyTasks } from './toy-org.mjs';
 
 // Every view of the face over the toy org, at a desktop's width and a
 // phone's, as PNGs in HALE_FACE_SHOTS_DIR for a person to review. Run by
@@ -13,8 +13,13 @@ const VIEWS = [
   ['chart', 'org', ''],
   ['chart-selected', 'org', 'position:reviewer'],
   ['chart-vacant', 'org', 'position:designer'],
-  ['board', 'board', '', everyone],
-  ['board-task', 'board', '', async page => { await everyone(page); await page.getByRole('listitem', { name: 'In progress' }).locator('.card').first().click(); }],
+  ['board', 'board', ''],
+  ['board-mine', 'board', '', async page => { await page.getByRole('combobox', { name: 'Whose tasks' }).selectOption('mine'); }],
+  ['board-task', 'board', '', async page => {
+    const card = page.getByRole('listitem', { name: 'Doing' }).locator('.card.task').first();
+    await card.getByRole('button', { name: /^Steps/ }).click();
+    await page.getByRole('listitem', { name: 'Doing' }).locator('.card.task').first().locator('a.title').click();
+  }],
   ['knowledge', 'knowledge', ''],
   // an amendment being drafted on the selected position, the head's check beside it
   ['chart-draft', 'org', 'position:lead', async page => {
@@ -31,30 +36,12 @@ const VIEWS = [
 ];
 const NOT_YET = { hats: 'the face has no Hats view yet (#2274 F4)', record: 'the face has no Record view yet (#2274 F5)' };
 
-async function everyone(page) {
-  const all = page.getByRole('button', { name: 'Everyone\'s' });
-  if (await all.count()) await all.click();
-}
-
 // The composed head, when given, writes amendments: the shots then show
-// one waiting for a verdict (Sam joins the Board, then Kim's fill of the
-// Designer waits for Sam).
+// the toy org's definitions and tasks that run them, and an amendment
+// waiting for a verdict (`amendToyOrg`).
 const composed = !!process.env.HALE_NATIVE_COMMAND_API;
 test.use({ knowledge: true, toyOrg: true, composed });
 
-async function amendToyOrg(page, service) {
-  const replies = await page.evaluate(async path => {
-    const head = (await (await fetch('/api/hale/v1/applications', { credentials: 'same-origin' })).json()).source.record_head;
-    const send = async (steps, at) => (await fetch(path + '/commands', { method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-Hale-Command': '1' },
-      body: JSON.stringify({ call: 'Amend', payload: { request_id: 'shots-' + crypto.randomUUID(), record_head: at, steps } }) })).json();
-    const first = await send('fill position:board sam\n', head);
-    const next = (await (await fetch('/api/hale/v1/applications', { credentials: 'same-origin' })).json()).source.record_head;
-    return [first, await send('fill position:designer kim\n', next)];
-  }, service.apiPath);
-  const states = replies.map(r => r && r.receipt && (r.receipt.structure || r.receipt).state);
-  if (states[0] !== 'applied' || states[1] !== 'review') throw new Error('the shots\' amendments: ' + JSON.stringify(replies));
-}
 
 test('every view of the toy org', async ({ page, service }) => {
   const dir = process.env.HALE_FACE_SHOTS_DIR;
