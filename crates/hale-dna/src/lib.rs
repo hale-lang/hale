@@ -388,6 +388,7 @@ pub const HEAD_FILES: &[EmbeddedFile] = at![
     "dna/api/solo_tasks.hl",
     "dna/api/source.hl",
     "dna/api/task_rows.hl",
+    "dna/api/task_steps.hl",
     "dna/api/tasks.hl",
     "dna/api/upstream.hl",
     "dna/api/web.hl",
