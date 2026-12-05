@@ -7639,7 +7639,7 @@ otherwise.
 | `HALE_DNA_ORGANIZATION_POLICY=<path>` | unset | An optional, independent policy for organization-source proposals and Review writes; configuring evidence reads does not enable them. |
 | `HALE_DNA_TASK_POLICY=<path>` | unset | The policy for task administration commands. |
 | `HALE_DNA_RPC_SOCKET=<path>` | the record's socket under `XDG_RUNTIME_DIR/hale/dna` (else `.hale/dna`) | Where the head serves its surface (`HeadCommands`, GH #1417) over `unix::Rpc`; the capabilities name it to the legs. |
-| `HALE_DNA_ORG_DRAFTS=1` | off | Lets the api accept organization-source drafts (`1` only). |
+| `HALE_DNA_ORG_DRAFTS=1` | off | Lets the organization reader check a proposed organization source (`1` only); the api serves no draft route (GH #2274). |
 | `HALE_DNA_OIDC_ISSUER=<url>` | unset | The project head's OIDC issuer; plain http is accepted on this machine, or on exactly the habitat's declared address (`HALE_DNA_HABITAT_ADDRESS`), only. A project head needs the four `HALE_DNA_OIDC_*` below or it refuses to start. |
 | `HALE_DNA_OIDC_CLIENT=<id>` | unset | The head's client id at the issuer. |
 | `HALE_DNA_OIDC_MEMBER=<subject>=<member>` | unset | Which member a subject is. |

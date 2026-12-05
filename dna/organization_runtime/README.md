@@ -1,24 +1,17 @@
-# Prepared Organization runtime reads
+# Organization launch reads
 
-`OrganizationRuntime { root }.current(application_id, request_id, attempt_id)`
-returns a `dna::OrganizationRuntimeAssociation`. Host and an explicitly composed
-API use this one implementation. It starts no process and acquires no lease.
+`OrganizationLaunchSource { root }` is what the Host reads to launch an
+organization from its applied source: the exact admitted source request,
+native candidate, application and restart handoff (`basis`), the Host's
+recorded launch attempt for it, the launched child's process directory, and
+whether that attempt is still in scope (the same owning Host process and the
+authoritative body lease). It starts no process and acquires no lease; the
+Host retains every lease write and all orchestration.
 
-An available result requires the exact admitted source request, native candidate,
-application and restart handoff; the captured host attempt and launch; the same
-owning Host process and authoritative body lease; and the same live child,
-executable, retained topology and opaque Iris process key. Missing or mismatched
-evidence returns the default unavailable association. Historical launch and
-health facts do not establish current liveness.
+The authority read it relies on, `dna::HostAuthority` with
+`dna::FENCE_MARGIN`, lives in `dna/core/host_authority.hl`, beside the
+record the Host's verbs read through it (GH #2274).
 
-The reader must be co-located with the owning Host's filesystem and process
-namespace. Caller authorization and public metadata filtering remain the API's
-responsibility. The public API defaults to an unavailable provider; its configured
-source evidence head may inject this concrete reader after checking its separate
-source read/recovery authority.
-
-`HostAuthority` preserves existing authority routing: a service lease after
-Record routing adoption; the remote Record's lease when configured; otherwise the
-local Record cell. A remote read refreshes its local tracking cell (or removes an
-absent tracking cell). These mirror updates are existing read behavior, not lease
-acquisition, renewal or release. Host retains all lease writes and orchestration.
+The API's source-status read and the `OrganizationRuntime` association it
+served are gone (GH #2274); historical launch and health facts remain in the
+record.

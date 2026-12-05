@@ -1088,23 +1088,14 @@ assert field by field and `dna/face/CONTRACT.md` describes.
 
 ### Organization source preparation
 
-Set `HALE_DNA_ORG_DRAFTS=1` on the native API host to offer the optional
-`dna.organization.draft.v1` capability. The browser can then read and edit the
-exact committed `dna/org/main.hl`, inspect a source diff, validate the complete
-captured organization with Hale, and export that exact candidate with its
-validation evidence. Neighboring source files and captured dependencies retain
-their original bytes. The module limit is 16 KiB; the JSON request limit is
-32 KiB; the draft projection limit is 256 static instances.
-
-`GET` and `POST /api/hale/v1/applications/{application_id}/dna/organization/draft`
-share the normal authenticated session. POST pins source commit, dependency
-identity, module digest, Record head and expected principal, and requires the
-configured Origin and command intent/framing headers. Changed basis refuses the
-draft. The host checks a disposable snapshot and never edits the working tree,
-Record or running application. This is source preparation: publication,
-retirement, reassignment of live obligations and activation require the owning
-services. Viewing a chart position grants no authority. The capability is off
-by default and does not change `read_only` or any command capability.
+The head no longer serves the organization source's editing reads (GH
+#2274): the `dna.organization.draft.v1` capability and its
+`/dna/organization/draft` route, `/dna/organization/source-status`,
+`/dna/organization/source-impact`, and the candidate view of an
+organization-source Review under `/dna/reviews/candidate` are gone; the
+chart changes by amendment ([Commands](#commands)). The source
+publication guard still checks a proposed source the same way, and the
+host still launches an organization from its applied source, as before.
 
 There is no ownership draft. Which organization owns a position, and who is its
 member, are `holds` edges of the graph, proposed with `hale dna fill` and ratified
