@@ -137,24 +137,52 @@ Authorization gates are evaluated identically over the Unix socket and HTTP base
 | --- | --- | --- |
 | `owner` | Holder of `position:board` | `propose_organization`, `reassign_task`, `retire_person` |
 | `reviewer` | Holder of `position:reviewer` | `verdict` |
-| `position` | Holder of any active position | `propose`, attempt lifecycle (`claim`, `outcome`, `renew`, `release_attempt`, `ask_allowance`), `file_friction`, `*_knowledge` mutations, org structure (`open_position`, `fill`, `apply_batch`) |
-| `none` | Any authenticated person | `create_task`, `lookup`, `lookup_knowledge`, `preview_batch` |
+| `position` | Holder of any active position | `propose`, attempt lifecycle (`claim`, `outcome`, `renew`, `release_attempt`, `ask_allowance`), `file_friction`, `*_knowledge` mutations, org structure (`amend`, `decide_amendment`, and the wrappers `open_position`, `fill`, `apply_batch`) |
+| `none` | Any authenticated person | `create_task`, `lookup`, `lookup_knowledge`, `preview_batch`, `amendments` |
 
 Over HTTP, clients invoke `POST /call/<member>` on the commands port (`8795`) with a bearer token. For browser sessions, the face server validates CSRF preconditions (exact `Origin` match, `X-Hale-Command: 1` header, and JSON content type) on `POST …/commands` and relays the request using the session's token.
 
-### Structural Mutations and Batch Previews (`preview_batch` / `apply_batch`)
+### Amendments: How the Chart Changes (`amend` / `decide_amendment`)
 
-UI and API calls to `open_position`, `fill`, and `apply_batch` write the exact same rows—and enforce the exact same refusal rules—as `hale dna position open`, `hale dna fill`, and `hale dna apply` (`vacate` is submitted as a one-step batch: `vacate <position> <holder>`). Every structural mutation requires `record_head` (the record digest it was prepared against) and fails with `stale_subject` if the record has advanced.
+An **amendment** is the one way the org chart changes. It is one or more chart steps, written one a line in the batch language, and it is approved or refused as a whole:
 
-Before applying a batch, UIs call `preview_batch` to compute a read-only diff against the current record head:
+```text
+open <name> [under <node>] | <charter>     fill <name> <holder>      vacate <name> <holder>
+move <name> under <node>                    close <name>              amend <name> | <text>
+set <name> prompt|model|review|agents [<value>]
+```
+
+`close` moves the positions under it up a level. `set` changes a field of a position. `prompt` and `model` are the position's layer of a hat. `review two-person` means any amendment touching that position needs a second person. `agents approve` on the Board lets an agent acting for a Board member count as that member. A `set` with no value clears the field.
+
+Whose approval an amendment needs is computed from the chart **as it stands before the change**:
+
+- **The Board's only person asks:** theirs is the only approval there is, so the amendment applies at once. The record holds two rows, `amendment.proposed` and `amendment.applied` with `verdict: self`. No Review and no workflow rows are written.
+- **Anyone else asks, or the Board has a second person:** the amendment waits. A person on the Board other than the one who asked approves or rejects it with `decide_amendment`.
+- **An agent asks** (a person's agent over MCP): the amendment always waits for a person, unless the Board has delegated with `set board agents approve`.
+- **The amendment touches a `two-person` position:** another person on the Board must decide. With no one else on the Board, the amendment is refused with that reason.
+
+Because the check runs against the chart before the change, nobody can remove the other approvers and then approve themselves: vacating the other Board member waits for that member.
+
+```text
+amend { request_id, record_head: head, steps }
+        → receipt.structure { state: applied | review | refused, request_id, review_id, why, warning }
+decide_amendment { request_id, record_head: head, amendment, verdict: approve | reject, comment }
+        → receipt.structure { state: applied | rejected | refused, why }
+amendments { limit }
+        → { amendments: [{ id, by, agent, steps, state, approval, deciders, why, decided_by, verdict }] }
+```
+
+A waiting amendment's `review_id` is its own id, and `warning` names who may decide it. The Org read lists a position a pending amendment would open as `proposed`, with that amendment's id. `open_position`, `fill` and `apply_batch` still work, as thin wrappers that write the same ask as an amendment. A batch that proposes knowledge (a practice, a law, an idea, a nursery, a contract) and a fill of an organization's member keep their Board Review.
+
+### Batch Previews (`preview_batch`)
+
+Before submitting, UIs call `preview_batch` to compute a read-only diff against the current record head:
 
 ```text
 preview_batch { steps }            → { ok, why, head, before, after, added, removed, unchanged, pending }
-apply_batch { request_id, record_head: head, steps, pack: "" }
-                                   → receipt.structure { state: requested, request_id, review_id, … }
 ```
 
-The returned receipt's `structure.state` begins as `requested` and transitions to `proposed` (with `review_id`) or `refused` (with `why`) once the organization processes it; submitting identical steps while a Review is still open returns `already_proposed` with the existing `review_id`.
+Every structural mutation requires `record_head` (the record digest it was prepared against) and fails with `stale_subject` if the record has advanced. A batch that proposes knowledge returns `structure.state: requested`, then `proposed` (with `review_id`) or `refused` (with `why`) once the organization processes it. Submitting identical steps while they still await a verdict returns `already_proposed` with what they await.
 
 ### Command and Operation Receipts
 

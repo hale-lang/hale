@@ -1,0 +1,210 @@
+// dna/tests/amendment_rules_test.hl — what an amendment needs, and what an
+// applied one does to the chart (GH #2274 §1–2, dna/core/amendment.hl).
+//
+// What it needs is judged on the chart as it stands before the change:
+//   * the Board's only person asking applies it at once;
+//   * a second person on the Board makes it wait for that person's verdict;
+//   * a person off the Board waits for the Board;
+//   * an agent asking for its person always waits, unless the Board
+//     delegates to agents;
+//   * a change touching a two-person position waits for another person,
+//     and is refused when no one else holds the Board;
+//   * no person on the Board refuses everything;
+//   * removing the other approver is judged with them still there: it waits
+//     for them.
+// An applied amendment carries its graph rows and charters in its own body,
+// and every reader of the chart folds them: the graph, the bodies, the
+// holders, the org chart lines and the charter.
+
+import "../core" as dna;
+
+const CHARTER: String = "Decides: the web client. May not: change the api. Cites: the screens. Escalates: to the Board.";
+
+fn need(board: String, who: String, agent: Bool, agents_ok: Bool, two: String) -> String {
+    let n = dna::amendment_need(board, who, agent, agents_ok, two);
+    return n.kind + "|" + n.deciders;
+}
+
+fn main() {
+    // ---- the approval rule
+    std::test::assert_eq_str(
+        need("ada", "ada", false, false, ""),
+        "direct|ada",
+        "the Board's only person applies it at once",
+    );
+    std::test::assert_eq_str(
+        need("ada bo", "ada", false, false, ""),
+        "review|bo",
+        "a second person on the Board decides",
+    );
+    std::test::assert_eq_str(
+        need("ada", "cy", false, false, ""),
+        "review|ada",
+        "a person off the Board waits for it",
+    );
+    std::test::assert_eq_str(
+        need("ada", "ada", true, false, ""),
+        "review|ada",
+        "an agent's amendment always waits for a person",
+    );
+    std::test::assert_eq_str(
+        need("ada", "ada", true, true, ""),
+        "direct|ada",
+        "unless the Board delegates to agents",
+    );
+    std::test::assert_eq_str(
+        need("ada", "ada", false, false, "position:board"),
+        "blocked|",
+        "a two-person rule refuses a solo Board",
+    );
+    std::test::assert(
+        std::str::contains(
+            dna::amendment_need("ada", "ada", false, false, "position:board").why,
+            "needs two people",
+        ),
+        "and says why",
+    );
+    std::test::assert_eq_str(
+        need("ada bo", "ada", false, false, "position:board"),
+        "review|bo",
+        "two people: the other decides",
+    );
+    std::test::assert_eq_str(
+        need("", "ada", false, false, ""),
+        "blocked|",
+        "no person on the Board refuses it",
+    );
+
+    // ---- the steps: chart steps only, and what they touch
+    let set = dna::batch_steps(
+        "set board review two-person\nset web/dev prompt Write the test first.\nset web/dev model\n",
+    );
+    std::test::assert(set.ok, "`set` is a step: " + set.why);
+    std::test::assert_eq_str(
+        set.steps,
+        "set\tposition:board\treview\ttwo-person\nset\tposition:web/dev\tprompt\tWrite the test first.\nset\tposition:web/dev\tmodel\t\n",
+        "normalized, the value the rest of the line",
+    );
+    std::test::assert(dna::amendment_steps_only(set.steps), "chart steps only");
+    std::test::assert(
+        !dna::amendment_steps_only(dna::batch_steps("practice small | Keep diffs small.\n").steps),
+        "a practice is no amendment's",
+    );
+    std::test::assert(
+        std::str::contains(dna::batch_steps("set board review always\n").why, "two-person"),
+        "a rule's value is checked",
+    );
+    std::test::assert_eq_str(
+        dna::amendment_touches(dna::batch_steps("open web | x\nmove ops under board\n").steps),
+        "\nposition:web\nposition:ops\nposition:board\n",
+        "what an amendment touches",
+    );
+
+    // ---- a chart: the Board, ada on it, bo on it too
+    let j = dna::MemJournal { };
+    let scratch = dna::scratch_root("amendment-rules");
+    let receipts = dna::FileReceipts { dir: scratch + "/r" };
+    j.append(
+        0,
+        "graph.node",
+        "position:board",
+        "{\"kind\": \"position\", \"name\": \"board\", \"text\": \"The Board.\", \"equipment\": {\"roles\": []}}",
+    );
+    j.append(
+        1,
+        "graph.edge",
+        "holds:position:board|ada",
+        "{\"kind\": \"holds\", \"members\": [{\"role\": \"position\", \"node\": \"position:board\"}, {\"role\": \"holder\", \"node\": \"ada\"}]}",
+    );
+    j.append(
+        2,
+        "graph.edge",
+        "holds:position:board|bo",
+        "{\"kind\": \"holds\", \"members\": [{\"role\": \"position\", \"node\": \"position:board\"}, {\"role\": \"holder\", \"node\": \"bo\"}]}",
+    );
+    let seats = dna::HoldsReader { };
+    seats.reset("");
+    let mut i = 0;
+    while i < j.revision() { seats.take(j.read(i)); i = i + 1; }
+    std::test::assert_eq_str(seats.holders_of("position:board"), "ada bo", "the Board's persons");
+
+    // removing the other approver is judged on the chart before it: bo decides
+    let vacate = dna::batch_plan(j, receipts, "vacate board bo\n");
+    std::test::assert(vacate.ok, "the vacate plans: " + vacate.why);
+    std::test::assert_eq_str(
+        need(seats.holders_of("position:board"), "ada", false, false, ""),
+        "review|bo",
+        "ada cannot remove bo and approve it herself",
+    );
+
+    // ---- an amendment applied: its rows and charter, folded by every reader
+    let plan = dna::batch_plan(
+        j,
+        receipts,
+        "open web/dev under board | " + CHARTER
+            + "\nset web/dev prompt Write the test first.\nset web/dev model tools.standard\nfill web/dev ada\n",
+    );
+    std::test::assert(plan.ok, "the amendment plans: " + plan.why);
+    let body = dna::amendment_applied_body(plan, "self", "ada");
+    j.append(3, "amendment.proposed", "a1", "{\"by\": \"ada\"}");
+    j.append(4, "amendment.applied", "a1", body);
+    let g = dna::record_graph(j, receipts);
+    std::test::assert(
+        dna::record_graph_has(g.nodes, "position:web/dev"),
+        "the graph states the position",
+    );
+    std::test::assert(
+        dna::record_graph_has(g.edges, "unfold:position:board|position:web/dev"),
+        "under the Board",
+    );
+    std::test::assert(dna::record_graph_has(g.edges, "holds:position:web/dev|ada"), "held by ada");
+    let node = dna::graph_body_of(dna::record_graph_bodies(j, receipts), "position:web/dev");
+    std::test::assert(
+        dna::native_json_string(node, "prompt") == "Write the test first."
+            && dna::native_json_string(node, "model") == "tools.standard",
+        "its fields ride on its node: " + node,
+    );
+    let chart = dna::org_chart(j, receipts);
+    std::test::assert(
+        std::str::contains(chart, "mandate position:web/dev\n")
+            && std::str::contains(chart, "sets position:web/dev model tools.standard\n"),
+        "the chart's lines: " + chart,
+    );
+    std::test::assert_eq_str(
+        dna::batch_mandate_text(j, receipts, "position:web/dev"),
+        CHARTER,
+        "its charter",
+    );
+    std::test::assert_eq_str(
+        dna::amendment_mandate_of(j, "position:web/dev"),
+        CHARTER,
+        "as the amendment states it",
+    );
+    seats.reset("");
+    i = 0;
+    while i < j.revision() { seats.take(j.read(i)); i = i + 1; }
+    std::test::assert(seats.holds("ada", "position:web/dev"), "authorization reads the same hold");
+
+    // ---- two `set`s on one position build on each other, and `close` moves
+    // what sits under it up
+    let more = dna::batch_plan(
+        j,
+        receipts,
+        "open web/qa under web/dev | Decides: what ships.\nclose web/dev\n",
+    );
+    std::test::assert(more.ok, "close plans: " + more.why);
+    std::test::assert(
+        std::str::contains(more.after, "under position:web/qa position:board\n")
+            && !std::str::contains(more.after, "position position:web/dev\n"),
+        "web/qa moves up under the Board: " + more.after,
+    );
+
+    // ---- the record's amendments, as the face lists them
+    let listed = dna::amendments_of(j, 10);
+    std::test::assert(
+        std::str::contains(listed, "\"id\": \"a1\"")
+            && std::str::contains(listed, "\"state\": \"applied\""),
+        "listed: " + listed,
+    );
+    dna::scratch_done(scratch);
+}

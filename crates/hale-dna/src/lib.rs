@@ -53,6 +53,7 @@ macro_rules! core {
 
 /// Every file of `dna/core`, in the order the repo lists them.
 pub const FILES: &[EmbeddedFile] = core![
+    "amendment",
     "assembly",
     "attempts",
     "batch",

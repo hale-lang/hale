@@ -87,14 +87,15 @@ test.describe('tasks for positions', () => {
   });
 });
 
-// A chart change is one batch, one approval: a new position with its holder
-// shows at once as proposed, and its Review waits under In review. It runs
-// on the composed head, whose command service writes the Review, in memory.
+// A chart change is one amendment (GH #2274): asked by the Board's only
+// person, it applies at once, and the chart states the new position with
+// its holder without a reload. It runs on the composed head, whose command
+// service writes the amendment, in memory.
 test.describe('adding a position', () => {
   test.skip(!process.env.HALE_FACE_KNOWLEDGE_BIN || !process.env.HALE_NATIVE_COMMAND_API, 'a chart change is the composed head\'s, in memory: HALE_FACE_KNOWLEDGE_BIN and HALE_NATIVE_COMMAND_API');
   test.use({ knowledge: true, composed: true, seats: ['board'] });
 
-  test('sends one batch and shows the proposal without a reload', async ({ page, service }) => {
+  test('sends one amendment and shows the position without a reload', async ({ page, service }) => {
     const sent = commandsSent(page);
     await page.goto(service.url('org', { id: 'position:board' }));
     const inspector = page.getByRole('complementary', { name: 'Inspector' });
@@ -104,9 +105,9 @@ test.describe('adding a position', () => {
     await add.getByRole('combobox', { name: 'held by' }).fill(process.env.USER);
     await add.getByRole('button', { name: 'Submit for approval' }).click();
     const chart = page.getByRole('region', { name: 'Org chart' });
-    await expect(chart.getByRole('link', { name: /^support/ })).toContainText('proposed');
+    const support = chart.getByRole('link', { name: /^support/ });
+    await expect(support).toBeVisible();
+    await expect(support).not.toContainText('proposed');
     expect(sent).toEqual(['BatchApply']);
-    await page.goto(service.url('board'));
-    await expect(page.getByRole('listitem', { name: 'In review' })).toContainText('open support under board');
   });
 });

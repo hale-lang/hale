@@ -9827,7 +9827,7 @@ dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on mai
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_embed__Words	on main
-dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
@@ -9853,6 +9853,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___ownership__Ownership	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core___workflow_projection__WorkflowProjection	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
@@ -9919,8 +9920,8 @@ dynamic	__lib_dna__operations___governance_admission__GovernanceJournal	on main
 dynamic	__lib_dna__operations___governance_projection__GovernanceProjection	on main
 dynamic	__lib_dna__operations___knowledge_admission__KnowledgeCommands	on main
 dynamic	__lib_dna__operations___knowledge_command__KnowledgeCommandCodec	on main
-shared	dynamic	sites in core #a8ac907e
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in core #608888fc
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/tests/commands_api_test.hl
@@ -10038,7 +10039,7 @@ dynamic	__lib_dna__core___roles__RecordRoles	on main
 shared	dynamic	sites in api/tests/fixture #a0b32d68
 shared	dynamic	sites in core #c05d4628
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in operations #726c9d93
+shared	dynamic	sites in operations #621ab57e
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/context_api_test.hl
@@ -10069,9 +10070,9 @@ dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core___workflow_definition__WorkflowCatalog	on main
 shared	dynamic	sites in api/tests/fixture #a0b32d68
-shared	dynamic	sites in core #c00d9420
+shared	dynamic	sites in core #60e1b5c2
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/definition_drafts_api_test.hl
@@ -10118,9 +10119,9 @@ dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__operations___definition_drafts__DefinitionDraftCodec	on main
 shared	dynamic	sites in api/tests/fixture #a0b32d68
-shared	dynamic	sites in core #c00d9420
+shared	dynamic	sites in core #60e1b5c2
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/definitions_api_test.hl
@@ -10152,9 +10153,9 @@ row	~.json	__lib_dna__api__tests__fixture___main__Json	main	inherited
 shared	__lib_dna__api__tests__fixture___main__Fixture@main1	__lib_dna__api__tests__fixture___main__Fixture #374624e7
 shared	dynamic	sites in api #c32caee8
 shared	dynamic	sites in api/tests/fixture #a0b32d68
-shared	dynamic	sites in core #c00d9420
+shared	dynamic	sites in core #60e1b5c2
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/edge_review_api_test.hl
@@ -10183,8 +10184,8 @@ dynamic	__lib_dna__operations___knowledge_admission__KnowledgeCommands	on main
 dynamic	__lib_dna__operations___knowledge_command__KnowledgeCommandCodec	on main
 dynamic	__lib_dna__operations___knowledge_edge_command__StrictKnowledgeDirectEdgeFacts	on main
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main
-shared	dynamic	sites in core #a8ac907e
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in core #608888fc
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/tests/habitat_apply_test.hl
@@ -10260,7 +10261,7 @@ dynamic	__lib_dna__api___workflows__WorkflowRead	on main
 dynamic	__lib_dna__api___workflows__WorkflowWire	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryKnowledge	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_store__GraphRules	on main
@@ -10309,6 +10310,7 @@ dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on mai
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
@@ -10333,6 +10335,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___ownership__Ownership	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core___workflow_projection__WorkflowProjection	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
@@ -10535,7 +10538,7 @@ dynamic	__lib_dna__operations___knowledge_node_command__KnowledgeNodeCommandCode
 shared	dynamic	sites in api/tests/fixture #a0b32d68
 shared	dynamic	sites in core #c05d4628
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in operations #726c9d93
+shared	dynamic	sites in operations #621ab57e
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/knowledge_local_test.hl
@@ -10567,13 +10570,13 @@ dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
-shared	dynamic	sites in operations #300d91c5
+shared	dynamic	sites in operations #91639606
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/tests/knowledge_memory_refused_test.hl
@@ -10637,6 +10640,7 @@ dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on m
 dynamic	__lib_dna__core___knowledge_record__KnowledgeRecord	on main
 dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
@@ -10669,6 +10673,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___ownership__Ownership	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core___workflow_projection__WorkflowProjection	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
@@ -10781,7 +10786,7 @@ dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on ma
 dynamic	__lib_dna__operations___organization_command__OrganizationCommandCodec	on main
 shared	dynamic	sites in core #c05d4628
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in operations #726c9d93
+shared	dynamic	sites in operations #621ab57e
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/organization_impact_api_test.hl
@@ -10803,8 +10808,8 @@ dynamic	__lib_dna__operations___governance_admission__GovernanceJournal	on main
 dynamic	__lib_dna__operations___organization_policy__FixedOrganizationAuthority	on main
 dynamic	__lib_dna__operations___organization_policy__OrganizationAuthorityPolicyCodec	on main
 dynamic	__lib_dna__operations___organization_projection__OrganizationProjection	on main
-shared	dynamic	sites in core #48df3ba8
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in core #0332c7c4
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/tests/organization_receipt_api_test.hl
@@ -10845,8 +10850,8 @@ dynamic	__lib_dna__operations___organization_application__OrganizationApplicatio
 dynamic	__lib_dna__operations___organization_policy__FixedOrganizationAuthority	on main
 dynamic	__lib_dna__operations___organization_policy__OrganizationAuthorityPolicyCodec	on main
 dynamic	__lib_dna__operations___organization_projection__OrganizationProjection	on main
-shared	dynamic	sites in core #48df3ba8
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in core #0332c7c4
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/tests/plain_tasks_api_test.hl
@@ -10945,14 +10950,14 @@ dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
-shared	dynamic	sites in dna/operations #726c9d93
+shared	dynamic	sites in dna/operations #621ab57e
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/task_query_test.hl
@@ -10978,7 +10983,7 @@ dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__operations___governance_admission__GovernanceCommands	on main
 dynamic	__lib_dna__operations___task_policy__FixedTaskAuthority	on main
 dynamic	__lib_dna__operations___task_policy__TaskAuthorityPolicyCodec	on main
-shared	dynamic	sites in core #48df3ba8
+shared	dynamic	sites in core #0332c7c4
 -- dynamic	sites in operations
 dynamic	__StdBytesBytesBuilder	on main
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -10995,6 +11000,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___ownership__Ownership	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core___workflow_projection__WorkflowProjection	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
@@ -11057,6 +11063,7 @@ dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on mai
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
@@ -11064,7 +11071,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/usage_api_test.hl
@@ -11093,9 +11100,9 @@ dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api___main__Api	on main
 dynamic	__lib_dna__core___workflow_definition__WorkflowCatalog	on main
 shared	dynamic	sites in api/tests/fixture #a0b32d68
-shared	dynamic	sites in core #c00d9420
+shared	dynamic	sites in core #60e1b5c2
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in operations #a4054235
+shared	dynamic	sites in operations #0f4d5063
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/face/examples/intake-control/tests/provider_test.hl
@@ -11180,8 +11187,8 @@ dynamic	__lib_dna__operations___definitions__Definitions	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/operations/tests/governance_admission_test.hl
-shared	dynamic	sites in core #288ac521
-shared	dynamic	sites in operations #726c9d93
+shared	dynamic	sites in core #4d4d2515
+shared	dynamic	sites in operations #621ab57e
 -- dynamic	sites in operations/tests
 dynamic	Authority	on main
 dynamic	FaultRecord	on main
@@ -11206,8 +11213,8 @@ dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on ma
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/operations/tests/governance_knowledge_review_test.hl
-shared	dynamic	sites in core #288ac521
-shared	dynamic	sites in operations #726c9d93
+shared	dynamic	sites in core #4d4d2515
+shared	dynamic	sites in operations #621ab57e
 -- dynamic	sites in operations/tests
 dynamic	NodeReviewAuthority	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
@@ -11222,8 +11229,8 @@ dynamic	__lib_dna__operations___queries__Queries	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/operations/tests/governance_projection_test.hl
-shared	dynamic	sites in core #288ac521
-shared	dynamic	sites in operations #726c9d93
+shared	dynamic	sites in core #4d4d2515
+shared	dynamic	sites in operations #621ab57e
 -- dynamic	sites in operations/tests
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
@@ -11244,6 +11251,7 @@ dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on m
 dynamic	__lib_dna__core___knowledge_record__KnowledgeRecord	on main
 dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
@@ -11276,6 +11284,7 @@ dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
 dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
@@ -11340,8 +11349,8 @@ shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/operations/tests/knowledge_binding_admission_test.hl
 row	BindingAdmissionCases@main1	BindingAdmissionCases	main	default
-shared	dynamic	sites in core #3464ad9b
-shared	dynamic	sites in operations #300d91c5
+shared	dynamic	sites in core #9fed46ea
+shared	dynamic	sites in operations #91639606
 -- dynamic	sites in operations/tests
 dynamic	BindingAuthority	on main
 dynamic	BindingFaultRecord	on main
@@ -11365,8 +11374,8 @@ shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/operations/tests/knowledge_node_admission_test.hl
 row	NodeAdmissionCases@main1	NodeAdmissionCases	main	default
-shared	dynamic	sites in core #3464ad9b
-shared	dynamic	sites in operations #300d91c5
+shared	dynamic	sites in core #9fed46ea
+shared	dynamic	sites in operations #91639606
 -- dynamic	sites in operations/tests
 dynamic	NodeAuthority	on main
 dynamic	NodeFaultRecord	on main
@@ -11389,8 +11398,8 @@ dynamic	__lib_dna__operations___knowledge_policy__KnowledgePolicyCodec	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/operations/tests/organization_admission_test.hl
-shared	dynamic	sites in core #288ac521
-shared	dynamic	sites in operations #726c9d93
+shared	dynamic	sites in core #4d4d2515
+shared	dynamic	sites in operations #621ab57e
 -- dynamic	sites in operations/tests
 dynamic	Authority	on main
 dynamic	FaultRecord	on main
@@ -11454,8 +11463,8 @@ dynamic	__lib_dna__operations___queries__Queries	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/operations/tests/organization_projection_test.hl
-shared	dynamic	sites in core #3464ad9b
-shared	dynamic	sites in operations #f99b9bfe
+shared	dynamic	sites in core #9fed46ea
+shared	dynamic	sites in operations #e94b31bd
 -- dynamic	sites in operations/tests
 dynamic	ApplicationJournal	on main
 dynamic	Authority	on main
@@ -11655,6 +11664,7 @@ dynamic	__lib_dna__core___exchange__ExchangeKey	on main
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
@@ -11676,6 +11686,7 @@ dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
 dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
@@ -11776,6 +11787,16 @@ shared	dynamic	sites in the stdlib #c3a51769
 row	__lib_dna__core___forgejo__ForgejoForge@main1	__lib_dna__core___forgejo__ForgejoForge	main	default
 shared	dynamic	sites in core #0d54b23c
 shared	dynamic	sites in the stdlib #c3a51769
+
+== dna/tests/amendment_rules_test.hl
+row	__lib_dna__core___journal__FileReceipts@main2	__lib_dna__core___journal__FileReceipts	main	default
+row	__lib_dna__core___roles__HoldsReader@main3	__lib_dna__core___roles__HoldsReader	main	default
+shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
+-- dynamic	sites in core
+dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
+shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/anthropic_messages_test.hl
 root	App
@@ -11992,10 +12013,44 @@ shared	dynamic	sites in the stdlib #c3a51769
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main	in dna/organization_runtime
 shared	App@main1	App #5c76fab6
 shared	__lib_dna__core___memory_record__MemoryRecord@main2	__lib_dna__core___memory_record__MemoryRecord #c4e304a1
-shared	dynamic	sites in dna/core #59317577
+-- dynamic	sites in dna/core
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___exchange__ExchangeKey	on main
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
+dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_record__KnowledgeRecord	on main
+dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
+dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
+dynamic	__lib_dna__core___models__HostedCredential	on main
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___record__RowBatch	on main
+dynamic	__lib_dna__core___review__Review	on main
+dynamic	__lib_dna__core___route__Router	on main|unknown (no caller)
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__core___steps__StepAsks	on main
+dynamic	__lib_dna__core___workflow_definition__BoundNodeRows	on main
+dynamic	__lib_dna__core___workflow_definition__DefStatRows	on main
+dynamic	__lib_dna__core___workflow_runtime__ChildSpecRows	on main
+dynamic	__lib_dna__core___workflow_runtime__Executions	on main
+dynamic	__lib_dna__core___workflow_runtime__LeafSpecRows	on main
+dynamic	__lib_dna__core___workflow_runtime__StepRun	on main
+dynamic	__lib_dna__core___workflow_runtime__TaskRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
+dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in dna/core/pond/pq #39e83e0a
 shared	dynamic	sites in dna/host #1e6405c6
-shared	dynamic	sites in dna/operations #726c9d93
+shared	dynamic	sites in dna/operations #621ab57e
 -- dynamic	sites in dna/tests
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
@@ -12723,6 +12778,18 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/hat_persona_test.hl
 
+== dna/tests/head_amendment_test.hl
+row	App@main1	App	main	default
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
+shared	dynamic	sites in core #de2fb49b
+-- dynamic	sites in tests
+dynamic	Proc	on main
+dynamic	__StdProcessChild	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main
+dynamic	__lib_dna__operations___graph__GraphEdge	on main
+shared	dynamic	sites in the stdlib #919aadb4
+
 == dna/tests/head_roles_test.hl
 row	App@main1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
@@ -12740,7 +12807,6 @@ dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in op
 shared	dynamic	sites in core #ee955449
 -- dynamic	sites in tests
 dynamic	Proc	on main
-dynamic	__StdJsonBuilder	on main
 dynamic	__StdProcessChild	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
@@ -13128,7 +13194,40 @@ dynamic	__StdSecretCredential	on main|unknown (no instance)	in dna/core/legs
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main	in dna/organization_runtime
 shared	App@main1	App #7c4bdd52
 shared	__lib_dna__core___memory_record__MemoryRecord@main2	__lib_dna__core___memory_record__MemoryRecord #c4e304a1
-shared	dynamic	sites in dna/core #59317577
+-- dynamic	sites in dna/core
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___exchange__ExchangeKey	on main
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
+dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_record__KnowledgeRecord	on main
+dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
+dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
+dynamic	__lib_dna__core___models__HostedCredential	on main
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___record__RowBatch	on main
+dynamic	__lib_dna__core___review__Review	on main
+dynamic	__lib_dna__core___route__Router	on main|unknown (no caller)
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__core___steps__StepAsks	on main
+dynamic	__lib_dna__core___workflow_definition__BoundNodeRows	on main
+dynamic	__lib_dna__core___workflow_definition__DefStatRows	on main
+dynamic	__lib_dna__core___workflow_runtime__ChildSpecRows	on main
+dynamic	__lib_dna__core___workflow_runtime__Executions	on main
+dynamic	__lib_dna__core___workflow_runtime__LeafSpecRows	on main
+dynamic	__lib_dna__core___workflow_runtime__StepRun	on main
+dynamic	__lib_dna__core___workflow_runtime__TaskRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
+dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in dna/core/pond/pq #39e83e0a
 shared	dynamic	sites in dna/host #1e6405c6
 -- dynamic	sites in dna/tests
@@ -13856,8 +13955,8 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/organization_source_review_test.hl
 root	App
 row	App@literal1	App	main	default
-shared	dynamic	sites in core #3464ad9b
-shared	dynamic	sites in operations #f99b9bfe
+shared	dynamic	sites in core #9fed46ea
+shared	dynamic	sites in operations #e94b31bd
 shared	dynamic	sites in organization_source #88650b1d
 -- dynamic	sites in tests
 dynamic	SourceApplyJournal	on main
@@ -15979,6 +16078,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___ownership__Ownership	on pool:io
 dynamic	__lib_dna__core___record__RowBatch	on main|pool:commands|pool:io
 dynamic	__lib_dna__core___record__Texts	on main|pool:commands|pool:io
+dynamic	__lib_dna__core___roles__HoldsReader	on main|pool:commands|pool:io
 dynamic	__lib_dna__core___routing__RoutedJournal	on main|pool:commands|pool:io
 dynamic	__lib_dna__core___workflow_projection__WorkflowProjection	on pool:io
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main|pool:commands|pool:io
@@ -16302,6 +16402,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___ownership__Ownership	on pool:io
 dynamic	__lib_dna__core___record__RowBatch	on main|pool:commands|pool:io
 dynamic	__lib_dna__core___record__Texts	on main|pool:commands|pool:io
+dynamic	__lib_dna__core___roles__HoldsReader	on main|pool:commands|pool:io
 dynamic	__lib_dna__core___routing__RoutedJournal	on main|pool:commands|pool:io
 dynamic	__lib_dna__core___workflow_projection__WorkflowProjection	on pool:io
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main|pool:commands|pool:io
@@ -16752,7 +16853,7 @@ dynamic	__lib_dna__core___workflow_definition__BoundNodeRows	on main
 dynamic	__lib_dna__core___workflow_definition__DefStatRows	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|pool:commands|pool:io|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in core/pond/pq #28427cdd
-shared	dynamic	sites in operations #ace193f7
+shared	dynamic	sites in operations #32eb6524
 shared	dynamic	sites in organization_source #f59342ac
 shared	dynamic	sites in the stdlib #d1d49800
 
@@ -16812,7 +16913,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___routing__RoutedJournal	on pool:commands|pool:io
 dynamic	__lib_dna__core__pond__db___args__Args	on main|pool:commands|pool:io|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in core/pond/pq #28427cdd
-shared	dynamic	sites in operations #ace193f7
+shared	dynamic	sites in operations #32eb6524
 shared	dynamic	sites in organization_source #f59342ac
 shared	dynamic	sites in the stdlib #d1d49800
 
@@ -16945,6 +17046,7 @@ dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on mai
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
@@ -17005,6 +17107,7 @@ dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
 dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
@@ -20387,6 +20490,22 @@ dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 
+== shared sites in core #0332c7c4
+dynamic	__StdBytesBytesBuilder	on main
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
+dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
+
 == shared sites in core #046c3aec
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___workflow_definition__BoundNodeRows	on main
@@ -20480,43 +20599,6 @@ dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 
-== shared sites in core #288ac521
-dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
-dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
-dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__core___routing__RoutedJournal	on main
-dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
-
-== shared sites in core #3464ad9b
-dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
-dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main
-dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_record__KnowledgeRecord	on main
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
-dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___record__RowBatch	on main
-dynamic	__lib_dna__core___review__Review	on main
-dynamic	__lib_dna__core___routing__RoutedJournal	on main
-dynamic	__lib_dna__core___workflow_runtime__ChildSpecRows	on main
-dynamic	__lib_dna__core___workflow_runtime__Executions	on main
-dynamic	__lib_dna__core___workflow_runtime__LeafSpecRows	on main
-dynamic	__lib_dna__core___workflow_runtime__StepRun	on main
-dynamic	__lib_dna__core___workflow_runtime__TaskRun	on main
-dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
-dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
-dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
-dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
-
 == shared sites in core #34e2eb59
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -20531,18 +20613,16 @@ dynamic	__lib_dna__core___memory_embed__Words	on main
 dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 
-== shared sites in core #48df3ba8
-dynamic	__StdBytesBytesBuilder	on main
+== shared sites in core #4d4d2515
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
-dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 
@@ -20638,6 +20718,54 @@ dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 
+== shared sites in core #608888fc
+dynamic	__StdBytesBytesBuilder	on main
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
+dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main
+dynamic	__lib_dna__core___knowledge_record__KnowledgeRecord	on main
+dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
+dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___record__RowBatch	on main
+dynamic	__lib_dna__core___review__Review	on main
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__core___workflow_runtime__ChildSpecRows	on main
+dynamic	__lib_dna__core___workflow_runtime__Executions	on main
+dynamic	__lib_dna__core___workflow_runtime__LeafSpecRows	on main
+dynamic	__lib_dna__core___workflow_runtime__StepRun	on main
+dynamic	__lib_dna__core___workflow_runtime__TaskRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
+dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
+dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
+
+== shared sites in core #60e1b5c2
+dynamic	__StdBytesBytesBuilder	on main
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___exchange__ExchangeKey	on main
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
+dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__core___workflow_definition__BoundNodeRows	on main
+dynamic	__lib_dna__core___workflow_definition__DefStatRows	on main
+dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
+
 == shared sites in core #68bb4bc6
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -20690,16 +20818,15 @@ dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on m
 dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
 
-== shared sites in core #a8ac907e
-dynamic	__StdBytesBytesBuilder	on main
+== shared sites in core #9fed46ea
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
 dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main
-dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_record__KnowledgeRecord	on main
-dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
-dynamic	__lib_dna__core___memory_embed__Words	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
@@ -20744,25 +20871,6 @@ dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_embed__Words	on main
 dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
 dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
-
-== shared sites in core #c00d9420
-dynamic	__StdBytesBytesBuilder	on main
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___exchange__ExchangeKey	on main
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
-dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
-dynamic	__lib_dna__core___memory_embed__Words	on main
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
-dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___routing__RoutedJournal	on main
-dynamic	__lib_dna__core___workflow_definition__BoundNodeRows	on main
-dynamic	__lib_dna__core___workflow_definition__DefStatRows	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 
 == shared sites in core #c05d4628
@@ -20860,41 +20968,6 @@ dynamic	__StdProcessChild	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 
-== shared sites in dna/core #59317577
-dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___exchange__ExchangeKey	on main
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingReplacements	on main
-dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main
-dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_record__KnowledgeRecord	on main
-dynamic	__lib_dna__core___memory_embed__Floats	on main|unknown (no caller)
-dynamic	__lib_dna__core___memory_embed__Words	on main
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
-dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
-dynamic	__lib_dna__core___models__HostedCredential	on main
-dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___record__RowBatch	on main
-dynamic	__lib_dna__core___review__Review	on main
-dynamic	__lib_dna__core___route__Router	on main|unknown (no caller)
-dynamic	__lib_dna__core___routing__RoutedJournal	on main
-dynamic	__lib_dna__core___steps__StepAsks	on main
-dynamic	__lib_dna__core___workflow_definition__BoundNodeRows	on main
-dynamic	__lib_dna__core___workflow_definition__DefStatRows	on main
-dynamic	__lib_dna__core___workflow_runtime__ChildSpecRows	on main
-dynamic	__lib_dna__core___workflow_runtime__Executions	on main
-dynamic	__lib_dna__core___workflow_runtime__LeafSpecRows	on main
-dynamic	__lib_dna__core___workflow_runtime__StepRun	on main
-dynamic	__lib_dna__core___workflow_runtime__TaskRun	on main
-dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
-dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
-dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
-dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
-
 == shared sites in dna/core #8e1938c5
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -20940,7 +21013,7 @@ dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
 
-== shared sites in dna/operations #726c9d93
+== shared sites in dna/operations #621ab57e
 dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)|unknown (no instance)
@@ -20955,6 +21028,7 @@ dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
 dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
@@ -21007,124 +21081,7 @@ dynamic	__StdBytesBytesBuilder	on pool:io
 dynamic	__StdJsonBuilder	on pool:io
 dynamic	__StdSecretCredential	on pool:io
 
-== shared sites in operations #11da8ca7
-dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_binding_command__KnowledgeBindingCommandCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_command__KnowledgeCommandCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_edge_command__KnowledgeEdgeCommandCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_node_command__KnowledgeNodeCommandCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
-
-== shared sites in operations #300d91c5
-dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)
-dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main|unknown (no caller)
-dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main
-dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
-dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no instance)
-dynamic	__lib_dna__core___memory_spine__MemoryLeases	on main
-dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
-dynamic	__lib_dna__core___memory_spine__MemoryVault	on main
-dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
-dynamic	__lib_dna__core___record__RowBatch	on main
-dynamic	__lib_dna__core___record__Texts	on main
-dynamic	__lib_dna__core___routing__RoutedJournal	on main
-dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
-dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___governance_admission__GovernanceCommands	on main
-dynamic	__lib_dna__operations___governance_admission__GovernanceJournal	on main
-dynamic	__lib_dna__operations___governance_admission__GovernanceReceipts	on main
-dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___governance_policy__AuthorityPolicyCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___governance_projection__GovernanceProjection	on main
-dynamic	__lib_dna__operations___knowledge_admission__KnowledgeCommands	on main
-dynamic	__lib_dna__operations___knowledge_binding_admission__KnowledgeBindingAdmission	on main
-dynamic	__lib_dna__operations___knowledge_binding_admission__KnowledgeBindingReceipts	on main
-dynamic	__lib_dna__operations___knowledge_binding_command__KnowledgeBindingCommandCodec	on main|unknown (no caller)
-dynamic	__lib_dna__operations___knowledge_binding_projection__KnowledgeBindingProjection	on main
-dynamic	__lib_dna__operations___knowledge_command__KnowledgeCommandCodec	on main|unknown (no caller)
-dynamic	__lib_dna__operations___knowledge_edge_admission__KnowledgeEdgeAdmission	on main
-dynamic	__lib_dna__operations___knowledge_edge_command__KnowledgeEdgeCommandCodec	on main|unknown (no caller)
-dynamic	__lib_dna__operations___knowledge_edge_command__StrictKnowledgeDirectEdgeFacts	on main|unknown (no caller)
-dynamic	__lib_dna__operations___knowledge_edge_projection__KnowledgeEdgeProjection	on main
-dynamic	__lib_dna__operations___knowledge_node_admission__KnowledgeNodeAdmission	on main
-dynamic	__lib_dna__operations___knowledge_node_command__KnowledgeNodeCommandCodec	on main
-dynamic	__lib_dna__operations___knowledge_node_projection__KnowledgeNodeProjection	on main
-dynamic	__lib_dna__operations___knowledge_policy__KnowledgePolicyCodec	on main
-dynamic	__lib_dna__operations___organization_admission__OrganizationAdmission	on main
-dynamic	__lib_dna__operations___organization_application__OrganizationApplication	on main
-dynamic	__lib_dna__operations___organization_command__OrganizationCommandCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
-dynamic	__lib_dna__operations___organization_projection__OrganizationProjection	on main
-dynamic	__lib_dna__operations___organization_review_command__OrganizationReviewCommandCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___person_retirement__PersonRetirement	on main
-dynamic	__lib_dna__operations___person_retirement__PersonRetirementCodec	on main
-dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no instance)
-dynamic	__lib_dna__operations___structure_command__StructureCommandCodec	on main
-dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main
-dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on main
-dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
-
-== shared sites in operations #547a6538
-dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
-
-== shared sites in operations #726c9d93
-dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
-dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
-dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no instance)
-dynamic	__lib_dna__core___memory_spine__MemoryLeases	on main
-dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
-dynamic	__lib_dna__core___memory_spine__MemoryVault	on main
-dynamic	__lib_dna__core___native_json__NativeJson	on main
-dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
-dynamic	__lib_dna__core___record__RowBatch	on main
-dynamic	__lib_dna__core___record__Texts	on main
-dynamic	__lib_dna__core___routing__RoutedJournal	on main
-dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
-dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___governance_admission__GovernanceCommands	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___governance_admission__GovernanceJournal	on main|unknown (no instance)
-dynamic	__lib_dna__operations___governance_admission__GovernanceReceipts	on main
-dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___governance_policy__AuthorityPolicyCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___governance_projection__GovernanceProjection	on main|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_binding_command__KnowledgeBindingCommandCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_command__KnowledgeCommandCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_edge_command__KnowledgeEdgeCommandCodec	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_edge_command__StrictKnowledgeDirectEdgeFacts	on main|unknown (no caller)|unknown (no instance)
-dynamic	__lib_dna__operations___knowledge_node_command__KnowledgeNodeCommandCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___organization_admission__OrganizationAdmission	on main
-dynamic	__lib_dna__operations___organization_application__OrganizationApplication	on main
-dynamic	__lib_dna__operations___organization_command__OrganizationCommandCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
-dynamic	__lib_dna__operations___organization_projection__OrganizationProjection	on main
-dynamic	__lib_dna__operations___organization_review_command__OrganizationReviewCommandCodec	on main|unknown (no instance)
-dynamic	__lib_dna__operations___person_retirement__PersonRetirement	on main
-dynamic	__lib_dna__operations___person_retirement__PersonRetirementCodec	on main
-dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no instance)
-dynamic	__lib_dna__operations___structure_command__StructureCommandCodec	on main
-dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main
-dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on main
-dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
-
-== shared sites in operations #a4054235
+== shared sites in operations #0f4d5063
 dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)
@@ -21140,6 +21097,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___ownership__Ownership	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__core___workflow_projection__WorkflowProjection	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
@@ -21182,7 +21140,22 @@ dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main
 dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on main
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
 
-== shared sites in operations #ace193f7
+== shared sites in operations #11da8ca7
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_binding_command__KnowledgeBindingCommandCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_command__KnowledgeCommandCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_edge_command__KnowledgeEdgeCommandCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_node_command__KnowledgeNodeCommandCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
+
+== shared sites in operations #32eb6524
 dynamic	__StdBytesBytesBuilder	on pool:commands|pool:io|unknown (no instance)
 dynamic	__StdJsonBuilder	on pool:commands|pool:io|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on pool:commands|pool:io|unknown (no caller)
@@ -21198,6 +21171,7 @@ dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequest
 dynamic	__lib_dna__core___ownership__Ownership	on pool:io
 dynamic	__lib_dna__core___record__RowBatch	on pool:commands|pool:io
 dynamic	__lib_dna__core___record__Texts	on pool:commands|pool:io
+dynamic	__lib_dna__core___roles__HoldsReader	on pool:commands|pool:io
 dynamic	__lib_dna__core___routing__RoutedJournal	on pool:commands|pool:io
 dynamic	__lib_dna__core___workflow_projection__WorkflowProjection	on pool:io
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on pool:commands|pool:io
@@ -21239,6 +21213,110 @@ dynamic	__lib_dna__operations___structure_command__StructureCommandCodec	on pool
 dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on pool:commands|pool:io
 dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on pool:commands|pool:io
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on pool:commands|pool:io
+
+== shared sites in operations #547a6538
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
+
+== shared sites in operations #621ab57e
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no instance)
+dynamic	__lib_dna__core___memory_spine__MemoryLeases	on main
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___memory_spine__MemoryVault	on main
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
+dynamic	__lib_dna__core___record__RowBatch	on main
+dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
+dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___governance_admission__GovernanceCommands	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___governance_admission__GovernanceJournal	on main|unknown (no instance)
+dynamic	__lib_dna__operations___governance_admission__GovernanceReceipts	on main
+dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___governance_policy__AuthorityPolicyCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___governance_projection__GovernanceProjection	on main|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_binding_command__KnowledgeBindingCommandCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_command__KnowledgeCommandCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_edge_command__KnowledgeEdgeCommandCodec	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_edge_command__StrictKnowledgeDirectEdgeFacts	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__operations___knowledge_node_command__KnowledgeNodeCommandCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___organization_admission__OrganizationAdmission	on main
+dynamic	__lib_dna__operations___organization_application__OrganizationApplication	on main
+dynamic	__lib_dna__operations___organization_command__OrganizationCommandCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
+dynamic	__lib_dna__operations___organization_projection__OrganizationProjection	on main
+dynamic	__lib_dna__operations___organization_review_command__OrganizationReviewCommandCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___person_retirement__PersonRetirement	on main
+dynamic	__lib_dna__operations___person_retirement__PersonRetirementCodec	on main
+dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no instance)
+dynamic	__lib_dna__operations___structure_command__StructureCommandCodec	on main
+dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main
+dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on main
+dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
+
+== shared sites in operations #91639606
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)
+dynamic	__lib_dna__core___knowledge_edge_review__KnowledgeEdgeCodec	on main|unknown (no caller)
+dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main
+dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no instance)
+dynamic	__lib_dna__core___memory_spine__MemoryLeases	on main
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___memory_spine__MemoryVault	on main
+dynamic	__lib_dna__core___native_json__NativeJson	on main
+dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
+dynamic	__lib_dna__core___record__RowBatch	on main
+dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
+dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___governance_admission__GovernanceCommands	on main
+dynamic	__lib_dna__operations___governance_admission__GovernanceJournal	on main
+dynamic	__lib_dna__operations___governance_admission__GovernanceReceipts	on main
+dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___governance_policy__AuthorityPolicyCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___governance_projection__GovernanceProjection	on main
+dynamic	__lib_dna__operations___knowledge_admission__KnowledgeCommands	on main
+dynamic	__lib_dna__operations___knowledge_binding_admission__KnowledgeBindingAdmission	on main
+dynamic	__lib_dna__operations___knowledge_binding_admission__KnowledgeBindingReceipts	on main
+dynamic	__lib_dna__operations___knowledge_binding_command__KnowledgeBindingCommandCodec	on main|unknown (no caller)
+dynamic	__lib_dna__operations___knowledge_binding_projection__KnowledgeBindingProjection	on main
+dynamic	__lib_dna__operations___knowledge_command__KnowledgeCommandCodec	on main|unknown (no caller)
+dynamic	__lib_dna__operations___knowledge_edge_admission__KnowledgeEdgeAdmission	on main
+dynamic	__lib_dna__operations___knowledge_edge_command__KnowledgeEdgeCommandCodec	on main|unknown (no caller)
+dynamic	__lib_dna__operations___knowledge_edge_command__StrictKnowledgeDirectEdgeFacts	on main|unknown (no caller)
+dynamic	__lib_dna__operations___knowledge_edge_projection__KnowledgeEdgeProjection	on main
+dynamic	__lib_dna__operations___knowledge_node_admission__KnowledgeNodeAdmission	on main
+dynamic	__lib_dna__operations___knowledge_node_command__KnowledgeNodeCommandCodec	on main
+dynamic	__lib_dna__operations___knowledge_node_projection__KnowledgeNodeProjection	on main
+dynamic	__lib_dna__operations___knowledge_policy__KnowledgePolicyCodec	on main
+dynamic	__lib_dna__operations___organization_admission__OrganizationAdmission	on main
+dynamic	__lib_dna__operations___organization_application__OrganizationApplication	on main
+dynamic	__lib_dna__operations___organization_command__OrganizationCommandCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
+dynamic	__lib_dna__operations___organization_projection__OrganizationProjection	on main
+dynamic	__lib_dna__operations___organization_review_command__OrganizationReviewCommandCodec	on main|unknown (no instance)
+dynamic	__lib_dna__operations___person_retirement__PersonRetirement	on main
+dynamic	__lib_dna__operations___person_retirement__PersonRetirementCodec	on main
+dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no instance)
+dynamic	__lib_dna__operations___structure_command__StructureCommandCodec	on main
+dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main
+dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on main
+dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
 
 == shared sites in operations #b573ddbf
 dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
@@ -21284,7 +21362,7 @@ dynamic	__StdIterLines	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__operations___graph__GraphEdge	on main|unknown (no caller)|unknown (no instance)
 
-== shared sites in operations #f99b9bfe
+== shared sites in operations #e94b31bd
 dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main|unknown (no caller)|unknown (no instance)
@@ -21299,6 +21377,7 @@ dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
 dynamic	__lib_dna__core___record__RowBatch	on main
 dynamic	__lib_dna__core___record__Texts	on main
+dynamic	__lib_dna__core___roles__HoldsReader	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 dynamic	__lib_dna__operations___attempt_command__AttemptCommandCodec	on main
 dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no instance)

@@ -215,6 +215,16 @@ fn apply_row(
         if !put { out.error = store.last_error(); return out; }
         out.graph = out.graph + 1;
     }
+    // GH #2274: an applied amendment carries its graph rows in its own
+    // body, checked and put as a ratified proposal's are
+    if e.kind == "amendment.applied" {
+        let rows = dna::amendment_graph_rows(e);
+        if len(rows) > 0 {
+            let applied = apply_graph_rows(store, j, authors, rows, i, i, trust);
+            if len(applied.error) > 0 { out.error = applied.error; return out; }
+            out.graph = out.graph + applied.graph;
+        }
+    }
     if e.kind == "knowledge.ratified"
         || e.kind == "knowledge.proposed"
         || e.kind == "knowledge.declined"

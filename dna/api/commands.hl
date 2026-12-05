@@ -61,6 +61,7 @@ type CommandRequest {
     // A leg's claim and outcome (GH #946): typed copies of the wire.
     performer_kind: String = "";
     performer: String = "";
+    asker: String = ""; // GH #2274: `agent` when a person's agent asks (the handler sets it)
     effect_class: String = "";
     capabilities: String = "";
     data_classes: String = "";
@@ -599,6 +600,39 @@ type BatchApplication {
     pack: String = "";
 }
 type BatchDraft { steps: String = ""; }
+// GH #2274: an amendment, the one way the chart changes: one or more chart
+// steps written in the batch language (dna/core/batch.hl), one a line —
+// `open <name> [under <node>] | <charter>`, `fill <name> <holder>`,
+// `vacate <name> <holder>`, `move <name> under <node>`, `close <name>`,
+// `amend <name> | <text>`, `set <name> prompt|model|review|agents [<value>]`
+// — approved or refused as a whole, against the head the caller prepared
+// it at (`record_head`).
+type Amendment {
+    request_id: String = "";
+    record_head: String = "";
+    steps: String = "";
+}
+// A verdict on an amendment that awaits one (`amendment` its id, as the
+// receipt or `Commands::amendments` names it): `approve` or `reject`, by a
+// person on the Board other than whoever asked for it.
+type AmendmentVerdict {
+    request_id: String = "";
+    record_head: String = "";
+    amendment: String = "";
+    verdict: String = "";
+    comment: String = "";
+}
+type AmendmentsAsk { limit: Int = 50; }
+// The record's amendments, newest last (`dna::amendments_of`): a JSON
+// array of {id, by, agent, steps, state, approval, deciders, why,
+// decided_by, verdict}; `state` `review` (awaiting a verdict from one of
+// `deciders`), `applied` or `rejected`.
+type Amendments {
+    ok: Bool = false;
+    why: String = "";
+    revision: Int = 0;
+    amendments: String = "[]";
+}
 // A batch planned against the Record's head and not proposed: `ok` when
 // `Commands::apply_batch` would propose it there, else `why` the plan
 // refuses it; `code` is "" when the Record was read, else why it was not.
@@ -658,6 +692,7 @@ fn native_of(command: CommandRequest) -> ops::GovernanceCommand {
         outcome: command.outcome, to: command.to, ask_kind: command.ask_kind,
         performer_kind: command.performer_kind,
         performer: command.performer,
+        asker: command.asker,
         effect_class: command.effect_class,
         capabilities: command.capabilities,
         data_classes: command.data_classes,
@@ -1005,26 +1040,96 @@ locus CommandAdmission {
     }
     // A change to the structure (ops::StructureCommandCodec): the rows its
     // CLI verb writes, admitted as every command is.
-    fn open_position(p: PositionOpening, ctx: std::api::Context) -> CommandReply {
+    // GH #2274: an amendment (dna/core/amendment.hl), and its verdict. Who
+    // asks is the caller's person; their agent, over MCP, asks as `agent`.
+    fn amend(a: Amendment, ctx: std::api::Context) -> CommandReply {
+        return self.amendment(ctx, a.request_id, a.record_head, a.steps, "");
+    }
+    fn decide_amendment(v: AmendmentVerdict, ctx: std::api::Context) -> CommandReply {
         return self.submit(
             ctx,
             CommandRequest {
-                request_id: p.request_id,
-                operation: "dna.position.open",
-                target_kind: "dna.position",
-                target_id: seat_named(p.position, false),
-                subject_digest: p.record_head,
-                record_head: p.record_head,
-                text: p.text, mandate: p.mandate, under: p.under });
+                request_id: v.request_id,
+                operation: "dna.amendment.decide",
+                target_kind: "dna.amendment",
+                target_id: v.amendment,
+                subject_digest: v.record_head,
+                record_head: v.record_head,
+                verdict: v.verdict,
+                comment: v.comment,
+                asker: asker_of(ctx),
+            },
+        );
+    }
+    fn amendment(
+        ctx: std::api::Context,
+        request_id: String,
+        head: String,
+        steps: String,
+        pack: String
+    ) -> CommandReply {
+        return self.submit(
+            ctx,
+            CommandRequest {
+                request_id: request_id,
+                operation: "dna.amendment.propose",
+                target_kind: "dna.record",
+                subject_digest: head,
+                record_head: head,
+                steps: steps,
+                pack: pack,
+                asker: asker_of(ctx),
+            },
+        );
+    }
+    // The record's amendments (`dna::amendments_of`). A read.
+    fn amendments(a: AmendmentsAsk, ctx: std::api::Context) -> Amendments {
+        if self.personless(ctx) { return Amendments { why: "forbidden" }; }
+        let j = dna::RecordJournal { repo: self.root, author: "api" };
+        let moved = j.refresh();
+        let cap = if a.limit < 1 { 1 } else if a.limit > 500 { 500 } else { a.limit };
+        return Amendments {
+            ok: true,
+            revision: j.revision(),
+            amendments: dna::amendments_of(j, cap),
+        };
+    }
+    // The structure's older entry points, each a thin wrapper that writes
+    // its ask as an amendment's steps (GH #2274; their removal is #2274's
+    // last phase). A fill on an organization (a membership) is no chart
+    // step, and keeps its request row.
+    fn open_position(p: PositionOpening, ctx: std::api::Context) -> CommandReply {
+        let name = seat_named(p.position, false);
+        let charter = std::str::replace(std::str::replace(p.mandate, "\r", " "), "\n", " ");
+        let text = std::str::trim(std::str::replace(p.text, "\n", " "));
+        let steps = "open " + name + (if len(p.under) > 0 { " under " + p.under } else { "" })
+            + " | "
+            + charter + "\n"
+            + (if len(text) > 0 && text != dna::batch_default_text(name) {
+                "amend " + name + " | " + text + "\n"
+            } else {
+                ""
+            });
+        return self.amendment(ctx, p.request_id, p.record_head, steps, "");
     }
     fn fill(h: HoldFill, ctx: std::api::Context) -> CommandReply {
+        let seat = seat_named(h.position, true);
+        if std::str::starts_with(seat, "position:") {
+            return self.amendment(
+                ctx,
+                h.request_id,
+                h.record_head,
+                "fill " + seat + " " + h.holder + "\n",
+                "",
+            );
+        }
         return self.submit(
             ctx,
             CommandRequest {
                 request_id: h.request_id,
                 operation: "dna.hold.fill",
                 target_kind: "dna.position",
-                target_id: seat_named(h.position, true),
+                target_id: seat,
                 subject_digest: h.record_head,
                 record_head: h.record_head,
                 new_assignee: h.holder,
@@ -1032,6 +1137,12 @@ locus CommandAdmission {
         );
     }
     fn apply_batch(b: BatchApplication, ctx: std::api::Context) -> CommandReply {
+        // a batch of chart steps only is an amendment; one with a practice,
+        // an idea, a nursery or a contract keeps its Board Review
+        let parsed = dna::batch_steps(b.steps);
+        if parsed.ok && dna::amendment_steps_only(parsed.steps) {
+            return self.amendment(ctx, b.request_id, b.record_head, b.steps, b.pack);
+        }
         return self.submit(
             ctx,
             CommandRequest {
@@ -1483,6 +1594,16 @@ locus Commands {
     fn apply_batch(b: BatchApplication, ctx: std::api::Context) -> CommandReply {
         return self.admission.apply_batch(b, ctx);
     }
+    // GH #2274: an amendment, its verdict, and the record's amendments
+    fn amend(a: Amendment, ctx: std::api::Context) -> CommandReply {
+        return self.admission.amend(a, ctx);
+    }
+    fn decide_amendment(v: AmendmentVerdict, ctx: std::api::Context) -> CommandReply {
+        return self.admission.decide_amendment(v, ctx);
+    }
+    fn amendments(a: AmendmentsAsk, ctx: std::api::Context) -> Amendments {
+        return self.admission.amendments(a, ctx);
+    }
     fn preview_batch(d: BatchDraft, ctx: std::api::Context) -> BatchPreview {
         return self.admission.preview_batch(d, ctx);
     }
@@ -1557,6 +1678,13 @@ api HeadCommands {
     rpc Commands::fill requires: [position];
     rpc Commands::apply_batch requires: [position];
     rpc Commands::preview_batch;
+    // GH #2274: an amendment is the one way the chart changes; the three
+    // above are wrappers that write theirs. Whose verdict it needs is the
+    // governance graph's to say (dna/core/amendment.hl), so the gate is
+    // holding a position at all.
+    rpc Commands::amend requires: [position];
+    rpc Commands::decide_amendment requires: [position];
+    rpc Commands::amendments;
     // Knowledge (knowledge_commands.hl): a person of the record may ask;
     // the Knowledge policy decides what that person may change.
     rpc Commands::link_knowledge requires: [position];
@@ -1638,6 +1766,12 @@ fn seat_named(name: String, organizations: Bool) -> String {
         return name;
     }
     return "position:" + name;
+}
+
+// GH #2274: who asks for the caller's person — `agent` when the call came
+// over MCP (an agent pairing with a person), "" when the person asks.
+fn asker_of(ctx: std::api::Context) -> String {
+    return if ctx.via == "mcp" || ctx.caller.via == "mcp" { "agent" } else { "" };
 }
 
 // A leased command's subject: the lease it settles under.

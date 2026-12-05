@@ -1441,7 +1441,7 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // identity (`identity_vault_slots`, its `IdentitySlots`), and
                 // the ledger of drawn slots saying why it was not cleared or
                 // could not be written, and replacing itself whole
-                "dna__core: 568",
+                "dna__core: 574",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'

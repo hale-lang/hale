@@ -354,6 +354,10 @@ hale dna position open api/steward \
 
 `--mandate` is required, and `--under` must name an existing seed, work part, position, or process in the graph. The organization opens a single Board Review under `positions` that ratifies both the `position:api/steward` node and its bound mandate together.
 
+### Amendments: the Chart Changes as One Approval
+
+Through the head (the face, or `Commands::amend` on its surface), every change to the chart is an **amendment**: chart steps of the batch language below (`open`, `fill`, `vacate`, `move`, `close`, `amend`, `assign`, `unassign`, `set`), approved or refused as a whole. Whose approval it needs is computed from the chart *before* the change. When the person asking is the Board's only person, it applies at once and the record says so (`amendment.proposed`, then `amendment.applied` with `verdict: self`): two rows, no Review. When the Board has a second person, when someone off the Board asks, or when an agent asks, it waits for a verdict from another person on the Board (`Commands::decide_amendment`). A `two-person` position always needs that second person. See [the head](head.md#amendments-how-the-chart-changes-amend--decide_amendment) for the calls.
+
 ### Structural Batch Operations (`hale dna apply` and `hale dna vacate`)
 
 Instead of opening separate Reviews for every position, mandate, and holder, you can group structural mutations into a **batch file** and propose them as a single atomic Board Review (`changes` group):
@@ -401,9 +405,10 @@ nothing proposed (--dry-run)
 | `assign <pos> reviews <target>` / `unassign …` | Adds or removes a `reviews` edge (e.g., `assign api/reviewer reviews contract:spec/todo.md`). |
 | `merge <src-pos> into <dst-pos>` | Transfers all holders and `reviews` edges from `<src-pos>` to `<dst-pos>`, then closes `<src-pos>`. |
 | `split <pos> into <pos-a> <pos-b>` | Replaces `<pos>` with `<pos-a>` and `<pos-b>`, copying the original mandate to both for subsequent amendment. |
-| `close <pos>` | Closes `<pos>` and removes its holders and `reviews` edges (`position:board` can never be closed). |
+| `close <pos>` | Closes `<pos>` and removes its holders and `reviews` edges; the positions under it move up, under what it sat under (`position:board` can never be closed). |
 | `move <pos> under <node>` | Moves `<pos>` under another node of the chart: the edge it unfolds from is retired and one from `<node>` added; its mandate, holders and `reviews` edges stay. A bare `<node>` names a position. Refused for the Board, for a node under `<pos>` itself, and when it is there already. |
-| `amend <pos> \| <text>` | Restates what `<pos>` keeps, the sentence the chart shows for it, keeping its equipment; nothing else about it moves. |
+| `amend <pos> \| <text>` | Restates what `<pos>` keeps, the sentence the chart shows for it, keeping its equipment and fields; nothing else about it moves. |
+| `set <pos> <field> [<value>]` | Sets a field of `<pos>`: `prompt` and `model` (the position's layer of a hat), `review two-person` (an amendment touching it needs a second person) or, on the Board, `agents approve` (an agent acting for a Board member counts as them). No value clears it. The chart lists each as `sets <pos> <field> <value>`. |
 | `expose seed:<name> as contract:<path>` | Declares that `seed:<name>` serves `contract:<path>`. |
 | `depend seed:<name> on contract:<path>` | Declares that `seed:<name>` consumes `contract:<path>`. |
 | `externalize seed:<name>` | Removes `seed:<name>` from the organism while retaining the organism's dependency on its contract. |

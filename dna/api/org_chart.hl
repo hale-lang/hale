@@ -22,11 +22,16 @@ import "../core" as dna;
 type OrgAsk { limit: Int = 200; }
 
 // `positions`: a JSON array of {id, name, text, under, holders, reviews,
-// roles, mandate, state}; `under` the id of the node the position sits
+// roles, mandate, charter, prompt, model, two_person, agents_approve,
+// state, review, amendment}; `under` the id of the node the position sits
 // under ("" for the purpose's own), `holders` and `reviews` arrays of node
 // ids, `roles` the equipment, `mandate` `ratified` | `proposed` | `none`,
-// `state` `stated` (in the graph) or `proposed` (awaiting the Board, with
-// `review` the Review's id). `parts`: the nodes positions sit under that are
+// `charter` the mandate's text in force ("" for none), `prompt` and `model`
+// the position's own layer of a hat (GH #2274), `two_person` true when an
+// amendment touching it needs a second person and `agents_approve` true
+// when an agent acting for its holder counts as them; `state` `stated` (in
+// the graph) or `proposed` (awaiting the Board, with `review` the Review's
+// id, or `amendment` the pending amendment's id). `parts`: the nodes positions sit under that are
 // not positions themselves, {id, kind, name, text}. `organisms`: as the
 // index lists them. `habitat`: the habitat the organization lives in,
 // `{name, face}` (`OrganizationHabitat`).
@@ -169,6 +174,16 @@ fn org_mandates(j: dna::Journal) -> String {
             || e.kind == "knowledge.refused" {
                 gone = gone + e.entity + "\n";
             }
+        // GH #2274: an applied amendment's charter is in force as it lands
+        let mut stated = dna::amendment_mandates(e);
+        while len(stated) > 0 {
+            let nl = std::str::index_of(stated, "\n");
+            let line = stated[0..nl];
+            stated = stated[(nl + 1)..len(stated)];
+            let pos = line[0..std::str::index_of(line, "\t")];
+            proposed = proposed + "amendment:" + pos + "\t" + pos + "\n";
+            ratified = ratified + "amendment:" + pos + "\n";
+        }
         i = i + 1;
     }
     let mut out = "\n";
@@ -321,6 +336,90 @@ fn org_proposed(j: dna::Journal, receipts: dna::Receipts, graph: String) -> Stri
     return out;
 }
 
+// The charter in force for each position, `<position>\t<text>` a line: a
+// ratified mandate's text or an applied amendment's, the latest standing.
+@bounded_by(j)
+fn org_charters(j: dna::Journal, receipts: dna::Receipts) -> String {
+    let mut asked = "\n"; // `<digest>\t<position>` of mandate proposals
+    let mut retired = "\n";
+    let mut i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.kind == "knowledge.retired" { retired = retired + e.entity + "\n"; }
+        i = i + 1;
+    }
+    let mut out = "\n";
+    i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.kind == "knowledge.proposed"
+            && std::json::find_string_field(e.body, "kind") == "mandate"
+        {
+            asked = asked + e.entity + "\t" + std::json::find_string_field(e.body, "target") + "\n";
+        }
+        let mut text = "";
+        let mut pos = "";
+        if e.kind == "knowledge.ratified" && !std::str::contains(retired, "\n" + e.entity + "\n") {
+            let key = "\n" + e.entity + "\t";
+            let at = std::str::index_of(asked, key);
+            if at >= 0 {
+                let rest = asked[(at + len(key))..len(asked)];
+                pos = rest[0..std::str::index_of(rest, "\n")];
+                text = dna::native_json_string(receipts.read(org_raw(e.entity)), "text");
+            }
+        }
+        if len(pos) > 0 { out = dna::graph_body_put(out, pos, std::str::replace(text, "\n", " ")); }
+        let mut stated = dna::amendment_mandates(e);
+        while len(stated) > 0 {
+            let nl = std::str::index_of(stated, "\n");
+            let line = stated[0..nl];
+            stated = stated[(nl + 1)..len(stated)];
+            let tab = std::str::index_of(line, "\t");
+            out = dna::graph_body_put(out, line[0..tab], line[(tab + 1)..len(line)]);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+// The positions a pending amendment opens: `<id>\t<under>\t<charter>\t<amendment>`
+// a line, for each `open` step of an `amendment.proposed` no verdict answered.
+@bounded_by(j)
+fn org_amended(j: dna::Journal, graph: String) -> String {
+    let mut decided = "\n";
+    let mut i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.kind == "amendment.applied" || e.kind == "amendment.rejected" {
+            decided = decided + e.entity + "\n";
+        }
+        i = i + 1;
+    }
+    let mut out = "";
+    i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.kind == "amendment.proposed" && !std::str::contains(decided, "\n" + e.entity + "\n") {
+            let mut steps = dna::native_json_string(e.body, "steps");
+            while len(steps) > 0 {
+                let nl = std::str::index_of(steps, "\n");
+                let step = if nl < 0 { steps } else { steps[0..nl] };
+                steps = if nl < 0 { "" } else { steps[(nl + 1)..len(steps)] };
+                let id = dna::batch_field(step, 1);
+                if dna::batch_field(step, 0) == "open"
+                    && !std::str::contains(graph, "\n" + id + "\t")
+                {
+                    out = out + id + "\t" + dna::batch_field(step, 2) + "\t"
+                        + dna::batch_field(step, 3)
+                        + "\t" + e.entity + "\n";
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
 fn org_chart(root: String, limit: Int, seer: Observer) -> OrgChart {
     let cap = if limit < 1 { 1 } else if limit > 1000 { 1000 } else { limit };
     let j = dna::RecordJournal { repo: root, author: "api" };
@@ -328,6 +427,7 @@ fn org_chart(root: String, limit: Int, seer: Observer) -> OrgChart {
     let receipts = dna::MemoryReceipts { repo: root };
     let graph = dna::record_graph_bodies(j, receipts);
     let mandates = org_mandates(j);
+    let charters = org_charters(j, receipts);
 
     let positions = std::json::Builder { };
     positions.begin_array();
@@ -368,8 +468,20 @@ fn org_chart(root: String, limit: Int, seer: Observer) -> OrgChart {
         );
         positions.raw_field("roles", if len(roles) > 0 { roles } else { "[]" });
         positions.string_field("mandate", org_mandate_of(mandates, id));
+        positions.string_field("charter", dna::graph_body_of(charters, id));
+        positions.string_field("prompt", std::json::find_string_field(body, "prompt"));
+        positions.string_field("model", std::json::find_string_field(body, "model"));
+        positions.bool_field(
+            "two_person",
+            std::json::find_string_field(body, "review") == "two-person",
+        );
+        positions.bool_field(
+            "agents_approve",
+            std::json::find_string_field(body, "agents") == "approve",
+        );
         positions.string_field("state", "stated");
         positions.string_field("review", "");
+        positions.string_field("amendment", "");
         positions.end_object();
         n_positions = n_positions + 1;
     }
@@ -400,8 +512,45 @@ fn org_chart(root: String, limit: Int, seer: Observer) -> OrgChart {
         positions.raw_field("reviews", "[]");
         positions.raw_field("roles", "[]");
         positions.string_field("mandate", org_mandate_of(mandates, id));
+        positions.string_field("charter", "");
+        positions.string_field("prompt", "");
+        positions.string_field("model", "");
+        positions.bool_field("two_person", false);
+        positions.bool_field("agents_approve", false);
         positions.string_field("state", "proposed");
         positions.string_field("review", r3[(t4 + 1)..len(r3)]);
+        positions.string_field("amendment", "");
+        positions.end_object();
+        n_positions = n_positions + 1;
+    }
+    // GH #2274: the positions a pending amendment opens
+    let mut amended = org_amended(j, graph);
+    while len(amended) > 0 && n_positions < cap {
+        let nl = std::str::index_of(amended, "\n");
+        let line = amended[0..nl];
+        amended = amended[(nl + 1)..len(amended)];
+        let id = dna::batch_field(line, 0);
+        let under = dna::batch_field(line, 1);
+        if len(under) > 0 && !std::str::contains(unders, "\n" + under + "\n") {
+            unders = unders + under + "\n";
+        }
+        positions.begin_object();
+        positions.string_field("id", id);
+        positions.string_field("name", id[9..len(id)]);
+        positions.string_field("text", "");
+        positions.string_field("under", under);
+        positions.raw_field("holders", "[]");
+        positions.raw_field("reviews", "[]");
+        positions.raw_field("roles", "[]");
+        positions.string_field("mandate", "proposed");
+        positions.string_field("charter", dna::batch_field(line, 2));
+        positions.string_field("prompt", "");
+        positions.string_field("model", "");
+        positions.bool_field("two_person", false);
+        positions.bool_field("agents_approve", false);
+        positions.string_field("state", "proposed");
+        positions.string_field("review", "");
+        positions.string_field("amendment", dna::batch_field(line, 3));
         positions.end_object();
         n_positions = n_positions + 1;
     }

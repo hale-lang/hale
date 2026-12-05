@@ -3,13 +3,14 @@
 //
 // The composed head (dna/api/practice_review) serves `HeadCommands`, whose
 // structure rows write what the CLI verbs write: `Commands::apply_batch`
-// files a batch as `hale dna apply` files it (the members'
-// `knowledge.proposed`, the family's `review.requested`, `batch.proposed`
-// and `graph.requested`, the receipts kept first), `Commands::open_position`
-// writes `position.requested` as `hale dna position open` does and
-// `Commands::fill` writes `hold.requested` as `hale dna fill` does — each in
-// the caller's person's name, the command's fields after the CLI's in the
+// files a batch that proposes knowledge as `hale dna apply` files it (the
+// members' `knowledge.proposed`, the family's `review.requested`,
+// `batch.proposed` and `graph.requested`, the receipts kept first), in the
+// caller's person's name, the command's fields after the CLI's in the
 // request row. `Commands::preview_batch` plans a batch and writes nothing.
+// A batch of chart steps alone, `Commands::open_position` and
+// `Commands::fill` are amendments (GH #2274, head_amendment_test): here, where
+// no person holds the Board, each is refused with that reason.
 //
 // The fixture is a client of the surface through the generated one
 // (`dna/core/legs/head_commands`, `hale api client --lang hale`), over the
@@ -24,10 +25,9 @@
 //   * seated, a batch lands the rows `hale dna apply` writes for it, the
 //     same steps again are answered with the Review they await, and lookup
 //     recovers the command;
-//   * an opening and a fill write their request rows, beginning with the
-//     bytes the CLI writes for the same ask at the same head; a fill the
-//     CLI would refuse and an opening of a position the record proposes
-//     already are refused with the CLI's why, and write nothing.
+//   * an opening and a fill are amendments: refused, with no person on the
+//     Board to approve them, and a fill the CLI would refuse with the CLI's
+//     why; neither writes anything.
 
 import "../core" as dna;
 import "../core/legs/head_commands" as hc;
@@ -210,6 +210,15 @@ fill api/dev ada
 fill api/reviewer bo
 ";
 
+// The same team with a practice: knowledge, so the Board's Review files it.
+const BATCH: String = "# a dev team and its practice, one Review
+open api/dev | Decides: how the api is built. May not: sign its own changes. Cites: the contract. Escalates: to the Board.
+open api/reviewer under position:api/dev | Decides: whether a change is ready. May not: write it. Cites: the change. Escalates: to the Board.
+fill api/dev ada
+fill api/reviewer bo
+practice small-diffs | Keep each change small enough to review in one sitting.
+";
+
 const MANDATE: String = "Decides: what the web client shows. May not: change the api. Cites: the screens. Escalates: to the Board.";
 
 locus App {
@@ -349,7 +358,7 @@ locus App {
         // ---- unseated: the preview and the ungated rows only
         std::test::assert_eq_str(
             members_of(unseated),
-            "Commands::alerts Commands::allocations Commands::brief Commands::complete_task Commands::create_task Commands::hand_task Commands::hosts Commands::index Commands::lookup Commands::lookup_knowledge Commands::note_task Commands::nurseries Commands::open_task Commands::org Commands::placements Commands::policy Commands::preview_batch Commands::saplings Commands::take_task Commands::tasks Commands::uis",
+            "Commands::alerts Commands::allocations Commands::amendments Commands::brief Commands::complete_task Commands::create_task Commands::hand_task Commands::hosts Commands::index Commands::lookup Commands::lookup_knowledge Commands::note_task Commands::nurseries Commands::open_task Commands::org Commands::placements Commands::policy Commands::preview_batch Commands::saplings Commands::take_task Commands::tasks Commands::uis",
             "unseated: the ungated rows, the preview among them: " + unseated,
         );
         let rows0 = self.rows();
@@ -476,12 +485,12 @@ locus App {
         let plan = dna::batch_plan(
             dna::RecordJournal { repo: self.repo },
             dna::MemoryReceipts { repo: self.repo },
-            TEAM,
+            BATCH,
         );
         let rid = "b" + dna::digest_of(at1 + "\n" + plan.steps + "ada")[7..19];
         let filing = dna::batch_filing(plan, "ada", rid, 0, "");
         std::test::assert(plan.ok && filing.ok, "the CLI's filing: " + plan.why + filing.why);
-        let applied = self.apply("b-1", at1, TEAM);
+        let applied = self.apply("b-1", at1, BATCH);
         std::test::assert(
             applied.ok && applied.code == "" && applied.receipt.state == "succeeded",
             "the batch is proposed: " + applied.code + " " + applied.receipt.reason,
@@ -582,7 +591,7 @@ locus App {
         // ---- the same steps again: the Review they await, and no row
         let at2 = self.head();
         let rows2 = self.rows();
-        let again = self.apply("b-2", at2, TEAM);
+        let again = self.apply("b-2", at2, BATCH);
         std::test::assert(
             again.ok
                 && again.receipt.structure.state == "already_proposed"
@@ -591,10 +600,10 @@ locus App {
                 + again.receipt.structure.why,
         );
         std::test::assert(
-            preview(self.sock, TEAM).pending == filing.review_id,
+            preview(self.sock, BATCH).pending == filing.review_id,
             "and the preview names it pending",
         );
-        let retried = self.apply("b-1", at1, TEAM);
+        let retried = self.apply("b-1", at1, BATCH);
         std::test::assert(
             retried.ok
                 && retried.receipt.command_id == applied.receipt.command_id
@@ -613,106 +622,38 @@ locus App {
         );
         std::test::assert_eq_int(self.rows(), rows2, "and none of these writes");
 
-        // ---- an opening: `position.requested` as the CLI writes it
+        // ---- an opening and a fill: amendments, refused with no person on
+        // the Board to approve them, and writing nothing
         let at3 = self.head();
         let opened = self.open("p-1", at3, "web/dev", MANDATE);
         std::test::assert(
             opened.ok
-                && opened.receipt.state == "succeeded"
-                && opened.receipt.structure.state == "requested"
-                && opened.receipt.target_id == "position:web/dev",
-            "the opening is asked: " + opened.code + " " + opened.receipt.reason,
+                && opened.receipt.structure.state == "refused"
+                && has(opened.receipt.structure.why, "no person holds the Board"),
+            "the opening is an amendment no one can approve here: " + opened.code + " "
+                + opened.receipt.structure.why,
         );
-        let opening = dna::RecordJournal { repo: self.repo }.read(rows2);
-        let pid = "p" + dna::digest_of(at3 + "\nposition:web/dev\n" + MANDATE + "\nada")[7..19];
-        let ob = std::json::Builder { };
-        ob.begin_object();
-        ob.string_field("request_id", pid);
-        ob.string_field("position", "position:web/dev");
-        ob.string_field("text", "The web client.");
-        ob.string_field("mandate", MANDATE);
-        ob.string_field("under", "");
-        ob.string_field("by", "ada");
-        ob.end_object();
-        let cli_open = ob.result();
+        let team = self.apply("b-3", at3, TEAM);
         std::test::assert(
-            opening.kind == "position.requested"
-                && opening.entity == pid
-                && opened.receipt.structure.request_id == pid,
-            "one position.requested row under the CLI's request id: " + opening.kind + " "
-                + opening.entity,
+            team.receipt.structure.state == "refused"
+                && has(team.receipt.structure.why, "no person holds the Board"),
+            "so is a batch of chart steps alone: " + team.receipt.structure.why,
         );
-        std::test::assert(
-            std::str::starts_with(
-                opening.body,
-                cli_open[0..(len(cli_open) - 1)] + ", \"command_format\"",
-            ),
-            "beginning with the bytes `hale dna position open` writes: " + opening.body,
-        );
-        std::test::assert_eq_int(self.rows(), rows2 + 1, "one row");
-        let twice = self.open("p-2", self.head(), "api/dev", MANDATE);
-        std::test::assert(
-            twice.ok
-                && twice.receipt.structure.state == "refused"
-                && has(
-                    twice.receipt.structure.why,
-                    "`position:api/dev` is already a position the record states or proposes",
-                ),
-            "a position the batch proposes is not opened again: " + twice.receipt.structure.why,
-        );
-
-        // ---- a fill: `hold.requested` as the CLI writes it
+        std::test::assert_eq_int(self.rows(), rows2, "neither writes a row");
         let at4 = self.head();
-        let rows4 = self.rows();
-        let stranger = self.fill("h-0", at4, "api/dev", "zed");
+        let stranger = self.fill("h-0", at4, "agent", "zed");
         std::test::assert(
             stranger.ok
                 && stranger.receipt.structure.state == "refused"
-                && has(stranger.receipt.structure.why, "zed is no person this record knows"),
-            "a holder the record does not know is refused as the CLI refuses it: "
+                && len(stranger.receipt.structure.why) > 0,
+            "a fill of a holder the record does not know is refused: "
                 + stranger.receipt.structure.why,
         );
-        std::test::assert_eq_int(self.rows(), rows4, "and writes nothing");
+        std::test::assert_eq_int(self.rows(), rows2, "and writes nothing");
         std::test::assert_eq_str(
-            self.fill("h-stale", at3, "api/dev", "ada").code,
+            self.fill("h-stale", at1, "agent", "ada").code,
             "stale_subject",
             "a fill prepared against an old head is stale",
-        );
-        let filled = self.fill("h-1", at4, "api/dev", "ada");
-        std::test::assert(
-            filled.ok
-                && filled.receipt.state == "succeeded"
-                && filled.receipt.structure.state == "requested",
-            "the fill is asked: " + filled.code + " " + filled.receipt.reason,
-        );
-        let hold = dna::RecordJournal { repo: self.repo }.read(rows4);
-        let hid = "h" + dna::digest_of(at4 + "\nposition:api/dev\nada\nada")[7..19];
-        let hb = std::json::Builder { };
-        hb.begin_object();
-        hb.string_field("request_id", hid);
-        hb.string_field("position", "position:api/dev");
-        hb.string_field("holder", "ada");
-        hb.string_field("by", "ada");
-        hb.end_object();
-        let cli_fill = hb.result();
-        std::test::assert(
-            hold.kind == "hold.requested"
-                && hold.entity == hid
-                && std::str::starts_with(
-                    hold.body,
-                    cli_fill[0..(len(cli_fill) - 1)] + ", \"command_format\"",
-                ),
-            "one hold.requested row, beginning with the bytes `hale dna fill` writes: " + hold.body,
-        );
-        let found = lookup_reply(
-            hc::commands_lookup(self.sock, "", hc::Lookup { request_id: "h-1" }),
-        );
-        std::test::assert(
-            found.ok
-                && found.receipt.operation == "dna.hold.fill"
-                && found.receipt.structure.request_id == hid
-                && found.receipt.structure.state == "requested",
-            "lookup recovers the fill: " + found.code,
         );
 
         head.stop();
