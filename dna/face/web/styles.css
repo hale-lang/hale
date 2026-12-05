@@ -484,8 +484,14 @@ main {
 .state.refused { color: var(--color-coral); }
 .note { color: var(--color-text-muted); font-size: var(--size-sm); }
 
-/* the chart over its inspector: the tree takes the whole width */
+/* the chart over its inspector: the tree takes the whole width; beneath it
+   the selected position beside the amendment being drafted */
 .org-screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+.org-below { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; min-width: 0; }
+.org-below.single { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 900px) { .org-below { grid-template-columns: minmax(0, 1fr); } }
+.org-side { display: grid; gap: var(--space-4); min-width: 0; }
+.org-side .panel + .panel { margin-top: 0; }
 
 /* ---- org chart: a top-down tree of boxes, connectors drawn with borders -- */
 /* The tree is as wide as it needs to be; its frame scrolls sideways, never the page. */
@@ -631,3 +637,34 @@ form.act textarea { min-height: 72px; }
 .preview .add { color: var(--color-green); }
 .preview .del { color: var(--color-coral); }
 form.act.danger h3 { color: var(--color-coral); }
+
+/* ---- amendments: the draft, its verdict, those awaiting one ----------- */
+button.ghost { background: transparent; border-color: transparent; color: var(--color-accent); padding: var(--space-1) var(--space-2); }
+button.ghost:hover { background: var(--color-bg-2); border-color: var(--color-rule-strong); }
+button.ghost[aria-pressed="true"] { background: var(--color-bg-2); border-color: var(--color-accent); }
+button.danger, button.ghost.danger { color: var(--color-coral); }
+.step-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0 0 var(--space-3); }
+.box.pending { outline: var(--line-hair) dashed var(--color-amber); outline-offset: 3px; }
+.oc-legend .pending-key { outline: var(--line-hair) dashed var(--color-amber); outline-offset: 2px; padding: 0 var(--space-1); }
+.draft .steps { list-style: decimal inside; margin: 0; padding: 0; display: grid; gap: 0; }
+.draft .steps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-2); align-items: baseline; padding: var(--space-2) 0; border-bottom: var(--line-hair) solid var(--color-rule); }
+.draft .steps li::marker { color: var(--color-text-faint); font-family: var(--font-mono); }
+.draft .steps .said { grid-column: 1; }
+.draft .steps .line { grid-column: 1; color: var(--color-text-faint); font-size: var(--size-xs); overflow-wrap: anywhere; }
+.draft .steps button { grid-column: 2; grid-row: 1 / span 2; }
+.draft .preview { margin-top: var(--space-3); }
+.verdict { margin-top: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--color-bg-2); border-left: var(--line-rule) solid var(--color-text-faint); font-size: var(--size-sm); }
+.verdict b { display: block; margin-bottom: 2px; color: var(--color-text); }
+.verdict.direct { border-left-color: var(--color-green); }
+.verdict.review { border-left-color: var(--color-amber); }
+.verdict.blocked { border-left-color: var(--color-coral); }
+.deciders { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-1); color: var(--color-text-muted); font-size: var(--size-sm); }
+.deciders .holder, .amendments .holder { display: inline-flex; gap: var(--space-1); align-items: center; color: var(--color-text); }
+.deciders .av, .amendments .av { width: 20px; height: 20px; }
+.draft .actions, .amendments .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+.amendments { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.amendments li { padding-bottom: var(--space-3); border-bottom: var(--line-hair) solid var(--color-rule); }
+.amendments li:last-child { border-bottom: 0; padding-bottom: 0; }
+.amendments .head { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.amendments .line { color: var(--color-text-muted); font-size: var(--size-xs); margin: var(--space-1) 0; overflow-wrap: anywhere; }
+.insp dd.prompt { white-space: pre-wrap; }

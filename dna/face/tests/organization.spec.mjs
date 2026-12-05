@@ -2,8 +2,8 @@ import { test, expect } from './harness.mjs';
 import { isWrite } from './command-wire.mjs';
 
 // The face reads through the commands relay too: a POST whose line is a
-// read call (`Index`, `Org`, `Tasks`, `BatchPreview`) or the describe is no write.
-const READ_LINE = /^\s*\{\s*"(describe|call"\s*:\s*"(Index|Org|Uis|Tasks|BatchPreview)")/;
+// read call (`Index`, `Org`, `Tasks`, `Amendments`, `BatchPreview`) or the describe is no write.
+const READ_LINE = /^\s*\{\s*"(describe|call"\s*:\s*"(Index|Org|Uis|Tasks|Amendments|BatchPreview)")/;
 const isMutation = request => isWrite(request) && !READ_LINE.test(request.postData() || '');
 
 // The org chart top-down, as the graph states it: the purpose at the top,
@@ -80,28 +80,6 @@ test.describe('the org chart', () => {
     await page.screenshot({ path: testInfo.outputPath('chart-phone.png'), fullPage: true });
     await frame.evaluate(e => { e.scrollLeft = 0; });
     await expect(box(chart, 'board')).toBeInViewport();
-  });
-
-  // Drawing the chart by hand: a stated position offers to say what it
-  // does, to move, and to retire; checking a change previews the chart
-  // lines it would add without writing anything.
-  test('a position offers its changes, and checking one writes nothing', async ({ page, service }) => {
-    const mutations = [];
-    page.on('request', request => { if (isMutation(request)) mutations.push(request.url()); });
-    const before = await service.refs();
-    await page.goto(service.url('org', { id: 'position:api/dev' }));
-    const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    await expect(inspector.getByRole('heading', { name: 'api/dev', exact: true })).toBeVisible();
-    await expect(inspector.getByRole('heading', { name: /Describe this position|Change its description/ })).toBeVisible();
-    await expect(inspector.getByRole('heading', { name: 'Move it under another position', exact: true })).toBeVisible();
-    await expect(inspector.getByRole('heading', { name: 'Remove this position', exact: true })).toBeVisible();
-    await expect(inspector.getByRole('combobox', { name: 'under', exact: true })).toContainText('board');
-    await inspector.getByPlaceholder('one sentence on what this position does').fill('Keeps the api correct and fast.');
-    await inspector.getByRole('button', { name: 'Preview' }).first().click();
-    await expect(inspector).toContainText('+ keeps position:api/dev Keeps the api correct and fast.');
-    await expect(inspector.getByRole('button', { name: 'Submit for approval' }).first()).toBeVisible();
-    expect(mutations).toEqual([]);
-    expect(await service.refs()).toBe(before);
   });
 
   test('a position the chart shows is one the record states', async ({ page, service }) => {

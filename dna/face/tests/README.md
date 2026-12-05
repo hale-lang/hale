@@ -45,7 +45,9 @@ with `test.use`:
   prototype models: Board (you), Lead, Reviewer (two people), two
   Engineers, Ops, and a vacant Designer, its charters and what sits under
   what, landed as graph rows before the head starts, with the head's own
-  person mapped to `you`. The agents (Ada, Rex) are `agent:<name>` holders.
+  person mapped to `you`, and its charters in force through a founding
+  amendment's rows (a hold sits on a mandated position). With `composed`,
+  the head's grant names `you`. The agents (Ada, Rex) are `agent:<name>` holders.
   `openToyTasks(page, service)` opens its dozen tasks through the head's
   task commands from the signed-in page, some taken and done by you.
 - `recordCount`: how many practices the writer seeds.
@@ -68,11 +70,19 @@ mutation.
 - `tasks.spec.mjs`: a Task opened for a position, taken, updated, handed to
   another position and back, and marked done, one command each, on the
   board without a reload; a Task for a position the chart does not state is
-  refused; adding a position with its holder is one `BatchApply`, shown as
-  proposed at once with its Review under In review. It needs memory through
-  the Knowledge fixture program (`HALE_FACE_KNOWLEDGE_BIN`), and the chart
-  case the composed head (`HALE_NATIVE_COMMAND_API`); each is skipped
-  without them.
+  refused. It needs memory through the Knowledge fixture program
+  (`HALE_FACE_KNOWLEDGE_BIN`), and is skipped without it.
+- `amendments.spec.mjs`: a selected position's changes add steps to a
+  draft the head checks with `BatchPreview` (a read: nothing is written),
+  a step comes out, the draft is discarded; with the composed head
+  (`HALE_NATIVE_COMMAND_API`), a new position with its holder applies at
+  once as one `Amend`, and on the toy org, once the Board has a second
+  person, the next amendment waits for that person's verdict, listed with
+  its deciders and outlined on the chart; each time the head's answer
+  shows, applied directly or going to review with who decides. An
+  amendment an agent asked for on your behalf (stated in the record before
+  the head starts, through the harness's `rows`) is yours to decide: Approve
+  sends one `AmendmentDecide` and the chart changes.
 - `toy-org.spec.mjs`: the toy org stays one the face draws: every position
   with its holders and its parent (in the chart and in the `Org` read), the
   Designer vacant, its tasks in the board's lanes.
