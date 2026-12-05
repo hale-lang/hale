@@ -265,7 +265,14 @@ fn main() {
     std::test::assert_eq_int(board.folded, j.revision(), "each row taken once");
 
     // ---- the example pack: five definitions an organization adopts
-    let pack = std::io::fs::read_file("dna/nursery/packs/task-definitions.pack") or "";
+    // the suite runs a fixture from a temporary directory and names the
+    // source tree in HALE_DNA_SOURCE
+    let src = if std::env::var_exists("HALE_DNA_SOURCE") {
+        std::env::var("HALE_DNA_SOURCE")
+    } else {
+        "."
+    };
+    let pack = std::io::fs::read_file(src + "/dna/nursery/packs/task-definitions.pack") or "";
     std::test::assert(len(pack) > 0, "the pack is in the nursery");
     let adopted = dna::batch_plan(
         j,
