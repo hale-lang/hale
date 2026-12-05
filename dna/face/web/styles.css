@@ -695,3 +695,50 @@ button.danger, button.ghost.danger { color: var(--color-coral); }
 .amendments .head { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
 .amendments .line { color: var(--color-text-muted); font-size: var(--size-xs); margin: var(--space-1) 0; overflow-wrap: anywhere; }
 .insp dd.prompt { white-space: pre-wrap; }
+
+/* ---- hats: the layers a step's context is rendered from --------------- */
+.hats-screen { display: grid; gap: var(--space-4); min-width: 0; }
+.hats-screen .intro { margin: 0; max-width: 80ch; }
+.hat-pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-2); margin-bottom: var(--space-3); }
+.hat-pick label { display: grid; gap: var(--space-1); font-size: var(--size-xs); color: var(--color-text-muted); }
+.layers { display: grid; gap: var(--space-1); }
+.layer { display: grid; grid-template-columns: 16ch minmax(0, 1fr); gap: var(--space-3); padding: var(--space-1) var(--space-2); background: var(--color-bg-2); border-left: var(--line-rule) solid var(--color-accent); }
+.layer.off { border-left-color: var(--color-rule-strong); color: var(--color-text-faint); }
+.layer .l { color: var(--color-text-muted); font-size: var(--size-xs); }
+.layer .l .note { display: block; font-size: var(--size-xs); color: var(--color-text-faint); overflow-wrap: anywhere; }
+.hat-layers h3 { margin-top: var(--space-3); }
+.layer .v { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .layer { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+.resolved { margin-top: var(--space-3); display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.chip.role { color: var(--color-accent); border-color: var(--color-accent); }
+.hat-prompt { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--color-bg-2); padding: var(--space-2) var(--space-3); margin: 0; font-size: var(--size-sm); }
+.wears { width: 100%; border-collapse: collapse; font-size: var(--size-sm); }
+.wears th { text-align: left; font-weight: 500; font-size: var(--size-xs); color: var(--color-text-faint); text-transform: uppercase; letter-spacing: 0.06em; padding: var(--space-1) var(--space-2); border-bottom: var(--line-hair) solid var(--color-rule-strong); }
+.wears td { padding: var(--space-1) var(--space-2); border-bottom: var(--line-hair) solid var(--color-rule); vertical-align: middle; }
+.wears .holder { display: inline-flex; gap: var(--space-1); align-items: center; margin-right: var(--space-2); }
+.wears .av { width: 20px; height: 20px; font-size: 9px; }
+section[aria-label="Who wears what"] { overflow-x: auto; }
+
+/* ---- forge items a task's steps made ---------------------------------- */
+.card .forge { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.art { display: inline-flex; gap: var(--space-1); align-items: center; border: var(--line-hair) solid var(--color-rule-strong); padding: 0 var(--space-2); font-family: var(--font-mono); font-size: var(--size-xs); line-height: 20px; background: var(--color-bg-1); color: var(--color-text); }
+a.art:hover { border-color: var(--color-accent); text-decoration: none; }
+.art .dot { width: 7px; height: 7px; display: inline-block; background: var(--color-text-faint); }
+.art .dot.open { background: var(--color-green); }
+.art .dot.merged { background: var(--color-violet); }
+.art .dot.fail { background: var(--color-coral); }
+.forge-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); font-size: var(--size-sm); }
+
+/* ---- the record: rows newest first ------------------------------------ */
+.rows { list-style: none; margin: 0; padding: 0; display: grid; }
+.rows .row { display: grid; grid-template-columns: 7ch minmax(14ch, 18ch) minmax(0, 1fr) minmax(8ch, 12ch) auto; grid-template-areas: "seq kind entity who store" ". summary summary summary summary"; gap: 2px var(--space-3); padding: var(--space-2) 0; border-bottom: var(--line-hair) solid var(--color-rule); align-items: baseline; font-size: var(--size-sm); }
+.rows .row.new { background: var(--color-accent-muted); }
+.rows .seq { grid-area: seq; color: var(--color-text-faint); text-align: right; }
+.rows .kind { grid-area: kind; display: inline-flex; gap: var(--space-1); align-items: center; }
+.rows .entity { grid-area: entity; overflow-wrap: anywhere; color: var(--color-text-muted); }
+.rows .who { grid-area: who; display: inline-flex; gap: var(--space-1); align-items: center; }
+.rows .who .av { width: 18px; height: 18px; font-size: 9px; }
+.rows .chip { grid-area: store; }
+.rows .summary { grid-area: summary; color: var(--color-text-faint); font-size: var(--size-xs); overflow-wrap: anywhere; }
+@media (max-width: 700px) { .rows .row { grid-template-columns: 6ch minmax(0, 1fr) auto; grid-template-areas: "seq kind store" ". entity entity" ". who who" ". summary summary"; } }
+.record .more { margin-top: var(--space-3); }

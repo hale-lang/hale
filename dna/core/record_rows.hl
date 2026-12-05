@@ -58,34 +58,43 @@ fn record_graph_put(g: RecordGraph, kind: String, id: String) -> RecordGraph {
     return out;
 }
 
+// GH #2274: the chart rows a record row states, as one JSON array of
+// `{kind, entity, body}` ("[]" for none): a `graph.node`, `graph.edge` or
+// `graph.retired` row as itself, a ratified graph proposal's or an applied
+// amendment's as the rows it carries (`chart_rows_of`). The one step every
+// reader of the chart folds the record by.
+fn chart_rows_at(e: Event, receipts: Receipts) -> String {
+    if e.kind == "graph.node" || e.kind == "graph.edge" || e.kind == "graph.retired" {
+        let b = std::json::Builder { };
+        b.begin_array();
+        b.begin_object();
+        b.string_field("kind", e.kind);
+        b.string_field("entity", e.entity);
+        b.string_field("body", e.body);
+        b.end_object();
+        b.end_array();
+        return b.result();
+    }
+    let carried = chart_rows_of(e, receipts);
+    return if len(carried) > 0 { carried } else { "[]" };
+}
+
 @bounded_by(j)
 fn record_graph(j: Journal, receipts: Receipts) -> RecordGraph {
     let mut g = RecordGraph { };
     let mut i = 0;
     while i < j.revision() {
-        let e = j.read(i);
-        if e.kind == "graph.node" || e.kind == "graph.edge" {
-            g = record_graph_put(g, e.kind, e.entity);
-        }
-        if e.kind == "graph.retired" {
-            g.nodes = std::str::replace(g.nodes, "\n" + e.entity + "\n", "\n");
-            g.edges = std::str::replace(g.edges, "\n" + e.entity + "\n", "\n");
-        }
-        let carried = chart_rows_of(e, receipts);
-        if len(carried) > 0 {
-            let mut it = std::json::array_first(carried);
-            while !it.done {
-                let k = std::json::find_string_field(it.element, "kind");
-                let id = std::json::find_string_field(it.element, "entity");
-                // a reviewed retirement (`hale dna ingest`) takes the id back
-                if k == "graph.retired" {
-                    g.nodes = std::str::replace(g.nodes, "\n" + id + "\n", "\n");
-                    g.edges = std::str::replace(g.edges, "\n" + id + "\n", "\n");
-                } else {
-                    g = record_graph_put(g, k, id);
-                }
-                it = std::json::array_next(it);
+        let mut it = std::json::array_first(chart_rows_at(j.read(i), receipts));
+        while !it.done {
+            let k = std::json::find_string_field(it.element, "kind");
+            let id = std::json::find_string_field(it.element, "entity");
+            if k == "graph.retired" {
+                g.nodes = std::str::replace(g.nodes, "\n" + id + "\n", "\n");
+                g.edges = std::str::replace(g.edges, "\n" + id + "\n", "\n");
+            } else {
+                g = record_graph_put(g, k, id);
             }
+            it = std::json::array_next(it);
         }
         i = i + 1;
     }
@@ -104,27 +113,15 @@ fn record_graph_bodies(j: Journal, receipts: Receipts) -> String {
     let mut out = "\n";
     let mut i = 0;
     while i < j.revision() {
-        let e = j.read(i);
-        if e.kind == "graph.node" || e.kind == "graph.edge" {
-            out = graph_body_put(out, e.entity, e.body);
-        }
-        if e.kind == "graph.retired" { out = graph_body_drop(out, e.entity); }
-        let carried = chart_rows_of(e, receipts);
-        if len(carried) > 0 {
-            let mut it = std::json::array_first(carried);
-            while !it.done {
-                let k = std::json::find_string_field(it.element, "kind");
-                let id = std::json::find_string_field(it.element, "entity");
-                if k == "graph.retired" { out = graph_body_drop(out, id); }
-                else if k == "graph.node" || k == "graph.edge" {
-                    out = graph_body_put(
-                        out,
-                        id,
-                        std::json::find_string_field(it.element, "body"),
-                    );
-                }
-                it = std::json::array_next(it);
+        let mut it = std::json::array_first(chart_rows_at(j.read(i), receipts));
+        while !it.done {
+            let k = std::json::find_string_field(it.element, "kind");
+            let id = std::json::find_string_field(it.element, "entity");
+            if k == "graph.retired" { out = graph_body_drop(out, id); }
+            else if k == "graph.node" || k == "graph.edge" {
+                out = graph_body_put(out, id, std::json::find_string_field(it.element, "body"));
             }
+            it = std::json::array_next(it);
         }
         i = i + 1;
     }

@@ -1520,13 +1520,13 @@ locus CommandAdmission {
         let mut at = t;
         at.step = step;
         let pos = dna::board_step_position(at);
-        let did = dna::board_did_step(t, step, seat.who);
-        if !self.roles.holds(ctx.caller, role_of(pos)) && t.by != seat.who && !did {
-            return TaskLinked {
-                code: "refused",
-                why: seat.who + " does not wear the hat of " + pos + ", where that step is",
-            };
-        }
+        let why = dna::board_link_refusal(
+            t,
+            step,
+            seat.who,
+            self.roles.holds(ctx.caller, role_of(pos)),
+        );
+        if len(why) > 0 { return TaskLinked { code: "refused", why: why }; }
         let user = std::json::find_string_field(dna::hat_persona_json(self.root, pos), "user");
         let b = std::json::Builder { };
         b.begin_object();

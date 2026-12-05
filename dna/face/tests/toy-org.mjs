@@ -65,7 +65,16 @@ export function seatToyOrg(root, env) {
   for (const [name, , text] of TOY_POSITIONS) {
     const node = 'position:' + name;
     if (has(root, `"kind": "graph.node", "entity": ${JSON.stringify(node)}`)) continue;
-    appendRecordRow(root, 'graph.node', node, JSON.stringify({ kind: 'position', name, text }));
+    const layer = TOY_LAYERS[name] || {};
+    appendRecordRow(root, 'graph.node', node, JSON.stringify({ kind: 'position', name, text, ...layer }));
+  }
+  // the org's default layer of every hat, and what the habitat maps each role to
+  if (!has(root, `"kind": "graph.node", "entity": "definition:org"`)) {
+    appendRecordRow(root, 'graph.node', 'definition:org', JSON.stringify({ kind: 'definition', name: 'org', ...TOY_ORG_DEFAULT }));
+  }
+  for (const [role, model, tools] of TOY_MODELS) {
+    if (has(root, `"kind": "model.category", "entity": ${JSON.stringify(role)}`)) continue;
+    appendRecordRow(root, 'model.category', role, JSON.stringify({ model, endpoint: 'http://gateway.invalid/v1', tool_calls: tools, by: YOU }), YOU);
   }
   for (const [name, under, , seated] of TOY_POSITIONS) {
     const node = 'position:' + name;
@@ -81,6 +90,27 @@ export function seatToyOrg(root, env) {
   }
   stateCharters(root);
 }
+
+// The hats' layers (GH #2274): the org's default, each position's own
+// prompt and model role, and the model the habitat maps each role to
+// (`model.category`), so a hat resolves to a model.
+export const TOY_ORG_DEFAULT = {
+  prompt: 'We are a small software shop. Be direct, and say what you changed and why.',
+  model: 'think.standard',
+};
+export const TOY_LAYERS = {
+  lead: { prompt: 'Plan in small steps, and name the biggest risk first.', model: 'think.deep' },
+  reviewer: { prompt: 'Block only on real defects, and say which.' },
+  'engineer-backend': { prompt: 'Write the failing test before the fix.', model: 'tools.standard' },
+  'engineer-frontend': { prompt: 'Check every change on a phone as well.', model: 'tools.standard' },
+  ops: { prompt: 'Change one thing at a time, and say how to undo it.' },
+};
+// `[role, model, returns tool calls]`
+export const TOY_MODELS = [
+  ['think.standard', 'claude-sonnet-5-5', false],
+  ['think.deep', 'claude-opus-5-5', false],
+  ['tools.standard', 'claude-sonnet-5-5', true],
+];
 
 // The founding amendment's id, as `Commands::amendments` lists it.
 export const TOY_CHARTERS = 'toy-charters';
@@ -138,12 +168,18 @@ export const TOY_RUNS = [
   ['Disk fills on the build runner', 'bug', 'ops', 'infra'],
 ];
 
+// What the Board's own change made in the forge: `[kind, ref, url]`.
+export const TOY_FORGE = [
+  ['pr', 'web#12', 'https://forge.example/toy/web/pulls/12'],
+  ['doc', 'pricing.md', 'https://forge.example/toy/web/src/branch/main/docs/pricing.md'],
+];
+
 // Through the composed head, which writes amendments: you, the Board's only
 // person, state the definitions and put Sam on the Board in one amendment
 // (applied directly); the tasks above are opened; then Kim's fill of the
 // Designer waits for Sam's verdict.
 export async function amendToyOrg(page, service) {
-  const replies = await page.evaluate(async ([path, defs, runs]) => {
+  const replies = await page.evaluate(async ([path, defs, runs, forge]) => {
     const headNow = async () => (await (await fetch('/api/hale/v1/applications', { credentials: 'same-origin' })).json()).source.record_head;
     const call = async (name, payload) => (await fetch(path + '/commands', { method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-Hale-Command': '1' },
@@ -153,9 +189,16 @@ export async function amendToyOrg(page, service) {
     for (const [title, definition, position, repo] of runs) {
       out.push(await call('TaskOpen', { request_id: 'toy-' + crypto.randomUUID(), outcome: title, position: 'position:' + position, definition, repo }));
     }
+    // a change you implement on the Board: taken, and what it made in the forge linked
+    const own = await call('TaskOpen', { request_id: 'toy-' + crypto.randomUUID(), outcome: 'Publish the pricing page', position: 'position:board', definition: 'change-request', repo: 'web' });
+    out.push(own);
+    if (own && own.task_id) {
+      out.push(await call('TaskTake', { task_id: own.task_id }));
+      for (const [kind, ref, url] of forge) out.push(await call('TaskLink', { task_id: own.task_id, kind, ref, url, step: -1 }));
+    }
     out.push(await amend('fill position:designer kim\n'));
     return out;
-  }, [service.apiPath, TOY_DEFINITIONS, TOY_RUNS]);
+  }, [service.apiPath, TOY_DEFINITIONS, TOY_RUNS, TOY_FORGE]);
   const state = r => r && r.receipt && (r.receipt.structure || r.receipt).state;
   const opened = replies.slice(1, -1);
   if (state(replies[0]) !== 'applied' || state(replies[replies.length - 1]) !== 'review' || opened.some(r => !r || r.ok === false)) {

@@ -557,57 +557,13 @@ locus AttemptCommandCodec {
         {
             return true;
         }
-        // a position the graph states (`graph.node`), or one a hole the
-        // graft proposed states in its own rows, once the Board ratified
-        // it (never merely a hole of that name: a work hole `api` is no
-        // position); a retirement ends either, a row or one a ratified
-        // proposal carries (`hale dna ingest`). The proposal's rows are read
-        // through the record the command is admitted over: a head over
-        // memory has no repository to read them from.
-        let mut proposed = "\n";
-        let mut i = 0;
-        let mut known = false;
-        while i < j.revision() {
-            let e = j.read(i);
-            if e.kind == "graph.node" && e.entity == base { known = true; }
-            if e.kind == "knowledge.proposed"
-                && std::json::find_string_field(e.body, "kind") == "graph"
-            {
-                proposed = proposed + e.entity + "\n";
-            }
-            // GH #2274: an applied amendment carries its rows itself
-            if (
-                e.kind == "knowledge.ratified"
-                    && std::str::contains(proposed, "\n" + e.entity + "\n")
-            )
-                || e.kind == "amendment.applied"
-            {
-                let raw = if std::str::starts_with(e.entity, "sha256:") {
-                    e.entity[7..len(e.entity)]
-                } else {
-                    e.entity
-                };
-                let rows = dna::proposal_rows(
-                    if e.kind == "amendment.applied" { e.body } else { receipts.read(raw) },
-                );
-                if std::str::contains(
-                    rows,
-                    "\"kind\": \"graph.node\", \"entity\": " + dna::record_json_quote(base) + ",",
-                ) {
-                    known = true;
-                }
-                if std::str::contains(
-                    rows,
-                    "\"kind\": \"graph.retired\", \"entity\": " + dna::record_json_quote(base)
-                        + ",",
-                ) {
-                    known = false;
-                }
-            }
-            if e.kind == "graph.retired" && e.entity == base { known = false; }
-            i = i + 1;
-        }
-        return known;
+        // a position the chart states (`record_graph`: a `graph.node` row,
+        // or one a ratified proposal or an applied amendment carries; never
+        // merely a hole of that name: a work hole `api` is no position), no
+        // retirement since. The proposal's rows are read through the record
+        // the command is admitted over: a head over memory has no repository
+        // to read them from.
+        return dna::record_graph_has(dna::record_graph(j, receipts).nodes, base);
     }
     // The claim rows an attempt has: without memory the next lease's token
     // (GH #946 review), so a lease taken again after a release or an
