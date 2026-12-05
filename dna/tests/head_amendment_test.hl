@@ -537,8 +537,25 @@ locus App {
         );
         std::test::assert_eq_int(self.rows(), rows2, "and writes nothing");
 
-        // ---- bo joins the Board: ada's amendment waits for bo
+        // ---- bo joins the Board: ada's amendment waits for bo, and the
+        // preview says so before anything is written
         self.seat("position:board", "bo");
+        let seen = match hc::commands_preview_batch(
+            self.sock,
+            "",
+            hc::BatchDraft { steps: "open ops under board | " + OPS + "\n" },
+        ) {
+            hc::CommandsPreviewBatchOutcome::Result(r) -> r,
+            hc::CommandsPreviewBatchOutcome::Refusal(f) -> hc::BatchPreview { code: refused(f) },
+            hc::CommandsPreviewBatchOutcome::ServerError -> hc::BatchPreview {
+                code: "server_error",
+            },
+            hc::CommandsPreviewBatchOutcome::Lost(why) -> hc::BatchPreview { code: "lost:" + why },
+        };
+        std::test::assert(
+            seen.ok && seen.need == "review" && seen.deciders == "bo" && len(seen.need_why) > 0,
+            "the preview names the need: " + seen.code + " " + seen.need + " " + seen.deciders,
+        );
         let rows3 = self.rows();
         let waits = self.amend("a-2", "open ops under board | " + OPS + "\n");
         let pending = waits.receipt.structure.request_id;
