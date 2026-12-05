@@ -256,12 +256,13 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        888,
-        892,
+        848,
+        852,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Api::review_candidate_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::add_nursery  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::brief  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         CommandAdmission::index  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -282,7 +283,7 @@ fn api() {
         Commands::__rpc_row_1_40  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_1_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_1_46  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_1_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_1_57  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_12  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_24  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -291,7 +292,7 @@ fn api() {
         Commands::__rpc_row_2_40  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_2_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_2_46  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_2_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_2_57  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_1  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_12  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_24  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -300,7 +301,7 @@ fn api() {
         Commands::__rpc_row_3_40  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_row_3_42  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_row_3_46  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        Commands::__rpc_row_3_58  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        Commands::__rpc_row_3_57  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Commands::__rpc_seam_1  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_seam_2  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
         Commands::__rpc_seam_3  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,external_model}
@@ -322,13 +323,6 @@ fn api() {
         LocalKnowledgeCommands::submit  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Observer::observe  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OidcBearer::principal  does={syscall,block,time,env,alloc}
-        OrganizationCandidateWire::document  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        OrganizationCandidateWire::ledger_head  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        OrganizationCandidateWire::mask  does={syscall,block,env,alloc}
-        OrganizationCandidateWire::source_objects  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        OrganizationCandidateWire::visible  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        OrganizationDraftWire::handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        OrganizationImpactWire::candidate_visible  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         SourceReader::read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         TaskWire::row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         WorkflowRead::attempt_json  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -383,7 +377,6 @@ fn api() {
         solo_hand  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_hand_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_note  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        solo_open  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_take  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         solo_write  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -403,8 +396,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        1971,
-        1971,
+        1979,
+        1979,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -694,8 +687,8 @@ fn operations() {
     // what they call) read what its build does.
     pinned(
         "operations",
-        552,
-        574,
+        540,
+        559,
         "
         AttemptCommandCodec::claim_kind  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         AttemptCommandCodec::graph_position  does={alloc}
@@ -711,10 +704,6 @@ fn operations() {
         MemoryProjection::birth  does={syscall,block,env,alloc}
         MemoryProjection::ready  does={env}
         Organization::ownership_json  does={env,alloc}
-        OrganizationImpact::assess  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        OrganizationImpact::relevant  does={alloc}
-        OrganizationImpact::restriction  does={alloc}
-        OrganizationImpact::wf  does={alloc}
         ProjectWorkflowCatalog::snapshot  does={syscall,block,env,alloc}
         TaskProjection::relevant  does={alloc}
         TaskProjection::terminal  does={alloc}
@@ -752,22 +741,18 @@ fn organization_runtime() {
     // what they call) read what its build does.
     pinned(
         "organization_runtime",
-        23,
-        23,
+        13,
+        13,
         "
-        HostAuthority::lease_key  does={syscall,block,env,alloc}
-        HostAuthority::owner  does={syscall,block,env,alloc}
-        HostAuthority::record_head  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        HostAuthority::row_verified  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        HostAuthority::shared  does={syscall,block,env,alloc}
-        HostAuthority::trust  does={syscall,block,env,alloc}
         OrganizationLaunchSource::attempt  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::basis  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::exited  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::fact  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::file_digest  does={syscall,block,alloc}
         OrganizationLaunchSource::launched  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationLaunchSource::live  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::observed  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        OrganizationLaunchSource::scope  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ",
     );
 }
