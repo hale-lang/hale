@@ -66,7 +66,13 @@ const S = {
   // who is signed in, as the Tasks read says: the person, the positions
   // they hold and whether they hold the Board; the board shows their Tasks
   // unless they ask for everyone's
-  seat: { me: "", positions: [], board: false }, everyone: false,
+  seat: { me: "", positions: [], board: false },
+  // the board the head keeps (`Board`), its filters, the cards whose steps
+  // are open, and whether Done shows more than its last five
+  board: null, bf: { who: "all", def: "all", q: "" }, openCards: new Set(), showDone: false,
+  // the amendment being drafted: its steps, the step form open on the
+  // selected position, and the head's check of the draft as it stands
+  draft: [], form: null, draftCheck: null, amendments: null,
 };
 
 // `#/<tab>[/<id>][?id=<id>&…]`: the id in the path, or as a query (a
@@ -95,7 +101,7 @@ function el(tag, attrs, ...children) {
     else if (k === "text") n.textContent = v;
     else n.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) {
+  for (const c of children.flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;
     n.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
@@ -140,10 +146,10 @@ function writeThemeChoice(choice) {
     localStorage.setItem(THEME_KEY, JSON.stringify({ v: 1, theme: choice.theme, follow: choice.follow, light: p.light, dark: p.dark }));
   } catch (e) { /* no storage: the choice lasts the page */ }
   applyTheme();
-  if (S.cy) render();
+  if (S.kcy) render();
 }
 applyTheme();
-if (window.matchMedia) window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { applyTheme(); if (S.cy) render(); });
+if (window.matchMedia) window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { applyTheme(); if (S.kcy) render(); });
 
 const $ = id => document.getElementById(id);
 
@@ -173,6 +179,12 @@ async function loadAll() {
     read(S.app, "dna/reviews?limit=100").then(x => { S.reviews = x.data.items; }, e => { S.errors.reviews = e; }),
     read(S.app, "dna/practices?limit=100").then(x => { S.practices = x.data.items; }, e => { S.errors.practices = e; }),
     readTasks().then(x => { S.tasks = x; }, e => { S.errors.tasks = e; }),
+    // the board: every task with the definition it runs and where it stands
+    (S.calls.has("Board") ? command(S.app, "Board", { limit: 500 }).then(x => {
+      S.board = x && x.ok ? { tasks: parseList(x.tasks), definitions: parseList(x.definitions), me: x.me || "", positions: String(x.my_positions || "").split(" ").filter(Boolean) } : null;
+    }, () => { S.board = null; }) : Promise.resolve()),
+    // the record's amendments, those waiting for a verdict among them
+    (S.calls.has("Amendments") ? command(S.app, "Amendments", { limit: 100 }).then(x => { S.amendments = x && x.ok ? parseList(x.amendments) : []; }, () => { S.amendments = []; }) : Promise.resolve()),
   ];
   await Promise.all(jobs);
 }
@@ -241,7 +253,7 @@ async function readNodeRelations(id) {
 
 // ---- the organization: positions from the index, mandates from knowledge ----
 
-function parseList(s) { try { const v = JSON.parse(s || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+function parseList(s) { if (Array.isArray(s)) return s; try { const v = JSON.parse(s || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
 
 // Positions as a tree. A position `a/b` sits under the position `a` when
 // the record states one, else under the part `a`; a bare name sits under the
@@ -255,7 +267,11 @@ function organization() {
     positions = parseList(S.org.positions).map(p => ({
       id: p.id, name: p.name, kind: "position", text: p.text || "", under: p.under || "",
       holders: p.holders || [], reviews: p.reviews || [], roles: p.roles || [],
-      state: p.state || "stated", review: p.review || "",
+      // the position's own layer of a hat: its prompt and model role (else
+      // the org's default), and the charter in force
+      model: p.model || "", prompt: p.prompt || "", charter: p.charter || "",
+      twoPerson: !!p.two_person, agentsApprove: !!p.agents_approve,
+      state: p.state || "stated", review: p.review || "", amendment: p.amendment || "",
       mandate: { state: p.mandate === "" ? "none" : p.mandate, node: mandateOf(p.name).node },
     }));
     for (const part of parseList(S.org.parts)) parts.set(part.id, { id: part.id, name: part.name || part.id.slice(part.id.indexOf(":") + 1), kind: "part", nodeKind: part.kind, text: part.text || "", children: [] });
@@ -299,76 +315,146 @@ function mandateOf(name) {
   return { state: m.accepted ? "ratified" : (m.projection_state || "proposed"), node: m };
 }
 
-// One node of the chart as a chip: the graph's index, and what a reader
-// without the canvas gets.
-function chip(n, current) {
-  const attrs = { class: "chip " + n.kind + (n.state === "proposed" ? " proposed" : ""), href: n.kind === "organism" ? organismFace(n) : href("org", n.id), "aria-current": n.id === current ? "true" : null };
-  if (n.kind === "organism") attrs.target = "_blank";
-  const a = el("a", attrs, el("span", { class: "name" }, n.name));
-  if (n.kind === "position") a.append(el("span", { class: "holders " + (n.holders.length ? "" : "vacant") }, n.state === "proposed" ? "proposed" : n.holders.length ? "held by " + n.holders.join(", ") : "vacant"));
-  if (n.kind === "organism") a.append(el("span", { class: "holders" }, "child organization"));
-  if (n.kind === "part") a.append(el("span", { class: "holders" }, n.nodeKind || "part"));
-  return el("li", {}, a);
+// ---- the chart: a top-down tree of boxes ---------------------------------
+
+// A holder's kind, read off its node id: a person is a bare name, a firm an
+// `organization:` node, an agent an `agent:` node (a leg's `leg:` too).
+function holderKind(h) {
+  const s = String(h || "");
+  if (s.startsWith("organization:")) return "organization";
+  if (s.startsWith("agent:") || s.startsWith("leg:")) return "agent";
+  return "person";
 }
+function holderName(h) { const s = String(h || ""); const c = s.indexOf(":"); return c < 0 ? s : s.slice(c + 1); }
+// A holder as an avatar: a ring for a person, a dashed square for an
+// agent, a plain square for an organization; the name is its title.
+function avatar(h) {
+  const k = holderKind(h), n = holderName(h);
+  const two = n.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2) || "?";
+  return el("span", { class: "av " + k, title: n + (k === "person" ? "" : " (" + k + ")"), "aria-hidden": "true" },
+    two.charAt(0).toUpperCase() + two.slice(1));
+}
+
+// The steps waiting on a position: the open Tasks handed to it or at it.
+function openAt(id) { return boardTasks().filter(t => active(t) && t.position === id).length; }
 
 // A grafted organism's face, entered signed in: the head's route hands a
 // visitor signed in here into that face with its own launch token.
 function organismFace(n) { return "/organisms/" + encodeURIComponent(n.name) + "/face"; }
 
-// Every node of the chart, roots first, each before its children.
-function chartNodes(org) {
-  const out = [];
-  const walk = n => { out.push(n); for (const c of n.children || []) walk(c); };
-  for (const r of org.roots) walk(r);
-  return out;
+// One box of the chart. A position's shows who holds it (or that it is
+// vacant, or proposed and waiting on the Board), the steps waiting on it,
+// and its model role; selecting it opens the inspector, as its link.
+function box(n, current) {
+  if (n.kind === "organism") {
+    return el("a", { class: "box organism", href: organismFace(n), target: "_blank", rel: "noopener" },
+      el("span", { class: "name" }, n.name), el("span", { class: "sub" }, "child organization"));
+  }
+  if (n.kind === "part") {
+    return el("a", { class: "box part", href: href("org", n.id), "aria-current": n.id === current ? "true" : null },
+      el("span", { class: "name" }, n.name), el("span", { class: "sub" }, n.nodeKind || "part"));
+  }
+  const proposed = n.state === "proposed";
+  const vacant = !proposed && !n.holders.length;
+  const open = openAt(n.id);
+  // an amendment waiting for a verdict touches it
+  const pending = pendingAt(n.id).length > 0;
+  const said = (proposed ? "proposed" : vacant ? "vacant" : "held by " + n.holders.map(holderName).join(", ")) + (pending ? ", in a pending amendment" : "");
+  const cls = ["box", "position", vacant && "vacant", proposed && "proposed", pending && "pending", n.id === "position:board" && "root"].filter(Boolean).join(" ");
+  return el("a", { class: cls, href: href("org", n.id), "aria-current": n.id === current ? "true" : null,
+      "aria-label": n.name + ", " + said + (open ? ", " + open + " open" : "") },
+    el("span", { class: "name" }, n.name),
+    el("span", { class: "people" },
+      proposed || vacant ? el("span", { class: "flag" }, proposed ? "proposed" : "vacant") : n.holders.map(avatar),
+      open ? el("span", { class: "open", title: "steps waiting on this position" }, open + " open") : ""),
+    el("span", { class: n.model ? "role" : "role default" }, n.model || "org default"));
+}
+
+function branch(n, current) {
+  const kids = n.children || [];
+  return el("li", {}, box(n, current), kids.length ? el("ul", {}, kids.map(c => branch(c, current))) : "");
+}
+
+// The chart top-down: the purpose at the top, every position under what it
+// sits under, joined by connector lines. It is as wide as it needs to be and
+// scrolls sideways inside its own frame, never the page.
+function chartTree(org, current) {
+  const purpose = (S.org && S.org.purpose) || (S.index && S.index.purpose) || "";
+  return el("div", { class: "ocwrap", role: "group", tabindex: "0", "aria-label": "The chart, top down" },
+    el("div", { class: "oc" }, el("ul", {}, el("li", {},
+      el("div", { class: "box purpose", title: purpose },
+        el("span", { class: "sub" }, "purpose"), el("span", { class: "name" }, purpose ? purpose.split(".")[0] : "the organization")),
+      org.roots.length ? el("ul", {}, org.roots.map(r => branch(r, current))) : ""))));
+}
+
+// Bring the selected box (else the top) into the middle of the frame.
+function centreChart(frame) {
+  if (!frame.isConnected || frame.scrollWidth <= frame.clientWidth) return;
+  const target = frame.querySelector('[aria-current="true"]') || frame.querySelector(".box.purpose");
+  if (!target) return;
+  const f = frame.getBoundingClientRect(), b = target.getBoundingClientRect();
+  frame.scrollLeft += (b.left + b.width / 2) - (f.left + f.width / 2);
+}
+
+function chartLegend() {
+  const swatch = k => el("span", { class: "av " + k, "aria-hidden": "true" });
+  return el("div", { class: "oc-legend" },
+    el("span", {}, swatch("person"), "person"), el("span", {}, swatch("agent"), "agent"), el("span", {}, swatch("organization"), "organization"),
+    el("span", { class: "mono" }, "model role"), el("span", {}, "n open: steps waiting on the position"),
+    el("span", {}, "dashed: vacant, or proposed and waiting on the Board"),
+    el("span", { class: "pending-key" }, "outlined: in an amendment waiting for a verdict"));
 }
 
 function renderOrg(main) {
   if (S.errors.index) { main.append(stateCard("unavailable", "the record's index is unavailable: " + errorText(S.errors.index))); return; }
   const org = organization();
   const current = S.route.id;
-  const graph = el("div", { class: "graph", role: "img", "aria-label": "The org chart as a graph; the chips below list its nodes" });
+  const frame = chartTree(org, current);
   const canvas = el("section", { class: "panel", "aria-label": "Org chart" },
     el("header", {}, el("h2", {}, "Organization"), el("span", { class: "note" }, S.index && S.index.purpose ? S.index.purpose.split(".")[0] + "." : "")),
-    org.roots.length ? graph : stateCard("", "the record states no positions yet"),
-    org.roots.length ? el("ul", { class: "chips" }, chartNodes(org).map(n => chip(n, current))) : "",
+    org.roots.length ? [frame, chartLegend()] : stateCard("", "the record states no positions yet"),
   );
-  if (org.roots.length) queueMicrotask(() => drawGraph(graph, org, current));
+  if (org.roots.length) queueMicrotask(() => centreChart(frame));
   const insp = el("aside", { class: "panel insp", "aria-label": "Inspector" });
   const node = org.byId.get(current);
   if (!node) {
-    insp.append(el("h2", {}, "Select a position"), el("p", { class: "note" }, "A position is a seat in the organization: who holds it and what it is responsible for. Click one in the chart."));
-    if (S.calls.has("BatchApply")) insp.append(openPositionForm(org));
+    insp.append(el("h2", {}, "Select a position"), el("p", { class: "note" }, "A position is a seat in the organization: who holds it and what it is responsible for. Click one in the chart to see it and change it."));
   } else if (node.kind === "part") {
     insp.append(el("h2", {}, node.name), el("p", { class: "note" }, "A part of the organization its positions sit under."));
   } else {
     insp.append(positionInspector(node, org));
   }
-  main.append(el("div", { class: "split" }, canvas, insp));
+  // the chart takes the width; the selected position opens beneath it,
+  // beside the amendment being drafted and those waiting for a verdict
+  const amending = S.calls.has("Amend");
+  main.append(el("div", { class: "org-screen" }, canvas,
+    el("div", { class: "org-below" + (amending ? "" : " single") }, insp,
+      amending ? el("div", { class: "org-side" }, draftPanel(), amendmentsPanel()) : "")));
 }
 
 function positionInspector(n, org) {
   const wrap = el("div", {});
   wrap.append(el("h2", {}, n.name));
+  // its charter: what the position is for, in the record's words
+  wrap.append(el("p", { class: "charter" + (charterOf(n) ? "" : " note") }, charterOf(n) || "No charter yet."));
+  if (S.calls.has("Amend")) wrap.append(stepActions(n, org), stepForm(n, org));
+  const open = openAt(n.id);
   const dl = el("dl", {},
     el("dt", {}, "id"), el("dd", { class: "mono" }, n.id),
-    n.state === "proposed" ? el("dt", {}, "state") : "", n.state === "proposed" ? el("dd", {}, el("span", { class: "badge proposed" }, "proposed"), n.review ? el("span", {}, " · ", el("a", { href: href("board", n.review) }, "the Review")) : "") : "",
-    el("dt", {}, "holders"), el("dd", { class: n.holders.length ? "" : "note" }, n.holders.length ? n.holders.join(", ") : "vacant"),
+    n.state === "proposed" ? el("dt", {}, "state") : "", n.state === "proposed" ? el("dd", {}, el("span", { class: "badge proposed" }, "proposed"), n.amendment ? el("span", { class: "mono" }, " in ", n.amendment) : n.review ? el("span", {}, " · ", el("a", { href: href("board", n.review) }, "the Review")) : "") : "",
+    el("dt", {}, "holders"), el("dd", { class: n.holders.length ? "holders" : "note" }, n.holders.length ? n.holders.map(h => el("span", { class: "holder" }, avatar(h), holderName(h), holderKind(h) === "person" ? "" : el("span", { class: "note" }, " " + holderKind(h)))) : "vacant"),
+    el("dt", {}, "model role"), el("dd", { class: n.model ? "mono" : "note" }, n.model || "the org's default"),
+    el("dt", {}, "prompt"), el("dd", { class: n.prompt ? "prompt" : "note" }, n.prompt || "the org's default"),
+    n.twoPerson ? el("dt", {}, "review") : "", n.twoPerson ? el("dd", {}, "a change to it needs two people") : "",
+    el("dt", {}, "open steps"), el("dd", { class: open ? "" : "note" }, open ? open + " waiting on this position" : "none"),
     el("dt", {}, "mandate"), el("dd", {}, el("span", { class: "badge " + n.mandate.state }, n.mandate.state)),
     n.reviews && n.reviews.length ? el("dt", {}, "signs") : "", n.reviews && n.reviews.length ? el("dd", {}, n.reviews.map(r => el("div", { class: "mono" }, r))) : "",
     n.roles && n.roles.length ? el("dt", {}, "roles") : "", n.roles && n.roles.length ? el("dd", {}, n.roles.join(" ")) : "",
   );
   wrap.append(dl);
-  if (n.text && !isDefaultText(n)) wrap.append(el("p", { class: "text" }, n.text));
   if (n.mandate.node) wrap.append(el("p", { class: "text" }, n.mandate.node.text), el("p", { class: "note mono" }, n.mandate.node.name, " · ", n.mandate.node.id.slice(0, 19)));
   const reviews = (S.reviews || []).filter(r => r.state === "pending" && (r.id === n.review || names(r.question || "", n.name)));
   if (reviews.length) wrap.append(el("h3", {}, "waiting for approval"), el("ul", {}, reviews.map(r => el("li", {}, el("a", { href: href("board", r.id) }, r.question)))));
-  if (S.calls.has("BatchApply")) wrap.append(fillForm(n));
-  if (S.calls.has("BatchApply") && n.state !== "proposed") {
-    wrap.append(amendForm(n));
-    if (n.id !== "position:board") wrap.append(moveForm(n, org), closeForm(n));
-  }
-  if (S.calls.has("BatchApply") && n.state !== "proposed") wrap.append(openPositionForm(org, n));
   return wrap;
 }
 
@@ -379,122 +465,11 @@ function names(q, name) {
   return q.split(/[\s,:()]+/).includes(name);
 }
 
-// The chart drawn as a graph: one node per position, part and child
-// organization, an edge from each to what it sits under, the purpose at
-// the root. Cytoscape lays it out top-down; tapping a node selects it as
-// its chip does. Without the library (a webroot without the vendored
-// file) the chips alone are the chart.
-function drawGraph(host, org, current) {
-  if (typeof window.cytoscape !== "function") { host.replaceWith(el("p", { class: "note" }, "the graph library is not served; the chips below are the chart")); return; }
-  const css = getComputedStyle(document.documentElement);
-  const v = name => css.getPropertyValue(name).trim();
-  const elements = [{ data: { id: "purpose", label: (S.index && S.index.purpose ? S.index.purpose.split(".")[0] : "purpose"), kind: "purpose" } }];
-  for (const n of chartNodes(org)) {
-    const sub = n.kind === "position" ? (n.state === "proposed" ? "proposed" : n.holders.length ? n.holders.join(", ") : "vacant")
-      : n.kind === "organism" ? "child organization" : (n.nodeKind || "");
-    elements.push({ data: { id: n.id, label: n.name + (sub ? "\n" + sub : ""), kind: n.kind, face: n.kind === "organism" ? organismFace(n) : "" },
-      classes: [n.kind, n.state === "proposed" ? "proposed" : "", n.kind === "position" && !n.holders.length && n.state !== "proposed" ? "vacant" : "", n.id === current ? "current" : ""].filter(Boolean).join(" ") });
-  }
-  const parentOf = new Map();
-  const link = (p, cs) => { for (const c of cs || []) { parentOf.set(c.id, p.id); link(c, c.children); } };
-  for (const r of org.roots) { parentOf.set(r.id, "purpose"); link(r, r.children); }
-  // edges run from what a node sits under down to it, so the layout flows
-  // from the purpose at the top
-  for (const [c, p] of parentOf) elements.push({ data: { id: "e:" + c, source: p, target: c } });
-  if (S.cy) { try { S.cy.destroy(); } catch (e) { /* a torn-down canvas */ } }
-  const cy = window.cytoscape({
-    container: host, elements, userPanningEnabled: true, boxSelectionEnabled: false, autounselectify: true, wheelSensitivity: 0.2, minZoom: 0.3, maxZoom: 1.25,
-    style: [
-      { selector: "node", style: { shape: "round-rectangle", "background-color": v("--raised"), "border-color": v("--line-strong"), "border-width": 1,
-        label: "data(label)", color: v("--ink"), "font-family": v("--sans"), "font-size": 12, "text-wrap": "wrap", "text-max-width": 150,
-        "text-valign": "center", "text-halign": "center", width: "label", height: "label", padding: "10px", "line-height": 1.3 } },
-      { selector: "node.purpose", style: { "background-color": v("--panel"), "border-color": v("--line"), color: v("--muted") } },
-      { selector: "node.part", style: { "background-color": v("--panel"), "border-style": "solid", color: v("--muted") } },
-      { selector: "node.position", style: { "font-weight": 500 } },
-      { selector: "node.proposed", style: { "border-style": "dashed", "border-color": v("--amber"), color: v("--amber") } },
-      { selector: "node.vacant", style: { "border-color": v("--amber") } },
-      { selector: "node.organism", style: { "border-style": "dashed", "border-color": v("--cyan-dim") } },
-      { selector: "node.current", style: { "border-color": v("--cyan"), "border-width": 2 } },
-      { selector: "edge", style: { width: 1, "line-color": v("--line-strong"), "curve-style": "taxi", "taxi-direction": "downward", "taxi-turn": 24, "target-arrow-shape": "none" } },
-    ],
-    layout: { name: "breadthfirst", directed: true, roots: "#purpose", spacingFactor: 1.05, padding: 16, avoidOverlap: true },
-  });
-  cy.on("tap", "node", ev => {
-    const d = ev.target.data();
-    if (d.kind === "purpose") return;
-    if (d.kind === "organism") { if (d.face) window.open(d.face, "_blank", "noopener"); return; }
-    location.hash = href("org", d.id);
-  });
-  cy.on("mouseover", "node", () => { host.style.cursor = "pointer"; });
-  cy.on("mouseout", "node", () => { host.style.cursor = ""; });
-  S.cy = cy;
-}
-
 // The sentence the record gives a position nobody described yet.
 function isDefaultText(n) { return n.text === "The position " + n.name + "."; }
 
-// A change to the chart written as batch steps: checked first, shown as
-// the chart lines it adds and takes out, then proposed for the Board.
-function batchForm(opts) {
-  const out = el("div", {});
-  const preview = el("div", { class: "preview" });
-  let steps = "";
-  const proposeBtn = el("button", { class: "primary", type: "button", onclick: async () => {
-    out.replaceChildren(el("div", { class: "receipt" }, "submitting…"));
-    try {
-      const reply = await command(S.app, "BatchApply", { request_id: requestId(), record_head: S.record.record_head, steps, pack: "" });
-      const refusal = await settled(reply, opts.said());
-      if (refusal) out.replaceChildren(refusal);
-    } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
-  } }, opts.propose || "Submit for approval");
-  proposeBtn.hidden = true;
-  const form = el("form", { class: "act" + (opts.danger ? " danger" : ""), onsubmit: async ev => {
-    ev.preventDefault();
-    steps = opts.steps();
-    preview.replaceChildren(el("div", { class: "receipt" }, "previewing…"));
-    proposeBtn.hidden = true;
-    try {
-      const p = await command(S.app, "BatchPreview", { steps });
-      if (!p.ok) { preview.replaceChildren(el("div", { class: "receipt refused" }, p.why || p.code || "refused")); return; }
-      const lines = [...(p.added || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono add" }, "+ " + l)),
-                     ...(p.removed || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono del" }, "- " + l))];
-      preview.replaceChildren(el("div", { class: "diff" }, ...(lines.length ? lines : [el("div", { class: "note" }, "this changes nothing")])));
-      proposeBtn.hidden = !lines.length;
-      if (p.pending) preview.append(el("div", { class: "note" }, "the same change is already waiting for approval: ", el("a", { href: href("board", p.pending) }, p.pending)));
-    } catch (e) { preview.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
-  } },
-    el("h3", {}, opts.title),
-    ...opts.fields,
-    el("div", { class: "actions" }, el("button", { type: "submit" }, opts.check || "Preview"), proposeBtn),
-    preview, out,
-  );
-  return form;
-}
-
-function amendForm(n) {
-  const text = el("input", { name: "text", placeholder: "one sentence on what this position does", value: isDefaultText(n) ? "" : n.text, required: true });
-  return batchForm({
-    title: isDefaultText(n) ? "Describe this position" : "Change its description",
-    fields: [el("label", {}, "description", text)],
-    steps: () => `amend ${n.id} | ${text.value.trim()}\n`,
-    said: () => `the new description of ${n.name} is waiting for approval`,
-  });
-}
-
 // The chart's stated positions, from the organization the inspector was handed.
 function statedPositions(org) { return [...org.byId.values()].filter(p => p.kind === "position" && p.state !== "proposed"); }
-
-function moveForm(n, org) {
-  const choices = statedPositions(org).filter(p => p.id !== n.id && !descends(org, p.id, n.id));
-  const sel = el("select", { name: "under" }, ...choices.map(p => el("option", { value: p.id }, p.name)));
-  for (const o of sel.options) if (o.value === n.under) o.selected = true;
-  return batchForm({
-    title: "Move it under another position",
-    fields: [el("label", {}, "under", sel)],
-    steps: () => `move ${n.id} under ${sel.value}\n`,
-    said: () => `moving ${n.name} is waiting for approval`,
-  });
-}
 
 // Whether the position `id` sits under `root` in the chart.
 function descends(org, id, root) {
@@ -503,70 +478,275 @@ function descends(org, id, root) {
   return false;
 }
 
-function closeForm(n) {
-  return batchForm({
-    title: "Remove this position",
-    danger: true,
-    fields: [el("p", { class: "note" }, "whoever holds it leaves it and it stops signing anything; positions under it stay where they are")],
-    steps: () => `close ${n.id}\n`,
-    check: "Preview",
-    propose: "Submit removal for approval",
-    said: () => `removing ${n.name} is waiting for approval`,
-  });
+// ---- amendments: the one way the chart changes (GH #2274) ---------------
+//
+// Selecting a position offers its changes; each adds a step to a draft
+// amendment instead of being sent alone. The draft is checked as a whole
+// (`BatchPreview`, a read): the chart lines it adds and takes out, and
+// whether it applies at once or waits for a verdict, and why, as the head
+// judges it for the person asking. Submitting sends it as one `Amend`.
+// Amendments that wait for a verdict are listed beside the draft and
+// marked on the chart.
+
+// A step of the draft: the batch line the head takes, and what it says.
+function draftStep(line, said) { return { line, said }; }
+
+function draftText() { return S.draft.map(s => s.line + "\n").join(""); }
+
+// Adds a step and checks the draft again.
+function addStep(step) {
+  S.draft.push(step);
+  S.form = null;
+  S.draftCheck = null;
+  render();
 }
 
-// A chart change submitted as one batch, which waits for approval as one
-// Review: shown at once in the chart (dashed) and under In review.
-async function submitBatch(out, steps, said) {
+// The model roles a position may name: the habitat's categories, a mode
+// (think, tools, do) and a size (quick, standard, deep).
+const MODEL_ROLES = ["think", "tools", "do"].flatMap(m => ["quick", "standard", "deep"].map(s => m + "." + s));
+
+// The changes the selected position offers, each opening its own small
+// form that adds one step (two for a new position with its holder).
+function stepActions(n, org) {
+  const offer = (op, label, cls) => el("button", { type: "button", class: "ghost" + (cls ? " " + cls : ""), "aria-pressed": S.form && S.form.op === op && S.form.pos === n.id ? "true" : "false",
+    onclick: () => { S.form = S.form && S.form.op === op && S.form.pos === n.id ? null : { op, pos: n.id }; render(); } }, label);
+  const proposed = n.state === "proposed";
+  return el("div", { class: "step-actions", role: "group", "aria-label": "Change this position" },
+    proposed ? "" : offer("open", "+ Position under"),
+    offer("fill", "Fill"),
+    n.holders.length ? offer("vacate", "Vacate") : "",
+    !proposed && n.id !== "position:board" ? offer("move", "Move") : "",
+    !proposed && n.id !== "position:board" ? offer("close", "Close", "danger") : "",
+    proposed ? "" : offer("charter", "Charter"),
+    proposed ? "" : offer("prompt", "Prompt"),
+    proposed ? "" : offer("model", "Model role"));
+}
+
+// The form for the step being added to the selected position.
+function stepForm(n, org) {
+  const f = S.form;
+  if (!f || f.pos !== n.id) return "";
+  const add = (fields, make, label) => el("form", { class: "act step-form", "aria-label": label, onsubmit: ev => {
+    ev.preventDefault();
+    const steps = make();
+    if (!steps) return;
+    S.draft.push(...steps.slice(0, -1));
+    addStep(steps[steps.length - 1]);
+  } },
+    el("h3", {}, label), ...fields,
+    el("div", { class: "actions" },
+      el("button", { class: "primary", type: "submit" }, "Add to amendment"),
+      el("button", { type: "button", onclick: () => { S.form = null; render(); } }, "Cancel")));
+  if (f.op === "open") {
+    const name = el("input", { name: "name", placeholder: "e.g. support", required: true });
+    const charter = el("input", { name: "charter", placeholder: "what it is for, one line", required: true });
+    const holder = el("input", { name: "holder", list: "step-people", placeholder: "optional: a person or an agent" });
+    return add([el("label", {}, "name", name), el("label", {}, "charter", charter), el("label", {}, "held by", holder), peopleList("step-people")], () => {
+      const p = name.value.trim().replace(/^position:/, "");
+      const who = holder.value.trim();
+      const steps = [draftStep(`open ${p} under ${n.id} | ${charter.value.trim()}`, `Open ${p} under ${n.name}`)];
+      if (who) steps.push(draftStep(`fill ${p} ${who}`, `${who} holds ${p}`));
+      return steps;
+    }, "New position under " + n.name);
+  }
+  if (f.op === "fill") {
+    const holder = el("input", { name: "holder", list: "step-people", placeholder: "a person or an agent", required: true });
+    return add([el("label", {}, "who", holder), peopleList("step-people")],
+      () => [draftStep(`fill ${n.id} ${holder.value.trim()}`, `${holder.value.trim()} holds ${n.name}`)], "Fill " + n.name);
+  }
+  if (f.op === "vacate") {
+    const who = el("select", { name: "holder" }, n.holders.map(h => el("option", { value: h }, holderName(h))));
+    return add([el("label", {}, "who leaves", who)],
+      () => [draftStep(`vacate ${n.id} ${who.value}`, `${holderName(who.value)} leaves ${n.name}`)], "Vacate " + n.name);
+  }
+  if (f.op === "move") {
+    const choices = statedPositions(org).filter(p => p.id !== n.id && !descends(org, p.id, n.id));
+    const under = el("select", { name: "under" }, choices.map(p => el("option", { value: p.id, selected: p.id === n.under ? "" : null }, p.name)));
+    return add([el("label", {}, "under", under)],
+      () => [draftStep(`move ${n.id} under ${under.value}`, `Move ${n.name} under ${posName(under.value)}`)], "Move " + n.name);
+  }
+  if (f.op === "close") {
+    const up = org.byId.get(n.under);
+    const open = openAt(n.id);
+    return add([el("p", { class: "note" }, "Its positions move up to ", up ? up.name : "the top", ".", open ? ` Its ${open} open step${open === 1 ? "" : "s"} would have no one to take ${open === 1 ? "it" : "them"}.` : "")],
+      () => [draftStep(`close ${n.id}`, `Close ${n.name}`)], "Close " + n.name);
+  }
+  if (f.op === "charter") {
+    const text = el("input", { name: "charter", value: charterOf(n), placeholder: "what it is for, one line", required: true });
+    return add([el("label", {}, "charter", text)],
+      () => [draftStep(`amend ${n.id} | ${text.value.trim()}`, `${n.name}'s charter: ${text.value.trim()}`)], "Charter of " + n.name);
+  }
+  if (f.op === "prompt") {
+    const text = el("textarea", { name: "prompt", placeholder: "empty: the org's default" });
+    text.value = n.prompt || "";
+    return add([el("label", {}, "prompt", text)], () => {
+      const v = text.value.replace(/\s+/g, " ").trim();
+      return [draftStep(`set ${n.id} prompt${v ? " " + v : ""}`, `${n.name}'s prompt: ${v || "the org's default"}`)];
+    }, "Prompt of " + n.name);
+  }
+  if (f.op === "model") {
+    const role = el("input", { name: "model", list: "model-roles", value: n.model || "", placeholder: "empty: the org's default" });
+    return add([el("label", {}, "model role", role), el("datalist", { id: "model-roles" }, MODEL_ROLES.map(r => el("option", { value: r })))], () => {
+      const v = role.value.trim();
+      return [draftStep(`set ${n.id} model${v ? " " + v : ""}`, `${n.name}'s model role: ${v || "the org's default"}`)];
+    }, "Model role of " + n.name);
+  }
+  return "";
+}
+
+// A position's charter: the mandate in force, else the text it was stated with.
+function charterOf(n) { return n.charter || (n.text && !isDefaultText(n) ? n.text : ""); }
+
+// The draft, checked: the steps, the chart lines they add and take out,
+// and the head's answer on whether it applies directly or goes to review.
+function draftPanel() {
+  const panel = el("section", { class: "panel draft", id: "draft", "aria-label": "Amendment draft" });
+  panel.append(el("header", {}, el("h2", {}, "Amendment draft"), el("span", { class: "badge" }, S.draft.length + " step" + (S.draft.length === 1 ? "" : "s"))));
+  if (!S.draft.length) {
+    panel.append(el("p", { class: "note" }, "Every change to the chart is an amendment: one or more steps, approved or refused as a whole. Select a position, then use its changes to add steps."));
+    return panel;
+  }
+  panel.append(el("ol", { class: "steps" }, S.draft.map((s, i) => el("li", {},
+    el("span", { class: "said" }, s.said), el("span", { class: "mono line" }, s.line),
+    el("button", { type: "button", class: "ghost danger", "aria-label": "Remove step " + (i + 1), onclick: () => { S.draft.splice(i, 1); S.draftCheck = null; render(); } }, "✕")))));
+  const text = draftText();
+  const check = S.draftCheck && S.draftCheck.text === text ? S.draftCheck : null;
+  if (!check) {
+    panel.append(el("div", { class: "receipt" }, "checking…"));
+    checkDraft(text);
+    return panel;
+  }
+  if (check.error) { panel.append(el("div", { class: "receipt refused" }, check.error)); return panel; }
+  const p = check.preview;
+  if (!p.ok) {
+    panel.append(el("div", { class: "verdict blocked" }, el("b", {}, "This draft can't be applied"), p.why || p.code || "refused"),
+      el("div", { class: "actions" }, el("button", { type: "button", onclick: discardDraft }, "Discard")));
+    return panel;
+  }
+  const lines = [...(p.added || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono add" }, "+ " + l)),
+                 ...(p.removed || "").split("\n").filter(Boolean).map(l => el("div", { class: "mono del" }, "- " + l))];
+  panel.append(el("div", { class: "preview" }, el("div", { class: "diff" }, ...(lines.length ? lines : [el("div", { class: "note" }, "this changes nothing")]))));
+  // whose approval it needs, as the head judges it for the person asking on
+  // the chart before the change: applies directly, goes to review (and who
+  // decides), or refused, with the reason
+  const v = approvalOf(check);
+  const need = v.kind;
+  panel.append(need
+    ? el("div", { class: "verdict " + need, role: "status", "aria-label": "Approval" },
+        el("b", {}, need === "direct" ? "Applies directly" : need === "review" ? "Goes to review" : "Can't be applied"),
+        v.why || "",
+        need === "review" && v.deciders.length ? el("div", { class: "deciders" }, "Decided by ", v.deciders.map(d => el("span", { class: "holder" }, avatar(d), nameOrYou(d)))) : "")
+    : el("div", { class: "verdict", role: "status", "aria-label": "Approval" }, el("b", {}, "Approval"), "This head does not say before submitting whether the draft applies directly or goes to review."));
+  const pending = (check.approval && check.approval.pending) || p.pending;
+  if (pending) panel.append(el("p", { class: "note" }, "The same steps already wait for a verdict: ", el("span", { class: "mono" }, pending)));
+  const out = el("div", {});
+  panel.append(el("div", { class: "actions" },
+    need === "blocked" || !lines.length ? "" : el("button", { type: "button", class: "primary", onclick: () => submitDraft(out, text) }, need === "direct" ? "Apply amendment" : "Propose amendment"),
+    el("button", { type: "button", onclick: discardDraft }, "Discard")), out);
+  return panel;
+}
+
+// The head's approval answer for the draft (`AmendmentPreview`), or, from
+// a head without that read, what its `BatchPreview` says of it: `kind`
+// direct, review or blocked ("" when the head says nothing), who decides
+// and why.
+function approvalOf(check) {
+  const a = check.approval || check.preview || {};
+  const raw = String(a.kind || a.need || "");
+  const kind = raw === "refused" || raw === "blocked" ? "blocked" : raw === "direct" || raw === "review" ? raw : "";
+  const deciders = String(a.deciders || a.decided_by || "").split(/[\s,]+/).filter(Boolean);
+  return { kind, deciders, why: a.why || a.reason || a.need_why || "" };
+}
+function nameOrYou(who) { const me = S.seat.me || (S.principal && S.principal.name) || ""; return who === me ? "You" : holderName(who); }
+
+function discardDraft() { S.draft = []; S.draftCheck = null; render(); }
+
+// Checks the draft against the record's head, then redraws the draft
+// alone, so a form being typed in is left as it is.
+async function checkDraft(text) {
+  let check;
+  try {
+    const [preview, approval] = await Promise.all([
+      command(S.app, "BatchPreview", { steps: text }),
+      S.calls.has("AmendmentPreview") ? command(S.app, "AmendmentPreview", { steps: text }).catch(e => ({ ok: false, why: errorText(e) })) : Promise.resolve(null),
+    ]);
+    check = { text, preview, approval };
+  }
+  catch (e) { check = { text, error: errorText(e) }; }
+  if (draftText() !== text) return;
+  S.draftCheck = check;
+  const old = document.getElementById("draft");
+  if (old) old.replaceWith(draftPanel());
+}
+
+// Sends the draft as one amendment and shows what the record answered:
+// applied (the chart changed), waiting for a verdict, or refused.
+async function submitDraft(out, text) {
   out.replaceChildren(el("div", { class: "receipt" }, "submitting…"));
   try {
-    const reply = await command(S.app, "BatchApply", { request_id: requestId(), record_head: S.record.record_head, steps, pack: "" });
-    const refusal = await settled(reply, said);
-    if (refusal) out.replaceChildren(refusal);
-    else follow();
+    const reply = await command(S.app, "Amend", { request_id: requestId(), record_head: S.record.record_head, steps: text });
+    const s = reply && reply.receipt && (reply.receipt.structure || reply.receipt);
+    if (!reply || reply.ok === false || (s && s.state === "refused")) { out.replaceChildren(receiptCard(reply, "")); return; }
+    const state = s && s.state;
+    const said = state === "applied" ? "Applied: the chart has changed."
+      : state === "review" ? `${s.review_id || "The amendment"} waits for a verdict${s.warning ? " from " + s.warning.split(" ").map(holderName).join(" or ") : ""}.`
+      : "Submitted: waiting for the record to answer.";
+    S.draft = [];
+    S.draftCheck = null;
+    await settled(reply, said);
+    if (state !== "applied" && state !== "review") follow();
   } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
 }
 
-function fillForm(n) {
-  const holder = el("input", { name: "holder", list: "fill-people", placeholder: "who holds it: a person or an agent", required: true });
-  const out = el("div", {});
-  return el("form", { class: "act", onsubmit: ev => {
-    ev.preventDefault();
-    const who = holder.value.trim();
-    submitBatch(out, `fill ${n.id} ${who}\n`, `${who} holding ${n.name} is waiting for approval`);
-  } },
-    el("h3", {}, "Assign someone"),
-    el("label", {}, "holder", holder), peopleList("fill-people"),
-    el("div", { class: "actions" }, el("button", { class: "primary", type: "submit" }, "Submit for approval")),
-    out,
-  );
+// ---- amendments waiting for a verdict -------------------------------------
+
+function pendingAmendments() { return (S.amendments || []).filter(a => a.state === "review"); }
+
+// The positions an amendment's steps touch: the name after each verb, and
+// what an `open` or a `move` puts it under.
+function touched(a) {
+  const out = new Set();
+  const id = w => w.includes(":") ? w : "position:" + w;
+  for (const line of String(a.steps || "").split("\n")) {
+    const w = line.split("|")[0].trim().split(/\s+/);
+    if (w.length < 2) continue;
+    out.add(id(w[1]));
+    const u = w.indexOf("under");
+    if (u > 0 && w[u + 1]) out.add(id(w[u + 1]));
+  }
+  return out;
+}
+function pendingAt(id) { return pendingAmendments().filter(a => touched(a).has(id)); }
+
+function amendmentsPanel() {
+  const pending = pendingAmendments();
+  if (!pending.length) return "";
+  const me = S.seat.me || (S.principal && S.principal.name) || "";
+  return el("section", { class: "panel", "aria-label": "Waiting for a verdict" },
+    el("header", {}, el("h2", {}, "Waiting for a verdict"), el("span", { class: "badge pending" }, String(pending.length))),
+    el("ul", { class: "amendments" }, pending.map(a => {
+      const deciders = String(a.deciders || "").split(" ").filter(Boolean);
+      const mine = !!me && deciders.includes(me) && a.by !== me && S.calls.has("AmendmentDecide");
+      const out = el("div", {});
+      return el("li", {},
+        el("div", { class: "head" }, el("span", { class: "mono" }, a.id), " asked by ", el("span", { class: "holder" }, avatar(a.by), holderName(a.by)), a.agent ? el("span", { class: "note" }, " (their agent)") : ""),
+        el("div", { class: "mono line" }, String(a.steps || "").trim().split("\n").map(l => el("div", {}, l))),
+        a.why ? el("div", { class: "note" }, a.why) : "",
+        el("div", { class: "deciders" }, "Decided by ", deciders.map(d => el("span", { class: "holder" }, avatar(d), holderName(d)))),
+        mine ? el("div", { class: "actions" },
+          el("button", { type: "button", class: "primary", onclick: () => decide(out, a, "approve") }, "Approve"),
+          el("button", { type: "button", class: "danger", onclick: () => decide(out, a, "reject") }, "Reject")) : "",
+        out);
+    })));
 }
 
-// A new position: its name, what it sits under, one line on what it is for
-// (its mandate) and, optionally, who holds it; one batch, one approval.
-function openPositionForm(org, under) {
-  const name = el("input", { name: "position", placeholder: "e.g. backend", required: true });
-  const parents = statedPositions(org);
-  const sel = el("select", { name: "under" }, el("option", { value: "" }, "the top"), ...parents.map(p => el("option", { value: p.id }, p.name)));
-  if (under) for (const o of sel.options) if (o.value === under.id) o.selected = true;
-  const text = el("input", { name: "text", placeholder: "what it is for, one line", required: true });
-  const holder = el("input", { name: "holder", list: "open-people", placeholder: "optional: a person or an agent" });
-  const out = el("div", {});
-  return el("form", { class: "act", "aria-label": "Add a position", onsubmit: ev => {
-    ev.preventDefault();
-    const n = name.value.trim().replace(/^position:/, "");
-    const who = holder.value.trim();
-    const steps = `open ${n}${sel.value ? " under " + sel.value : ""} | ${text.value.trim()}\n` + (who ? `fill ${n} ${who}\n` : "");
-    submitBatch(out, steps, `${n}${who ? " held by " + who : ""} is waiting for approval`);
-  } },
-    el("h3", {}, "Add a position"),
-    el("label", {}, "name", name),
-    el("label", {}, "sits under", sel),
-    el("label", {}, "what it is for", text),
-    el("label", {}, "held by", holder), peopleList("open-people"),
-    el("div", { class: "actions" }, el("button", { class: "primary", type: "submit" }, "Submit for approval")),
-    out,
-  );
+async function decide(out, a, verdict) {
+  out.replaceChildren(el("div", { class: "receipt" }, "sending…"));
+  try {
+    const reply = await command(S.app, "AmendmentDecide", { request_id: requestId(), record_head: S.record.record_head, amendment: a.id, verdict, comment: "" });
+    const refusal = await settled(reply, verdict === "approve" ? `${a.id} approved: the chart has changed.` : `${a.id} rejected.`);
+    if (refusal) out.replaceChildren(refusal);
+  } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
 }
 
 // After a change the organization settles in its own time (a Review
@@ -576,13 +756,14 @@ function openPositionForm(org, under) {
 let following = 0;
 function follow() {
   const mine = ++following;
-  const seen = () => JSON.stringify([S.org && S.org.positions, (S.reviews || []).map(r => r.id + r.state)]);
+  const seen = () => JSON.stringify([S.org && S.org.positions, (S.reviews || []).map(r => r.id + r.state), (S.amendments || []).map(a => a.id + a.state)]);
   let last = seen(), n = 0;
   const tick = async () => {
     if (mine !== following || ++n > 30) return;
     await Promise.all([
       command(S.app, "Org", { limit: 500 }).then(x => { if (x && x.ok) S.org = x; }, () => {}),
       read(S.app, "dna/reviews?limit=100").then(x => { S.reviews = x.data.items; }, () => {}),
+      S.calls.has("Amendments") ? command(S.app, "Amendments", { limit: 100 }).then(x => { if (x && x.ok) S.amendments = parseList(x.amendments); }, () => {}) : Promise.resolve(),
     ]);
     const now = seen();
     if (now !== last && mine === following) {
@@ -622,53 +803,298 @@ function receiptWhy(reply) {
   return why ? el("div", { class: "note" }, why) : "";
 }
 
-// ---- the board: reviews and handed tasks as columns ---------------------
+// ---- the board: every task runs a definition (GH #2274) -----------------
+//
+// The head keeps the board (`Board`): each task with the definition it
+// runs, the step it stands at and that step's state, so the columns are a
+// projection of what the record stores, never worked out here. To do (the
+// step open), Doing (taken), Awaiting verdict (a verdict step), Done.
+// One rule authorizes a step: hold its position. The buttons a card offers
+// follow it for whoever is signed in; the head is the authority, and says
+// why when it refuses.
 
-function renderBoard(main) {
-  const reviews = S.reviews || [];
-  const tasks = (S.tasks || []).filter(t => S.everyone || mineTask(t));
-  // The lanes a person expects of a board. The record's words map onto
-  // them: a Task handed to nobody is backlog, handed to someone is to do,
-  // one its assignee took, in a transfer or waiting on something is in progress, a Review
-  // the Board has not decided is in review, and a decided Task or a settled
-  // Review is done.
-  const open = t => !["done", "delivered", "decided", "refused", "retired"].includes(t.state);
-  const inProgress = t => open(t) && (t.taken || t.state.startsWith("transfer") || !!t.waiting);
-  const columns = [
-    { key: "backlog", title: "Backlog", items: tasks.filter(t => open(t) && !inProgress(t) && !t.assignee).map(taskCard), unavailable: S.errors.tasks },
-    { key: "todo", title: "To do", items: tasks.filter(t => open(t) && !inProgress(t) && t.assignee).map(taskCard), unavailable: S.errors.tasks },
-    { key: "doing", title: "In progress", items: tasks.filter(inProgress).map(taskCard), unavailable: S.errors.tasks },
-    { key: "review", title: "In review", items: reviews.filter(r => r.state === "pending").map(reviewCard) },
-    { key: "done", title: "Done", items: [
-      ...tasks.filter(t => !open(t)).map(taskCard),
-      ...reviews.filter(r => r.state === "settled").slice().reverse().slice(0, 40).map(reviewCard),
-    ], unavailable: S.errors.tasks && !reviews.some(r => r.state === "settled") ? S.errors.tasks : null },
-  ];
-  const pending = reviews.filter(r => r.state === "pending");
-  const board = el("div", { class: "board", role: "list" }, columns.map(c => el("section", { class: "column", role: "listitem", "aria-label": c.title },
-    el("header", {}, el("h2", {}, c.title), el("span", { class: "n" }, c.unavailable ? "" : String(c.items.length)),
-      c.key === "review" && pending.length > 1 && S.calls.has("ReviewVerdict") ? approveAll(pending) : ""),
-    c.unavailable ? el("div", { class: "empty", title: errorText(c.unavailable) }, "tasks are not readable from this head yet (", c.unavailable.code, ")")
-      : c.items.length ? el("ul", { class: "cards" }, c.items) : el("div", { class: "empty" }, "nothing here"),
-  )));
-  const current = S.route.id;
-  const insp = el("aside", { class: "panel insp", "aria-label": "Inspector" });
-  const review = reviews.find(r => r.id === current);
-  const task = tasks.find(t => t.id === current);
-  if (review) insp.append(reviewInspector(review));
-  else if (task) insp.append(taskInspector(task));
-  else insp.append(el("h2", {}, "Select a card"), el("p", { class: "note" }, "A card is a task someone is doing, or a change waiting for approval. Click one to see it."));
-  // the lanes take the width; the selected card opens beneath them
-  const toggle = el("div", { class: "seg", role: "group", "aria-label": "Whose tasks" },
-    el("button", { type: "button", "aria-pressed": String(!S.everyone), onclick: () => { S.everyone = false; render(); } }, "My tasks"),
-    el("button", { type: "button", "aria-pressed": String(S.everyone), onclick: () => { S.everyone = true; render(); } }, "Everyone's"));
-  main.append(el("div", { class: "board-screen" },
-    el("div", { class: "board-bar" }, S.calls.has("TaskOpen") ? newTaskForm() : "", toggle),
-    el("div", { class: "board-wrap" }, board), insp));
+const COLUMNS = [["todo", "To do"], ["doing", "Doing"], ["verdict", "Awaiting verdict"], ["done", "Done"]];
+
+// The board's tasks: the head's, or, from a head without the `Board` read,
+// the handed Tasks read as one-offs.
+function boardTasks() {
+  if (S.board) return S.board.tasks;
+  return (S.tasks || []).map(t => {
+    const open = isOpen(t);
+    const pos = t.position || (isPosition(t.assignee) ? t.assignee : "");
+    return {
+      id: t.id, title: t.outcome || t.id, definition: "one-off", steps: [{ name: "Do it", at: "$assignee", kind: "work", brief: "" }],
+      step: 0, step_name: "Do it", step_kind: "work", position: pos, assignee: pos,
+      state: !open ? "done" : t.taken ? "taken" : "open", column: !open ? "done" : t.taken ? "doing" : "todo",
+      by: t.taken ? t.assignee : "", status: open ? "active" : (t.state === "failed" ? "failed" : "done"),
+      opened_by: t.opened_by || "", history: [], notes: 0, stuck: "", links: [], amendment: "", legacy: true, solo: t,
+    };
+  });
+}
+function definitionsOf() {
+  const given = S.board ? S.board.definitions : [];
+  return given.length ? given : [{ name: "one-off", title: "One-off", steps: [{ name: "Do it", at: "$assignee", kind: "work" }] }];
+}
+function definitionTitle(name) { const d = definitionsOf().find(x => x.name === name); return d ? d.title || d.name : name === "amendment" ? "Amendment" : name; }
+function stepsOf(x) {
+  if (Array.isArray(x)) return x;
+  return String(x || "").split("\n").filter(Boolean).map(l => { const [name, at, kind, brief] = l.split("\t"); return { name, at, kind, brief }; });
+}
+// Where a step is: its position, or the position the task is for.
+function stepAt(t, s) { return s.at === "$assignee" ? t.assignee : s.at; }
+
+const me = () => (S.board && S.board.me) || S.seat.me || "";
+const myPositions = () => (S.board ? S.board.positions : S.seat.positions);
+function holdsPos(id) { return !!id && (myPositions().includes(id) || (id === "position:board" && S.seat.board)); }
+function nameOf(who) { return who && who === me() ? "You" : holderName(who); }
+const active = t => t.status === "active";
+// Waiting on my hats: an active task whose step is at a position I hold.
+const onMyHats = t => active(t) && holdsPos(t.position);
+function workers(t) { return new Set((t.history || []).filter(h => h.what === "done").map(h => h.by)); }
+
+// Why the person signed in cannot act on a step they hold ("" when they can).
+function heldButBarred(t) {
+  if (!active(t) || !holdsPos(t.position)) return "";
+  if (t.definition === "amendment") {
+    if (t.opened_by && t.opened_by === me()) return "You asked for this amendment, so another person on the Board decides it.";
+    return "";
+  }
+  if (t.step_kind === "verdict" && workers(t).has(me())) {
+    const others = holdersOf(t.position).filter(h => h !== me());
+    return `You did the work on this, so you can't give the verdict. ${others.length ? "Another " + posName(t.position) + " can." : "No one else holds " + posName(t.position) + "."}`;
+  }
+  return "";
+}
+function holdersOf(id) { const p = parseList(S.org && S.org.positions).find(x => x.id === id); return p ? (p.holders || []) : []; }
+
+// Who the card waits on: the step's holders, an amendment's deciders.
+function waitingOn(t) {
+  if (t.definition === "amendment") {
+    const a = (S.amendments || []).find(x => x.id === t.amendment);
+    if (a && a.deciders) return String(a.deciders).split(" ").filter(Boolean);
+  }
+  return holdersOf(t.position);
 }
 
-// What a Review is about, when its row carries no question: the
-// proposal it decides, by name.
+function matchesFilter(t) {
+  const f = S.bf;
+  if (f.def !== "all" && t.definition !== f.def) return false;
+  if (f.who === "mine" && !onMyHats(t)) return false;
+  if (f.who !== "all" && f.who !== "mine" && t.position !== f.who && t.assignee !== f.who) return false;
+  if (f.q) {
+    const q = f.q.toLowerCase();
+    if (![t.title, t.id, t.repo].some(x => String(x || "").toLowerCase().includes(q))) return false;
+  }
+  return true;
+}
+
+function renderBoard(main) {
+  const all = boardTasks();
+  const tasks = all.filter(matchesFilter);
+  // a Review the Knowledge policy asks for waits for a verdict too, and a
+  // settled one is done; the Board's (`Waiting on my hats` when I hold it)
+  const allReviews = S.reviews || [];
+  const shown = r => S.bf.def === "all" && (S.bf.who === "all" || S.bf.who === "position:board" || (S.bf.who === "mine" && r.state === "pending" && S.seat.board))
+    && (!S.bf.q || [reviewTitle(r), r.id].some(x => String(x).toLowerCase().includes(S.bf.q.toLowerCase())));
+  const pendingOf = rs => rs.filter(r => r.state === "pending");
+  const settledOf = rs => rs.filter(r => r.state === "settled").slice().reverse();
+  const reviews = allReviews.filter(shown);
+  const stuck = all.filter(t => t.stuck).length;
+  const counted = k => all.filter(t => t.column === k).length + (k === "verdict" ? pendingOf(allReviews).length : k === "done" ? settledOf(allReviews).length : 0);
+  const counts = el("div", { class: "counts", "aria-label": "Counts" },
+    COLUMNS.map(([k, l]) => el("span", { class: "chip" }, `${l}: ${counted(k)}`)),
+    el("span", { class: "chip" + (stuck ? " warn" : "") }, `Stuck: ${stuck}`));
+  const columns = COLUMNS.map(([key, title]) => {
+    let items = tasks.filter(t => t.column === key).map(boardCard);
+    if (key === "verdict") items = items.concat(pendingOf(reviews).map(reviewCard));
+    if (key === "done") items = items.concat(settledOf(reviews).map(reviewCard));
+    const total = items.length;
+    if (key === "done" && !S.showDone) items = items.slice(0, 5);
+    const unavailable = !S.board && S.errors.tasks;
+    return el("section", { class: "column", role: "listitem", "aria-label": title },
+      el("header", {}, el("h2", {}, title), el("span", { class: "n" }, unavailable ? "" : String(total)),
+        key === "verdict" && pendingOf(reviews).length > 1 && S.calls.has("ReviewVerdict") ? approveAll(pendingOf(reviews)) : ""),
+      unavailable ? el("div", { class: "empty", title: errorText(unavailable) }, "tasks are not readable from this head yet (", unavailable.code, ")")
+        : items.length ? el("ul", { class: "cards" }, items) : el("div", { class: "empty" }, "nothing here"),
+      key === "done" && total > 5 ? el("button", { type: "button", class: "ghost more", onclick: () => { S.showDone = !S.showDone; render(); } }, S.showDone ? "Show the last 5" : `Show all ${total}`) : "");
+  });
+  const board = el("div", { class: "board", role: "list" }, columns);
+  const current = S.route.id;
+  const insp = el("aside", { class: "panel insp", "aria-label": "Inspector" });
+  const review = (S.reviews || []).find(r => r.id === current);
+  const task = all.find(t => t.id === current);
+  if (task) insp.append(boardInspector(task));
+  else if (review) insp.append(reviewInspector(review));
+  else insp.append(el("h2", {}, "Select a card"), el("p", { class: "note" }, "Every task runs a definition, even a one-off: its column is where its current step stands. Click a card's title to see it."));
+  main.append(el("div", { class: "board-screen" },
+    S.calls.has("TaskOpen") ? newTaskForm() : "",
+    el("div", { class: "board-bar" }, boardFilters(), counts),
+    el("div", { class: "board-wrap" }, board), insp,
+    definitionsList()));
+}
+
+function boardFilters() {
+  const f = S.bf;
+  const who = el("select", { "aria-label": "Whose tasks", onchange: ev => { f.who = ev.target.value; render(); } },
+    el("option", { value: "all" }, "Everyone's"), el("option", { value: "mine", selected: f.who === "mine" ? "" : null }, "Waiting on my hats"),
+    statedPositions(organization()).map(p => el("option", { value: p.id, selected: f.who === p.id ? "" : null }, p.name)));
+  const def = el("select", { "aria-label": "By definition", onchange: ev => { f.def = ev.target.value; render(); } },
+    el("option", { value: "all" }, "Every definition"),
+    [...definitionsOf(), { name: "amendment", title: "Amendment" }].map(d => el("option", { value: d.name, selected: f.def === d.name ? "" : null }, d.title || d.name)));
+  const q = el("input", { type: "search", "aria-label": "Search", placeholder: "search titles, ids, repos", value: f.q });
+  // the list follows each key; the field keeps its focus and caret
+  q.addEventListener("input", () => {
+    f.q = q.value;
+    const at = q.selectionStart;
+    render();
+    const again = document.querySelector('.filters input[type="search"]');
+    if (again) { again.focus(); again.setSelectionRange(at, at); }
+  });
+  return el("div", { class: "filters", role: "search", "aria-label": "Filter the board" }, who, def, q);
+}
+
+// One card: its definition, the step it stands at and where, the steps as
+// a bar, who has it or whom it waits on, why it is stuck, its steps on a
+// click, and what the person signed in may do with it.
+function boardCard(t) {
+  const steps = stepsOf(t.steps);
+  const open = S.openCards.has(t.id);
+  const barred = heldButBarred(t);
+  const cls = ["card", "task", onMyHats(t) && "mine", t.stuck && "stuck"].filter(Boolean).join(" ");
+  return el("li", {}, el("article", { class: cls, "aria-label": t.title, "aria-current": t.id === S.route.id ? "true" : null },
+    el("a", { class: "title", href: href("board", t.id) }, t.title),
+    el("div", { class: "chips" },
+      el("span", { class: "chip def" }, definitionTitle(t.definition)),
+      active(t) ? el("span", { class: "chip" }, `${t.step_name} · ${posName(t.position) || "nobody"}`)
+        : el("span", { class: "chip " + (t.status === "done" ? "ok" : "bad") }, t.status)),
+    steps.length > 1 ? stepBar(t, steps) : "",
+    active(t) ? el("div", { class: "meta" }, t.state === "taken" && t.by
+      ? ["Taken by ", el("span", { class: "holder" }, avatar(t.by), nameOf(t.by))]
+      : ["Waiting on ", waitingOn(t).length ? waitingOn(t).map(h => el("span", { class: "holder" }, avatar(h), nameOf(h))) : "nobody"]) : "",
+    t.stuck ? el("div", { class: "warnline" }, sentence(t.stuck)) : "",
+    barred ? el("div", { class: "warnline" }, barred) : "",
+    el("button", { type: "button", class: "ghost steps-toggle", "aria-expanded": String(open), onclick: () => { open ? S.openCards.delete(t.id) : S.openCards.add(t.id); render(); } },
+      open ? "Hide steps" : `Steps (${Math.min(t.step + (active(t) ? 1 : 0), steps.length) || steps.length}/${steps.length})`),
+    open ? timeline(t, steps) : "",
+    cardActions(t)));
+}
+function sentence(s) { s = String(s).trim(); return s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : "."); }
+
+function stepBar(t, steps) {
+  const state = i => !active(t) || i < t.step ? "done" : i === t.step ? "cur" : "";
+  return el("div", { class: "stepbar", role: "img", "aria-label": active(t) ? `Step ${t.step + 1} of ${steps.length}` : `All ${steps.length} steps ${t.status}` },
+    steps.map((s, i) => el("span", { class: state(i), title: s.name })));
+}
+
+// The steps, each with where it is and, once done, who did it as which
+// position.
+function timeline(t, steps) {
+  const hist = t.history || [];
+  return el("ol", { class: "timeline", "aria-label": "Steps of " + t.title }, steps.map((s, i) => {
+    const h = hist.filter(x => x.step === i).pop();
+    const cls = !active(t) || i < t.step ? "done" : i === t.step ? "cur" : "";
+    const at = posName(stepAt(t, s)) || "the task's position";
+    return el("li", { class: cls }, el("span", { class: "m", "aria-hidden": "true" }),
+      el("span", {}, el("b", {}, s.name), " @ ", at, s.kind === "verdict" ? el("span", { class: "note" }, " · verdict") : "",
+        h ? [" · ", nameOf(h.by), " ", h.what === "done" ? "did it" : h.what, h.as && h.as !== stepAt(t, s) ? " as " + posName(h.as) : h.as ? " as " + posName(h.as) : "", h.text && h.text !== "done" ? el("span", { class: "note" }, " · " + h.text) : ""]
+          : i === t.step && active(t) && t.state === "taken" && t.by ? [" · ", nameOf(t.by), " on it"] : ""));
+  }));
+}
+
+// The buttons for the step, as the person signed in may act on it.
+function cardActions(t) {
+  if (!active(t) || !holdsPos(t.position) || heldButBarred(t)) return "";
+  const out = [];
+  const go = (member, payload, said) => () => act(document.querySelector(".insp") || document.body, member, payload, said);
+  const n = stepsOf(t.steps).length;
+  if (t.step_kind === "work") {
+    if (t.state === "open" && S.calls.has("TaskTake")) out.push(el("button", { type: "button", class: "primary", onclick: go("TaskTake", { task_id: t.id }, `${t.title}: taken`) }, "Take"));
+    if (t.state === "taken" && t.by === me()) {
+      if (S.calls.has("TaskDone")) out.push(el("button", { type: "button", class: "primary", onclick: go("TaskDone", { task_id: t.id, text: "done" }, `${t.title}: ${t.step_name} done`) }, t.step + 1 < n ? "Done: next step" : "Done"));
+      if (S.calls.has("TaskHandBack") && !t.legacy) out.push(el("button", { type: "button", onclick: go("TaskHandBack", { task_id: t.id }, `${t.title}: handed back`) }, "Hand back"));
+    }
+  } else if (t.step_kind === "verdict" && S.calls.has("TaskVerdict")) {
+    const verdict = (v, label, cls) => el("button", { type: "button", class: cls || "", onclick: go("TaskVerdict", { request_id: requestId(), task_id: t.id, verdict: v, text: "" }, `${t.title}: ${label.toLowerCase()}`) }, label);
+    out.push(verdict("approve", "Approve", "primary"));
+    if (t.definition !== "amendment") out.push(verdict("changes", "Request changes"));
+    out.push(verdict("reject", "Reject", "danger"));
+  }
+  return out.length ? el("div", { class: "actions" }, out) : "";
+}
+
+// The selected task: what it runs, where it stands, its steps, and the
+// changes its holder may make (an update, another position).
+function boardInspector(t) {
+  const steps = stepsOf(t.steps);
+  const wrap = el("div", {}, el("h2", {}, t.title));
+  wrap.append(el("dl", {},
+    el("dt", {}, "runs"), el("dd", {}, el("span", { class: "chip def" }, definitionTitle(t.definition))),
+    el("dt", {}, "column"), el("dd", {}, (COLUMNS.find(c => c[0] === t.column) || [, t.column])[1], active(t) ? "" : " · " + t.status),
+    active(t) ? el("dt", {}, "step") : "", active(t) ? el("dd", {}, `${t.step + 1} of ${steps.length}: ${t.step_name} @ ${posName(t.position)}`) : "",
+    t.assignee ? el("dt", {}, "for") : "", t.assignee ? el("dd", {}, posName(t.assignee)) : "",
+    t.opened_by ? el("dt", {}, "opened by") : "", t.opened_by ? el("dd", {}, nameOf(t.opened_by)) : "",
+    t.repo ? el("dt", {}, "repo") : "", t.repo ? el("dd", { class: "mono" }, t.repo) : "",
+    t.notes ? el("dt", {}, "updates") : "", t.notes ? el("dd", {}, String(t.notes)) : "",
+    el("dt", {}, "task"), el("dd", { class: "mono" }, t.id)));
+  if (t.stuck) wrap.append(el("div", { class: "warnline" }, sentence(t.stuck)));
+  wrap.append(el("h3", {}, "steps"), timeline(t, steps));
+  const acts = cardActions(t);
+  if (acts) wrap.append(acts);
+  const mineToWork = active(t) && (holdsPos(t.position) || holdsPos(t.assignee));
+  if (mineToWork && S.calls.has("TaskNote")) {
+    const text = el("textarea", { name: "update", placeholder: "what happened, a link, what is next", "aria-label": "Update" });
+    wrap.append(el("form", { class: "act", "aria-label": "Post an update", onsubmit: ev => {
+      ev.preventDefault();
+      if (text.value.trim()) act(wrap, "TaskNote", { task_id: t.id, text: text.value.trim() }, "update posted");
+    } }, el("h3", {}, "Post an update"), text, el("div", { class: "actions" }, el("button", { type: "submit" }, "Post update"))));
+  }
+  if (mineToWork && t.definition !== "amendment" && S.calls.has("TaskHand") && (!t.legacy || (t.solo && t.solo.reassignment_supported))) {
+    const to = el("select", { name: "to", "aria-label": "Hand to" }, ...positionOptions("", t.assignee));
+    wrap.append(el("form", { class: "act", "aria-label": "Hand to another position", onsubmit: ev => {
+      ev.preventDefault();
+      if (to.value) act(wrap, "TaskHand", { task_id: t.id, position: to.value }, "handed to " + posName(to.value));
+    } }, el("h3", {}, "Hand to another position"), to, el("div", { class: "actions" }, el("button", { type: "submit" }, "Hand it over"))));
+  }
+  return wrap;
+}
+
+// The definitions the board's tasks run, each as its steps in order.
+function definitionsList() {
+  const defs = definitionsOf();
+  return el("section", { class: "panel defs", "aria-label": "Definitions" },
+    el("header", {}, el("h2", {}, "Definitions"), el("span", { class: "note" }, "what a task runs, step by step")),
+    el("ul", { class: "defs-list" }, defs.map(d => el("li", {}, el("span", { class: "chip def" }, d.title || d.name), " ",
+      stepsOf(d.steps).map((s, i) => [i ? " → " : "", el("span", {}, s.name, el("span", { class: "note" }, " @ " + (s.at === "$assignee" ? "the task's position" : posName(s.at)) + (s.kind === "verdict" ? ", verdict" : "")))])))));
+}
+
+function reviewTitle(r) {
+  if (r.question) return r.question;
+  const p = (S.practices || []).find(x => x.review_id === r.id || x.digest === r.knowledge_digest);
+  if (p) return `ratify ${p.kind} ${p.name}`;
+  const n = (S.knowledge || []).find(x => x.id === r.knowledge_digest);
+  if (n) return `ratify ${n.kind} ${n.name || ""}`.trim();
+  return r.id;
+}
+
+function reviewCard(r) {
+  return el("li", {}, el("article", { class: "card review", "aria-label": reviewTitle(r), "aria-current": r.id === S.route.id ? "true" : null },
+    el("a", { class: "title", href: href("board", r.id) }, reviewTitle(r)),
+    el("div", { class: "chips" }, el("span", { class: "chip def" }, "Review"), r.state === "pending" ? "" : el("span", { class: "chip " + (/reject|declin|refus/.test(r.settled || r.outcome || "") ? "bad" : "ok") }, r.settled || r.outcome || "settled")),
+    el("div", { class: "meta" }, r.state === "pending" ? (r.required_authority === "board" ? "waiting for the Board" : `waiting for ${r.required_authority}`) : (r.settled || r.outcome), " · ", el("span", { class: "mono" }, r.id)),
+  ));
+}
+
+// ---- tasks: tickets for the chart's positions ---------------------------
+
+const posName = id => String(id || "").replace(/^position:/, "");
+const isPosition = id => String(id || "").startsWith("position:");
+function isOpen(t) { return !["done", "delivered", "decided", "refused", "retired", "failed", "cancelled", "declined", "timeout", "escalated"].includes(t.state); }
+// The positions a Task can go to: every stated one, with who holds it.
+function positionOptions(selected, except) {
+  return statedPositions(organization()).filter(p => p.id !== except).map(p => el("option", { value: p.id, selected: p.id === selected ? "" : null },
+    p.name + (p.holders.length ? " (" + p.holders.map(holderName).join(", ") + ")" : " (vacant)")));
+}
+
 // A fresh organization opens its whole starting chart as pending Reviews:
 // the Board's seat, each position, each mandate, the seeded practices. One
 // action approves them all, each its own verdict in the person's name,
@@ -702,62 +1128,6 @@ function approveAll(pending) {
     follow();
   }
   return wrap;
-}
-
-function reviewTitle(r) {
-  if (r.question) return r.question;
-  const p = (S.practices || []).find(x => x.review_id === r.id || x.digest === r.knowledge_digest);
-  if (p) return `ratify ${p.kind} ${p.name}`;
-  const n = (S.knowledge || []).find(x => x.id === r.knowledge_digest);
-  if (n) return `ratify ${n.kind} ${n.name || ""}`.trim();
-  return r.id;
-}
-
-function reviewCard(r) {
-  return el("li", {}, el("a", { class: "card", href: href("board", r.id), "aria-current": r.id === S.route.id ? "true" : null },
-    el("span", { class: "title" }, reviewTitle(r)),
-    el("span", { class: "meta" }, r.state === "pending" ? (r.required_authority === "board" ? "waiting for the board" : `waiting for ${r.required_authority}`) : (r.settled || r.outcome), " · ", el("span", { class: "mono" }, r.id)),
-  ));
-}
-function taskCard(t) {
-  return el("li", {}, el("a", { class: "card", href: href("board", t.id), "aria-current": t.id === S.route.id ? "true" : null },
-    el("span", { class: "title" }, t.outcome || t.id),
-    el("span", { class: "meta" }, taskWho(t), t.waiting ? " · waiting on " + t.waiting : "", isOpen(t) ? "" : " · " + t.state),
-  ));
-}
-
-// ---- tasks: tickets for the chart's positions ---------------------------
-
-const posName = id => String(id || "").replace(/^position:/, "");
-const isPosition = id => String(id || "").startsWith("position:");
-function isOpen(t) { return !["done", "delivered", "decided", "refused", "retired", "failed", "cancelled", "declined", "timeout", "escalated"].includes(t.state); }
-function iHold(id) { return S.seat.board || S.seat.positions.includes(id); }
-// Mine: for a position I hold, or with me working on it.
-function mineTask(t) {
-  const me = S.seat.me;
-  return (me && t.assignee === me) || S.seat.positions.includes(t.assignee) || S.seat.positions.includes(t.position);
-}
-// Who a Task is for and who is on it, in words.
-function taskWho(t) {
-  const pos = t.position ? posName(t.position) : "";
-  if (!t.assignee) return "nobody yet";
-  if (isPosition(t.assignee)) return "for " + posName(t.assignee);
-  return (pos ? "for " + pos + " · " : "") + t.assignee + (!isOpen(t) ? "" : t.taken ? " is on it" : "");
-}
-function canTake(t) {
-  return isOpen(t) && t.state === "handed" && t.assignee !== S.seat.me && (!t.assignee || (isPosition(t.assignee) && iHold(t.assignee)));
-}
-function canWork(t) {
-  const me = S.seat.me;
-  return isOpen(t) && t.state === "handed" && !!me && (t.assignee === me || t.opened_by === me || iHold(t.position) || iHold(t.assignee));
-}
-function canFinish(t) {
-  return isOpen(t) && t.state === "handed" && (!t.assignee || t.assignee === S.seat.me || (isPosition(t.assignee) && iHold(t.assignee)));
-}
-// The positions a Task can go to: every stated one, with who holds it.
-function positionOptions(selected, except) {
-  return statedPositions(organization()).filter(p => p.id !== except).map(p => el("option", { value: p.id, selected: p.id === selected ? "" : null },
-    p.name + (p.holders.length ? " (" + p.holders.join(", ") + ")" : " (vacant)")));
 }
 
 function reviewInspector(r) {
@@ -806,79 +1176,37 @@ function knownPeople() {
 }
 function peopleList(id) { return el("datalist", { id }, knownPeople().map(p => el("option", { value: p }))); }
 
-// A new task, from the board: what needs doing and the position whose
-// holder does it, mine by default.
+// A new task, from the board: what needs doing, the definition it runs
+// (a one-off by default), the position it is for (mine by default) and,
+// optionally, the repository its steps work in.
 function newTaskForm() {
   const outcome = el("input", { name: "outcome", placeholder: "what needs doing, in a line", required: true, "aria-label": "What needs doing" });
-  const position = el("select", { name: "position", required: true, "aria-label": "For position" }, ...positionOptions(S.seat.positions.find(p => p !== "position:board") || S.seat.positions[0] || ""));
+  const definition = el("select", { name: "definition", "aria-label": "Definition" },
+    definitionsOf().filter(d => d.name !== "amendment").map(d => el("option", { value: d.name }, d.title || d.name)));
+  const position = el("select", { name: "position", required: true, "aria-label": "For position" }, ...positionOptions(myPositions().find(p => p !== "position:board") || myPositions()[0] || ""));
+  const repo = el("input", { name: "repo", placeholder: "repo (optional)", "aria-label": "Repository" });
   const out = el("div", {});
-  const form = el("form", { class: "new-task", "aria-label": "New task", onsubmit: async ev => {
+  return el("form", { class: "new-task panel", "aria-label": "New task", onsubmit: async ev => {
     ev.preventDefault();
     out.replaceChildren(el("div", { class: "receipt" }, "adding…"));
     try {
-      const reply = await command(S.app, "TaskOpen", { request_id: requestId(), outcome: outcome.value.trim(), position: position.value });
+      const payload = { request_id: requestId(), outcome: outcome.value.trim(), position: position.value };
+      // a head without definitions takes the solo rows' call as it was
+      if (S.board) { payload.definition = definition.value; payload.repo = repo.value.trim(); }
+      const reply = await command(S.app, "TaskOpen", payload);
       if (!reply || reply.ok === false) { out.replaceChildren(receiptCard(reply, "")); return; }
-      S.receipt = { tab: "board", id: reply.task_id, card: el("div", { class: "receipt" }, "added for ", posName(position.value), ": ", outcome.value.trim()) };
+      S.receipt = { tab: "board", id: reply.task_id, card: el("div", { class: "receipt" }, "opened for ", posName(position.value), ": ", outcome.value.trim()) };
       await loadAll();
-      if (!S.everyone && !(S.tasks || []).some(t => t.id === reply.task_id && mineTask(t))) S.everyone = true;
+      const made = boardTasks().find(t => t.id === reply.task_id);
+      if (made && !matchesFilter(made)) S.bf = { who: "all", def: "all", q: "" };
       location.hash = href("board", reply.task_id);
       render();
     } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
   } },
-    outcome, position,
-    el("button", { class: "primary", type: "submit" }, "Add task"),
+    outcome, S.board ? definition : "", position, S.board ? repo : "",
+    el("button", { class: "primary", type: "submit" }, "Open task"),
     out,
   );
-  return form;
-}
-
-function taskInspector(t) {
-  const wrap = el("div", {}, el("h2", {}, t.outcome || t.id));
-  wrap.append(el("dl", {},
-    el("dt", {}, "state"), el("dd", {}, el("span", { class: "badge" }, isOpen(t) ? (t.taken ? "in progress" : "to do") : t.state), t.waiting ? " · waiting on " + t.waiting : ""),
-    t.position || isPosition(t.assignee) ? el("dt", {}, "for") : "", t.position || isPosition(t.assignee) ? el("dd", {}, posName(t.position || t.assignee)) : "",
-    t.assignee && !isPosition(t.assignee) ? el("dt", {}, "working on it") : "", t.assignee && !isPosition(t.assignee) ? el("dd", {}, t.assignee) : "",
-    t.opened_by ? el("dt", {}, "opened by") : "", t.opened_by ? el("dd", {}, t.opened_by) : "",
-    t.result ? el("dt", {}, "result") : "", t.result ? el("dd", { class: "text" }, t.result.replace(/^by [^:]*: /, "")) : "",
-    t.obligation ? el("dt", {}, "done when") : "", t.obligation ? el("dd", {}, t.obligation, t.evidence_required ? " · evidence required" : "") : "",
-    el("dt", {}, "task"), el("dd", { class: "mono" }, t.id),
-  ));
-  if (canTake(t) && S.calls.has("TaskTake")) {
-    wrap.append(el("div", { class: "actions" }, el("button", { class: "primary", type: "button", onclick: () => act(wrap, "TaskTake", { task_id: t.id }, "you are on it") }, "Take it")));
-  }
-  if (canWork(t) && S.calls.has("TaskNote")) {
-    const text = el("textarea", { name: "update", placeholder: "what happened, a link, what is next", "aria-label": "Update" });
-    wrap.append(el("form", { class: "act", "aria-label": "Post an update", onsubmit: ev => {
-      ev.preventDefault();
-      if (text.value.trim()) act(wrap, "TaskNote", { task_id: t.id, text: text.value.trim() }, "update posted");
-    } }, el("h3", {}, "Post an update"), text, el("div", { class: "actions" }, el("button", { type: "submit" }, "Post update"))));
-  }
-  if (canWork(t) && S.calls.has("TaskHand") && t.reassignment_supported) {
-    const to = el("select", { name: "to", "aria-label": "Hand to" }, ...positionOptions("", t.position || t.assignee));
-    wrap.append(el("form", { class: "act", "aria-label": "Hand to another position", onsubmit: ev => {
-      ev.preventDefault();
-      if (to.value) act(wrap, "TaskHand", { task_id: t.id, position: to.value }, "handed to " + posName(to.value));
-    } }, el("h3", {}, "Hand to another position"), to, el("div", { class: "actions" }, el("button", { type: "submit" }, "Hand it over"))));
-  }
-  if (canFinish(t) && S.calls.has("TaskDone")) {
-    const text = el("input", { name: "done", placeholder: "what was done (optional)", "aria-label": "What was done" });
-    wrap.append(el("form", { class: "act", "aria-label": "Mark done", onsubmit: ev => {
-      ev.preventDefault();
-      act(wrap, "TaskDone", { task_id: t.id, text: text.value.trim() || "done" }, "marked done");
-    } }, el("h3", {}, "Finish"), text, el("div", { class: "actions" }, el("button", { class: "primary", type: "submit" }, "Mark done"))));
-  }
-  const hist = Array.isArray(t.history) ? t.history : [];
-  if (hist.length) wrap.append(el("h3", {}, "history"), el("ul", { class: "history" }, hist.map((h, i) => el("li", {}, historyLine(h, i)))));
-  return wrap;
-}
-
-// One line of a Task's history, in words.
-function historyLine(h, i) {
-  const by = h.by ? el("span", { class: "note" }, " · " + h.by) : "";
-  if (h.kind === "task.noted") return el("span", {}, el("span", { class: "update" }, h.text || ""), by);
-  if (h.kind === "task.reassigned") return el("span", {}, h.to === h.by ? h.to + " took it" : "given to " + h.to, h.to === h.by ? "" : by);
-  if (h.kind === "task.handed") return el("span", {}, (i === 0 ? "opened for " : "handed to ") + (isPosition(h.to) ? posName(h.to) : h.to || "nobody"), by);
-  return el("span", {}, (h.kind || "").replace(/^task\./, ""), " ", h.to || "", by);
 }
 
 async function act(wrap, member, payload, said) {
