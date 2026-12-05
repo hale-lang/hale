@@ -358,6 +358,51 @@ fn cookie_value(header: String, name: String) -> String {
     return "";
 }
 
+// GH #2295: a head's own cookies. Browsers scope a cookie by host, never by
+// port (RFC 6265 8.5), so two heads on one machine (the habitat's face and a
+// grafted organism's, on two ports) that set the same names sign each other
+// out. Every head's cookie carries its scope in its name, `dna_<kind>_<scope>`,
+// and every read and write of one goes through here, so a name cannot drift:
+// `session` (the signed-in session), `signin` (the browser that started a
+// sign-in) and `local` (the launch token's cookie). The face's script never
+// sees a name; the browser sends the cookies back by itself.
+type HeadCookies {
+    scope: String = ""; // `head_cookie_scope` of the head's root
+}
+
+// The name of the head's `kind` cookie.
+fn head_cookie_name(c: HeadCookies, kind: String) -> String {
+    let base = "dna_" + kind;
+    return if len(c.scope) > 0 { base + "_" + c.scope } else { base };
+}
+
+// The value of the head's `kind` cookie in a request ("" when absent).
+fn head_cookie_read(c: HeadCookies, req: std::http::Request, kind: String) -> String {
+    return cookie_value(std::http::header(req, "Cookie"), head_cookie_name(c, kind));
+}
+
+// A Set-Cookie value setting the head's `kind` cookie, with its attributes.
+fn head_cookie_set(c: HeadCookies, kind: String, value: String, attributes: String) -> String {
+    return head_cookie_name(c, kind) + "=" + value + "; " + attributes;
+}
+
+// A Set-Cookie value clearing the head's `kind` cookie at `path`: the head's
+// own, never another head's.
+fn head_cookie_clear(c: HeadCookies, kind: String, path: String) -> String {
+    return head_cookie_name(c, kind) + "=; Max-Age=0; Path=" + path;
+}
+
+// The scope of the cookies the head over `root` sets: the first twelve hex
+// digits of the record the root names (one head per record on a machine),
+// or of the root's own digest when it names none. Stable across restarts,
+// so a head that restarts keeps its sessions.
+fn head_cookie_scope(root: String) -> String {
+    let id = record_scope(root);
+    if len(id) >= 12 && hex_text(id[0..12]) { return id[0..12]; }
+    let d = digest_of(root);
+    return if len(d) >= 19 { d[7..19] } else { "" };
+}
+
 // A header of a client response by name, case-insensitively.
 // (`std::http::header` takes a Request or a Response, not a ClientResponse.)
 fn response_header(headers: String, name: String) -> String {
