@@ -1,0 +1,187 @@
+// tests/hale/crypto_x25519_test.hl — X25519 in `std::crypto::x25519`
+// (spec/crypto.md § X25519) against RFC 7748: § 5.2's two function
+// vectors, its iterated test after 1 and 1,000 iterations, and § 6.1's
+// Diffie-Hellman exchange, first through the raw Bytes forms and then
+// through sealed secret keys and the sealed shared secret; then the
+// refusals, a public key of small order among them.
+
+fn hex(s: String) -> Bytes {
+    return std::hex::decode(s) or b"";
+}
+
+fn function_vector(name: String, scalar: String, u: String, out: String) {
+    let got = std::crypto::x25519::shared(hex(scalar), hex(u)) or b"";
+    std::test::assert_eq_str(std::hex::encode(got), out, name);
+}
+
+fn main() {
+    // RFC 7748 § 5.2: X25519(scalar, u). The second u has its top bit
+    // set, which § 5 masks.
+    function_vector(
+        "§ 5.2, first vector",
+        "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+        "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+        "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552",
+    );
+    function_vector(
+        "§ 5.2, second vector",
+        "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
+        "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
+        "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957",
+    );
+
+    // RFC 7748 § 5.2, iterated: k = u = 9, then k, u = X25519(k, u), k.
+    let mut k = hex("0900000000000000000000000000000000000000000000000000000000000000");
+    let mut u = k;
+    let mut i = 0;
+    while i < 1000 {
+        let next = std::crypto::x25519::shared(k, u) or b"";
+        u = k;
+        k = next;
+        i = i + 1;
+        if i == 1 {
+            std::test::assert_eq_str(
+                std::hex::encode(k),
+                "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079",
+                "§ 5.2: after one iteration",
+            );
+        }
+    }
+    std::test::assert_eq_str(
+        std::hex::encode(k),
+        "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51",
+        "§ 5.2: after 1,000 iterations",
+    );
+
+    // RFC 7748 § 6.1, raw.
+    let a = "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a";
+    let a_pub = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
+    let b = "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb";
+    let b_pub = "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f";
+    let shared = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742";
+    let ap = std::crypto::x25519::public_key(hex(a)) or b"";
+    let bp = std::crypto::x25519::public_key(hex(b)) or b"";
+    std::test::assert_eq_str(std::hex::encode(ap), a_pub, "§ 6.1: Alice's public key");
+    std::test::assert_eq_str(std::hex::encode(bp), b_pub, "§ 6.1: Bob's public key");
+    let k_ab = std::crypto::x25519::shared(hex(a), hex(b_pub)) or b"";
+    let k_ba = std::crypto::x25519::shared(hex(b), hex(a_pub)) or b"";
+    std::test::assert_eq_str(std::hex::encode(k_ab), shared, "§ 6.1: K, Alice's side");
+    std::test::assert_eq_str(std::hex::encode(k_ba), shared, "§ 6.1: K, Bob's side");
+
+    // RFC 7748 § 6.1, sealed: the keys and the secret never leave as bytes.
+    let (alice_pub, alice) = std::crypto::x25519::keygen_from_seed(hex(a)) or {
+        std::test::assert(false, "keygen_from_seed refused Alice's key");
+        return;
+    };
+    let (bob_pub, bob) = std::crypto::x25519::keygen_from_seed(hex(b)) or {
+        std::test::assert(false, "keygen_from_seed refused Bob's key");
+        return;
+    };
+    std::test::assert_eq_str(
+        std::hex::encode(alice_pub),
+        a_pub,
+        "§ 6.1 sealed: Alice's public key",
+    );
+    std::test::assert_eq_str(std::hex::encode(alice.public_key()), a_pub, "and the key's own");
+    std::test::assert(alice.matches(hex(a)), "the sealed key is Alice's");
+    std::test::assert(!alice.matches(hex(b)), "and not Bob's");
+    let s_ab = std::crypto::x25519::agree(alice, bob_pub) or {
+        std::test::assert(false, "Alice could not agree");
+        return;
+    };
+    let s_ba = std::crypto::x25519::agree(bob, alice_pub) or {
+        std::test::assert(false, "Bob could not agree");
+        return;
+    };
+    std::test::assert(s_ab.matches(hex(shared)), "§ 6.1 sealed: K, Alice's side");
+    std::test::assert(s_ba.matches(hex(shared)), "§ 6.1 sealed: K, Bob's side");
+    std::test::assert(s_ab.equals(s_ba), "the two ends agree");
+    let ka = s_ab.derive(b"", b"session", 32);
+    let kb = s_ba.derive(b"", b"session", 32);
+    std::test::assert_eq_int(len(ka), 32, "a derived key");
+    std::test::assert_eq_str(
+        std::hex::encode(ka),
+        std::hex::encode(kb),
+        "both ends derive one key",
+    );
+    std::test::assert(std::hex::encode(ka) != shared, "which is not the raw secret");
+
+    // Fresh pairs agree with each other and not with a third.
+    let (p1, k1) = std::crypto::x25519::keygen() or {
+        std::test::assert(false, "keygen drew no randomness");
+        return;
+    };
+    let (p2, k2) = std::crypto::x25519::keygen() or {
+        std::test::assert(false, "keygen drew no randomness");
+        return;
+    };
+    std::test::assert_eq_int(len(p1), 32, "a public key is 32 bytes");
+    std::test::assert(std::hex::encode(p1) != std::hex::encode(p2), "two draws differ");
+    let s12 = std::crypto::x25519::agree(k1, p2) or {
+        std::test::assert(false, "a fresh pair could not agree");
+        return;
+    };
+    let s21 = std::crypto::x25519::agree(k2, p1) or {
+        std::test::assert(false, "a fresh pair could not agree");
+        return;
+    };
+    let s1b = std::crypto::x25519::agree(k1, bob_pub) or {
+        std::test::assert(false, "agreeing with Bob failed");
+        return;
+    };
+    std::test::assert(s12.equals(s21), "a fresh pair agrees");
+    std::test::assert(!s12.equals(s1b), "and a third party holds another secret");
+
+    // The refusals: wrong lengths, and a public key of small order (u = 0
+    // and u = 1 give the all-zero secret, which § 6.1 lets a party refuse).
+    let zero = hex("0000000000000000000000000000000000000000000000000000000000000000");
+    let one = hex("0100000000000000000000000000000000000000000000000000000000000000");
+    let mut kind = "";
+    let r1 = std::crypto::x25519::shared(hex(a), zero) or {
+        kind = err.kind;
+        b""
+    };
+    std::test::assert_eq_str(kind, "x25519", "u = 0 is refused");
+    kind = "";
+    let r2 = std::crypto::x25519::shared(hex(a), one) or {
+        kind = err.kind;
+        b""
+    };
+    std::test::assert_eq_str(kind, "x25519", "u = 1 is refused");
+    kind = "";
+    let r3 = std::crypto::x25519::shared(b"short", hex(b_pub)) or {
+        kind = err.kind;
+        b""
+    };
+    std::test::assert_eq_str(kind, "x25519", "a short secret is refused");
+    kind = "";
+    let r4 = std::crypto::x25519::public_key(b"short") or {
+        kind = err.kind;
+        b""
+    };
+    std::test::assert_eq_str(kind, "x25519", "public_key refuses a short secret");
+    std::test::assert_eq_int(
+        len(r1) + len(r2) + len(r3) + len(r4),
+        0,
+        "nothing computed by the refusals",
+    );
+    kind = "";
+    let _ = std::crypto::x25519::agree(alice, zero) or {
+        kind = err.kind;
+        std::crypto::SharedSecret { ss: b"" }
+    };
+    std::test::assert_eq_str(kind, "x25519_agree", "agree refuses a small-order peer");
+    kind = "";
+    let _ = std::crypto::x25519::agree(alice, b"short") or {
+        kind = err.kind;
+        std::crypto::SharedSecret { ss: b"" }
+    };
+    std::test::assert_eq_str(kind, "x25519_agree", "and a short one");
+    kind = "";
+    let (none_pub, none_key) = std::crypto::x25519::keygen_from_seed(b"short") or {
+        kind = err.kind;
+        (b"", std::crypto::x25519::SecretKey { sk: b"" })
+    };
+    std::test::assert_eq_str(kind, "x25519_keygen", "a short seed is refused");
+    std::test::assert_eq_int(len(none_pub) + len(none_key.public_key()), 0, "and substitutes");
+}

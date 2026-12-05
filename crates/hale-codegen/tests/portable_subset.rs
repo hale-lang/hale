@@ -220,6 +220,40 @@ const PROGRAMS: &[(&str, Entry, &str)] = &[
         }
         "#,
     ),
+    // spec/crypto.md's Monocypher primitives, compiled for wasm32 by the
+    // same link (Argon2id's work area from the bundled libc's `malloc`):
+    // an XChaCha20-Poly1305 seal and open, BLAKE2b-512("abc"), RFC 9106's
+    // Argon2id vector and RFC 7748 § 6.1's X25519 secret.
+    (
+        "monocypher_symmetric",
+        Entry::Main,
+        r#"
+        fn fill(v: Int, n: Int) -> Bytes {
+            let mut b = b"";
+            let mut i = 0;
+            while i < n {
+                b = std::bytes::concat(b, std::bytes::from_int(v));
+                i = i + 1;
+            }
+            return b;
+        }
+
+        fn main() {
+            let key = std::crypto::aead::xchacha20poly1305::Key { key: fill(7, 32) };
+            let sealed = std::crypto::aead::xchacha20poly1305::seal(key, fill(9, 24), b"portable", b"ad") or b"";
+            println("sealed=" + std::hex::encode(sealed));
+            let opened = std::crypto::aead::xchacha20poly1305::open(key, fill(9, 24), sealed, b"ad") or b"refused";
+            println("opened=" + std::str::from_bytes(opened));
+            println("blake2b=" + std::hex::encode(std::crypto::blake2b(b"abc")));
+            let tag = std::crypto::argon2id_with(fill(1, 32), fill(2, 16), fill(3, 8), fill(4, 12), 32, 3, 4, 32) or b"";
+            println("argon2id=" + std::hex::encode(tag));
+            let a = std::hex::decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a") or b"";
+            let b = std::hex::decode("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f") or b"";
+            let k = std::crypto::x25519::shared(a, b) or b"";
+            println("x25519=" + std::hex::encode(k));
+        }
+        "#,
+    ),
     (
         "portable_stdlib",
         Entry::Main,

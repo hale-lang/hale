@@ -277,7 +277,8 @@ pub const AP_SOURCE: &str = concat!(
     include_str!("../hl/rand.hl"),
     "\n",
     // std::crypto: ed25519_keypair and the secp256k1 key, signature and
-    // recovery, fns over native primitives.
+    // recovery, fns over native primitives; spec/crypto.md's AEAD,
+    // BLAKE2b, HKDF, Argon2id and X25519 with their sealed keys.
     include_str!("../hl/crypto.hl"),
     "\n",
     // std::observe::Probes (GH #1477): a locus over one native
@@ -494,6 +495,28 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "crypto", "secp256k1_recover"], "__std_crypto_secp256k1_recover"),
     (&["std", "crypto", "secp256k1_sign"], "__std_crypto_secp256k1_sign"),
     (&["std", "crypto", "Sha256"], "__StdCryptoSha256"),
+    // spec/crypto.md (crypto.hl): BLAKE2b, HKDF-SHA256, Argon2id, the
+    // sealed shared secret, X25519 and XChaCha20-Poly1305.
+    (&["std", "crypto", "argon2id"], "__std_crypto_argon2id"),
+    (&["std", "crypto", "argon2id_with"], "__std_crypto_argon2id_with"),
+    (&["std", "crypto", "blake2b"], "__std_crypto_blake2b"),
+    (&["std", "crypto", "blake2b_keyed"], "__std_crypto_blake2b_keyed"),
+    (&["std", "crypto", "constant_time_eq"], "__std_crypto_constant_time_eq"),
+    (&["std", "crypto", "hkdf_sha256"], "__std_crypto_hkdf_sha256"),
+    (&["std", "crypto", "hkdf_sha256_expand"], "__std_crypto_hkdf_sha256_expand"),
+    (&["std", "crypto", "hkdf_sha256_extract"], "__std_crypto_hkdf_sha256_extract"),
+    (&["std", "crypto", "SharedSecret"], "__StdCryptoSharedSecret"),
+    (&["std", "crypto", "x25519", "SecretKey"], "__StdCryptoX25519SecretKey"),
+    (&["std", "crypto", "x25519", "agree"], "__std_crypto_x25519_agree"),
+    (&["std", "crypto", "x25519", "keygen"], "__std_crypto_x25519_keygen"),
+    (&["std", "crypto", "x25519", "keygen_from_seed"], "__std_crypto_x25519_keygen_from_seed"),
+    (&["std", "crypto", "x25519", "public_key"], "__std_crypto_x25519_public_key"),
+    (&["std", "crypto", "x25519", "shared"], "__std_crypto_x25519_shared"),
+    (&["std", "crypto", "aead", "xchacha20poly1305", "Key"], "__StdCryptoXChaCha20Poly1305Key"),
+    (&["std", "crypto", "aead", "xchacha20poly1305", "derive_key"], "__std_crypto_xchacha20poly1305_derive_key"),
+    (&["std", "crypto", "aead", "xchacha20poly1305", "keygen"], "__std_crypto_xchacha20poly1305_keygen"),
+    (&["std", "crypto", "aead", "xchacha20poly1305", "open"], "__std_crypto_xchacha20poly1305_open"),
+    (&["std", "crypto", "aead", "xchacha20poly1305", "seal"], "__std_crypto_xchacha20poly1305_seal"),
     // std::hex (hex.hl): base16 text of bytes.
     // std::time (time_rfc3339.hl): the offset-aware RFC 3339 parse.
     (&["std", "time", "parse_rfc3339"], "__std_time_parse_rfc3339"),

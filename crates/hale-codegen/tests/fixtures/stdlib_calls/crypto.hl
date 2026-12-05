@@ -3,7 +3,8 @@
 // only through the stdlib, at expression position. Never run;
 // `stdlib_call_fixtures` builds it to IR. `ecdsa_p256_sign` can fail, so
 // it takes an `or` (S5): the empty Bytes its bare call used to answer;
-// so does `rsa_pss_sha256_sign`.
+// so does `rsa_pss_sha256_sign`. spec/crypto.md's Monocypher primitives
+// take Bytes, then the Ints of their sizes and costs.
 
 fn main() {
     let b = std::bytes::from_string("message");
@@ -48,4 +49,17 @@ fn main() {
         pss_ok,
         k1_ok,
     );
+    std::crypto::__xchacha20poly1305_seal(b, b, b, b);
+    std::crypto::__xchacha20poly1305_open(b, b, b, b);
+    std::crypto::__blake2b(b, b, 32);
+    std::crypto::__argon2id(b, b, b, b, 8, 1, 1, 32);
+    std::crypto::__x25519_public_key(b);
+    std::crypto::__x25519(b, b);
+    let sealed = std::crypto::__xchacha20poly1305_seal(b, b, b, b);
+    let opened = std::crypto::__xchacha20poly1305_open(b, b, sealed, b);
+    let b2 = std::crypto::__blake2b(b, b, 64);
+    let a2 = std::crypto::__argon2id(b, b, b, b, 8, 1, 1, 32);
+    let xp = std::crypto::__x25519_public_key(b);
+    let xs = std::crypto::__x25519(b, xp);
+    println(len(sealed) + len(opened) + len(b2) + len(a2) + len(xp) + len(xs));
 }

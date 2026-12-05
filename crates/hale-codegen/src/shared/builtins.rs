@@ -4217,7 +4217,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             i64_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // Ed25519 (RFC 8032, Monocypher; `ed25519_runtime`): linked only
+        // Ed25519 (RFC 8032, Monocypher; `monocypher_runtime`): linked only
         // into a program that still calls one of these after the pipeline.
         // declare ptr @lotus_ed25519_public_key(ptr seed)
         self.module.add_function(
@@ -4235,6 +4235,56 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         self.module.add_function(
             "lotus_ed25519_verify",
             i64_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // XChaCha20-Poly1305, BLAKE2b, Argon2id and X25519 (Monocypher;
+        // `monocypher_runtime`, spec/crypto.md): linked only into a
+        // program that still calls one of these after the pipeline. Every
+        // result is a Bytes, empty when an input is refused (`open`'s
+        // first byte is its status).
+        // declare ptr @lotus_aead_xchacha20poly1305_seal(ptr key, ptr nonce, ptr text, ptr ad)
+        self.module.add_function(
+            "lotus_aead_xchacha20poly1305_seal",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_aead_xchacha20poly1305_open(ptr key, ptr nonce, ptr sealed, ptr ad)
+        self.module.add_function(
+            "lotus_aead_xchacha20poly1305_open",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_blake2b(ptr key, ptr msg, i64 size)
+        self.module.add_function(
+            "lotus_blake2b",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), i64_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_argon2id(ptr pass, ptr salt, ptr key, ptr ad,
+        //                             i64 memory_kib, i64 passes, i64 lanes, i64 size)
+        self.module.add_function(
+            "lotus_argon2id",
+            ptr_t.fn_type(
+                &[
+                    ptr_t.into(),
+                    ptr_t.into(),
+                    ptr_t.into(),
+                    ptr_t.into(),
+                    i64_t.into(),
+                    i64_t.into(),
+                    i64_t.into(),
+                    i64_t.into(),
+                ],
+                false,
+            ),
+            None,
+        );
+        // declare ptr @lotus_x25519_public_key(ptr secret)
+        self.module.add_function("lotus_x25519_public_key", ptr_t.fn_type(&[ptr_t.into()], false), None);
+        // declare ptr @lotus_x25519(ptr secret, ptr public)
+        self.module.add_function(
+            "lotus_x25519",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
             None,
         );
         // declare ptr @lotus_text_base64_encode(ptr bytes)

@@ -344,6 +344,11 @@ pub const LOCUS_PATHS: &[&[&str]] = &[
     &["std", "cli", "Resolver"],
     // the incremental SHA-256 (crypto.hl)
     &["std", "crypto", "Sha256"],
+    // spec/crypto.md's sealed values (crypto.hl): a shared secret, an
+    // X25519 secret key and an XChaCha20-Poly1305 key
+    &["std", "crypto", "SharedSecret"],
+    &["std", "crypto", "aead", "xchacha20poly1305", "Key"],
+    &["std", "crypto", "x25519", "SecretKey"],
     &["std", "http", "Client"],
     &["std", "bus", "UnixTransport"],
     &["std", "http", "ClientRequest"],
@@ -719,6 +724,25 @@ pub const SURFACES: &[NsSurface] = &[
     NsSurface {
         ns: &["crypto"],
         fns: &[
+            // spec/crypto.md: XChaCha20-Poly1305, BLAKE2b, Argon2id and
+            // X25519 over Monocypher (`lotus_monocypher.c`), Bytes in and
+            // Bytes out, an empty result for a refused input (the AEAD
+            // open's first byte is its status). The surface is the Hale
+            // bodies in `crypto.hl` (the `Renamed` rows here and under
+            // `crypto::x25519` / `crypto::aead::xchacha20poly1305`), which
+            // check every input and name every refusal; HKDF-SHA256 is a
+            // body over `hmac_sha256`.
+            row!("__argon2id", PURE, [Bytes, Bytes, Bytes, Bytes, Int, Int, Int, Int] -> Bytes, Intrinsic(CryptoArgon2idRaw)),
+            row!("__blake2b", PURE, [Bytes, Bytes, Int] -> Bytes, Intrinsic(CryptoBlake2bRaw)),
+            row!("__x25519", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoX25519Raw)),
+            row!("__x25519_public_key", PURE, [Bytes] -> Bytes, Intrinsic(CryptoX25519PublicKeyRaw)),
+            row!("__xchacha20poly1305_open", PURE, [Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoXchacha20poly1305OpenRaw)),
+            row!("__xchacha20poly1305_seal", PURE, [Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoXchacha20poly1305SealRaw)),
+            row!("argon2id", PURE, _, Renamed),
+            row!("argon2id_with", PURE, _, Renamed),
+            row!("blake2b", PURE, _, Renamed),
+            row!("blake2b_keyed", PURE, _, Renamed),
+            row!("constant_time_eq", PURE, _, Renamed),
             row!("crc32", PURE, [Bytes] -> Int, Intrinsic(CryptoCrc32)),
             // One mode, fallible (F.40 phase 4, S5): the bare form that
             // answered an empty Bytes on a bad key is gone.
@@ -732,6 +756,9 @@ pub const SURFACES: &[NsSurface] = &[
             row!("ed25519_keypair", PURE, _, Renamed),
             row!("ed25519_sign", PURE, [Bytes, Bytes] -> Bytes ! "CryptoError", Intrinsic(CryptoEd25519Sign)),
             row!("ed25519_verify", PURE, [Bytes, Bytes, Bytes] -> Bool, Intrinsic(CryptoEd25519Verify)),
+            row!("hkdf_sha256", PURE, _, Renamed),
+            row!("hkdf_sha256_expand", PURE, _, Renamed),
+            row!("hkdf_sha256_extract", PURE, _, Renamed),
             row!("hmac_sha256", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoHmacSha256)),
             row!("hmac_sha384", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoHmacSha384)),
             row!("hmac_sha512", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoHmacSha512)),
@@ -767,6 +794,30 @@ pub const SURFACES: &[NsSurface] = &[
             row!("__sha256_new", PURE, [] -> Int, Intrinsic(CryptoSha256NewRaw)),
             row!("__sha256_update", PURE, [Int, Bytes] -> Int, Intrinsic(CryptoSha256UpdateRaw)),
             row!("sha512", PURE, [Bytes] -> Bytes, Intrinsic(CryptoSha512)),
+        ],
+        open_prefixes: &[],
+    },
+    // spec/crypto.md: XChaCha20-Poly1305 with its sealed key, and X25519
+    // with its sealed secret key (crypto.hl). `keygen` draws from
+    // `std::os::getrandom`.
+    NsSurface {
+        ns: &["crypto", "aead", "xchacha20poly1305"],
+        fns: &[
+            row!("derive_key", PURE, _, Renamed),
+            row!("keygen", ENTROPY | SYSCALL, _, Renamed),
+            row!("open", PURE, _, Renamed),
+            row!("seal", PURE, _, Renamed),
+        ],
+        open_prefixes: &[],
+    },
+    NsSurface {
+        ns: &["crypto", "x25519"],
+        fns: &[
+            row!("agree", PURE, _, Renamed),
+            row!("keygen", ENTROPY | SYSCALL, _, Renamed),
+            row!("keygen_from_seed", PURE, _, Renamed),
+            row!("public_key", PURE, _, Renamed),
+            row!("shared", PURE, _, Renamed),
         ],
         open_prefixes: &[],
     },
@@ -1973,6 +2024,12 @@ pub enum IntrinsicId {
     CryptoHmacSha384,
     CryptoHmacSha512,
     CryptoKeccak256,
+    CryptoArgon2idRaw,
+    CryptoBlake2bRaw,
+    CryptoX25519Raw,
+    CryptoX25519PublicKeyRaw,
+    CryptoXchacha20poly1305OpenRaw,
+    CryptoXchacha20poly1305SealRaw,
     CryptoRsaPssSha256Sign,
     CryptoRsaPssSha256Verify,
     CryptoSecp256k1PublicKeyRaw,

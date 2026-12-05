@@ -114,6 +114,13 @@ pub(crate) trait CryptoStdlib<'ctx> {
         args: &[Expr],
         scope: &Scope<'ctx>,
     ) -> Result<FallibleCallResult<'ctx>, CodegenError>;
+
+    fn lower_std_crypto_monocypher_raw(
+        &mut self,
+        id: IntrinsicId,
+        args: &[Expr],
+        scope: &Scope<'ctx>,
+    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError>;
 }
 
 impl<'ctx, 'p> Cx<'ctx, 'p> {
@@ -169,6 +176,90 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
 }
 
 impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
+    /// spec/crypto.md's Monocypher primitives (`lotus_monocypher.c`):
+    /// `__xchacha20poly1305_seal(key, nonce, plaintext, ad)`,
+    /// `__xchacha20poly1305_open(key, nonce, sealed, ad)` (a status byte,
+    /// then the plaintext), `__blake2b(key, message, size)`,
+    /// `__argon2id(password, salt, key, ad, memory_kib, passes, lanes,
+    /// size)`, `__x25519_public_key(secret)` and `__x25519(secret,
+    /// public)`. Bytes and Int in, Bytes out, the result in the caller's
+    /// arena; a refused input answers an empty Bytes, which `crypto.hl`'s
+    /// bodies (the surface) never pass and turn into a CryptoError.
+    fn lower_std_crypto_monocypher_raw(
+        &mut self,
+        id: IntrinsicId,
+        args: &[Expr],
+        scope: &Scope<'ctx>,
+    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+        // Each parameter's name, and whether it is an Int (else Bytes).
+        let (surface, params, c_fn): (&str, &[(&str, bool)], &str) = match id {
+            IntrinsicId::CryptoXchacha20poly1305SealRaw => (
+                "__xchacha20poly1305_seal",
+                &[("key", false), ("nonce", false), ("plaintext", false), ("ad", false)],
+                "lotus_aead_xchacha20poly1305_seal",
+            ),
+            IntrinsicId::CryptoXchacha20poly1305OpenRaw => (
+                "__xchacha20poly1305_open",
+                &[("key", false), ("nonce", false), ("sealed", false), ("ad", false)],
+                "lotus_aead_xchacha20poly1305_open",
+            ),
+            IntrinsicId::CryptoBlake2bRaw => {
+                ("__blake2b", &[("key", false), ("message", false), ("size", true)], "lotus_blake2b")
+            }
+            IntrinsicId::CryptoArgon2idRaw => (
+                "__argon2id",
+                &[
+                    ("password", false),
+                    ("salt", false),
+                    ("key", false),
+                    ("ad", false),
+                    ("memory_kib", true),
+                    ("passes", true),
+                    ("lanes", true),
+                    ("size", true),
+                ],
+                "lotus_argon2id",
+            ),
+            IntrinsicId::CryptoX25519PublicKeyRaw => {
+                ("__x25519_public_key", &[("secret", false)], "lotus_x25519_public_key")
+            }
+            IntrinsicId::CryptoX25519Raw => ("__x25519", &[("secret", false), ("public", false)], "lotus_x25519"),
+            other => {
+                return Err(CodegenError::Unsupported(format!(
+                    "not a Monocypher std::crypto primitive: {other:?}"
+                )))
+            }
+        };
+        if args.len() != params.len() {
+            let names: Vec<&str> = params.iter().map(|(n, _)| *n).collect();
+            return Err(CodegenError::Unsupported(format!(
+                "std::crypto::{surface} takes {} args ({}), got {}",
+                params.len(),
+                names.join(", "),
+                args.len()
+            )));
+        }
+        let mut vals: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> = Vec::with_capacity(args.len());
+        for (arg, (name, is_int)) in args.iter().zip(params) {
+            if *is_int {
+                let (v, ty) = self.lower_expr(arg, scope)?;
+                if ty != CodegenTy::Int {
+                    return Err(CodegenError::Unsupported(format!(
+                        "std::crypto::{surface}: {name} must be Int, got {ty}"
+                    )));
+                }
+                vals.push(v.into());
+            } else {
+                let v = self.lower_crypto_bytes_args(surface, &[name], std::slice::from_ref(arg), scope)?;
+                vals.push(v[0].into());
+            }
+        }
+        // the result lives in the caller's arena
+        self.emit_set_caller_arena()?;
+        let v = self.call_crypto_runtime(c_fn, &vals, surface)?;
+        Ok((v, CodegenTy::Bytes))
+    }
+
     /// ws-echo `sha1-base64-missing`: lower
     /// `std::crypto::sha1(b: Bytes) -> Bytes`. Returns a 20-byte
     /// digest. Stand-alone implementation in the C runtime per
