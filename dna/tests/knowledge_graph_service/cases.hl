@@ -310,6 +310,53 @@ locus GraphCases {
         };
         let captured = policy.load();
         std::test::assert(captured.available, "quote regression visibility");
+        // GH #2296 review: a node whose text alone is past the item budget
+        // is still listed summary-only, its summary in place of its text
+        let mut huge = 0;
+        let hb = std::bytes::BytesBuilder { };
+        while huge < 1000001 { hb.append_u8(121); huge = huge + 1; }
+        let summary_sink = api::GraphItems { policy: policy, summary_only: true, most: 500 };
+        std::test::assert(
+            summary_sink.node(
+                dna::Stored {
+                    idea: dna::Idea {
+                        id: id,
+                        kind: "practice",
+                        text: std::str::clone(hb.text_view()),
+                        author: "org",
+                        provenance: "ratified",
+                        accepted: true,
+                        revision: 1,
+                    },
+                    ratified_seq: 1,
+                },
+            ),
+            "a summary-only list takes a node whose text is past the budget",
+        );
+        let listed = summary_sink.result();
+        std::test::assert(
+            len(listed) < 2000 && std::str::contains(listed, "yyyyyyyyyy...")
+                && !std::str::contains(listed, "\"text\""),
+            "its item is its summary, not its text: " + to_string(len(listed)),
+        );
+        let full_sink = api::GraphItems { policy: policy };
+        std::test::assert(
+            !full_sink.node(
+                dna::Stored {
+                    idea: dna::Idea {
+                        id: id,
+                        kind: "practice",
+                        text: std::str::clone(hb.text_view()),
+                        author: "org",
+                        provenance: "ratified",
+                        accepted: true,
+                        revision: 1,
+                    },
+                    ratified_seq: 1,
+                },
+            ),
+            "a full list still refuses it: its text alone is past the budget",
+        );
         let items = api::GraphItems { policy: policy };
         let special = "quote\" slash\\ control\x01\x08\x0c\n\r\t café 🧭";
         let quoted = items.quote(special);

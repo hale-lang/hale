@@ -316,8 +316,13 @@ locus GraphItems {
     }
     fn node(row: dna::Stored) -> Bool {
         let i = row.idea;
-        if len(i.id) + len(i.kind) + len(i.text) + len(i.author) + len(i.name) + len(i.supersedes)
-            + len(i.provenance) > 1000000 - self.size
+        // GH #2296 review: a summary-only item carries no text, so the
+        // text it leaves out is not charged against the page (`append`
+        // bounds the item as rendered)
+        let summary = dna::knowledge_summary(i.text);
+        let text = if self.summary_only { 0 } else { len(i.text) };
+        if len(i.id) + len(i.kind) + text + len(summary) + len(i.author) + len(i.name)
+            + len(i.supersedes) + len(i.provenance) > 1000000 - self.size
         {
             return false;
         }
@@ -326,7 +331,7 @@ locus GraphItems {
         b.raw_field("id", self.quote(i.id));
         b.raw_field("kind", self.quote(i.kind));
         if !self.summary_only { b.raw_field("text", self.quote(i.text)); }
-        b.raw_field("summary", self.quote(dna::knowledge_summary(i.text)));
+        b.raw_field("summary", self.quote(summary));
         b.raw_field("author", self.quote(i.author));
         b.raw_field("projection_state", self.quote(i.provenance));
         b.string_field("revision", to_string(i.revision));
