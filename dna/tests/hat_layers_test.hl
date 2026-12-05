@@ -11,6 +11,7 @@
 //   * a model role is written `<mode>.<size>`.
 
 import "../core" as dna;
+import "../core/legs" as legs;
 
 const CHARTER: String = "Decides: it. May not: anything else. Cites: the code. Escalates: to the Board.";
 
@@ -113,5 +114,62 @@ fn main() {
     );
     let none = dna::model_resolve_layered(j, "", "position:eng", "", "", "[]");
     std::test::assert(none.rule != "layer", "no role named: the cascade beneath decides");
+
+    // ---- the performer's brief carries the layers: a Work routed to eng
+    // wears eng's hat, and what a model is sent says how it works, after
+    // its charter and before the practices and the work
+    let hat = dna::hat_compose(
+        j,
+        dna::HatInputs {
+            work_id: "w1",
+            task_id: "t1",
+            objective: "Fix the login loop",
+            output_contract: "Patch",
+            requires: "position:eng",
+        },
+        dna::ContextPackage { },
+        false,
+    );
+    let body = dna::hat_json(hat);
+    std::test::assert(
+        std::str::contains(body, "\"layers\": [")
+            && std::str::contains(body, "Write the test first."),
+        "the hat carries its layers: " + body,
+    );
+    let prompt = legs::render(body, "prompt");
+    std::test::assert(
+        std::str::contains(
+            prompt,
+            "How you work:\nYou work for Toy Co. Be brief.\n\nWrite the test first.\n",
+        ),
+        "the brief carries the org's and the position's prompts: " + prompt,
+    );
+    std::test::assert(
+        std::str::index_of(prompt, "Your charter: ") < std::str::index_of(prompt, "How you work:")
+            && std::str::index_of(prompt, "How you work:") < std::str::index_of(
+                prompt,
+                "The work: Fix the login loop",
+            ),
+        "after the charter, before the work: " + prompt,
+    );
+    std::test::assert(std::str::contains(prompt, "`Patch`"), "the contract framing stays");
+    std::test::assert(
+        std::str::contains(legs::render(body, "agent"), "Write the test first."),
+        "and so does an agent's",
+    );
+    std::test::assert(
+        std::str::contains(legs::render(body, "text"), "how to work (the hat's layers):"),
+        "and a person's brief",
+    );
+    std::test::assert(
+        !std::str::contains(
+            legs::render(
+                "{\"position\": {\"id\": \"position:x\"}, \"objective\": \"o\"}",
+                "prompt",
+            ),
+            "How you work",
+        ),
+        "a hat with no layers renders as it did",
+    );
     dna::scratch_done(scratch);
 }

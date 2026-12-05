@@ -39,6 +39,24 @@ fn history_lines(hat: String, bullet: String) -> String {
 
 fn or_none(s: String) -> String { return if len(s) == 0 { "(none)" } else { s }; }
 
+// GH #2274: the prompts a hat's layers add, in their order (org, position,
+// the holder's own hat, the step's brief), one paragraph each; the task
+// layer is the objective, which a brief states already. "" for a hat with
+// no layers, whose rendering is as it was.
+fn layer_prompts(hat: String) -> String {
+    let mut out = "";
+    let mut it = std::json::array_first(std::json::find_field_raw(hat, "layers"));
+    while !it.done {
+        let layer = std::json::find_string_field(it.element, "layer");
+        let p = std::json::find_string_field(it.element, "prompt");
+        if len(p) > 0 && layer != "task" {
+            out = out + (if len(out) > 0 { "\n" } else { "" }) + p + "\n";
+        }
+        it = std::json::array_next(it);
+    }
+    return out;
+}
+
 // A person's brief: every field of the hat, labelled, in the hat's order.
 fn render_text(hat: String) -> String {
     let position = std::json::find_field_raw(hat, "position");
@@ -48,6 +66,8 @@ fn render_text(hat: String) -> String {
     out = out + "position: " + std::json::find_string_field(position, "id") + " ("
         + std::json::find_string_field(hat, "performer_kind") + ")\n";
     out = out + "charter: " + or_none(std::json::find_string_field(position, "charter")) + "\n";
+    let layered = layer_prompts(hat);
+    if len(layered) > 0 { out = out + "how to work (the hat's layers):\n" + layered; }
     out = out + "objective: " + std::json::find_string_field(hat, "objective") + "\n";
     out = out + "target: " + or_none(std::json::find_string_field(hat, "target")) + "\n";
     out = out + "output contract: " + or_none(std::json::find_string_field(hat, "output_contract"))
@@ -76,6 +96,9 @@ fn render_prompt(hat: String) -> String {
     let mut out = "You are " + std::json::find_string_field(position, "id")
         + " of this organization.\n";
     if len(charter) > 0 { out = out + "Your charter: " + charter + "\n"; }
+    // the organization's, the position's and your own layer of the hat
+    let layered = layer_prompts(hat);
+    if len(layered) > 0 { out = out + "\nHow you work:\n" + layered; }
     let practices = practice_lines(hat, "- ");
     if len(practices) > 0 {
         out = out + "\nThe practices the organization ratified for this work:\n" + practices;

@@ -2421,7 +2421,12 @@ the organization, and a role the habitat maps no model to, or whose model
 returns no tool calls for a Work with hands, is said (`ok: false`,
 `why`). With no role named, the `model.rule` cascade (`task:` →
 `position:` → `contract:` → `default`) decides as it did: the layers
-extend it. A Work's hat carries the org, position and task layers (the
+extend it. A performer is briefed with them: the prompt a model is sent
+(`render_prompt`, and an agent's) says, after the position's charter and
+before the practices and the work, "How you work:" and the org's, the
+position's and the hat's prompts and the step's brief, a paragraph each (the
+task layer is the work itself); a person's brief lists them too; a hat with
+no layers renders as it did. A Work's hat carries the org, position and task layers (the
 Work is its position's, worn by no holder; its objective is the task
 layer). `Commands::hat_context` (`HatContextAsk { position, task_id,
 holder }`, a read) answers `HatContext { ok, why, position, holder,
