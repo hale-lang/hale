@@ -408,7 +408,8 @@ function renderOrg(main) {
   } else {
     insp.append(positionInspector(node, org));
   }
-  main.append(el("div", { class: "split" }, canvas, insp));
+  // the chart takes the width; the selected position opens beneath it
+  main.append(el("div", { class: "org-screen" }, canvas, insp));
 }
 
 function positionInspector(n, org) {

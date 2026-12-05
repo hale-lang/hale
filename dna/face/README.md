@@ -48,7 +48,8 @@ back to Inter and the system until then.
   a child organization, linked to its own face through the head's
   `/organisms/<name>/face`, which hands a visitor signed in here into that
   face with its own launch token: the face you open is the
-  horizon, and its chart is its own record's. Selecting a position shows its
+  horizon, and its chart is its own record's. The chart takes the screen's
+  width, and selecting a position opens beneath it its
   charter, its holders, its model role, its open steps, its mandate and what
   it signs. Every change to the chart is one
   batch (`BatchApply`), one Board Review: adding a position (its name, what

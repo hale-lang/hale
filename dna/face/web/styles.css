@@ -484,9 +484,8 @@ main {
 .state.refused { color: var(--color-coral); }
 .note { color: var(--color-text-muted); font-size: var(--size-sm); }
 
-/* two panes: canvas and inspector, the inspector a column on the right */
-.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: var(--space-4); align-items: start; }
-@media (max-width: 1100px) { .split { grid-template-columns: minmax(0, 1fr); } }
+/* the chart over its inspector: the tree takes the whole width */
+.org-screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
 
 /* ---- org chart: a top-down tree of boxes, connectors drawn with borders -- */
 /* The tree is as wide as it needs to be; its frame scrolls sideways, never the page. */
