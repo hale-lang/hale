@@ -34,26 +34,39 @@ back to Inter and the system until then.
 ## Three screens
 
 - **Organization** is the org chart as the graph states it, read from
-  `Commands::org`, drawn as a graph: one node per position, per part of the
-  code positions sit under, and per child organization, an edge from each to
-  what it sits under, the purpose at the root. Who holds a position is on its
-  node; a position the record proposes and the Board has not decided is
-  dashed; a vacant one is marked. Tapping a node selects it, and the chips
-  under the graph list the same nodes for a reader without the canvas. A grafted organism is
+  `Commands::org`, drawn top-down: the purpose at the top, then one box per
+  position, per part of the code positions sit under, and per child
+  organization, each under what it sits under and joined to it by connector
+  lines. A position's box shows its holders as avatars (a person round, an
+  agent a dashed square, an organization a square), its model role (the
+  org's default until the chart names one) and "n open", the open Tasks
+  handed to it or at it; a vacant position is dashed, and so is one the
+  record proposes and the Board has not decided. The tree is as wide as it
+  needs to be and scrolls sideways inside its own frame, so on a phone the
+  page does not; the selected box is brought into view. Each box is a link,
+  so the chart reads as nested lists without the drawing. A grafted organism is
   a child organization, linked to its own face through the head's
   `/organisms/<name>/face`, which hands a visitor signed in here into that
   face with its own launch token: the face you open is the
-  horizon, and its chart is its own record's. Selecting a position shows its
-  mandate, its holders and what it signs. Every change to the chart is one
-  batch (`BatchApply`), one Board Review: adding a position (its name, what
-  it sits under, one line on what it is for, and optionally who holds it:
-  `open` and `fill` in the same batch), assigning someone (`fill`), and, on a
-  stated position, saying what it does, moving it and retiring it (`amend`,
-  `move`, `close`, each checked first with `BatchPreview`). The head writes
-  the Review at once, so the change shows dashed in the chart and its
-  Review under `In review` straight away; after a change or a verdict the
-  face reads the chart and the Reviews again every 2 s for a minute, so an
-  approved change shows as stated without a reload.
+  horizon, and its chart is its own record's. The chart takes the screen's
+  width, and selecting a position opens beneath it its
+  charter, its holders, its model role, its prompt, its open steps, its
+  mandate and what it signs. Every change to the chart is an **amendment**
+  (`Amend`): one or more steps, applied or refused as a whole. Selecting a
+  position offers its changes (a position under it, fill, vacate, move,
+  close, its charter, its prompt and its model role), and each adds a step
+  to the amendment being drafted beside it, which can drop a step or be
+  discarded. The draft is checked as a whole with `BatchPreview`, a read:
+  the chart lines it adds and takes out, and, as the head judges it for the
+  person asking on the chart before the change, whether it applies
+  directly, goes to review (and who decides) or cannot be approved, and
+  why. Applying it lands at once; one that goes to review is listed under
+  "Waiting for a verdict" (`Amendments`) with who may decide it, the
+  positions it touches outlined on the chart, and a person who may decide
+  it approves or rejects it there (`AmendmentDecide`). After a change or a
+  verdict the face reads the chart, the Reviews and the amendments again
+  every 2 s for a minute, so a change decided elsewhere shows without a
+  reload.
 - **Board** is the handed Tasks (`Commands::tasks`, from the record and its
   Ledger as one), by default the signed-in person's (**My tasks**: for a
   position they hold, or theirs to work; **Everyone's** shows all), and the
@@ -118,8 +131,9 @@ project network reaches it through the host (`HALE_DNA_LOOPBACK_HOST`).
 
 `web/cytoscape.min.js` is [Cytoscape.js](https://js.cytoscape.org) 3.30.4,
 MIT, copied from its npm distribution unchanged; the head serves it beside
-the three assets when the webroot has it, and without it the chart is its
-chips. Update it by replacing the file and this line.
+the three assets when the webroot has it. The Knowledge screen draws its
+graph with it, and without it the screen is its list; the org chart is
+plain HTML and CSS and needs no library. Update it by replacing the file and this line.
 
 ## Development and verification
 
