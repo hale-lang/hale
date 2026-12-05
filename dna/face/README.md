@@ -61,7 +61,8 @@ back to Inter and the system until then.
   `AmendmentPreview`, as the head judges it for the person asking on the
   chart before the change, whether it applies directly (green), goes to
   review (amber, with who decides) or is refused (red), and why, before
-  anything is sent. Applying it lands at once; one that goes to review is listed under
+  anything is sent. Once sent, the head's answer takes the draft's place in
+  the same colours: applied, waiting for whose verdict, or refused. Applying it lands at once; one that goes to review is listed under
   "Waiting for a verdict" (`Amendments`) with who may decide it, the
   positions it touches outlined on the chart, and a person who may decide
   it approves or rejects it there (`AmendmentDecide`). After a change or a
