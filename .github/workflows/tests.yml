@@ -245,6 +245,14 @@ jobs:
 
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       # A cache outage must cost a cache miss, not the job: if sccache
       # cannot start on the GitHub cache backend (503 ServerBusy, GH
@@ -254,7 +262,32 @@ jobs:
       # sccache 0.18.0 with a 503 stub).
       - &sccache-health
         name: sccache health
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # The install step above may have failed (C9): the same pinned
+          # release, three tries apart, or no sccache at all, never a job
+          # whose every rustc call names a wrapper that is not there.
+          if ! command -v sccache >/dev/null; then
+            v=v0.21.0
+            d="sccache-$v-x86_64-unknown-linux-musl"
+            for attempt in 1 2 3; do
+              curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/sccache.tgz" \
+                "https://github.com/mozilla/sccache/releases/download/$v/$d.tar.gz" && break
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
+            done
+            if tar -xzf "$RUNNER_TEMP/sccache.tgz" -C "$RUNNER_TEMP" 2>/dev/null; then
+              mkdir -p "$HOME/.local/bin"
+              install -m 755 "$RUNNER_TEMP/$d/sccache" "$HOME/.local/bin/sccache"
+              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+              export PATH="$HOME/.local/bin:$PATH"
+            else
+              echo "::warning::sccache could not be installed; this job builds without it"
+              echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+              echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          fi
           if ! sccache --start-server; then
             echo "::warning::sccache's GitHub cache backend is unavailable; this job builds without it"
             echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
@@ -380,6 +413,14 @@ jobs:
 
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - *sccache-health
 
@@ -484,6 +525,14 @@ jobs:
       - &build-sccache
         name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - *sccache-health
 
@@ -589,7 +638,7 @@ jobs:
       - &build-sccache-stats
         name: sccache stats
         if: always()
-        run: sccache --show-stats
+        run: sccache --show-stats || echo "no sccache in this job"
 
   build-codegen:
     name: build (codegen test archive)
@@ -1193,6 +1242,14 @@ jobs:
 
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - *sccache-health
 
@@ -1317,7 +1374,7 @@ jobs:
 
       - name: sccache stats
         if: always()
-        run: sccache --show-stats
+        run: sccache --show-stats || echo "no sccache in this job"
 
   # The browser suite in two balanced shards, about 315 s of Playwright
   # each (run 36371607135: 630 s in all, of which the startup spec is 96 s,
@@ -1398,6 +1455,14 @@ jobs:
 
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - *sccache-health
 
@@ -1632,7 +1697,7 @@ jobs:
 
       - name: sccache stats
         if: always()
-        run: sccache --show-stats
+        run: sccache --show-stats || echo "no sccache in this job"
 
   # GH #912 E2 — the two shapes cargo-nextest never runs.
   #
@@ -1700,6 +1765,14 @@ jobs:
 
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - *sccache-health
 
@@ -1840,7 +1913,7 @@ jobs:
 
       - name: sccache stats
         if: always()
-        run: sccache --show-stats
+        run: sccache --show-stats || echo "no sccache in this job"
 
   parity:
     name: parity (cargo test + doctests)
@@ -1856,6 +1929,14 @@ jobs:
 
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - *sccache-health
 
@@ -1950,7 +2031,7 @@ jobs:
 
       - name: sccache stats
         if: always()
-        run: sccache --show-stats
+        run: sccache --show-stats || echo "no sccache in this job"
 
   # 2026-05-26 — TSAN regression coverage for the lockfree
   # substrate paths. F.32-1γ-v2 + the substrate-race-fixes work
@@ -1981,6 +2062,14 @@ jobs:
 
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - *sccache-health
 
@@ -2083,6 +2172,14 @@ jobs:
 
       - name: Install sccache
         uses: mozilla-actions/sccache-action@v0.0.9
+        # The release download failing (an HTTP 403 from GitHub's rate
+        # limit failed #2308's archive build, C9) costs this step, not
+        # the job: `sccache health` installs the same pinned release
+        # itself, with retries, or builds without sccache.
+        continue-on-error: true
+        with:
+          version: "v0.21.0"
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - *sccache-health
 
