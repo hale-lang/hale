@@ -41,10 +41,14 @@ namespace or spec file cannot land without a tier.
 | `std::bytes::builder` | stable |  |
 | `std::compress` | stable |  |
 | `std::crypto` | stable | experimental: `keccak256`, `rsa_pss_sha256_sign`, `rsa_pss_sha256_verify`, `secp256k1_public_key`, `secp256k1_sign`, `secp256k1_verify`, `secp256k1_recover`, `argon2id`, `argon2id_with`, `blake2b`, `blake2b_keyed`, `constant_time_eq`, `hkdf_sha256`, `hkdf_sha256_expand`, `hkdf_sha256_extract`. the chain-signing primitives are new (#1935), and so are spec/crypto.md's hashes and key derivations |
-| `std::crypto::Profile` | experimental | new (F.67, RFC #2298): the post-quantum profile; the hybrids and SLH-DSA are still to come |
+| `std::crypto::Profile` | experimental | new (F.67, RFC #2298): the post-quantum profile; the hybrids are still to come |
 | `std::crypto::aead::xchacha20poly1305` | experimental | new (spec/crypto.md, RFC #2298): authenticated encryption and its sealed key |
+| `std::crypto::hybrid::ed25519_mldsa65` | experimental | new (F.67, RFC #2298): the composite Ed25519 + ML-DSA-65 signature and its sealed signing key |
+| `std::crypto::hybrid::x25519_mlkem768` | experimental | new (F.67, RFC #2298): RFC 10024's X25519MLKEM768 key encapsulation and its sealed key |
+| `std::crypto::lms` | experimental | new (F.67, RFC #2298): LMS and HSS signature verification (RFC 8554, SP 800-208) |
 | `std::crypto::mldsa` | experimental | new (F.67, RFC #2298): ML-DSA and its sealed signing key |
 | `std::crypto::mlkem` | experimental | new (F.67, RFC #2298): ML-KEM and its sealed keys and secrets |
+| `std::crypto::slhdsa` | experimental | new (RFC #2298): SLH-DSA (FIPS 205) at three SHA2 sets and its sealed signing key |
 | `std::crypto::x25519` | experimental | new (spec/crypto.md, RFC #2298): X25519 and its sealed secret key, the classical half of a hybrid to come |
 | `std::decimal` | stable |  |
 | `std::diag` | experimental | counters for tests and leak hunts, not a program's interface |
@@ -101,7 +105,7 @@ namespace or spec file cannot land without a tier.
 |---|---|---|
 | [`spec/api-description.schema.json`](https://github.com/hale-lang/hale/blob/main/spec/api-description.schema.json) | experimental | the api description's schema moves with spec/api.md |
 | [`spec/api.md`](https://github.com/hale-lang/hale/blob/main/spec/api.md) | experimental | the api binding's surfaces, transports and clients are still converging (GH #1417) |
-| [`spec/crypto.md`](https://github.com/hale-lang/hale/blob/main/spec/crypto.md) | experimental | new (F.67, F.68, RFC #2298): the classical symmetric primitives, X25519, ML-KEM and ML-DSA; RFC #2298's hybrids, SLH-DSA and LMS join it |
+| [`spec/crypto.md`](https://github.com/hale-lang/hale/blob/main/spec/crypto.md) | experimental | new (F.67, F.68, RFC #2298): the classical symmetric primitives, X25519, ML-KEM, ML-DSA and SLH-DSA; RFC #2298's hybrids and LMS join it |
 | [`spec/decisions.md`](https://github.com/hale-lang/hale/blob/main/spec/decisions.md) | stable | non-normative record. |
 | [`spec/design-rationale.md`](https://github.com/hale-lang/hale/blob/main/spec/design-rationale.md) | stable | non-normative record. |
 | [`spec/dna.md`](https://github.com/hale-lang/hale/blob/main/spec/dna.md) | experimental | DNA is a library built on the language, and its surfaces move with its delivery |

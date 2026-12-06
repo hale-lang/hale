@@ -850,6 +850,15 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
             IntrinsicId::CryptoMldsaVerifyRaw => {
                 ("__mldsa_verify", &["set", "pk", "message", "context", "signature"], "lotus_mldsa_verify")
             }
+            // SLH-DSA (`lotus_slhdsa.c`): the same shape, the parameter
+            // set's number (FIPS 205 Table 2's SHA2 row) first
+            IntrinsicId::CryptoSlhdsaKeygenRaw => ("__slhdsa_keygen", &["set", "seed"], "lotus_slhdsa_keygen"),
+            IntrinsicId::CryptoSlhdsaSignRaw => {
+                ("__slhdsa_sign", &["set", "sk", "message", "context", "addrnd"], "lotus_slhdsa_sign")
+            }
+            IntrinsicId::CryptoSlhdsaVerifyRaw => {
+                ("__slhdsa_verify", &["set", "pk", "message", "context", "signature"], "lotus_slhdsa_verify")
+            }
             other => {
                 return Err(CodegenError::Unsupported(format!(
                     "not a Bytes-to-Bytes stdlib row: {other:?}"

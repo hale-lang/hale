@@ -2945,6 +2945,16 @@ fn build_resolved_lowered(
                     .to_string(),
             ));
         }
+        // SLH-DSA (`slhdsa_runtime`) likewise: slhdsa-c is not built or
+        // tested for wasm32 yet.
+        if module_references_slhdsa(&cx.module) {
+            return Err(CodegenError::Unsupported(
+                "std::crypto::slhdsa is not available on wasm32: its vendored implementation \
+                 (slhdsa-c) is not built or tested for it yet; build for a native or cross \
+                 target (spec/crypto.md § Implementation and targets)"
+                    .to_string(),
+            ));
+        }
         link_wasm(
             &runtime_cache_dir(options),
             &obj_path,
@@ -3202,6 +3212,13 @@ fn build_resolved_lowered(
     } else {
         Vec::new()
     };
+    // SLH-DSA (slhdsa-c): likewise, only into a program that reaches
+    // `lotus_slhdsa_*` (`std::crypto::slhdsa`).
+    let slhdsa_objs = if module_references_slhdsa(&cx.module) {
+        crate::slhdsa_runtime::slhdsa_objects(options, &["clang".to_string()], "", &rt_cflags)?
+    } else {
+        Vec::new()
+    };
     let mut clang = Command::new("clang");
     if let Some(sdk) = &options.macos_sdkroot {
         clang.env("SDKROOT", sdk);
@@ -3215,7 +3232,8 @@ fn build_resolved_lowered(
         .arg(&obs_o)
         .args(&h2_objs)
         .args(&ed25519_objs)
-        .args(&pqc_objs);
+        .args(&pqc_objs)
+        .args(&slhdsa_objs);
     if lto_active {
         // Full-LTO link: -flto pulls the Hale bitcode + the runtime
         // bitcode TUs through the LTO backend at -O3, inlining the arena
@@ -3789,6 +3807,9 @@ fn link_cross(
     if module_references_pqc(module) {
         rt_objs.extend(crate::pqc_runtime::pqc_objects(options, &cc, &cc_version, &rt_cflags)?);
     }
+    if module_references_slhdsa(module) {
+        rt_objs.extend(crate::slhdsa_runtime::slhdsa_objects(options, &cc, &cc_version, &rt_cflags)?);
+    }
 
     let ts_shim = locate_cross_ts_shim(target, &sysroot, options);
     if ts_shim.is_none() && module_references_ts_shim(module) {
@@ -4276,6 +4297,23 @@ fn module_references_pqc(module: &inkwell::module::Module<'_>) -> bool {
     while let Some(func) = f {
         let is_pqc_symbol = func.get_name().to_str().map(crate::pqc_runtime::is_pqc_symbol).unwrap_or(false);
         if is_pqc_symbol && func.as_global_value().get_first_use().is_some() {
+            return true;
+        }
+        f = func.get_next_function();
+    }
+    false
+}
+
+/// Whether anything still calls a `lotus_slhdsa_*` symbol: the link then
+/// needs slhdsa-c's objects (`slhdsa_runtime`). Asked like
+/// `module_references_h2`.
+fn module_references_slhdsa(module: &inkwell::module::Module<'_>) -> bool {
+    use inkwell::values::BasicValue;
+    let mut f = module.get_first_function();
+    while let Some(func) = f {
+        let is_slhdsa_symbol =
+            func.get_name().to_str().map(crate::slhdsa_runtime::is_slhdsa_symbol).unwrap_or(false);
+        if is_slhdsa_symbol && func.as_global_value().get_first_use().is_some() {
             return true;
         }
         f = func.get_next_function();
@@ -31671,7 +31709,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoMldsaVerifyRaw
             | Id::CryptoMlkemDecapsRaw
             | Id::CryptoMlkemEncapsRaw
-            | Id::CryptoMlkemKeygenRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
+            | Id::CryptoMlkemKeygenRaw
+            // SLH-DSA (FIPS 205): likewise (`lotus_slhdsa.c`).
+            | Id::CryptoSlhdsaKeygenRaw
+            | Id::CryptoSlhdsaSignRaw
+            | Id::CryptoSlhdsaVerifyRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
             // spec/crypto.md's Monocypher primitives: Bytes and Int in,
             // Bytes out (`lotus_monocypher.c`).
             Id::CryptoArgon2idRaw
@@ -32509,6 +32551,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoMlkemDecapsRaw
             | Id::CryptoMlkemEncapsRaw
             | Id::CryptoMlkemKeygenRaw
+            | Id::CryptoSlhdsaKeygenRaw
+            | Id::CryptoSlhdsaSignRaw
+            | Id::CryptoSlhdsaVerifyRaw
             | Id::CryptoRsaPssSha256Verify
             | Id::CryptoSecp256k1PublicKeyRaw
             | Id::CryptoSecp256k1RecoverRaw
