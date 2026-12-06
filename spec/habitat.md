@@ -595,7 +595,11 @@ into the vault the first time (`forgejo-admin`); the server reads it from
 the file compose mounts, inside the container, never from a command line,
 and the habitat's forge row names the slot, never the value. On an
 operator's backends the policy's forge is `none` until the Board allocates
-one. A graft gives the organism a Forgejo user of its own, named for it and
+one. A Forgejo the habitat once provisioned (its compose file,
+`<habitat>/forge/compose.yaml`, is written the first time it comes up) is
+brought up at every `up` whatever the habitat's own forge is, so one only
+a grafted organism uses is rewritten to what the toolchain writes, its HTTPS
+included; a habitat that never provisioned one starts none. A graft gives the organism a Forgejo user of its own, named for it and
 its key (`<name>-<id>`, so two organisms never share an account however
 alike their names), its token drawn into the vault slot `forgejo-<id>`,
 and a repository for its codebase (`<name>-<id>/<name>`); its forge row names the provider

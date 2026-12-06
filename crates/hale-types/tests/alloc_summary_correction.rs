@@ -999,7 +999,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5957,
+        5958,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -2954,7 +2954,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5628,
+        5629,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",

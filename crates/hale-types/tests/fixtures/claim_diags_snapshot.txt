@@ -237,7 +237,7 @@ Claim [400..407] declared dependency set violated: `Downstream` can transitively
 Claim [374..381] declared dependency set cannot be certified: `Downstream` is reached from a closure this model does not fully know — `Pinged`, `Other` can be published into from outside this application (an inbound route or an opaque boundary). The law is neither kept nor broken here; close the endpoint, resolve the call, or name the subject.
 --- crates/hale-types/tests/claims_construction.rs#1 ---
 Claim [532..533] claim `c` violated: `opener` reaches `effects(secret_use)` — witness: `open_stream` -> `std::http::BodyReader { }` -> `std::http::BodyReader::birth` -> `std::http::BodyReader::__opening` -> `std::http::BodyReader::__start` -> `std::secret::Credential::__send_in_head`
-Claim [1962825590..1962825794] claim `c`: the boundary into `effects(secret_use)` is crossed by this call
+Claim [1962825620..1962825824] claim `c`: the boundary into `effects(secret_use)` is crossed by this call
 --- crates/hale-types/tests/claims_construction.rs#2 ---
 Claim [237..257] claim `builders_never_print` violated: `builders` reaches `effects(stdio)` — witness: `build_one` -> `Writes { }` -> `Writes::birth`
 Claim [15..21] claim `builders_never_print`: the forbidden destination `Writes` is declared here
