@@ -267,6 +267,52 @@ fn admit_line(peer_key: String, line: String) -> Admitted {
     return Admitted { ok: true, peer_key: peer_key_after(peer_key, line_key(line)) };
 }
 
+// Where a connection's moved pin is kept (`connection.peer_key`, in the
+// record): `save` is true once it is.
+interface PeerKeys {
+    fn save(name: String, peer: String, key: String) -> Bool;
+}
+
+// What admitting one line from a connection's peer came to.
+type PeerLine {
+    ok: Bool = false; // admitted: what it says may be recorded and settled
+    stop: Bool = false; // the moved pin was not kept: nothing more from this peer now
+    peer_key: String = ""; // the peer's key the connection holds after it
+    why: String = "";
+}
+
+// One line from connection `name`'s peer `peer`, under the key the
+// connection holds (`held`): admitted or not (`admit_line`), and when it
+// moves the pin to the peer's composite key, that key kept through `keys`
+// first. A pin that cannot be kept stops the line (`stop`, the pin as it
+// was): nothing it says is recorded, settled or answered, and the lines
+// after it are not checked under the old pin, so a retry, once the record
+// takes the pin, admits it again from the start.
+fn admit_peer_line(
+    keys: PeerKeys,
+    name: String,
+    peer: String,
+    held: String,
+    line: String
+) -> PeerLine {
+    let a = admit_line(held, line);
+    if !a.ok {
+        return PeerLine {
+            peer_key: held,
+            why: "it is not signed with the key the connection holds",
+        };
+    }
+    if a.peer_key == held { return PeerLine { ok: true, peer_key: held }; }
+    if !keys.save(name, peer, a.peer_key) {
+        return PeerLine {
+            stop: true,
+            peer_key: held,
+            why: "the peer's composite key could not be recorded (`connection.peer_key`)",
+        };
+    }
+    return PeerLine { ok: true, peer_key: a.peer_key };
+}
+
 // Whether this record signs twice for a peer whose key its connection holds
 // as `peer_key`: while it knows only the peer's Ed25519 key (the peer may be
 // on a toolchain that admits only `ed25519:`).

@@ -10,6 +10,7 @@
 // whose Ed25519 half it is. The record's key secret is drawn at 32 bytes.
 
 import "../core" as dna;
+import "../host" as host;
 
 // A secret of the test's own into the vault the organism uses.
 fn vault_put(name: String, value: String) {
@@ -69,6 +70,20 @@ fn occurrences(text: String, needle: String) -> Int {
         at = std::str::index_of(rest, needle);
     }
     return n;
+}
+
+// A store of moved pins that keeps them in memory, for the order of
+// `dna::admit_peer_line` without a record.
+locus KeptKeys {
+    params {
+        saved: Int = 0;
+        key: String = "";
+    }
+    fn save(name: String, peer: String, key: String) -> Bool {
+        self.saved = self.saved + 1;
+        self.key = key;
+        return true;
+    }
 }
 
 // An older toolchain's card and envelope: `ed25519:` lines naming the
@@ -495,6 +510,71 @@ main locus App {
         std::test::assert(
             b.ok && std::str::starts_with(j.sig_of(6), "hybrid:") && verified(j, 6),
             "the writer writes composite rows still",
+        );
+
+        // a peer's moved pin is kept in the record before anything its line
+        // says is: when the record does not take it (here a record that
+        // cannot be opened), the line stops, nothing settles, and the pin is
+        // as it was; once the record takes it, the same line is admitted
+        // and the pin moved, kept before the line's own rows
+        let peer_ed = dna::ExchangeKey { vault: "dna-exchange-test-peer", classical: true };
+        let peer_up = dna::ExchangeKey { vault: "dna-exchange-test-peer" };
+        let ack = peer_up.seal(
+            dna::Envelope { id: "h9.accepted", sender: "p", recipient: id, kind: "accepted" },
+        );
+        let broken = dna::admit_peer_line(
+            host::RecordPeerKeys { root: scratch + "/no-record-here" },
+            "peer",
+            "p",
+            peer_ed.public(),
+            ack,
+        );
+        std::test::assert(
+            broken.stop && !broken.ok && broken.peer_key == peer_ed.public(),
+            "a pin the record does not take stops the line, the pin unchanged: " + broken.why,
+        );
+        let ed_ack = old_seal(
+            peer_ed,
+            dna::Envelope { id: "h8.accepted", sender: "p", recipient: id, kind: "accepted" },
+        );
+        let no_move = dna::admit_peer_line(
+            host::RecordPeerKeys { root: scratch + "/no-record-here" },
+            "peer",
+            "p",
+            peer_ed.public(),
+            ed_ack,
+        );
+        std::test::assert(
+            no_move.ok && !no_move.stop,
+            "a line that moves no pin needs nothing kept",
+        );
+        let before = j.revision();
+        let kept = dna::admit_peer_line(
+            host::RecordPeerKeys { root: repo },
+            "peer",
+            "p",
+            peer_ed.public(),
+            ack,
+        );
+        let refreshed_new = j.refresh();
+        let pin_row = j.read(j.revision() - 1);
+        std::test::assert(
+            kept.ok && kept.peer_key == peer_up.hybrid_public() && j.revision() == before + 1
+                && pin_row.kind == "connection.peer_key"
+                && pin_row.entity == "connection:peer"
+                && std::json::find_string_field(
+                    pin_row.body,
+                    "peer_key",
+                ) == peer_up.hybrid_public(),
+            "after recovery the pin is kept in the record (connection.peer_key) and the line admitted",
+        );
+        let order = KeptKeys { };
+        let in_order = dna::admit_peer_line(order, "peer", "p", peer_ed.public(), ack);
+        std::test::assert(
+            in_order.ok && order.saved == 1 && order.key == peer_up.hybrid_public()
+                && !dna::admit_peer_line(order, "peer", "p", in_order.peer_key, ed_ack).ok
+                && order.saved == 1,
+            "the pin is kept once, and an ed25519: line after it is refused",
         );
 
         // ---- a record from before the composite key

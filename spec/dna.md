@@ -208,7 +208,11 @@ from which a receiver on this toolchain takes the composite key (both
 must hold). When a connection that holds a peer's Ed25519 key admits a
 line from it signed with the composite key whose Ed25519 half that is,
 the record appends `connection.peer_key {peer, peer_key}` (`handoff
-accept`, `handoff sync`); the connection holds that composite key from
+accept`, `handoff sync`) before anything the line says is recorded,
+settled or answered: when the record does not take it, `handoff accept`
+fails with nothing recorded or answered, and `handoff sync` stops that
+connection's acceptances (none is checked under the old key), so the
+next run takes the line again from the start; the connection holds that composite key from
 then on, and only a key that answers the one it holds moves it, so it
 never goes back to the Ed25519 key; **the disclosure scope** is the
 connection's classes, checked before anything is delivered and again

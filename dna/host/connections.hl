@@ -598,23 +598,22 @@ fn peer_exchange_key(root: String, peer_key: String) -> dna::ExchangeKey {
     return key;
 }
 
-// The peer's key as connection `c` holds it once `line`, admitted from it,
-// is counted: a line signed with the composite key whose Ed25519 half the
-// connection pinned records that key (`connection.peer_key`), so the
-// record signs for the peer with the composite from then on. The key held
-// after it.
-fn note_peer_key(root: String, c: Connection, line: String, memory: dna::Memory) -> String {
-    let k = dna::peer_key_after(c.peer_key, dna::line_key(line));
-    if k == c.peer_key { return c.peer_key; }
-    let b = std::json::Builder { };
-    b.begin_object();
-    b.string_field("peer", c.peer);
-    b.string_field("peer_key", k);
-    b.end_object();
-    if !append_as(root, "connection.peer_key", "connection:" + c.name, b.result(), "", memory) {
-        return c.peer_key;
+// A connection's moved pin, kept in the record: `connection.peer_key`, so
+// the record signs for the peer with the composite from then on
+// (`dna::admit_peer_line` keeps it before anything the line says is
+// recorded).
+locus RecordPeerKeys {
+    params { root: String = "."; }
+    fn save(name: String, peer: String, key: String) -> Bool {
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("peer", peer);
+        b.string_field("peer_key", key);
+        b.end_object();
+        return len(
+            record_append(self.root, "connection.peer_key", "connection:" + name, b.result(), ""),
+        ) > 0;
     }
-    return k;
 }
 
 fn handoff_publish_verb(
@@ -999,7 +998,24 @@ fn handoff_accept_verb(
     let body = e.body;
     let origin = e.sender;
     let c = connection_to(p, origin);
-    let peer_key = note_peer_key(root, c, line, memory);
+    // the peer's composite key kept before the handoff is accepted or
+    // answered: a pin the record did not take stops here, and the next
+    // `handoff accept` takes it again
+    let admitted = dna::admit_peer_line(
+        RecordPeerKeys { root: root },
+        c.name,
+        c.peer,
+        c.peer_key,
+        line,
+    );
+    if !admitted.ok {
+        return fail(
+            "handoff accept: " + hid + " is not accepted — " + admitted.why
+                + "; nothing was recorded or answered, and `hale dna handoff accept " + hid
+                + "` again takes it from the start",
+        );
+    }
+    let peer_key = admitted.peer_key;
     let who = if len(who_flag) > 0 { who_flag } else { who_am_i() };
     let already = p.has_row("handoff.accepted", ent);
     if !already {
@@ -1108,9 +1124,24 @@ fn handoff_sync_verb(root: String, seed: String, memory: dna::Memory) -> Answer 
             let env = dna::envelope_of(std::json::find_string_field(line, "envelope"));
             if env.kind != "accepted" || env.sender != c.peer { continue; }
             if len(admission_refusal_under(now, line)) > 0 { continue; }
-            if dna::admit_line(now.peer_key, line).peer_key != now.peer_key {
-                now.peer_key = note_peer_key(root, now, line, memory);
+            // the peer's composite key kept before the acceptance settles; a
+            // pin the record did not take stops this connection's acceptances
+            // here, none checked under the old pin, for the next sync
+            let admitted = dna::admit_peer_line(
+                RecordPeerKeys { root: root },
+                now.name,
+                now.peer,
+                now.peer_key,
+                line,
+            );
+            if admitted.stop {
+                out = out + "  " + name + ": stopped — " + admitted.why
+                    + "; `hale dna handoff sync` again admits the rest\n";
+                rest = "";
+                continue;
             }
+            if !admitted.ok { continue; }
+            now.peer_key = admitted.peer_key;
             let ent = env.entity;
             let body = env.body;
             if std::json::find_string_field(body, "origin_record") != mine { continue; }
