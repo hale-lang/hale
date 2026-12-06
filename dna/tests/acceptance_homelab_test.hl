@@ -150,14 +150,16 @@ fn sshd_files(dir: String) {
         dir + "/docker.sh",
         "#!/bin/sh\nif [ -z \"$DOCKER_API_VERSION\" ]; then\n  max=\"$(/usr/bin/docker version 2>&1 | sed -n 's/.*Maximum supported API version is \\([0-9.]*\\).*/\\1/p' | head -n 1)\"\n  [ -n \"$max\" ] && export DOCKER_API_VERSION=\"$max\"\nfi\nexec /usr/bin/docker \"$@\"\n",
     ) or discard;
+    // this fixture's own image tag, built every time, and an entrypoint
+    // that survives a restart (C6: see habitat_placement_test)
     std::io::fs::write_file(
         dir + "/entry.sh",
-        "set -e\nchmod 666 /var/run/docker.sock 2>/dev/null || true\nDOCKER_GID=\"$(stat -c %g /var/run/docker.sock 2>/dev/null || echo \"${DOCKER_GID:-0}\")\"\naddgroup -g \"$DOCKER_GID\" dockerhost 2>/dev/null || true\ngroup=$(getent group \"$DOCKER_GID\" | cut -d: -f1)\nadduser -D -H -h \"$HOST_HOME\" -u \"$HOST_UID\" -s /bin/sh hale\naddgroup hale \"$group\" 2>/dev/null || true\nsed -i 's/^hale:!/hale:*/' /etc/shadow\nexec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o PermitRootLogin=no\n",
+        "set -e\nset -x\nchmod 666 /var/run/docker.sock 2>/dev/null || true\nDOCKER_GID=\"$(stat -c %g /var/run/docker.sock 2>/dev/null || echo \"${DOCKER_GID:-0}\")\"\naddgroup -g \"$DOCKER_GID\" dockerhost 2>/dev/null || true\ngroup=$(getent group \"$DOCKER_GID\" | cut -d: -f1)\nif grep -q '^hale:' /etc/passwd; then id hale >/dev/null 2>&1 || echo \"entry: hale is in /etc/passwd, and id hale said: $(id hale 2>&1)\" >&2; else adduser -D -H -h \"$HOST_HOME\" -u \"$HOST_UID\" -s /bin/sh hale; fi\naddgroup hale \"$group\" 2>/dev/null || true\nsed -i 's/^hale:!/hale:*/' /etc/shadow\nexec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o PermitRootLogin=no\n",
     ) or discard;
 }
 
 fn sshd_compose(port: Int, home: String, socket: String, uid: String, gid: String) -> String {
-    return "services:\n  sshd:\n    build: .\n    image: hale-dna-test-sshd:1\n    environment:\n      HOST_UID: \""
+    return "services:\n  sshd:\n    build: .\n    image: hale-dna-test-sshd-homelab:2\n    pull_policy: build\n    environment:\n      HOST_UID: \""
         + uid + "\"\n      HOST_HOME: \"" + home + "\"\n      DOCKER_GID: \"" + gid
         + "\"\n    ports: [\"127.0.0.1:" + to_string(port) + ":22\"]\n    volumes:\n      - \""
         + socket + ":/var/run/docker.sock\"\n      - \"" + home + ":" + home + "\"\n";
