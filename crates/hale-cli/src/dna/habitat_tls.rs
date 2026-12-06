@@ -333,6 +333,97 @@ pub(crate) fn ca_sha256(habitat: &Path) -> Option<String> {
     std::fs::read(ca_path(habitat)).ok().map(|b| sha256_hex(&b))
 }
 
+/// The loopback port the habitat's forge is published on, when it has one
+/// (`<habitat>/forge/port`, chosen once by `dna::forgejo_port`).
+pub(crate) fn forge_port(habitat: &Path) -> Option<u16> {
+    std::fs::read_to_string(habitat.join("forge/port")).ok()?.trim().parse().ok().filter(|p| *p > 0)
+}
+
+/// The forge's port chosen now when the habitat has none yet (as
+/// `dna::forgejo_port` would, and which reads it from here once it is
+/// written): a free loopback port of 16000..16999, from a hash of the
+/// habitat's compose project. `up` asks for it before anything it starts
+/// runs git, so every process is handed git's configuration of the forge
+/// (`forge_git_env`) from the habitat's first `up` on.
+pub(crate) fn ensure_forge_port(habitat: &Path, project: &str) -> Result<u16, String> {
+    if let Some(p) = forge_port(habitat) {
+        return Ok(p);
+    }
+    let h = openssl::sha::sha256(format!("{project}/forge").as_bytes());
+    let start = (u32::from(h[0]) * 256 + u32::from(h[1])) % 1000;
+    let port = (0..1000u32)
+        .map(|i| 16000 + ((start + i) % 1000) as u16)
+        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+        .unwrap_or(16000 + start as u16);
+    make_dir(&habitat.join("forge"), 0o700)?;
+    write_atomic(&habitat.join("forge/port"), format!("{port}\n").as_bytes(), 0o644)?;
+    Ok(port)
+}
+
+/// The hosts the habitat's forge is reached at on its machine: the
+/// loopback's, and the host gateway's (a habitat service on macOS).
+const FORGE_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "host.docker.internal"];
+
+/// `address` as the habitat's forge is reached now (`dna::forgejo_address_now`):
+/// one recorded before the forge spoke HTTPS (`http://` on the forge's port,
+/// as a row keeps it) is its `https://` address; any other is as given.
+pub(crate) fn forge_address_now(habitat: &Path, address: &str) -> String {
+    let (Some(port), Some(rest)) = (forge_port(habitat), address.strip_prefix("http://")) else { return address.to_string() };
+    let ours = FORGE_HOSTS.iter().any(|h| rest == format!("{h}:{port}") || rest.starts_with(&format!("{h}:{port}/")));
+    if ours { format!("https://{rest}") } else { address.to_string() }
+}
+
+/// The habitat's CA, when `url` is its forge's over HTTPS: what a client of
+/// that URL (curl, for a publish) verifies it against.
+pub(crate) fn forge_ca_for(habitat: &Path, url: &str) -> Option<PathBuf> {
+    let port = forge_port(habitat)?;
+    let rest = url.strip_prefix("https://")?;
+    let ours = FORGE_HOSTS.iter().any(|h| rest == format!("{h}:{port}") || rest.starts_with(&format!("{h}:{port}/")));
+    let ca = ca_path(habitat);
+    (ours && ca.is_file()).then_some(ca)
+}
+
+/// What git is told of the habitat's forge (`git -c` pairs, or
+/// `GIT_CONFIG_KEY_n`/`_VALUE_n`): its HTTPS verified against the habitat's
+/// CA (`http.<url>.sslCAInfo`, for that URL alone, so no other remote
+/// trusts it), and a remote recorded before it spoke HTTPS read as its
+/// `https://` address (`url.<https>.insteadOf <http>`). Nothing when the
+/// habitat has no forge or no CA.
+pub(crate) fn forge_git_config(habitat: &Path) -> Vec<(String, String)> {
+    let (Some(port), true) = (forge_port(habitat), ca_path(habitat).is_file()) else { return Vec::new() };
+    let ca = ca_path(habitat).display().to_string();
+    let mut out = Vec::new();
+    for h in FORGE_HOSTS {
+        out.push((format!("http.https://{h}:{port}/.sslCAInfo"), ca.clone()));
+        out.push((format!("url.https://{h}:{port}/.insteadOf"), format!("http://{h}:{port}/")));
+    }
+    out
+}
+
+/// `pairs` as the environment git reads configuration from
+/// (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), after
+/// the `existing` entries the environment already holds (its
+/// `GIT_CONFIG_COUNT`), so a process's own are kept.
+pub(crate) fn git_config_env(existing: usize, pairs: &[(String, String)]) -> Vec<(String, String)> {
+    if pairs.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![("GIT_CONFIG_COUNT".to_string(), (existing + pairs.len()).to_string())];
+    for (i, (k, v)) in pairs.iter().enumerate() {
+        out.push((format!("GIT_CONFIG_KEY_{}", existing + i), k.clone()));
+        out.push((format!("GIT_CONFIG_VALUE_{}", existing + i), v.clone()));
+    }
+    out
+}
+
+/// The habitat's forge's git configuration as this process's children are
+/// handed it: after the `GIT_CONFIG_COUNT` entries this process already
+/// holds.
+pub(crate) fn forge_git_env(habitat: &Path) -> Vec<(String, String)> {
+    let existing = std::env::var("GIT_CONFIG_COUNT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    git_config_env(existing, &forge_git_config(habitat))
+}
+
 /// The habitat's name, as it was born (its `name` file), else `local`.
 fn habitat_name(habitat: &Path) -> String {
     std::fs::read_to_string(habitat.join("name")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "local".to_string())
@@ -581,6 +672,31 @@ mod tests {
         std::fs::write(out.join("cert.pem"), "not a certificate").unwrap();
         let healed = issue(&h, "lab", &out, "nerves", &sans(&["localhost", "127.0.0.1", "hale-broker"]), first.renew_after + 3).unwrap();
         assert!(healed.issued);
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn the_forge_is_reached_over_https_and_git_trusts_it_there_alone() {
+        let h = scratch("forge");
+        assert_eq!(forge_address_now(&h, "http://127.0.0.1:16001"), "http://127.0.0.1:16001", "no forge here, as given");
+        assert!(forge_git_config(&h).is_empty());
+        std::fs::create_dir_all(h.join("forge")).unwrap();
+        std::fs::write(h.join("forge/port"), "16001\n").unwrap();
+        assert!(forge_git_config(&h).is_empty(), "no CA, nothing for git");
+        ensure_ca(&h, "lab", 1_800_000_000).unwrap();
+        assert_eq!(forge_address_now(&h, "http://127.0.0.1:16001"), "https://127.0.0.1:16001");
+        assert_eq!(forge_address_now(&h, "http://host.docker.internal:16001/o/r.git"), "https://host.docker.internal:16001/o/r.git");
+        assert_eq!(forge_address_now(&h, "https://127.0.0.1:16001"), "https://127.0.0.1:16001");
+        assert_eq!(forge_address_now(&h, "http://127.0.0.1:16002"), "http://127.0.0.1:16002", "another port is no forge of ours");
+        assert_eq!(forge_address_now(&h, "http://example.com:16001"), "http://example.com:16001");
+        let ca = h.join("tls/ca.pem").display().to_string();
+        let git = forge_git_config(&h);
+        assert!(git.contains(&("http.https://127.0.0.1:16001/.sslCAInfo".to_string(), ca)), "{git:?}");
+        assert!(git.contains(&("url.https://127.0.0.1:16001/.insteadOf".to_string(), "http://127.0.0.1:16001/".to_string())));
+        let env = git_config_env(2, &git);
+        assert_eq!(env[0], ("GIT_CONFIG_COUNT".to_string(), (2 + git.len()).to_string()), "after the two the process holds");
+        assert_eq!(env[1].0, "GIT_CONFIG_KEY_2");
+        assert!(git_config_env(0, &[]).is_empty());
         let _ = std::fs::remove_dir_all(&h);
     }
 

@@ -1598,8 +1598,15 @@ fn leaf_reusable(out: String, state: String, asked: String) -> Bool {
 // issued again recreates it; "" when it could not be issued (why on
 // stderr).
 fn allocation_leaf(dir: String, k: String, role: String) -> String {
-    let out = dir + "/tls/" + role;
-    let names = server_names(k, role);
+    return server_leaf(dir + "/tls/" + role, role + "-" + k, server_names(k, role));
+}
+
+// The leaf of the server `cn` in `out`, for `names` (one a line, in the
+// order they are asked for): kept while `leaf_reusable` says so, else
+// issued (or kept, after its chain and key pair are checked) by the
+// toolchain (`hale habitat tls issue`). Its serial; "" when it could not
+// be issued (why on stderr).
+fn server_leaf(out: String, cn: String, names: String) -> String {
     let asked = std::str::replace(std::str::trim(names), "\n", ",");
     let state = std::io::fs::read_file(out + "/issued") or "";
     if leaf_reusable(out, state, asked) { return issued_value(state, "serial"); }
@@ -1607,17 +1614,10 @@ fn allocation_leaf(dir: String, k: String, role: String) -> String {
     let r = run_tool(
         "env\nHALE_DNA_HABITAT=" + local_habitat_dir() + "\n" + hale + "\nhabitat\ntls\nissue\n"
             + out
-            + "\n" + role + "-" + k + "\n" + names,
+            + "\n" + cn + "\n" + names,
     );
     if r.code != 0 {
-        eprintln(
-            "the habitat could not issue the TLS leaf of ",
-            role,
-            "-",
-            k,
-            ": ",
-            trim_nl(r.stderr),
-        );
+        eprintln("the habitat could not issue the TLS leaf of ", cn, ": ", trim_nl(r.stderr));
         return "";
     }
     let said = trim_nl(r.stdout);

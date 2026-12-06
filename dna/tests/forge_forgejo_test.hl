@@ -160,10 +160,37 @@ fn main() {
         std::secret::Credential { vault: dna::FORGEJO_ADMIN_VAULT }.ready(),
         "the administrator's password is the vault's",
     );
-    let healthy = dna::run_tool(
-        "curl\n-sf\n-o\n/dev/null\n-w\n%{http_code}\n" + dna::forgejo_address() + "/api/healthz",
+    // over HTTPS alone, with a leaf of the habitat's CA
+    std::test::assert(
+        std::str::starts_with(dna::forgejo_address(), "https://127.0.0.1:"),
+        "the forge's address is https: " + dna::forgejo_address(),
     );
-    std::test::assert_eq_str(healthy.stdout, "200", "Forgejo answers healthy");
+    let healthy = dna::run_tool(
+        "curl\n-sf\n--cacert\n" + dna::habitat_ca_file() + "\n-o\n/dev/null\n-w\n%{http_code}\n"
+            + dna::forgejo_address() + "/api/healthz",
+    );
+    std::test::assert_eq_str(
+        healthy.stdout,
+        "200",
+        "Forgejo answers healthy, verified against the habitat's CA",
+    );
+    let untrusted = dna::run_tool(
+        "curl\n-s\n-o\n/dev/null\n" + dna::forgejo_address() + "/api/healthz",
+    );
+    std::test::assert(
+        untrusted.code == 60,
+        "a client that does not trust the CA is refused (curl exit 60): exit "
+            + to_string(untrusted.code),
+    );
+    let plain = dna::run_tool(
+        "curl\n-s\n-o\n/dev/null\n-w\n%{http_code}\n"
+            + std::str::replace(dna::forgejo_address(), "https://", "http://") + "/api/healthz",
+    );
+    std::test::assert_eq_str(
+        plain.stdout,
+        "400",
+        "and plain HTTP is answered 400 (an HTTP request to an HTTPS server), never served",
+    );
     let genome = dna::local_habitat_dir() + "/genome";
     let own = rows_of(genome, "habitat.allocated");
     std::test::assert(
@@ -292,7 +319,13 @@ fn main() {
     // branch of the codebase's repository and a pull request there
     let url = dna::forgejo_address() + "/" + slug + ".git";
     let work = scratch + "/work";
-    let cloned = dna::run_tool("git\nclone\n-q\n" + url + "\n" + work);
+    // the clone trusts the habitat's CA for the forge's URL alone, as the
+    // habitat's own git is told to
+    let cloned = dna::run_tool(
+        "git\nclone\n-q\n-c\nhttp." + dna::forgejo_address() + "/.sslCAInfo="
+            + dna::habitat_ca_file()
+            + "\n" + url + "\n" + work,
+    );
     std::test::assert_eq_int(cloned.code, 0, "the codebase clones: " + cloned.stderr);
     let mut refs = "";
     let mut shas = "";

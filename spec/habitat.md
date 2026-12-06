@@ -2299,6 +2299,29 @@ them.
   naming the file and why (`the nerves server's configuration was not given
   its TLS: cannot write …`), so the server is never recreated with its TLS
   label over a configuration without TLS.
+- **Forge.** The habitat's Forgejo speaks HTTPS alone
+  (`FORGEJO__server__PROTOCOL=https`, TLS 1.3 alone), at
+  `https://127.0.0.1:<port>`, with a leaf issued into `<habitat>/forge/tls`
+  for `forge`, the loopback's names and `host.docker.internal`; its
+  entrypoint copies the key to where Forgejo's own user owns it, and the
+  leaf's serial labels its service. A plain HTTP request is answered `400`
+  (an HTTP request to an HTTPS server) and served nothing. Its key exchange
+  is X25519 or P-256: Forgejo names its curves from a list of its own,
+  which has no `X25519MLKEM768`, so the hybrid group is not offered there.
+  Every client verifies it against the habitat's CA: the DNA's calls to its
+  API (`ForgejoApi`, `ForgejoForge`, through `std::http`'s `ca_file`), and
+  git, which every process the habitat starts is told of through its
+  environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`/`_VALUE_<n>`):
+  `http.https://<host>:<port>/.sslCAInfo` the CA, for the forge's URL alone
+  (no other remote trusts it), and
+  `url.https://<host>:<port>/.insteadOf http://<host>:<port>/`, so a remote
+  recorded before reads as its https address. `up` chooses the forge's port
+  before anything it starts runs git, so each is told from the habitat's
+  first `up`. A forge address recorded before (a `habitat.allocated` row, an
+  organism's forge cache: `http://127.0.0.1:<port>`) is read as its
+  `https://` address wherever the habitat reads it; `hale habitat forge
+  publish` dials it so, with curl told the CA. A person opens it in a
+  browser that trusts the CA.
 
 **Every client of the habitat's verifies the server against the CA.** A
 DSN of a server of the habitat's says `sslmode=verify-full` with the CA as
@@ -2328,9 +2351,8 @@ operator's own, their DSN and URL as given.
 
 A person trusts the CA by its file: `psql "…sslmode=verify-full
 sslrootcert=<habitat>/tls/ca.pem"`, or a browser told to trust it as an
-authority. The habitat never touches the machine's trust store. The
-habitat's other servers (its forge, its head, its face) and Grafana's
-datasources move to TLS in later steps.
+authority. The habitat never touches the machine's trust store. Its head
+and its face, and Grafana's datasources, move to TLS in a later step.
 
 ## Graft and `[dna] needs`
 

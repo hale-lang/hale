@@ -50,12 +50,16 @@ type __StdHttpUrl {
 /// body. Distinct from the server-side Request on purpose.
 /// `follow_redirects`: how many redirects a streamed body's reader
 /// (`BodyReader`, `SseReader`) follows; 0 hands a 3xx back as it is.
+/// `ca_file`: for https, a PEM file of the certificates the server is
+/// verified against in place of the system trust store (a server whose
+/// leaf a private CA issued); "" is the system's.
 type __StdHttpClientRequest {
     method: String = "GET";
     url: std::http::Url;
     headers: String = "";
     body: Bytes;
     follow_redirects: Int = 0;
+    ca_file: String = "";
 }
 
 // One received response. `headers` is the same packed block
@@ -321,7 +325,18 @@ fn __http_timeout_detail(host: String, port: Int, timeout_ms: Int) -> String {
 // Connect + TCP_NODELAY (Nagle costs up to ~40ms on small
 // writes). `timeout_ms` bounds the dial — the TCP connect and, for
 // https, the TLS handshake — and `0` leaves it unbounded.
-fn __http_dial_nd(host: String, port: Int, is_tls: Bool, timeout_ms: Int) -> Int fallible(IoError) {
+fn __http_dial_nd(
+    host: String,
+    port: Int,
+    is_tls: Bool,
+    timeout_ms: Int,
+    ca_file: String
+) -> Int fallible(IoError) {
+    if is_tls && len(ca_file) > 0 {
+        let h = __http_tls_dial_ca(host, port, timeout_ms, ca_file) or raise;
+        std::io::tls::set_nodelay(h, true) or discard;
+        return h;
+    }
     if is_tls {
         let h = std::io::tls::connect_within(host, port, timeout_ms * 1ms) or raise;
         std::io::tls::set_nodelay(h, true) or discard;
@@ -330,6 +345,59 @@ fn __http_dial_nd(host: String, port: Int, is_tls: Bool, timeout_ms: Int) -> Int
     let fd = std::io::tcp::connect_within(host, port, timeout_ms * 1ms) or raise;
     std::io::tcp::set_nodelay(fd, true) or discard;
     return fd;
+}
+
+// An https dial verified against `ca_file` (a request's `ca_file`): the
+// TLS runtime's options dial (`std::io::tls::__connect_opts`, as
+// `std::io::tls::connect_within_with` makes it), its other options the
+// defaults, the dial and the handshake within `timeout_ms` (0: none).
+fn __http_tls_dial_ca(
+    host: String,
+    port: Int,
+    timeout_ms: Int,
+    ca_file: String
+) -> Int fallible(IoError) {
+    if std::str::contains(ca_file, "\n") || std::str::contains(ca_file, "\r") {
+        fail IoError {
+            kind: "invalid",
+            errno: 0,
+            path: host,
+            detail: "a TLS option holds a line break",
+        };
+    }
+    let mut ns = timeout_ms * 1000000;
+    if ns < 0 {
+        ns = 0;
+    }
+    let r = std::io::tls::__connect_opts(
+        std::bytes::from_string(host),
+        std::u64::to_le_bytes(std::u64::from_bits(port)),
+        std::u64::to_le_bytes(std::u64::from_bits(ns)),
+        std::bytes::from_string(
+            "groups=X25519MLKEM768:X25519:P-256\nmin_version=1.3\nca_file=" + ca_file
+                + "\nclient_cert=\nclient_key=\nalpn=\n",
+        )
+    );
+    let n = len(r);
+    let status = std::bytes::read_u8(r, 0) or 2;
+    if status == 0 && n == 9 {
+        return std::bytes::read_i64_le(r, 1) or - 1;
+    }
+    if status != 1 || n < 9 {
+        fail IoError { kind: "io", errno: 0, path: host, detail: "the TLS runtime gave no answer" };
+    }
+    let errno = std::bytes::read_i64_le(r, 1) or 0;
+    let text = std::str::from_bytes(std::bytes::slice(r, 9, n));
+    let nl = std::str::index_of(text, "\n");
+    if nl < 0 {
+        fail IoError { kind: text, errno: errno, path: host, detail: "" };
+    }
+    fail IoError {
+        kind: text[0..nl],
+        errno: errno,
+        path: host,
+        detail: text[(nl + 1)..len(text)],
+    };
 }
 
 // What a failed dial says: the IoError's kind, and for a dial the
@@ -791,6 +859,7 @@ fn __http_round_trip_oneshot(
         port,
         is_tls,
         __http_left_ms(deadline),
+        req.ca_file,
     ) or __http_raise_connect(err, host, port, timeout_ms);
     let s = __StdHttpConn { handle: handle, is_tls: is_tls };
     let resp = __http_exchange_oneshot(s, req, user_agent, max_body, deadline);
@@ -1005,7 +1074,10 @@ locus __StdHttpClient {
         let is_tls = req.url.scheme == "https";
 
         let deadline = __http_deadline(self.timeout_ms);
-        let pfd = self.__pool_take(host, port, is_tls);
+        // a connection made with a CA of the request's own is never pooled:
+        // the pool's are the system store's
+        let pooled = len(req.ca_file) == 0;
+        let pfd = if pooled { self.__pool_take(host, port, is_tls) } else { -1 };
         if pfd >= 0 {
             let ex = __http_exchange_on_handle(
                 pfd,
@@ -1031,7 +1103,7 @@ locus __StdHttpClient {
         let mut last_5xx = __http_empty_client_response();
         let mut detail = "";
         while attempt < max_attempts && !__http_expired(deadline) {
-            let fd = __http_dial_nd(host, port, is_tls, __http_left_ms(deadline)) or {
+            let fd = __http_dial_nd(host, port, is_tls, __http_left_ms(deadline), req.ca_file) or {
                 detail = "connect_failed " + __http_connect_detail(err, self.timeout_ms);
                     -1
             };
@@ -1045,7 +1117,7 @@ locus __StdHttpClient {
                     deadline,
                 );
                 if ex.ok && ex.resp.status < 500 {
-                    if ex.reusable {
+                    if ex.reusable && pooled {
                         __http_disarm(fd, is_tls, deadline);
                         self.__pool_put(host, port, fd, is_tls);
                     }
