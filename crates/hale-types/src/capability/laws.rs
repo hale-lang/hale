@@ -564,19 +564,21 @@ fn the_tables_have_the_reviewed_shape() {
     // #2302: `std::crypto::aead::xchacha20poly1305` and `std::crypto::x25519`,
     // lowered on every target (Monocypher's); Q1b:
     // `std::crypto::hybrid::{x25519_mlkem768, ed25519_mldsa65}` (refused on
-    // wasm32 with ML-KEM and ML-DSA) and `std::crypto::lms` (Hale over
-    // SHA-256, every target).
+    // wasm32 with ML-KEM and ML-DSA) and `std::crypto::slhdsa`.
+    // (`std::crypto::lms` is Hale over SHA-256 and every target's, under
+    // `std::crypto`'s own row.)
     assert_eq!((m.behaviours.len(), std), (131, 70), "behaviour rows (all, std::)");
     assert_eq!(m.invocations.len(), 3);
     assert_eq!(m.obligations.len(), 10);
-    // On wasm32: 21 namespaces (the 11 browser-unavailable, `std::net`'s
+    // On wasm32: 22 namespaces (the 11 browser-unavailable, `std::net`'s
     // resolver the eleventh, GH #1908; T3's 7, R7's HTTP/2 server; F.67's
-    // ML-KEM and ML-DSA, not built or tested for wasm32 yet),
+    // ML-KEM and ML-DSA and `std::crypto::slhdsa`'s SLH-DSA, not built or
+    // tested for wasm32 yet),
     // `[ffi] link`, `@export locus` with `run()`, ProcessSignals, and
     // T2's pinned threads, pools, `async_io` and the three transports;
     // on both POSIX columns the export-only module, `--wrap-main` and
     // T5's `@ffi("js")`; `async_io` on musl; 9 FFI type classes × 2 ABIs
     // × 3 targets (`U256` / `I256`'s, GH #1934; the refused `Uint`'s
     // class is `U64`'s since GH #2121, which crosses both ABIs).
-    assert_eq!(rejects.len(), 91, "{}", rejects.join("\n"));
+    assert_eq!(rejects.len(), 94, "{}", rejects.join("\n"));
 }

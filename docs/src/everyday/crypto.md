@@ -303,6 +303,21 @@ let ok  = std::crypto::mldsa::verify(dsa, pk, message, b"release-v1", sig);
 - **Signing is hedged** (fresh randomness each time, so two signatures differ and both verify); `sign_from_seed(sk, message, context, rnd)` with 32 zero bytes is FIPS 204's deterministic variant. A context is at most 255 bytes, and a signature verifies only under its own context.
 - **Tampering**: `decaps` of a changed or misdirected ciphertext still returns a secret, one the sender does not hold (FIPS 203's implicit rejection), so a protocol detects it when the two sides' keys disagree. Malformed keys and wrong lengths are `CryptoError`s whose detail never names key material.
 
+### Hash-based signatures: SLH-DSA (`std::crypto::slhdsa`)
+
+SLH-DSA (FIPS 205) signs with nothing but a hash function behind it, so its security does not depend on the lattice assumptions ML-DSA rests on. The price is size and time: signatures are 7856 to 29792 bytes, and signing takes a quarter to 0.4 of a second at the `s` sets. It is part of the runtime (slhdsa-c's C), on every native and cross target; a `wasm32` build that uses it is refused.
+
+```hale,fragment
+let set = std::crypto::slhdsa::ParamSet::Sha2_128s;   // or Sha2_128f, Sha2_256s
+let (pk, sk) = std::crypto::slhdsa::keygen(set) or raise;
+let sig = std::crypto::slhdsa::sign(sk, message, b"firmware-v1") or raise;
+let ok  = std::crypto::slhdsa::verify(set, pk, message, b"firmware-v1", sig);
+```
+
+- **Pick the set by where you sign**: `Sha2_128s` (7856-byte signatures, about 250 ms to sign) for release artifacts and other offline signing, `Sha2_128f` (17088 bytes, about 12 ms) when signing is on a request path, `Sha2_256s` (29792 bytes, about 0.4 s) for NIST's category 5. Verification is under a millisecond at all three. There is no profile: the set is always named.
+- **The signing key stays sealed** (`slhdsa::SigningKey`, with `param_set()`, `public_key()` and `matches()`); keep the 3n-byte seed (48 bytes, 96 at `Sha2_256s`) and rebuild the pair with `keygen_from_seed`.
+- **Signing is hedged**; `sign_from_seed(sk, message, context, addrnd)` with the public key's first n bytes as `addrnd` (`std::bytes::slice(pk, 0, 16)` at the 128 sets) is FIPS 205's deterministic variant. A context is at most 255 bytes, and a signature verifies only under its own context.
+
 ---
 
 ## Random Number Generation

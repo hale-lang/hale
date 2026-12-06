@@ -315,6 +315,7 @@ fn every_named_sig_type_is_declared_by_the_stdlib() {
         hale_stdlib::PQC_SOURCE,
         hale_stdlib::HYBRID_SOURCE,
         hale_stdlib::LMS_SOURCE,
+        hale_stdlib::SLHDSA_SOURCE,
         hale_stdlib::MONOCYPHER_SOURCE,
         hale_stdlib::API_REST_FALLBACK_SOURCE,
     ] {

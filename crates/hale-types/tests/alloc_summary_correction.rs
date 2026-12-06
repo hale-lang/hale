@@ -283,7 +283,7 @@ fn no_other_target_changes() {
 
 /// The targets whose dump only names more of what it calls: no verdict,
 /// no fn's tag and no advisory site moves.
-const CALL_LINES_ONLY: [(&str, usize); 45] = [
+const CALL_LINES_ONLY: [(&str, usize); 46] = [
     // spec/crypto.md's tests: calls of the appended file's functions and
     // sealed loci's methods (`crypto_monocypher.hl`), which only the
     // renames name
@@ -339,6 +339,10 @@ const CALL_LINES_ONLY: [(&str, usize); 45] = [
     // it, whose locus types only the renames name
     ("tests/hale/crypto_mldsa_test.hl", 5),
     ("tests/hale/crypto_mlkem_test.hl", 15),
+    // SLH-DSA's test: calls of the sealed signing key's methods
+    // (`matches`, `public_key`, `param_set`) in `crypto_slhdsa.hl`,
+    // appended to a program that names `std::crypto::slhdsa`
+    ("tests/hale/crypto_slhdsa_test.hl", 6),
     // RFC #2035's test: the library's `ticket`, called through the alias,
     // which only the renames name, and the 41 `@display` template calls its
     // renderings make, which the check records from the rendered values'

@@ -8,7 +8,8 @@ encryption (XChaCha20-Poly1305), hashing and key derivation (BLAKE2b,
 HKDF-SHA256, Argon2id) and key agreement (X25519), decision F.68, and
 the post-quantum part (ML-KEM, FIPS 203, and ML-DSA, FIPS 204, with the
 profile that picks their parameter sets), decision F.67, both in
-[decisions.md](decisions.md). The classical rows (the hashes, HMAC,
+[decisions.md](decisions.md), and SLH-DSA (FIPS 205), the stateless
+hash-based signature, beside them. The classical rows (the hashes, HMAC,
 ECDSA P-256, RSA-PSS, Ed25519, secp256k1) are listed in
 [stdlib.md](stdlib.md) § `std::crypto`.
 
@@ -377,6 +378,72 @@ for_profile(p: Profile) -> ParamSet
   a context past 255 bytes are `false`, never an error. The external
   interface with pre-hashing (HashML-DSA) is not offered.
 
+### SLH-DSA (`std::crypto::slhdsa`)
+
+SLH-DSA (FIPS 205) is the stateless hash-based signature: its security
+rests on the hash function alone (here SHA-256 and SHA-512), not on a
+lattice problem, so it is the conservative choice where a signature
+must outlive a break of ML-DSA's assumptions, at the cost of large
+signatures and slow signing. It is in no profile; a program names the
+set. Three of FIPS 205's twelve sets are carried, the SHA2 ones a
+deployment picks between: `slhdsa::ParamSet { Sha2_128s, Sha2_128f,
+Sha2_256s }`, values and patterns by their paths as the other sets are.
+`s` sets sign slowly with small signatures, `f` sets quickly with large
+ones; 128 is NIST security category 1, 256 category 5.
+
+| Set | n | Public key | Signing key | Signature |
+|---|---|---|---|---|
+| SLH-DSA-SHA2-128s | 16 | 32 | 64 | 7856 |
+| SLH-DSA-SHA2-128f | 16 | 32 | 64 | 17088 |
+| SLH-DSA-SHA2-256s | 32 | 64 | 128 | 29792 |
+
+Encodings are FIPS 205's: the public key is `PK.seed || PK.root`, the
+signing key `SK.seed || SK.prf || PK.seed || PK.root`, the signature `R
+|| SIG_FORS || SIG_HT`, with no framing added.
+
+```text
+keygen(set: ParamSet) -> (Bytes, SigningKey) fallible(CryptoError)
+keygen_from_seed(set: ParamSet, seed: Bytes) -> (Bytes, SigningKey) fallible(CryptoError)
+sign(sk: SigningKey, message: Bytes, context: Bytes) -> Bytes fallible(CryptoError)
+sign_from_seed(sk: SigningKey, message: Bytes, context: Bytes, addrnd: Bytes) -> Bytes fallible(CryptoError)
+verify(set: ParamSet, pk: Bytes, message: Bytes, context: Bytes, signature: Bytes) -> Bool
+```
+
+- `keygen` draws the 3n-byte seed `SK.seed || SK.prf || PK.seed` from
+  `std::os::getrandom` (FIPS 205 `slh_keygen`, Algorithm 21) and answers
+  `(pk, sk)`: the public key as `Bytes` and the signing key sealed
+  (`slhdsa::SigningKey`, with `param_set()`, `public_key()` and the
+  constant-time `matches(candidate)`; it has no `reveal`).
+  `keygen_from_seed` is `slh_keygen_internal` (Algorithm 18) of a given
+  seed, the known-answer tests' form and a key a program derives from a
+  seed it keeps; a seed that is not 3n bytes (48, or 96 at 256s) is
+  refused.
+- `sign` is `slh_sign` (§ 10.2.1, Algorithm 22), pure SLH-DSA (no
+  pre-hash), **hedged**: its n bytes of additional randomness `addrnd`
+  come from `std::os::getrandom`, so two signatures of one message
+  differ and both verify. `sign_from_seed` takes `addrnd`: FIPS 205's
+  **deterministic** variant is `addrnd = PK.seed`, the public key's
+  first n bytes (`std::bytes::slice(sk.public_key(), 0, n)`), and a given
+  `addrnd` is the known-answer tests' form. The hedged form is the
+  default because the deterministic one makes a signature a function of
+  the key and message alone, which a fault or side-channel attack can
+  exploit. `context` is the context string, at most 255 bytes, `b""` for
+  none; a signature verifies only under the context it was made with. A
+  longer context, an `addrnd` that is not n bytes, or a key that is not
+  its set's length is `CryptoError { kind: "slhdsa_sign", … }`; no
+  randomness is a refusal too, and `keygen`'s are `slhdsa_keygen`.
+- `verify` is `slh_verify` (§ 10.3, Algorithm 24): `true` only for a
+  signature by the key behind `pk` over `message` under `context`.
+  Wrong lengths and a context past 255 bytes are `false`, never an
+  error. The pre-hash interface (HashSLH-DSA) and the internal
+  functions are not offered.
+
+SLH-DSA-SHA2-128s signs in about a quarter of a second and -256s in
+about 0.4 s on a current x86-64 core, -128f in about 12 ms; key
+generation takes about 30 ms at the `s` sets and under a millisecond at
+-128f, and verification under a millisecond at every set. A program
+that signs on a request path picks `Sha2_128f`, or signs off it.
+
 ## Implementation and targets
 
 The classical primitives are **Monocypher 4.0.3**'s core (BSD-2-Clause or
@@ -426,10 +493,30 @@ program that still calls `lotus_mlkem_*` / `lotus_mldsa_*` after
 optimization, natively and in a
 cross build (linux x86_64 and arm64, macOS arm64, the musl targets).
 
+SLH-DSA is **slhdsa-c**, the pq-code-package project's portable C
+implementation of FIPS 205 (Apache-2.0 OR ISC OR MIT), vendored
+unmodified under `crates/hale-codegen/runtime/third_party/slhdsa` at
+commit `dbfe42e6` (2026-12-01; the README there names the files): its
+FIPS 205 core, its SHA2 instantiation and its own SHA-256 and SHA-512,
+with no SHAKE, no pre-hash mode, no assembly and no allocation.
+`runtime/lotus_slhdsa.c` is the glue (`lotus_slhdsa_keygen`,
+`lotus_slhdsa_sign`, `lotus_slhdsa_verify`), in `lotus_pqc.c`'s
+conventions: bytes in, bytes out, the parameter set as FIPS 205 Table
+2's row among the SHA2 sets (1, 2 and 5), no entropy of its own, and its
+copies of secret inputs wiped. The Hale half is
+`crates/hale-stdlib/hl/crypto_slhdsa.hl`, appended only to a program
+that names `std::crypto::slhdsa`; the C units are compiled once per flag
+set into the runtime's object cache and linked only into a program that
+still calls `lotus_slhdsa_*` after optimization, natively and in a cross
+build, separately from PQClean's, so a program that uses one family
+carries none of the other.
+
 **wasm32: not available yet.** The post-quantum units are not built
-or tested for wasm32, so a wasm32 build of a program that reaches
-`std::crypto::mlkem` or `std::crypto::mldsa` is refused at link time
-with an error that says so.
+or tested for wasm32, so a wasm32 program that names
+`std::crypto::mlkem`, `std::crypto::mldsa` or `std::crypto::slhdsa` is
+refused by the check (`target wasm`), and one that reaches their
+primitives another way is refused at link time, with an error that says
+so.
 
 ## Known-answer tests
 
@@ -453,3 +540,13 @@ encapsulation, decapsulation and both key checks; FIPS 204 key
 generation, deterministic and hedged signing with a context, and
 verification), naming each vector's vsId and tcId, and then to round
 trips, tampering and the refusals above.
+
+`tests/hale/crypto_slhdsa_test.hl` holds SLH-DSA to NIST's ACVP vectors
+(vsId 53, `SLH-DSA-keyGen-FIPS205`, `SLH-DSA-sigGen-FIPS205` and
+`SLH-DSA-sigVer-FIPS205`) at each of the three sets: key generation,
+deterministic and hedged signing of the external pure interface with a
+context (each signature compared by its SHA-256 and then verified), and
+one signature that verifies and one over a modified message that does
+not; then round trips, tampering of the message, context, randomizer,
+hypertree signature and public key, a foreign key, and the refusals
+above, naming each vector's tgId and tcId.

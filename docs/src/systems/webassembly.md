@@ -77,7 +77,8 @@ compiler consults, with the reasons it gives.
 | `std::io::tls` | raw TLS isn't available; the browser performs TLS transparently for `wss://` / `https://` | the browser does TLS transparently for `wss://` / `https://` |
 | `std::io::fs`, `std::io::file` | filesystem access isn't available in the browser sandbox; use `fetch` (via an `@ffi("js")` host import) or a bus message | `fetch` via an `@ffi("js")` host import, or a bus message |
 | `std::io::h2` | the HTTP/2 server is nghttp2 and a TCP listener, neither of which the wasm link reaches | a WebSocket bus adapter (`ws://`), or an `@ffi("js")` host import |
-| `std::crypto::mlkem`, `std::crypto::mldsa` | ML-KEM and ML-DSA are PQClean's C, not built or tested for wasm32 yet | key establishment and signing on the host, through an `@ffi("js")` host import |
+| `std::crypto::mlkem`, `std::crypto::mldsa` | ML-KEM and ML-DSA are PQClean's C, whose SHAKE state is allocated with `malloc`, which the freestanding wasm runtime does not provide | key establishment and signing on the host, through an `@ffi("js")` host import |
+| `std::crypto::slhdsa` | SLH-DSA is slhdsa-c's C, which is not built or tested for the freestanding wasm runtime yet | signing and verification on the host, through an `@ffi("js")` host import |
 | `std::io::stdin`, `std::io::stdout` | raw terminal I/O isn't available; use `println(...)` (the loader routes it to the host console) | `println(...)` (the loader routes it to the host console) |
 | `std::term` | terminal control (`std::term`) isn't available in the browser | (no terminal in the browser) |
 | `std::process` | OS process control (`std::process`) isn't available in the browser | (no OS process control) |
