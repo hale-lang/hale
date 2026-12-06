@@ -212,7 +212,7 @@ journalctl -u notes
 
 ## 8. In a Container
 
-The published toolchain image, `ghcr.io/hale-lang/hale:<version>`, builds the binary. The image that runs it needs only the libraries it links, on the toolchain image's base (Ubuntu 26.04) or a newer one: the binary asks for the glibc it was linked against, and for OpenSSL 3.5, which gives `std::io::tls` its hybrid post-quantum key exchange:
+The published toolchain image, `ghcr.io/hale-lang/hale:<version>`, builds the binary. The image that runs it needs only the libraries it links. Base it on the toolchain image's release, Ubuntu 26.04: the binary may use any symbol of the glibc it was linked against, and the OpenSSL it loads there (3.5) is what gives `std::io::tls` its hybrid post-quantum key exchange:
 
 ```dockerfile
 FROM ghcr.io/hale-lang/hale:0.39.0 AS build
