@@ -908,6 +908,9 @@ impl Target {
                 // the vault values a placement sends travel this connection:
                 // post-quantum key exchange only, as the provider's own
                 c.args(["-o", &format!("KexAlgorithms={}", super::remote::pq_kex())]);
+                // a fresh connection: a shared master keeps the exchange
+                // it negotiated, whatever this one pins
+                c.args(["-o", "ControlPath=none"]);
                 if terminal {
                     c.arg("-tt");
                 }
@@ -1734,6 +1737,7 @@ readers = ["api"]
         // the operator's login carries placement's secrets: post-quantum
         // key exchange only, whatever the login's own SSH config allows
         assert!(args.contains(&format!("KexAlgorithms={}", super::super::remote::pq_kex())), "{args:?}");
+        assert!(args.contains(&"ControlPath=none".to_string()), "never over a shared master connection: {args:?}");
         let here = Target::Here.command("true", false);
         assert_eq!((here.get_program().to_string_lossy().into_owned(), here.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()), ("sh".to_string(), vec!["-c".to_string(), "true".to_string()]));
     }

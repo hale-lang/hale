@@ -379,7 +379,9 @@ whose sshd offers neither is refused with a reason saying so, never
 spoken to with a classical exchange. The connections the CLI makes over the
 operator's own SSH login (`organism place`, which delivers the declared
 vault values, and the remote image and toolchain steps) pin the same
-exchanges (`remote::pq_kex`), whatever the login's SSH config allows. What a host offers is probed over SSH: `compose`
+exchanges (`remote::pq_kex`), whatever the login's SSH config allows,
+over a fresh connection (`ControlPath=none`: a shared master connection
+keeps the exchange it negotiated). What a host offers is probed over SSH: `compose`
 when docker compose answers there, `systemd-user` when the user's systemd
 does, `nvidia-gpu` when `nvidia-smi -L` lists a GPU there, and its OS and
 architecture. A host that does not accept the

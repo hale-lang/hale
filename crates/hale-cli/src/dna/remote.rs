@@ -96,6 +96,9 @@ impl Target {
         }
         c.args(["-o", "BatchMode=yes"]);
         c.args(["-o", &format!("KexAlgorithms={}", pq_kex())]);
+        // a shared master connection keeps the exchange it negotiated:
+        // a fresh one, so the pin above is the one in force
+        c.args(["-o", "ControlPath=none"]);
         if tty {
             c.arg("-tt");
         }
@@ -1825,6 +1828,9 @@ mod tests {
         let args: Vec<String> = t.ssh(false).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let kex = args.iter().find_map(|a| a.strip_prefix("KexAlgorithms=")).expect("a KexAlgorithms option");
         assert!(!kex.is_empty() && kex.split(',').all(|k| super::PQ_KEX.contains(&k)), "{args:?}");
+        // and never over an existing master connection, which keeps the
+        // exchange it negotiated whatever this one pins
+        assert!(args.iter().any(|a| a == "ControlPath=none"), "{args:?}");
     }
 
     #[test]
