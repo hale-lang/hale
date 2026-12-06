@@ -48,9 +48,18 @@ memory or its nerves.
   - `NatsConn` names a nerves role's bare user (`spine`, `head`, …) for
     the organization's account when `HALE_DNA_NATS_ORG` is set
     (`adapter.hl` `account_user`, by the rule of `dna::nerves_user`);
+  - `NatsPublisher` says a message it could not deliver on stderr, not on
+    `std::log`: a program that logs withdraws its artifact's exactness,
+    and a fleet claim over a program bound to the publisher (the trio's
+    worker, `orders_pass_the_api`) could no longer be certified;
+  - `NatsConn`, its durable made again after a refused pull, pulls next
+    at the refused pull's deadline, not at once: the owner reads
+    `pull_refused` between its own steps (the host's `pulse_stopped`),
+    and a pull answered at once ended the outage before it looked
+    (`adapter.hl` `on_created`);
   - `@bounded_by` in place of `@unbounded` where the bound is named,
     and no `@unbounded` where it silences nothing (`client.hl`,
-    `adapter.hl`, `fake.hl`, `log.hl`, `proto.hl`).
+    `adapter.hl`, `fake.hl`, `log.hl`, `proto.hl`);
   - a blocking pull with no expiry (`JsPuller.fetch(c, n, 0, false)`) has
     no local deadline: the server holds it until messages come, so
     `wants_pull` does not ask for another after 2 s and an idle consumer

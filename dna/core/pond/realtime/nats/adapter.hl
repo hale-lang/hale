@@ -70,8 +70,11 @@ locus NatsAdapter {
 ///
 /// `send` cannot fail, by contract, and this adapter keeps no queue to
 /// retry: a message it could not deliver (no connection, or no stream
-/// took it) is said as a `warn` on `std::log` (logger `nats`) and
-/// dropped. `url` "" publishes nothing.
+/// took it) is said on stderr and dropped. Not on `std::log`: a program
+/// that logs withdraws the exactness of its artifact (its publishes, routes
+/// and reachability are no longer what its source declares), and a fleet
+/// claim over a program bound to this adapter could no longer be
+/// certified. `url` "" publishes nothing.
 locus NatsPublisher {
     params {
         url: String = "";
@@ -99,21 +102,24 @@ locus NatsPublisher {
             timeout: self.timeout,
             tls_options: self.tls_options,
         };
-        let log = std::log::Logger { name: "nats" };
         if !c.open_as(self.credential) {
-            log.warn_kv(
-                "publisher: could not connect, message dropped",
-                std::log::kv("subject", self.subject_prefix + subject) + " "
-                    + std::log::kv("error", c.last_error),
+            eprintln(
+                "nats publisher: could not connect, message on ",
+                self.subject_prefix,
+                subject,
+                " dropped: ",
+                c.last_error,
             );
             return;
         }
         let ack = js_publish(c, self.subject_prefix + subject, bytes) or PubAck { seq: -1 };
         if ack.seq < 0 {
-            log.warn_kv(
-                "publisher: the stream did not take a message",
-                std::log::kv("subject", self.subject_prefix + subject) + " "
-                    + std::log::kv("error", c.last_error),
+            eprintln(
+                "nats publisher: the stream did not take ",
+                self.subject_prefix,
+                subject,
+                ": ",
+                c.last_error,
             );
         }
         c.close();
@@ -593,8 +599,11 @@ locus NatsConn {
     }
 
     // The reply to creating the durable again: said if refused (its stream
-    // gone too: tried again after the next refused pull), and pulled at
-    // once if not.
+    // gone too: tried again after the next refused pull). Taken, the next
+    // pull is the refused one's deadline's, a pull's life later, not at
+    // once: the owner reads `pull_refused` between its own steps, and a
+    // pull answered at once (a message waiting) ended the outage before
+    // the owner had looked.
     fn on_created(f: NatsFrame) {
         let status = if f.op == "HMSG" { header_status(f.headers) } else { "" };
         let refused = if len(status) > 0 {
@@ -609,7 +618,6 @@ locus NatsConn {
             );
             return;
         }
-        self.pull_open = false;
     }
 
     fn is_untyped(subject: String) -> Bool {

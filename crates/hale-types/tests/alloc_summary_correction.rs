@@ -300,7 +300,7 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
     ("crates/hale-codegen/tests/fixtures/examples/docs-server", 1),
     ("crates/hale-codegen/tests/fixtures/examples/http-hello", 1),
     ("dna/oidc", 34),
-    ("dna/reflexes", 86),
+    ("dna/reflexes", 84),
     ("tests/hale/api_big_reply_test.hl", 2),
     // GH #2228: five calls on an element of an array of loci
     // (`self.cs[0].bump()`, `ls[k].bump()`), whose type only the check
@@ -998,7 +998,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5976,
+        5974,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -2958,7 +2958,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5647,
+        5645,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3555,7 +3555,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
-        2259,
+        2257,
         139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
