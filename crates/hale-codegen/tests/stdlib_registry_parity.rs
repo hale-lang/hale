@@ -315,6 +315,7 @@ fn declared_names() -> BTreeSet<&'static str> {
         .chain(hale_stdlib::HTTP_READ_SOURCE.lines())
         .chain(hale_stdlib::SHA256_SOURCE.lines())
         .chain(hale_stdlib::PQC_SOURCE.lines())
+        .chain(hale_stdlib::SLHDSA_SOURCE.lines())
         .chain(hale_stdlib::MONOCYPHER_SOURCE.lines())
         .chain(hale_stdlib::API_REST_FALLBACK_SOURCE.lines())
         .filter_map(|l| {

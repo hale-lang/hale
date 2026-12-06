@@ -351,6 +351,9 @@ pub const LOCUS_PATHS: &[&[&str]] = &[
     &["std", "crypto", "mlkem", "DecapsKey"],
     &["std", "crypto", "mlkem", "ParamSet"],
     &["std", "crypto", "mlkem", "SharedSecret"],
+    // SLH-DSA's (crypto_slhdsa.hl, appended on demand)
+    &["std", "crypto", "slhdsa", "ParamSet"],
+    &["std", "crypto", "slhdsa", "SigningKey"],
     // spec/crypto.md's sealed values (crypto_monocypher.hl, appended on
     // demand): a shared secret, an
     // X25519 secret key and an XChaCha20-Poly1305 key
@@ -815,6 +818,14 @@ pub const SURFACES: &[NsSurface] = &[
             row!("__mlkem_decaps", PURE, [Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoMlkemDecapsRaw)),
             row!("__mlkem_encaps", PURE, [Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoMlkemEncapsRaw)),
             row!("__mlkem_keygen", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoMlkemKeygenRaw)),
+            // SLH-DSA (FIPS 205), slhdsa-c in the runtime: the parameter
+            // set as FIPS 205 Table 2's SHA2 row (1 128s, 2 128f, 5 256s),
+            // Bytes in and Bytes out as ML-DSA's; the Hale bodies
+            // (`crypto_slhdsa.hl`, appended to a program that names
+            // `std::crypto::slhdsa`) draw the randomness.
+            row!("__slhdsa_keygen", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoSlhdsaKeygenRaw)),
+            row!("__slhdsa_sign", PURE, [Bytes, Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoSlhdsaSignRaw)),
+            row!("__slhdsa_verify", PURE, [Bytes, Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoSlhdsaVerifyRaw)),
         ],
         open_prefixes: &[],
     },
@@ -846,6 +857,17 @@ pub const SURFACES: &[NsSurface] = &[
             row!("for_profile", PURE, _, Renamed),
             row!("keygen", ENTROPY | SYSCALL, _, Renamed),
             row!("keygen_from_seed", PURE, _, Renamed),
+        ],
+        open_prefixes: &[],
+    },
+    NsSurface {
+        ns: &["crypto", "slhdsa"],
+        fns: &[
+            row!("keygen", ENTROPY | SYSCALL, _, Renamed),
+            row!("keygen_from_seed", PURE, _, Renamed),
+            row!("sign", ENTROPY | SYSCALL, _, Renamed),
+            row!("sign_from_seed", PURE, _, Renamed),
+            row!("verify", PURE, _, Renamed),
         ],
         open_prefixes: &[],
     },
@@ -2082,6 +2104,9 @@ pub enum IntrinsicId {
     CryptoMlkemDecapsRaw,
     CryptoMlkemEncapsRaw,
     CryptoMlkemKeygenRaw,
+    CryptoSlhdsaKeygenRaw,
+    CryptoSlhdsaSignRaw,
+    CryptoSlhdsaVerifyRaw,
     CryptoArgon2idRaw,
     CryptoBlake2bRaw,
     CryptoX25519Raw,

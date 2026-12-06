@@ -63,6 +63,13 @@ fn main() {
     let dsig = std::crypto::__mldsa_sign(b, dsa, b, b, b);
     let dok = std::crypto::__mldsa_verify(b, dsa, b, b, dsig);
     println(len(kem) + len(enc) + len(dec) + len(dsa) + len(dsig) + len(dok));
+    std::crypto::__slhdsa_keygen(b, b);
+    std::crypto::__slhdsa_sign(b, b, b, b, b);
+    std::crypto::__slhdsa_verify(b, b, b, b, b);
+    let slh = std::crypto::__slhdsa_keygen(b, b);
+    let ssig = std::crypto::__slhdsa_sign(b, slh, b, b, b);
+    let sok = std::crypto::__slhdsa_verify(b, slh, b, b, ssig);
+    println(len(slh) + len(ssig) + len(sok));
     std::crypto::__xchacha20poly1305_seal(b, b, b, b);
     std::crypto::__xchacha20poly1305_open(b, b, b, b);
     std::crypto::__blake2b(b, b, b);

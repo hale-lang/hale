@@ -1084,6 +1084,10 @@ const WASM_PQC: Behaviour = std_wasm_reject(
      freestanding wasm runtime does not provide",
     "key establishment and signing on the host, through an `@ffi(\"js\")` host import",
 );
+const WASM_SLHDSA: Behaviour = std_wasm_reject(
+    "SLH-DSA is slhdsa-c's C, which is not built or tested for the freestanding wasm runtime yet",
+    "signing and verification on the host, through an `@ffi(\"js\")` host import",
+);
 const WASM_SOCKOPT: Behaviour = std_wasm_reject(
     "socket options are syscalls the browser sandbox does not have",
     "(no sockets in the browser)",
@@ -1110,6 +1114,7 @@ pub const BEHAVIOURS: &[BehaviourRow] = &[
     std_ns("io::h2", STD_NATIVE, STD_NATIVE, WASM_H2),
     std_ns("crypto::mlkem", STD_NATIVE, STD_NATIVE, WASM_PQC),
     std_ns("crypto::mldsa", STD_NATIVE, STD_NATIVE, WASM_PQC),
+    std_ns("crypto::slhdsa", STD_NATIVE, STD_NATIVE, WASM_SLHDSA),
     std_ns("io::stdin", STD_NATIVE, STD_NATIVE, WASM_STDIO),
     std_ns("io::stdout", STD_NATIVE, STD_NATIVE, WASM_STDIO),
     std_ns("term", STD_NATIVE, STD_NATIVE, WASM_TERM),

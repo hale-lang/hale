@@ -704,7 +704,7 @@ pub fn runtime_source_at(pos: u32) -> Option<(&'static str, &'static str, usize)
 /// none of them; a stdlib module's declarations
 /// ([`crate::stdlib_modules`]) read them here, so `std::io::tcp::*`
 /// holds `std::io::tcp::Listener` (GH #2218).
-pub const RUNTIME_FILES: [(u32, &str, &str); 13] = [
+pub const RUNTIME_FILES: [(u32, &str, &str); 14] = [
     (RUNTIME_BASE, "api_rpc.hl", hale_stdlib::API_RUNTIME_SOURCE),
     (REST_FALLBACK_BASE, "api_rest_fallback.hl", hale_stdlib::API_REST_FALLBACK_SOURCE),
     (crate::client_expand::CLIENT_RUNTIME_BASE, "api_client.hl", hale_stdlib::API_CLIENT_SOURCE),
@@ -718,6 +718,7 @@ pub const RUNTIME_FILES: [(u32, &str, &str); 13] = [
     (SHA256_BASE, "crypto_sha256.hl", hale_stdlib::SHA256_SOURCE),
     (PQC_BASE, "crypto_pqc.hl", hale_stdlib::PQC_SOURCE),
     (MONOCYPHER_BASE, "crypto_monocypher.hl", hale_stdlib::MONOCYPHER_SOURCE),
+    (SLHDSA_BASE, "crypto_slhdsa.hl", hale_stdlib::SLHDSA_SOURCE),
 ];
 
 /// Where `api_rest_fallback.hl` parses: past the client binding's runtime,
@@ -1002,6 +1003,23 @@ pub fn is_pqc_pos(pos: u32) -> bool {
     (PQC_BASE..PQC_BASE + hale_stdlib::PQC_SOURCE.len() as u32).contains(&pos)
 }
 
+/// The appended std::crypto files' region of the runtime's space: the
+/// 2 MiB between `api_hub.hl` (`RUNTIME_BASE + 8 MiB`) and `io_h2.hl`
+/// (`+ 12 MiB`), inside `is_runtime_pos`, in 256 KiB windows.
+pub const CRYPTO_BASE: u32 = RUNTIME_BASE + 0x00A0_0000;
+
+/// Where `crypto_slhdsa.hl` parses (spec/crypto.md, SLH-DSA): the crypto
+/// region's second 256 KiB window, inside the runtime's space
+/// (`is_runtime_pos`), so its declarations are stdlib source in every
+/// judgment.
+pub const SLHDSA_BASE: u32 = CRYPTO_BASE + 0x0004_0000;
+
+/// Whether an offset is in the appended source of spec/crypto.md's
+/// SLH-DSA.
+pub fn is_slhdsa_pos(pos: u32) -> bool {
+    (SLHDSA_BASE..SLHDSA_BASE + hale_stdlib::SLHDSA_SOURCE.len() as u32).contains(&pos)
+}
+
 /// Where `crypto_monocypher.hl` parses (spec/crypto.md, F.68): past the
 /// incremental SHA-256, whose 16 KiB it leaves room for, up to the end of
 /// the runtime's space (48 KiB).
@@ -1027,9 +1045,9 @@ pub fn is_observe_pos(pos: u32) -> bool {
 /// it names it, and not in the stdlib copy: the TCP substrate's, the
 /// observe backends', the client binding's (`client_expand`), the
 /// streamed body readers', the incremental SHA-256's, spec/crypto.md's
-/// AEAD, hashes, key derivations and X25519's, or the post-quantum half
-/// of std::crypto's. A `std::` path to one of its loci names the
-/// program's declaration.
+/// AEAD, hashes, key derivations and X25519's, the post-quantum half of
+/// std::crypto's, or its SLH-DSA's. A `std::` path to one of its loci
+/// names the program's declaration.
 pub fn is_appended_stdlib_pos(pos: u32) -> bool {
     is_tcp_serve_pos(pos)
         || is_observe_pos(pos)
@@ -1038,6 +1056,7 @@ pub fn is_appended_stdlib_pos(pos: u32) -> bool {
         || is_sha256_pos(pos)
         || is_pqc_pos(pos)
         || is_monocypher_pos(pos)
+        || is_slhdsa_pos(pos)
 }
 
 /// The backends of `std::observe`, once, for a program whose main locus
@@ -1233,6 +1252,31 @@ fn inject_pqc(programs: &mut [&mut Program]) {
     }
 }
 
+/// Whether the programs name a path of `crypto_slhdsa.hl`:
+/// `std::crypto::slhdsa::…`.
+fn mentions_slhdsa(programs: &[&mut Program]) -> bool {
+    spells(programs, &|w| w[1] == "std" && w[2] == "crypto" && w[3] == "slhdsa")
+}
+
+/// SLH-DSA, once, for a program that names it
+/// (`hale_stdlib::SLHDSA_SOURCE`): a program that uses none carries none
+/// of it.
+fn inject_slhdsa(programs: &mut [&mut Program]) {
+    let have = programs.iter().any(|p| {
+        p.items.iter().any(|d| matches!(d, TopDecl::Locus(l) if l.name.name == "__StdCryptoSlhdsaSigningKey"))
+    });
+    if have || programs.is_empty() {
+        return;
+    }
+    match parse_source_at(hale_stdlib::SLHDSA_SOURCE, SLHDSA_BASE) {
+        Ok(rt) => programs[0].items.extend(rt.items),
+        Err(ds) => eprintln!(
+            "rpc_expand: std::crypto::slhdsa did not parse: {}",
+            ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
+        ),
+    }
+}
+
 /// The names under `std::crypto` that `crypto_monocypher.hl` declares or
 /// opens: its two namespaces and its functions and locus at the top.
 const MONOCYPHER_NAMES: &[&str] = &[
@@ -1418,6 +1462,9 @@ pub fn expand(
     }
     if mentions_monocypher(programs) {
         inject_monocypher(programs);
+    }
+    if mentions_slhdsa(programs) {
+        inject_slhdsa(programs);
     }
     let hubs = crate::hub_expand::declares_a_hub(programs);
     if !mentions_runtime(programs) && !hubs {

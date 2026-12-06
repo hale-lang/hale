@@ -96,6 +96,14 @@ pub const SHA256_SOURCE: &str = include_str!("../hl/crypto_sha256.hl");
 /// (`hale_types::rpc_expand`), and a program that uses none of them
 /// carries none of it.
 pub const PQC_SOURCE: &str = include_str!("../hl/crypto_pqc.hl");
+
+/// spec/crypto.md's SLH-DSA (`crypto_slhdsa.hl`): `std::crypto::slhdsa`,
+/// its parameter sets and the sealed locus that holds its signing key.
+/// Every stdlib declaration is lowered into every program, so it is
+/// appended only to a program that names `std::crypto::slhdsa`
+/// (`hale_types::rpc_expand`), and a program that uses none of it carries
+/// none of it.
+pub const SLHDSA_SOURCE: &str = include_str!("../hl/crypto_slhdsa.hl");
 /// spec/crypto.md's authenticated encryption, BLAKE2b, key derivations
 /// and X25519 with their sealed keys (`crypto_monocypher.hl`, F.68).
 /// Every stdlib declaration is lowered into every program, so it is
@@ -532,6 +540,15 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "crypto", "mldsa", "sign"], "__std_crypto_mldsa_sign"),
     (&["std", "crypto", "mldsa", "sign_from_seed"], "__std_crypto_mldsa_sign_from_seed"),
     (&["std", "crypto", "mldsa", "verify"], "__std_crypto_mldsa_verify"),
+    // std::crypto::slhdsa (crypto_slhdsa.hl, appended on demand): SLH-DSA
+    // with its parameter sets and sealed signing key.
+    (&["std", "crypto", "slhdsa", "ParamSet"], "__StdCryptoSlhdsaParamSet"),
+    (&["std", "crypto", "slhdsa", "SigningKey"], "__StdCryptoSlhdsaSigningKey"),
+    (&["std", "crypto", "slhdsa", "keygen"], "__std_crypto_slhdsa_keygen"),
+    (&["std", "crypto", "slhdsa", "keygen_from_seed"], "__std_crypto_slhdsa_keygen_from_seed"),
+    (&["std", "crypto", "slhdsa", "sign"], "__std_crypto_slhdsa_sign"),
+    (&["std", "crypto", "slhdsa", "sign_from_seed"], "__std_crypto_slhdsa_sign_from_seed"),
+    (&["std", "crypto", "slhdsa", "verify"], "__std_crypto_slhdsa_verify"),
     // spec/crypto.md (crypto_monocypher.hl, appended on demand): BLAKE2b,
     // HKDF-SHA256, Argon2id, the sealed shared secret, X25519 and
     // XChaCha20-Poly1305.
