@@ -313,8 +313,8 @@ fn start_api(cfg: HeadConfig, root: String, identity: String) -> AttachResult {
     write_cmd(dir, "api", argv);
     let mut envs = common_env(cfg, root, "api");
     if cfg.principal_mode == "oidc" {
-        let proof = dna::hex(std::os::getrandom(16) or b"");
-        if len(proof) < 32 || !write_private(dir + "/api.proof", proof + "\n") {
+        let proof = dna::hex(std::os::getrandom(32) or b"");
+        if len(proof) < 64 || !write_private(dir + "/api.proof", proof + "\n") {
             return AttachResult { reason: "no proof for the API child" };
         }
         envs = envs + "HALE_DNA_CHILD_PROOF=" + proof + "\n";

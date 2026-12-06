@@ -230,11 +230,10 @@ main locus App {
         let secrets = std::io::fs::read_file(secrets_path) or "";
         let marker = dna::nerves_password_var(org_of, "spine") + ": \"";
         let at = std::str::index_of(secrets, marker);
-        let spine_pw = if at < 0 {
-            ""
-        } else {
-            secrets[(at + len(marker))..(at + len(marker) + 32)]
-        };
+        // the value runs to its closing quote, whatever length it was drawn at
+        let value = if at < 0 { "" } else { secrets[(at + len(marker))..len(secrets)] };
+        let close = std::str::index_of(value, "\"");
+        let spine_pw = if close < 0 { "" } else { value[0..close] };
         // the record init bore is read under the vault init drew its roles
         // into (the scratch's), through the toolchain
         let org = dna::schema_for(dna::record_scope(self.app));
@@ -243,7 +242,7 @@ main locus App {
             "env\n" + vault_env + "\n" + toolchain() + "\ndna\nsecrets\n" + self.app,
         );
         std::test::assert(
-            len(spine_pw) == 32
+            len(spine_pw) == 64
                 && std::str::contains(
                     matched.stdout,
                     "present  " + dna::nerves_vault_name(org, "spine"),

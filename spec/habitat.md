@@ -1777,7 +1777,8 @@ Grafana signs in no one itself: its login form, basic authentication and
 anonymous access are off, and its admin password is drawn at each `up`.
 It trusts the person's name on one header (Grafana's proxy
 authentication), whose name is drawn once per habitat (`X-Hale-Grafana-`
-and 32 hex digits, in `<habitat>/grafana.secrets`, 0600) and known only to
+and 64 hex digits, 32 drawn bytes (one of 32 an earlier toolchain drew is
+kept), in `<habitat>/grafana.secrets`, 0600) and known only to
 the face and Grafana. For every request under `/grafana/` but Grafana's
 public build (`/grafana/public/`, the same for everyone), the face asks
 the head's gate at `/` as the browser's session, exactly as for the

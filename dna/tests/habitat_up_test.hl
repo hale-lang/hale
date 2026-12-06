@@ -95,12 +95,12 @@ fn newlines(s: String) -> Int {
     return n;
 }
 
-// Whether `s` is exactly 32 lowercase hex digits.
+// Whether `s` is exactly 64 lowercase hex digits (32 drawn bytes).
 @bounded_by(s)
-fn hex32(s: String) -> Bool {
-    if len(s) != 32 { return false; }
+fn hex64(s: String) -> Bool {
+    if len(s) != 64 { return false; }
     let mut i = 0;
-    while i < 32 {
+    while i < 64 {
         let c = s[i..(i + 1)];
         if !((c >= "0" && c <= "9") || (c >= "a" && c <= "f")) { return false; }
         i = i + 1;
@@ -492,14 +492,14 @@ fn main() {
         "the heart and its node connect as their broker users: " + heart.last_error
             + node.last_error,
     );
-    // their passwords are 32 lowercase hex digits: safe in JSON and in a URL
+    // their passwords are 64 lowercase hex digits (32 bytes): safe in JSON and in a URL
     std::test::assert(
-        hex32(
+        hex64(
             text_of(
                 std::secret::vault_local_dir() + "/" + line_value(handed, "HALE_DNA_BROKER_VAULT"),
             ),
         )
-            && hex32(
+            && hex64(
                 text_of(
                     std::secret::vault_local_dir() + "/"
                         + line_value(handed, "HALE_DNA_BROKER_NODE_VAULT"),

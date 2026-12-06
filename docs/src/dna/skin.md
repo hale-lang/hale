@@ -92,7 +92,7 @@ A seed declares the secrets its own programs and host commands read in its `hale
 
 ```toml
 [dna.secrets.operator-token]
-kind    = "drawn"                 # the habitat draws it (32 hex), at graft and upgrade
+kind    = "drawn"                 # the habitat draws it (32 bytes, 64 hex), at graft and upgrade
 readers = ["api", "host.node"]    # programs by directory name; host commands as host.<command>
 
 [dna.secrets.upstream-key]
