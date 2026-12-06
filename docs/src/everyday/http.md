@@ -38,7 +38,7 @@ Compile and run the server with `hale build`, then query `curl localhost:8080/he
 |---|---|---|
 | `std::http::Request` | `method`, `path`, `version`, `body`, `conn_fd` | Parsed inbound HTTP request. Headers are queried case-insensitively. (`std::http::parse_request` parses raw requests into this type.) |
 | `std::http::Response` | `status`, `body`, `content_type`, `headers`, `takeover`, `takeover_raw` | Outbound HTTP response. Requires `status` and `body`; `content_type` defaults to `"text/plain"`. |
-| `std::http::Server` | `port`, `handler`, `name`, `max_accepts`, `max_connections`, `max_request_bytes`, `too_large` | Owns the listen-accept-parse-dispatch loop. Reassembles `POST` bodies by `Content-Length` across TCP segments, and de-chunks a `Transfer-Encoding: chunked` body before the handler sees it. |
+| `std::http::Server` | `port`, `handler`, `name`, `max_accepts`, `max_connections`, `max_request_bytes`, `too_large`, `tls` | Owns the listen-accept-parse-dispatch loop. Reassembles `POST` bodies by `Content-Length` across TCP segments, and de-chunks a `Transfer-Encoding: chunked` body before the handler sees it. |
 | `std::http::Handler` | `fn handle(req: Request) -> Response;` | Structural interface satisfied automatically by any locus declaring a matching `handle` method. |
 
 ### `std::http::Server` Configuration
@@ -47,6 +47,48 @@ Compile and run the server with `hale build`, then query `curl localhost:8080/he
 - **`max_request_bytes`**: Caps the total size of a request including request line, headers, and body (`1 MiB` default, up to `1 GiB` maximum).
 - **Chunked request bodies**: A request sent with `Transfer-Encoding: chunked` (curl's default for a streamed upload, many SDKs' for a body of unknown length) is read to its last chunk and `req.body` is the de-chunked payload. The handler sees it under its own `Content-Length` with the `Transfer-Encoding` header removed, so copying `req.headers` onto an upstream request frames what it forwards. Malformed framing, or a body cut off before its last chunk, is answered `400`; so is framing the server does not accept, before any body byte is read: a `Transfer-Encoding` that is not exactly `chunked` (the list of all its lines, so `gzip, chunked` too: the server applies no other coding), a `Transfer-Encoding` beside a `Content-Length`, or whitespace before a header's colon. A chunk size is at most fifteen hex digits followed by nothing but whitespace and a `;` extension. The cap below counts the request's bytes on the wire, so a chunked body over it is answered like an over-long `Content-Length`.
 - **`too_large`**: When a request's declared `Content-Length` exceeds `max_request_bytes`, the server replies immediately with `too_large` without reading the request body. Defaults to a plain-text `413 payload too large` response, and can be overridden (for example, `too_large: std::http::Response { status: 413, content_type: "application/json", body: "{\"error\":\"too large\"}" }`).
+
+### Serving HTTPS (TLS)
+
+Give the Server a `tls: std::io::tls::ServerOptions` with its certificate and key, and it serves HTTPS on the same listener: nothing else about it changes.
+
+```hale
+locus Hello {
+    params { }
+    fn handle(req: std::http::Request) -> std::http::Response {
+        return std::http::Response { status: 200, body: "hello over TLS\n" };
+    }
+}
+
+main locus App {
+    params {
+        web: std::http::Server = std::http::Server {
+            port: 8443,
+            handler: Hello { },
+            tls: std::io::tls::ServerOptions {
+                cert_file: "/etc/app/server.pem",   // the certificate, its chain after it
+                key_file: "/etc/app/server.key",    // unencrypted PEM
+            },
+        };
+    }
+    placement { web: cooperative(pool = web) where async_io; }
+    run() {
+        while !self.draining { std::time::sleep(100ms); }
+    }
+}
+
+fn main() {
+    App { };
+}
+```
+
+- **Mutual TLS**: `client_ca_file: "/etc/app/clients-ca.pem"` requires every client to present a certificate that CA issued; any other client is refused at the handshake. `std::io::tls::peer_cert_sha256` reads the certificate a client presented on a connection's session.
+- **The rest of the options** match a client's `std::io::tls::Options`: `groups` (the hybrid post-quantum `X25519MLKEM768` first by default), `min_version` (TLS 1.3 unless `"1.2"`), and `alpn`, the protocols the server speaks in its order of preference (it picks the first the client also offered). The Server serves HTTP/1.x, so its `alpn` may name only `http/1.1` and `http/1.0`; a list naming `h2` is refused at birth, so a client is never handed a protocol the Server does not speak.
+- **The handshake runs per connection, never in the accept loop**: on an `async_io` pool a client's slow handshake parks only its own coroutine, and `handshake_timeout` (10 s by default) drops a client that never finishes it.
+- **Bad options fail at birth**: a certificate file that is missing, or a key that is not the certificate's, is the Server's `tls_failed` violation before it binds, and the error says which file and why.
+- **Not over TLS**: a connection takeover (`takeover`, `takeover_raw`) and a streamed body (`BodyWriter`, `SseWriter`) write the raw socket, so over TLS the request's `conn_fd` is `-1` and such a response is answered `500`.
+
+Leave `tls` out (or every field at its default) and the Server is plaintext, as before.
 
 ### Structural `Handler` Interface
 

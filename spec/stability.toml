@@ -71,7 +71,7 @@ schema = 1
     "upgrade_with",
     "peer_cert_sha256",
     "alpn_selected",
-], why = "the options record and the calls that take one or read the peer are new (post-quantum key exchange groups)" }
+], why = "the options records (Options, and ServerOptions, a TLS server's) and the calls that take one or read the peer are new (post-quantum key exchange groups, TLS serving)" }
 "std::io::udp" = { tier = "stable" }
 "std::io::unix" = { tier = "stable" }
 "std::json" = { tier = "stable" }

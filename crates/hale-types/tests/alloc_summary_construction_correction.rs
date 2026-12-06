@@ -323,13 +323,17 @@ fn own_scope_let_block_scope_test() {
             // chain over a text source compares a part with the best one in
             // place (`__str_view_cmp`, GH #1995 S2, chain sources); 544
             // since `u64.hl` came (GH #2121: std::u64's nine fallible calls);
-            // 553 since `std::secret::Credential` signs with the Ed25519 +
-            // ML-DSA-65 composite (`sign_hybrid`, `hybrid_public`, its seed
-            // helper, and the composite's six framing fns in `crypto.hl`)
+            // 545 since `std::io::tcp::Stream` sends through a TLS session
+            // it carries (`__tls_send`, a TLS server's connections); 546
+            // since it reads through it too, saying how the read ended
+            // (`__tls_recv`, #2312 review); 555 since `std::secret::Credential`
+            // signs with the Ed25519 + ML-DSA-65 composite (`sign_hybrid`,
+            // `hybrid_public`, its seed helper, and the composite's six
+            // framing fns in `crypto.hl`)
             changed_lines(&stable_dump(&old.render()), &stable_dump(&now.render())),
             [
-                "- # 553 fns, 32 entry points, 132 invoked-unboundedly",
-                "+ # 553 fns, 32 entry points, 131 invoked-unboundedly",
+                "- # 555 fns, 32 entry points, 132 invoked-unboundedly",
+                "+ # 555 fns, 32 entry points, 131 invoked-unboundedly",
                 "- call  count loop_depth=0 result=local",
                 "+ call  <unresolved: count> loop_depth=0 result=local",
                 "- call  count loop_depth=0 result=local",
