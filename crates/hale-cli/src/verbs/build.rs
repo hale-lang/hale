@@ -395,11 +395,24 @@ pub(crate) fn run_build(target: &Path, flags: &[String]) -> ExitCode {
         &build_env::options_fingerprint(&options),
         identity.plan_digest,
     ));
+    // spec/stdlib.md § std::io::tls: a program that uses TLS, against the
+    // OpenSSL it links (a warning before 3.5, which has no ML-KEM; a
+    // refusal when its options require an ML-KEM group by name).
+    let tls_warning = match hale_codegen::openssl_probe::tls_build_check(snap.programs().values(), &options) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("{}", render_codegen_error(&e, file_bases, sources));
+            return ExitCode::from(1);
+        }
+    };
     match hale_codegen::build_resolved(view, &output, &options) {
         Ok(()) => {
             eprintln!("built: {}{}", output.display(), tuned_for(&options));
             if let Some(note) = vectorize_skipped_note(&snap, &options) {
                 eprintln!("{note}");
+            }
+            if let Some(warning) = tls_warning {
+                eprintln!("{warning}");
             }
             if let Some(warning) = shipped_native_warning(&options) {
                 eprintln!("{warning}");

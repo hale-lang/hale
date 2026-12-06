@@ -1555,7 +1555,7 @@ fn lld_on_path() -> bool {
 
 /// Where compiled+cached runtime objects live: `BuildOptions::cache_dir`,
 /// which the caller chose.
-fn runtime_cache_dir(options: &BuildOptions) -> PathBuf {
+pub(crate) fn runtime_cache_dir(options: &BuildOptions) -> PathBuf {
     options.cache_dir.clone()
 }
 
@@ -1578,7 +1578,7 @@ fn runtime_cache_dir(options: &BuildOptions) -> PathBuf {
 /// convention), then the standard brew keg locations for Apple Silicon
 /// and Intel. Returns the prefix whose `include/openssl/ssl.h` exists.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn macos_openssl_prefix(options: &BuildOptions) -> Option<PathBuf> {
+pub(crate) fn macos_openssl_prefix(options: &BuildOptions) -> Option<PathBuf> {
     if let Some(p) = &options.openssl_prefix {
         if p.join("include/openssl/ssl.h").exists() {
             return Some(p.clone());
@@ -3621,7 +3621,7 @@ fn cross_cc(
 /// shim, as `scripts/target-sysroot.sh` lays them out. `HALE_TARGET_SYSROOT`
 /// names one explicitly; otherwise `<cache>/hale/sysroot/<triple>`,
 /// beside the runtime object cache.
-fn target_sysroot(
+pub(crate) fn target_sysroot(
     target: &crate::target::TargetSpec,
     options: &BuildOptions,
 ) -> Result<PathBuf, CodegenError> {
