@@ -397,8 +397,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        2005,
-        2005,
+        1997,
+        1997,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -466,8 +466,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        601,
-        610,
+        607,
+        615,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -504,16 +504,17 @@ fn host() {
         OrganizationRollbackCodec::launch_claim  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationRollbackCodec::rolled_back  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Projection::review_of  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        RecordPeerKeys::save  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ReferenceInfrastructure::allocated  does={syscall,block,env,alloc}
         ReferenceInfrastructure::allocation  does={syscall,block,alloc}
         ReferenceInfrastructure::knowledge_database  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        ReferenceInfrastructure::knowledge_database_if_up  does={syscall,block,time,env,alloc,stdio}
-        ReferenceInfrastructure::nerves_if_up  does={syscall,block,time,env,alloc,stdio}
+        ReferenceInfrastructure::knowledge_database_if_up  does={syscall,block,env,alloc}
+        ReferenceInfrastructure::nerves_if_up  does={syscall,block,env,alloc}
         ReferenceInfrastructure::nerves_server  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ReferenceInfrastructure::probe  does={syscall,block,env,alloc}
-        ReferenceInfrastructure::published  does={syscall,block,time,env,alloc,stdio}
-        ReferenceInfrastructure::restart_if_up  does={syscall,block,time,env,alloc,stdio}
-        ReferenceInfrastructure::senses_if_up  does={syscall,block,time,env,alloc,stdio}
+        ReferenceInfrastructure::published  does={syscall,block,env,alloc}
+        ReferenceInfrastructure::restart_if_up  does={syscall,block,env,alloc}
+        ReferenceInfrastructure::senses_if_up  does={syscall,block,env,alloc}
         ReferenceInfrastructure::senses_store  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         RepositoryCompose::check  does={syscall,block,alloc}
         RepositoryCompose::own  does={syscall,block,alloc}
@@ -543,6 +544,7 @@ fn host() {
         declared_secret_line  does={syscall,block,env,alloc}
         descendants  does={syscall,block,alloc}
         draw_secret  does={syscall,block,alloc}
+        draw_secret_sized  does={syscall,block,alloc}
         drop_here  does={syscall,block,alloc}
         drop_include_line  does={syscall,block,alloc}
         edge_admits_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -620,13 +622,13 @@ fn host() {
         organism_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organism_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organizations_in_record  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        own_nerves  does={syscall,block,time,env,alloc,stdio}
         owner_here  does={syscall,block,env,alloc}
         owner_json  does={syscall,block,env,alloc}
         owner_of_person_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         owners_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ownership_graph_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ownership_note  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        peer_exchange_key  does={syscall,block,alloc}
         persona_grant  does={syscall,block,env,alloc,secret_use}
         persona_remove  does={syscall,block,env,alloc}
         postgres_secrets_path  does={syscall,block,env,alloc}
@@ -645,10 +647,10 @@ fn host() {
         record_head_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_identity  does={syscall,block,alloc}
         record_identity_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        record_key_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_refusal  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         request_digest_id  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         review_knowledge  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        revoke_app_secret  does={syscall,block,time,env,alloc,stdio}
         route_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         row_verified  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_board  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -656,7 +658,7 @@ fn host() {
         secrets_status_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         seeded_listing  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         senses_up_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        server_conf_rewrite  does={syscall,block,env,alloc,stdio}
+        server_conf_rewrite  does={syscall,block,env,alloc}
         shared_here  does={syscall,block,env,alloc}
         signers_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         signing  does={syscall,block,env,alloc}
@@ -667,10 +669,7 @@ fn host() {
         this_host  does={syscall,block,alloc}
         trust_mode  does={syscall,block,env,alloc}
         under_node  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        write_app_secret  does={syscall,block,time,env,alloc,secret_use,stdio}
-        write_include_secret  does={syscall,block,time,env,alloc,secret_use,stdio}
-        write_nerves_conf  does={syscall,block,env,alloc,stdio}
-        write_nerves_secrets  does={syscall,block,time,env,alloc,secret_use,stdio}
+        write_nerves_conf  does={syscall,block,env,alloc}
         ",
     );
 }

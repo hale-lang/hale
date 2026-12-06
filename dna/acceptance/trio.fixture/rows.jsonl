@@ -213,7 +213,7 @@
 ["reading.recorded","trio/concern.raised/backlog-<ns>-3","{\"app\": \"trio\", \"event\": \"concern.raised\", \"id\": \"backlog-<ns>-3\", \"subject\": \"dna_<id>.app.trio.concern.raised\", \"payload\": \"{\\\"id\\\":\\\"backlog-<ns>-3\\\",\\\"source\\\":\\\"org/trio/worker\\\",\\\"what\\\":\\\"mail backlog behind fulfilment\\\",\\\"severity\\\":2}\"}"]
 ["reading.recorded","trio/concern.raised/backlog-<ns>-3","{\"app\": \"trio\", \"event\": \"concern.raised\", \"id\": \"backlog-<ns>-3\", \"subject\": \"dna_<id>.app.trio.concern.raised\", \"payload\": \"{\\\"id\\\":\\\"backlog-<ns>-3\\\",\\\"source\\\":\\\"org/trio/worker\\\",\\\"what\\\":\\\"mail backlog behind fulfilment\\\",\\\"severity\\\":2}\"}"]
 ["record.genesis","record","{\"genome\":\"<sha>\",\"nonce\":\"<nonce>\",\"parent\":\"<digest>\"}"]
-["record.key","record","{\"key\": \"<digest>\"}"]
+["record.key","record","{\"key\": \"<digest>\", \"hybrid\": \"hybrid:<digest>.<mldsa65>\"}"]
 ["responsibility.proposed","locus:Gateway","{\"provenance\":\"inferred\",\"ratified\":false,\"responsibility\":\"emits Orders; owned by TrioGateway\"}"]
 ["responsibility.proposed","locus:Ledger","{\"provenance\":\"inferred\",\"ratified\":false,\"responsibility\":\"reacts to Orders; owned by TrioGateway\"}"]
 ["responsibility.proposed","locus:TrioGateway","{\"provenance\":\"inferred\",\"ratified\":false,\"responsibility\":\"the entrypoint and root of the ownership tower\"}"]

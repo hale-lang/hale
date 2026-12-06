@@ -1460,6 +1460,7 @@ fn dna_fixture_set_is_complete() {
             "receipt_retention_test.hl",
             "receipt_vault_test.hl",
             "record_batch_test.hl",
+            "record_hybrid_test.hl",
             "record_identity_test.hl",
             "record_memory_test.hl",
             "record_roles_test.hl",

@@ -44,6 +44,7 @@ Every vault entry matches one of the following naming patterns (where `<identity
 | `postgres-owner-<id>` | Drawn | Superuser password for the local habitat's `memory-<id>` container |
 | `nats-<org>-<role>` (`owner`, `spine`, `head`, `reflexes`) | Drawn | NATS JetStream role accounts |
 | `nats-<org>-app-<name>` | Drawn | NATS account for attached application `<name>` |
+| `dna-exchange-<org>` | Drawn (64 hex) | The record's key: the seed of the Ed25519 + ML-DSA-65 composite key its organism's rows, card and envelopes are signed with ([Memory](./memory.md#the-record)) |
 | `oidc-client-<client>` (`dna-local` by default) | Drawn (loopback issuer) or Slot (remote issuer) | OIDC client secret for `hale dna head` |
 | `oidc-service-<service>` (per `dna.oidc.service`) | Drawn | Machine-to-machine service client secret |
 | `forge-token` | Slot | GitHub / forge API token (`FORGE_TOKEN`) |
@@ -54,7 +55,7 @@ Every vault entry matches one of the following naming patterns (where `<identity
 | `secret-<org>-<name>--<label>` (per member a person fills) | Slot (a family) | A member of a secret family the seed declares |
 | `secret-<org>-<name>--<organism>` (per tenant of a models provider) | Drawn (a family) | A tenant's key at the habitat's models: a member of the provider's `key` family |
 
-- **Drawn secrets**: Generated automatically by `hale habitat graft` and `hale dna upgrade` (32 random hex characters from `/dev/urandom`) whenever missing. NATS passwords are rotated on every `graft` and `upgrade`, updating `<habitat>/allocations/<id>/nats.secrets.conf` and `postgres.secrets` (mode `0600`). `hale dna run` and `hale dna dev` refuse to start if any drawn secret is missing:
+- **Drawn secrets**: Generated automatically by `hale habitat graft` and `hale dna upgrade` (32 random hex characters from `/dev/urandom`; 64 for the record's key) whenever missing. NATS passwords are rotated on every `graft` and `upgrade`, updating `<habitat>/allocations/<id>/nats.secrets.conf` and `postgres.secrets` (mode `0600`). `hale dna run` and `hale dna dev` refuse to start if any drawn secret is missing:
 
 ```text
 hale dna run: the organism's secrets are not all in the vault: … (`hale dna upgrade` draws them; `hale dna secrets` lists them); nothing starts without them

@@ -125,7 +125,9 @@ fn candidates_verb(
 // the body the driver composed, exactly at 0, whose digest must be the
 // identity the driver pinned in hale.toml; and `record.key`, the public half
 // of the record's key, which every row the organism's parts write is signed
-// with. Its Ledger is memory's from the start: no row says so.
+// with: its Ed25519 key and the Ed25519 + ML-DSA-65 composite key, so the
+// record is signed with the composite from its first row. Its Ledger is
+// memory's from the start: no row says so.
 // Answers the identity and the key.
 fn record_genesis_verb(root: String, body: String) -> Answer {
     if len(body) == 0 { return fail("record-genesis: the genesis row's body"); }
@@ -154,17 +156,30 @@ fn record_genesis_verb(root: String, body: String) -> Answer {
                 + j.last_error(),
         );
     }
-    let k = std::json::Builder { };
-    k.begin_object();
-    k.string_field("key", key.public());
-    k.end_object();
-    let kr = j.append_as(1, "record.key", "record", k.result(), "dna", true);
+    let kr = j.append_as(1, "record.key", "record", dna::record_key_body(key), "dna", true);
     if !kr.ok {
         return fail(
             "record-genesis: memory refused the record's key (" + kr.error + "): " + j.last_error(),
         );
     }
     return answer("record " + id + " (record.genesis; record.key " + key.public()[0..12] + "…)\n");
+}
+
+// `record-key`: `hale dna upgrade`'s step for a record from before the
+// composite key (spec/crypto.md § Hybrids). A record whose key rows declare
+// no composite key gets a `record.key` row that does, signed `ed25519:` by
+// the key it already names; its own rows are signed with the composite from
+// then on. Answers `kept`, `declared`, or `none: <why>`.
+fn record_key_verb(root: String) -> Answer {
+    let id = record_identity(root);
+    if len(id) == 0 { return answer("none: hale.toml pins no record\n"); }
+    let j = dna::RecordJournal { repo: root, author: "dna" };
+    if j.revision() == 0 {
+        return answer("none: the record could not be read from memory: " + j.last_error() + "\n");
+    }
+    let r = dna::declare_hybrid_key(j, dna::schema_for(id));
+    if r == "kept" || r == "declared" { return answer(r + "\n"); }
+    return answer("none: " + r + "\n");
 }
 
 // The record's head, or `none`: the driver asks before it seeds.

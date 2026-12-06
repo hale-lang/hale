@@ -142,15 +142,36 @@ pub(crate) fn run_fleet(rest: &[String]) -> ExitCode {
     let sub = rest.first().map(String::as_str);
     match sub {
         Some("keygen") => {
-            let Some(prefix) = rest.get(1) else {
-                eprintln!("hale fleet keygen <prefix>   write <prefix>.pem + <prefix>.pub.pem");
+            const USAGE: &str = "hale fleet keygen <prefix> [--alg mldsa65|es256]   write <prefix>.pem + <prefix>.pub.pem (default mldsa65)";
+            let mut prefix: Option<&String> = None;
+            let mut alg = sign::Alg::MlDsa65;
+            let mut args = rest[1..].iter();
+            while let Some(a) = args.next() {
+                if a == "--alg" {
+                    match args.next().map(String::as_str).and_then(sign::Alg::parse) {
+                        Some(x) => alg = x,
+                        None => {
+                            eprintln!("--alg takes mldsa65 or es256\n{USAGE}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else if prefix.is_none() && !a.starts_with("--") {
+                    prefix = Some(a);
+                } else {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            }
+            let Some(prefix) = prefix else {
+                eprintln!("{USAGE}");
                 return ExitCode::from(2);
             };
-            return match sign::keygen(Path::new(prefix)) {
+            return match sign::keygen(Path::new(prefix), alg) {
                 Ok(key_id) => {
                     println!(
                         "ok: {prefix}.pem (private, 0600) and \
-                         {prefix}.pub.pem — key_id {key_id}"
+                         {prefix}.pub.pem — {} key_id {key_id}",
+                        alg.name()
                     );
                     ExitCode::SUCCESS
                 }
@@ -164,7 +185,7 @@ pub(crate) fn run_fleet(rest: &[String]) -> ExitCode {
             let (seed, key) = match (rest.get(1), rest.get(2), rest.get(3)) {
                 (Some(f), Some(flag), Some(k)) if flag == "--key" => (f, k),
                 _ => {
-                    eprintln!("hale fleet sign <fleet seed> --key <priv.pem>   sign the fleet's deployment rows (ES256)");
+                    eprintln!("hale fleet sign <fleet seed> --key <priv.pem>   sign the fleet's deployment rows (the key's algorithm: ML-DSA-65 or ES256)");
                     return ExitCode::from(2);
                 }
             };
@@ -174,8 +195,8 @@ pub(crate) fn run_fleet(rest: &[String]) -> ExitCode {
             };
             let sig = rows.signature_path();
             return match sign::sign(rows.export().as_bytes(), &sig, Path::new(key)) {
-                Ok(key_id) => {
-                    println!("ok: {} — key_id {}", sig.display(), key_id);
+                Ok((alg, key_id)) => {
+                    println!("ok: {} — {} key_id {}", sig.display(), alg.name(), key_id);
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
@@ -375,11 +396,13 @@ hale fleet check [fleet seed]   derive the deployment rows, compose and check
 hale fleet dump   <fleet seed>  write the fleet artifact
 hale fleet export <fleet seed>  write the deployment rows as the plan document
 hale fleet sign   <fleet seed> --key K   sign the rows (fleet.sig beside the seed)
-hale fleet keygen <prefix>      ES256 keypair for signing
+hale fleet keygen <prefix>      keypair for signing: ML-DSA-65
+                                 (--alg es256: an ES256 one)
 
 check/dump take --trust <pub.pem> (repeatable): with
 trust roots declared, the rows must carry a signature
-under one of them.
+under one of them, checked against the keys of its own
+algorithm.
 
 A fleet seed declares `fleet locus NAME { … }`: its
 INSTANCES (other seeds' mains), their placement

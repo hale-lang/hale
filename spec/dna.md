@@ -196,7 +196,25 @@ once, and the receiver keeps one in memory whenever it arrived; a
 delivery that cannot reach the peer records nothing and says to deliver
 again; **authorship** — every envelope is signed
 with the sending record's own key, and a receiver admits one only under
-a connection that pinned that key; **the disclosure scope** is the
+a connection that holds that key, or holds the Ed25519 key that is
+its Ed25519 half (the sender's record took up the composite key after
+the connection was made; a connection that holds a composite key never
+admits an Ed25519 one). A sender signs for the peer as the connection
+holds the peer's key: with the composite once it holds the peer's
+composite key, and twice while it holds only its Ed25519 key — an
+`ed25519:` `sig` under `key`, which an older toolchain admits under the
+exact key it pinned, and a `hybrid:` `hybrid_sig` under `hybrid_key`,
+from which a receiver on this toolchain takes the composite key (both
+must hold). When a connection that holds a peer's Ed25519 key admits a
+line from it signed with the composite key whose Ed25519 half that is,
+the record appends `connection.peer_key {peer, peer_key}` (`handoff
+accept`, `handoff sync`) before anything the line says is recorded,
+settled or answered: when the record does not take it, `handoff accept`
+fails with nothing recorded or answered, and `handoff sync` stops that
+connection's acceptances (none is checked under the old key), so the
+next run takes the line again from the start; the connection holds that composite key from
+then on, and only a key that answers the one it holds moves it, so it
+never goes back to the Ed25519 key; **the disclosure scope** is the
 connection's classes, checked before anything is delivered and again
 before anything is admitted; **settlement only on the receiver's
 acceptance** — the origin's task moves to `transfer_accepted` when the
@@ -428,8 +446,10 @@ sync.
   `record.genesis {genome, nonce}` (the genome's root commit, and a
   nonce so two projects made alike are two records), pins its digest in
   `hale.toml` (`[dna] record`), provisions memory (the record's Ledger
-  with it), and appends it at 0, then `record.key {key}` (the public
-  half of the record's key). A clone whose history does not
+  with it), and appends it at 0, then `record.key {key, hybrid}` (the
+  public half of the record's key: its Ed25519 key, hex, and its
+  Ed25519 + ML-DSA-65 composite key, `hybrid:<ed25519 hex>.<ml-dsa-65
+  hex>`, whose Ed25519 half is `key`). A clone whose history does not
   hold the genome a record was born on does not open it (the
   `hale.toml` naming it was copied from another project).
 - **The rows are read through the toolchain.** `hale dna record-rows
@@ -453,8 +473,41 @@ sync.
   only a wedged memory reaches; an exact append is one attempt.
 - **Every row is signed as its writer signs.** The organism's parts
   (`dna`, `spine`, `host`, a node, a leg …) sign with the record's key
-  (Ed25519, in the vault as `dna-exchange-<schema>`, never leaving the
-  credential) over `hale-dna-row` + NUL + the digest; a person signs
+  (in the vault as `dna-exchange-<schema>`, never leaving the
+  credential) over `hale-dna-row` + NUL + the digest: the Ed25519 +
+  ML-DSA-65 composite (`hybrid:<ed25519 hex>.<ml-dsa-65 hex>`,
+  spec/crypto.md § Hybrids) once the record's key rows establish its
+  composite key, and `ed25519:<hex>` before. **The keys a record's
+  rows establish**, oldest row first: the first `record.genesis` or
+  `record.key` row naming a key, while the record names none, counts
+  as it stands (its `key`, and its `hybrid` when that is a composite
+  key whose Ed25519 half is `key`). After it, a key row counts only
+  when it is written by the organism (no person author), names the
+  Ed25519 key already established, and is signed as the record's own
+  rows are under the keys established before it (`ed25519:` by the
+  Ed25519 key while no composite key is, `hybrid:` by the composite
+  key once one is); such a row may declare the composite key. An
+  unsigned row, a person's, one signed by another key or one naming
+  another key moves nothing, so a declaration nobody holding the
+  record's key wrote changes neither which rows verify nor how the
+  writer signs. Readers and the writer hold the record to this one
+  rule (`record_keys_step`). A new record declares the composite key
+  at birth, so all of its rows are composite. A record born before the
+  composite declares it at `hale dna upgrade`: one `record.key {key,
+  hybrid}` row, appended by `dna` and signed `ed25519:` by the key the
+  record already names, unless a declaration that counts is there
+  already. An `ed25519:` row of the organism's verifies under the
+  record's Ed25519 key when it is at or before the row that
+  established the composite key, forever; one after it is refused (unverified,
+  admitted nowhere a verified signature is required, and never written
+  by the toolchain); a `hybrid:` row verifies under the record's
+  composite key, both halves. The two keys are one secret's: the
+  Ed25519 seed is the SHA-256 of the vault's value, as it always was, so
+  an older record's key is its composite key's Ed25519 half, and
+  ML-DSA-65's ξ is HMAC-SHA256 keyed by it over `hale record ml-dsa-65
+  v1` (`std::secret::Credential.sign_hybrid`); the value is drawn as 32
+  random bytes (64 hex characters), and one an earlier toolchain drew at
+  16 is read as it is. A person signs
   with their own ssh key (`ssh-keygen -Y sign -n hale-dna-record`, the
   key git's `user.signingkey` names under `gpg.format ssh`), and is
   unsigned with none configured. Under `dna.trust = signed` a person's
@@ -714,16 +767,29 @@ sync.
   separate record, and a connection is its only path; nothing selective
   leaves a record by sync.
   - **The card.** Every record publishes a card on its nerves:
-    `{identity, genome, key}` — its identity, its genome's root commit
-    and the ed25519 public key its envelopes are signed with — signed by
-    that key, the one message of `exchange.<org>.card` in its exchange
+    `{identity, genome, key, hybrid}` — its identity, its genome's root
+    commit, its Ed25519 key (hex) and its composite key
+    (`hybrid:<ed25519 hex>.<ml-dsa-65 hex>`) — signed twice: the line
+    carries `key` and an `ed25519:` `sig`, as an older toolchain's card
+    did and an older toolchain reads it (pinning the Ed25519 key), then
+    `hybrid_key` and a `hybrid:` `hybrid_sig` over the same text. A
+    reader on this toolchain requires both signatures to hold, under keys
+    that belong together (the composite key's Ed25519 half is `key`),
+    and pins the composite key; a card (or any line) that declares a
+    composite key, in its text's `hybrid` or a `hybrid_key`, is refused
+    unless its composite signature holds under it, so it never pins a
+    weaker key than it declares; a card an older toolchain published
+    (`{identity, genome, key}`, `ed25519:` alone) pins its Ed25519 key.
+    It is the one message of `exchange.<org>.card` in its exchange
     stream (`DNA_<ID>_EXCHANGE` over `exchange.<org>.>`). `hale dna
     nerves migrate` creates the stream, its inbox consumer (`exchange`,
     over `exchange.<org>.in.>`) and the card, purging the one before.
-    The key's seed is the SHA-256 of the vault's `dna-exchange-<org>`,
-    drawn by the graft and `upgrade` like the organism's other secrets; it signs
-    through `std::secret::Credential.sign_ed25519`, so neither the secret
-    nor the seed leaves the vault's credential. The record is the signer
+    The key is the vault's `dna-exchange-<org>` (32 random bytes, hex),
+    drawn by the graft and `upgrade` like the organism's other secrets:
+    the Ed25519 half's seed is its SHA-256, ML-DSA-65's ξ an HMAC of it
+    (**The record**). It signs through
+    `std::secret::Credential.sign_hybrid` and `sign_ed25519`, so neither the secret nor a
+    seed leaves the vault's credential. The record is the signer
     (a record-to-record act); the person who acted is named in the
     envelope.
   - **Connecting.** `hale dna connect <nerves-url> --record <identity>
@@ -807,11 +873,15 @@ sync.
     `handoff accept`, `handoff sync`) first drain its inbox into memory:
     each envelope addressed to this record, from the sender its subject
     names, whose signature holds under the key it carries, is kept once
-    by its sender, its id and the key that signed it in `exchange_rows`
+    by its sender, its id and the key that signed it (a composite key
+    by `sha256:` and its SHA-256's hex, past what an index entry holds)
+    in `exchange_rows`
     through `exchange_keep` (insert-only; memory schema 9), and
     acknowledged; anything else is acknowledged and refused. An envelope
     claiming a record this one has a live connection to, signed with any
-    key but the one that connection pinned, is acknowledged and dropped
+    key but the one that connection holds (or the composite key whose
+    Ed25519 half it holds; a line signed twice is signed with its
+    composite key), is acknowledged and dropped
     unkept, and the drain says so on stderr; one from a record not yet
     connected is kept beside any other claiming the same id, so a
     forgery never takes the place of the sender's own envelope, and only
@@ -826,7 +896,10 @@ sync.
     lineage, purpose and fact) and delivers an `accepted` envelope into
     the origin's inbox; accepting it again delivers that envelope again.
     `hale dna handoff sync` admits, for every connection in force, each
-    acceptance the other record sent — under the pinned key — once, as `handoff.accepted_by_peer` and, for a Task,
+    acceptance the other record sent — under the pinned key, each checked
+    under the key the acceptances before it left (one that moved the
+    connection to the peer's composite key refuses an Ed25519-only one
+    after it) — once, as `handoff.accepted_by_peer` and, for a Task,
     `task.transfer_accepted`, each row checked on its own, so a crash
     between the two is completed at the next sync rather than
     suppressing it (#637). The Task settles only then, the rule
@@ -6403,6 +6476,7 @@ secret, by its vault name, and never creates one.
 | `postgres-owner-<id>`, when the organism has a memory allocation | drawn | the memory allocation's superuser in the local habitat |
 | `nats-<org>-<role>`, for `owner spine head reflexes` | drawn | the nerves' accounts (**The nerves**) |
 | `nats-<org>-app-<name>`, while the record attaches the application | drawn | the application's broker account (**The application's account**) |
+| `dna-exchange-<org>` | drawn (64 hex characters) | the record's key: the seed of its composite key, what its organism's rows, its card and its envelopes are signed with (**The record**) |
 | `oidc-client-<dna.oidc.client>` (`dna-local` when unset) | drawn for an issuer on the loopback, else a slot | the head's OIDC client |
 | `oidc-service-<service>`, per `dna.oidc.service` | drawn | a service client (**The principal source**) |
 | `forge-token` | slot | the forge's token: with none, nothing is done at the forge, never as `gh`'s own login |
@@ -6414,7 +6488,8 @@ secret, by its vault name, and never creates one.
 | `secret-<org>-<name>--<organism>`, per tenant of a models provider | drawn (a family) | a tenant's key at the habitat's models, the provider's `key` family (**The habitat's models**) |
 
 - **Drawn or a slot.** A secret the organism owns the value of is drawn
-  from urandom (32 hex characters) into the vault when the vault lacks
+  from urandom (32 hex characters; the record's key 64, the 32 bytes its
+  composite key is made from) into the vault when the vault lacks
   it; the nerves' are drawn anew on every graft and `upgrade`, since
   the server's include is written from the same draw. The habitat's
   allocations read theirs from files written from the same draw as the
