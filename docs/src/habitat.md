@@ -52,6 +52,26 @@ Unlike an application organism that supervises a user-written application heart,
   - The child's chart is at the forge too, as people: every position its chart states, its Board, and every person who holds a position there gets a Forgejo user of its own (a *persona*), with write access to the child's repository, an avatar drawn from its name, and its own token in the habitat's vault (`forgejo-<key>-<position>`, `forgejo-<key>-board`, `forgejo-person-<member>`). A position's user is named for the organism and the position (`shop-<key>-dev`, `shop-<key>-api_dev` for `api/dev`); a person's is their member name, one user however many organisms they belong to. The graft makes them, and every `hale habitat apply` keeps them in step with the chart: a new position gets its persona, a retired or closed one loses it, and a person's user goes once no chart has them. A second apply changes nothing, and `hale habitat status` shows how many personas each organism has.
 - **Deployment and Reflexes:** For habitat-scoped applications, the habitat elaborates placement declarations into container manifests or Compose configurations, applies them using habitat-held credentials, monitors child readiness, capacity, metrics, and logs, and restarts or rescales child bodies via reflexes.
 
+### The Habitat's Own TLS
+
+The habitat is its own certificate authority. The first `hale habitat up` makes it (an existing habitat gets one at its next `up`) and says where it is:
+
+```text
+tls     the habitat's certificate authority made at ~/.local/share/hale/habitat/local/tls/ca.pem (its key beside it, 0600); its servers speak TLS 1.3 with certificates it issued
+trust   a client verifies against it: psql "…sslmode=verify-full sslrootcert=…/tls/ca.pem"; a browser trusts it when the CA file is imported as an authority (this machine's trust store is never touched)
+```
+
+`hale habitat tls` prints the same two lines again. Every memory and nerves server the habitat runs gets a certificate from that CA, valid for a year and renewed by `up`, `apply` or an upgrade once it is within thirty days of its end, and speaks TLS 1.3 and nothing else: a plain connection is refused. Memory is Postgres 18 on OpenSSL 3.5 and the nerves are NATS, and both offer the hybrid post-quantum key exchange `X25519MLKEM768` first, so a client whose TLS library has it (OpenSSL from 3.5, Go from 1.24) gets a post-quantum session; an older one gets X25519. The CA and its certificates sign with ECDSA P-256, which every client verifies.
+
+Every DSN and URL the habitat hands out names the CA, so the habitat's own processes and a person's tools verify the servers the same way:
+
+```text
+postgres://dna@127.0.0.1:17123/dna?sslmode=verify-full&sslrootcert=~/.local/share/hale/habitat/local/tls/ca.pem&vault=postgres-owner-…
+tls://127.0.0.1:18456?ca=~/.local/share/hale/habitat/local/tls/ca.pem
+```
+
+An organism's own services that use the habitat's database or broker get the CA mounted at `/etc/hale/ca.d/ca.pem` (`HALE_DNA_TLS_CA`), and `SSL_CERT_DIR` adds it to their system's trust, so an OpenSSL or Go client of theirs verifies the servers without being changed. A memory allocation made before the habitat had TLS stays on its Postgres 16 (its data cannot cross a major version without a dump): it speaks TLS 1.3 too, but over P-256, since Postgres 16 cannot offer the hybrid group. The forge, the head and the face move to TLS next.
+
 ---
 
 ## Hosts, Placement Providers, and Saplings

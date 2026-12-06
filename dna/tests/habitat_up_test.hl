@@ -377,7 +377,8 @@ fn main() {
     let role = dna::heart_role(kkey);
     let c = dna::pq_conn(
         dna::parse_dsn(
-            "postgres://" + role + "@" + hp + "/" + role + "?sslmode=disable&vault="
+            "postgres://" + role + "@" + hp + "/" + role + "?" + dna::habitat_tls_dsn_query()
+                + "&vault="
                 + dna::role_vault_name(role),
         ),
     );

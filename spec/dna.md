@@ -247,7 +247,12 @@ host's tick (**The spine**, below).
   carries no password: it names the entry,
   `postgres://<role>@host:port/db?sslmode=…&vault=postgres-<role>`, and
   the connection reveals it into its SCRAM exchange's `@secret`
-  parameter, in the one statement that uses it (GH #989). The owner's
+  parameter, in the one statement that uses it (GH #989). A DSN of a
+  memory allocation in the local habitat says
+  `sslmode=verify-full&sslrootcert=<habitat>/tls/ca.pem`: the server
+  speaks TLS alone, with a leaf of the habitat's CA (spec/habitat.md,
+  The habitat's TLS), and a role's DSN made from it carries the same
+  words. The owner's
   DSN of the organism's memory allocation in the local habitat names
   `postgres-owner-<id>` the same way (**The local habitat holds the
   organism's infrastructure**, below). An operator's DSN with a
@@ -1381,7 +1386,9 @@ sync.
   owner's URL (`HALE_DNA_NATS_URL_OWNER`, or the organism's nerves
   allocation in the local habitat, brought up) and print
   `HALE_DNA_NATS_ORG`, one `HALE_DNA_NATS_URL_<ROLE>` per role —
-  `nats://host:port` alone — and `HALE_DNA_NATS_VAULT_REFLEXES`, and for
+  `nats://host:port` alone, or for a nerves allocation in the local
+  habitat `tls://host:port?ca=<habitat>/tls/ca.pem` (it speaks TLS alone,
+  verified against the habitat's CA) — and `HALE_DNA_NATS_VAULT_REFLEXES`, and for
   the attached application `HALE_DNA_NATS_USER_APP` and
   `HALE_DNA_NATS_VAULT_APP`: the users and vault names a program that is
   not the host presents (GH #1653). `hale dna nerves urls [dir]` prints
@@ -7583,13 +7590,13 @@ otherwise.
 | `HALE_DNA_OIDC_ISSUER=<url>` | set by `hale dna dev` | The attach handover: the OIDC issuer the heart's service client asks (`dna.oidc.issuer`, `http://127.0.0.1:8794` by default). |
 | `HALE_DNA_OIDC_CLIENT=<id>` | set by `hale dna dev` | The attach handover: the heart's service client id, mapped at graft as `dna.oidc.service <id>=<id>`. |
 | `HALE_DNA_OIDC_CLIENT_VAULT=<slot>` | set by `hale dna dev` | The attach handover: the vault slot holding the service client's secret (`oidc-service-<id>`), never the secret. |
-| `HALE_DNA_BROKER_URL=<url>` | set for a heart the habitat allocated `broker` | The attach handover: the organism's nerves server, with no credential. An organism's own compose services on the habitat's machine are handed `nats://hale-broker:4222`, the server on their roles network (spec/habitat.md, The handover). |
+| `HALE_DNA_BROKER_URL=<url>` | set for a heart the habitat allocated `broker` | The attach handover: the organism's nerves server, with no credential. An organism's own compose services on the habitat's machine are handed `tls://hale-broker:4222`, the server on their roles network, which speaks TLS alone and which they verify against the habitat's CA (spec/habitat.md, The handover; The habitat's TLS). |
 | `HALE_DNA_BROKER_USER=<user>` | set for a heart the habitat allocated `broker` | The attach handover: the heart's broker user, `heart-<id>`. |
 | `HALE_DNA_BROKER_VAULT=<slot>` | set for a heart the habitat allocated `broker` | The attach handover: the vault slot of the broker user's password, `nats-<org>-heart`. |
 | `HALE_DNA_BROKER_SUBJECTS=<subjects>` | set for a heart the habitat allocated `broker` | The attach handover: the heart's own subject space, `heart.<id>.>`. |
 | `HALE_DNA_BROKER_NODE_USER=<user>` | set for a heart the habitat allocated `broker` | The attach handover: the user the heart's nodes connect as, `heart-<id>-node`. |
 | `HALE_DNA_BROKER_NODE_VAULT=<slot>` | set for a heart the habitat allocated `broker` | The attach handover: the vault slot of the nodes' broker password, `nats-<org>-heart-node`, which the heart passes a node at enrollment. |
-| `HALE_DNA_BROKER_NODE_URL=<url>` | handed an organism's own compose services the habitat provides `broker` on its own machine | Where the heart's nodes dial the broker: `nats://127.0.0.1:<port>`, the nerves server as it is published on the habitat's machine, which a node running there reaches (the `HALE_DNA_BROKER_URL` its services are handed names the server on their roles network, which no node is on). A node on another machine is handed nothing it reaches yet (spec/habitat.md, The handover). |
+| `HALE_DNA_BROKER_NODE_URL=<url>` | handed an organism's own compose services the habitat provides `broker` on its own machine | Where the heart's nodes dial the broker: `tls://127.0.0.1:<port>?ca=<habitat>/tls/ca.pem`, the nerves server as it is published on the habitat's machine, which a node running there reaches (the `HALE_DNA_BROKER_URL` its services are handed names the server on their roles network, which no node is on). A node on another machine is handed nothing it reaches yet (spec/habitat.md, The handover). |
 | `HALE_DNA_HABITAT=<dir>` | `${XDG_DATA_HOME:-~/.local/share}/hale/habitat/local` | The local habitat's directory, named outright (GH #1653): a test's or a DNA suite slice's habitat; the developer's stays the default. A test never inherits it: `hale test` sets each file's to the habitat beside its vault, and the CLI tests' `hale()` its process's, whatever the caller exported. |
 | `HALE_HABITAT=<name>` | unset (the current habitat, else `local`) | The habitat a `hale habitat` or `hale dna` verb acts on, by name (GH #1758, `spec/habitat.md` § What the habitat is): its directory `${XDG_DATA_HOME:-~/.local/share}/hale/habitat/<name>`, or `local` when the habitat of that name lives there. `--habitat <name>` on any verb sets it for the command and everything it runs. `HALE_DNA_HABITAT` wins over it; it wins over the current habitat (`hale habitat use`). |
 | `HALE_HABITAT_IMAGE=<tag>` | built from `Dockerfile` and `hale.pin` | An existing local docker image for the habitat's `body` and `face` compose services, skipping the `Dockerfile` build (`--image <tag>` on `hale habitat up` takes precedence). `hale habitat image build [<checkout>]` builds it once from a local checkout and `hale test` and the DNA suite pass its tag to fixture children. |

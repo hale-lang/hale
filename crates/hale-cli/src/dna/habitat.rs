@@ -50,6 +50,8 @@ mod placements;
 
 #[path = "habitat_models.rs"]
 mod models;
+#[path = "habitat_tls.rs"]
+pub(crate) mod tls;
 #[path = "upgrade.rs"]
 mod upgrade;
 #[path = "bodies.rs"]
@@ -143,6 +145,7 @@ pub(crate) fn usage_text() -> &'static str {
        hale habitat migrate [organism]
        hale habitat sweep <root> | --test-vaults [<root>]
        hale habitat resolve <name>
+       hale habitat tls
 
 Every verb of `hale habitat` and `hale dna` takes `--habitat <name>` (or
 HALE_HABITAT=<name>): the habitat it acts on, in place of the current one.
@@ -511,6 +514,13 @@ resolve <name>       the first IPv4 address <name> resolves to on this
                      machine: what a compose project placed on that host is
                      handed as HALE_DNA_HOST_LISTEN. Exit 1 when it resolves
                      to none.
+tls                  the habitat's certificate authority: where it is
+                     (<habitat>/tls/ca.pem, its key beside it, 0600) and
+                     how a client or a browser trusts it. `up` makes it the
+                     first time; each server the habitat runs (memory,
+                     nerves) speaks TLS 1.3 with a leaf it issued, valid a
+                     year and issued again by `up`, `apply` and `upgrade`
+                     within thirty days of its end.
 sweep <root>         take down every compose project run from under <root>,
                      a test's habitat, or named by a directory under it (a
                      host's `.hale/habitat/<project>`, a habitat born
@@ -603,6 +613,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         Some("migrate") => migrate(args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))),
         Some("up") => up(&args[1..]),
         Some("image") => image_cmd(&args[1..]),
+        Some("tls") => tls::cmd(Path::new(&local_habitat_dir()), &args[1..]),
         Some("graft") => graft(&args[1..]),
         Some("handover") => {
             let dir = args.get(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -2667,6 +2678,11 @@ fn place(genome: &Path, backends: &str) -> Result<(), String> {
 fn bring_up(backends: &str, name: &str, with_body: bool) -> Result<Vec<String>, String> {
     let genome = genome_dir();
     let mut out = vec![format!("habitat local at {}{} (compose project {}; {backends} backends)", local_habitat_dir(), habitat_dir_named_by(), local_habitat_project())];
+    // its certificate authority, made the first time (an existing habitat
+    // gets one at its next `up`): every server of its own speaks TLS with a
+    // leaf it issued, each written as the server's files are
+    std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
+    out.extend(tls::ensure_for_up(Path::new(&local_habitat_dir()))?);
     // born whole once its identity is pinned and no birth is pending: a
     // birth that stopped part way left its steps in `birth.pending`, and is
     // resumed from them (memory that is merely down is never mistaken for

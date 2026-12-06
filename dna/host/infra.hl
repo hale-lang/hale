@@ -243,7 +243,8 @@ locus ReferenceInfrastructure {
         // connection presents it in its handshake
         return dna::Database {
             present: true,
-            dsn: "postgres://dna@" + hp + "/dna?sslmode=disable&vault=" + postgres_owner_vault(key),
+            dsn: "postgres://dna@" + hp + "/dna?" + dna::habitat_tls_dsn_query() + "&vault="
+                + postgres_owner_vault(key),
         };
     }
     // The organism's memory, when its allocation is already up: the owner's
@@ -269,7 +270,7 @@ locus ReferenceInfrastructure {
         }
         return dna::Database {
             present: true,
-            dsn: "postgres://dna@" + hp + "/dna?sslmode=disable&vault="
+            dsn: "postgres://dna@" + hp + "/dna?" + dna::habitat_tls_dsn_query() + "&vault="
                 + postgres_owner_vault(dna::allocation_key(self.root)),
         };
     }
@@ -335,7 +336,7 @@ locus ReferenceInfrastructure {
                 ),
             };
         }
-        return dna::Database { present: true, dsn: "nats://" + hp };
+        return dna::Database { present: true, dsn: dna::habitat_nerves_url(hp) };
     }
     // The organism's nerves if their allocation is up, never brought up from
     // here: its URL, without a user ("" when it is not up).
@@ -343,7 +344,7 @@ locus ReferenceInfrastructure {
         let service = dna::allocation_service(self.root, "nerves");
         if len(service) == 0 || dna::run_tool("docker\ncompose\nversion").code != 0 { return ""; }
         let hp = self.published(service, "4222");
-        return if len(hp) > 0 { "nats://" + hp } else { "" };
+        return if len(hp) > 0 { dna::habitat_nerves_url(hp) } else { "" };
     }
     // The organism's senses' store (GH #988), its allocation brought up when
     // it is not: its read URL.

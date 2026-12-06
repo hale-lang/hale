@@ -84,6 +84,12 @@ locus PgConn {
         // free. Validated at open(); an unknown value is rejected.
         sslmode: String = "prefer";
 
+        // sslrootcert — a PEM file of the certificates the server is
+        // verified against (libpq's `sslrootcert`), in place of the system
+        // trust store: a habitat's servers present leaves of the habitat's
+        // own CA. "" = the system's. Read only when TLS is negotiated.
+        sslrootcert: String = "";
+
         // connect_timeout_ms — the bound on one dial's TCP connect, in
         // milliseconds (libpq's `connect_timeout`, in its unit of ours).
         // A server that neither accepts nor refuses (an address that drops
@@ -384,7 +390,12 @@ locus PgConn {
         let outcome = classify_ssl_reply(b, self.sslmode);
         if outcome == "upgrade" {
             let verify = sslmode_verify(self.sslmode);
-            let handle = std::io::tls::upgrade(self.sock, self.host, verify)
+            let handle = std::io::tls::upgrade_with(
+                self.sock,
+                self.host,
+                verify,
+                std::io::tls::Options { ca_file: self.sslrootcert },
+            )
             or __on_upgrade_fail(err);
             if handle < 0 {
                 // Handshake failed. std::io::tls::upgrade owns its own SSL

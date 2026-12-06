@@ -179,18 +179,20 @@ fn role_dsn(owner: Dsn, role: String) -> Dsn {
         port: owner.port,
         database: owner.database,
         sslmode: owner.sslmode,
+        sslrootcert: owner.sslrootcert,
     };
 }
 
 // A DSN as text: one that names a vault entry carries no password, only
 // the entry's name (`&vault=`); an operator's carries the one it was given.
 fn dsn_text(d: Dsn) -> String {
+    let root = if len(d.sslrootcert) > 0 { "&sslrootcert=" + d.sslrootcert } else { "" };
     if len(d.vault) > 0 {
         return "postgres://" + d.user + "@" + d.host + ":" + to_string(d.port) + "/" + d.database
-            + "?sslmode=" + d.sslmode + "&vault=" + d.vault;
+            + "?sslmode=" + d.sslmode + root + "&vault=" + d.vault;
     }
     return "postgres://" + d.user + ":" + d.password + "@" + d.host + ":" + to_string(d.port) + "/"
-        + d.database + "?sslmode=" + d.sslmode;
+        + d.database + "?sslmode=" + d.sslmode + root;
 }
 
 fn knowledge_ddl() -> String {
@@ -683,6 +685,7 @@ fn migrate_for(owner: Dsn, record_id: String, owners: String) -> Migrated {
         vault: owner.vault,
         database: owner.database,
         sslmode: owner.sslmode,
+        sslrootcert: owner.sslrootcert,
     };
     let st = c.open();
     if !st.ok { return Migrated { why: "open: " + st.err.kind + " " + st.err.detail }; }
@@ -923,6 +926,7 @@ fn dial_from_env(c: pq::PgConn, env_name: String) -> String {
     c.vault = d.vault;
     c.database = d.database;
     c.sslmode = d.sslmode;
+    c.sslrootcert = d.sslrootcert;
     return "";
 }
 
@@ -1007,6 +1011,7 @@ fn heart_dsn(owner: Dsn, key: String) -> HeartDatabase {
         port: owner.port,
         database: role,
         sslmode: owner.sslmode,
+        sslrootcert: owner.sslrootcert,
     };
     return HeartDatabase { ok: true, dsn: dsn_text(d), slot: role_vault_name(role) };
 }

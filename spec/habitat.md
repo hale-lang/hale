@@ -2186,6 +2186,90 @@ Chosen at the habitat's birth and kept.
   configuration of the operator's NATS (`broker`) is refused at graft on
   `operator` backends.
 
+## The habitat's TLS
+
+**The habitat has a certificate authority of its own, and its memory and
+its nerves speak TLS alone.** `hale habitat up` makes the CA the first time
+(an existing habitat gets one at its next `up`): `<habitat>/tls/ca.pem`, its
+certificate, and `<habitat>/tls/ca.key`, its private key (mode 600, in the
+habitat's directory beside its other secrets' files, never in a vault or a
+checkout), an ECDSA P-256 key signing with SHA-256, valid ten years and not
+renewed. P-256 because every client the habitat has verifies it: an
+OpenSSL 3.0 on a host, Go's crypto/x509, Postgres, a browser (browsers
+refuse Ed25519 certificates; Go and Postgres's OpenSSL before 3.5 refuse
+ML-DSA ones). The post-quantum part of the habitat's TLS is its key
+exchange, not its signatures. `<habitat>/tls/ca.d` holds the same
+certificate under its subject hash, for `SSL_CERT_DIR` (below). `up` prints
+where the CA is and how to trust it; `hale habitat tls` prints the same.
+
+Each server of an allocation is issued a leaf of the CA when its
+allocation's files are written (`hale habitat tls issue`, which the
+habitat's own code runs), into the allocation's `tls/<role>/`: `cert.pem`,
+`key.pem` (mode 600), a copy of `ca.pem`, and `issued`, the state that says
+when it falls due. A leaf is ECDSA P-256, valid a year, a server's
+(`serverAuth`, not a CA), and names what its clients dial: the compose
+service (`memory-<id>`, `nerves-<id>`), the alias an organism's services
+reach it by on their roles network (`hale-database`, `hale-broker`),
+`localhost`, `127.0.0.1`, `::1`, `host.docker.internal` (a habitat service
+on macOS reaches the loopback there), and the address of the host the
+allocation is placed on when that is another machine. Nothing a process's
+environment moves is on the list, so every process asks for the same leaf.
+It is issued again when it comes within thirty days of its end, when the
+names it is asked for change, or when it no longer chains to the habitat's
+CA, whenever the files are written again (`up`, `apply`, an upgrade, a
+migration); its serial labels its service (`hale.tls`), so a leaf issued
+again changes the service's definition and compose recreates it, reading
+the new one. Its directory travels with the allocation to a host it is
+placed on.
+
+- **Memory.** A new allocation's memory is Postgres 18 on Debian trixie
+  (`pgvector/pgvector:pg18-trixie`, OpenSSL 3.5), its volume at
+  `/var/lib/postgresql`. It runs with `ssl=on`,
+  `ssl_min_protocol_version=TLSv1.3` and
+  `ssl_groups=X25519MLKEM768:X25519:prime256v1`, so a client on an OpenSSL
+  from 3.5 negotiates the hybrid post-quantum `X25519MLKEM768`, and an
+  older one X25519. Its entrypoint copies the leaf's key to where the
+  server's own user owns it (Postgres reads only a key of its own) and
+  writes its host-based authentication: TCP over TLS alone (`hostssl`,
+  SCRAM), the container's own socket trusted (the habitat's `psql` inside
+  it). A plain TCP connection is refused (`no pg_hba.conf entry ... no
+  encryption`). A memory allocation made before the habitat's TLS keeps its
+  Postgres 16 (`pgvector/pgvector:pg16`, OpenSSL 3.0): a data directory
+  moves across a major version only by a dump or `pg_upgrade`, which the
+  habitat does not do yet. It gets the same TLS, 1.3 alone and plain
+  refused, over P-256 (Postgres 16 names one curve, `ssl_ecdh_curve`, and
+  its OpenSSL has no ML-KEM).
+- **Nerves.** The nerves server's `nats.conf` carries a `tls` block: the
+  leaf, `min_version: "1.3"`, and `curve_preferences` `X25519MLKEM768`,
+  `X25519`, `CurveP256` (NATS is Go: from 1.24 it speaks the hybrid). A
+  server's INFO says `tls_required`, and a client that sends anything
+  before its handshake is refused: the server reads it as a broken handshake
+  and closes the connection, answering nothing. A
+  configuration written before the habitat's TLS gains the block when the
+  allocation's files are next written.
+
+**Every client of the habitat's verifies the server against the CA.** A
+DSN of a server of the habitat's says `sslmode=verify-full` with the CA as
+its `sslrootcert` (`postgres://dna@127.0.0.1:<port>/dna?sslmode=verify-full&sslrootcert=<habitat>/tls/ca.pem&vault=…`),
+the libpq parameters, so a person's `psql` takes it as it is; a nerves URL
+is `tls://127.0.0.1:<port>?ca=<habitat>/tls/ca.pem` (pond's NATS client
+reads `?ca=`; the CA is the habitat's path, which its body and face mount
+at the same path). A client that does not trust the CA is refused at the
+handshake, and so is one that names another host. An organism's own
+services on the roles network (The handover) have the CA's hashed
+directory mounted at `/etc/hale/ca.d` and `SSL_CERT_DIR=/etc/ssl/certs:/etc/hale/ca.d`,
+which adds the habitat's CA to the system's for OpenSSL and Go without
+replacing the system's bundle, so a client of theirs verifies the servers
+unchanged; the file itself is `HALE_DNA_TLS_CA` (`/etc/hale/ca.d/ca.pem`),
+their DSN's `sslrootcert`. An operator's backends (`--backends operator`)
+are the operator's own, their DSN and URL as given.
+
+A person trusts the CA by its file: `psql "…sslmode=verify-full
+sslrootcert=<habitat>/tls/ca.pem"`, or a browser told to trust it as an
+authority. The habitat never touches the machine's trust store. The
+habitat's other servers (its forge, its head, its face) and Grafana's
+datasources move to TLS in later steps.
+
 ## Graft and `[dna] needs`
 
 The `[dna]` table is read forward-compatibly: a key this toolchain does
@@ -2399,8 +2483,9 @@ same set to the host, which the heart inherits.
 | `HALE_DNA_OIDC_ISSUER` | the issuer (`dna.oidc.issuer`; `http://127.0.0.1:8794` by default) |
 | `HALE_DNA_OIDC_CLIENT` | the heart's service client, mapped in the child's record at graft |
 | `HALE_DNA_OIDC_CLIENT_VAULT` | `oidc-service-<client>`, the slot of its secret |
-| `HALE_DNA_DATABASE_DSN` | for an allocated `database`: a DSN naming the role `heart_<id>` and its vault slot, no password |
-| `HALE_DNA_BROKER_URL`, `_USER`, `_VAULT`, `_SUBJECTS`, `_NODE_USER`, `_NODE_VAULT` | for an allocated `broker`: the nerves server (no credential), the heart's user and its slot, its subject space `heart.<id>.>`, and the nodes' user and slot |
+| `HALE_DNA_DATABASE_DSN` | for an allocated `database`: a DSN naming the role `heart_<id>` and its vault slot, no password, `sslmode=verify-full` against the habitat's CA |
+| `HALE_DNA_BROKER_URL`, `_USER`, `_VAULT`, `_SUBJECTS`, `_NODE_USER`, `_NODE_VAULT` | for an allocated `broker`: the nerves server (no credential; `tls://`), the heart's user and its slot, its subject space `heart.<id>.>`, and the nodes' user and slot |
+| `HALE_DNA_TLS_CA` | for an organism's own services on the roles network: the habitat's CA as they see it (`/etc/hale/ca.d/ca.pem`), beside `SSL_CERT_DIR` naming its directory |
 
 **An organism's own services are handed the heart roles the habitat
 provides them.** For each role its graft had the habitat provide (kept
@@ -2416,12 +2501,15 @@ the server holding each role to it before the services come up, under the
 alias `hale-database` (its memory server) or `hale-broker` (its nerves
 server), and its override joins each of the services to it beside the
 networks they are on (one with a `network_mode` is left alone). So
-`HALE_DNA_DATABASE_DSN` names `hale-database:5432` and
-`HALE_DNA_BROKER_URL` is `nats://hale-broker:4222`. A node of the
+`HALE_DNA_DATABASE_DSN` names `hale-database:5432` (with
+`sslmode=verify-full&sslrootcert=/etc/hale/ca.d/ca.pem`: the servers speak
+TLS alone, The habitat's TLS) and `HALE_DNA_BROKER_URL` is
+`tls://hale-broker:4222`; each service on the network has the habitat's CA
+mounted and named (`SSL_CERT_DIR`, `HALE_DNA_TLS_CA`). A node of the
 application is a process of a machine, on no such network, so the broker's
 services are also handed `HALE_DNA_BROKER_NODE_URL`, the server as it is
-published on the habitat's machine (`nats://127.0.0.1:<port>`), for a node
-there to dial. Each role's vault
+published on the habitat's machine (`tls://127.0.0.1:<port>?ca=<habitat>/tls/ca.pem`),
+for a node there to dial. Each role's vault
 entries (`postgres-heart_<id>`, and the broker's two) are copied into the
 organism's reader vault beside its declared secrets, and `HALE_VAULT_DIR`
 names it, so a service that mounts it reads the passwords the DSN and the
