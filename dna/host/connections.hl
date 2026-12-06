@@ -1098,6 +1098,8 @@ fn handoff_sync_verb(root: String, seed: String, memory: dna::Memory) -> Answer 
     let mine = record_identity(root);
     let x = NatsExchange { root: root, mine: mine, pins: connection_pins(p) };
     let lines = x.received();
+    // where a peer's moved key is kept: one store for the whole sync
+    let keys = RecordPeerKeys { root: root };
     let mut out = "";
     let mut n = 0;
     let mut names = connection_names(p);
@@ -1128,7 +1130,7 @@ fn handoff_sync_verb(root: String, seed: String, memory: dna::Memory) -> Answer 
             // pin the record did not take stops this connection's acceptances
             // here, none checked under the old pin, for the next sync
             let admitted = dna::admit_peer_line(
-                RecordPeerKeys { root: root },
+                keys,
                 now.name,
                 now.peer,
                 now.peer_key,
