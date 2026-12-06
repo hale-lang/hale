@@ -301,14 +301,14 @@ locus Ui {
                     ),
             );
         }
-        let state = dna::hex(std::os::getrandom(16) or b"");
-        let nonce = dna::hex(std::os::getrandom(16) or b"");
+        let state = dna::hex(std::os::getrandom(32) or b"");
+        let nonce = dna::hex(std::os::getrandom(32) or b"");
         // the sign-in is bound to the browser that starts it: a callback
         // carrying this state from any other browser is refused, so a
         // callback URL handed to someone else cannot sign them in as its
         // starter (login CSRF)
-        let binding = dna::hex(std::os::getrandom(16) or b"");
-        if len(state) < 32 || len(nonce) < 32 || len(binding) < 32 {
+        let binding = dna::hex(std::os::getrandom(32) or b"");
+        if len(state) < 64 || len(nonce) < 64 || len(binding) < 64 {
             return page(503, "no randomness for a sign-in");
         }
         let now = std::time::now();

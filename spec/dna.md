@@ -6481,8 +6481,9 @@ secret, by its vault name, and never creates one.
 | `secret-<org>-<name>--<organism>`, per tenant of a models provider | drawn (a family) | a tenant's key at the habitat's models, the provider's `key` family (**The habitat's models**) |
 
 - **Drawn or a slot.** A secret the organism owns the value of is drawn
-  from urandom (32 hex characters; the record's key 64, the 32 bytes its
-  composite key is made from) into the vault when the vault lacks
+  from urandom (32 bytes, 64 hex characters, like every secret the
+  habitat and its organisms draw; one an earlier toolchain drew at 16 bytes
+  is read as it is) into the vault when the vault lacks
   it; the nerves' are drawn anew on every graft and `upgrade`, since
   the server's include is written from the same draw. The habitat's
   allocations read theirs from files written from the same draw as the
@@ -6566,7 +6567,7 @@ readers = ["worker"]
   the record's schema (`dna_<identity>`), as the nerves' entries are
   named; a family's member is `secret-<org>-<name>--<label>`, the double
   dash keeping a member from any other secret's entry. A drawn secret is
-  drawn (32 hex characters) when the vault lacks it, by a graft and every
+  drawn (32 bytes, 64 hex characters) when the vault lacks it, by a graft and every
   `hale dna upgrade`, and never drawn again by them: it changes only by
   `hale dna secret rotate <name>`. A slot is an empty entry until `hale
   dna secret set <name>` fills it, and listed MISSING until then. A
@@ -7721,7 +7722,7 @@ otherwise.
 | `HALE_DNA_IDENTITY=publish` | unset | The face's launch whose sign-in provider is the habitat's, shared with every organism it grafts (`dna/face/start.sh`): its key is kept in the face's state (`HALE_DNA_HEAD_STATE/oidc.key`, made once) and the provider is published at `<habitat>/identity.env` (issuer, the key's public half, the client, where it answers). A launch under a habitat that published one starts no provider and signs in through it. Not set by hand: the habitat's compose render sets it on its `face` service. |
 | `HALE_DNA_GRAFANA=off` | on demand | `hale habitat up` runs no Grafana behind the habitat's face (and removes one an earlier `up` started); `status` names none. `on` runs it from `up` to `down`; unset (or anything else), `up` creates it without starting it and the face starts it at its first use and stops it after 15 minutes unused (`spec/habitat.md`, Readings). The DNA suite sets `off` for every fixture; `habitat_operator_face_test` opts in with `on` on its own `up`. |
 | `HALE_DNA_GRAFANA_PORT=<port>` | unset | The loopback port of the habitat's Grafana, which the standard face serves under `/grafana/` behind the head's gate. Not set by hand: the habitat's compose render sets it on its `face` service (the head block's sixth port). Unset, `/grafana/` is a 404. |
-| `HALE_DNA_GRAFANA_HEADER=<name>` | unset | The header the habitat's Grafana trusts for the signed-in person's name, drawn once per habitat (`X-Hale-Grafana-<32 hex>`, `<habitat>/grafana.secrets`, 0600): the face sets it on what it relays to Grafana, and nothing else on the machine knows it. Not set by hand. |
+| `HALE_DNA_GRAFANA_HEADER=<name>` | unset | The header the habitat's Grafana trusts for the signed-in person's name, drawn once per habitat (`X-Hale-Grafana-<64 hex>`, 32 drawn bytes; one of 32 hex an earlier toolchain drew is kept; `<habitat>/grafana.secrets`, 0600): the face sets it on what it relays to Grafana, and nothing else on the machine knows it. Not set by hand. |
 | `HALE_DNA_GRAFANA_ON_DEMAND=<dir>` | unset | The directory of the habitat's compose files (its allocation's), set on the `face` service when Grafana runs on demand: the standard face starts the `grafana` service there (`docker compose start`) for a signed-in use while Grafana does not answer, and stops it once unused for 15 minutes. Unset, the face never starts or stops it. Not set by hand. |
 | `HALE_DNA_FACE_HOME=<path>` | unset | The path the standard face lands a signed-in visitor on in place of the organization shell at `/` (`dna::face_home`); the shell is then at `/organization`. Not set by hand: the habitat's compose render sets it on its `face` service to `/app/`, the operator face. A value that is not a path of the face is ignored. |
 | `HALE_DNA_LISTEN_HOST=<addr>` | `127.0.0.1` | The address the face, the head and the OIDC stub bind (`dna::listen_host`). Not set by hand: the habitat's compose render sets it on its `face` service from the address the habitat declares (`127.0.0.1` for a local habitat); on macOS, where `face` runs on the project's network, it is `0.0.0.0` inside the container and compose publishes the ports on the declared address alone. |

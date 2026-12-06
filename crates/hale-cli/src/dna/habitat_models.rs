@@ -187,11 +187,11 @@ fn minted(dir: &Path, entry: &str) -> Result<(), String> {
     super::forget::replace_whole(&ledger, &format!("{had}{entry}\n"))
 }
 
-/// A value drawn from urandom: 32 hex characters, as the habitat draws
-/// every secret it owns.
+/// A value drawn from urandom: 32 bytes (64 hex characters), as the
+/// habitat draws every secret it owns.
 fn draw() -> Result<String, String> {
     use std::io::Read;
-    let mut b = [0u8; 16];
+    let mut b = [0u8; 32];
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| format!("no randomness: {e}"))?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }

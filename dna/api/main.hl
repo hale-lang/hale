@@ -1125,9 +1125,9 @@ fn oidc_ui(record: dna::MemoryRecord, port: Int, label: String) -> ui::Ui {
 }
 
 fn launch_token(dir: String) -> String {
-    let drawn = dna::run_tool("od\n-An\n-tx1\n-N16\n/dev/urandom");
+    let drawn = dna::run_tool("od\n-An\n-tx1\n-N32\n/dev/urandom");
     let token = std::str::replace(std::str::replace(drawn.stdout, " ", ""), "\n", "");
-    if drawn.code != 0 || len(token) != 32 {
+    if drawn.code != 0 || len(token) != 64 {
         eprintln(
             "hale dna api: could not draw a launch token from /dev/urandom; refusing to start",
         );

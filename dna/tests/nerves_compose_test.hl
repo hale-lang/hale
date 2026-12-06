@@ -243,7 +243,7 @@ main locus App {
             "env\n" + vault_env + "\n" + toolchain() + "\ndna\nsecrets\n" + self.app,
         );
         std::test::assert(
-            len(spine_pw) == 32
+            len(spine_pw) == 64
                 && std::str::contains(
                     matched.stdout,
                     "present  " + dna::nerves_vault_name(org, "spine"),
