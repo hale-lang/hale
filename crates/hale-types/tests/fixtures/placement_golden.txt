@@ -12785,7 +12785,11 @@ root	App
 row	App@literal1	App	main	default
 shared	App@literal1.j	__lib_dna__core___routing__RoutedJournal #d907b0f2
 shared	App@literal1.k	__lib_dna__core___routing__RoutedJournal #d907b0f2
-shared	dynamic	sites in core #9c055fa6
+-- dynamic	sites in core
+dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
 -- dynamic	sites in tests
@@ -14429,12 +14433,21 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/record_hybrid_test.hl
 root	App
 row	App@literal1	App	main	default
-shared	dynamic	sites in core #9c055fa6
--- dynamic	sites in tests
+-- dynamic	sites in dna/core
+dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
+-- dynamic	sites in dna/host
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
+-- dynamic	sites in dna/tests
+dynamic	KeptKeys	on main
 dynamic	__lib_dna__core___exchange__ExchangeKey	on main
 dynamic	__lib_dna__core___exchange__MemExchange	on main
 dynamic	__lib_dna__core___memory_exchange__MemoryExchange	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
+dynamic	__lib_dna__host___connections__RecordPeerKeys	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/record_identity_test.hl
@@ -16935,7 +16948,7 @@ dynamic	__StdHttpResponder	on pool:senses
 dynamic	__StdIoTcpConnInline	on pool:senses
 dynamic	__StdIoTcpConnections	on pool:senses
 dynamic	__StdIoTcpStream	on pool:senses
-dynamic	__StdJsonBuilder	on main|unknown (no caller)
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___forge__NoForge	on main
 dynamic	__lib_dna__core___forgejo__ForgejoForge	on main
@@ -20664,12 +20677,6 @@ dynamic	__lib_dna__core___workflow_runtime__TaskRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
-dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
-
-== shared sites in core #9c055fa6
-dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
-dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 
 == shared sites in core #aab89049

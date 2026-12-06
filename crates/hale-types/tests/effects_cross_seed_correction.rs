@@ -397,8 +397,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        1996,
-        1996,
+        1997,
+        1997,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -504,6 +504,7 @@ fn host() {
         OrganizationRollbackCodec::launch_claim  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationRollbackCodec::rolled_back  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Projection::review_of  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        RecordPeerKeys::save  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ReferenceInfrastructure::allocated  does={syscall,block,env,alloc}
         ReferenceInfrastructure::allocation  does={syscall,block,alloc}
         ReferenceInfrastructure::knowledge_database  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

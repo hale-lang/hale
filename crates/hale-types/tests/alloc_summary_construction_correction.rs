@@ -1454,13 +1454,13 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // could not be written, and replacing itself whole
                 // GH #2274: HostAuthority's one site moved here from
                 // dna/organization_runtime
-                "dna__core: 580",
+                "dna__core: 584",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'
                 // loops make and keep within an iteration
                 // (`forgejo_healthy`'s poll, `append_lines`' row)
-                "dna__host: 817",
+                "dna__host: 822",
                 "dna__operations: 266",
                 "the stdlib's copy: 1",
             ])
