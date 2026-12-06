@@ -505,7 +505,7 @@ fn main() {
     );
     let brokered = dna::run_tool(
         probe
-            + "test -s /vault/$BROKER_VAULT && test -s /vault/$BROKER_NODE_VAULT && h=${BROKER#nats://}; exec 3<>/dev/tcp/${h%%:*}/${h##*:} && head -c 4 <&3",
+            + "test -s /vault/$BROKER_VAULT && test -s /vault/$BROKER_NODE_VAULT && h=${BROKER#*://}; exec 3<>/dev/tcp/${h%%:*}/${h##*:} && head -c 4 <&3",
     );
     std::test::assert_eq_str(
         brokered.stdout,

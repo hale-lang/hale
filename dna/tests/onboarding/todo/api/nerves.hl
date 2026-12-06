@@ -8,7 +8,9 @@
 // its companions. The client is the smallest piece of core NATS that says
 // one message and waits for the server to have it (a PING after the PUB, a
 // PONG back): a publish-only application needs no more, and none of the
-// organization's libraries.
+// organization's libraries. A `tls://` server (a habitat's nerves speak TLS
+// alone) is read for its INFO line and then spoken to over TLS, verified
+// against the CA the host hands (HALE_DNA_TLS_CA), or the system's.
 
 type NervesError { kind: String = ""; }
 
@@ -29,10 +31,50 @@ fn app_name(user: String) -> String {
     return "todo";
 }
 
+/// The server's greeting as it arrives, read by `info_take` a piece at a
+/// time: what came so far, the whole `INFO` line once it is there (without
+/// its `\r\n`), and why it can never be one.
+type InfoRead {
+    got: String = "";
+    line: String = "";
+    why: String = "";
+}
+
+/// The most a greeting may hold before it is no greeting: a server's INFO
+/// is well under this.
+const INFO_MAX: Int = 65536;
+
+/// `r` with the piece `chunk` read after it: the line once its `\r\n` has
+/// arrived (TCP may split a greeting anywhere, so a piece that stops short
+/// of it is kept and the next read goes on), or why not: a greeting that is
+/// not `INFO`, one past `INFO_MAX`, or bytes after the line, which the
+/// server never sends before the client's handshake.
+fn info_take(r: InfoRead, chunk: String) -> InfoRead {
+    let got = r.got + chunk;
+    if len(got) >= 4 && !std::str::starts_with(got, "INFO") {
+        return InfoRead { got: got, why: "the server's greeting is not INFO" };
+    }
+    let end = std::str::index_of(got, "\r\n");
+    if end < 0 {
+        if len(got) > INFO_MAX {
+            return InfoRead { got: got, why: "the server's INFO has no end" };
+        }
+        return InfoRead { got: got };
+    }
+    if end + 2 < len(got) {
+        return InfoRead {
+            got: got,
+            why: "the server sent more than its INFO before the handshake",
+        };
+    }
+    return InfoRead { got: got, line: got[0..end] };
+}
+
 locus Nerves {
     params {
         // nats://host:port; empty is not attached
         url: String = "";
+        ca_file: String = ""; // the CA a `tls://` server is verified against ("" = the system's)
         user: String = "";
         // the vault entry holding `user`'s password, revealed on the CONNECT line alone
         credential: std::secret::Credential = std::secret::Credential { };
@@ -72,10 +114,32 @@ locus Nerves {
     /// One message on `<org>.app.todo.<event>`; true once the server has it.
     // One message per overdue item, told once when it becomes overdue;
     // `got` grows by the server's one reply, up to its PONG.
+    // The one exchange over TLS (handle `t`): the CONNECT, the PUB and a
+    // PING written, read until the PONG. `@secret`: the CONNECT line carries
+    // the revealed password, straight into the write.
+    @bounded_by(self.url)
+    fn exchange_tls(t: Int, @secret line: String) -> Bool {
+        std::io::tls::send_bytes(t, std::bytes::from_string(line));
+        let mut got = "";
+        let mut tries = 0;
+        while tries < 5 {
+            let chunk = std::str::from_bytes(std::io::tls::recv_bytes(t, 4096));
+            got = got + chunk;
+            if std::str::contains(got, "PONG") { return true; }
+            if std::str::contains(got, "-ERR") { self.last_error = got; return false; }
+            if len(chunk) == 0 { tries = tries + 1; }
+        }
+        self.last_error = "no PONG within the wait";
+        return false;
+    }
+
     @bounded_by(stream)
     fn say(event: String, body: String) -> Bool {
+        let tls = std::str::starts_with(self.url, "tls://");
         let rest = if std::str::starts_with(self.url, "nats://") {
             self.url[7..len(self.url)]
+        } else if tls {
+            self.url[6..len(self.url)]
         } else {
             self.url
         };
@@ -89,7 +153,6 @@ locus Nerves {
         let fd = std::io::tcp::connect(host, port) or - 1;
         if fd < 0 { self.last_error = "no connection to " + self.url; return false; }
         std::io::tcp::set_recv_timeout(fd, 2s) or discard;
-        let stream = std::io::tcp::Stream { conn_fd: fd, owns_fd: true };
         // the application is named by its project, and its account is `app-<name>`:
         // it may publish on `<org>.app.<name>.>` and nowhere else
         let app = app_name(self.user);
@@ -98,6 +161,48 @@ locus Nerves {
             + quoted(self.user) + ",\"pass\":";
         let tail = "}\r\nPUB " + subject + " " + to_string(len(body)) + "\r\n" + body
             + "\r\nPING\r\n";
+        if tls {
+            // the server's INFO, the one plaintext line, read whole (to its
+            // `\r\n`, however TCP splits it, within the wait), then the
+            // handshake
+            let plain = std::io::tcp::Stream { conn_fd: fd, owns_fd: false };
+            let deadline = std::time::monotonic() + 2s;
+            let mut info = InfoRead { };
+            while len(info.line) == 0 && len(info.why) == 0 && std::time::monotonic() < deadline {
+                let piece = plain.recv(4096) or "";
+                if len(piece) == 0 { std::time::sleep(10ms); }
+                info = info_take(info, piece);
+            }
+            if len(info.line) == 0 {
+                std::io::tcp::close_fd(fd);
+                self.last_error = "no INFO from " + self.url
+                    + (if len(info.why) > 0 { ": " + info.why } else { " within the wait" });
+                return false;
+            }
+            let t: Int = std::io::tls::upgrade_with(
+                fd,
+                host,
+                true,
+                std::io::tls::Options { ca_file: self.ca_file },
+            )
+            or - 1;
+            if t < 0 {
+                std::io::tcp::close_fd(fd);
+                self.last_error = "TLS with " + self.url + " failed";
+                return false;
+            }
+            std::io::tls::set_recv_timeout(t, 2s) or discard;
+            // the one place the sealed password is revealed: into the CONNECT it authenticates
+            let ok = self.exchange_tls(
+                t,
+                connect + "\""
+                    + (if self.credential.ready() { self.credential.reveal_text() } else { "" })
+                    + "\"" + tail,
+            );
+            std::io::tls::close(t);
+            return ok;
+        }
+        let stream = std::io::tcp::Stream { conn_fd: fd, owns_fd: true };
         // the one place the sealed password is revealed: into the CONNECT it authenticates
         stream.send(
             connect + "\""

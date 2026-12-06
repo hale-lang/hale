@@ -12,7 +12,11 @@
 // is how a NATS server expects TLS (a `nats://` server whose INFO says
 // `tls_required` is upgraded the same way). The INFO line is the only
 // plaintext the server sends before the client's handshake, so the
-// read before the upgrade cannot swallow TLS bytes.
+// read before the upgrade cannot swallow TLS bytes. The server is
+// verified against the system trust store, or against the PEM file a
+// URL's `?ca=<path>` names (a habitat's servers present leaves of the
+// habitat's own CA: `tls://127.0.0.1:18123?ca=<habitat>/tls/ca.pem`), or
+// the client's `ca_file`.
 
 /// The bytes under a connection: one handle, TCP or TLS.
 locus NatsTransport {
@@ -60,6 +64,19 @@ fn hex_of(b: Bytes) -> String {
     return out;
 }
 
+/// The value of `name` in a URL's query `query` (`&`-separated), "" when
+/// it names none.
+fn url_param(query: String, name: String) -> String {
+    let mut rest = query;
+    while len(rest) > 0 {
+        let amp = std::str::index_of(rest, "&");
+        let pair = if amp < 0 { rest } else { rest[0..amp] };
+        rest = if amp < 0 { "" } else { rest[(amp + 1)..len(rest)] };
+        if std::str::starts_with(pair, name + "=") { return pair[(len(name) + 1)..len(pair)]; }
+    }
+    return "";
+}
+
 /// A subject no other client will use: `<prefix>.<22 random hex>`,
 /// `_INBOX` unless the connection names a private prefix of its own.
 fn new_inbox(prefix: String) -> String {
@@ -86,6 +103,10 @@ locus NatsClient {
         echo: Bool = true;
         // how long a handshake, a flush or a request may wait
         timeout: Duration = 5s;
+        // a PEM file of the certificates a TLS server is verified against
+        // in place of the system trust store ("" = the system's, unless
+        // the URL names one with `?ca=`)
+        ca_file: String = "";
         // the prefix a request's reply inbox is made under: a user whose
         // permissions allow only an inbox of its own (`heart.<id>._INBOX`)
         // names it here
@@ -136,6 +157,13 @@ locus NatsClient {
             return false;
         }
         let mut rest = u[(sep + 3)..len(u)];
+        // the query first: a `?ca=` path holds slashes
+        let q = std::str::index_of(rest, "?");
+        if q >= 0 {
+            let ca = url_param(rest[(q + 1)..len(rest)], "ca");
+            if len(ca) > 0 && len(self.ca_file) == 0 { self.ca_file = ca; }
+            rest = rest[0..q];
+        }
         let slash = std::str::index_of(rest, "/");
         if slash >= 0 { rest = rest[0..slash]; }
         let at = std::str::index_of(rest, "@");
@@ -227,7 +255,16 @@ locus NatsClient {
         }
         if self.scheme == "tls" || self.tls_required {
             let fd = self.io.sock;
-            let t = std::io::tls::upgrade(fd, self.host, true) or - 1;
+            // `Int` named: `upgrade_with` is in no program it is not
+            // appended to, and a value of a type the summary cannot see,
+            // stored into the transport, would be a copy it is not
+            let t: Int = std::io::tls::upgrade_with(
+                fd,
+                self.host,
+                true,
+                std::io::tls::Options { ca_file: self.ca_file },
+            )
+            or - 1;
             if t < 0 {
                 self.note("handshake", "TLS with " + self.host + " failed");
                 self.io.close();

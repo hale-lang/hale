@@ -68,7 +68,7 @@ const PQ_DEFERRED: &[(&str, &str, &str, &str, &str, &str)] = &[
         "ReferenceInfrastructure",
         "knowledge_database",
         "dna::ReferenceInfrastructure.knowledge_database",
-        "9d876c66b67462d3",
+        "d715bf193ac0f61f",
         "transport_kind",
     ),
     ("scram", "", "salted_password", "pq::salted_password", "6ba4677d29db543e", "compute_client_final"),

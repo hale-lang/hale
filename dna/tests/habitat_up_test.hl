@@ -377,7 +377,8 @@ fn main() {
     let role = dna::heart_role(kkey);
     let c = dna::pq_conn(
         dna::parse_dsn(
-            "postgres://" + role + "@" + hp + "/" + role + "?sslmode=disable&vault="
+            "postgres://" + role + "@" + hp + "/" + role + "?" + dna::habitat_tls_dsn_query()
+                + "&vault="
                 + dna::role_vault_name(role),
         ),
     );
@@ -467,8 +468,11 @@ fn main() {
     let base = std::str::replace(subjects, ".>", "");
     let inbox = base + "._INBOX";
     let url = line_value(handed, "HALE_DNA_BROKER_URL");
+    // the server speaks TLS: the handover names the CA beside the URL
+    let ca = line_value(handed, "HALE_DNA_TLS_CA");
     let heart = nats::NatsClient {
         url: url,
+        ca_file: ca,
         user: line_value(handed, "HALE_DNA_BROKER_USER"),
         credential: std::secret::Credential { vault: line_value(handed, "HALE_DNA_BROKER_VAULT") },
         inbox_prefix: inbox,
@@ -477,6 +481,7 @@ fn main() {
     };
     let node = nats::NatsClient {
         url: url,
+        ca_file: ca,
         user: line_value(handed, "HALE_DNA_BROKER_NODE_USER"),
         credential: std::secret::Credential {
             vault: line_value(handed, "HALE_DNA_BROKER_NODE_VAULT"),
@@ -530,6 +535,7 @@ fn main() {
     let org = dna::schema_for(dna::record_scope(scratch + "/keeper"));
     let owner = nats::NatsClient {
         url: url,
+        ca_file: ca,
         user: dna::nerves_user(org, "owner"),
         credential: std::secret::Credential { vault: dna::nerves_vault_name(org, "owner") },
         name: "someone",

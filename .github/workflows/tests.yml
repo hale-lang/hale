@@ -761,7 +761,7 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" > "$RUNNER_TEMP/ghcr-token"
           retry sh -c 'docker login ghcr.io -u "$1" --password-stdin < "$2"' sh "${{ github.actor }}" "$RUNNER_TEMP/ghcr-token"
           rm -f "$RUNNER_TEMP/ghcr-token"
-          for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
+          for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-pgvector:pg18-trixie=pgvector/pgvector:pg18-trixie ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
             retry docker pull "ghcr.io/hale-lang/${pair%%=*}"
             docker tag "ghcr.io/hale-lang/${pair%%=*}" "${pair#*=}"
           done
@@ -1081,7 +1081,7 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" > "$RUNNER_TEMP/ghcr-token"
           retry sh -c 'docker login ghcr.io -u "$1" --password-stdin < "$2"' sh "${{ github.actor }}" "$RUNNER_TEMP/ghcr-token"
           rm -f "$RUNNER_TEMP/ghcr-token"
-          for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
+          for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-pgvector:pg18-trixie=pgvector/pgvector:pg18-trixie ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
             retry docker pull "ghcr.io/hale-lang/${pair%%=*}"
             docker tag "ghcr.io/hale-lang/${pair%%=*}" "${pair#*=}"
           done
@@ -1239,7 +1239,7 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" > "$RUNNER_TEMP/ghcr-token"
           retry sh -c 'docker login ghcr.io -u "$1" --password-stdin < "$2"' sh "${{ github.actor }}" "$RUNNER_TEMP/ghcr-token"
           rm -f "$RUNNER_TEMP/ghcr-token"
-          for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
+          for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-pgvector:pg18-trixie=pgvector/pgvector:pg18-trixie ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
             retry docker pull "ghcr.io/hale-lang/${pair%%=*}"
             docker tag "ghcr.io/hale-lang/${pair%%=*}" "${pair#*=}"
           done
@@ -1452,7 +1452,7 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" > "$RUNNER_TEMP/ghcr-token"
           retry sh -c 'docker login ghcr.io -u "$1" --password-stdin < "$2"' sh "${{ github.actor }}" "$RUNNER_TEMP/ghcr-token"
           rm -f "$RUNNER_TEMP/ghcr-token"
-          for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
+          for pair in ci-pgvector:pg16=pgvector/pgvector:pg16 ci-pgvector:pg18-trixie=pgvector/pgvector:pg18-trixie ci-nats:2=nats:2 ci-prometheus:v3.5.0=prom/prometheus:v3.5.0; do
             retry docker pull "ghcr.io/hale-lang/${pair%%=*}"
             docker tag "ghcr.io/hale-lang/${pair%%=*}" "${pair#*=}"
           done

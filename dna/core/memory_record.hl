@@ -156,6 +156,7 @@ fn dial_from_text(c: pq::PgConn, dsn: String) -> String {
     c.vault = d.vault;
     c.database = d.database;
     c.sslmode = d.sslmode;
+    c.sslrootcert = d.sslrootcert;
     return "";
 }
 

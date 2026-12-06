@@ -85,8 +85,8 @@ fn place_cache(key: String, role: String, p: AppliedOn) -> String {
 // The files a role's server mounts from beside its compose files.
 fn placed_files(role: String) -> String {
     let r = placed_role(role);
-    if r == "memory" { return "postgres.secrets"; }
-    if r == "nerves" { return "nats.conf\nnerves.d"; }
+    if r == "memory" { return "postgres.secrets\ntls/memory"; }
+    if r == "nerves" { return "nats.conf\nnerves.d\ntls/nerves"; }
     if r == "senses" { return "senses.yml"; }
     return "";
 }
@@ -151,6 +151,18 @@ fn placed_apply(key: String, role: String) -> RenderApplied {
     // habitat's is its, and up with it
     if (role == "memory" || role == "nerves") && part_held_by_habitat(key, role) {
         return RenderApplied { ok: true };
+    }
+    // its files written again first: a leaf names where its server runs, so
+    // one placed somewhere new (a move to another host) is shipped with the
+    // leaf issued for that host, never the one issued for where it was
+    let pr = placed_role(role);
+    if pr == "memory" || pr == "nerves" || pr == "senses" {
+        let unwritten = allocation_files_for_placement(key);
+        if len(unwritten) > 0 {
+            return RenderApplied {
+                why: "its files were not written for where it is placed: " + unwritten,
+            };
+        }
     }
     let p = placed_on(key, role);
     let r = placed_render(key, role, p);
@@ -304,7 +316,10 @@ fn reach_url(url: String) -> String {
     if sep < 0 { return url; }
     let lead = url[0..(sep + 3)];
     let rest = url[(sep + 3)..len(url)];
-    let slash = std::str::index_of(rest, "/");
+    // the authority ends at a path or a query (`?ca=` names a path)
+    let mut slash = std::str::index_of(rest, "/");
+    let q = std::str::index_of(rest, "?");
+    if q >= 0 && (slash < 0 || q < slash) { slash = q; }
     let authority = if slash < 0 { rest } else { rest[0..slash] };
     let tail = if slash < 0 { "" } else { rest[slash..len(rest)] };
     let at = std::str::index_of(authority, "@");
@@ -491,6 +506,16 @@ const ROLES_NETWORK: String = "hale-roles";
 const DATABASE_ALIAS: String = "hale-database";
 const BROKER_ALIAS: String = "hale-broker";
 
+// The habitat's servers speak TLS with leaves of its CA, issued for these
+// aliases too: each service on the roles network has the CA mounted, in a
+// directory by its subject hash (`<habitat>/tls/ca.d`), which its
+// `SSL_CERT_DIR` adds to the system's (OpenSSL and Go read it beside the
+// system's bundle, which stays theirs), so an OpenSSL or Go client of the
+// broker or the database verifies the habitat's servers unchanged; the
+// file itself is `HALE_DNA_TLS_CA`, the DSN's `sslrootcert`.
+const ROLES_CA_DIR: String = "/etc/hale/ca.d";
+const ROLES_CA_FILE: String = "/etc/hale/ca.d/ca.pem";
+
 // The roles network of the services project `project`: the habitat's,
 // labelled as that project's, so taking the project down takes it too.
 fn roles_network(project: String) -> String {
@@ -525,7 +550,8 @@ fn services_roles(root: String, organism: String) -> ServicesRoles {
                 host: DATABASE_ALIAS,
                 port: 5432,
                 database: role,
-                sslmode: "disable",
+                sslmode: "verify-full",
+                sslrootcert: ROLES_CA_FILE,
             },
         );
         out.words = out.words + handover_word("HALE_DNA_DATABASE_DSN", dsn);
@@ -536,7 +562,7 @@ fn services_roles(root: String, organism: String) -> ServicesRoles {
     if part_reused(key, "broker") && allocated_role(root, "broker") {
         let org = schema_for(organism);
         out.words = out.words
-            + handover_word("HALE_DNA_BROKER_URL", "nats://" + BROKER_ALIAS + ":4222")
+            + handover_word("HALE_DNA_BROKER_URL", "tls://" + BROKER_ALIAS + ":4222")
             + handover_word("HALE_DNA_BROKER_USER", heart_broker_user(key))
             + handover_word("HALE_DNA_BROKER_VAULT", heart_broker_vault(org))
             + handover_word("HALE_DNA_BROKER_SUBJECTS", heart_broker_subjects(key))
@@ -550,13 +576,21 @@ fn services_roles(root: String, organism: String) -> ServicesRoles {
         let port = allocation_port_of(nerves, "nerves-" + nerves);
         if len(port) > 0 {
             out.words = out.words
-                + handover_word("HALE_DNA_BROKER_NODE_URL", "nats://127.0.0.1:" + port);
+                + handover_word("HALE_DNA_BROKER_NODE_URL", "tls://127.0.0.1:" + port)
+                + handover_word("HALE_DNA_BROKER_NODE_CA", habitat_ca_file());
         }
         out.secrets = out.secrets + "\t" + heart_broker_vault(org) + "\n" + "\t"
             + heart_broker_node_vault(org) + "\n";
         out.servers = out.servers + "nerves-" + nerves + "\t" + BROKER_ALIAS + "\n";
     }
     return out;
+}
+
+// `url` without its query (`?…`): what a heart's own client is handed of a
+// URL of the habitat's, whose `?ca=` only pond's client reads.
+fn url_without_query(url: String) -> String {
+    let q = std::str::index_of(url, "?");
+    return if q < 0 { url } else { url[0..q] };
 }
 
 // `name='<value>'` and a space, as a shell hands compose a handover's line.
