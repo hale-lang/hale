@@ -47,6 +47,8 @@ When developing from a `hale` compiler checkout, `dna/face/start.sh /absolute/pa
 | `8795` | Project API child (`HeadCommands` HTTP mutation surface) | `--commands-port` |
 | `8796` | Internal loopback port where the head listens behind the standard face | `--head-port` |
 
+A head the habitat runs, or one of a project the habitat grafted, serves the face, the head and the OpenID stub over HTTPS with the habitat's head leaf (`HALE_DNA_TLS_CERT`, `HALE_DNA_TLS_KEY`), verified against the habitat's CA (`<habitat>/tls/ca.pem`): open `https://127.0.0.1:<port>/` in a browser that trusts it. The API child and its commands stay plain HTTP on the loopback. A head started from a checkout without them (`dna/face/start.sh`) serves plain HTTP.
+
 When `dna/api/project_service` is started with an API port of `0` and no `HALE_DNA_COMMANDS_PORT` (such as in test fixtures), it passes port `0` for both sockets to the API child. The child binds ephemeral OS ports and reports both back via `HALE_DNA_API_PORTS` (preventing port-race collisions), printing:
 
 ```text

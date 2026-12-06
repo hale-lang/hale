@@ -255,12 +255,15 @@ machine; `0.0.0.0` on a machine whose login shell says `Darwin`, since
 its docker runs in a VM that owns none of the machine's addresses and
 publishes what listens on the VM's interfaces on the machine's own) and
 `HALE_DNA_HABITAT_ADDRESS` (`<name>`): the face and head bind that
-address and are recorded at `http://<name>:<port>`. The admin machine
+address and are recorded at `https://<name>:<port>` (they serve HTTPS
+with the habitat's head leaf: The habitat's TLS). The admin machine
 waits on the head and the face at the recorded URL, then keeps a pointer in
 its local habitat's directory in place of a habitat: `remote.json` (the
 name, the host, the login, the image, the head's and face's URLs, the
-record's identity), `head.url`, and the head's launch token
-(`face-state/head.token`, 0600). `up` and `status`, local or through a
+record's identity), `head.url`, the habitat's CA (`remote-ca.pem`, read
+from the habitat's directory there at every `up --host`, `--attach`
+included, which every verb here verifies the head against), and the head's
+launch token (`face-state/head.token`, 0600). `up` and `status`, local or through a
 pointer, end with a `sign in` line while the face answers: the face's URL
 with that token (`/?token=…`), the link that opens the face once and sets
 its session, which is otherwise printed only in the face's own log. A habitat's
@@ -2322,6 +2325,49 @@ them.
   `https://` address wherever the habitat reads it; `hale habitat forge
   publish` dials it so, with curl told the CA. A person opens it in a
   browser that trusts the CA.
+- **Head, face and identity.** Every head the habitat runs (its own face
+  service, an organism's `face-<id>`, and `hale dna head` of a project the
+  habitat grafted, whose `dna.head.url` names a block of its ports) serves
+  its face (the block's base port), its head (the next) and its identity's
+  stub (`dna/oidc/serve`, base + 3) over HTTPS alone, TLS 1.3 with the
+  hybrid group first (`std::http::Server { tls }`), with the habitat's head
+  leaf: `<habitat>/tls/head/`, issued by `up` before anything records a
+  head's URL, for the address the habitat is recorded at, the address its
+  person-facing listeners bind (unless every interface), `localhost`,
+  `127.0.0.1`, `::1` and `host.docker.internal`, and renewed as every leaf
+  is. It is handed to the head's launch as `HALE_DNA_TLS_CERT` and
+  `HALE_DNA_TLS_KEY` (spec/dna.md, Environment), and its serial labels
+  every face service (`hale.tls`), so a leaf issued again recreates them. A
+  plain HTTP request is answered nothing: the server reads it as a broken
+  handshake and closes the connection. The head's API child (base + 2) and
+  its commands (base + 4) stay plain HTTP, bound to the loopback and
+  reached only from the head; Grafana stays plain on the face's loopback
+  (base + 5), behind the face, which relays it; its datasource is the
+  senses' store, which is not one of these servers. The face's own
+  connection to its head is TLS, verified against the CA. Their URLs are
+  `https://`: the `habitat.profile` row's `face` and `head`, `head.url`,
+  every `habitat.allocated` row of a head or a face, a graft's
+  `habitat.grafted` row, an organism's `dna.head.url`, the identity's
+  issuer the face publishes (`identity.env`) and an organism's
+  `dna.oidc.issuer`. One recorded before the heads spoke TLS
+  (`http://127.0.0.1:<port>`, or `http://` at the habitat's address) is read
+  as its `https://` URL wherever the toolchain reads it (`head.url`, the
+  profile, a pointer), recorded again as such at the next `up` (the
+  profile, the habitat's allocations, the genome's `dna.head.url`) or at the
+  head's next start (an organism's `dna.head.url`; its `dna.oidc.issuer`,
+  which a head under the habitat's identity takes as the same issuer and
+  records over). Every client verifies them against the CA: the toolchain's
+  calls of the head (`--cacert`, the habitat's CA, or for a habitat on
+  another machine the copy its pointer keeps, `remote-ca.pem`, fetched at
+  `up --host` and `--attach`), a head's sign-in (discovery, JWKS, the token
+  exchange), an organism's head asking the habitat's face for its
+  organizations, a leg's reads and sign-in, and `dna/face/start.sh`'s
+  probes of the stub; a client elsewhere reads the CA from
+  `HALE_DNA_TLS_CA`, else `<habitat>/tls/ca.pem`, and only for a URL whose
+  host is the habitat's (the loopback's names, the host gateway's, the
+  address it declares): any other https URL is the system trust store's. A
+  heart verifies them through the `SSL_CERT_DIR` its handover names. A
+  person opens the face in a browser that trusts the CA (below).
 
 **Every client of the habitat's verifies the server against the CA.** A
 DSN of a server of the habitat's says `sslmode=verify-full` with the CA as
@@ -2350,9 +2396,10 @@ CA beside them. An operator's backends (`--backends operator`) are the
 operator's own, their DSN and URL as given.
 
 A person trusts the CA by its file: `psql "…sslmode=verify-full
-sslrootcert=<habitat>/tls/ca.pem"`, or a browser told to trust it as an
-authority. The habitat never touches the machine's trust store. Its head
-and its face, and Grafana's datasources, move to TLS in a later step.
+sslrootcert=<habitat>/tls/ca.pem"`, `curl --cacert <habitat>/tls/ca.pem
+https://127.0.0.1:<face>/`, or a browser told to trust it as an authority
+(the face's sign-in link and every bookmark of the face are `https://`).
+The habitat never touches the machine's trust store.
 
 ## Graft and `[dna] needs`
 
