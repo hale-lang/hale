@@ -1678,7 +1678,7 @@ crates/hale-codegen/tests/tls_async_io_park.rs#9 4ed59dc29894d8c6
 crates/hale-codegen/tests/tls_fast_io.rs#0 81110b55437dd3ef
 crates/hale-codegen/tests/tls_fast_io.rs#1 b32b366c8225f102
 crates/hale-codegen/tests/tls_options.rs#0 35b723bbeee1f86b
-crates/hale-codegen/tests/tls_server.rs#0 931b8ea4eb2f1164
+crates/hale-codegen/tests/tls_server.rs#0 30e9d7413a17d83d
 crates/hale-codegen/tests/tls_server.rs#1 b41223067caf0ae4
 crates/hale-codegen/tests/tls_server.rs#2 0358ce4de6de1dea
 crates/hale-codegen/tests/tls_server.rs#3 66f25f6c57a2b530
