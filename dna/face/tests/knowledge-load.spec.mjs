@@ -86,7 +86,9 @@ test.describe('late reads on the Knowledge screen', () => {
     await page.waitForTimeout(300);
     expect(text.seen.length).toBe(1);
     text.release();
-    await expect(node).not.toContainText('reading the whole text…');
+    // the head answers one request at a time: the calls released before it
+    // are answered first
+    await expect(node).not.toContainText('reading the whole text…', { timeout: 30_000 });
     await expect(node.locator('p.text')).toHaveText(service.text);
     const why = node.getByPlaceholder('why it goes, in a line');
     await why.fill('kept while the rest lands');
@@ -152,6 +154,31 @@ test.describe('late reads on the Knowledge screen', () => {
     await expect(node).not.toContainText('reading the whole text…');
     await expect(node.locator('p.text')).toHaveText(service.text);
     await expect(receipt.first()).toBeVisible();
+  });
+
+  test('a write\'s receipt stays with its entry when another is opened while the text is read', async ({ page, service }) => {
+    await page.goto(service.url('knowledge', { id: service.knowledge }));
+    const node = page.getByRole('region', { name: 'Node' });
+    const why = node.getByPlaceholder('why it goes, in a line');
+    await expect(why).toBeVisible({ timeout: 30_000 });
+    await acceptRemoval(page);
+    let armed = true;
+    const text = holder(page, '**/dna/knowledge/nodes?**', u => armed && u.searchParams.has('id'));
+    await why.fill('superseded by the handbook');
+    await node.getByRole('button', { name: 'Submit removal for approval' }).click();
+    const receipt = page.locator('.receipt').filter({ hasText: 'retirement of' });
+    await expect(receipt.first()).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => text.seen.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    // another entry, opened while the first one's text is still being read
+    await page.locator('#kn-list').getByRole('link', { name: /^Knowledge 0\b/ }).click();
+    await expect(node.getByRole('heading', { name: 'Knowledge 0', exact: true })).toBeVisible();
+    await expect(receipt).toHaveCount(0);
+    armed = false;
+    text.release();
+    await expect(node).not.toContainText('reading the whole text…');
+    await page.waitForTimeout(500);
+    await expect(node.getByRole('heading', { name: 'Knowledge 0', exact: true })).toBeVisible();
+    await expect(receipt).toHaveCount(0);
   });
 });
 

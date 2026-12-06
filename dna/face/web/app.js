@@ -1956,14 +1956,16 @@ function render() {
   else if (S.route.tab === "record") renderRecord(main);
   else renderKnowledge(main);
   // a write's receipt stays in view on the screen it came from
+  // (on Knowledge, on the entry it was written from)
   const r = S.receipt;
-  if (r && r.tab === S.route.tab) {
+  const here = r && r.tab === S.route.tab && (r.tab !== "knowledge" || (r.id || "") === (S.route.id || ""));
+  if (here) {
     const insp = main.querySelector(".insp") || main.querySelector(".node") || main.querySelector(".hats-screen");
     if (insp) insp.prepend(r.card);
   }
   // the open node's text still being read draws this screen again: its
   // receipt stays for that draw
-  S.receipt = r && r.tab === S.route.tab && S.textPending ? r : null;
+  S.receipt = here && S.textPending ? r : null;
 }
 
 async function boot() {
