@@ -32,6 +32,12 @@ name: release
 # Linux arm64 (aarch64-unknown-linux-gnu) is covered on a native
 # GitHub-hosted `ubuntu-24.04-arm` runner — added 2026-07-16 for
 # aarch64 Linux servers (AWS Graviton / EKS arm64 nodes, Ampere).
+#
+# The Linux runners stay on ubuntu-24.04: the tarball asks for the
+# runner's glibc (2.39), and a newer runner would raise that floor past
+# Ubuntu 24.04 and Debian 13 (2.41). Their OpenSSL (3.0) is not what ships: the
+# binary links a pinned OpenSSL 3.5 statically (scripts/openssl-static.sh,
+# checked by scripts/check-openssl.sh in build-binaries.yml).
 
 on:
   push:

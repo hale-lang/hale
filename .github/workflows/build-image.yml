@@ -5,8 +5,9 @@ name: build-image
 # pushed by digest, then joined into one manifest list under the tags the
 # caller names. The build half of image.yml (a `v*` tag: the version's
 # tags and `latest`) and of nightly.yml (main, daily: `nightly` and the
-# day's); moved here unchanged from image.yml, whose header says why it is
-# built this way.
+# day's); moved here from image.yml, whose header says why it is built this
+# way. Its base is ubuntu:26.04 (the Dockerfile): scripts/check-openssl.sh
+# refuses an image whose OpenSSL is older than 3.5 or OpenSSH older than 10.
 
 on:
   workflow_call:
@@ -122,7 +123,7 @@ jobs:
         run: |
           # the first of the archive's addresses that serves it from here: a
           # public resolver's answer can name one the runners cannot reach (2026-11-16)
-          ip=$(for c in $( { dig +short +time=3 +tries=2 @1.1.1.1 archive.ubuntu.com A; dig +short +time=3 +tries=2 @8.8.8.8 archive.ubuntu.com A; } 2>/dev/null | grep -E '^[0-9.]+$'; echo 185.125.190.81 185.125.190.83 91.189.91.82 91.189.91.83); do if curl -fsS -m 5 -o /dev/null -H 'Host: archive.ubuntu.com' "http://$c/ubuntu/dists/noble/Release"; then echo "$c"; break; fi; done || true)
+          ip=$(for c in $( { dig +short +time=3 +tries=2 @1.1.1.1 archive.ubuntu.com A; dig +short +time=3 +tries=2 @8.8.8.8 archive.ubuntu.com A; } 2>/dev/null | grep -E '^[0-9.]+$'; echo 185.125.190.81 185.125.190.83 91.189.91.82 91.189.91.83); do if curl -fsS -m 5 -o /dev/null -H 'Host: archive.ubuntu.com' "http://$c/ubuntu/dists/resolute/Release"; then echo "$c"; break; fi; done || true)
           echo "ip=${ip:-185.125.190.81}" >> "$GITHUB_OUTPUT"
 
       - name: Build + push by digest
@@ -153,6 +154,16 @@ jobs:
           set -eux
           [ "$(docker run --rm --entrypoint hale "$IMAGE" --version | head -n 1)" = "hale $VERSION" ]
           docker run --rm --entrypoint grep "$IMAGE" -a -q "$(git rev-parse HEAD)" /usr/local/bin/hale
+
+      # The image's OpenSSL (library and the headers `hale build` compiles
+      # the TLS runtime against) is 3.5 or later, and its OpenSSH 10 or later.
+      - name: The image has OpenSSL 3.5 and OpenSSH 10
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+        run: |
+          set -eux
+          bash scripts/check-openssl.sh --self-test
+          bash scripts/check-openssl.sh image "$IMAGE"
 
       - name: Keep the digest
         run: |
