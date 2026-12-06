@@ -249,3 +249,31 @@ pub fn tls_build_check<'a>(
         linked.text
     )))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sysroots_header_names_its_version() {
+        let three = "# define OPENSSL_VERSION_MAJOR  3\n# define OPENSSL_VERSION_MINOR  5\n# define OPENSSL_VERSION_PATCH  1\n";
+        let v = header_version(three).expect("3.x");
+        assert_eq!(v.number, 0x3050_0010);
+        assert!(v.has_mlkem());
+        assert!(v.text.starts_with("OpenSSL 3.5.1"));
+        let old = "# define OPENSSL_VERSION_NUMBER  0x1010117fL\n";
+        let v = header_version(old).expect("1.1.1");
+        assert!(!v.has_mlkem());
+        assert!(v.text.starts_with("OpenSSL 1.1.1"));
+        assert!(header_version("nothing here").is_none());
+        assert!(!LinkedOpenSsl { number: 0x3000_00d0, text: String::new() }.has_mlkem());
+    }
+
+    #[test]
+    fn a_probes_answer_reads_back() {
+        let v = parse_probe("300000d0\nOpenSSL 3.0.13 30 Jan 2024\n").expect("parses");
+        assert_eq!(v.number, 0x3000_00d0);
+        assert_eq!(v.text, "OpenSSL 3.0.13 30 Jan 2024");
+        assert!(parse_probe("zz\n").is_none());
+    }
+}
