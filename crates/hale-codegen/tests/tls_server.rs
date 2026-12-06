@@ -628,3 +628,178 @@ fn a_tls_streams_read_fails_on_a_cut_and_ends_on_a_close_notify() {
     assert!(got.starts_with("failed kind="), "{got}");
     drop(cut);
 }
+
+/// Five TLS clients on one `async_io` worker, each a coroutine of its own
+/// (`<ca_file> <hold> <corrupt> <close> <silent> <untrusted>` ports):
+/// three read through a `Stream` over their session, two dial a peer that
+/// never finishes or fails the handshake. One line per job.
+const OVERLAP: &str = r#"
+type Go { kind: Int; port: Int; ca: String; }
+
+locus Job {
+    params { kind: Int = 0; port: Int = 0; ca: String = ""; }
+    run() {
+        let o = std::io::tls::Options { ca_file: self.ca };
+        if self.kind == 3 {
+            let h = std::io::tls::connect_within_with("127.0.0.1", self.port, 800ms, o) or {
+                println(f"deadline kind={err.kind} detail={err.detail}");
+                return;
+            };
+            std::io::tls::close(h);
+            println("deadline connected");
+            return;
+        }
+        if self.kind == 4 {
+            let h = std::io::tls::connect_within_with("127.0.0.1", self.port, 5s, o) or {
+                println(f"untrusted kind={err.kind} detail={err.detail}");
+                return;
+            };
+            std::io::tls::close(h);
+            println("untrusted connected");
+            return;
+        }
+        let h = std::io::tls::connect_within_with("127.0.0.1", self.port, 5s, o) or {
+            println(f"read{self.kind} dial kind={err.kind} detail={err.detail}");
+            return;
+        };
+        std::io::tls::set_recv_timeout(h, 800ms) or discard;
+        let s = std::io::tcp::Stream { conn_fd: -1, tls: h };
+        let b = s.recv_bytes(100) or {
+            println(f"read{self.kind} failed kind={err.kind} detail={err.detail}");
+            return;
+        };
+        println(f"read{self.kind} ok len={len(b)}");
+    }
+}
+
+locus Host {
+    params { }
+    bus { subscribe "go" as on_go of type Go; }
+    accept(c: Job) { }
+    fn on_go(g: Go) {
+        Job { kind: g.kind, port: g.port, ca: g.ca };
+    }
+}
+
+main locus App {
+    params {
+        host: Host = Host { };
+    }
+    placement {
+        host: cooperative(pool = io) where async_io;
+    }
+    bus { publish "go" of type Go; }
+    run() {
+        let ca = std::env::arg(1);
+        let mut k = 0;
+        while k < 5 {
+            let port = std::str::parse_int(std::env::arg(k + 2)) or 0;
+            "go" <- Go { kind: k, port: port, ca: ca };
+            k = k + 1;
+        }
+        std::time::sleep(3s);
+    }
+}
+
+fn main() {
+    App { };
+    return 0;
+}
+"#;
+
+fn overlap_bin() -> &'static Path {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    built("tls_server_overlap", OVERLAP, &BIN)
+}
+
+/// A one-connection peer on the loopback, run on a thread of the test's
+/// own: `act` takes the accepted TCP stream. The kernel picks the port.
+fn one_peer(act: impl FnOnce(std::net::TcpStream) + Send + 'static) -> u16 {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        if let Ok((tcp, _)) = l.accept() {
+            act(tcp);
+        }
+    });
+    port
+}
+
+fn acceptor(pki: &Pki, cert: &str, key: &str) -> std::sync::Arc<openssl::ssl::SslAcceptor> {
+    use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
+    let mut a = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls()).unwrap();
+    a.set_private_key_file(pki.path(key), SslFiletype::PEM).unwrap();
+    a.set_certificate_chain_file(pki.path(cert)).unwrap();
+    std::sync::Arc::new(a.build())
+}
+
+/// #2312 review: a failure's status and detail belong to the read or the
+/// handshake that failed, never to a thread-local a parked sibling reads
+/// back. On one async_io worker, while one read parks on its recv timeout
+/// and another on a peer that will send close_notify, a third connection
+/// gets a corrupt record: the first still ends at its timeout and the
+/// second at the clean end, neither with the third's IoError. While one
+/// handshake parks on a silent peer, another fails certificate
+/// verification: the first fails at its deadline with kind `timeout` and
+/// no detail of the other's.
+#[test]
+fn a_parked_read_or_handshake_never_reports_a_siblings_failure() {
+    use std::io::Write;
+    if !need_openssl() {
+        return;
+    }
+    let pki = Pki::make();
+    let ours = acceptor(&pki, "server.pem", "server.key");
+    let stranger = acceptor(&pki, "other.pem", "other.key");
+    let pause = Duration::from_millis(300);
+    let a = ours.clone();
+    let hold = one_peer(move |tcp| {
+        if let Ok(_s) = a.accept(tcp) {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+    let a = ours.clone();
+    let corrupt = one_peer(move |tcp| {
+        if let Ok(mut s) = a.accept(tcp) {
+            std::thread::sleep(pause);
+            let mut junk = vec![0x17u8, 0x03, 0x03, 0x00, 0x40];
+            junk.extend([0x5au8; 0x40]);
+            let _ = s.get_mut().write_all(&junk);
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+    let a = ours.clone();
+    let close = one_peer(move |tcp| {
+        if let Ok(mut s) = a.accept(tcp) {
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = s.shutdown();
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+    let silent = one_peer(|tcp| {
+        std::thread::sleep(Duration::from_secs(3));
+        drop(tcp);
+    });
+    let untrusted = one_peer(move |tcp| {
+        std::thread::sleep(pause);
+        let _ = stranger.accept(tcp);
+    });
+    let ca = pki.path("ca.pem");
+    let ports: Vec<String> = [hold, corrupt, close, silent, untrusted].iter().map(|p| p.to_string()).collect();
+    let mut c = Command::new(overlap_bin());
+    c.arg(&ca).args(&ports);
+    let out = harness::output_within(&mut c, Duration::from_secs(60));
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{stdout} {}", String::from_utf8_lossy(&out.stderr));
+    let line = |tag: &str| {
+        stdout.lines().find(|l| l.starts_with(tag)).unwrap_or_else(|| panic!("no `{tag}` line: {stdout}")).to_string()
+    };
+    // the corrupt record is the third connection's failure, and its alone
+    assert!(line("read1 ").starts_with("read1 failed kind="), "{stdout}");
+    assert_eq!(line("read0 "), "read0 ok len=0", "the held read ends at its own timeout: {stdout}");
+    assert_eq!(line("read2 "), "read2 ok len=0", "the closed read ends cleanly: {stdout}");
+    assert!(line("untrusted ").contains("certificate verify failed"), "{stdout}");
+    let deadline = line("deadline ");
+    assert!(deadline.starts_with("deadline kind=timeout"), "{stdout}");
+    assert!(!deadline.contains("certificate"), "no detail of the sibling's: {deadline}");
+}

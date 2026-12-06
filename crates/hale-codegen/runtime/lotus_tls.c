@@ -1016,6 +1016,13 @@ static int lotus_tls__handle_fd(int handle) {
  * non-stamped reads are unaffected. */
 static __thread int64_t g_tls_last_recv_kernel_ns = 0;
 static __thread int64_t g_tls_last_recv_user_ns   = 0;
+/* The stamp the BIO saw during one SSL_read: reset right before the call
+ * and read right after it, with no park between (SSL_read never parks: a
+ * park is the caller's wait, outside it), so a sibling coroutine's fill on
+ * the same worker never lands in another read's stamp (#2312 review). The
+ * `last_recv_*` pair above is what `last_recv_kernel_ns()` /
+ * `last_recv_user_ns()` answer: each stamped read sets both at its end. */
+static __thread int64_t g_tls_bio_kernel_ns = 0;
 
 static int lotus_tls__bio_read(BIO *b, char *buf, int len) {
     if (!buf || len <= 0) return 0;
@@ -1052,7 +1059,7 @@ static int lotus_tls__bio_read(BIO *b, char *buf, int len) {
             && cm->cmsg_type == SCM_TIMESTAMPNS) {
             struct timespec ts;
             memcpy(&ts, CMSG_DATA(cm), sizeof(ts));
-            g_tls_last_recv_kernel_ns =
+            g_tls_bio_kernel_ns =
                 (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
         }
     }
@@ -1164,6 +1171,7 @@ static int lotus_tls__handshake(SSL *ssl, int raw_fd, int64_t deadline_ns, int s
                                 int *err_out) {
     *err_out = 0;
     if (deadline_ns <= 0 && !lotus_io_on_async_io_pool()) {
+        if (ERR_peek_error()) ERR_clear_error();
         int r = server ? SSL_accept(ssl) : SSL_connect(ssl);
         if (r == 1) return 1;
         int err = SSL_get_error(ssl, r);
@@ -1181,6 +1189,9 @@ static int lotus_tls__handshake(SSL *ssl, int raw_fd, int64_t deadline_ns, int s
     if (set_nb) (void)fcntl(raw_fd, F_SETFL, flags | O_NONBLOCK);
     int out;
     for (;;) {
+        /* what a sibling left on this thread's error queue while this
+         * handshake parked is not this handshake's failure */
+        if (ERR_peek_error()) ERR_clear_error();
         int r = server ? SSL_accept(ssl) : SSL_connect(ssl);
         if (r == 1) {
             out = 1;
@@ -1212,36 +1223,44 @@ static int lotus_tls__handshake(SSL *ssl, int raw_fd, int64_t deadline_ns, int s
     return out;
 }
 
-/* Why the last handshake on this thread failed, in OpenSSL's words
- * (`certificate verify failed: self-signed certificate`, `tlsv1 alert
- * protocol version`): the detail of the IoError the options-taking
- * connects answer. Read right after the call that set it, with no park
- * between. */
-static __thread char g_tls_fail_detail[256];
+/* Why a handshake failed, in OpenSSL's words (`certificate verify
+ * failed: self-signed certificate`, `tlsv1 alert protocol version`), or
+ * what failed where OpenSSL said nothing: the detail of the IoError the
+ * options-taking calls answer. Owned by the one call that fails, passed
+ * down to it, never a thread-local: a handshake parks on an async_io
+ * pool, and a sibling's failure on the same worker meanwhile would
+ * otherwise be read back as this call's (#2312 review). Empty: the
+ * errno says it (a timeout, ENOMEM). */
+typedef struct lotus_tls_why {
+    char text[256];
+} lotus_tls_why_t;
 
-static void lotus_tls__note_failure(SSL *ssl) {
-    g_tls_fail_detail[0] = '\0';
+static void lotus_tls__note_failure(SSL *ssl, lotus_tls_why_t *why_out) {
+    why_out->text[0] = '\0';
     unsigned long e = ERR_peek_last_error();
     const char *why = e ? ERR_reason_error_string(e) : NULL;
     long vr = SSL_get_verify_result(ssl);
     if (vr != X509_V_OK) {
-        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "%s: %s",
+        snprintf(why_out->text, sizeof why_out->text, "%s: %s",
                  why ? why : "certificate verify failed", X509_verify_cert_error_string(vr));
     } else if (why) {
-        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "%s", why);
+        snprintf(why_out->text, sizeof why_out->text, "%s", why);
     }
 }
 
-/* `ctx` NULL: the defaults' context. */
+/* `ctx` NULL: the defaults' context. `why` is the call's own: empty, or
+ * what failed, on every failure. */
 static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, int verify,
-                                    int64_t deadline_ns);
+                                    int64_t deadline_ns, lotus_tls_why_t *why);
 
 int lotus_tls_upgrade(int raw_fd, const char *host, int verify) {
-    return lotus_tls__upgrade_until(NULL, raw_fd, host, verify, 0);
+    lotus_tls_why_t why;
+    return lotus_tls__upgrade_until(NULL, raw_fd, host, verify, 0, &why);
 }
 
 static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, int verify,
-                                    int64_t deadline_ns) {
+                                    int64_t deadline_ns, lotus_tls_why_t *why) {
+    why->text[0] = '\0';
     if (raw_fd < 0 || !host) {
         errno = EINVAL;
         return -1;
@@ -1250,8 +1269,7 @@ static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, 
      * host, a chain that verifies says nothing about whose it is. Refused
      * before anything is sent; the caller keeps raw_fd. */
     if (verify && host[0] == '\0') {
-        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail,
-                 "a verified TLS connection needs the peer's host name");
+        snprintf(why->text, sizeof why->text, "a verified TLS connection needs the peer's host name");
         errno = EINVAL;
         return -1;
     }
@@ -1287,8 +1305,7 @@ static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, 
             lotus_tls__diag(3, "SSL_set1_host failed", f);
             /* without the name check the handshake would accept any
              * certificate the trust store chains: refused, not attempted */
-            snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail,
-                     "the peer's host name could not be set for verification");
+            snprintf(why->text, sizeof why->text, "the peer's host name could not be set for verification");
             SSL_free(ssl);
             /* Caller owns raw_fd — do NOT close it here. */
             errno = EINVAL;
@@ -1318,7 +1335,10 @@ static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, 
 
     int err = 0;
     int hs = lotus_tls__handshake(ssl, raw_fd, deadline_ns, 0, &err);
+    /* nothing a sibling coroutine left on this thread's OpenSSL error
+     * queue while the handshake parked is read past this point as ours */
     if (hs == -1) {
+        ERR_clear_error();
         /* The deadline the caller asked for passed mid-handshake: the
          * answer, not a fault — the IoError (kind `timeout`) says it. */
         SSL_free(ssl);
@@ -1327,7 +1347,7 @@ static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, 
         return -1;
     }
     if (hs != 1) {
-        lotus_tls__note_failure(ssl);
+        lotus_tls__note_failure(ssl, why);
         {
             char f[512];
             f[0] = '\0';
@@ -1366,15 +1386,17 @@ int lotus_tls_connect(const char *host, uint16_t port) {
  * either fails ETIMEDOUT (kind `timeout`). `timeout_ns <= 0` is `connect`
  * (no deadline). */
 static int lotus_tls__connect_ctx(SSL_CTX *ctx, const char *host, uint16_t port,
-                                  int64_t timeout_ns);
+                                  int64_t timeout_ns, lotus_tls_why_t *why);
 
 int lotus_tls_connect_within(const char *host, uint16_t port, int64_t timeout_ns) {
-    return lotus_tls__connect_ctx(NULL, host, port, timeout_ns);
+    lotus_tls_why_t why;
+    return lotus_tls__connect_ctx(NULL, host, port, timeout_ns, &why);
 }
 
 /* The dial and the handshake from `ctx` (NULL: the defaults'). */
 static int lotus_tls__connect_ctx(SSL_CTX *ctx, const char *host, uint16_t port,
-                                  int64_t timeout_ns) {
+                                  int64_t timeout_ns, lotus_tls_why_t *why) {
+    why->text[0] = '\0';
     if (!host) {
         errno = EINVAL;
         return -1;
@@ -1390,7 +1412,7 @@ static int lotus_tls__connect_ctx(SSL_CTX *ctx, const char *host, uint16_t port,
      * verify=1 preserves connect's existing external contract (system
      * trust store + SNI hostname match), so the io_tls network tests
      * double as regression coverage for this dial+upgrade refactor. */
-    int handle = lotus_tls__upgrade_until(ctx, raw_fd, host, /*verify=*/1, deadline);
+    int handle = lotus_tls__upgrade_until(ctx, raw_fd, host, /*verify=*/1, deadline, why);
     if (handle < 0) {
         /* upgrade() already set errno (e.g. ECONNREFUSED/ENOMEM) so
          * the Hale layer can derive IoError.kind from it via
@@ -1528,11 +1550,11 @@ void *lotus_tls_connect_opts(const void *host_b, const void *port_b, const void 
         free(host);
         return fail;
     }
-    g_tls_fail_detail[0] = '\0';
-    int handle = lotus_tls__connect_ctx(ctx, host, (uint16_t)port, timeout_ns > 0 ? timeout_ns : 0);
+    lotus_tls_why_t why;
+    int handle = lotus_tls__connect_ctx(ctx, host, (uint16_t)port, timeout_ns > 0 ? timeout_ns : 0, &why);
     int e = errno;
     free(host);
-    if (handle < 0) return lotus_tls__fail_errno(e, g_tls_fail_detail);
+    if (handle < 0) return lotus_tls__fail_errno(e, why.text);
     return lotus_tls__ok(handle);
 }
 
@@ -1554,11 +1576,11 @@ void *lotus_tls_upgrade_opts(const void *fd_b, const void *host_b, const void *v
         free(host);
         return fail;
     }
-    g_tls_fail_detail[0] = '\0';
-    int handle = lotus_tls__upgrade_until(ctx, (int)fd, host, verify != 0, 0);
+    lotus_tls_why_t why;
+    int handle = lotus_tls__upgrade_until(ctx, (int)fd, host, verify != 0, 0, &why);
     int e = errno;
     free(host);
-    if (handle < 0) return lotus_tls__fail_errno(e, g_tls_fail_detail);
+    if (handle < 0) return lotus_tls__fail_errno(e, why.text);
     return lotus_tls__ok(handle);
 }
 
@@ -1566,13 +1588,14 @@ void *lotus_tls_upgrade_opts(const void *fd_b, const void *host_b, const void *v
  * the handshake from the server context `ctx`, bounded by `deadline_ns`
  * (absolute; 0 = none) and parked on an async_io pool as the client's is.
  * A handle, or -1 with errno (ETIMEDOUT: the deadline; ECONNREFUSED: the
- * handshake failed, g_tls_fail_detail saying why) and the fd still the
+ * handshake failed, `why` saying why) and the fd still the
  * caller's. A failure is the client's doing (a wrong certificate, no
  * certificate, plaintext, a scanner), so its record is DEBUG. */
-static int lotus_tls__accept_until(SSL_CTX *ctx, int raw_fd, int64_t deadline_ns) {
+static int lotus_tls__accept_until(SSL_CTX *ctx, int raw_fd, int64_t deadline_ns, lotus_tls_why_t *why) {
+    why->text[0] = '\0';
     SSL *ssl = SSL_new(ctx);
     if (!ssl) {
-        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "SSL_new failed");
+        snprintf(why->text, sizeof why->text, "SSL_new failed");
         errno = ENOMEM;
         return -1;
     }
@@ -1590,23 +1613,23 @@ static int lotus_tls__accept_until(SSL_CTX *ctx, int raw_fd, int64_t deadline_ns
     int err = 0;
     int hs = lotus_tls__handshake(ssl, raw_fd, deadline_ns, 1, &err);
     if (hs == -1) {
-        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "the client did not finish the TLS handshake in time");
+        snprintf(why->text, sizeof why->text, "the client did not finish the TLS handshake in time");
         SSL_free(ssl);
         ERR_clear_error();
         errno = ETIMEDOUT;
         return -1;
     }
     if (hs != 1) {
-        lotus_tls__note_failure(ssl);
-        if (!g_tls_fail_detail[0]) {
-            snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "the client ended the TLS handshake");
+        lotus_tls__note_failure(ssl, why);
+        if (!why->text[0]) {
+            snprintf(why->text, sizeof why->text, "the client ended the TLS handshake");
         }
         char f[512];
         f[0] = '\0';
         char e[16];
         snprintf(e, sizeof e, "%d", err);
         lotus_diag_field(f, sizeof f, "err", e);
-        lotus_diag_field(f, sizeof f, "detail", g_tls_fail_detail);
+        lotus_diag_field(f, sizeof f, "detail", why->text);
         lotus_tls__diag(4, "server handshake failed", f);
         SSL_free(ssl);
         errno = ECONNREFUSED;
@@ -1616,7 +1639,7 @@ static int lotus_tls__accept_until(SSL_CTX *ctx, int raw_fd, int64_t deadline_ns
     if (handle < 0) {
         SSL_shutdown(ssl);
         SSL_free(ssl);
-        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "the TLS handle table could not grow");
+        snprintf(why->text, sizeof why->text, "the TLS handle table could not grow");
         errno = ENOMEM;
         return -1;
     }
@@ -1644,11 +1667,11 @@ void *lotus_tls_accept_opts(const void *fd_b, const void *timeout_b, const void 
         return lotus_tls__fail(EINVAL, "invalid", "the TLS options are a client's: a server's start `role=server`");
     }
     if (fd == -1) return lotus_tls__ok(-1);
-    g_tls_fail_detail[0] = '\0';
+    lotus_tls_why_t why;
     int64_t deadline = timeout_ns > 0 ? lotus_tls__now_ns() + timeout_ns : 0;
-    int handle = lotus_tls__accept_until(ctx, (int)fd, deadline);
+    int handle = lotus_tls__accept_until(ctx, (int)fd, deadline, &why);
     int e = errno;
-    if (handle < 0) return lotus_tls__fail_errno(e, g_tls_fail_detail);
+    if (handle < 0) return lotus_tls__fail_errno(e, why.text);
     return lotus_tls__ok(handle);
 }
 
@@ -1779,6 +1802,9 @@ static int lotus_tls__send_bytes(int handle, const void *bytes_ptr, int64_t unti
             return -1;
         }
         int chunk = left > INT_MAX ? INT_MAX : (int)left;
+        /* a sibling's leftover error (it ran while this write parked) is
+         * not this write's to classify */
+        if (ERR_peek_error()) ERR_clear_error();
         int n = SSL_write(ssl, p, chunk);
         if (n > 0) {
             p    += (size_t)n;
@@ -1848,37 +1874,47 @@ static int lotus_tls__send_bytes(int handle, const void *bytes_ptr, int64_t unti
  * blocking: a single SSL_read, and -2 when the kernel's SO_RCVTIMEO
  * expired under it. The deadline is computed once, at entry, so a wake
  * that finds no whole record re-parks with the remaining time. */
-/* What the last read on this thread said beyond its count, read right
- * after it with no park between (`lotus_tls_recv_status`): whether it
- * failed (a -1, or a 0 that was no close_notify: a connection cut
+/* What one read said beyond its count (`lotus_tls_recv_status`): whether
+ * it failed (a -1, or a 0 that was no close_notify: a connection cut
  * without one, which OpenSSL 3 reports as `unexpected eof while
- * reading`), its errno and OpenSSL's reason. The counts the read answers
- * are unchanged: every other caller reads a cut as the end it always
- * read it as. */
-static __thread int  g_tls_read_failed = 0;
-static __thread int  g_tls_read_errno  = 0;
-static __thread char g_tls_read_detail[256];
+ * reading`), its errno and OpenSSL's reason. Owned by the read's caller
+ * and passed down, never a thread-local: a read parks on an async_io
+ * pool, and a sibling's failed read on the same worker meanwhile would
+ * otherwise be reported on this healthy connection (#2312 review). The
+ * counts the read answers are unchanged: every other caller (which
+ * passes none) reads a cut as the end it always read it as. */
+typedef struct lotus_tls_read_fail {
+    int  failed;
+    int  err_no;
+    char detail[256];
+    int64_t kernel_ns;   /* the last SCM_TIMESTAMPNS this read's fills saw */
+} lotus_tls_read_fail_t;
 
-/* Note the read's failure: `err` (SSL_get_error's) and `sys` (errno as
- * the read left it), with OpenSSL's reason, before anything drains the
- * error queue. */
-static void lotus_tls__note_read_failure(int err, int sys) {
+/* Note the read's failure in `rf` (when the caller asked): `err`
+ * (SSL_get_error's) and `sys` (errno as the read left it), with
+ * OpenSSL's reason, before anything drains the error queue. */
+static void lotus_tls__note_read_failure(lotus_tls_read_fail_t *rf, int err, int sys) {
+    if (!rf) return;
     unsigned long e = ERR_peek_last_error();
     const char *why = e ? ERR_reason_error_string(e) : NULL;
-    g_tls_read_failed = 1;
+    rf->failed = 1;
     if (err == SSL_ERROR_SYSCALL && sys != 0) {
-        g_tls_read_errno = sys;
-        snprintf(g_tls_read_detail, sizeof g_tls_read_detail, "%s", why ? why : strerror(sys));
+        rf->err_no = sys;
+        snprintf(rf->detail, sizeof rf->detail, "%s", why ? why : strerror(sys));
     } else {
-        g_tls_read_errno = EIO;
-        snprintf(g_tls_read_detail, sizeof g_tls_read_detail, "%s",
-                 why ? why : "the TLS connection ended without a close_notify");
+        rf->err_no = EIO;
+        snprintf(rf->detail, sizeof rf->detail, "%s", why ? why : "the TLS connection ended without a close_notify");
     }
 }
 
 static int lotus_tls__read_until(int handle, SSL *ssl, char *buf, int max,
-                                 const char *who, int64_t until) {
-    g_tls_read_failed = 0;
+                                 const char *who, int64_t until, lotus_tls_read_fail_t *rf) {
+    if (rf) {
+        rf->failed = 0;
+        rf->err_no = 0;
+        rf->detail[0] = '\0';
+        rf->kernel_ns = 0;
+    }
     int async = lotus_io_on_async_io_pool();
     int raw_fd = lotus_tls__handle_fd(handle);
     int64_t deadline = 0;
@@ -1900,8 +1936,16 @@ static int lotus_tls__read_until(int handle, SSL *ssl, char *buf, int max,
          * wake signal interrupts it. */
         if (!async && lotus_kwait_enter(raw_fd)) return 0;
         errno = 0;
+        /* a sibling's leftover on this thread's error queue (it ran while
+         * this read parked) is not this read's to classify */
+        if (ERR_peek_error()) ERR_clear_error();
+        g_tls_bio_kernel_ns = 0;
         int n = SSL_read(ssl, buf, max);
         int sys = errno;
+        if (g_tls_bio_kernel_ns) {
+            g_tls_last_recv_kernel_ns = g_tls_bio_kernel_ns;
+            if (rf) rf->kernel_ns = g_tls_bio_kernel_ns;
+        }
         if (!async) lotus_kwait_leave();
         if (n > 0) return n;
         if (n == 0) {
@@ -1909,7 +1953,7 @@ static int lotus_tls__read_until(int handle, SSL *ssl, char *buf, int max,
              * cut, noted, and read as the end as it always was */
             int zerr = SSL_get_error(ssl, 0);
             if (zerr != SSL_ERROR_ZERO_RETURN) {
-                lotus_tls__note_read_failure(zerr, sys);
+                lotus_tls__note_read_failure(rf, zerr, sys);
                 ERR_clear_error();
             }
             return 0;
@@ -1933,7 +1977,7 @@ static int lotus_tls__read_until(int handle, SSL *ssl, char *buf, int max,
             }
             return -2;
         }
-        lotus_tls__note_read_failure(err, sys);
+        lotus_tls__note_read_failure(rf, err, sys);
         {
             char f[256];
             f[0] = '\0';
@@ -1949,7 +1993,7 @@ static int lotus_tls__read_until(int handle, SSL *ssl, char *buf, int max,
 
 static int lotus_tls__read(int handle, SSL *ssl, char *buf, int max,
                            const char *who) {
-    return lotus_tls__read_until(handle, ssl, buf, max, who, 0);
+    return lotus_tls__read_until(handle, ssl, buf, max, who, 0, NULL);
 }
 
 static void *lotus_tls__recv_bytes(int handle, int max_bytes, int64_t until);
@@ -1984,7 +2028,7 @@ static void *lotus_tls__recv_bytes(int handle, int max_bytes, int64_t until) {
 
     char *body = (char *)lotus_bytes_data(blob);
     int n = lotus_tls__read_until(handle, ssl, body, max_bytes,
-                                  "lotus_tls_recv_bytes", until);
+                                  "lotus_tls_recv_bytes", until, NULL);
     if (n <= 0) {
         /* Peer closed (0), the recv deadline expired (-2) or a read
          * error (-1, printed). Hand back an empty Bytes so the caller
@@ -2025,12 +2069,13 @@ void *lotus_tls_recv_status(const void *handle_b, const void *max_b) {
         *(int64_t *)blob = 1;
         return blob;
     }
-    int n = lotus_tls__read_until((int)h, ssl, (char *)d + 1, (int)max, "lotus_tls_recv_status", 0);
+    lotus_tls_read_fail_t rf;
+    int n = lotus_tls__read_until((int)h, ssl, (char *)d + 1, (int)max, "lotus_tls_recv_status", 0, &rf);
     if (n > 0) {
         *(int64_t *)blob = (int64_t)(1 + n);
         return blob;
     }
-    if (g_tls_read_failed) return lotus_tls__fail_errno(g_tls_read_errno, g_tls_read_detail);
+    if (rf.failed) return lotus_tls__fail_errno(rf.err_no, rf.detail);
     *(int64_t *)blob = 1;
     d[0] = n == -2 ? 3 : 2;
     return blob;
@@ -2072,7 +2117,7 @@ int64_t lotus_tls_recv_into_until(int handle, void *builder,
     int fd = until_ns > 0 ? lotus_tls__handle_fd(handle) : -1;
     int was_blocking = fd >= 0 ? lotus_io_nonblock_for_deadline(fd) : 0;
     int n = lotus_tls__read_until(handle, ssl, tail, (int)max_bytes,
-                                  "lotus_tls_recv_into_until", until_ns);
+                                  "lotus_tls_recv_into_until", until_ns, NULL);
     lotus_io_restore_block(fd, was_blocking);
     if (n > 0) {
         lotus_bytes_builder_advance(builder, (int64_t)n);
@@ -2243,9 +2288,15 @@ int64_t lotus_tls_recv_stamped_into(int handle, void *builder, int64_t max_bytes
     if (!ssl) return -1;
     char *tail = (char *)lotus_bytes_builder_reserve(builder, max_bytes);
     if (!tail) return -1;
-    /* Same async_io timed park as lotus_tls_recv_into. */
-    int n = lotus_tls__read(handle, ssl, tail, (int)max_bytes,
-                            "lotus_tls_recv_stamped_into");
+    /* Same async_io timed park as lotus_tls_recv_into. The stamps are this
+     * read's, set at its end: a sibling's stamped read on the same worker
+     * while this one parked sets the pair too, so neither is left as it
+     * was at entry. */
+    lotus_tls_read_fail_t rf;
+    int n = lotus_tls__read_until(handle, ssl, tail, (int)max_bytes,
+                                  "lotus_tls_recv_stamped_into", 0, &rf);
+    g_tls_last_recv_kernel_ns = n > 0 ? rf.kernel_ns : 0;
+    g_tls_last_recv_user_ns = 0;
     if (n > 0) {
         lotus_bytes_builder_advance(builder, (int64_t)n);
         struct timespec tu;
@@ -2253,7 +2304,6 @@ int64_t lotus_tls_recv_stamped_into(int handle, void *builder, int64_t max_bytes
             g_tls_last_recv_user_ns =
                 (int64_t)tu.tv_sec * 1000000000LL + (int64_t)tu.tv_nsec;
         }
-        /* kernel_ns already captured by the recvmsg BIO during SSL_read. */
     }
     return (int64_t)n;
 }
