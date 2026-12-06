@@ -30,7 +30,7 @@ fn main() { }
 |---|---|---|
 | `std::io::udp` | `bind`, `send`, `recv_with_source`, `last_source_host`, `last_source_port`, `close`, `set_recv_timeout`, `join_group`, `set_multicast_ttl`, `set_multicast_loop` | Connectionless UDP datagram sockets and multicast |
 | `std::io::udp::Reader` | `Reader { addr, port, cap }`, `next()` | Event-driven, zero-allocation UDP datagram reader |
-| `std::io::tls` | `connect`, `connect_within`, `send_bytes`, `recv_bytes`, `recv_into`, `set_recv_timeout`, `close` | Client-side TLS 1.2+ connections (OpenSSL with SNI and system trust store) |
+| `std::io::tls` | `connect`, `connect_within`, `connect_with`, `connect_within_with`, `upgrade_with`, `Options`, `peer_cert_sha256`, `alpn_selected`, `send_bytes`, `recv_bytes`, `recv_into`, `set_recv_timeout`, `close` | Client-side TLS connections (OpenSSL with SNI and the system trust store; TLS 1.3 by default with `Options`), post-quantum key exchange where OpenSSL has it |
 | `std::io::tcp` | `connect`, `connect_within`, `connect_wait`, `set_nodelay`, `set_recv_timeout`, `set_send_timeout`, `set_rx_timestamps`, `stop`, `Listener`, `Acceptor`, `Connections`, `Stream` | Outbound TCP dialing with deadlines/retries, socket tuning, and TCP/Unix listeners |
 | `std::io::sockopt` | `SOL_SOCKET()`, `SO_REUSEADDR()`, etc. | Platform-independent socket option constants for `set_option_int` / `set_option_bool` / `get_option_int` |
 | `std::net` | `resolve` | Every address a host name resolves to (experimental) |
@@ -96,7 +96,7 @@ locus Ingest {
 
 ### Establishing a TLS Connection
 
-`std::io::tls::connect` performs a TCP connection and a TLS 1.2+ handshake (including SNI and certificate verification against the system trust store via platform OpenSSL) in a single call:
+`std::io::tls::connect` performs a TCP connection and a TLS handshake (TLS 1.2 or later) (including SNI and certificate verification against the system trust store via platform OpenSSL) in a single call:
 
 ```hale,fragment
 let h = std::io::tls::connect("example.com", 443) or raise;
@@ -108,6 +108,34 @@ std::io::tls::close(h);
 ```
 
 `std::io::tls` is **client-side only** (there is no TLS server in the standard library).
+
+### TLS Options and Post-Quantum Key Exchange
+
+`connect` offers the key exchange groups `X25519MLKEM768:X25519:P-256` and accepts TLS 1.2 or later (an `Options` asks for TLS 1.3 unless it says otherwise). The first is a hybrid of the post-quantum ML-KEM-768 and X25519, so a recording of today's traffic cannot be decrypted later by a quantum computer. OpenSSL has it from 3.5; linked against an older OpenSSL, the default offers X25519 and P-256 instead, and `hale build` says so once:
+
+```text
+warning: this program uses std::io::tls and links OpenSSL 3.0.13 30 Jan 2024, which has no ML-KEM: hybrid post-quantum key exchange (X25519MLKEM768) is unavailable, and the default groups fall back to X25519 and P-256. OpenSSL 3.5 or later offers it.
+```
+
+To change anything, build a `std::io::tls::Options` (every field defaults to what `connect` uses) and connect with `connect_with`, `connect_within_with` or `upgrade_with`:
+
+```hale,fragment
+// a server with a private CA, which wants a client certificate and speaks HTTP/2
+let opts = std::io::tls::Options {
+    ca_file: "/etc/myapp/ca.pem",          // instead of the system trust store
+    client_cert: "/etc/myapp/client.pem",
+    client_key: "/etc/myapp/client.key",   // unencrypted PEM
+    alpn: "h2,http/1.1",
+};
+let h = std::io::tls::connect_within_with("db.internal", 5443, 3s, opts) or raise;
+if std::io::tls::alpn_selected(h) == "h2" {
+    // speak HTTP/2
+}
+```
+
+- `groups` lists the key exchange groups as OpenSSL names them. A list you give is exact: a group the linked OpenSSL lacks fails the connect (`err.kind == "unsupported"`, the group and the OpenSSL in `err.detail`), and `hale build` refuses an `Options` literal that requires an ML-KEM group the linked OpenSSL lacks. Write `?X25519MLKEM768` to offer a group only where it exists.
+- `min_version` is `"1.3"` by default in an `Options`; `"1.2"` reaches a server that has not moved to TLS 1.3, as plain `connect` does.
+- `peer_cert_sha256(h)` is the SHA-256 of the server certificate's DER, the `tls-server-end-point` channel binding SCRAM authentication asks for (for a certificate signed with SHA-256).
 
 ### Connection Deadlines and Retries
 

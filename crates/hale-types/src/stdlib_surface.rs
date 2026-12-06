@@ -1402,9 +1402,23 @@ pub const SURFACES: &[NsSurface] = &[
     NsSurface {
         ns: &["io", "tls"],
         fns: &[
+            // `std::io::tls::Options` and the calls that take one or read
+            // what a connection says of its peer: Hale bodies (`io_tls.hl`,
+            // appended only to a program that names one of them,
+            // `rpc_expand::inject_io_tls`) over primitives that are Bytes
+            // in, Bytes out (an integer as 8 little-endian bytes;
+            // `lotus_tls.c`), which answer a status byte then the handle
+            // or the IoError's errno, kind and detail.
+            row!("__alpn_selected", PURE, [Bytes] -> Bytes, Intrinsic(IoTlsAlpnSelectedRaw)),
+            row!("__connect_opts", SYSCALL | BLOCK, [Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(IoTlsConnectOptsRaw)),
+            row!("__peer_cert_sha256", PURE, [Bytes] -> Bytes, Intrinsic(IoTlsPeerCertSha256Raw)),
+            row!("__upgrade_opts", SYSCALL | BLOCK, [Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(IoTlsUpgradeOptsRaw)),
+            row!("alpn_selected", PURE, _, Renamed),
             row!("close", SYSCALL, [Int] -> Int, Intrinsic(IoTlsClose)),
             row!("connect", SYSCALL | BLOCK, [Str, Int] -> Int ! "IoError", Intrinsic(IoTlsConnect)),
+            row!("connect_with", SYSCALL | BLOCK, _, Renamed),
             row!("connect_within", SYSCALL | BLOCK, [Str, Int, Duration] -> Int ! "IoError", Intrinsic(IoTlsConnectWithin)),
+            row!("connect_within_with", SYSCALL | BLOCK, _, Renamed),
             row!("last_recv_kernel_ns", PURE, [] -> Int, Intrinsic(IoTlsLastRecvKernelNs)),
             row!("last_recv_user_ns", PURE, [] -> Int, Intrinsic(IoTlsLastRecvUserNs)),
             row!("recv_bytes", SYSCALL | BLOCK, [Int, Int] -> Bytes, Intrinsic(IoTlsRecvBytes)),
@@ -1425,7 +1439,9 @@ pub const SURFACES: &[NsSurface] = &[
             row!("set_recv_timeout", SYSCALL, [Int, Duration] -> Unit ! "IoError", Intrinsic(IoTlsSetRecvTimeout)),
             row!("set_rx_timestamps", SYSCALL, [Int, Bool] -> Unit ! "IoError", Intrinsic(IoTlsSetRxTimestamps)),
             row!("set_send_timeout", SYSCALL, [Int, Duration] -> Unit ! "IoError", Intrinsic(IoTlsSetSendTimeout)),
+            row!("peer_cert_sha256", PURE, _, Renamed),
             row!("upgrade", SYSCALL | BLOCK, [Int, Str, Bool] -> Int ! "IoError", Intrinsic(IoTlsUpgrade)),
+            row!("upgrade_with", SYSCALL | BLOCK, _, Renamed),
         ],
         open_prefixes: &[],
     },
@@ -2355,11 +2371,14 @@ pub enum IntrinsicId {
     IoSockoptSoSndbuf,
     IoSockoptSoSndtimeo,
     IoSockoptTcpNodelay,
+    IoTlsAlpnSelectedRaw,
     IoTlsClose,
     IoTlsConnect,
+    IoTlsConnectOptsRaw,
     IoTlsConnectWithin,
     IoTlsLastRecvKernelNs,
     IoTlsLastRecvUserNs,
+    IoTlsPeerCertSha256Raw,
     IoTlsRecvBytes,
     IoTlsRecvBytesUntilRaw,
     IoTlsRecvInto,
@@ -2372,6 +2391,7 @@ pub enum IntrinsicId {
     IoTlsSetRxTimestamps,
     IoTlsSetSendTimeout,
     IoTlsUpgrade,
+    IoTlsUpgradeOptsRaw,
     IoUdpBindRaw,
     IoUdpCloseRaw,
     IoUdpRecvRaw,
@@ -2953,6 +2973,7 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 /// | `std::io::udp::recv_into` | `lotus_udp_recv_into` |
 /// | `std::io::tls::recv_into`, `__recv_into_until`, `recv_stamped_into`, `recv_bytes`, `__recv_bytes_until` | `lotus_tls__read` (`SSL_read` on the non-blocking socket, each `WANT_READ` / `WANT_WRITE` a park) |
 /// | `std::io::tls::connect`, `connect_within`, `upgrade` | the tcp dial, then `lotus_tls__handshake` (`SSL_connect` on the non-blocking socket, each `WANT_*` a park) |
+/// | `std::io::tls::connect_with`, `connect_within_with`, `upgrade_with`, `__connect_opts`, `__upgrade_opts` | the same dial and handshake, from the options' context (`lotus_tls_connect_opts`, `lotus_tls_upgrade_opts`; the Hale bodies of `io_tls.hl` call nothing else that waits) |
 /// | `std::http::get`, `post`, `request` | Hale bodies (`http_client.hl`) whose every wait is one of the rows above or `tcp::__send_bytes` / `tls::send_bytes` (each a park on EPOLLOUT) |
 ///
 /// The tcp dial resolves a non-numeric host with `getaddrinfo(3)` on the
@@ -2979,14 +3000,19 @@ pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "io", "tcp", "connect_within"],
     &["std", "io", "tcp", "recv_into"],
     &["std", "io", "tcp", "recv_stamped_into"],
+    &["std", "io", "tls", "__connect_opts"],
+    &["std", "io", "tls", "__upgrade_opts"],
     &["std", "io", "tls", "connect"],
+    &["std", "io", "tls", "connect_with"],
     &["std", "io", "tls", "connect_within"],
+    &["std", "io", "tls", "connect_within_with"],
     &["std", "io", "tls", "recv_bytes"],
     &["std", "io", "tls", "__recv_bytes_until"],
     &["std", "io", "tls", "recv_into"],
     &["std", "io", "tls", "__recv_into_until"],
     &["std", "io", "tls", "recv_stamped_into"],
     &["std", "io", "tls", "upgrade"],
+    &["std", "io", "tls", "upgrade_with"],
     &["std", "io", "udp", "__recv"],
     &["std", "io", "udp", "recv"],
     &["std", "io", "udp", "recv_into"],

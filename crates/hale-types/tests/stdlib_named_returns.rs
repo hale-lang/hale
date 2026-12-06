@@ -314,6 +314,7 @@ fn every_named_sig_type_is_declared_by_the_stdlib() {
         hale_stdlib::SHA256_SOURCE,
         hale_stdlib::PQC_SOURCE,
         hale_stdlib::MONOCYPHER_SOURCE,
+        hale_stdlib::IO_TLS_SOURCE,
         hale_stdlib::API_REST_FALLBACK_SOURCE,
     ] {
         let program = parse_source(source)

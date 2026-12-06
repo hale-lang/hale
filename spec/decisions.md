@@ -5277,6 +5277,22 @@ match NIST's ACVP vectors through the glue and namespace each set's
 symbols so all six link side by side. *Profile as a build flag.* That
 is the rebuild the agility rule exists to avoid.
 
+**P2, part 1: the TLS client's groups.** `std::io::tls::Options` names
+the key exchange groups, the minimum version, the trust roots, a client
+certificate and ALPN, and every TLS client context is one per distinct
+options (spec/stdlib.md § "TLS client options"). The groups default to
+`X25519MLKEM768:X25519:P-256`, RFC 10024's hybrid first; a default list
+drops a group the linked OpenSSL lacks (before 3.5, `X25519MLKEM768`),
+and a list a program names is exact, so a group it requires and the
+library lacks refuses the connect (`hale build` refuses it when written
+as a literal, and warns once when the linked OpenSSL is older than
+3.5). An `Options` asks for TLS 1.3 by default; `connect`,
+`connect_within` and `upgrade`, which take none, keep TLS 1.2 as their
+minimum, since `std::http`'s https requests go through them and offer
+no way to ask for less. *Rejected: TLS 1.3 for every caller.* It would
+leave a program reaching a TLS 1.2-only service over `std::http` with
+no way back.
+
 ### F.68 — Authenticated encryption, key derivation and X25519 in `std::crypto`
 
 **Status: accepted and implemented (2026-12-05).** RFC #2298, the

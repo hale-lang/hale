@@ -60,6 +60,7 @@ pub(crate) mod locus;
 pub use hale_types::mangle;
 pub use hale_types::ownership;
 pub mod target;
+pub mod openssl_probe;
 pub(crate) mod shared;
 pub(crate) mod stdlib;
 pub(crate) mod string_append;

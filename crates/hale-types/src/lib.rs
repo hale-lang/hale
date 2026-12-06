@@ -133,6 +133,7 @@ pub mod symbol;
 pub mod sync_inference;
 pub mod form_rows;
 pub mod target;
+pub mod tls_use;
 pub mod typed_bodies;
 pub mod ty;
 pub mod violate_fallible;
