@@ -336,6 +336,10 @@ fn main() {
     } else if verb == "record-genesis" {
         // GH #1590: init's new record, born in memory
         ans = host::record_genesis_verb(root, host::word(a, 0));
+    } else if verb == "record-key" {
+        // the record's composite key declared, for a record from before it:
+        // upgrade's step
+        ans = host::record_key_verb(root);
     } else if verb == "record-body" {
         // GH #1590: a kept receipt's body, for tests and scripts
         ans = host::record_body_verb(root, host::word(a, 0));

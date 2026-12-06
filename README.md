@@ -387,9 +387,10 @@ fleet edge**, because an unbound topic is in-process by default, and
 merging source would invent edges no deployment has.
 
 Signing carries the certificate the rest of the way. `hale fleet keygen |
-sign` produce ES256 signatures over the fleet's deployment rows (each
-instance's seed, host and component shape, the routes, the claims), which
-re-derive byte for byte from the source; declaring trust roots is strict,
+sign` produce ML-DSA-65 signatures (ES256 on request) over the fleet's
+deployment rows (each instance's seed, host and component shape, the
+routes, the claims), which re-derive byte for byte from the source, and a
+Hale program verifies them with `std::crypto`; declaring trust roots is strict,
 so unsigned or changed rows are refused rather than admitted. It
 certifies provenance and integrity, never behavior, but it means the
 fleet that runs is the fleet that was certified.

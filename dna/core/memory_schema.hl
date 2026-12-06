@@ -145,12 +145,21 @@ fn provision_role(role: String) -> String {
     return if len(vault_provision_local(name)) > 0 { "drawn" } else { "" };
 }
 
+// The record's key's secret, in random bytes (64 hex characters): the
+// seed of both halves of its composite key (exchange.hl). An older record's
+// 16-byte one is read as it is.
+const RECORD_KEY_BYTES: Int = 32;
+
 // Local mode only (`HALE_VAULT_ADDR` unset): the same directory
 // `std::secret`'s `vault:` source reads, written to directly because
 // its own contract is read-only, mode 600. Refuses (returns "") when a
 // real vault is configured, `name` is not vault-safe, or the directory
-// cannot be prepared. An existing value is kept.
-fn vault_provision_local(name: String) -> String {
+// cannot be prepared. An existing value is kept. 16 random bytes, as hex.
+fn vault_provision_local(name: String) -> String { return vault_provision_local_sized(name, 16); }
+
+// `vault_provision_local`, drawing `bytes` random bytes (hex, twice as many
+// characters).
+fn vault_provision_local_sized(name: String, bytes: Int) -> String {
     if std::env::var_exists("HALE_VAULT_ADDR") { return ""; }
     if !std::secret::vault_name_is_safe(name) { return ""; }
     let dir = std::secret::vault_local_dir();
@@ -158,9 +167,9 @@ fn vault_provision_local(name: String) -> String {
     let made = run_tool("sh\n-c\numask 077 && mkdir -p \"$1\"\nsh\n" + dir);
     if made.code != 0 { return ""; }
     if std::secret::Credential { vault: name }.ready() { return "kept"; }
-    let drawn = run_tool("od\n-An\n-tx1\n-N16\n/dev/urandom");
+    let drawn = run_tool("od\n-An\n-tx1\n-N" + to_string(bytes) + "\n/dev/urandom");
     let value = std::str::replace(std::str::replace(drawn.stdout, " ", ""), "\n", "");
-    if drawn.code != 0 || len(value) != 32 { return ""; }
+    if drawn.code != 0 || len(value) != 2 * bytes { return ""; }
     if run_tool("sh\n-c\numask 077 && : > \"$1\"\nsh\n" + path).code != 0 { return ""; }
     std::io::fs::write_file(path, value) or discard;
     return if std::secret::Credential { vault: name }.matches(std::bytes::from_string(value)) {

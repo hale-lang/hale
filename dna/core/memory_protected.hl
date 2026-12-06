@@ -248,7 +248,9 @@ fn receipt_key_step(c: pq::PgConn, record_id: String) -> String {
         let kept = if len(seed) > 0 {
             vault_seed_local(name, seed)
         } else {
-            vault_provision_local(name)
+            // 32 random bytes, as the record's key is (HKDF derives the
+            // cipher key from it)
+            vault_provision_local_sized(name, RECORD_KEY_BYTES)
         };
         // a vault served over HTTP is provisioned out of band: a memory with
         // nothing to seal again migrates without it, and a protected body is

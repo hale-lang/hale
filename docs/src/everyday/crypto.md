@@ -355,7 +355,8 @@ let ok = std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, sig);
 
 - **The layout is TLS's.** The encapsulation key, ciphertext and 64-byte secret are laid out as RFC 10024 lays out X25519MLKEM768 (ML-KEM first, then X25519). The secret is the same sealed `std::crypto::SharedSecret` that `x25519::agree` answers.
 - **It is a primitive, not a protocol.** The KEM gives the two ends a secret; it does not say who the other end is, and RFC 10024's security argument holds inside TLS 1.3, whose handshake authenticates the peer and binds every message exchanged into the keys it derives. An application that exchanges `ek` and `ct` itself has none of that: an attacker in the middle can substitute its own. For traffic between programs, use TLS (`std::io::tls`, which negotiates this group where the linked OpenSSL has it). Build on the KEM directly only within a reviewed protocol that authenticates both ends and derives its keys over the whole exchange.
-- **A composite signature is text**: `hybrid:<Ed25519 hex>.<ML-DSA-65 hex>`, for keys and signatures alike, as a Record's `ed25519:<hex>` rows are. Each half signs under its own context, so neither half verifies as a plain signature of the message, and `verify` needs both.
+- **A composite signature is text**: `hybrid:<Ed25519 hex>.<ML-DSA-65 hex>`, for keys and signatures alike, because the rows a DNA record signs with it are text (an older record's `ed25519:<hex>` rows still verify). Each half signs under its own context, so neither half verifies as a plain signature of the message, and `verify` needs both.
+- **A key the vault holds** signs without the program ever holding it: `std::secret::Credential { vault: "…" }.sign_hybrid(message)` and `.hybrid_public()` make both halves from the one credential, deterministically, and its Ed25519 half is the key `.ed25519_public()` answers.
 - Neither is available on wasm32 yet.
 
 ### Verifying LMS and HSS signatures (`std::crypto::lms`)

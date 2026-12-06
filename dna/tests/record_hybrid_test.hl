@@ -1,0 +1,753 @@
+// The record signs with the Ed25519 + ML-DSA-65 composite (spec/crypto.md
+// § Hybrids, spec/dna.md § The record in memory). A new record declares its
+// composite key at birth and every row, card and envelope of its own is
+// `hybrid:`; a record from before it keeps its `ed25519:` rows verifying
+// forever, declares the composite key in a `record.key` row signed by the
+// Ed25519 key it already names, and from then on an `ed25519:` row of its
+// own is refused and none is written. A composite signature with either
+// half wrong holds nowhere; a peer whose record has only an Ed25519 key
+// still exchanges, and a connection that pinned it admits the composite
+// whose Ed25519 half it is. The record's key secret is drawn at 32 bytes.
+
+import "../core" as dna;
+import "../host" as host;
+
+// A secret of the test's own into the vault the organism uses.
+fn vault_put(name: String, value: String) {
+    let dir = std::secret::vault_local_dir();
+    let made = dna::run_tool(
+        "sh\n-c\numask 077 && mkdir -p \"$1\" && printf '%s' \"$3\" > \"$1/$2\"\nsh\n" + dir + "\n"
+            + name + "\n" + value,
+    );
+    std::test::assert_eq_int(made.code, 0, "the vault holds " + name + ": " + made.stderr);
+}
+
+// A row of the organism's at the tail with the signature `key` makes, past
+// the writer (which never writes an `ed25519:` row once the composite is
+// declared, so a test that holds one to the rule writes it itself).
+fn insert_signed(
+    j: dna::RecordJournal,
+    kind: String,
+    entity: String,
+    body: String,
+    sig: String
+) -> dna::AppendResult {
+    return insert_as(j, kind, entity, body, "dna", sig);
+}
+
+// `insert_signed`, in `author`'s name.
+fn insert_as(
+    j: dna::RecordJournal,
+    kind: String,
+    entity: String,
+    body: String,
+    author: String,
+    sig: String
+) -> dna::AppendResult {
+    let prev = j.head();
+    return j.store.insert(j.revision(), prev, kind, entity, body, author, sig, "");
+}
+
+// The digest the next row of `kind`/`entity`/`body` would carry.
+fn next_digest(j: dna::RecordJournal, kind: String, entity: String, body: String) -> String {
+    return dna::event_digest(j.head(), kind, entity, body);
+}
+
+// A composite signature's halves: `hybrid:<128 hex>.<6618 hex>`.
+fn ed_half(sig: String) -> String { return sig[7..135]; }
+fn dsa_half(sig: String) -> String { return sig[136..len(sig)]; }
+
+fn verified(j: dna::RecordJournal, i: Int) -> Bool { return dna::row_signer(j, i).verified; }
+
+// How many times `needle` occurs in `text`.
+fn occurrences(text: String, needle: String) -> Int {
+    let mut n = 0;
+    let mut rest = text;
+    let mut at = std::str::index_of(rest, needle);
+    while at >= 0 {
+        n = n + 1;
+        rest = rest[(at + len(needle))..len(rest)];
+        at = std::str::index_of(rest, needle);
+    }
+    return n;
+}
+
+// A store of moved pins that keeps them in memory, for the order of
+// `dna::admit_peer_line` without a record.
+locus KeptKeys {
+    params {
+        saved: Int = 0;
+        key: String = "";
+    }
+    fn save(name: String, peer: String, key: String) -> Bool {
+        self.saved = self.saved + 1;
+        self.key = key;
+        return true;
+    }
+}
+
+// An older toolchain's card and envelope: `ed25519:` lines naming the
+// Ed25519 key alone (`k` is `classical`).
+fn old_card(k: dna::ExchangeKey, identity: String, genome: String) -> String {
+    let text = dna::card_text(identity, genome, k.public(), "");
+    return dna::signed_line(text, k.public(), k.sign(dna::SIG_TAG_CARD, text));
+}
+
+fn old_seal(k: dna::ExchangeKey, e: dna::Envelope) -> String {
+    let text = dna::envelope_json(e);
+    return dna::signed_line(text, k.public(), k.sign(dna::SIG_TAG_ENVELOPE, text));
+}
+
+// An older toolchain's check of a line (before the composite): an
+// `ed25519:` signature under the line's `key`, nothing else.
+fn base_holds(line: String, tag: String) -> Bool {
+    let sig = std::json::find_string_field(line, "sig");
+    if !std::str::starts_with(sig, "ed25519:") { return false; }
+    return std::crypto::ed25519_verify(
+        dna::hex_bytes(std::json::find_string_field(line, "key")),
+        dna::tagged_bytes(tag, std::json::find_string_field(line, "envelope")),
+        dna::hex_bytes(sig[8..len(sig)]),
+    );
+}
+
+// Whether an older toolchain admits an envelope from a peer it pinned at
+// `pinned`: its signature holds, under exactly that key.
+fn base_admits(line: String, pinned: String) -> Bool {
+    return base_holds(line, dna::SIG_TAG_ENVELOPE)
+        && std::json::find_string_field(line, "key") == pinned;
+}
+
+// The key an older toolchain pins from a card (its `card_of`), "" when it
+// refuses the card.
+fn base_card_key(line: String, record: String) -> String {
+    if !base_holds(line, dna::SIG_TAG_CARD) { return ""; }
+    let text = std::json::find_string_field(line, "envelope");
+    let key = std::json::find_string_field(text, "key");
+    if key != std::json::find_string_field(line, "key") { return ""; }
+    if std::json::find_string_field(text, "identity") != record { return ""; }
+    return key;
+}
+
+main locus App {
+    run() {
+        // ---- a peer on an older toolchain, which knows only Ed25519 keys
+        // (no memory needed): its card and envelopes are `ed25519:` lines,
+        // and it admits only those, under the exact key it pinned
+        vault_put("dna-exchange-test-peer", "a peer's sixteen-byte secret, hex");
+        vault_put("dna-exchange-test-self", "this record's exchange secret");
+        let old_peer = dna::ExchangeKey { vault: "dna-exchange-test-peer", classical: true };
+        let me = dna::ExchangeKey { vault: "dna-exchange-test-self" };
+        let ex = dna::MemExchange { identity: "b" };
+        ex.publish_card("p", old_card(old_peer, "p", "g-p"));
+        ex.publish_card("b", me.card("b", "g-b"));
+        let pc = ex.card("mem://p", "p");
+        std::test::assert(
+            pc.ok && pc.key == old_peer.public() && len(pc.key) == 64,
+            "an older peer's card holds here, naming its Ed25519 key: " + pc.why,
+        );
+        let mc = ex.card("mem://b", "b");
+        std::test::assert(
+            mc.ok && mc.key == me.hybrid_public() && std::str::starts_with(mc.key, "hybrid:"),
+            "a record's own card, read here, names its composite key: " + mc.why,
+        );
+        std::test::assert_eq_str(
+            dna::hybrid_ed_half(mc.key),
+            me.public(),
+            "whose Ed25519 half is the key it signed with before",
+        );
+        std::test::assert_eq_str(
+            base_card_key(me.card("b", "g-b"), "b"),
+            me.public(),
+            "and an older peer reads the same card, and pins its Ed25519 key",
+        );
+        let env = dna::Envelope {
+            id: "h1.received",
+            sender: "p",
+            recipient: "b",
+            kind: "received",
+            entity: "handoff:h1",
+            body: "{}",
+            author: "grace",
+        };
+        let old_line = old_seal(old_peer, env);
+        std::test::assert(
+            dna::signed_line_holds(old_line)
+                && dna::key_answers_pin(pc.key, dna::line_key(old_line)),
+            "the older peer's ed25519: envelope holds here, under the key pinned for it",
+        );
+        std::test::assert(
+            ex.deliver("mem://b", "b", env.id, old_line).ok
+                && std::str::contains(ex.received(), "h1.received"),
+            "and it is delivered and kept",
+        );
+        // this record, sending to that peer: the connection holds its Ed25519
+        // key, so the envelope (and an acceptance, on the same path) is signed
+        // twice, and the older peer admits it under the key it pinned
+        let held = pc.key;
+        std::test::assert(dna::signs_twice_for(held), "signed twice for an Ed25519 peer");
+        let to_old = dna::ExchangeKey {
+            vault: "dna-exchange-test-self",
+            classical: dna::signs_twice_for(held),
+        };
+        let out = to_old.seal(
+            dna::Envelope { id: "h2.received", sender: "b", recipient: "p", kind: "received" },
+        );
+        let acc = to_old.seal(
+            dna::Envelope { id: "h1.accepted", sender: "b", recipient: "p", kind: "accepted" },
+        );
+        std::test::assert(
+            base_admits(out, me.public()) && base_admits(acc, me.public()),
+            "an older peer admits this record's envelope and acceptance (ed25519:, the exact key it pinned)",
+        );
+        std::test::assert(
+            dna::signed_line_holds(out) && dna::line_key(out) == me.hybrid_public(),
+            "and a peer on this toolchain checks both signatures and reads the composite key",
+        );
+        std::test::assert(
+            !base_admits(me.seal(env), me.public()),
+            "a composite-only envelope is one an older peer would refuse",
+        );
+        // a line signed twice holds only when both signatures do, under keys
+        // that belong together
+        let other_sig = dna::ExchangeKey { vault: "dna-exchange-test-peer" }.sign(
+            dna::SIG_TAG_ENVELOPE,
+            std::json::find_string_field(out, "envelope"),
+        );
+        std::test::assert(
+            !dna::signed_line_holds(
+                std::str::replace(out, std::json::find_string_field(out, "hybrid_sig"), other_sig),
+            )
+                && !dna::signed_line_holds(
+                    std::str::replace(
+                        out,
+                        std::json::find_string_field(out, "hybrid_key"),
+                        dna::ExchangeKey { vault: "dna-exchange-test-peer" }.hybrid_public(),
+                    ),
+                ),
+            "another key's composite signature, or another composite key, does not hold",
+        );
+        // the peer takes up the composite (this toolchain): it signs twice
+        // while it holds this record's Ed25519 key, or with the composite; a
+        // connection that pinned its Ed25519 key admits either, and records
+        // its composite key, after which this record signs for it with the
+        // composite alone, and never goes back
+        let upgraded = dna::ExchangeKey { vault: "dna-exchange-test-peer" };
+        let twice = dna::ExchangeKey { vault: "dna-exchange-test-peer", classical: true }.seal(env);
+        let composite = upgraded.seal(env);
+        std::test::assert(
+            dna::signed_line_holds(twice) && dna::signed_line_holds(composite)
+                && dna::key_answers_pin(held, dna::line_key(twice))
+                && dna::key_answers_pin(held, dna::line_key(composite)),
+            "the upgraded peer's envelopes answer the Ed25519 key pinned for it",
+        );
+        let learned = dna::peer_key_after(held, dna::line_key(twice));
+        std::test::assert(
+            learned == upgraded.hybrid_public()
+                && dna::peer_key_after(held, dna::line_key(composite)) == learned,
+            "the connection holds the peer's composite key once it has shown it",
+        );
+        std::test::assert(
+            !dna::signs_twice_for(learned)
+                && std::str::starts_with(
+                    std::json::find_string_field(
+                        dna::ExchangeKey {
+                            vault: "dna-exchange-test-self",
+                            classical: dna::signs_twice_for(learned),
+                        }.seal(env),
+                        "sig",
+                    ),
+                    "hybrid:",
+                ),
+            "and this record signs for it with the composite alone",
+        );
+        std::test::assert(
+            dna::peer_key_after(learned, dna::line_key(old_line)) == learned
+                && dna::peer_key_after(learned, me.hybrid_public()) == learned
+                && dna::peer_key_after(held, me.hybrid_public()) == held
+                && !dna::key_answers_pin(learned, dna::line_key(old_line)),
+            "never back to its Ed25519 key, nor to another record's key; an ed25519: line no longer answers",
+        );
+        // acceptances checked in a row, as `handoff sync` checks them: each
+        // under the pin the one before left. A composite one moves the pin,
+        // and an Ed25519-only one after it is refused; in the other order
+        // both are admitted
+        let first = dna::admit_line(held, composite);
+        let second = dna::admit_line(first.peer_key, old_line);
+        std::test::assert(
+            first.ok && first.peer_key == upgraded.hybrid_public() && !second.ok
+                && second.peer_key == first.peer_key,
+            "after a composite acceptance moved the pin, an ed25519: one is refused",
+        );
+        let ed_first = dna::admit_line(held, old_line);
+        let then = dna::admit_line(ed_first.peer_key, composite);
+        std::test::assert(
+            ed_first.ok && ed_first.peer_key == held && then.ok
+                && then.peer_key == upgraded.hybrid_public(),
+            "an ed25519: acceptance and then a composite one are both admitted",
+        );
+        std::test::assert(
+            !dna::admit_line(
+                held,
+                std::str::replace(twice, std::json::find_string_field(twice, "hybrid_sig"), ""),
+            ).ok,
+            "a line naming a composite key with no composite signature is refused",
+        );
+
+        // a card that declares a composite key is read only when its
+        // composite signature holds under that key: never on its Ed25519
+        // signature alone, which would pin a weaker key than it declares
+        let declared = dna::card_text("b", "g-b", me.public(), me.hybrid_public());
+        let ed_only = dna::signed_line(
+            declared,
+            me.public(),
+            dna::ExchangeKey {
+                vault: "dna-exchange-test-self",
+                classical: true,
+            }.sign(dna::SIG_TAG_CARD, declared),
+        );
+        std::test::assert(
+            !dna::card_of(ed_only, "b").ok,
+            "a card declaring a composite key with only an ed25519: signature is refused",
+        );
+        let good = me.card("b", "g-b");
+        let no_hybrid_sig = std::str::replace(
+            good,
+            std::json::find_string_field(good, "hybrid_sig"),
+            "",
+        );
+        let wrong_hybrid_sig = std::str::replace(
+            good,
+            std::json::find_string_field(good, "hybrid_sig"),
+            dna::ExchangeKey { vault: "dna-exchange-test-peer" }.sign(dna::SIG_TAG_CARD, declared),
+        );
+        let other_text = dna::card_text("b", "g-b", me.public(), "");
+        let undeclared_key = dna::dual_line(
+            other_text,
+            me.public(),
+            dna::ExchangeKey {
+                vault: "dna-exchange-test-self",
+                classical: true,
+            }.sign(dna::SIG_TAG_CARD, other_text),
+            me.hybrid_public(),
+            me.sign(dna::SIG_TAG_CARD, other_text),
+        );
+        std::test::assert(
+            dna::card_of(good, "b").ok
+                && !dna::card_of(no_hybrid_sig, "b").ok
+                && !dna::card_of(wrong_hybrid_sig, "b").ok
+                && !dna::card_of(undeclared_key, "b").ok,
+            "nor with its composite signature missing or another key's, nor naming a key its text does not",
+        );
+        std::test::assert(
+            dna::card_of(old_card(old_peer, "p", "g-p"), "p").ok,
+            "an older record's card, declaring only its Ed25519 key, still reads",
+        );
+        // a composite signature with either half another key's holds nowhere
+        let text = "the same text";
+        let mine = me.sign(dna::SIG_TAG_ENVELOPE, text);
+        let theirs = upgraded.sign(dna::SIG_TAG_ENVELOPE, text);
+        std::test::assert(
+            dna::signature_holds(me.hybrid_public(), dna::SIG_TAG_ENVELOPE, text, mine),
+            "a composite signature holds under its key",
+        );
+        std::test::assert(
+            !dna::signature_holds(
+                me.hybrid_public(),
+                dna::SIG_TAG_ENVELOPE,
+                text,
+                "hybrid:" + ed_half(theirs) + "." + dsa_half(mine),
+            )
+                && !dna::signature_holds(
+                    me.hybrid_public(),
+                    dna::SIG_TAG_ENVELOPE,
+                    text,
+                    "hybrid:" + ed_half(mine) + "." + dsa_half(theirs),
+                ),
+            "with its Ed25519 half or its ML-DSA-65 half another key's, it does not",
+        );
+        std::test::assert(
+            !dna::signature_holds(
+                me.public(),
+                dna::SIG_TAG_ENVELOPE,
+                text,
+                "ed25519:" + ed_half(mine),
+            ),
+            "nor does its Ed25519 half alone, as a plain Ed25519 signature",
+        );
+
+        let owner = if std::env::var_exists("HALE_DNA_MEMORY_DSN_OWNER") {
+            std::env::var("HALE_DNA_MEMORY_DSN_OWNER")
+        } else {
+            ""
+        };
+        if len(owner) == 0 {
+            eprintln(
+                "record_hybrid_test: no HALE_DNA_MEMORY_DSN_OWNER; the record is memory's, so its rows were not exercised",
+            );
+            return;
+        }
+        let scratch = dna::scratch_root("record-hybrid");
+
+        // ---- a new record: born with its composite key
+        let repo = scratch + "/new";
+        let made = dna::run_tool(
+            "sh\n-c\nmkdir -p \"$1\" && cd \"$1\" && git init -q && printf '/.hale/\\n' > .gitignore && git add -A && git -c user.name=t -c user.email=t@local commit -q -m base\nsh\n"
+                + repo,
+        );
+        std::test::assert_eq_int(made.code, 0, "a genome: " + made.stderr);
+        std::test::assert_eq_str(dna::memory_fixture(repo), "", "the record is born in memory");
+        let id = dna::record_scope(repo);
+        let org = dna::schema_for(id);
+        let drawn = std::io::fs::read_file(
+            std::secret::vault_local_dir() + "/" + dna::exchange_key_vault(org),
+        ) or "";
+        std::test::assert_eq_int(len(drawn), 64, "the record's key secret is 32 bytes, hex");
+        let key = dna::record_key(org);
+        let j = dna::RecordJournal { repo: repo, author: "dna" };
+        std::test::assert_eq_int(
+            j.revision(),
+            2,
+            "born with its genesis and its key: " + j.last_error(),
+        );
+        let keys = dna::record_keys(j);
+        std::test::assert(
+            keys.key == key.public() && keys.hybrid == key.hybrid_public() && keys.hybrid_at == 1,
+            "its key row names the Ed25519 key and declares the composite one",
+        );
+        std::test::assert_eq_str(
+            dna::declare_hybrid_key(j, org),
+            "kept",
+            "a new record's birth declared it",
+        );
+        std::test::assert(
+            std::str::starts_with(j.sig_of(0), "hybrid:")
+                && std::str::starts_with(j.sig_of(1), "hybrid:")
+                && verified(j, 0)
+                && verified(j, 1),
+            "its birth is signed with the composite, and verifies",
+        );
+        let a = j.append(j.revision(), "note.kept", "n1", "a fact");
+        std::test::assert(a.ok, "a row: " + a.error + " " + j.last_error());
+        std::test::assert(
+            std::str::starts_with(j.sig_of(2), "hybrid:") && verified(j, 2),
+            "the organism's row is composite, and verifies: " + j.sig_of(2)[0..12],
+        );
+        std::test::assert(
+            dna::signature_holds(keys.hybrid, dna::SIG_TAG_ROW, j.read(2).digest, j.sig_of(2))
+                && !dna::signature_holds(
+                    keys.hybrid,
+                    dna::SIG_TAG_CARD,
+                    j.read(2).digest,
+                    j.sig_of(2),
+                ),
+            "as a row's, never a card's",
+        );
+        let card = dna::card_of(key.card(id, ""), id);
+        std::test::assert(
+            card.ok && card.key == keys.hybrid,
+            "its card is composite and holds: " + card.why,
+        );
+        let sealed = key.seal(dna::Envelope { id: "x.received", sender: id, kind: "received" });
+        std::test::assert(dna::signed_line_holds(sealed), "and so is its envelope");
+        // the inbox keeps a composite envelope, once, by a digest of its key
+        let inbox = dna::MemoryExchange { repo: repo };
+        let row = dna::ExchangeRow { id: "x.received", sender: id, kind: "received", line: sealed };
+        std::test::assert(
+            inbox.keep(row, 1) && inbox.keep(row, 2),
+            "the inbox keeps a composite envelope: " + inbox.last_error(),
+        );
+        std::test::assert_eq_int(occurrences(inbox.lines(), "x.received"), 1, "once");
+        std::test::assert(
+            std::str::starts_with(dna::exchange_signer(keys.hybrid), "sha256:")
+                && dna::exchange_signer(keys.key) == keys.key,
+            "named by its key's digest, an Ed25519 key as it is",
+        );
+        // an `ed25519:` row of its own, under its own Ed25519 key, is refused
+        let classical = dna::ExchangeKey { vault: dna::exchange_key_vault(org), classical: true };
+        let fd = next_digest(j, "note.kept", "n2", "an old-style row");
+        let forged = insert_signed(
+            j,
+            "note.kept",
+            "n2",
+            "an old-style row",
+            classical.sign(dna::SIG_TAG_ROW, fd),
+        );
+        std::test::assert(forged.ok, "memory takes the row (it verifies nothing): " + forged.error);
+        let fs = dna::row_signer(j, 3);
+        std::test::assert(
+            fs.signed
+                && !fs.verified
+                && dna::signature_holds(keys.key, dna::SIG_TAG_ROW, fd, j.sig_of(3)),
+            "an ed25519: row after the composite key is refused, though its signature is the key's",
+        );
+        // mixed halves on a row
+        let md = next_digest(j, "note.kept", "n3", "mixed");
+        let own = key.sign(dna::SIG_TAG_ROW, md);
+        let other = upgraded.sign(dna::SIG_TAG_ROW, md);
+        let m1 = insert_signed(
+            j,
+            "note.kept",
+            "n3",
+            "mixed",
+            "hybrid:" + ed_half(other) + "." + dsa_half(own),
+        );
+        std::test::assert(
+            m1.ok && !verified(j, 4),
+            "a row whose Ed25519 half is another key's is refused",
+        );
+        let md2 = next_digest(j, "note.kept", "n4", "mixed");
+        let m2 = insert_signed(
+            j,
+            "note.kept",
+            "n4",
+            "mixed",
+            "hybrid:" + ed_half(key.sign(dna::SIG_TAG_ROW, md2)) + "." + dsa_half(
+                upgraded.sign(dna::SIG_TAG_ROW, md2),
+            ),
+        );
+        std::test::assert(m2.ok && !verified(j, 5), "and one whose ML-DSA-65 half is");
+        let b = j.append(j.revision(), "note.kept", "n5", "after");
+        std::test::assert(
+            b.ok && std::str::starts_with(j.sig_of(6), "hybrid:") && verified(j, 6),
+            "the writer writes composite rows still",
+        );
+
+        // a peer's moved pin is kept in the record before anything its line
+        // says is: when the record does not take it (here a record that
+        // cannot be opened), the line stops, nothing settles, and the pin is
+        // as it was; once the record takes it, the same line is admitted
+        // and the pin moved, kept before the line's own rows
+        let peer_ed = dna::ExchangeKey { vault: "dna-exchange-test-peer", classical: true };
+        let peer_up = dna::ExchangeKey { vault: "dna-exchange-test-peer" };
+        let ack = peer_up.seal(
+            dna::Envelope { id: "h9.accepted", sender: "p", recipient: id, kind: "accepted" },
+        );
+        let broken = dna::admit_peer_line(
+            host::RecordPeerKeys { root: scratch + "/no-record-here" },
+            "peer",
+            "p",
+            peer_ed.public(),
+            ack,
+        );
+        std::test::assert(
+            broken.stop && !broken.ok && broken.peer_key == peer_ed.public(),
+            "a pin the record does not take stops the line, the pin unchanged: " + broken.why,
+        );
+        let ed_ack = old_seal(
+            peer_ed,
+            dna::Envelope { id: "h8.accepted", sender: "p", recipient: id, kind: "accepted" },
+        );
+        let no_move = dna::admit_peer_line(
+            host::RecordPeerKeys { root: scratch + "/no-record-here" },
+            "peer",
+            "p",
+            peer_ed.public(),
+            ed_ack,
+        );
+        std::test::assert(
+            no_move.ok && !no_move.stop,
+            "a line that moves no pin needs nothing kept",
+        );
+        let before = j.revision();
+        let kept = dna::admit_peer_line(
+            host::RecordPeerKeys { root: repo },
+            "peer",
+            "p",
+            peer_ed.public(),
+            ack,
+        );
+        let refreshed_new = j.refresh();
+        let pin_row = j.read(j.revision() - 1);
+        std::test::assert(
+            kept.ok && kept.peer_key == peer_up.hybrid_public() && j.revision() == before + 1
+                && pin_row.kind == "connection.peer_key"
+                && pin_row.entity == "connection:peer"
+                && std::json::find_string_field(
+                    pin_row.body,
+                    "peer_key",
+                ) == peer_up.hybrid_public(),
+            "after recovery the pin is kept in the record (connection.peer_key) and the line admitted",
+        );
+        let order = KeptKeys { };
+        let in_order = dna::admit_peer_line(order, "peer", "p", peer_ed.public(), ack);
+        std::test::assert(
+            in_order.ok && order.saved == 1 && order.key == peer_up.hybrid_public()
+                && !dna::admit_peer_line(order, "peer", "p", in_order.peer_key, ed_ack).ok
+                && order.saved == 1,
+            "the pin is kept once, and an ed25519: line after it is refused",
+        );
+
+        // ---- a record from before the composite key
+        let old = scratch + "/old";
+        let nonce = dna::hex(std::crypto::sha256(std::bytes::from_string(scratch + "/old")));
+        let made2 = dna::run_tool(
+            "sh\n-c\nmkdir -p \"$1\" && cd \"$1\" && git init -q && printf '[dna]\\nrecord = \"%s\"\\n' \"$2\" > hale.toml\nsh\n"
+                + old + "\n" + nonce,
+        );
+        std::test::assert_eq_int(made2.code, 0, "an older genome: " + made2.stderr);
+        let oorg = dna::schema_for(nonce);
+        // its secret drawn at 16 bytes, as it was: read as it is
+        vault_put(dna::exchange_key_vault(oorg), "0123456789abcdef0123456789abcdef");
+        std::test::assert_eq_str(dna::provision_record_roles(nonce, ""), "", "its roles");
+        let m = dna::migrate(dna::parse_dsn(owner), nonce);
+        std::test::assert(m.ok, "memory migrated: " + m.why);
+        let oj = dna::RecordJournal { repo: old, dsn: m.spine_dsn, author: "dna" };
+        let okey = dna::ExchangeKey { vault: dna::exchange_key_vault(oorg), classical: true };
+        let gbody = "{\"genome\": \"\", \"nonce\": \"" + nonce[0..32] + "\"}";
+        let g = insert_signed(
+            oj,
+            "record.genesis",
+            "record",
+            gbody,
+            okey.sign(dna::SIG_TAG_ROW, next_digest(oj, "record.genesis", "record", gbody)),
+        );
+        std::test::assert(g.ok, "its genesis: " + g.error + " " + oj.last_error());
+        let kbody = "{\"key\": \"" + okey.public() + "\"}";
+        let k = insert_signed(
+            oj,
+            "record.key",
+            "record",
+            kbody,
+            okey.sign(dna::SIG_TAG_ROW, next_digest(oj, "record.key", "record", kbody)),
+        );
+        std::test::assert(k.ok, "its Ed25519 key row: " + k.error);
+        let r2 = oj.append(oj.revision(), "note.kept", "o1", "an older row");
+        std::test::assert(
+            r2.ok && std::str::starts_with(oj.sig_of(2), "ed25519:"),
+            "while it declares no composite key, its rows are ed25519: as they were",
+        );
+        std::test::assert(
+            verified(oj, 0) && verified(oj, 1) && verified(oj, 2),
+            "and they verify",
+        );
+        let en = oj.append_as(
+            oj.revision(),
+            "signer.enrolled",
+            "grace",
+            "{\"who\": \"grace\", \"key\": \"ssh-ed25519 AAAAgrace\"}",
+            "dna",
+            false,
+        );
+        std::test::assert(
+            en.ok && std::str::contains(dna::enrolled_keys(oj), "grace ssh-ed25519 AAAAgrace"),
+            "a person enrolled",
+        );
+        // declarations that do not count: unsigned, signed by another key, a
+        // person's, or naming another Ed25519 key; each leaves the record's
+        // keys, its writer and its readers as they were
+        let full = dna::record_key_body(dna::ExchangeKey { vault: dna::exchange_key_vault(oorg) });
+        let stranger = dna::ExchangeKey { vault: "dna-exchange-test-peer", classical: true };
+        let u = insert_signed(oj, "record.key", "record", full, "");
+        let sd = next_digest(oj, "record.key", "record", full);
+        let s2 = insert_signed(
+            oj,
+            "record.key",
+            "record",
+            full,
+            stranger.sign(dna::SIG_TAG_ROW, sd),
+        );
+        let pd = next_digest(oj, "record.key", "record", full);
+        let s3 = insert_as(
+            oj,
+            "record.key",
+            "record",
+            full,
+            "grace",
+            okey.sign(dna::SIG_TAG_ROW, pd),
+        );
+        let swapped = dna::record_key_body(stranger);
+        let wd = next_digest(oj, "record.key", "record", swapped);
+        let s4 = insert_signed(
+            oj,
+            "record.key",
+            "record",
+            swapped,
+            okey.sign(dna::SIG_TAG_ROW, wd),
+        );
+        std::test::assert(
+            u.ok && s2.ok && s3.ok && s4.ok,
+            "memory takes them (it verifies nothing)",
+        );
+        let unmoved = dna::record_keys(oj);
+        std::test::assert(
+            unmoved.key == okey.public() && unmoved.hybrid_at < 0 && len(unmoved.hybrid) == 0,
+            "none of them establishes a composite key (or another Ed25519 key)",
+        );
+        let after_forged = oj.append(oj.revision(), "note.kept", "o1b", "after the forged ones");
+        let fa = oj.revision() - 1;
+        std::test::assert(
+            after_forged.ok && std::str::starts_with(oj.sig_of(fa), "ed25519:")
+                && verified(oj, fa)
+                && verified(oj, 2),
+            "the writer still signs ed25519:, and those rows verify still",
+        );
+        let reread = dna::RecordJournal { repo: old, dsn: m.spine_dsn, author: "dna" };
+        std::test::assert(
+            dna::record_keys(reread).hybrid_at < 0
+                && dna::record_keys(reread).key == okey.public(),
+            "a handle that reads the record afresh holds the same keys",
+        );
+        std::test::assert_eq_str(
+            dna::declare_hybrid_key(oj, oorg),
+            "declared",
+            "the composite key declared: a forged declaration is not one already there",
+        );
+        let at = oj.revision() - 1;
+        let decl = oj.read(at);
+        std::test::assert(
+            decl.kind == "record.key"
+                && std::json::find_string_field(decl.body, "key") == okey.public()
+                && std::json::find_string_field(decl.body, "hybrid") == dna::ExchangeKey {
+                    vault: dna::exchange_key_vault(oorg),
+                }.hybrid_public()
+                && std::str::starts_with(oj.sig_of(at), "ed25519:")
+                && verified(oj, at),
+            "in a record.key row naming both keys, signed by the Ed25519 key it already names",
+        );
+        std::test::assert_eq_str(dna::declare_hybrid_key(oj, oorg), "kept", "declared once");
+        std::test::assert(
+            dna::record_keys(oj).hybrid_at == at,
+            "the composite key is established at the declaration that counts",
+        );
+        std::test::assert(
+            verified(oj, 0) && verified(oj, 1) && verified(oj, 2) && verified(oj, 3)
+                && verified(oj, fa),
+            "the ed25519: rows before it verify still",
+        );
+        let r5 = oj.append(oj.revision(), "note.kept", "o2", "a newer row");
+        std::test::assert(
+            r5.ok && std::str::starts_with(oj.sig_of(oj.revision() - 1), "hybrid:")
+                && verified(oj, oj.revision() - 1),
+            "after it, its rows are composite, and verify",
+        );
+        let fresh = dna::RecordJournal { repo: old, dsn: m.spine_dsn, author: "dna" };
+        let r6 = fresh.append(fresh.revision(), "note.kept", "o3", "another handle");
+        std::test::assert(
+            r6.ok && std::str::starts_with(fresh.sig_of(fresh.revision() - 1), "hybrid:"),
+            "a handle that reads the record afresh signs with the composite too",
+        );
+        let refreshed = oj.refresh();
+        // an ed25519: revocation after the declaration counts for nothing
+        let rbody = "{\"who\": \"grace\"}";
+        let late = insert_signed(
+            oj,
+            "signer.revoked",
+            "grace",
+            rbody,
+            okey.sign(dna::SIG_TAG_ROW, next_digest(oj, "signer.revoked", "grace", rbody)),
+        );
+        std::test::assert(
+            late.ok && !verified(oj, oj.revision() - 1)
+                && std::str::contains(dna::enrolled_keys(oj), "grace ssh-ed25519 AAAAgrace"),
+            "an ed25519: row after the declaration is refused where rows are admitted",
+        );
+        let rv = oj.append_as(oj.revision(), "signer.revoked", "grace", rbody, "dna", false);
+        std::test::assert(
+            rv.ok && !std::str::contains(dna::enrolled_keys(oj), "grace "),
+            "and the composite one counts",
+        );
+        dna::scratch_done(scratch);
+    }
+}
+
+fn main() { App { }; }
