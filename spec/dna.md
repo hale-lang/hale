@@ -530,25 +530,71 @@ sync.
   memory alone, sealed there — by the organism through
   `Dna.file_evidence(text, class, by)`, by a head through `hale dna
   receipt file --class`, both through `MemoryVault` — and the record
-  gets `receipt.classified <digest> {class, by, store}`. **Memory seals
-  it, and no process holds the key (GH #985).** The receipt key lives
-  in memory, in `memory_keys`, written once at migration from the
-  owner's `HALE_DNA_RECEIPT_KEY` (sixteen characters at least); a
-  different key at a later migration is refused, because bodies sealed
-  under the first would no longer open. Three `SECURITY DEFINER`
-  functions, run as the schema's owner, are the whole surface of the
-  sealed table `protected_receipts`: `receipt_file(digest, class, body,
-  at)` seals a body with pgcrypto (OpenPGP, AES-256) under the key, and
-  refuses a class that is not protected, a digest that is not the
-  body's, and a digest memory erased under a redaction, whoever files
-  it; `receipt_read(digest)` opens one; `receipt_erase(digest, at)`
-  deletes the body and keeps its digest in `protected_redactions`.
-  Heads and the spine may execute `receipt_file` and `receipt_read`;
-  only the spine may execute `receipt_erase`. Memory with no receipt
-  key keeps no protected evidence and says so. **A dump of the database
-  carries the key (`memory_keys`) and the ciphertext together, so a
-  dump is as sensitive as the evidence itself**; #989 revisits where
-  the key is held. A query that fails drops the connection, dials
+  gets `receipt.classified <digest> {class, by, store}`. **The organism
+  seals it, under a key the vault holds and memory never does.** The
+  receipt key is the record's vault entry `dna-receipt-<schema>`
+  (`dna::receipt_key_vault`), one of the organism's secrets (`hale dna
+  secrets` lists it; a forget and a tenant's removal take it with the
+  rest). Memory's migration provisions it where the vault has none:
+  seeded from the owner's `HALE_DNA_RECEIPT_KEY` (sixteen characters at
+  least) when given, else from the key an older toolchain kept in
+  memory's `memory_keys`, else drawn (32 random bytes); a vault served over HTTP
+  (`HALE_VAULT_ADDR`) is provisioned out of band: a migration with an
+  older toolchain's key or bodies to seal again refuses until the entry is
+  there, naming it, and one with neither goes on without it. A memory
+  that already keeps bodies sealed under the vault's key (a restore, a
+  vault moved or emptied) is never given a new key: with the entry gone
+  the migration draws none and refuses, naming the entry and how to
+  restore it, until the original is in the vault or given as
+  `HALE_DNA_RECEIPT_KEY`; a key given, or one the vault holds, is taken
+  only when one of the latest sealed bodies opens under it. A `HALE_DNA_RECEIPT_KEY` that is not the key
+  the vault holds is refused at migration, because bodies sealed under
+  the vault's would no longer open under it; the variable never reaches
+  memory. `PqProtected` seals a body with XChaCha20-Poly1305
+  (`std::crypto::aead::xchacha20poly1305`) under the key
+  `credential_key` derives from the vault entry (HKDF-SHA256, `info`
+  `hale-dna receipt key v1`), so the process never holds the vault's
+  bytes: a fresh 24-byte nonce per body, and the additional data
+  `hale-dna-receipt`, NUL, the digest, NUL, the class, so a sealed body
+  moved under another digest or class does not open. Memory keeps the
+  base64 of the nonce, the ciphertext and its tag, with `seal =
+  'xchacha20poly1305'`. The digest is the SHA-256 of the plaintext:
+  the filer checks it before sealing and the reader after opening,
+  since memory sees only ciphertext. Four `SECURITY DEFINER` functions,
+  run as the schema's owner, are the whole surface of the sealed table
+  `protected_receipts`, and none holds a key: `receipt_file(digest,
+  class, sealed, at)` keeps a sealed body, and refuses a class that is
+  not protected, a digest that is not a `sha256:` one, a digest memory
+  erased under a redaction, and a body that is not sealed (not base64,
+  or shorter than a nonce and a tag), whoever files it;
+  `receipt_read(digest)` answers the body as kept, its class, when it
+  was kept and how it is sealed (`seal`: `xchacha20poly1305`, `none` for
+  an unsealed body); `receipt_keep` keeps a public or internal one. A
+  class and its seal go together, in memory and in the reader: the
+  table's check `protected_receipts_class_seal` (added by the migration
+  to 11) admits a `customer` or `confidential` row only sealed and a
+  `public` or `internal` one only unsealed, and `PqProtected` reads a
+  protected body only by opening it, and an unsealed one only when its
+  text is its digest's;
+  `receipt_erase(digest, at)` deletes the body and keeps its digest in
+  `protected_redactions`. Heads and the spine may execute
+  `receipt_file` and `receipt_read`; only the spine may execute
+  `receipt_erase`. A process whose vault holds no receipt key files and
+  reads no protected body, and says which entry is missing. A dump of
+  the database, or a role that reads the sealed table, holds ciphertext
+  and no key. **A memory an older toolchain sealed** (memory schema 10
+  and before: pgcrypto's OpenPGP, AES-256, inside memory under
+  `memory_keys`, `seal = 'pgp'`) is converted by the migration to 11 (`hale
+  dna memory migrate`, `hale habitat migrate`, `hale dna upgrade`), in
+  the owner's transaction: the vault's entry stands or is seeded as
+  above, every `pgp` body is opened inside memory under its old key one
+  last time and sealed again by the migrating process under the vault's
+  key, and the `memory_keys` row is deleted. A migration that stops part
+  way commits nothing and the next starts over; one with no old body and
+  no old key changes nothing. A body still sealed the old way is refused
+  on reading, naming `hale dna memory migrate`; a toolchain from before
+  the change refuses a memory at 11 (the schema fence) rather than reading
+  ciphertext it cannot open. A query that fails drops the connection, dials
   again and tries once more, so a database restart does not leave
   every protected read and erase failing (#637). Without memory, the
   body is withheld: `receipt.withheld <digest> {class, by, why}`, and
@@ -7698,7 +7744,7 @@ otherwise.
 | `HALE_DNA_DATABASE_DSN=<dsn>` | set for a heart whose genome declares `database` | The heart's own database, a tenant of the organism's memory server provisioned at graft (GH #1653): a DSN naming the role `heart_<id>` and its vault slot `postgres-heart_<id>`, never a password. `hale dna dev` hands it to the host, and the heart inherits it. An organism's own compose services on the habitat's machine are handed it naming `hale-database:5432`, the server on their roles network, the slot's entry in their reader vault (spec/habitat.md, The handover). |
 | `HALE_DNA_MEMORY_FROM=owner\|habitat <project>/memory-<id>` | written by every migration | Not set by hand: the line beside the head's DSN in a clone's `.hale/dna/memory.env` that says where the DSN was derived, an operator's own Postgres (`owner`) or the organism's memory allocation in the local habitat. A kept DSN whose origin is anything else (another habitat's allocation, an older toolchain's database, or no origin) is removed and refused, naming `hale habitat migrate` (GH #1653). |
 | `HALE_DNA_OWNER_KEYS=<keys>` | one owner | `<owner>=<key> …`, space-separated: the owners `memory migrate` writes for a shared record. The keys stay the record's; memory never holds signature bytes. |
-| `HALE_DNA_RECEIPT_KEY=<key>` | unset | Sixteen characters or more: the key evidence bodies are sealed under. The first key given is written; a different one later is refused, because bodies sealed under the first would no longer open. |
+| `HALE_DNA_RECEIPT_KEY=<key>` | unset | Sixteen characters or more: seeds the record's receipt key in the vault (`dna-receipt-<schema>`) at memory's migration when the vault holds none; one that is not the key the vault holds is refused, because bodies sealed under the vault's would no longer open. Never written to memory. |
 | `HALE_DNA_NATS_URL_OWNER=<url>` | the nerves allocation | The owner user's URL: it creates the organization's stream (`hale habitat migrate`, `nerves migrate`); `dev` and `nerves urls` derive the roles' URLs on it. |
 | `HALE_DNA_NATS_URL_SPINE=<url>` | unset | The spine user's URL, handed to the process that is the spine as recorded. `dna::nerves_spine_url()` answers it as that process dials it (`dna::reach_url`), so the organization's program, which connects to what it answers, reaches the habitat's nerves at `HALE_DNA_LOOPBACK_HOST` in a macOS body. |
 | `HALE_DNA_NATS_URL_HEAD=<url>` | unset | The head user's URL: subscribes, publishes nothing. |

@@ -503,7 +503,7 @@ Two organizations never merge their private records or read each other's databas
 
 ### Enforced Visibility and Sealed Protected Evidence
 
-Because any principal with read access to `record_rows` or `ledger_rows` can read row payloads in plaintext, view-level filtering is never used for confidentiality. Sensitive payloads—along with derived artifacts such as summaries, embeddings, prompts, and worker context hats—are stored outside the row stream as **protected evidence** (`customer` or `confidential` receipts), encrypted at rest in the record's Postgres memory under `HALE_DNA_RECEIPT_KEY`, and accessed strictly through an audited, principal-checked boundary (`hale dna receipt disclose` / `show`).
+Because any principal with read access to `record_rows` or `ledger_rows` can read row payloads in plaintext, view-level filtering is never used for confidentiality. Sensitive payloads—along with derived artifacts such as summaries, embeddings, prompts, and worker context hats—are stored outside the row stream as **protected evidence** (`customer` or `confidential` receipts), sealed by the organism under the record's receipt key in the vault and kept in its Postgres memory as ciphertext, and accessed strictly through an audited, principal-checked boundary (`hale dna receipt disclose` / `show`).
 
 ### Orthogonal Deployment and Trust Axes
 

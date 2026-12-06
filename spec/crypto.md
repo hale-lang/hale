@@ -82,7 +82,8 @@ What leaves, and how:
   `std::secret::Signer.sign`'s MAC is not.
   `aead::xchacha20poly1305::derive_key` is the same derivation sealed
   at once into a cipher key, so a key can go from an agreement to the
-  cipher without the program holding it.
+  cipher without the program holding it; `credential_key` does the same
+  for a key the vault holds.
 - Privileged methods carry the `secret_use` effect class, so a claim
   such as `forbid reaches(plugins, effects(secret_use))` sees them.
 
@@ -156,6 +157,7 @@ encrypted. It is libsodium's `crypto_aead_xchacha20poly1305_ietf`.
 ```text
 keygen() -> Key fallible(CryptoError)
 derive_key(secret: std::crypto::SharedSecret, salt: Bytes, info: Bytes) -> Key fallible(CryptoError)
+credential_key(credential: std::secret::Credential, salt: Bytes, info: Bytes) -> Key fallible(CryptoError)
 seal(key: Key, nonce: Bytes, plaintext: Bytes, ad: Bytes) -> Bytes fallible(CryptoError)
 open(key: Key, nonce: Bytes, sealed: Bytes, ad: Bytes) -> Bytes fallible(CryptoError)
 ```
@@ -164,6 +166,20 @@ open(key: Key, nonce: Bytes, sealed: Bytes, ad: Bytes) -> Bytes fallible(CryptoE
   `secret.derive(salt, info, 32)`, sealed: the `info` names the use
   (a protocol, a version, a direction), so one agreement gives each use
   its own key.
+- `credential_key` is the same derivation over what a
+  `std::secret::Credential` resolves to (a vault entry is read fresh, as
+  every privileged use of one is): HKDF-SHA256 under `salt` and `info`,
+  its first 32 bytes, sealed. A key kept in the vault goes to the cipher
+  without the program holding it, which a `reveal` could not do (a
+  cipher is no consumer of a revealed secret). A credential that
+  resolves to nothing is `CryptoError { kind:
+  "xchacha20poly1305_credential_key" }`. It carries `secret_use`, and a
+  credential's `env`, `syscall` and `block`. It is declared in a file of
+  its own (`crypto_credential_key.hl`), appended only to a program that
+  names it: such a program is refused under `--target wasm32`, which has
+  no environment, file or vault to resolve a credential from, and a
+  program that uses the rest of the cipher without it is as portable as
+  before.
 - `seal` answers the ciphertext followed by the 16-byte tag (the draft's
   and libsodium's combined layout), `len(plaintext) + 16` bytes. The
   nonce must never repeat under one key: 24 random bytes never will in

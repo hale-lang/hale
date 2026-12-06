@@ -31,8 +31,11 @@
 // `record_append` alone (the prev-digest chain, a signature per row), and
 // a receipt kept unsealed beside the protected ones (`receipt_keep`); the
 // writers insert, and nothing they hold updates or deletes a row of either
-// chain.
-const MEMORY_SCHEMA_VERSION: Int = 10;
+// chain. 11: a protected body is sealed by the organism under the vault's
+// receipt key (`seal` = `xchacha20poly1305`), and memory holds no key; the
+// migration to it seals an older toolchain's bodies again and deletes the
+// key `memory_keys` held.
+const MEMORY_SCHEMA_VERSION: Int = 11;
 
 type Migrated {
     ok: Bool = false;
@@ -271,6 +274,10 @@ fn ledger_ddl() -> String {
         + "CREATE TABLE IF NOT EXISTS record_rows (seq bigint PRIMARY KEY, kind text NOT NULL, entity text NOT NULL, body text NOT NULL, author text NOT NULL, writer text NOT NULL, prev text NOT NULL, digest text NOT NULL UNIQUE, sig text NOT NULL DEFAULT '', at timestamptz NOT NULL DEFAULT now());"
         + "CREATE TABLE IF NOT EXISTS record_requests (request_id text PRIMARY KEY, revision bigint NOT NULL, at timestamptz NOT NULL DEFAULT now());"
         + "ALTER TABLE protected_receipts ADD COLUMN IF NOT EXISTS sealed boolean NOT NULL DEFAULT true;"
+    // how a sealed body is sealed: `pgp` inside memory under `memory_keys`
+    // (an older toolchain's, sealed again at migration), `xchacha20poly1305`
+    // by the organism under the vault's key; `none` for an unsealed one
+        + "ALTER TABLE protected_receipts ADD COLUMN IF NOT EXISTS seal text NOT NULL DEFAULT 'pgp';"
         + ledger_gate_ddl();
 }
 
@@ -377,35 +384,33 @@ fn ledger_functions(sch: String) -> String {
         + ".ledger_append(bigint, text, text, text, text, text, bigint, text) FROM PUBLIC";
 }
 
-// Protected evidence is sealed, opened and erased inside memory (GH #985):
-// the receipt key lives in `memory_keys`, which no role but the owner
-// reads, and these three functions run as the owner — they are the whole
-// surface of `protected_receipts`. A role that may EXECUTE them files and
-// reads a body without ever holding the key; filing refuses a class that
-// is not protected, a digest that is not the body's, and a digest memory
-// erased under a redaction (`protected_redactions` keeps it, so a replay
-// cannot put erased bytes back).
+// Protected evidence is filed, read and erased through memory's own
+// functions (GH #985), which run as the owner and are the whole surface of
+// `protected_receipts`. A body arrives sealed: the organism seals it under
+// the vault's receipt key (`seal_receipt`) and memory never holds a key, so
+// a role that may EXECUTE them, or a dump, has ciphertext alone. Filing
+// refuses a class that is not protected, a digest that is not a sha256 one,
+// a body that is not sealed, and a digest memory erased under a redaction
+// (`protected_redactions` keeps it, so a replay cannot put erased bytes
+// back); the digest is the plaintext's, checked by whoever seals and opens
+// the body.
 fn receipt_functions(sch: String) -> String {
-    let fix = "hale dna memory migrate with HALE_DNA_RECEIPT_KEY";
     return "CREATE OR REPLACE FUNCTION " + sch
         + ".receipt_file(p_digest text, p_class text, p_body text, p_at bigint) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = "
-        + sch + ", public AS $f$ DECLARE k text; BEGIN "
+        + sch + ", public AS $f$ BEGIN "
         + "IF p_class NOT IN ('customer', 'confidential') THEN RAISE EXCEPTION 'class % is not protected (customer | confidential)', p_class; END IF; "
-        + "IF p_digest <> 'sha256:' || encode(digest(p_body, 'sha256'), 'hex') THEN RAISE EXCEPTION 'the digest is not the body''s'; END IF; "
+        + "IF p_digest !~ '^sha256:[0-9a-f]{64}$' THEN RAISE EXCEPTION 'the digest is not a sha256 digest'; END IF; "
         + "IF EXISTS (SELECT 1 FROM protected_redactions WHERE digest = p_digest) THEN RAISE EXCEPTION '% was redacted; a redacted body is not kept again', p_digest; END IF; "
-        + "SELECT value INTO k FROM memory_keys WHERE name = 'receipt'; "
-        + "IF k IS NULL THEN RAISE EXCEPTION 'no receipt key: memory keeps no protected evidence until "
-        + fix + "'; END IF; "
-        + "INSERT INTO protected_receipts (digest, class, body, stored_at) VALUES (p_digest, p_class, armor(pgp_sym_encrypt(p_body, k, 'cipher-algo=aes256')), p_at) ON CONFLICT (digest) DO NOTHING; "
+        + "IF length(p_body) < 56 OR p_body !~ '^[A-Za-z0-9+/]+=*$' THEN RAISE EXCEPTION 'the body is not sealed; memory keeps a protected body only as the organism sealed it'; END IF; "
+        + "INSERT INTO protected_receipts (digest, class, body, stored_at, sealed, seal) VALUES (p_digest, p_class, p_body, p_at, true, '"
+        + RECEIPT_SEAL + "') ON CONFLICT (digest) DO NOTHING; "
         + "RETURN true; END $f$;"
+    // the body as kept, and how it is sealed (`none` for an unsealed one):
+    // the reader opens it
         + "CREATE OR REPLACE FUNCTION " + sch
         + ".receipt_read(p_digest text) RETURNS json LANGUAGE plpgsql SECURITY DEFINER SET search_path = "
-        + sch + ", public AS $f$ DECLARE k text; r json; BEGIN "
-        + "SELECT value INTO k FROM memory_keys WHERE name = 'receipt'; "
-    // GH #1590: an unsealed body (public or internal) is read as it is kept
-        + "IF k IS NULL AND EXISTS (SELECT 1 FROM protected_receipts WHERE digest = p_digest AND sealed) THEN RAISE EXCEPTION 'no receipt key: memory keeps no protected evidence until "
-        + fix + "'; END IF; "
-        + "SELECT row_to_json(t) INTO r FROM (SELECT class, CASE WHEN sealed THEN pgp_sym_decrypt(dearmor(body), k) ELSE body END AS text, stored_at FROM protected_receipts WHERE digest = p_digest) t; "
+        + sch + ", public AS $f$ DECLARE r json; BEGIN "
+        + "SELECT row_to_json(t) INTO r FROM (SELECT class, body AS text, stored_at, CASE WHEN sealed THEN seal ELSE 'none' END AS seal FROM protected_receipts WHERE digest = p_digest) t; "
         + "RETURN r; END $f$;"
     // GH #1590: a public or internal body, kept unsealed beside the
     // protected ones, under the digest of its content, once
@@ -415,7 +420,7 @@ fn receipt_functions(sch: String) -> String {
         + "IF p_class NOT IN ('public', 'internal') THEN RAISE EXCEPTION 'class % is kept sealed (receipt_file)', p_class; END IF; "
         + "IF p_digest <> 'sha256:' || encode(digest(p_body, 'sha256'), 'hex') THEN RAISE EXCEPTION 'the digest is not the body''s'; END IF; "
         + "IF EXISTS (SELECT 1 FROM protected_redactions WHERE digest = p_digest) THEN RAISE EXCEPTION '% was redacted; a redacted body is not kept again', p_digest; END IF; "
-        + "INSERT INTO protected_receipts (digest, class, body, stored_at, sealed) VALUES (p_digest, p_class, p_body, p_at, false) ON CONFLICT (digest) DO NOTHING; "
+        + "INSERT INTO protected_receipts (digest, class, body, stored_at, sealed, seal) VALUES (p_digest, p_class, p_body, p_at, false, 'none') ON CONFLICT (digest) DO NOTHING; "
         + "RETURN true; END $f$;"
         + "REVOKE ALL ON FUNCTION " + sch + ".receipt_keep(text, text, text, bigint) FROM PUBLIC;"
         + "CREATE OR REPLACE FUNCTION " + sch
@@ -624,33 +629,6 @@ fn head_grants(sch: String, role: String) -> String {
         + sch + ".exchange_keep(text, text, text, text, text, text, bigint) TO " + role;
 }
 
-// The receipt key memory seals protected evidence under, from the owner's
-// environment (HALE_DNA_RECEIPT_KEY) at migration: written once, and a
-// different key later is refused — bodies sealed under the first would no
-// longer open. "" when it stands (or there is none to write), else why.
-fn receipt_key_step(c: pq::PgConn) -> String {
-    let given = if std::env::var_exists("HALE_DNA_RECEIPT_KEY") {
-        std::env::var("HALE_DNA_RECEIPT_KEY")
-    } else {
-        ""
-    };
-    if len(given) == 0 { return ""; }
-    if len(given) < 16 {
-        return "HALE_DNA_RECEIPT_KEY: a short key is no key (sixteen characters at least)";
-    }
-    let held = c.query_one("SELECT value FROM memory_keys WHERE name = 'receipt'");
-    if held.ok && held.data != given {
-        return "memory already seals protected evidence under another receipt key; bodies sealed under it would no longer open, so it is not replaced";
-    }
-    if held.ok { return ""; }
-    if held.err.kind != "no_row" { return "receipt key: " + held.err.kind + " " + held.err.detail; }
-    let a = db::Args { };
-    a.add(given);
-    let put = c.exec_params("INSERT INTO memory_keys (name, value) VALUES ('receipt', $1)", a);
-    if !put.ok { return "receipt key: " + put.err.kind + " " + put.err.detail; }
-    return "";
-}
-
 // Apply memory's schema for one record with the owner's DSN, in one
 // transaction: the tables of every store, the record's claim on its
 // schema, the projection protocol, the spine's role and grants, and the
@@ -835,8 +813,10 @@ fn migrate_on(c: pq::PgConn, record_id: String, owners: String) -> String {
     if !sealed.ok { return abort(c, "receipt functions", sealed.err); }
     let gate = c.exec(ledger_functions(sch));
     if !gate.ok { return abort(c, "the ledger's insert function", gate.err); }
-    let key = receipt_key_step(c);
+    let key = receipt_key_step(c, record_id);
     if len(key) > 0 { let rb = c.exec("ROLLBACK"); return key; }
+    let tied = receipt_class_seal_step(c);
+    if len(tied) > 0 { let rb = c.exec("ROLLBACK"); return tied; }
     let role = spine_role(record_id);
     let made = c.exec(role_sql(role));
     if !made.ok { return abort(c, "role " + role, made.err); }

@@ -56,7 +56,8 @@ fn identity_vault_slots(id: String) -> IdentitySlots {
     let cut = if len(schema) > 40 { schema[0..40] } else { schema };
     let exact = "\n" + role_vault_name(spine_role(id)) + "\n" + role_vault_name(head_role(id))
         + "\npostgres-owner-" + key + "\n" + role_vault_name(heart_role(key)) + "\n"
-        + exchange_key_vault(schema) + "\n" + habitat_model_slot(key) + "\n";
+        + exchange_key_vault(schema) + "\n" + receipt_key_vault(schema) + "\n"
+        + habitat_model_slot(key) + "\n";
     // an owner's role (`owner_role`): the schema cut at 40, then `_head_`
     let owner = role_vault_name(cut + "_head_");
     let nerves = nerves_vault_prefix(id);

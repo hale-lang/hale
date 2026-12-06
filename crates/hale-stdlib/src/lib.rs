@@ -122,6 +122,12 @@ pub const SLHDSA_SOURCE: &str = include_str!("../hl/crypto_slhdsa.hl");
 /// (`hale_types::rpc_expand`), and a program that uses none of them
 /// carries none of it.
 pub const MONOCYPHER_SOURCE: &str = include_str!("../hl/crypto_monocypher.hl");
+/// spec/crypto.md's `xchacha20poly1305::credential_key`
+/// (`crypto_credential_key.hl`): appended, with `crypto_monocypher.hl`,
+/// only to a program that names it, so a program that uses the rest of the
+/// cipher without it reaches no credential source (`std::env`, a file, the
+/// vault) and stays portable to wasm32.
+pub const CREDENTIAL_KEY_SOURCE: &str = include_str!("../hl/crypto_credential_key.hl");
 
 /// `std::io::tls::Options` and the calls that take one or read the peer
 /// (`io_tls.hl`): `connect_with`, `connect_within_with`, `upgrade_with`,
@@ -614,6 +620,7 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "crypto", "x25519", "public_key"], "__std_crypto_x25519_public_key"),
     (&["std", "crypto", "x25519", "shared"], "__std_crypto_x25519_shared"),
     (&["std", "crypto", "aead", "xchacha20poly1305", "Key"], "__StdCryptoXChaCha20Poly1305Key"),
+    (&["std", "crypto", "aead", "xchacha20poly1305", "credential_key"], "__std_crypto_xchacha20poly1305_credential_key"),
     (&["std", "crypto", "aead", "xchacha20poly1305", "derive_key"], "__std_crypto_xchacha20poly1305_derive_key"),
     (&["std", "crypto", "aead", "xchacha20poly1305", "keygen"], "__std_crypto_xchacha20poly1305_keygen"),
     (&["std", "crypto", "aead", "xchacha20poly1305", "open"], "__std_crypto_xchacha20poly1305_open"),
