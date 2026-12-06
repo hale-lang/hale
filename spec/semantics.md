@@ -2064,8 +2064,10 @@ A standard-library locus's `__`-named methods (`Credential.__resolved`,
 `std::crypto::mlkem::DecapsKey.__decaps`) are the standard library's
 own: they are how its free functions reach a sealed value, and may
 answer what the value seals, so a call of one is refused unless it is
-the standard library's own code. A program's own `__`-named methods
-are its own.
+the standard library's own code, and none satisfies an interface a
+program declares (so no interface reaches what a call may not). Whose a
+locus, a caller or an interface is goes by its declaration, never its
+spelling. A program's own `__`-named methods are its own.
 `std::secret::Credential`
 is sealed, and its `reveal()` / `reveal_text()` are the one named way
 its material leaves as a `Bytes` or `String` — a raw token or password

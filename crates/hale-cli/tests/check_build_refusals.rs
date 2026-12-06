@@ -1103,3 +1103,22 @@ fn a_sealed_key_s_own_method_is_the_stdlib_s() {
         "`__decaps` is the standard library's own method of `std::crypto::mlkem::DecapsKey`",
     );
 }
+
+/// #2308 review: a stdlib locus's `__` method does not satisfy an interface
+/// the program declares, so no interface reaches what a direct call may
+/// not; a public method still does.
+#[test]
+fn a_program_interface_does_not_reach_a_sealed_key_s_own_method() {
+    refused(
+        "interface Peek {\n    fn __decaps(ct: Bytes) -> Bytes;\n}\n\nfn peek(k: Peek, ct: Bytes) -> Bytes {\n    return k.__decaps(ct);\n}\n\nfn main() {\n    let (ek, dk) = std::crypto::mlkem::keygen(std::crypto::mlkem::ParamSet::K768) or raise;\n    let (ct, ss) = std::crypto::mlkem::encaps(std::crypto::mlkem::ParamSet::K768, ek) or raise;\n    println(len(peek(dk, ct)));\n}\n",
+        "iface_own",
+        "12:22",
+        "locus `std::crypto::mlkem::DecapsKey` does not satisfy interface `Peek`: missing method `__decaps`",
+    );
+    let ((ok, out), (built, bout)) = check_and_build(
+        "interface Public {\n    fn encaps_key() -> Bytes;\n}\n\nfn show(k: Public) -> Int {\n    return len(k.encaps_key());\n}\n\nfn main() {\n    let (ek, dk) = std::crypto::mlkem::keygen(std::crypto::mlkem::ParamSet::K768) or raise;\n    println(show(dk));\n}\n",
+        "iface_public",
+    );
+    assert!(ok, "a public method satisfies a program's interface: {out}");
+    assert!(built, "and builds: {bout}");
+}

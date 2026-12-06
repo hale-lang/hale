@@ -2228,6 +2228,33 @@ use crate::typed_bodies::Unsatisfied;
 /// The bus adapter's contract (`__StdBusAdapter`) is judged without the
 /// error channel, as it always has been; every interface conformance
 /// with it.
+/// Whether the top-level declaration `name` at `span` is the standard
+/// library's: one the bundled stdlib declares (its names are reserved: a
+/// program may not declare one again, `stdlib_names`), or one an expansion
+/// appended in a window of its own. Never by its spelling.
+pub(crate) fn stdlib_declaration(name: &str, span: Span) -> bool {
+    static BUNDLED: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    let bundled = BUNDLED.get_or_init(|| {
+        crate::stdlib_bodies::program()
+            .map(|p| {
+                p.items
+                    .iter()
+                    .filter_map(|d| match d {
+                        TopDecl::Locus(l) => Some(l.name.name.clone()),
+                        TopDecl::Interface(i) => Some(i.name.name.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    let pos = span.start.0;
+    bundled.contains(name)
+        || crate::rpc_expand::runtime_source_at(pos).is_some()
+        || crate::rpc_expand::is_appended_stdlib_pos(pos)
+        || crate::rpc_expand::is_tcp_serve_appended_pos(pos)
+}
+
 pub(crate) fn conformance_witness(
     top: &TopScope,
     locus_name: &str,
@@ -2242,9 +2269,18 @@ pub(crate) fn conformance_witness(
         Some(TopSymbol::Locus(l)) => l,
         _ => return Err(Unsatisfied::NotALocus),
     };
+    // A stdlib locus's `__` methods are the standard library's own: they
+    // satisfy the stdlib's own interfaces, never one a program declares,
+    // so no interface reaches what a direct call may not (#2308 review).
+    let own_hidden =
+        stdlib_declaration(locus_name, locus.span) && !stdlib_declaration(iface_name, iface.span);
     for im in &iface.methods {
         let method = im.name.clone();
-        let Some(lm) = locus.methods.iter().find(|lm| lm.name == im.name) else {
+        let Some(lm) = locus
+            .methods
+            .iter()
+            .find(|lm| lm.name == im.name && !(own_hidden && lm.name.starts_with("__")))
+        else {
             return Err(Unsatisfied::Missing { method });
         };
         if lm.params.len() != im.params.len() {
