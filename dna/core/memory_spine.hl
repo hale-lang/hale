@@ -1526,7 +1526,8 @@ fn habitat_ca_file() -> String { return habitat_tls_dir() + "/ca.pem"; }
 // What a DSN of a server of the habitat's says of its TLS: verified against
 // the habitat's CA.
 fn habitat_tls_dsn_query() -> String {
-    return "sslmode=verify-full&sslrootcert=" + habitat_ca_file();
+    // the path percent-encoded: a habitat directory may hold `&`, `=` or `%`
+    return "sslmode=verify-full&sslrootcert=" + std::url::encode(habitat_ca_file());
 }
 
 // The URL of a nerves server of the habitat's at `hp` (`host:port`): TLS,

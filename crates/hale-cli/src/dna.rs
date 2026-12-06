@@ -532,7 +532,10 @@ fn kept_dsn_tls(head: &str, habitat: &Path) -> String {
     if !head.contains("sslmode=disable") {
         return head.to_string();
     }
-    head.replacen("sslmode=disable", &format!("sslmode=verify-full&sslrootcert={}", habitat::tls::ca_path(habitat).display()), 1)
+    // the path percent-encoded, as `dna::habitat_tls_dsn_query` writes it:
+    // a habitat directory may hold `&`, `=` or `%`
+    let ca = crate::api_client::percent_encode(&habitat::tls::ca_path(habitat).display().to_string());
+    head.replacen("sslmode=disable", &format!("sslmode=verify-full&sslrootcert={ca}"), 1)
 }
 
 /// The head's DSN this clone keeps, when it keeps one; refused when the
@@ -4349,9 +4352,15 @@ mod memory_env_tests {
         let plain = "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=disable&vault=postgres-dna_x_head";
         assert_eq!(
             kept_dsn_tls(plain, habitat),
-            "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=verify-full&sslrootcert=/h/hale/habitat/local/tls/ca.pem&vault=postgres-dna_x_head"
+            "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=verify-full&sslrootcert=%2Fh%2Fhale%2Fhabitat%2Flocal%2Ftls%2Fca.pem&vault=postgres-dna_x_head"
         );
         assert_eq!(kept_dsn_tls(HEAD, habitat), HEAD, "anything but a plain DSN is as kept");
+        // a habitat directory holding `&`: the CA's path stays one query value
+        let odd = Path::new("/tmp/hale&dev");
+        let upgraded = kept_dsn_tls(plain, odd);
+        assert!(upgraded.contains("sslrootcert=%2Ftmp%2Fhale%26dev%2Ftls%2Fca.pem&vault="), "{upgraded}");
+        let value = upgraded.split('&').find_map(|p| p.strip_prefix("sslrootcert=")).unwrap();
+        assert_eq!(crate::api_client::percent_decode(value), "/tmp/hale&dev/tls/ca.pem");
     }
 
     /// A file anyone else may read is refused, naming the fix.
