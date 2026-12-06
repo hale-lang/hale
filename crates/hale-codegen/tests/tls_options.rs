@@ -78,6 +78,28 @@ fn main() {
     if mode == "client" {
         o = std::io::tls::Options { ca_file: a, client_cert: b, client_key: c };
     }
+    if mode == "upgrade_nohost" {
+        // a verified upgrade with no host is refused before anything is
+        // sent, and the fd stays the caller's: the same connection then
+        // upgrades with its host
+        let fd = std::io::tcp::connect("localhost", port) or {
+            println(f"err kind={err.kind} detail={err.detail}");
+            return;
+        };
+        let h = std::io::tls::upgrade_with(fd, "", true, o) or {
+            let kind = err.kind;
+            let detail = err.detail;
+            let again = std::io::tls::upgrade_with(fd, "localhost", true, o) or {
+                println(f"err kind={kind} retry={err.kind} detail={detail}");
+                return;
+            };
+            std::io::tls::close(again);
+            println(f"err kind={kind} retry=ok detail={detail}");
+            return;
+        };
+        report(h);
+        return;
+    }
     if mode == "upgrade" {
         let fd = std::io::tcp::connect("localhost", port) or {
             println(f"err kind={err.kind} detail={err.detail}");
@@ -394,6 +416,24 @@ fn upgrade_with_wraps_a_dialed_fd() {
     let up = run("upgrade", &server, &[&pki.path("server.pem")], None);
     assert_eq!(up["outcome"], "ok", "{up:?}");
     assert_eq!(up["reply"], "200", "{up:?}");
+}
+
+/// #2310 review: a verified upgrade with no host name would check the
+/// chain and not whose certificate it is, so it is refused before the
+/// handshake, and the caller keeps the fd: the same connection upgrades
+/// with its host afterwards.
+#[test]
+fn a_verified_upgrade_needs_a_host_and_leaves_the_fd() {
+    if !need_openssl() {
+        return;
+    }
+    let pki = Pki::make();
+    let server = Server::start(&pki, &[]);
+    let up = run("upgrade_nohost", &server, &[&pki.path("server.pem")], None);
+    assert_eq!(up["outcome"], "err", "{up:?}");
+    assert_eq!(up["kind"], "invalid", "{up:?}");
+    assert!(up["detail"].contains("host name"), "{up:?}");
+    assert_eq!(up["retry"], "ok", "the fd is still the caller's: {up:?}");
 }
 
 /// A server that offers nothing but the hybrid post-quantum group: the

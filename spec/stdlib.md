@@ -1346,7 +1346,11 @@ let opts = std::io::tls::Options {
 A handle from any of them is a handle like `connect`'s, for
 `send_bytes`, `recv_bytes`, `recv_into`, `close` and the rest. Every
 one verifies the peer (against `ca_file`, or the system store) and its
-host name, except `upgrade_with(…, false, …)`.
+host name, except `upgrade_with(…, false, …)`. A verified connection
+needs the host name: `upgrade` or `upgrade_with` with `verify: true`
+and an empty host, or a host name the library cannot set for the check,
+fails with kind `invalid` before the handshake, and the fd stays the
+caller's.
 
 **Key exchange groups.** `groups` is the list of key exchange groups
 offered, in order, as OpenSSL names them, `:`-separated. The default

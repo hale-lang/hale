@@ -144,7 +144,9 @@ fn native(options: &BuildOptions) -> Option<LinkedOpenSsl> {
     static ASKED: OnceLock<Mutex<BTreeMap<String, Option<LinkedOpenSsl>>>> = OnceLock::new();
     let args = link_args(options);
     let identity = library_identity(options, &args);
-    let memo_key = format!("{args:?}|{identity:?}");
+    // the link line and the resolved library, joined by separators neither
+    // holds
+    let memo_key = format!("{}\u{1e}{}", args.join("\u{1f}"), identity.as_deref().unwrap_or(""));
     let memo = ASKED.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Some(v) = memo.lock().ok()?.get(&memo_key) {
         return v.clone();

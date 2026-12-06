@@ -30,9 +30,17 @@ pub fn is_mlkem_group(name: &str) -> bool {
     name.to_ascii_lowercase().contains("mlkem")
 }
 
+/// The default `groups` list (`std::io::tls::Options`): written out, it
+/// is the default, whose ML-KEM group is dropped where the library lacks
+/// it, as `lotus_tls.c` drops it.
+pub const DEFAULT_GROUPS: &str = "X25519MLKEM768:X25519:P-256";
+
 /// The ML-KEM groups a `groups` list requires: every one not written
-/// `?name`.
+/// `?name`, and none in the default list written out.
 pub fn required_mlkem_groups(groups: &str) -> Vec<String> {
+    if groups.trim() == DEFAULT_GROUPS {
+        return Vec::new();
+    }
     groups
         .split(':')
         .map(str::trim)
@@ -112,6 +120,9 @@ mod tests {
         assert!(u.uses && u.required_mlkem.is_empty());
         // the default, and a groups that is no literal, require nothing
         let u = of("fn main() { let o = std::io::tls::Options { }; }");
+        assert!(u.uses && u.required_mlkem.is_empty());
+        // the default written out is the default (#2310 review)
+        let u = of("fn main() { let o = std::io::tls::Options { groups: \"X25519MLKEM768:X25519:P-256\" }; }");
         assert!(u.uses && u.required_mlkem.is_empty());
         let u = of("fn g() -> String { return \"MLKEM768\"; } fn main() { let o = std::io::tls::Options { groups: g() }; }");
         assert!(u.required_mlkem.is_empty());

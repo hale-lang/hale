@@ -1422,6 +1422,7 @@ crates/hale-codegen/tests/replay_ingress.rs#12 807923adc07ba080
 crates/hale-codegen/tests/replay_ingress.rs#9 aeb143c4742387b7
 crates/hale-codegen/tests/replay_recording.rs#0 c2311c1d78b60914
 crates/hale-codegen/tests/replay_recording.rs#1 2104bdc99012cda0
+crates/hale-codegen/tests/replay_recording.rs#2 f31883ce4beb3382
 crates/hale-codegen/tests/replay_truncated.rs#0 ecf8d9a21d01698f
 crates/hale-codegen/tests/replica_keys.rs#0 683c2ef51132a4a6
 crates/hale-codegen/tests/replica_keys.rs#1 ff124cb5971a9687
@@ -1786,8 +1787,8 @@ crates/hale-codegen/tests/ws3_nested_if_tail.rs#5 f21fbc665a9c2254
 crates/hale-stdlib/hl/api_client.hl 36ae064bec55aa33
 crates/hale-stdlib/hl/api_rpc.hl b632fb1a78833763
 crates/hale-stdlib/hl/crypto_monocypher.hl 3e864463f167f65f
+crates/hale-stdlib/hl/crypto_pqc.hl fdaee41fa8f57328
 crates/hale-stdlib/hl/crypto_sha256.hl b68948b7c74811dd
-crates/hale-stdlib/hl/http_read.hl 1fc27db38d44bca7
 crates/hale-stdlib/hl/io_tls.hl 4b8c2a99e348878a
 crates/hale-stdlib/hl/law.hl 5c26d41736ae0271
 crates/hale-stdlib/hl/observe.hl 2eacbac67dc5596b
@@ -1962,6 +1963,8 @@ crates/hale-types/tests/diag_quality.rs#32 8010c72d712438ac
 crates/hale-types/tests/diag_quality.rs#42 74c5ee9386adb91c
 crates/hale-types/tests/diag_quality.rs#46 836dc88c36809480
 crates/hale-types/tests/diag_quality.rs#5 f21fbc665a9c2254
+crates/hale-types/tests/diag_quality.rs#57 2934b3da657f2487
+crates/hale-types/tests/diag_quality.rs#58 4922695a8aca3c45
 crates/hale-types/tests/diag_quality.rs#8 fc74192244e0fe90
 crates/hale-types/tests/diag_quality.rs#9 a712e05d29d1ad3a
 crates/hale-types/tests/dispatch_plan.rs#0 7ba628ec6407cae8

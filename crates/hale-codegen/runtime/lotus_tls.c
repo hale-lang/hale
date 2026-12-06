@@ -940,6 +940,15 @@ static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, 
         errno = EINVAL;
         return -1;
     }
+    /* A verified connection checks the certificate is the host's: with no
+     * host, a chain that verifies says nothing about whose it is. Refused
+     * before anything is sent; the caller keeps raw_fd. */
+    if (verify && host[0] == '\0') {
+        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail,
+                 "a verified TLS connection needs the peer's host name");
+        errno = EINVAL;
+        return -1;
+    }
     pthread_mutex_lock(&g_tls_mutex);
     if (!ctx) ctx = lotus_tls__ctx_get();
     if (!ctx) {
@@ -970,6 +979,14 @@ static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, 
             f[0] = '\0';
             lotus_diag_field(f, sizeof f, "host", host);
             lotus_tls__diag(3, "SSL_set1_host failed", f);
+            /* without the name check the handshake would accept any
+             * certificate the trust store chains: refused, not attempted */
+            snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail,
+                     "the peer's host name could not be set for verification");
+            SSL_free(ssl);
+            /* Caller owns raw_fd — do NOT close it here. */
+            errno = EINVAL;
+            return -1;
         }
     } else {
         /* Per-connection opt-out of the ctx-level SSL_VERIFY_PEER:
@@ -1264,13 +1281,19 @@ void *lotus_tls_upgrade_opts(const void *fd_b, const void *host_b, const void *v
 void *lotus_tls_peer_cert_sha256(const void *handle_b) {
     int64_t h = -1;
     if (!lotus_tls__int8(handle_b, &h) || h < 0 || h > INT_MAX) return lotus_tls__bytes_empty();
-    SSL *ssl = lotus_tls__handle_ssl((int)h);
-    if (!ssl) return lotus_tls__bytes_empty();
+    /* the certificate is taken (an owned reference) while the table lock
+     * keeps the session from a concurrent close; the digest runs after */
+    X509 *cert = NULL;
+    pthread_mutex_lock(&g_tls_mutex);
+    SSL *ssl = ((size_t)h < g_tls_count) ? g_tls_entries[h].ssl : NULL;
+    if (ssl) {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    X509 *cert = SSL_get1_peer_certificate(ssl);
+        cert = SSL_get1_peer_certificate(ssl);
 #else
-    X509 *cert = SSL_get_peer_certificate(ssl);
+        cert = SSL_get_peer_certificate(ssl);
 #endif
+    }
+    pthread_mutex_unlock(&g_tls_mutex);
     if (!cert) return lotus_tls__bytes_empty();
     unsigned char md[EVP_MAX_MD_SIZE];
     unsigned int mdlen = 0;
@@ -1289,15 +1312,24 @@ void *lotus_tls_peer_cert_sha256(const void *handle_b) {
 void *lotus_tls_alpn_selected(const void *handle_b) {
     int64_t h = -1;
     if (!lotus_tls__int8(handle_b, &h) || h < 0 || h > INT_MAX) return lotus_tls__bytes_empty();
-    SSL *ssl = lotus_tls__handle_ssl((int)h);
-    if (!ssl) return lotus_tls__bytes_empty();
-    const unsigned char *p = NULL;
+    /* the protocol's bytes are the session's: copied while the table lock
+     * keeps it from a concurrent close (a protocol name is at most 255
+     * bytes) */
+    unsigned char name[256];
     unsigned int n = 0;
-    SSL_get0_alpn_selected(ssl, &p, &n);
-    if (!p || n == 0) return lotus_tls__bytes_empty();
+    pthread_mutex_lock(&g_tls_mutex);
+    SSL *ssl = ((size_t)h < g_tls_count) ? g_tls_entries[h].ssl : NULL;
+    if (ssl) {
+        const unsigned char *p = NULL;
+        SSL_get0_alpn_selected(ssl, &p, &n);
+        if (!p || n > sizeof name) n = 0;
+        if (n) memcpy(name, p, n);
+    }
+    pthread_mutex_unlock(&g_tls_mutex);
+    if (n == 0) return lotus_tls__bytes_empty();
     void *blob = lotus_caller_or_global_bytes_create((int64_t)n);
     if (!blob) return lotus_tls__bytes_empty();
-    memcpy(lotus_bytes_data(blob), p, n);
+    memcpy(lotus_bytes_data(blob), name, n);
     return blob;
 }
 
