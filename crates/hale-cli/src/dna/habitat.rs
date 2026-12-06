@@ -39,6 +39,9 @@ mod reflexes;
 #[path = "hosted.rs"]
 mod hosted;
 
+#[path = "release.rs"]
+mod release;
+
 #[path = "sudo.rs"]
 mod sudo;
 
@@ -3244,7 +3247,36 @@ fn pull_published(tag: &str) -> Option<String> {
         progress(&format!("{published} is another build of this version; building the image instead"));
         return None;
     }
+    // with a release key built in, only the image whose digest the release signed
+    let digests = match docker(&["image", "inspect", "-f", "{{json .RepoDigests}}", &published]) {
+        Docker::Answered(v) => v,
+        _ => String::new(),
+    };
+    if let Err(why) = published_image_signed(&published, &digests) {
+        progress(&format!("{why}; building the image instead"));
+        return None;
+    }
     matches!(docker(&["tag", &published, tag]), Docker::Answered(_)).then_some(published)
+}
+
+/// Whether the pulled `published` image is the one this toolchain's release
+/// signed (`release::image_digest_signed`): its manifest-list digest, as the
+/// registry reported it on the pull (`repo_digests`, docker's
+/// `{{json .RepoDigests}}` of it, on whichever machine pulled it), held to
+/// `hale-<tag>-image.digest.sig` with the key built in here. A toolchain
+/// without a release key checks nothing here.
+pub(super) fn published_image_signed(published: &str, repo_digests: &str) -> Result<(), String> {
+    let Some(key) = release::built_in_key()? else { return Ok(()) };
+    let repo = published.rsplit_once(':').map(|(r, _)| r).unwrap_or(published);
+    let digests = serde_json::from_str::<Vec<String>>(repo_digests.trim()).unwrap_or_default();
+    let digest = digests
+        .iter()
+        .find_map(|d| d.strip_prefix(repo).and_then(|r| r.strip_prefix('@')))
+        .ok_or_else(|| format!("{published} has no digest from {repo}"))?;
+    let tag = hosted::release_tag(env!("CARGO_PKG_VERSION"));
+    release::image_digest_signed(Some(&key), &tag, digest, &release::curl)?;
+    progress(&format!("{published} is {digest}, the digest {tag} signed (release key {})", key.key_id()));
+    Ok(())
 }
 
 /// The socket address the habitat's listener on `port` is probed at.

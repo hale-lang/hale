@@ -38,6 +38,28 @@ on:
         type: string
         required: false
         default: ""
+      name:
+        description: >-
+          The release the image belongs to (its tag): the merge job writes the
+          manifest list's digest to hale-<name>-image.digest (the bytes
+          `sha256:<hex>`, no newline) and signs it (scripts/release-sign.sh),
+          as the run's artifact `release-image-signature`, for the caller to
+          attach to the release. Empty signs nothing.
+        type: string
+        required: false
+        default: ""
+      publish:
+        description: >-
+          Whether the image is published as a release's (a tag, a nightly):
+          then, once release/pubkey is committed, a missing signing key fails
+          the run (release-sign.sh --publish).
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      RELEASE_MLDSA65_KEY:
+        description: The release signing key (PKCS#8 PEM, ML-DSA-65 seed form).
+        required: false
 
 permissions:
   contents: read
@@ -186,3 +208,33 @@ jobs:
           docker buildx imagetools inspect "$tag" | tee /tmp/inspect
           grep -q 'linux/amd64' /tmp/inspect
           grep -q 'linux/arm64' /tmp/inspect
+
+      # the manifest list's digest, as the registry answers for the tag,
+      # signed with the release key: what a habitat pulling this image holds
+      # it to (crates/hale-cli/src/dna/release.rs)
+      - uses: actions/checkout@v4
+        if: inputs.name != ''
+
+      - name: Sign the image's digest
+        if: inputs.name != ''
+        env:
+          RELEASE_MLDSA65_KEY: ${{ secrets.RELEASE_MLDSA65_KEY }}
+          NAME: ${{ inputs.name }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          tag="$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
+          digest="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r .digest)"
+          case "$digest" in sha256:*) ;; *) echo "no manifest digest for $tag: $digest" >&2; exit 1 ;; esac
+          mkdir -p image-signature
+          printf '%s' "$digest" > "image-signature/hale-${NAME//\//-}-image.digest"
+          if [ "$PUBLISH" = true ]; then scripts/release-sign.sh --publish image-signature; else scripts/release-sign.sh image-signature; fi
+          rm -f image-signature/hale-release-pubkey.pem
+          ls -l image-signature
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.name != ''
+        with:
+          name: release-image-signature
+          path: image-signature/*
+          if-no-files-found: error

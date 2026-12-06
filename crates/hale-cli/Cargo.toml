@@ -35,11 +35,16 @@ toml_edit = "0.22"
 # adds no second crypto provider to the system.
 openssl = "0.10"
 libc = "0.2"
+# Release signatures (ML-DSA-65): the hosted toolchain download checks the
+# release's signature against the key built in from release/pubkey.
+hale-verify = { path = "../hale-verify" }
 
 [dev-dependencies]
 # The wasm-relevant programs embedded in other crates' tests, for the
 # effective target's agreement test (`target_precedence.rs`).
 hale-corpus = { path = "../hale-corpus" }
+# A throwaway release key for the toolchain download's tests.
+hale-verify = { path = "../hale-verify", features = ["sign"] }
 
 [features]
 # Passthrough to hale-codegen's feature of the same name (link the
