@@ -134,6 +134,7 @@ fn main() {
         sense: Sense {
             nerves: Nerves {
                 url: env_or("HALE_DNA_NATS_URL_APP", ""),
+                ca_file: env_or("HALE_DNA_TLS_CA", ""),
                 user: env_or("HALE_DNA_NATS_USER_APP", ""),
                 credential: std::secret::Credential {
                     vault: env_or("HALE_DNA_NATS_VAULT_APP", ""),

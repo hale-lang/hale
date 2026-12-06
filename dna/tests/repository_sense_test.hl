@@ -250,6 +250,7 @@ main locus App {
         // ---- the application's own sense, as its main.hl wires it
         let sense = todo::Nerves {
             url: app_url,
+            ca_file: dna::habitat_ca_file(),
             user: app_user,
             credential: std::secret::Credential { vault: app_vault },
             org: org,
