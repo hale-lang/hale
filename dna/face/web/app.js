@@ -235,6 +235,8 @@ const READING_VIEWS = ["org", "board", "hats", "record"];
 // what is shown. A newer load supersedes an older one still in flight.
 function loadKnowledge(first) {
   const mine = S.knowledgeLoad = {};
+  // a new load reads relations afresh (a write may have changed them)
+  S.relationReads = new Map();
   S.knowledgeLoading = true;
   const land = () => {
     if (S.knowledgeLoad !== mine) return;
@@ -330,7 +332,23 @@ async function readNodeText(node) {
   return node;
 }
 
-async function readNodeRelations(id) {
+// An entry's relations are read once per load of knowledge, however often
+// the screen is drawn: the head answers one request at a time, and an
+// overview drawn three times on a first load had sent its reads three times
+// (GH #2306). A failed read may be tried again.
+function readNodeRelations(id) {
+  const reads = S.relationReads || (S.relationReads = new Map());
+  let pending = reads.get(id);
+  if (!pending) {
+    pending = readNodeRelationsNow(id);
+    reads.set(id, pending);
+    const drop = () => { if (reads.get(id) === pending) reads.delete(id); };
+    pending.then(r => { if (S.knowledgeSource === "memory" && (r.edges === null || r.bindings === null)) drop(); }, drop);
+  }
+  return pending;
+}
+
+async function readNodeRelationsNow(id) {
   if (S.knowledgeSource !== "memory") {
     // a record-only head: a proposal's binding is its target
     const n = (S.knowledge || []).find(k => k.id === id);

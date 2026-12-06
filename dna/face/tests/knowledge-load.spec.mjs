@@ -43,6 +43,25 @@ test.describe('knowledge loads beside the other screens', () => {
   });
 });
 
+test.describe('the knowledge overview', () => {
+  test.use({ knowledge: true, toyOrg: true, composed: true });
+
+  test('reads each entry\'s relations once on a first load, however often it is drawn', async ({ page, service }) => {
+    const relations = [];
+    page.on('request', r => {
+      const u = new URL(r.url());
+      if (/\/dna\/knowledge\/(edges|bindings)$/.test(u.pathname)) relations.push(u.pathname.split('/').pop() + ' ' + u.searchParams.get('id'));
+    });
+    await page.goto(service.url('knowledge'));
+    await expect(page.locator('#kn-list').getByRole('link', { name: service.name })).toBeVisible();
+    // the calls and the remaining reads land, each drawing Knowledge again
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(1000);
+    expect(relations.length).toBeGreaterThan(0);
+    expect(relations.length, relations.join('\n')).toBe(new Set(relations).size);
+  });
+});
+
 // Reads held back to land in a chosen order (GH #2305 review).
 function holder(page, pattern, when = () => true) {
   let release; const held = new Promise(r => { release = r; });
