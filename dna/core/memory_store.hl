@@ -1359,7 +1359,10 @@ locus Pq {
 // migration made, the seed's compose database's owner) carries no password:
 // it names the vault entry that holds it, `&vault=<name>`, and the
 // connection presents it from there in its handshake (GH #989). A password
-// in an operator's DSN never leaves the connection's params.
+// in an operator's DSN never leaves the connection's params. A server of
+// the habitat's speaks TLS with a leaf of the habitat's CA, and its DSN
+// says so: `sslmode=verify-full&sslrootcert=<the CA's file>`, as libpq
+// reads them.
 
 type Dsn {
     ok: Bool = false;
@@ -1369,8 +1372,23 @@ type Dsn {
     port: Int = 5432;
     database: String = "postgres";
     sslmode: String = "prefer";
+    sslrootcert: String = ""; // the CA file the server is verified against ("" = the system's)
     vault: String = ""; // the vault entry holding the password, when the DSN names one
     why: String = "";
+}
+
+// The value of the parameter `name` in a DSN's query `query` (the text
+// after `?`, `&`-separated), "" when it names none: by its whole name, so
+// `vault=` is never read out of `xvault=`.
+fn dsn_param(query: String, name: String) -> String {
+    let mut rest = query;
+    while len(rest) > 0 {
+        let amp = std::str::index_of(rest, "&");
+        let pair = if amp < 0 { rest } else { rest[0..amp] };
+        rest = if amp < 0 { "" } else { rest[(amp + 1)..len(rest)] };
+        if std::str::starts_with(pair, name + "=") { return pair[(len(name) + 1)..len(pair)]; }
+    }
+    return "";
 }
 
 fn parse_dsn(s: String) -> Dsn {
@@ -1389,12 +1407,8 @@ fn parse_dsn(s: String) -> Dsn {
             let amp = std::str::index_of(v, "&");
             d.sslmode = if amp < 0 { v } else { v[0..amp] };
         }
-        let vq = std::str::index_of(query, "vault=");
-        if vq >= 0 {
-            let v = query[(vq + 6)..len(query)];
-            let amp = std::str::index_of(v, "&");
-            d.vault = if amp < 0 { v } else { v[0..amp] };
-        }
+        d.vault = dsn_param(query, "vault");
+        d.sslrootcert = dsn_param(query, "sslrootcert");
     }
     let at = std::str::index_of(rest, "@");
     if at >= 0 {
@@ -1434,6 +1448,7 @@ fn pq_conn(d: Dsn) -> pq::PgConn {
         vault: d.vault,
         database: d.database,
         sslmode: d.sslmode,
+        sslrootcert: d.sslrootcert,
     };
 }
 

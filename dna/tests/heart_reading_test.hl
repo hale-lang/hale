@@ -219,7 +219,9 @@ main locus App {
         let id = "u" + to_string(std::process::pid());
         let entity = "voice/usage.recorded/" + id;
         let once = dna::run_tool(
-            "env\nHALE_DNA_NATS_USER_APP=" + app_user + "\nHALE_DNA_NATS_VAULT_APP=" + app_vault
+            "env\nSSL_CERT_DIR=/etc/ssl/certs:" + dna::habitat_tls_dir()
+                + "/ca.d\nHALE_DNA_NATS_USER_APP=" + app_user + "\nHALE_DNA_NATS_VAULT_APP="
+                + app_vault
                 + "\n" + heart + "\n" + app_url + "\n" + org + ".\n" + id,
         );
         std::test::assert(
@@ -252,7 +254,9 @@ main locus App {
 
         // ---- the same id again: refused, still one row
         let again = dna::run_tool(
-            "env\nHALE_DNA_NATS_USER_APP=" + app_user + "\nHALE_DNA_NATS_VAULT_APP=" + app_vault
+            "env\nSSL_CERT_DIR=/etc/ssl/certs:" + dna::habitat_tls_dir()
+                + "/ca.d\nHALE_DNA_NATS_USER_APP=" + app_user + "\nHALE_DNA_NATS_VAULT_APP="
+                + app_vault
                 + "\n" + heart + "\n" + app_url + "\n" + org + ".\n" + id,
         );
         std::test::assert(
@@ -267,7 +271,9 @@ main locus App {
 
         // ---- an event that names no id: not a reading
         let anonymous = dna::run_tool(
-            "env\nHALE_DNA_NATS_USER_APP=" + app_user + "\nHALE_DNA_NATS_VAULT_APP=" + app_vault
+            "env\nSSL_CERT_DIR=/etc/ssl/certs:" + dna::habitat_tls_dir()
+                + "/ca.d\nHALE_DNA_NATS_USER_APP=" + app_user + "\nHALE_DNA_NATS_VAULT_APP="
+                + app_vault
                 + "\n" + heart + "\n" + app_url + "\n" + org + ".\n-",
         );
         std::test::assert(
@@ -289,6 +295,7 @@ main locus App {
         // under another event is a reading of its own
         let c = nats::NatsClient {
             url: app_url,
+            ca_file: dna::habitat_ca_file(),
             user: app_user,
             credential: std::secret::Credential { vault: app_vault },
             name: "heart-raw",
@@ -332,6 +339,7 @@ main locus App {
         // is refused
         let cc = nats::NatsClient {
             url: app_url,
+            ca_file: dna::habitat_ca_file(),
             user: app_user,
             credential: std::secret::Credential { vault: app_vault },
             name: "heart-concerns",

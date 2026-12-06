@@ -214,7 +214,11 @@ fn heart_handover_verb(root: String, derive: Bool, with: String) -> Answer {
             );
         }
         let key = dna::allocation_key(root);
-        out = out + "HALE_DNA_BROKER_URL=" + dna::nerves_server_url(server) + "\n"
+        // the URL without the habitat's `?ca=`, which only pond's client
+        // reads: a heart's own client is handed the CA beside it
+        // (`HALE_DNA_TLS_CA`, `SSL_CERT_DIR`: the toolchain's handover)
+        out = out + "HALE_DNA_BROKER_URL=" + dna::url_without_query(dna::nerves_server_url(server))
+            + "\n"
             + "HALE_DNA_BROKER_USER=" + dna::heart_broker_user(key) + "\n"
             + "HALE_DNA_BROKER_VAULT=" + dna::heart_broker_vault(dna::schema_for(id)) + "\n"
             + "HALE_DNA_BROKER_SUBJECTS=" + dna::heart_broker_subjects(key) + "\n"

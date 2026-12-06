@@ -393,29 +393,59 @@ fn nerves_server_text(keys: String) -> String {
     // broker`) carries each request over it, voice's of up to 12 MiB
     return "# nats.conf — a nerves server in the local habitat (GH #986, #1653): one\n"
         + "# account per organization it holds, each in nerves.d/, rewritten whenever\n"
-        + "# one comes or goes. No password is here (GH #989).\n"
+        + "# one comes or goes. No password is here (GH #989). It speaks TLS alone, with\n"
+        + "# a leaf of the habitat's CA (tls/nerves; `hale habitat tls`), the hybrid\n"
+        + "# post-quantum group offered first.\n"
         + "port: 4222\n"
         + "max_payload: 16MB\n"
+        + "tls {\n"
+        + "  cert_file: \"/etc/nats/tls/cert.pem\"\n"
+        + "  key_file: \"/etc/nats/tls/key.pem\"\n"
+        + "  min_version: \"1.3\"\n"
+        + "  curve_preferences: [\"X25519MLKEM768\", \"X25519\", \"CurveP256\"]\n"
+        + "  timeout: 5\n"
+        + "}\n"
         + "jetstream { store_dir: \"/data\" }\n"
         + "accounts {\n"
         + accounts
         + "}\n";
 }
 
+// What writing a nerves server's nats.conf did: whether it changed, and
+// why it could not be written ("" when it was, or needed no change).
+type NervesConf {
+    changed: Bool = false;
+    why: String = "";
+}
+
 // The nerves server whose allocation is at `dir` configured for the
 // accounts its `nerves.d/` holds (each an account and its secrets, both
-// written): whether its nats.conf changed.
-fn nerves_server_conf_write(dir: String) -> Bool {
-    if len(dir) == 0 { return false; }
+// written): whether its nats.conf changed, or why it could not be written.
+fn nerves_server_conf_written(dir: String) -> NervesConf {
+    if len(dir) == 0 { return NervesConf { }; }
     let listed = run_tool(
         "sh\n-c\ncd \"$1\" 2>/dev/null || exit 0; for a in *.account.conf; do k=${a%.account.conf}; [ -f \"$k.secrets.conf\" ] && echo \"$k\"; done; true\nsh\n"
             + dir + "/nerves.d",
     );
     let text = nerves_server_text(if listed.code == 0 { listed.stdout } else { "" });
     let conf = dir + "/nats.conf";
-    if (std::io::fs::read_file(conf) or "") == text { return false; }
-    std::io::fs::write_file(conf, text) or discard;
-    return true;
+    if (std::io::fs::read_file(conf) or "") == text { return NervesConf { }; }
+    let mut why = "";
+    std::io::fs::write_file(conf, text) or {
+        why = "cannot write " + conf + " (" + err.kind + ")";
+    };
+    if len(why) == 0 && (std::io::fs::read_file(conf) or "") != text {
+        why = "cannot write " + conf + " (what is there is not what was written)";
+    }
+    return if len(why) > 0 { NervesConf { why: why } } else { NervesConf { changed: true } };
+}
+
+// `nerves_server_conf_written`, as whether the nats.conf changed: a write
+// that failed is said on stderr and reads as no change.
+fn nerves_server_conf_write(dir: String) -> Bool {
+    let w = nerves_server_conf_written(dir);
+    if len(w.why) > 0 { eprintln("the nerves server's configuration: ", w.why); }
+    return w.changed;
 }
 
 // The attached application's user, publishing on its own subjects alone

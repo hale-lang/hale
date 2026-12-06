@@ -50,6 +50,9 @@ jobs:
             return 1
           }
           copy docker.io/pgvector/pgvector:pg16 ci-pgvector:pg16
+          # the habitat's memory since its TLS (MEMORY_IMAGE in
+          # dna/core/memory_spine.hl: Postgres 18 on OpenSSL 3.5)
+          copy docker.io/pgvector/pgvector:pg18-trixie ci-pgvector:pg18-trixie
           copy docker.io/library/nats:2 ci-nats:2
           copy docker.io/prom/prometheus:v3.5.0 ci-prometheus:v3.5.0
           # the DNA fixtures name these by their mirror (dna::TEST_BUSYBOX,

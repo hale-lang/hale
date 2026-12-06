@@ -326,6 +326,21 @@ fn main() {
             && std::str::contains(dsn, "vault=postgres-heart_" + key),
         "the database's DSN names its vault slot, not its password: " + dsn,
     );
+    // the habitat's servers speak TLS: the DSN verifies against the CA, a
+    // file on this machine the handover names, and the trust directory it
+    // hands adds the CA to the system's for a client that reads neither
+    let ca = line_value(handed, "HALE_DNA_TLS_CA");
+    std::test::assert(
+        len(ca) > 0 && std::io::fs::file_exists(ca)
+            && std::str::contains(dsn, "sslmode=verify-full&sslrootcert=" + ca)
+            && std::str::ends_with(
+                line_value(handed, "SSL_CERT_DIR"),
+                ":" + dna::habitat_tls_dir() + "/ca.d",
+            )
+            && std::str::starts_with(line_value(handed, "HALE_DNA_BROKER_URL"), "tls://")
+            && !std::str::contains(line_value(handed, "HALE_DNA_BROKER_URL"), "?"),
+        "the heart is handed the CA its servers' leaves chain to: " + handed,
+    );
     std::test::assert(
         line_value(handed, "HALE_DNA_BROKER_SUBJECTS") == "heart." + key + ".>"
             && len(line_value(handed, "HALE_DNA_BROKER_NODE_VAULT")) > 0
@@ -368,7 +383,10 @@ fn main() {
 
     // ---- 7. voice on the handover alone: its api, then a node
     let nerves = in_dir(voice, hale + "\ndna\nnerves\nmigrate\n.").stdout;
-    let env = lines_starting(handed, "HALE_DNA_") + lines_starting(nerves, "HALE_DNA_NATS_ORG=")
+    // (the habitat's servers speak TLS: the handover names the CA, and a
+    // trust directory that adds it to the system's)
+    let env = lines_starting(handed, "HALE_DNA_") + lines_starting(handed, "SSL_CERT_DIR=")
+        + lines_starting(nerves, "HALE_DNA_NATS_ORG=")
         + lines_starting(nerves, "HALE_DNA_NATS_URL_APP=")
         + lines_starting(nerves, "HALE_DNA_NATS_USER_APP=")
         + lines_starting(nerves, "HALE_DNA_NATS_VAULT_APP=")

@@ -382,6 +382,7 @@ main locus App {
         // publish on their subjects, so no firing it forges reaches a node
         let forger = nats::NatsClient {
             url: app_url,
+            ca_file: dna::habitat_ca_file(),
             user: app_user,
             credential: std::secret::Credential { vault: app_vault },
             name: "senses-forger",

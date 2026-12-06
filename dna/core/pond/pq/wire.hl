@@ -279,7 +279,8 @@ fn is_fail_fast_kind(kind: String) -> Bool {
 //                  refuses TLS ('N'). The whole sorcery fleet's posture
 //                  against RDS (whose CA is not in system trust stores).
 //   verify-full  — require + authenticate: hostname + chain verified
-//                  against the system trust store. Needs the CA present.
+//                  against `sslrootcert` (a PEM file of the CA, as
+//                  libpq's), else the system trust store.
 //
 // These pure predicates keep the policy offline-testable and are the
 // single source of truth consumed by pq.hl's __negotiate_tls.

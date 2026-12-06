@@ -389,8 +389,9 @@ fn restart_policy() -> String { return restart_policy_at(local_habitat_dir()); }
 // names no `network_mode` joins it beside the networks it is on already
 // (an override's `networks` replaces a service's implicit `default`, so
 // that one is named too), and the network is declared external, by its
-// name: the habitat's, never one compose takes down. "" when the text names
-// no service.
+// name: the habitat's, never one compose takes down; such a service is
+// handed the habitat's CA too (`ROLES_CA_DIR`: the servers it reaches there
+// speak TLS). "" when the text names no service.
 fn services_override(config: String, labels: String, roles: String, policy: String) -> String {
     let services = std::json::find_field_raw(config, "services");
     if !std::str::starts_with(services, "{") { return ""; }
@@ -421,6 +422,12 @@ fn services_override(config: String, labels: String, roles: String, policy: Stri
                 out = out + "      default: {}\n";
             }
             out = out + "      " + ROLES_NETWORK + ": {}\n";
+            // the habitat's CA, which its servers' leaves chain to
+            if std::io::fs::file_exists(habitat_tls_dir() + "/ca.d/ca.pem") {
+                out = out + "    volumes:\n      - \"" + habitat_tls_dir() + "/ca.d:" + ROLES_CA_DIR
+                    + ":ro\"\n" + "    environment:\n      SSL_CERT_DIR: \"/etc/ssl/certs:"
+                    + ROLES_CA_DIR + "\"\n      HALE_DNA_TLS_CA: \"" + ROLES_CA_FILE + "\"\n";
+            }
         }
         it = std::json::object_next(it, services);
     }

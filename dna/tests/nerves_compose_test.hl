@@ -59,7 +59,7 @@ main locus App {
     // the account could not connect at all (why in `self.refused`).
     fn app_publish(org: String, name: String, hp: String, under: String) -> Int {
         let c = nats::NatsClient {
-            url: "nats://" + hp,
+            url: dna::habitat_nerves_url(hp),
             user: dna::nerves_app_user(org, name),
             credential: std::secret::Credential { vault: dna::nerves_app_vault(org, name) },
             name: "nerves-compose-app",
@@ -92,7 +92,7 @@ main locus App {
         );
         if copied.code != 0 { return "the owner's entry: " + copied.stderr; }
         let c = nats::NatsClient {
-            url: "nats://" + hp,
+            url: dna::habitat_nerves_url(hp),
             user: dna::nerves_user(org, "owner"),
             credential: std::secret::Credential { vault: dna::nerves_vault_name(org, "owner") },
             name: "fixture-owner",
@@ -114,7 +114,7 @@ main locus App {
     // Whether the heart's durable is there again within ten seconds.
     fn heart_again(org: String, hp: String) -> Bool {
         let c = nats::NatsClient {
-            url: "nats://" + hp,
+            url: dna::habitat_nerves_url(hp),
             user: dna::nerves_user(org, "owner"),
             credential: std::secret::Credential { vault: dna::nerves_vault_name(org, "owner") },
             name: "fixture-owner",
@@ -406,11 +406,11 @@ main locus App {
         let dropped = if reading {
             in_dir(
                 self.app,
-                "sh\n-c\nHALE_DNA_NATS_URL_OWNER=\"nats://$1\" \"$0\" dna nerves drop .\n"
+                "sh\n-c\nHALE_DNA_NATS_URL_OWNER=\"$1\" \"$0\" dna nerves drop .\n"
                     + toolchain() + "\n"
-                    + dna::trim_nl(
+                    + dna::habitat_nerves_url(dna::trim_nl(
                         dna::run_tool(compose_of(self.app) + "\nport\n" + nerves + "\n4222").stdout,
-                    ),
+                    )),
             )
         } else {
             dna::RunResult { code: -1 }

@@ -1,0 +1,430 @@
+// dna/tests/habitat_tls_test.hl — the habitat's own CA, and its memory and
+// nerves speaking TLS alone (spec/habitat.md, "The habitat's TLS").
+//
+// `hale habitat up` makes the habitat's certificate authority the first
+// time (`<habitat>/tls/ca.pem`, its key beside it, mode 600), and each
+// server of its allocations a leaf of it: its memory (Postgres 18 on an
+// OpenSSL 3.5) and its nerves (NATS) speak TLS 1.3 and nothing else, the
+// hybrid post-quantum group `X25519MLKEM768` offered first. Its clients
+// verify them against the CA: memory's DSN says `sslmode=verify-full` with
+// the CA as its `sslrootcert`, the nerves' URL is `tls://…?ca=<ca>`. A
+// client that does not trust the CA is refused, and so is a plain one. A
+// leaf that falls due is issued again by the next `up`, and the server,
+// recreated for it, presents the new one. The habitat is this test file's
+// own (`hale test` gives each file one). Without docker compose nothing here
+// is exercised.
+
+import "../core" as dna;
+import "../core/pond/db" as db;
+import "../core/pond/realtime/nats" as nats;
+
+fn toolchain() -> String {
+    if std::env::var_exists("HALE_BIN") { return std::env::var("HALE_BIN"); }
+    return "hale";
+}
+
+// `argv` in `dir` with no server of anyone else's named: the habitat's
+// memory and nerves are its own allocations.
+fn in_dir(dir: String, argv: String) -> dna::RunResult {
+    return dna::run_tool_timeout(
+        900,
+        "sh\n-c\ncd \"$1\" && shift && unset HALE_DNA_MEMORY_DSN_OWNER HALE_DNA_NATS_URL_OWNER ANTHROPIC_API_KEY OPENAI_API_KEY && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off && exec \"$@\"\nsh\n"
+            + dir + "\n" + argv,
+    );
+}
+
+// The `key=` value of a leaf's `issued` state.
+fn issued(dir: String, key: String) -> String {
+    return dna::issued_value(std::io::fs::read_file(dir + "/issued") or "", key);
+}
+
+// The memory allocation's DSN as its owner, with `tls` as its TLS words.
+fn owner_dsn(hp: String, key: String, tls: String) -> String {
+    return "postgres://dna@" + hp + "/dna?" + tls + "&vault=postgres-owner-" + key;
+}
+
+// What `pg_stat_ssl` says of the connection the DSN opens ("ssl|version|
+// cipher"), or why it did not open.
+@bounded_by(dsn)
+fn ssl_of(dsn: String) -> String {
+    let c = dna::pq_conn(dna::parse_dsn(dsn));
+    let opened = c.open();
+    if !opened.ok { return "refused: " + opened.err.kind + " " + opened.err.detail; }
+    let row = c.query_one(
+        "SELECT ssl::text || '|' || version || '|' || cipher FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+    );
+    c.close();
+    return if row.ok { dna::trim_nl(row.data) } else { "query: " + row.err.detail };
+}
+
+// Whether the nerves at `url` take the owner of `org`, or why not.
+@bounded_by(url)
+fn nerves_open(url: String, org: String) -> String {
+    let c = nats::NatsClient {
+        url: url,
+        user: dna::nerves_user(org, "owner"),
+        credential: std::secret::Credential { vault: dna::nerves_vault_name(org, "owner") },
+        name: "habitat-tls-test",
+        timeout: 3s,
+    };
+    let mut tries = 0;
+    let mut open = c.open();
+    while !open && tries < 25 && !std::str::contains(c.last_error, "TLS") {
+        std::time::sleep(200ms);
+        open = c.open();
+        tries = tries + 1;
+    }
+    if !open { return "refused: " + c.last_error; }
+    c.close();
+    return "open";
+}
+
+// The leaf the server inside `service` presents, as `openssl s_client` in its
+// own container sees it (Postgres's STARTTLS, the hybrid group asked for
+// alone): its summary, and the leaf's serial.
+@bounded_by(compose)
+fn probe_memory(compose: String, service: String) -> String {
+    let r = dna::run_tool(
+        compose + "\nexec\n-T\n" + service + "\nsh\n-c\n"
+            + "echo | openssl s_client -connect 127.0.0.1:5432 -starttls postgres -groups X25519MLKEM768 -CAfile /etc/hale/tls/ca.pem -verify_hostname localhost -verify_return_error -brief 2>&1; echo | openssl s_client -connect 127.0.0.1:5432 -starttls postgres 2>/dev/null | openssl x509 -noout -serial",
+    );
+    return r.stdout + r.stderr;
+}
+
+// What `openssl verify` says of the leaf in `dir` against the CA file `ca`,
+// for the host check `check` (`-verify_ip\n<addr>` or `-verify_hostname\n<name>`):
+// its exit code and what it printed.
+fn verify_leaf(dir: String, ca: String, check: String) -> String {
+    let r = dna::run_tool(
+        "openssl\nverify\n-CAfile\n" + ca + "\n" + check + "\n" + dir + "/cert.pem",
+    );
+    return to_string(r.code) + " " + dna::trim_nl(r.stdout + r.stderr);
+}
+
+// The nerves server's configuration `text` as a toolchain before the
+// habitat's TLS wrote it: no `tls` block.
+fn without_tls_block(text: String) -> String {
+    let at = std::str::index_of(text, "tls {\n");
+    if at < 0 { return text; }
+    let rest = text[at..len(text)];
+    let end = std::str::index_of(rest, "}\n");
+    return text[0..at] + rest[(end + 2)..len(rest)];
+}
+
+fn main() {
+    if dna::run_tool("docker\ncompose\nversion").code != 0 {
+        eprintln("habitat_tls_test: not exercised (docker compose is not on PATH)");
+        return;
+    }
+    if dna::local_habitat_project() == dna::developer_habitat_project() {
+        eprintln(
+            "habitat_tls_test: not exercised (outside `hale test`, the habitat would be the developer's)",
+        );
+        return;
+    }
+    let scratch = dna::scratch_root("habitat-tls");
+    dna::reap_on_exit(scratch);
+    let habitat = dna::local_habitat_dir();
+    let genome = habitat + "/genome";
+
+    // ---- born with its CA
+    let first = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        first.code == 0
+            && std::str::contains(
+                first.stdout,
+                "tls     the habitat's certificate authority made at " + habitat + "/tls/ca.pem",
+            ),
+        "the habitat is born with a CA of its own: " + first.stdout + first.stderr,
+    );
+    let ca = dna::habitat_ca_file();
+    std::test::assert_eq_str(
+        dna::trim_nl(dna::run_tool("stat\n-c\n%a\n" + habitat + "/tls/ca.key").stdout),
+        "600",
+        "the CA's key is the person's alone",
+    );
+    let key = dna::allocation_key(genome);
+    std::test::assert_eq_int(len(key), 12, "the habitat has a record identity");
+    let alloc = dna::allocation_dir(genome);
+    let compose = dna::allocation_compose(genome);
+    let compose_text = std::io::fs::read_file(alloc + "/compose.yaml") or "";
+    std::test::assert(
+        std::str::contains(compose_text, "    image: pgvector/pgvector:pg18-trixie\n")
+            && std::str::contains(compose_text, "ssl_min_protocol_version=TLSv1.3")
+            && std::str::contains(compose_text, "ssl_groups=X25519MLKEM768:X25519:prime256v1")
+            && std::str::contains(compose_text, "      - ./tls/nerves:/etc/nats/tls:ro\n"),
+        "its memory is a Postgres 18 with TLS 1.3 and the hybrid group first: " + compose_text,
+    );
+    std::test::assert(
+        std::str::contains(std::io::fs::read_file(alloc + "/nats.conf") or "", "\ntls {\n")
+            && std::str::contains(
+                std::io::fs::read_file(alloc + "/nats.conf") or "",
+                "curve_preferences: [\"X25519MLKEM768\", \"X25519\", \"CurveP256\"]",
+            ),
+        "and its nerves' configuration TLS",
+    );
+    std::test::assert_eq_str(
+        dna::trim_nl(dna::run_tool("stat\n-c\n%a\n" + alloc + "/tls/memory/key.pem").stdout),
+        "600",
+        "a leaf's key is private too",
+    );
+    std::test::assert(
+        std::str::contains(issued(alloc + "/tls/memory", "sans"), "hale-database")
+            && std::str::contains(issued(alloc + "/tls/memory", "sans"), "127.0.0.1")
+            && std::str::contains(issued(alloc + "/tls/memory", "sans"), "memory-" + key),
+        "issued for the names its clients dial: " + issued(alloc + "/tls/memory", "sans"),
+    );
+
+    // ---- memory: TLS 1.3 verified against the CA, nothing else
+    let hp = dna::trim_nl(dna::run_tool(compose + "\nport\nmemory-" + key + "\n5432").stdout);
+    let verified = ssl_of(owner_dsn(hp, key, dna::habitat_tls_dsn_query()));
+    std::test::assert(
+        std::str::starts_with(verified, "true|TLSv1.3|"),
+        "the owner's DSN reaches memory over TLS 1.3, verified against the habitat's CA: "
+            + verified,
+    );
+    let untrusted = ssl_of(owner_dsn(hp, key, "sslmode=verify-full"));
+    std::test::assert(
+        std::str::starts_with(untrusted, "refused: tls"),
+        "a client that does not trust the habitat's CA is refused: " + untrusted,
+    );
+    let plain = ssl_of(owner_dsn(hp, key, "sslmode=disable"));
+    std::test::assert(
+        std::str::starts_with(plain, "refused:") && std::str::contains(plain, "no encryption"),
+        "and a plain connection is refused by the server: " + plain,
+    );
+    let probed = probe_memory(compose, "memory-" + key);
+    std::test::assert(
+        std::str::contains(probed, "Protocol version: TLSv1.3")
+            && std::str::contains(probed, "Negotiated TLS1.3 group: X25519MLKEM768")
+            && std::str::contains(probed, "Verification: OK"),
+        "the server negotiates the hybrid post-quantum group: " + probed,
+    );
+
+    // ---- nerves: TLS alone, verified against the CA
+    let org = dna::schema_for(dna::record_scope(genome));
+    let nhp = dna::trim_nl(dna::run_tool(compose + "\nport\nnerves-" + key + "\n4222").stdout);
+    std::test::assert_eq_str(
+        nerves_open(dna::habitat_nerves_url(nhp), org),
+        "open",
+        "the nerves take the owner over TLS, verified against the habitat's CA",
+    );
+    let nerves_untrusted = nerves_open("tls://" + nhp, org);
+    std::test::assert(
+        std::str::starts_with(nerves_untrusted, "refused: handshake: TLS"),
+        "a client that does not trust the habitat's CA is refused: " + nerves_untrusted,
+    );
+    let colon = std::str::index_of(nhp, ":");
+    let nerves_plain = dna::run_tool(
+        "bash\n-c\nexec 3<>\"/dev/tcp/$1/$2\" || exit 1; head -n 1 <&3; printf 'CONNECT {\"verbose\":true}\\r\\nPING\\r\\n' >&3; timeout 5 cat <&3\nbash\n"
+            + nhp[0..colon] + "\n" + nhp[(colon + 1)..len(nhp)],
+    );
+    std::test::assert(
+        std::str::contains(nerves_plain.stdout, "\"tls_required\":true")
+            && !std::str::contains(nerves_plain.stdout, "+OK")
+            && !std::str::contains(nerves_plain.stdout, "PONG"),
+        "and a plain one is refused: " + nerves_plain.stdout + nerves_plain.stderr,
+    );
+
+    // ---- a server placed on another host is shipped with a leaf issued for
+    // that host: its allocation's apply (`placed_apply`) writes the files
+    // again before the provider ships them, so the leaf it ships names the
+    // host's address, and the compose file the new leaf's serial (the host
+    // is one no SSH reaches: the apply fails at the provider, after the
+    // files were written)
+    let local_serial = issued(alloc + "/tls/memory", "serial");
+    let placed = dna::place_cache(
+        key,
+        "memory",
+        dna::AppliedOn { host: "rack-tls", provider: "ssh", address: "10.9.8.7", project: "p" },
+    );
+    std::test::assert_eq_str(placed, "", "the memory is placed on another host");
+    let shipped = dna::placed_apply(key, "memory");
+    std::test::assert(!shipped.ok, "the apply there fails (no such host): " + shipped.why);
+    let placed_serial = issued(alloc + "/tls/memory", "serial");
+    std::test::assert(
+        placed_serial != local_serial
+            && std::str::starts_with(
+                verify_leaf(alloc + "/tls/memory", ca, "-verify_ip\n10.9.8.7"),
+                "0 ",
+            ),
+        "the leaf it would ship verifies for the host's address: "
+            + verify_leaf(alloc + "/tls/memory", ca, "-verify_ip\n10.9.8.7"),
+    );
+    std::test::assert(
+        std::str::contains(
+            std::io::fs::read_file(alloc + "/compose.yaml") or "",
+            "hale.tls: \"" + placed_serial + "\"",
+        ),
+        "and the compose file shipped with it names that leaf",
+    );
+    // placed here again: a leaf for this machine's names alone
+    std::io::fs::unlink(alloc + "/placed.memory") or discard;
+    std::io::fs::unlink(alloc + "/ports.remote.yaml") or discard;
+    std::test::assert_eq_str(dna::allocation_files_for_placement(key), "", "written again");
+    std::test::assert(
+        !std::str::starts_with(verify_leaf(alloc + "/tls/memory", ca, "-verify_ip\n10.9.8.7"), "0 ")
+            && std::str::starts_with(
+                verify_leaf(alloc + "/tls/memory", ca, "-verify_ip\n127.0.0.1"),
+                "0 ",
+            ),
+        "and back here, its leaf names this machine's alone",
+    );
+
+    // ---- a leaf that falls due is issued again by the next `up`, and the
+    // server presents the new one
+    let before = issued(alloc + "/tls/memory", "serial");
+    let state = std::io::fs::read_file(alloc + "/tls/memory/issued") or "";
+    std::io::fs::write_file(
+        alloc + "/tls/memory/issued",
+        std::str::replace(
+            state,
+            "renew_after=" + issued(alloc + "/tls/memory", "renew_after"),
+            "renew_after=0",
+        ),
+    )
+    or discard;
+    let again = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        again.code == 0
+            && std::str::contains(
+                again.stdout,
+                "tls     the habitat's certificate authority at " + habitat + "/tls/ca.pem",
+            ),
+        "up again keeps the CA: " + again.stdout + again.stderr,
+    );
+    let after = issued(alloc + "/tls/memory", "serial");
+    std::test::assert(
+        len(after) > 0 && after != before,
+        "the leaf due is issued again: " + before + " -> " + after,
+    );
+    std::test::assert(
+        std::str::contains(
+            std::str::lower(probe_memory(compose, "memory-" + key)),
+            "serial=" + after,
+        ),
+        "and the server presents it: " + probe_memory(compose, "memory-" + key),
+    );
+    std::test::assert(
+        std::str::starts_with(
+            ssl_of(owner_dsn(hp, key, dna::habitat_tls_dsn_query())),
+            "true|TLSv1.3|",
+        ),
+        "still verified against the same CA",
+    );
+
+    // ---- a CA replaced (the old one moved away, a new one made): the
+    // allocations' files written through their usual entry point issue
+    // leaves that chain to the new CA, never keep one of the old
+    let old_ca = scratch + "/old-tls";
+    std::test::assert_eq_int(
+        dna::run_tool("mv\n" + habitat + "/tls\n" + old_ca).code,
+        0,
+        "the CA moved away",
+    );
+    std::test::assert(
+        len(dna::allocation_compose(genome)) > 0,
+        "the allocations' files are written",
+    );
+    std::test::assert(
+        std::str::starts_with(
+            verify_leaf(alloc + "/tls/memory", ca, "-verify_hostname\nlocalhost"),
+            "0 ",
+        )
+            && std::str::starts_with(
+                verify_leaf(alloc + "/tls/nerves", ca, "-verify_hostname\nlocalhost"),
+                "0 ",
+            ),
+        "both leaves chain to the new CA: "
+            + verify_leaf(alloc + "/tls/memory", ca, "-verify_hostname\nlocalhost"),
+    );
+    std::test::assert(
+        !std::str::starts_with(
+            verify_leaf(alloc + "/tls/memory", old_ca + "/ca.pem", "-verify_hostname\nlocalhost"),
+            "0 ",
+        ),
+        "and not to the old one",
+    );
+    // the servers recreated by the next `up`, whose processes (each dials
+    // afresh, reading the CA's file) open memory and the nerves verified
+    // against the new CA; this process read the old CA's file when it
+    // first dialled and keeps that context, as any long-lived process does
+    // (the habitat's own are recreated when the CA moves:
+    // `HALE_DNA_TLS_CA_SHA256`), so the server's leaf is checked here by a
+    // client of its own
+    let recovered = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        recovered.code == 0
+            && std::str::contains(recovered.stdout, "memory  migrated")
+            && std::str::contains(recovered.stdout, "nerves  migrated"),
+        "up again migrates memory and the nerves over TLS, verified against the new CA: "
+            + recovered.stdout + recovered.stderr,
+    );
+    let presented = dna::run_tool(
+        "sh\n-c\nopenssl s_client -connect \"$1\" -starttls postgres -CAfile \"$2\" -verify_hostname localhost -verify_return_error -brief </dev/null 2>&1\nsh\n"
+            + hp + "\n" + ca,
+    );
+    std::test::assert(
+        std::str::contains(presented.stdout, "Verification: OK"),
+        "and the memory server presents a leaf of the new CA: " + presented.stdout,
+    );
+
+    // ---- a nerves configuration from before the habitat's TLS that cannot
+    // be given its TLS: the apply is refused with the reason, and nothing is
+    // recreated (the compose file is not written, the server keeps running)
+    let conf = alloc + "/nats.conf";
+    let compose_file = alloc + "/compose.yaml";
+    // the server running as an older toolchain left it: a definition this
+    // toolchain would change (here, its leaf's label), so an apply that went
+    // on would recreate it
+    let marked = std::str::replace(
+        std::io::fs::read_file(compose_file) or "",
+        "hale.tls: \"" + issued(alloc + "/tls/nerves", "serial") + "\"",
+        "hale.tls: \"before\"",
+    );
+    std::io::fs::write_file(compose_file, marked) or discard;
+    let as_before = dna::run_tool(compose + "\nup\n-d\nnerves-" + key);
+    std::test::assert_eq_int(as_before.code, 0, "the nerves run as before: " + as_before.stderr);
+    std::io::fs::write_file(conf, without_tls_block(std::io::fs::read_file(conf) or "")) or discard;
+    let nerves_id = dna::trim_nl(dna::run_tool(compose + "\nps\n-q\nnerves-" + key).stdout);
+    std::test::assert_eq_int(
+        dna::run_tool("chmod\n444\n" + conf).code,
+        0,
+        "nats.conf made read-only",
+    );
+    let refused = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        refused.code != 0
+            && std::str::contains(
+                refused.stdout + refused.stderr,
+                "the nerves server's configuration was not given its TLS: cannot write " + conf,
+            ),
+        "the apply is refused, naming why: " + refused.stdout + refused.stderr,
+    );
+    std::test::assert(
+        (std::io::fs::read_file(compose_file) or "") == marked
+            && !std::str::contains(std::io::fs::read_file(conf) or "", "\ntls {\n")
+            && dna::trim_nl(dna::run_tool(compose + "\nps\n-q\nnerves-" + key).stdout) == nerves_id,
+        "and nothing is recreated: the compose file and the server are as they were",
+    );
+    std::test::assert_eq_int(dna::run_tool("chmod\n644\n" + conf).code, 0, "writable again");
+    let healed = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        healed.code == 0 && std::str::contains(healed.stdout, "nerves  migrated"),
+        "once it can be written, the next up takes the owner over the nerves' TLS: "
+            + healed.stdout + healed.stderr,
+    );
+    std::test::assert(
+        std::str::contains(std::io::fs::read_file(conf) or "", "\ntls {\n"),
+        "the configuration has its TLS: " + (std::io::fs::read_file(conf) or ""),
+    );
+    let healed_id = dna::trim_nl(dna::run_tool(compose + "\nps\n-q\nnerves-" + key).stdout);
+    std::test::assert(
+        healed_id != nerves_id && len(healed_id) > 0,
+        "and the server was recreated for it: " + nerves_id + " -> " + healed_id,
+    );
+
+    let stopped = in_dir(scratch, toolchain() + "\nhabitat\ndown");
+    std::test::assert_eq_int(stopped.code, 0, "and down: " + stopped.stderr);
+    dna::scratch_done(scratch);
+}
