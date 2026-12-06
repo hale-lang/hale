@@ -330,11 +330,11 @@ let ok  = std::crypto::slhdsa::verify(set, pk, message, b"firmware-v1", sig);
 A hybrid holds while either of its algorithms does: a quantum computer that recovers the X25519 half still faces ML-KEM, and a flaw found in the newer algorithm still leaves the older one.
 
 ```hale,fragment
-// key agreement: RFC 10024's X25519MLKEM768, the group TLS 1.3 negotiates
-let (ek, dk) = std::crypto::hybrid::x25519_mlkem768::keygen() or raise;          // ek: 1216 bytes, publish it
-let (ct, mine) = std::crypto::hybrid::x25519_mlkem768::encaps(ek) or raise;       // the sender's side: send ct
-let theirs = std::crypto::hybrid::x25519_mlkem768::decaps(dk, ct) or raise;       // the holder's side
-let key = std::crypto::aead::xchacha20poly1305::derive_key(theirs, b"", b"chat v1 a->b") or raise;
+// key encapsulation: RFC 10024's X25519MLKEM768, the group TLS 1.3 negotiates
+let (ek, dk) = std::crypto::hybrid::x25519_mlkem768::keygen() or raise;          // ek: 1216 bytes
+let (ct, mine) = std::crypto::hybrid::x25519_mlkem768::encaps(ek) or raise;       // ct: 1120 bytes
+let theirs = std::crypto::hybrid::x25519_mlkem768::decaps(dk, ct) or raise;
+let agree = mine.equals(theirs);                                                  // true: one secret, both ends
 
 // signing: Ed25519 and ML-DSA-65 over one message, both required
 let (pk, sk) = std::crypto::hybrid::ed25519_mldsa65::keygen() or raise;          // pk: "hybrid:<hex>.<hex>"
@@ -342,7 +342,8 @@ let sig = std::crypto::hybrid::ed25519_mldsa65::sign(sk, message) or raise;
 let ok = std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, sig);
 ```
 
-- **The exchange is TLS's.** The encapsulation key, ciphertext and 64-byte secret are laid out as RFC 10024 lays out X25519MLKEM768 (ML-KEM first, then X25519). The secret is the same sealed `std::crypto::SharedSecret` that `x25519::agree` answers: derive keys from it, with an `info` naming each use.
+- **The layout is TLS's.** The encapsulation key, ciphertext and 64-byte secret are laid out as RFC 10024 lays out X25519MLKEM768 (ML-KEM first, then X25519). The secret is the same sealed `std::crypto::SharedSecret` that `x25519::agree` answers.
+- **It is a primitive, not a protocol.** The KEM gives the two ends a secret; it does not say who the other end is, and RFC 10024's security argument holds inside TLS 1.3, whose handshake authenticates the peer and binds every message exchanged into the keys it derives. An application that exchanges `ek` and `ct` itself has none of that: an attacker in the middle can substitute its own. For traffic between programs, use TLS (`std::io::tls`, which negotiates this group where the linked OpenSSL has it). Build on the KEM directly only within a reviewed protocol that authenticates both ends and derives its keys over the whole exchange.
 - **A composite signature is text**: `hybrid:<Ed25519 hex>.<ML-DSA-65 hex>`, for keys and signatures alike, as a Record's `ed25519:<hex>` rows are. Each half signs under its own context, so neither half verifies as a plain signature of the message, and `verify` needs both.
 - Neither is available on wasm32 yet.
 

@@ -486,6 +486,19 @@ decaps(dk: DecapsKey, ct: Bytes) -> std::crypto::SharedSecret fallible(CryptoErr
   `aead::xchacha20poly1305::derive_key` key a cipher from it. The
   concatenation itself is no key: derive one, with an `info` that names
   the use.
+- **What it provides.** A key encapsulation: the holder of `dk` and the
+  sender of `ct` share a secret no one else can compute, as long as
+  either ML-KEM-768 or X25519 holds. It does not authenticate either
+  end, and binds nothing the two exchanged. RFC 10024's security
+  analysis (§ 6) is of the group inside TLS 1.3, whose handshake
+  authenticates the peer and derives the keys over its whole
+  transcript. A program that sends `ek` and `ct` itself and keys a
+  cipher from the secret has neither property, so an attacker who can
+  replace either message can sit in the middle. For traffic, `std::io::tls`
+  negotiates this group where the linked OpenSSL has it. The KEM's own
+  uses are inside a protocol that authenticates both ends (a signature
+  over the exchange, for instance) and binds the encapsulation key, the
+  ciphertext and both identities into its key derivation.
 - As with ML-KEM, a ciphertext not made for the key yields a secret its
   sender does not share, never an error. An X25519 public key of small
   order, which makes X25519's half all zeros, is refused on either side,
