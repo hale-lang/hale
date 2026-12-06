@@ -160,12 +160,20 @@ fn habitat_place_verb(root: String, backends: String, memory: dna::Memory) -> An
     // (never overwritten here), the identity its own sign-in at its address;
     // both recorded once, when absent, so a resumed `up` leaves them as born.
     // The local profile's forge is the habitat's own Forgejo, brought up at
-    // every `up` as memory and the nerves are (phase 4 ruling)
+    // every `up` as memory and the nerves are (phase 4 ruling). One already
+    // provisioned is brought up too, whatever the habitat's own forge is: a
+    // grafted organism's alone (an operator's habitat runs one only once an
+    // organism is allocated it) is reconciled to what this toolchain writes,
+    // its HTTPS included. Its compose file is the evidence, written the first
+    // time it comes up (`forgejo_compose`); its port is not, which `up`
+    // chooses for every habitat. A habitat that never provisioned one starts
+    // none
     let forge_key = key + "/forge";
     let fp = dna::profile_provider("local", backends, "forge");
     let recorded = len(latest_body(j, "habitat.allocated", forge_key)) > 0;
     let runs = if recorded { dna::forge_allocated(root).provider } else { fp };
-    if runs == "forgejo" {
+    let provisioned = std::io::fs::file_exists(dna::forgejo_dir() + "/compose.yaml");
+    if runs == "forgejo" || provisioned {
         let why = forgejo_up();
         if len(why) > 0 { return fail("habitat-place: the habitat's forge: " + why); }
     }

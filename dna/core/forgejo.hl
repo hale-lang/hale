@@ -44,23 +44,88 @@ fn forgejo_port() -> Int {
 }
 
 // The habitat's Forgejo, where it is published on this machine: the address
-// its rows record; a caller dials it through `reach_url`.
-fn forgejo_address() -> String { return "http://127.0.0.1:" + to_string(forgejo_port()); }
+// its rows record; a caller dials it through `reach_url`. It speaks HTTPS
+// alone, with a leaf of the habitat's CA (spec/habitat.md, The habitat's
+// TLS): a caller verifies it against `habitat_ca_file()`.
+fn forgejo_address() -> String { return "https://127.0.0.1:" + to_string(forgejo_port()); }
 
-fn forgejo_compose_text(port: Int) -> String {
+// `address` as the habitat's forge is reached now: one recorded before the
+// forge spoke HTTPS (`http://` on the forge's port, as a row or an
+// organism's forge cache kept it) is its `https://` address; any other is
+// as it was given.
+fn forgejo_address_now(address: String) -> String {
+    if !std::str::starts_with(address, "http://") { return address; }
+    // the port as it was chosen, never chosen here: a reader makes nothing
+    let kept = std::str::parse_int(
+        std::str::trim(std::io::fs::read_file(forgejo_dir() + "/port") or ""),
+    )
+    or 0;
+    if kept <= 0 { return address; }
+    let rest = address[7..len(address)];
+    let port = ":" + to_string(kept);
+    let local = std::str::starts_with(rest, "127.0.0.1" + port)
+        || std::str::starts_with(rest, "localhost" + port)
+        || std::str::starts_with(rest, "host.docker.internal" + port);
+    return if local { "https://" + rest } else { address };
+}
+
+// The CA file a caller of the forge at `address` verifies it against: the
+// habitat's for an https address, "" for any other.
+fn forgejo_ca_for(address: String) -> String {
+    return if std::str::starts_with(address, "https://") { habitat_ca_file() } else { "" };
+}
+
+// The names the forge's leaf is issued for: its compose service, and the
+// names its clients dial it by on this machine (the loopback's, the host
+// gateway's for a habitat service on macOS).
+const FORGEJO_NAMES: String = "forge\nlocalhost\n127.0.0.1\n::1\nhost.docker.internal\n";
+
+// The forge's leaf, in `forgejo_dir()/tls`, issued the first time and
+// again when due: its serial, "" when it could not be issued.
+fn forgejo_leaf() -> String {
+    return server_leaf(forgejo_dir() + "/tls", "forge", FORGEJO_NAMES);
+}
+
+fn forgejo_compose_text(port: Int, tls_serial: String) -> String {
     return "# The local habitat's forge (phase 4): one Forgejo, a service of the habitat's\n"
-        + "# compose project. Written by the habitat; never in a checkout.\n"
+        + "# compose project. Written by the habitat; never in a checkout. It speaks\n"
+        + "# HTTPS alone, with a leaf of the habitat's CA (tls/; `hale habitat tls`).\n"
         + "services:\n"
         + "  forge:\n"
         + "    image: " + FORGEJO_IMAGE + "\n"
         + compose_labels("habitat", "forge")
+        + tls_label(tls_serial)
         + "    mem_limit: " + FORGE_LIMIT + "\n"
         + "    restart: " + restart_policy() + "\n"
         + "    network_mode: bridge\n"
+    // the leaf's key copied where Forgejo's own user owns it (the
+    // mounted one is the habitat's person's), then the image's own
+    // entrypoint, with the image's command named again (an entrypoint
+    // set here drops the image's)
+        + "    entrypoint:\n"
+        + "      - sh\n"
+        + "      - -c\n"
+        + "      - >-\n"
+        + "        set -e;\n"
+        + "        install -d -m 0700 -o git -g git /data/hale-tls;\n"
+        + "        install -m 0600 -o git -g git /etc/hale/tls/key.pem /data/hale-tls/key.pem;\n"
+        + "        install -m 0644 -o git -g git /etc/hale/tls/cert.pem /data/hale-tls/cert.pem;\n"
+        + "        exec /usr/bin/entrypoint \"$$@\"\n"
+        + "      - hale-tls\n"
+        + "    command: [\"/usr/bin/s6-svscan\", \"/etc/s6\"]\n"
         + "    environment:\n"
         + "      FORGEJO__security__INSTALL_LOCK: \"true\"\n"
         + "      FORGEJO__database__DB_TYPE: sqlite3\n"
-        + "      FORGEJO__server__ROOT_URL: http://127.0.0.1:" + to_string(port) + "/\n"
+        + "      FORGEJO__server__PROTOCOL: https\n"
+        + "      FORGEJO__server__CERT_FILE: /data/hale-tls/cert.pem\n"
+        + "      FORGEJO__server__KEY_FILE: /data/hale-tls/key.pem\n"
+    // TLS 1.3 alone (Forgejo's own default is at most 1.2). Its key
+    // exchange is X25519 or P-256: Forgejo names its curves from a list
+    // of its own that has no X25519MLKEM768, so the hybrid group is not
+    // offered here, unlike the habitat's memory and nerves
+        + "      FORGEJO__server__SSL_MIN_VERSION: tlsv1.3\n"
+        + "      FORGEJO__server__SSL_MAX_VERSION: tlsv1.3\n"
+        + "      FORGEJO__server__ROOT_URL: https://127.0.0.1:" + to_string(port) + "/\n"
         + "      FORGEJO__server__HTTP_PORT: \"3000\"\n"
         + "      FORGEJO__server__DISABLE_SSH: \"true\"\n"
         + "      FORGEJO__service__DISABLE_REGISTRATION: \"true\"\n"
@@ -69,6 +134,7 @@ fn forgejo_compose_text(port: Int) -> String {
         + "    ports: [\"127.0.0.1:" + to_string(port) + ":3000\"]\n"
         + "    volumes:\n"
         + "      - ./admin.secret:/run/secrets/forgejo-admin:ro\n"
+        + "      - ./tls:/etc/hale/tls:ro\n"
         + "      - forge:/data\n"
         + "volumes:\n"
         + "  forge: {}\n";
@@ -81,7 +147,10 @@ fn forgejo_compose() -> String {
     let dir = forgejo_dir();
     if run_tool("mkdir\n-p\n-m\n700\n" + dir).code != 0 { return ""; }
     let compose = dir + "/compose.yaml";
-    let text = forgejo_compose_text(forgejo_port());
+    // its leaf, issued the first time and again when due
+    let serial = forgejo_leaf();
+    if len(serial) == 0 { return ""; }
+    let text = forgejo_compose_text(forgejo_port(), serial);
     if (std::io::fs::read_file(compose) or "") != text {
         std::io::fs::write_file(compose, text) or discard;
     }
@@ -246,7 +315,8 @@ locus ForgejoApi {
             url: u,
             headers: "Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: token "
                 + std::secret::Credential { vault: self.token_slot }.reveal_text(),
-            body: std::bytes::from_string(body)
+            body: std::bytes::from_string(body),
+            ca_file: forgejo_ca_for(self.address)
         }) or {
             return ForgejoReply { why: "the forge at " + self.address + " did not answer" };
         };
@@ -331,7 +401,8 @@ locus ForgejoForge {
             url: u,
             headers: "Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: token "
                 + std::secret::Credential { vault: self.token_slot }.reveal_text(),
-            body: std::bytes::from_string(body)
+            body: std::bytes::from_string(body),
+            ca_file: forgejo_ca_for(self.address)
         }) or {
             return ForgejoReply { why: "the forge at " + self.address + " did not answer" };
         };

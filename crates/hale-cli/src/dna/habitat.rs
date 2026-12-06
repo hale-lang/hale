@@ -2686,6 +2686,9 @@ fn bring_up(backends: &str, name: &str, with_body: bool) -> Result<Vec<String>, 
     // leaf it issued, each written as the server's files are
     std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
     out.extend(tls::ensure_for_up(Path::new(&local_habitat_dir()), name)?);
+    // its forge's port, chosen before anything this `up` starts runs git:
+    // each is handed git's configuration of the forge's HTTPS
+    tls::ensure_forge_port(Path::new(&local_habitat_dir()), &local_habitat_project())?;
     // born whole once its identity is pinned and no birth is pending: a
     // birth that stopped part way left its steps in `birth.pending`, and is
     // resumed from them (memory that is merely down is never mistaken for
@@ -3431,6 +3434,13 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     // and compose recreates them, the organisms' bodies with them
     if let Some(sha) = tls::ca_sha256(Path::new(&hab_dir)) {
         forwarded_env.push_str(&format!("      HALE_DNA_TLS_CA_SHA256: \"{sha}\"\n"));
+    }
+    // and git's configuration of the habitat's forge (HTTPS verified
+    // against the CA, an older remote read as its https address)
+    for (k, v) in tls::git_config_env(0, &tls::forge_git_config(Path::new(&hab_dir))) {
+        if !v.contains(['"', '\n', '\r']) {
+            forwarded_env.push_str(&format!("      {k}: \"{v}\"\n"));
+        }
     }
 
     // Grafana, behind the face: on the face's loopback at the block's

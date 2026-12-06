@@ -22,7 +22,9 @@
 //! registry's, or one of the Docker Hub names `tests.yml` pulls from the
 //! mirror and tags before any fixture runs (its `for pair in` lists). An
 //! `image:` or `FROM` spelled as an expression names a `dna::TEST_*`
-//! constant. Refused: `docker.io/...`, and a bare name (`busybox:1.36`,
+//! constant, or `dna::FORGEJO_IMAGE`: the habitat's own Forgejo, which
+//! `mirror-images.yml` keeps on `ghcr.io/hale-lang/forgejo` by a step of its
+//! own (`forgejo_image_is_the_mirror` holds it there). Refused: `docker.io/...`, and a bare name (`busybox:1.36`,
 //! `alpine`), which is Docker Hub's.
 //!
 //! Scanned: every `*.hl` under a directory named `tests` anywhere in
@@ -211,7 +213,7 @@ fn violations(text: &str, seeded: &[String]) -> Vec<(usize, &'static str, String
             let value = field_value(rest);
             if value.is_empty() {
                 match expression_operand(&text[start + at..]) {
-                    Some(op) if op.starts_with("dna::TEST_") => {}
+                    Some(op) if op.starts_with("dna::TEST_") || op == "dna::FORGEJO_IMAGE" => {}
                     Some(op) => found.push((shape, format!("named by `{op}`, not a `dna::TEST_*` constant"))),
                     None => {}
                 }
@@ -338,6 +340,16 @@ fn every_test_image_is_mirrored() {
         seen += 1;
     }
     assert!(seen >= 2, "only {seen} `const TEST_` images in dna/core/workspace.hl; the scan is broken");
+}
+
+/// `dna::FORGEJO_IMAGE`, the one production constant a fixture may name as
+/// its image, is the mirror, pinned by digest: never a Docker Hub pull.
+#[test]
+fn forgejo_image_is_the_mirror() {
+    let forgejo = std::fs::read_to_string(repo_root().join("dna/core/forgejo.hl")).expect("forgejo.hl");
+    let line = forgejo.lines().find(|l| l.starts_with("const FORGEJO_IMAGE: String = ")).expect("const FORGEJO_IMAGE");
+    let image = line.split('"').nth(1).expect("a string constant");
+    assert!(image.starts_with("ghcr.io/hale-lang/forgejo:") && image.contains("@sha256:"), "{image}");
 }
 
 #[test]

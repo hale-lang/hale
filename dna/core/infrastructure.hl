@@ -1304,17 +1304,18 @@ const OBSERVE_DIAL: Duration = 2s;
 // time, so docker held there held every command behind it.
 const OBSERVE_TOOL_SECS: Int = 10;
 
-// An allocation served at `address` (`http://<host>:<port>`): up while
+// An allocation served at `address` (`http://` or `https://<host>:<port>`): up while
 // something accepts connections there. The loopback is reached as this
 // process reaches this machine's (`loopback_host`); the habitat's declared
 // name (`hale habitat up --host rack` records `http://rack:<port>`) is
 // dialed by that name, then at the loopback, where a listener on every
 // interface of a docker VM answers as well.
 fn observe_address(address: String) -> AllocationState {
-    if !std::str::starts_with(address, "http://") {
+    let https = std::str::starts_with(address, "https://");
+    if !https && !std::str::starts_with(address, "http://") {
         return AllocationState { detail: "no address assigned yet" };
     }
-    let rest = address[7..len(address)];
+    let rest = if https { address[8..len(address)] } else { address[7..len(address)] };
     let slash = std::str::index_of(rest, "/");
     let hostport = if slash < 0 { rest } else { rest[0..slash] };
     let colon = std::str::index_of(hostport, ":");
@@ -1457,7 +1458,9 @@ fn forge_allocated(root: String) -> ForgeAllocation {
         provider: if len(p) > 0 { p } else { "none" },
         repo: std::json::find_string_field(text, "repo"),
         key_vault: std::json::find_string_field(text, "key_vault"),
-        address: std::json::find_string_field(text, "address"),
+        // as the habitat's forge is reached now: https, one recorded before
+        // it spoke it read as such
+        address: forgejo_address_now(std::json::find_string_field(text, "address")),
     };
 }
 

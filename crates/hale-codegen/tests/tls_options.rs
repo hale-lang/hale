@@ -65,6 +65,22 @@ fn main() {
         report(h);
         return;
     }
+    if mode == "http" {
+        // std::http over https, its server verified against `a` (the
+        // request's `ca_file`; "" is the system's store)
+        let u = std::http::parse_url(f"https://localhost:{port}/") or {
+            println(f"err kind={err.kind} detail={err.detail}");
+            return;
+        };
+        let r = std::http::request(
+            std::http::ClientRequest { method: "GET", url: u, body: b"", ca_file: a },
+        ) or {
+            println(f"err kind={err.kind} detail={err.detail}");
+            return;
+        };
+        println(f"ok status={r.status}");
+        return;
+    }
     let mut o = std::io::tls::Options { ca_file: a };
     if mode == "groups" {
         o = std::io::tls::Options { ca_file: a, groups: b };
@@ -313,6 +329,27 @@ fn ca_file_is_the_trust_store_and_the_peer_hash_is_the_ders() {
     assert_eq!(without["outcome"], "err", "{without:?}");
     assert_eq!(without["kind"], "connection_refused", "{without:?}");
     assert!(without["detail"].contains("certificate verify failed"), "{without:?}");
+}
+
+/// `std::http::ClientRequest { ca_file }`: an https request verifies its
+/// server against that file in place of the system's store, and without it
+/// a server the store does not trust is refused.
+#[test]
+fn an_https_request_is_verified_against_its_ca_file() {
+    if !need_openssl() {
+        return;
+    }
+    let pki = Pki::make();
+    let server = Server::start(&pki, &[]);
+    let with = run("http", &server, &[&pki.path("server.pem")], None);
+    assert_eq!(with["outcome"], "ok", "{with:?}");
+    assert_eq!(with["status"], "200", "{with:?}");
+    let without = run("http", &server, &[""], None);
+    assert_eq!(without["outcome"], "err", "{without:?}");
+    assert_eq!(without["kind"], "connect_failed", "{without:?}");
+    // another CA's file is no trust in this server either
+    let other = run("http", &server, &[&pki.path("ca.pem")], None);
+    assert_eq!(other["outcome"], "err", "{other:?}");
 }
 
 #[test]

@@ -788,7 +788,12 @@ fn forgejo_healthy(secs: Int) -> Bool {
             return false;
         };
         let r = std::http::request(
-            std::http::ClientRequest { method: "GET", url: u, body: b"" },
+            std::http::ClientRequest {
+                method: "GET",
+                url: u,
+                body: b"",
+                ca_file: dna::forgejo_ca_for(dna::forgejo_address()),
+            },
         ) or std::http::ClientResponse {
             status: 0,
             body: b""

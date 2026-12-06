@@ -12,7 +12,10 @@
 // is for (the organism's own user when no persona is made yet), and that
 // review merged comes back as
 // `task.delivered`, one closed unmerged as `task.refused`, and the words
-// people left on a review as receipts on the verdict row. The habitat is
+// people left on a review as receipts on the verdict row. A Forgejo only a
+// grafted organism uses, still on the plain HTTP an older toolchain wrote,
+// is moved to HTTPS by the next `up`; a habitat that never provisioned one
+// starts none. The habitat is
 // this test file's own; without docker compose nothing here is exercised.
 
 import "../core" as dna;
@@ -130,6 +133,54 @@ case \"$1 $2\" in
 esac
 ";
 
+// The habitat's Forgejo as a toolchain before its HTTPS wrote it, on
+// `port`: plain HTTP, no leaf, its data the same volume. It names `http`
+// where the older file named no protocol: this forge started on HTTPS
+// first, and Forgejo keeps what its environment set in the volume's
+// app.ini.
+fn http_forge_compose(port: Int) -> String {
+    return "services:\n" + "  forge:\n" + "    image: " + dna::FORGEJO_IMAGE + "\n"
+        + dna::compose_labels("habitat", "forge") + "    mem_limit: " + dna::FORGE_LIMIT + "\n"
+        + "    restart: " + dna::restart_policy() + "\n" + "    network_mode: bridge\n"
+        + "    environment:\n" + "      FORGEJO__security__INSTALL_LOCK: \"true\"\n"
+        + "      FORGEJO__database__DB_TYPE: sqlite3\n"
+        + "      FORGEJO__server__PROTOCOL: http\n"
+        + "      FORGEJO__server__ROOT_URL: http://127.0.0.1:" + to_string(port) + "/\n"
+        + "      FORGEJO__server__HTTP_PORT: \"3000\"\n"
+        + "      FORGEJO__server__DISABLE_SSH: \"true\"\n"
+        + "      FORGEJO__service__DISABLE_REGISTRATION: \"true\"\n"
+        + "      FORGEJO__repository__DEFAULT_BRANCH: main\n"
+        + "    ports: [\"127.0.0.1:" + to_string(port) + ":3000\"]\n" + "    volumes:\n"
+        + "      - ./admin.secret:/run/secrets/forgejo-admin:ro\n" + "      - forge:/data\n"
+        + "volumes:\n" + "  forge: {}\n";
+}
+
+// The HTTP status `url` answers `curl` with `args` first, "000" when
+// nothing answers.
+fn status_of(args: String, url: String) -> String {
+    return dna::run_tool("curl\n-s\n-o\n/dev/null\n-w\n%{http_code}\n" + args + url).stdout;
+}
+
+// `status_of`, asked again for up to `secs` until it is `want`.
+fn status_within(args: String, url: String, want: String, secs: Int) -> String {
+    let deadline = std::time::now() + secs;
+    let mut got = status_of(args, url);
+    while got != want && std::time::now() <= deadline {
+        std::time::sleep(500ms);
+        got = status_of(args, url);
+    }
+    return got;
+}
+
+// The habitat's containers of its compose service `forge`, one id a line.
+fn forge_containers() -> String {
+    return dna::run_tool(
+        "docker\nps\n-a\n-q\n--filter\nlabel=com.docker.compose.project="
+            + dna::local_habitat_project()
+            + "\n--filter\nlabel=com.docker.compose.service=forge",
+    ).stdout;
+}
+
 fn main() {
     if dna::run_tool("docker\ncompose\nversion").code != 0 {
         eprintln("forge_forgejo_test: not exercised (docker compose is not on PATH)");
@@ -160,10 +211,37 @@ fn main() {
         std::secret::Credential { vault: dna::FORGEJO_ADMIN_VAULT }.ready(),
         "the administrator's password is the vault's",
     );
-    let healthy = dna::run_tool(
-        "curl\n-sf\n-o\n/dev/null\n-w\n%{http_code}\n" + dna::forgejo_address() + "/api/healthz",
+    // over HTTPS alone, with a leaf of the habitat's CA
+    std::test::assert(
+        std::str::starts_with(dna::forgejo_address(), "https://127.0.0.1:"),
+        "the forge's address is https: " + dna::forgejo_address(),
     );
-    std::test::assert_eq_str(healthy.stdout, "200", "Forgejo answers healthy");
+    let healthy = dna::run_tool(
+        "curl\n-sf\n--cacert\n" + dna::habitat_ca_file() + "\n-o\n/dev/null\n-w\n%{http_code}\n"
+            + dna::forgejo_address() + "/api/healthz",
+    );
+    std::test::assert_eq_str(
+        healthy.stdout,
+        "200",
+        "Forgejo answers healthy, verified against the habitat's CA",
+    );
+    let untrusted = dna::run_tool(
+        "curl\n-s\n-o\n/dev/null\n" + dna::forgejo_address() + "/api/healthz",
+    );
+    std::test::assert(
+        untrusted.code == 60,
+        "a client that does not trust the CA is refused (curl exit 60): exit "
+            + to_string(untrusted.code),
+    );
+    let plain = dna::run_tool(
+        "curl\n-s\n-o\n/dev/null\n-w\n%{http_code}\n"
+            + std::str::replace(dna::forgejo_address(), "https://", "http://") + "/api/healthz",
+    );
+    std::test::assert_eq_str(
+        plain.stdout,
+        "400",
+        "and plain HTTP is answered 400 (an HTTP request to an HTTPS server), never served",
+    );
     let genome = dna::local_habitat_dir() + "/genome";
     let own = rows_of(genome, "habitat.allocated");
     std::test::assert(
@@ -292,7 +370,13 @@ fn main() {
     // branch of the codebase's repository and a pull request there
     let url = dna::forgejo_address() + "/" + slug + ".git";
     let work = scratch + "/work";
-    let cloned = dna::run_tool("git\nclone\n-q\n" + url + "\n" + work);
+    // the clone trusts the habitat's CA for the forge's URL alone, as the
+    // habitat's own git is told to
+    let cloned = dna::run_tool(
+        "git\nclone\n-q\n-c\nhttp." + dna::forgejo_address() + "/.sslCAInfo="
+            + dna::habitat_ca_file()
+            + "\n" + url + "\n" + work,
+    );
     std::test::assert_eq_int(cloned.code, 0, "the codebase clones: " + cloned.stderr);
     let mut refs = "";
     let mut shas = "";
@@ -549,6 +633,67 @@ fn main() {
         "a decided review is not read again: " + again.stdout + again.stderr,
     );
 
+    // ---- a Forgejo only a grafted organism uses, provisioned before the
+    // forge spoke HTTPS: the habitat's own forge `none`, the shared Forgejo
+    // running the compose file an older toolchain wrote (plain HTTP). The
+    // next `up` reconciles it from its compose file whatever the habitat's
+    // own forge is, and the organism's repository answers over HTTPS alone
+    let own_none = in_dir(
+        scratch,
+        toolchain() + "\nhabitat\nforge\nhabitat\nnone\n--no-head",
+    );
+    std::test::assert(
+        own_none.code == 0 && std::str::contains(own_none.stdout, "habitat's forge: none"),
+        "the habitat's own forge is none: " + own_none.stdout + own_none.stderr,
+    );
+    let forge_compose = dna::forgejo_dir() + "/compose.yaml";
+    let http_base = std::str::replace(dna::forgejo_address(), "https://", "http://");
+    std::io::fs::write_file(forge_compose, http_forge_compose(dna::forgejo_port())) or discard;
+    let old = dna::run_tool_timeout(
+        600,
+        "env\nCOMPOSE_IGNORE_ORPHANS=1\ndocker\ncompose\n-p\n" + dna::local_habitat_project()
+            + "\n--project-directory\n" + dna::forgejo_dir() + "\n-f\n" + forge_compose
+            + "\nup\n-d\nforge",
+    );
+    std::test::assert_eq_int(old.code, 0, "the forge runs plain HTTP: " + old.stderr);
+    std::test::assert_eq_str(
+        status_within("", http_base + "/api/v1/repos/" + slug, "200", 120),
+        "200",
+        "the organism's repository answers over plain HTTP before the upgrade",
+    );
+    let upgraded = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        upgraded.code == 0
+            && std::str::contains(upgraded.stdout, "roles   the habitat's forge (none"),
+        "up, the habitat's own forge still none: " + upgraded.stdout + upgraded.stderr,
+    );
+    std::test::assert(
+        std::str::contains(
+            std::io::fs::read_file(forge_compose) or "",
+            "FORGEJO__server__PROTOCOL: https\n",
+        ),
+        "up rewrote the shared forge's compose file to HTTPS",
+    );
+    std::test::assert_eq_str(
+        status_within(
+            "--cacert\n" + dna::habitat_ca_file() + "\n",
+            dna::forgejo_address() + "/api/v1/repos/" + slug,
+            "200",
+            120,
+        ),
+        "200",
+        "the same repository answers over HTTPS, verified against the habitat's CA",
+    );
+    std::test::assert(
+        forge.call("GET", "/repos/" + slug, "").ok,
+        "and its forge client reaches it there",
+    );
+    std::test::assert_eq_str(
+        status_within("", http_base + "/api/v1/repos/" + slug, "400", 10),
+        "400",
+        "plain HTTP is answered 400 after the upgrade",
+    );
+
     // ---- the gate swapped: an open Review's pull request at Forgejo, then
     // the allocation moved to GitHub and the remote with it. After a sync
     // the review is open at the new forge too, and nothing migrated: the
@@ -623,6 +768,25 @@ fn main() {
     std::test::assert(
         dna::run_tool("git\n-C\n" + bare + "\nrev-parse\n--verify\nrefs/heads/dna/m1").code == 0,
         "the candidate went out through the new remote as dna/m1",
+    );
+
+    // ---- a habitat that never provisioned a Forgejo, its own forge `none`
+    // (an operator's until the Board allocates one), starts none at `up`:
+    // the forge's container and compose file taken away, its port kept (`up`
+    // chooses one for every habitat)
+    let removed = dna::run_tool_timeout(300, dna::forgejo_compose() + "\nrm\n-s\n-f\nforge");
+    std::io::fs::unlink(forge_compose) or discard;
+    std::test::assert(
+        removed.code == 0 && len(forge_containers()) == 0,
+        "the forge is taken away: " + removed.stderr,
+    );
+    let bare_up = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        bare_up.code == 0
+            && !std::io::fs::file_exists(forge_compose)
+            && len(forge_containers()) == 0,
+        "up starts no forge in a habitat that never provisioned one: " + bare_up.stdout
+            + bare_up.stderr + forge_containers(),
     );
 
     let down = in_dir(scratch, toolchain() + "\nhabitat\ndown");

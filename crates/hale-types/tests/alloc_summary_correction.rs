@@ -566,7 +566,7 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        4864,
+        4865,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -583,6 +583,7 @@ fn verdict_changes() {
             "__lib_dna__core___declared_secrets__models_provider",
             "__lib_dna__core___declared_secrets__provider_member_vault",
             "__lib_dna__core___declared_uis__declared_uis",
+            "__lib_dna__core___forgejo__forgejo_address_now",
             "__lib_dna__core___forgejo__forgejo_persona_domain",
             "__lib_dna__core___hat__effect_class_ok",
             "__lib_dna__core___hat__hat_json",
@@ -896,7 +897,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
-            ("once-per-invocation -> per-iteration-reclaim", 296),
+            ("once-per-invocation -> per-iteration-reclaim", 297),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
         ],
         &[
@@ -998,7 +999,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5974,
+        5977,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1019,6 +1020,7 @@ fn verdict_changes() {
             "__lib_dna__core___exchange__peer_key_after",
             "__lib_dna__core___exchange__signed_line_holds",
             "__lib_dna__core___exchange__signed_line_holds_as",
+            "__lib_dna__core___forgejo__forgejo_address_now",
             "__lib_dna__core___handoff__classes_allow",
             "__lib_dna__core___handoff__classes_normal",
             "__lib_dna__core___hat__effect_class_ok",
@@ -1172,7 +1174,7 @@ fn verdict_changes() {
             "__lib_iris__process_identity___main__Identity::start_ticks",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 87),
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 88),
             ("once-per-invocation -> per-iteration-reclaim", 138),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3228),
         ],
@@ -1383,6 +1385,7 @@ fn verdict_changes() {
             "__lib_dna__core___forgejo__ForgejoForge::open_review StructLit(\"__lib_dna__core___forge__ReviewRef\") #2 InvokedUnboundedly",
             "__lib_dna__core___forgejo__ForgejoForge::review_state StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___forgejo__forgejo_address StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___forgejo__forgejo_address_now StringConcat #6 InvokedUnboundedly",
             "__lib_dna__core___forgejo__forgejo_compose StringConcat #3 InvokedUnboundedly",
             "__lib_dna__core___forgejo__forgejo_compose_text StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___forgejo__forgejo_dir StringConcat #1 InvokedUnboundedly",
@@ -2958,7 +2961,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5645,
+        5648,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -2979,6 +2982,7 @@ fn verdict_changes() {
             "__lib_dna__core___exchange__peer_key_after",
             "__lib_dna__core___exchange__signed_line_holds",
             "__lib_dna__core___exchange__signed_line_holds_as",
+            "__lib_dna__core___forgejo__forgejo_address_now",
             "__lib_dna__core___handoff__classes_allow",
             "__lib_dna__core___handoff__classes_normal",
             "__lib_dna__core___hat__effect_class_ok",
@@ -3133,7 +3137,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 6),
-            ("once-per-invocation -> per-iteration-reclaim", 181),
+            ("once-per-invocation -> per-iteration-reclaim", 182),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
         &[
