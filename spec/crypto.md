@@ -646,7 +646,10 @@ The hybrids and LMS verification are Hale bodies over primitives
 already in the runtime: `crates/hale-stdlib/hl/crypto_hybrid.hl` over
 `__mlkem_*`, `__mldsa_*`, `__x25519*` and `ed25519_*` (appended, with
 `crypto_pqc.hl` and `crypto_monocypher.hl`, only to a program that
-names `std::crypto::hybrid`), and `crates/hale-stdlib/hl/crypto_lms.hl`
+names `std::crypto::hybrid`; the composite signature's framing, its
+contexts and text form, is the bundled `crypto.hl`'s, since
+`std::secret::Credential.sign_hybrid` signs with it in any program), and
+`crates/hale-stdlib/hl/crypto_lms.hl`
 over `std::crypto::sha256` (appended only to a program that names
 `std::crypto::lms`).
 
