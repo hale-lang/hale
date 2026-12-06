@@ -205,7 +205,11 @@ fn role_dsn(owner: Dsn, role: String) -> Dsn {
 // A DSN as text: one that names a vault entry carries no password, only
 // the entry's name (`&vault=`); an operator's carries the one it was given.
 fn dsn_text(d: Dsn) -> String {
-    let root = if len(d.sslrootcert) > 0 { "&sslrootcert=" + d.sslrootcert } else { "" };
+    let root = if len(d.sslrootcert) > 0 {
+        "&sslrootcert=" + std::url::encode(d.sslrootcert)
+    } else {
+        ""
+    };
     if len(d.vault) > 0 {
         return "postgres://" + d.user + "@" + d.host + ":" + to_string(d.port) + "/" + d.database
             + "?sslmode=" + d.sslmode + root + "&vault=" + d.vault;
