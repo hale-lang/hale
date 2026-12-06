@@ -1681,6 +1681,7 @@ crates/hale-codegen/tests/tls_server.rs#0 931b8ea4eb2f1164
 crates/hale-codegen/tests/tls_server.rs#1 b41223067caf0ae4
 crates/hale-codegen/tests/tls_server.rs#2 0358ce4de6de1dea
 crates/hale-codegen/tests/tls_server.rs#3 66f25f6c57a2b530
+crates/hale-codegen/tests/tls_server.rs#4 0f089dc160d14da5
 crates/hale-codegen/tests/top_level_const.rs#0 f21fbc665a9c2254
 crates/hale-codegen/tests/top_level_const.rs#1 26100d38a417eab6
 crates/hale-codegen/tests/top_level_const.rs#2 f21fbc665a9c2254
