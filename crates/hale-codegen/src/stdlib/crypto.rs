@@ -118,8 +118,9 @@ pub(crate) trait CryptoStdlib<'ctx> {
 }
 
 impl<'ctx, 'p> Cx<'ctx, 'p> {
-    /// Lower `args` (each Bytes, a view unpacked) for `std::crypto::<surface>`,
-    /// whose parameters `names` are.
+    /// Lower `args` (each Bytes, a view unpacked) for `std::crypto::<surface>`
+    /// (or `std::<surface>`, when `surface` names its namespace:
+    /// `io::tls::__connect_opts`), whose parameters `names` are.
     fn lower_crypto_bytes_args(
         &mut self,
         surface: &str,
@@ -127,9 +128,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         args: &[Expr],
         scope: &Scope<'ctx>,
     ) -> Result<Vec<BasicValueEnum<'ctx>>, CodegenError> {
+        let ns = if surface.contains("::") { "" } else { "crypto::" };
         if args.len() != names.len() {
             return Err(CodegenError::Unsupported(format!(
-                "std::crypto::{surface} takes {} args ({}), got {}",
+                "std::{ns}{surface} takes {} args ({}), got {}",
                 names.len(),
                 names.join(", "),
                 args.len()
@@ -140,7 +142,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             let (v, ty) = self.lower_expr(arg, scope)?;
             if !matches!(ty, CodegenTy::Bytes | CodegenTy::BytesView) {
                 return Err(CodegenError::Unsupported(format!(
-                    "std::crypto::{surface}: {name} must be Bytes, got {ty}"
+                    "std::{ns}{surface}: {name} must be Bytes, got {ty}"
                 )));
             }
             vals.push(self.unpack_view_if_needed(v, &ty)?);
@@ -769,13 +771,17 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
         Ok((b.into(), CodegenTy::Bool))
     }
 
-    /// The `std::crypto` rows that take Bytes and answer Bytes through
-    /// one runtime call, the result in the caller's arena:
-    /// `hmac_sha384(key, message)` (the 48-byte RFC 4231 tag),
-    /// `keccak256(b)` (32 bytes, Keccak's padding, not SHA3-256's), and
-    /// the secp256k1 primitives `__secp256k1_public_key(secret)` and
-    /// `__secp256k1_sign(secret, digest)`, which answer the result or a
-    /// one-byte failure code `crypto.hl`'s bodies read.
+    /// The stdlib rows that take Bytes and answer Bytes through one
+    /// runtime call, the result in the caller's arena: one table for every
+    /// namespace, so a primitive whose surface is a Hale body over it needs
+    /// no lowering of its own (an integer crosses as 64-bit little-endian
+    /// Bytes). `std::crypto`'s `hmac_sha384(key, message)` (the 48-byte RFC
+    /// 4231 tag), `keccak256(b)` (32 bytes, Keccak's padding, not
+    /// SHA3-256's), the secp256k1 primitives `__secp256k1_public_key(secret)`
+    /// and `__secp256k1_sign(secret, digest)`, which answer the result or a
+    /// one-byte failure code `crypto.hl`'s bodies read, and spec/crypto.md's
+    /// Monocypher primitives; `std::io::tls`'s options-taking connects and
+    /// peer readers (`io_tls.hl`).
     fn lower_std_crypto_bytes_to_bytes(
         &mut self,
         id: IntrinsicId,
@@ -813,9 +819,27 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
                 ("__x25519_public_key", &["secret"], "lotus_x25519_public_key")
             }
             IntrinsicId::CryptoX25519Raw => ("__x25519", &["secret", "public"], "lotus_x25519"),
+            // `std::io::tls::Options` (`io_tls.hl`, `lotus_tls.c`): a
+            // connect's or an upgrade's answer is a status byte, then the
+            // handle or the IoError's errno, kind and detail, which the
+            // Hale bodies turn into the fallible result
+            IntrinsicId::IoTlsConnectOptsRaw => (
+                "io::tls::__connect_opts",
+                &["host", "port", "timeout", "options"],
+                "lotus_tls_connect_opts",
+            ),
+            IntrinsicId::IoTlsUpgradeOptsRaw => (
+                "io::tls::__upgrade_opts",
+                &["fd", "host", "verify", "options"],
+                "lotus_tls_upgrade_opts",
+            ),
+            IntrinsicId::IoTlsPeerCertSha256Raw => {
+                ("io::tls::__peer_cert_sha256", &["handle"], "lotus_tls_peer_cert_sha256")
+            }
+            IntrinsicId::IoTlsAlpnSelectedRaw => ("io::tls::__alpn_selected", &["handle"], "lotus_tls_alpn_selected"),
             other => {
                 return Err(CodegenError::Unsupported(format!(
-                    "not a Bytes-to-Bytes std::crypto row: {other:?}"
+                    "not a Bytes-to-Bytes stdlib row: {other:?}"
                 )))
             }
         };

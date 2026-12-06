@@ -3480,6 +3480,26 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             i32_t.fn_type(&[i32_t.into(), ptr_t.into(), i32_t.into()], false);
         self.module
             .add_function("lotus_tls_upgrade", tls_upgrade_ty, None);
+        // `std::io::tls::Options` (io_tls.hl): the connects that take one
+        // and what a connection says of its peer, Bytes in and Bytes out
+        // (an integer as 8 little-endian bytes), through the Bytes-to-Bytes
+        // table (`lower_std_crypto_bytes_to_bytes`).
+        // declare ptr @lotus_tls_connect_opts(ptr host, ptr port, ptr timeout, ptr opts)
+        self.module.add_function(
+            "lotus_tls_connect_opts",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_tls_upgrade_opts(ptr fd, ptr host, ptr verify, ptr opts)
+        self.module.add_function(
+            "lotus_tls_upgrade_opts",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_tls_peer_cert_sha256(ptr handle)
+        self.module.add_function("lotus_tls_peer_cert_sha256", ptr_t.fn_type(&[ptr_t.into()], false), None);
+        // declare ptr @lotus_tls_alpn_selected(ptr handle)
+        self.module.add_function("lotus_tls_alpn_selected", ptr_t.fn_type(&[ptr_t.into()], false), None);
         // declare i32 @lotus_tls_send_bytes(i32 handle, ptr bytes)
         let tls_send_bytes_ty =
             i32_t.fn_type(&[i32_t.into(), ptr_t.into()], false);
