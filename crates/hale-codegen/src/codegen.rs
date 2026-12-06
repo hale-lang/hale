@@ -31613,7 +31613,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoX25519Raw
             | Id::CryptoX25519PublicKeyRaw
             | Id::CryptoXchacha20poly1305OpenRaw
-            | Id::CryptoXchacha20poly1305SealRaw => self.lower_std_crypto_monocypher_raw(id, args, scope),
+            | Id::CryptoXchacha20poly1305SealRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
             Id::CryptoRsaPssSha256Verify | Id::CryptoSecp256k1Verify => {
                 self.lower_std_crypto_verify(id, args, scope)
             }

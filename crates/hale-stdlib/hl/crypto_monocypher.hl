@@ -21,6 +21,14 @@
 /// bytes, in time that depends on the lengths alone, never on where the
 /// bytes first differ (a MAC or a password tag checked against the one
 /// computed).
+
+// An integer as the raw primitives take it: 64-bit little-endian Bytes
+// (every std::crypto primitive is Bytes in, Bytes out). `n` is checked
+// non-negative by its caller.
+fn __std_crypto_monocypher_ints1(n: Int) -> Bytes {
+    return std::u64::to_le_bytes(std::u64::from_int(n));
+}
+
 fn __std_crypto_constant_time_eq(a: Bytes, b: Bytes) -> Bool {
     if len(a) != len(b) {
         return false;
@@ -38,7 +46,7 @@ fn __std_crypto_constant_time_eq(a: Bytes, b: Bytes) -> Bool {
 
 /// BLAKE2b-512 of `message` (RFC 7693): 64 bytes.
 fn __std_crypto_blake2b(message: Bytes) -> Bytes {
-    return std::crypto::__blake2b(b"", message, 64);
+    return std::crypto::__blake2b(b"", message, __std_crypto_monocypher_ints1(64));
 }
 
 /// The `size`-byte BLAKE2b of `message` keyed with `key` (RFC 7693 § 2.5:
@@ -56,7 +64,7 @@ fn __std_crypto_blake2b_keyed(
     if len(key) > 64 {
         fail CryptoError { kind: "blake2b", detail: "the key is longer than 64 bytes" };
     }
-    let digest = std::crypto::__blake2b(key, message, size);
+    let digest = std::crypto::__blake2b(key, message, __std_crypto_monocypher_ints1(size));
     // the digest, or nothing: any other length is the runtime's allocation
     // failing, never a MAC
     if len(digest) != size {
@@ -160,7 +168,17 @@ fn __std_crypto_argon2id_with(
     if size < 4 || size > 1024 {
         fail CryptoError { kind: "argon2id", detail: "the tag size is not 4 through 1024 bytes" };
     }
-    let tag = std::crypto::__argon2id(password, salt, key, ad, memory_kib, passes, lanes, size);
+    let params = std::bytes::concat(
+        std::bytes::concat(
+            __std_crypto_monocypher_ints1(memory_kib),
+            __std_crypto_monocypher_ints1(passes),
+        ),
+        std::bytes::concat(
+            __std_crypto_monocypher_ints1(lanes),
+            __std_crypto_monocypher_ints1(size),
+        ),
+    );
+    let tag = std::crypto::__argon2id(password, salt, key, ad, params);
     if len(tag) != size {
         fail CryptoError {
             kind: "argon2id",

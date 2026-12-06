@@ -881,8 +881,8 @@ std::compress::zstd | lookup=compress@2 | locus=false | effects=pure | sig=(Byte
 std::crypto::CryptoError | lookup=crypto@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::crypto::CryptoError` | suggest=-
 std::crypto::Sha256 | lookup=crypto@2 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=sha256
 std::crypto::SharedSecret | lookup=crypto@2 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
-std::crypto::__argon2id | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Bytes, Bytes, Int, Int, Int, Int) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__argon2id
-std::crypto::__blake2b | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Int) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__blake2b
+std::crypto::__argon2id | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__argon2id
+std::crypto::__blake2b | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__blake2b
 std::crypto::__ed25519_public_key | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__ed25519_public_key
 std::crypto::__secp256k1_public_key | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__secp256k1_public_key
 std::crypto::__secp256k1_recover | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Bytes, Int) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__secp256k1_recover

@@ -93,13 +93,27 @@ void *lotus_aead_xchacha20poly1305_open(const void *key_b, const void *nonce_b, 
     return out;
 }
 
+/* The `i`th of the little-endian 64-bit integers `b` carries (every
+ * integer parameter crosses as Bytes, so the lowering is the Bytes-in,
+ * Bytes-out one every std::crypto primitive shares), or -1 when `b` holds
+ * fewer. */
+static int64_t lotus_mono_int(const void *b, int64_t i) {
+    if (lotus_mono_len(b) < 8 * (i + 1)) return -1;
+    const uint8_t *p = lotus_mono_bytes(b) + 8 * i;
+    uint64_t v = 0;
+    for (int k = 7; k >= 0; k--) v = (v << 8) | p[k];
+    return (int64_t)v;
+}
+
 /* ---- BLAKE2b ----------------------------------------------------------- */
 
-/* `std::crypto::__blake2b(key, message, size)`: the `size`-byte BLAKE2b
+/* `std::crypto::__blake2b(key, message, size)` (`size` one 64-bit
+ * little-endian integer): the `size`-byte BLAKE2b
  * of `message` keyed with `key` (RFC 7693; an empty key is the plain
  * hash), or an empty Bytes when `size` is not 1..64 or the key is longer
  * than 64 bytes. */
-void *lotus_blake2b(const void *key_b, const void *msg_b, int64_t size) {
+void *lotus_blake2b(const void *key_b, const void *msg_b, const void *size_b) {
+    int64_t size = lotus_mono_int(size_b, 0);
     if (size < 1 || size > 64 || lotus_mono_len(key_b) > 64) return lotus_mono_empty();
     uint8_t hash[64];
     crypto_blake2b_keyed(hash, (size_t)size, lotus_mono_bytes(key_b), (size_t)lotus_mono_len(key_b),
@@ -149,7 +163,10 @@ static void lotus_argon2_done(void *work, size_t n) {
 #endif
 
 void *lotus_argon2id(const void *pass_b, const void *salt_b, const void *key_b, const void *ad_b,
-                     int64_t memory_kib, int64_t passes, int64_t lanes, int64_t size) {
+                     const void *params_b) {
+    /* `params`: memory_kib, passes, lanes and size, 64-bit little-endian */
+    int64_t memory_kib = lotus_mono_int(params_b, 0), passes = lotus_mono_int(params_b, 1);
+    int64_t lanes = lotus_mono_int(params_b, 2), size = lotus_mono_int(params_b, 3);
     const int64_t u32max = 0xffffffffLL;
     if (lanes < 1 || lanes > 0xffffffLL || memory_kib < 8 * lanes || memory_kib > u32max || passes < 1 ||
         passes > u32max || size < 4 || size > 1024 || lotus_mono_len(salt_b) < 8 ||

@@ -734,8 +734,8 @@ pub const SURFACES: &[NsSurface] = &[
             // `crypto::x25519` / `crypto::aead::xchacha20poly1305`), which
             // check every input and name every refusal; HKDF-SHA256 is a
             // body over `hmac_sha256`.
-            row!("__argon2id", PURE, [Bytes, Bytes, Bytes, Bytes, Int, Int, Int, Int] -> Bytes, Intrinsic(CryptoArgon2idRaw)),
-            row!("__blake2b", PURE, [Bytes, Bytes, Int] -> Bytes, Intrinsic(CryptoBlake2bRaw)),
+            row!("__argon2id", PURE, [Bytes, Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoArgon2idRaw)),
+            row!("__blake2b", PURE, [Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoBlake2bRaw)),
             row!("__x25519", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoX25519Raw)),
             row!("__x25519_public_key", PURE, [Bytes] -> Bytes, Intrinsic(CryptoX25519PublicKeyRaw)),
             row!("__xchacha20poly1305_open", PURE, [Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoXchacha20poly1305OpenRaw)),

@@ -4254,29 +4254,16 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // declare ptr @lotus_blake2b(ptr key, ptr msg, i64 size)
+        // declare ptr @lotus_blake2b(ptr key, ptr msg, ptr size)
         self.module.add_function(
             "lotus_blake2b",
-            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), i64_t.into()], false),
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // declare ptr @lotus_argon2id(ptr pass, ptr salt, ptr key, ptr ad,
-        //                             i64 memory_kib, i64 passes, i64 lanes, i64 size)
+        // declare ptr @lotus_argon2id(ptr pass, ptr salt, ptr key, ptr ad, ptr params)
         self.module.add_function(
             "lotus_argon2id",
-            ptr_t.fn_type(
-                &[
-                    ptr_t.into(),
-                    ptr_t.into(),
-                    ptr_t.into(),
-                    ptr_t.into(),
-                    i64_t.into(),
-                    i64_t.into(),
-                    i64_t.into(),
-                    i64_t.into(),
-                ],
-                false,
-            ),
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
         // declare ptr @lotus_x25519_public_key(ptr secret)
