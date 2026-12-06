@@ -1743,6 +1743,7 @@ function renderKnowledge(main) {
   } else if (typeof node.text !== "string") {
     // the list carries a summary: the whole text is read when it is opened
     page.append(nodePage(node), el("p", { class: "note", role: "status" }, "reading the whole text…"));
+    S.textPending = true;
     nodeText(node).then(() => {}, e => { page.append(stateCard("unavailable", "the text could not be read: " + errorText(e))); });
   } else {
     page.append(nodePage(node));
@@ -1943,6 +1944,7 @@ function renderShell() {
 
 function render() {
   S.typing = false;
+  S.textPending = false;
   S.route = readRoute();
   renderShell();
   const main = $("main");
@@ -1959,7 +1961,9 @@ function render() {
     const insp = main.querySelector(".insp") || main.querySelector(".node") || main.querySelector(".hats-screen");
     if (insp) insp.prepend(r.card);
   }
-  S.receipt = null;
+  // the open node's text still being read draws this screen again: its
+  // receipt stays for that draw
+  S.receipt = r && r.tab === S.route.tab && S.textPending ? r : null;
 }
 
 async function boot() {

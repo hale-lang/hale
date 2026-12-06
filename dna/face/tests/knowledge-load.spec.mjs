@@ -56,6 +56,15 @@ function holder(page, pattern, when = () => true) {
   return { release, seen };
 }
 
+// The removal the toy org's head does not carry out, accepted: the face's
+// own path after a write (the receipt, the reload) is what is tested.
+async function acceptRemoval(page) {
+  await page.route('**/commands', async route => {
+    if (!(route.request().postData() || '').includes('"KnowledgeNodeRetire"')) return route.fallback();
+    await route.fulfill({ json: { ok: true, head: 'f'.repeat(40), revision: 99 } });
+  });
+}
+
 test.describe('late reads on the Knowledge screen', () => {
   test.use({ knowledge: true, toyOrg: true, composed: true });
 
@@ -112,13 +121,36 @@ test.describe('late reads on the Knowledge screen', () => {
     const node = page.getByRole('region', { name: 'Node' });
     const why = node.getByPlaceholder('why it goes, in a line');
     await expect(why).toBeVisible({ timeout: 30_000 });
+    await acceptRemoval(page);
     await why.fill('superseded by the handbook');
     await node.getByRole('button', { name: 'Submit removal for approval' }).click();
-    const receipt = page.locator('.receipt').filter({ hasNotText: 'submitting…' });
+    const receipt = page.locator('.receipt').filter({ hasText: 'retirement of' });
     await expect(receipt.first()).toBeVisible({ timeout: 30_000 });
     // the reload after the write lands, knowledge last: the receipt stays
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(500);
+    await expect(receipt.first()).toBeVisible();
+  });
+
+  test('a write from an open entry keeps its receipt when the entry\'s text is read again', async ({ page, service }) => {
+    await page.goto(service.url('knowledge', { id: service.knowledge }));
+    const node = page.getByRole('region', { name: 'Node' });
+    const why = node.getByPlaceholder('why it goes, in a line');
+    await expect(why).toBeVisible({ timeout: 30_000 });
+    // from here the entry's text read is held: the list read after the write
+    // carries its summary only
+    await acceptRemoval(page);
+    let armed = true;
+    const text = holder(page, '**/dna/knowledge/nodes?**', u => armed && u.searchParams.has('id'));
+    await why.fill('superseded by the handbook');
+    await node.getByRole('button', { name: 'Submit removal for approval' }).click();
+    const receipt = page.locator('.receipt').filter({ hasText: 'retirement of' });
+    await expect(receipt.first()).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => text.seen.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    armed = false;
+    text.release();
+    await expect(node).not.toContainText('reading the whole text…');
+    await expect(node.locator('p.text')).toHaveText(service.text);
     await expect(receipt.first()).toBeVisible();
   });
 });
