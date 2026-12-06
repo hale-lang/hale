@@ -271,22 +271,32 @@ jobs:
           if ! command -v sccache >/dev/null; then
             v=v0.21.0
             d="sccache-$v-x86_64-unknown-linux-musl"
+            # the release archive's SHA-256, as the release publishes it
+            # ($d.tar.gz.sha256): checked before anything is extracted
+            sum=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80
+            installed=false
             for attempt in 1 2 3; do
               curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/sccache.tgz" \
                 "https://github.com/mozilla/sccache/releases/download/$v/$d.tar.gz" && break
               [ "$attempt" -lt 3 ] && sleep $((attempt * 10))
             done
-            if tar -xzf "$RUNNER_TEMP/sccache.tgz" -C "$RUNNER_TEMP" 2>/dev/null; then
-              mkdir -p "$HOME/.local/bin"
-              install -m 755 "$RUNNER_TEMP/$d/sccache" "$HOME/.local/bin/sccache"
-              echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-              export PATH="$HOME/.local/bin:$PATH"
-            else
+            if echo "$sum  $RUNNER_TEMP/sccache.tgz" | sha256sum -c --quiet - 2>/dev/null \
+              && tar -xzf "$RUNNER_TEMP/sccache.tgz" -C "$RUNNER_TEMP" "$d/sccache" 2>/dev/null \
+              && mkdir -p "$HOME/.local/bin" \
+              && install -m 755 "$RUNNER_TEMP/$d/sccache" "$HOME/.local/bin/sccache" 2>/dev/null \
+              && "$HOME/.local/bin/sccache" --version >/dev/null 2>&1; then
+              installed=true
+            fi
+            if [ "$installed" != true ]; then
+              # a download, digest, archive or install that fails: no
+              # sccache, and no wrapper that names it
               echo "::warning::sccache could not be installed; this job builds without it"
               echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
               echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
               exit 0
             fi
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/bin:$PATH"
           fi
           if ! sccache --start-server; then
             echo "::warning::sccache's GitHub cache backend is unavailable; this job builds without it"
