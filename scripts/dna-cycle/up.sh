@@ -69,7 +69,7 @@ systemd-run --user --quiet --collect --unit="dna-cycle-head-$N" --working-direct
     bash -c "hale dna head '$RUN/todo' --port 8792 --api-port 8793 --commands-port 8795 > '$RUN/head.log' 2>&1"
 t0=$(date +%s); up=0
 while [ $(( $(date +%s) - t0 )) -lt 600 ]; do
-    grep -q -E 'hale dna head: http://127.0.0.1:8792|commands http://127.0.0.1:8795' "$RUN/head.log" 2>/dev/null && { up=1; break; }
+    grep -q -E 'hale dna head: https?://127.0.0.1:8792|commands http://127.0.0.1:8795' "$RUN/head.log" 2>/dev/null && { up=1; break; }
     systemctl --user is-active --quiet "dna-cycle-head-$N" || break; sleep 3
 done
 if [ $up = 1 ]; then check "the head serves ($(( $(date +%s) - t0 ))s)" ok; else check "the head serves" no "$(tail -4 "$RUN/head.log" | tr '\n' ' ' | cut -c1-400)"; fi

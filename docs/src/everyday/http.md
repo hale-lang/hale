@@ -36,7 +36,7 @@ Compile and run the server with `hale build`, then query `curl localhost:8080/he
 
 | Type / Interface | Key Fields & Methods | Description |
 |---|---|---|
-| `std::http::Request` | `method`, `path`, `version`, `body`, `conn_fd` | Parsed inbound HTTP request. Headers are queried case-insensitively. (`std::http::parse_request` parses raw requests into this type.) |
+| `std::http::Request` | `method`, `path`, `version`, `body`, `conn_fd`, `conn_tls` | Parsed inbound HTTP request. Headers are queried case-insensitively. (`std::http::parse_request` parses raw requests into this type.) |
 | `std::http::Response` | `status`, `body`, `content_type`, `headers`, `takeover`, `takeover_raw` | Outbound HTTP response. Requires `status` and `body`; `content_type` defaults to `"text/plain"`. |
 | `std::http::Server` | `port`, `handler`, `name`, `max_accepts`, `max_connections`, `max_request_bytes`, `too_large`, `tls` | Owns the listen-accept-parse-dispatch loop. Reassembles `POST` bodies by `Content-Length` across TCP segments, and de-chunks a `Transfer-Encoding: chunked` body before the handler sees it. |
 | `std::http::Handler` | `fn handle(req: Request) -> Response;` | Structural interface satisfied automatically by any locus declaring a matching `handle` method. |
