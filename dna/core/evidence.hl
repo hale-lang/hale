@@ -32,7 +32,7 @@ locus EvidenceStore {
         let kept = if self.vault.ready() { self.vault.keep(text, class, by) } else { "" };
         if kept != digest {
             let why = if !self.vault.ready() {
-                "no memory to keep protected evidence (HALE_DNA_MEMORY_DSN_SPINE; the receipt key is memory's, set at migration)"
+                "no memory to keep protected evidence (HALE_DNA_MEMORY_DSN_SPINE; the receipt key is the vault's, provisioned at migration)"
             } else if len(kept) == 0 {
                 self.vault.last_error
             } else {

@@ -5078,6 +5078,11 @@ row	__StdCryptoXChaCha20Poly1305Key@main1	__StdCryptoXChaCha20Poly1305Key	main	d
 == crates/hale-codegen/tests/portable_subset.rs#a0b4f2e7
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
+== crates/hale-codegen/tests/portable_subset.rs#ff7c83a3
+row	__StdCryptoXChaCha20Poly1305Key@main2	__StdCryptoXChaCha20Poly1305Key	main	default
+row	__StdSecretCredential@main1	__StdSecretCredential	main	default
+dynamic	__StdBytesBytesBuilder	on main	in the stdlib
+
 == crates/hale-codegen/tests/printable_rule.rs#131986c0
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
@@ -8883,6 +8888,10 @@ row	__StdCryptoX25519SecretKey@main3	__StdCryptoX25519SecretKey	main	default
 row	__StdCryptoXChaCha20Poly1305Key@main1	__StdCryptoXChaCha20Poly1305Key	main	default
 row	__StdCryptoXChaCha20Poly1305Key@main2	__StdCryptoXChaCha20Poly1305Key	main	default
 row	__StdCryptoXChaCha20Poly1305Key@main3	__StdCryptoXChaCha20Poly1305Key	main	default
+row	__StdCryptoXChaCha20Poly1305Key@main6	__StdCryptoXChaCha20Poly1305Key	main	default
+row	__StdSecretCredential@main4	__StdSecretCredential	main	default
+row	__StdSecretCredential@main5	__StdSecretCredential	main	default
+dynamic	__StdBytesBytesBuilder	on main	in the stdlib
 
 == tests/hale/decimal_scale_wire_test.hl
 row	Sink@main1	Sink	main	default
@@ -14427,13 +14436,19 @@ row	App@literal1	App	main	default
 row	App@literal1.hosted	__lib_dna__core___models__FakeModel	main	default
 shared	App@literal1.bare	__lib_dna__core___assembly__Dna #3fddf039
 shared	App@literal1.head	__lib_dna__core___memory_store__Pq #8cf65563
+-- App@literal1.kept2	__lib_dna__core___memory_protected__PqProtected
+row	~	__lib_dna__core___memory_protected__PqProtected	main	default
+row	~.conn	__lib_dna__core__pond__pq___pq__PgConn	main	inherited
+row	~.conn.rx_buf	__StdBytesBytesBuilder	main	inherited
 shared	App@literal1.owner_conn	__lib_dna__core___memory_store__Pq #8cf65563
 shared	App@literal1.spine	__lib_dna__core___memory_store__Pq #8cf65563
 shared	dynamic	sites in core #0caf16f5
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	__StdSecretCredential	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___evidence__EvidenceStore	on main
+dynamic	__lib_dna__core___memory_protected__PqProtected	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
