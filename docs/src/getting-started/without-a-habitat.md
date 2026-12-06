@@ -212,7 +212,7 @@ journalctl -u notes
 
 ## 8. In a Container
 
-The published toolchain image, `ghcr.io/hale-lang/hale:<version>`, builds the binary. The image that runs it needs only the libraries it links:
+The published toolchain image, `ghcr.io/hale-lang/hale:<version>`, builds the binary. The image that runs it needs only the libraries it links, on the toolchain image's base (Ubuntu 26.04) or a newer one: the binary asks for the glibc it was linked against, and for OpenSSL 3.5, which gives `std::io::tls` its hybrid post-quantum key exchange:
 
 ```dockerfile
 FROM ghcr.io/hale-lang/hale:0.39.0 AS build
@@ -220,7 +220,7 @@ WORKDIR /src
 COPY notes.hl .
 RUN hale build --target-cpu portable notes.hl -o /out/notes
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libssl3t64 zlib1g \
  && rm -rf /var/lib/apt/lists/*
