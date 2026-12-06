@@ -11,11 +11,11 @@
 //
 // The flow is OpenID Connect's authorization code, and a caller that is
 // not a browser presents its ID token as a bearer (GH #989). Either way the
-// token is verified here: its ES256 signature against a key of the
-// issuer's JWKS, which the head reads with the discovery document once, at
-// start (`jwks_keys`, `es256_refusal`) — an RS256 token is refused, since
-// the standard library verifies ES256 only — then the issuer, the audience,
-// the expiry, and for a sign-in its nonce.
+// token is verified here: its signature — ES256, or ML-DSA-65 (RFC 9964's
+// JOSE `alg`) — against a key of that algorithm's type in the issuer's
+// JWKS, which the head reads with the discovery document once, at start
+// (`jwks_keys`, `jws_refusal`) — an RS256 or unsigned token is refused —
+// then the issuer, the audience, the expiry, and for a sign-in its nonce.
 
 type IdClaims {
     present: Bool = false;
@@ -65,12 +65,49 @@ fn p256_spki(x_b64url: String, y_b64url: String) -> String {
     );
 }
 
+// The DER of an ML-DSA-65 public key up to the key itself (hex):
+// SubjectPublicKeyInfo, id-ml-dsa-65 (2.16.840.1.101.3.4.3.18, no
+// parameters; RFC 9881), and a BIT STRING of the 1952-byte key.
+const MLDSA65_SPKI_PREFIX: String = "308207b2300b0609608648016503040312038207a100";
+
+// An ML-DSA-65 public key's SubjectPublicKeyInfo (base64) from its JWK
+// `pub` (base64url), "" unless it is 1952 bytes.
+fn mldsa65_spki(pub_b64url: String) -> String {
+    let key = b64url_bytes(pub_b64url);
+    if len(key) != 1952 { return ""; }
+    return std::text::base64::encode(
+        std::bytes::concat(std::hex::decode(MLDSA65_SPKI_PREFIX) or b"", key),
+    );
+}
+
+// The JOSE algorithm a key line's SubjectPublicKeyInfo is for (`ES256` for
+// P-256, `ML-DSA-65`), "" for any other.
+fn spki_alg(spki: String) -> String {
+    if std::str::starts_with(spki, P256_SPKI_PREFIX) { return "ES256"; }
+    let der = std::text::base64::decode(spki);
+    if len(der) == 1974
+        && std::hex::encode(std::bytes::slice(der, 0, 22)) == MLDSA65_SPKI_PREFIX
+    {
+        return "ML-DSA-65";
+    }
+    return "";
+}
+
+// Whether `spki` is among the keys a record pins: SubjectPublicKeyInfos
+// (base64), separated by spaces.
+fn pin_names(pinned: String, spki: String) -> Bool {
+    return std::str::contains(" " + std::str::replace(pinned, "\n", " ") + " ", " " + spki + " ");
+}
+
 // The signing keys of a JWKS document, `kid\t<SubjectPublicKeyInfo,
-// base64>` per line: the P-256 keys (`kty` EC, `crv` P-256) meant for
-// signatures (no `use`, or `sig`), whose coordinates are 32 bytes each
-// and whose `kid` breaks no line. `pinned` (a SubjectPublicKeyInfo,
-// "" for none) keeps that key alone: a loopback issuer is anyone's on
-// the machine, so its key is the record's to name (`dna.oidc.key`).
+// base64>` per line: the P-256 keys (`kty` EC, `crv` P-256), whose
+// coordinates are 32 bytes each, and the ML-DSA-65 keys (RFC 9964: `kty`
+// AKP, `alg` ML-DSA-65), whose `pub` is 1952 bytes — each meant for
+// signatures (no `use`, or `sig`), and whose `kid` breaks no line. The
+// SubjectPublicKeyInfo says which algorithm a key is for (`spki_alg`).
+// `pinned` (SubjectPublicKeyInfos, space-separated; "" for none) keeps
+// those keys alone: a loopback issuer is anyone's on the machine, so its
+// keys are the record's to name (`dna.oidc.key`).
 fn jwks_keys(doc: String, pinned: String) -> String {
     let mut out = "";
     let mut it = std::json::array_first(std::json::find_field_raw(doc, "keys"));
@@ -78,19 +115,21 @@ fn jwks_keys(doc: String, pinned: String) -> String {
         let k = it.element;
         let usage = std::json::find_string_field(k, "use");
         let kid = std::json::find_string_field(k, "kid");
-        if std::json::find_string_field(k, "kty") == "EC"
-            && std::json::find_string_field(k, "crv") == "P-256"
+        let kty = std::json::find_string_field(k, "kty");
+        let spki = if kty == "EC" && std::json::find_string_field(k, "crv") == "P-256" {
+            p256_spki(std::json::find_string_field(k, "x"), std::json::find_string_field(k, "y"))
+        } else if kty == "AKP" && std::json::find_string_field(k, "alg") == "ML-DSA-65" {
+            mldsa65_spki(std::json::find_string_field(k, "pub"))
+        } else {
+            ""
+        };
+        if len(spki) > 0
             && (len(usage) == 0 || usage == "sig")
             && !std::str::contains(kid, "\t")
             && !std::str::contains(kid, "\n")
+            && (len(pinned) == 0 || pin_names(pinned, spki))
         {
-            let spki = p256_spki(
-                std::json::find_string_field(k, "x"),
-                std::json::find_string_field(k, "y"),
-            );
-            if len(spki) > 0 && (len(pinned) == 0 || spki == pinned) {
-                out = out + kid + "\t" + spki + "\n";
-            }
+            out = out + kid + "\t" + spki + "\n";
         }
         it = std::json::array_next(it);
     }
@@ -145,10 +184,15 @@ fn spki_pem(b64: String) -> Bytes {
     );
 }
 
-// Why a JWT's signature is refused ("" when it verifies): ES256 alone,
-// under the key its header names (`kid`) among `keys` (`jwks_keys`), or
-// the one key when the header names none and there is one.
-fn es256_refusal(jwt: String, keys: String) -> String {
+// Why a JWT's signature is refused ("" when it verifies). Its `alg` is
+// ES256 or ML-DSA-65 (RFC 9964), never `none` or another, and it verifies
+// only under a key of that algorithm among `keys` (`jwks_keys`): the one
+// its header names (`kid`), or, when the header names none, the one key
+// of that algorithm the issuer has. A key of another type is never tried:
+// the `kid` naming one is refused. ES256 is the 64-byte r||s over the
+// signing input; ML-DSA-65 the 3309-byte FIPS 204 signature over it,
+// pure, under the empty context (RFC 9964).
+fn jws_refusal(jwt: String, keys: String) -> String {
     let a = std::str::index_of(jwt, ".");
     if a < 0 { return "token: not a JWT"; }
     let second = std::str::index_of(jwt[(a + 1)..len(jwt)], ".");
@@ -156,9 +200,12 @@ fn es256_refusal(jwt: String, keys: String) -> String {
     let b = a + 1 + second;
     let header = b64url_text(jwt[0..a]);
     let alg = std::json::find_string_field(header, "alg");
-    if alg != "ES256" { return "algorithm: `" + alg + "` is not ES256"; }
+    if alg != "ES256" && alg != "ML-DSA-65" {
+        return "algorithm: `" + alg + "` is not ES256 or ML-DSA-65";
+    }
     let kid = std::json::find_string_field(header, "kid");
     let mut spki = "";
+    let mut other = "";
     let mut count = 0;
     let mut rest = keys;
     while len(rest) > 0 {
@@ -167,17 +214,43 @@ fn es256_refusal(jwt: String, keys: String) -> String {
         rest = rest[(nl + 1)..len(rest)];
         let tab = std::str::index_of(line, "\t");
         if tab < 0 { continue; }
-        count = count + 1;
-        if line[0..tab] == kid { spki = line[(tab + 1)..len(line)]; }
-        if len(kid) == 0 && count == 1 { spki = line[(tab + 1)..len(line)]; }
+        let key = line[(tab + 1)..len(line)];
+        let fits = spki_alg(key) == alg;
+        if fits { count = count + 1; }
+        if len(kid) > 0 && line[0..tab] == kid && len(spki) == 0 {
+            if fits { spki = key; } else { other = spki_alg(key); }
+        }
+        if len(kid) == 0 && fits && count == 1 { spki = key; }
     }
     if len(kid) == 0 && count != 1 {
-        return "key: the token names no key, and the issuer has " + to_string(count);
+        return "key: the token names no key, and the issuer has " + to_string(count) + " " + alg
+            + " keys";
     }
-    if len(spki) == 0 { return "key: the issuer's JWKS has no signing key `" + kid + "`"; }
+    if len(spki) == 0 && len(other) > 0 {
+        return "key: `" + kid + "` is not an " + alg
+            + " key, and a token verifies only under a key of its algorithm";
+    }
+    if len(spki) == 0 {
+        return "key: the issuer's JWKS has no " + alg + " signing key `" + kid + "`";
+    }
     let sig = b64url_bytes(jwt[(b + 1)..len(jwt)]);
-    if len(sig) != 64 { return "signature: not an ES256 signature"; }
-    if !std::crypto::ecdsa_p256_verify(spki_pem(spki), std::bytes::from_string(jwt[0..b]), sig) {
+    let input = std::bytes::from_string(jwt[0..b]);
+    if alg == "ES256" {
+        if len(sig) != 64 { return "signature: not an ES256 signature"; }
+        if !std::crypto::ecdsa_p256_verify(spki_pem(spki), input, sig) {
+            return "signature: does not verify under the issuer's key `" + kid + "`";
+        }
+        return "";
+    }
+    if len(sig) != 3309 { return "signature: not an ML-DSA-65 signature"; }
+    let der = std::text::base64::decode(spki);
+    if !std::crypto::mldsa::verify(
+        std::crypto::mldsa::ParamSet::D65,
+        std::bytes::slice(der, 22, len(der)),
+        input,
+        b"",
+        sig,
+    ) {
         return "signature: does not verify under the issuer's key `" + kid + "`";
     }
     return "";

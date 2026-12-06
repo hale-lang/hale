@@ -158,7 +158,7 @@ main locus App {
         let identity = git.identity();
         let me = std::str::trim(dna::run_tool("id\n-u").stdout);
         let cfg = "sh\n-c\ncd \"$1\" && git config --local --unset-all dna.trust; git config --local dna.principal oidc && git config --local dna.oidc.issuer \"$2\" && git config --local dna.oidc.client dna-local && git config --local --add dna.oidc.member alice-sub=alice && git config --local --add dna.oidc.member bob-sub=bob && git config --local dna.oidc.key \"$3\" && git config --local --replace-all dna.unix.member \"uid:$4=alice\"\nsh\n"
-            + self.app + "\n" + self.issuer + "\n" + oidc::STUB_SPKI + "\n" + me;
+            + self.app + "\n" + self.issuer + "\n" + oidc::stub_pin() + "\n" + me;
         std::test::assert_eq_int(dna::run_tool(cfg).code, 0, "the record's OIDC configuration");
         let as_alice = dna::RecordJournal { repo: self.app, author: "alice" };
         std::test::assert(
