@@ -283,8 +283,8 @@ pub(crate) fn ca_lines(habitat: &Path, made: bool) -> Vec<String> {
 }
 
 /// The CA, made when the habitat has none: what `up` does at its start.
-pub(crate) fn ensure_for_up(habitat: &Path) -> Result<Vec<String>, String> {
-    let (_, _, made) = ensure_ca(habitat, &habitat_name(habitat), now_unix())?;
+pub(crate) fn ensure_for_up(habitat: &Path, name: &str) -> Result<Vec<String>, String> {
+    let (_, _, made) = ensure_ca(habitat, name, now_unix())?;
     Ok(ca_lines(habitat, made))
 }
 
@@ -295,7 +295,7 @@ pub(crate) fn ensure_for_up(habitat: &Path) -> Result<Vec<String>, String> {
 /// `issued <serial> <renew_after>` or `kept <serial> <renew_after>`.
 pub(crate) fn cmd(habitat: &Path, args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
-        None => match ensure_for_up(habitat) {
+        None => match ensure_for_up(habitat, &habitat_name(habitat)) {
             Ok(lines) => {
                 lines.iter().for_each(|l| println!("{l}"));
                 ExitCode::SUCCESS

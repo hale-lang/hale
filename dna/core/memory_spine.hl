@@ -72,9 +72,20 @@ fn kept_dsn(repo: String, env_name: String) -> String {
         let eq = std::str::index_of(line, "=");
         if eq <= 0 { continue; }
         let value = line[(eq + 1)..len(line)];
-        if line[0..eq] == HEAD_DSN_ENV && std::str::starts_with(value, "postgres") { return value; }
+        if line[0..eq] == HEAD_DSN_ENV && std::str::starts_with(value, "postgres") {
+            return kept_dsn_tls(value, kept_dsn_from(repo));
+        }
     }
     return "";
+}
+
+// A kept DSN derived from a memory allocation in the local habitat before
+// the habitat's servers spoke TLS (`sslmode=disable`) read as the server is
+// reached now: TLS, verified against the habitat's CA. One derived from an
+// operator's database (`from` = `owner`) is as it was kept.
+fn kept_dsn_tls(dsn: String, from: String) -> String {
+    if from == "owner" || !std::str::contains(dsn, "sslmode=disable") { return dsn; }
+    return std::str::replace(dsn, "sslmode=disable", habitat_tls_dsn_query());
 }
 
 // Why the clone's kept DSN is not used: "" when it may be, else what is

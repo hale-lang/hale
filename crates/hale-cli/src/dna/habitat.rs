@@ -2682,7 +2682,7 @@ fn bring_up(backends: &str, name: &str, with_body: bool) -> Result<Vec<String>, 
     // gets one at its next `up`): every server of its own speaks TLS with a
     // leaf it issued, each written as the server's files are
     std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
-    out.extend(tls::ensure_for_up(Path::new(&local_habitat_dir()))?);
+    out.extend(tls::ensure_for_up(Path::new(&local_habitat_dir()), name)?);
     // born whole once its identity is pinned and no birth is pending: a
     // birth that stopped part way left its steps in `birth.pending`, and is
     // resumed from them (memory that is merely down is never mistaken for

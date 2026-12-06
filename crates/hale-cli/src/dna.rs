@@ -524,6 +524,17 @@ fn memory_allocation_name(root: &Path) -> Option<String> {
     allocation_service(&habitat::memory_root(root), "memory").map(|s| format!("habitat {}/{s}", local_habitat_project()))
 }
 
+/// A head DSN kept from the organism's memory allocation before the
+/// habitat's servers spoke TLS (`sslmode=disable`), as the server is reached
+/// now: TLS, verified against the habitat's CA (spec/habitat.md, The
+/// habitat's TLS). `dna::kept_dsn_tls` reads it the same way.
+fn kept_dsn_tls(head: &str, habitat: &Path) -> String {
+    if !head.contains("sslmode=disable") {
+        return head.to_string();
+    }
+    head.replacen("sslmode=disable", &format!("sslmode=verify-full&sslrootcert={}", habitat::tls::ca_path(habitat).display()), 1)
+}
+
 /// The head's DSN this clone keeps, when it keeps one; refused when the
 /// file may be read by anyone but its owner, or holds anything but a head
 /// role's DSN, or one derived from anything but the organism's memory.
@@ -549,8 +560,11 @@ fn kept_head_dsn(root: &Path) -> Result<Option<String>, String> {
     // effect, so none re-derives it here
     let from = text.lines().find_map(|l| l.strip_prefix(&format!("{MEMORY_FROM_KEY}="))).unwrap_or("").to_string();
     let current = memory_allocation_name(root);
-    if from == "owner" || current.as_deref() == Some(from.as_str()) {
+    if from == "owner" {
         return Ok(Some(head));
+    }
+    if current.as_deref() == Some(from.as_str()) {
+        return Ok(Some(kept_dsn_tls(&head, Path::new(&local_habitat_dir()))));
     }
     let _ = fs::remove_file(&path);
     let was = if from.is_empty() { "a database an older toolchain migrated".to_string() } else { from };
@@ -4312,6 +4326,19 @@ mod memory_env_tests {
         assert_eq!(mode, 0o600);
         assert_eq!(kept_head_dsn(&d).unwrap().as_deref(), Some(HEAD));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A head DSN kept from the habitat's memory before its TLS is read as
+    /// the server is reached now; one already TLS, or an operator's, as kept.
+    #[test]
+    fn a_kept_plain_dsn_reads_as_the_habitats_tls() {
+        let habitat = Path::new("/h/hale/habitat/local");
+        let plain = "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=disable&vault=postgres-dna_x_head";
+        assert_eq!(
+            kept_dsn_tls(plain, habitat),
+            "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=verify-full&sslrootcert=/h/hale/habitat/local/tls/ca.pem&vault=postgres-dna_x_head"
+        );
+        assert_eq!(kept_dsn_tls(HEAD, habitat), HEAD, "anything but a plain DSN is as kept");
     }
 
     /// A file anyone else may read is refused, naming the fix.
