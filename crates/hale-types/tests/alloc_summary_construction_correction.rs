@@ -736,8 +736,10 @@ fn own_entries_run_to_exit_programs() {
     // its messages, and 34: `tests/hale/u64_codec_test.hl`, whose codecs of
     // `U64`s decode the same way (GH #2121); 35:
     // `tests/hale/fixed_int_codec_test.hl`, whose codecs of the fixed-width
-    // integers decode the same way (GH #2132).
-    assert_eq!(moved, 35, "the run-to-exit programs among the targets that lose a site");
+    // integers decode the same way (GH #2132); 36:
+    // `tests/hale/crypto_lms_test.hl`, whose `main` builds its assertion
+    // messages in the loop that flips each signature byte (F.67).
+    assert_eq!(moved, 36, "the run-to-exit programs among the targets that lose a site");
     assert_eq!(more, [], "the copy's leak sites");
     // A codec's sites lie in the JSON codecs' parse space, from
     // `JSON_SYNTH_BASE` (0x6000_0000 = 1610612736), past every file.
@@ -1032,6 +1034,8 @@ fn own_entries_run_to_exit_programs() {
             // `tests/hale/crypto_sha256_stream_test.hl`: the failure fallbacks and
             // assertion messages of the incremental SHA-256's test, and the
             // hasher its loop over hashlib's pinned digests builds per size
+            "tests/hale/crypto_lms_test.hl: hex BytesLit #1 InvokedUnboundedly",
+            "tests/hale/crypto_lms_test.hl: main StringConcat #1 InUnboundedLoop",
             "tests/hale/crypto_sha256_stream_test.hl: data BytesLit #1 InvokedUnboundedly",
             "tests/hale/crypto_sha256_stream_test.hl: main StringConcat #1 InUnboundedLoop",
             "tests/hale/crypto_sha256_stream_test.hl: main StringConcat #2 InUnboundedLoop",

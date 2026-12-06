@@ -704,7 +704,7 @@ pub fn runtime_source_at(pos: u32) -> Option<(&'static str, &'static str, usize)
 /// none of them; a stdlib module's declarations
 /// ([`crate::stdlib_modules`]) read them here, so `std::io::tcp::*`
 /// holds `std::io::tcp::Listener` (GH #2218).
-pub const RUNTIME_FILES: [(u32, &str, &str); 14] = [
+pub const RUNTIME_FILES: [(u32, &str, &str); 17] = [
     (RUNTIME_BASE, "api_rpc.hl", hale_stdlib::API_RUNTIME_SOURCE),
     (REST_FALLBACK_BASE, "api_rest_fallback.hl", hale_stdlib::API_REST_FALLBACK_SOURCE),
     (crate::client_expand::CLIENT_RUNTIME_BASE, "api_client.hl", hale_stdlib::API_CLIENT_SOURCE),
@@ -718,6 +718,9 @@ pub const RUNTIME_FILES: [(u32, &str, &str); 14] = [
     (SHA256_BASE, "crypto_sha256.hl", hale_stdlib::SHA256_SOURCE),
     (PQC_BASE, "crypto_pqc.hl", hale_stdlib::PQC_SOURCE),
     (MONOCYPHER_BASE, "crypto_monocypher.hl", hale_stdlib::MONOCYPHER_SOURCE),
+    (SLHDSA_BASE, "crypto_slhdsa.hl", hale_stdlib::SLHDSA_SOURCE),
+    (HYBRID_BASE, "crypto_hybrid.hl", hale_stdlib::HYBRID_SOURCE),
+    (LMS_BASE, "crypto_lms.hl", hale_stdlib::LMS_SOURCE),
     (IO_TLS_BASE, "io_tls.hl", hale_stdlib::IO_TLS_SOURCE),
 ];
 
@@ -1002,6 +1005,36 @@ pub const CRYPTO_BASE: u32 = RUNTIME_BASE + 0x00A0_0000;
 /// region's first window.
 pub const PQC_BASE: u32 = CRYPTO_BASE;
 
+/// Where `crypto_slhdsa.hl` parses (spec/crypto.md, SLH-DSA): the crypto
+/// region's second 256 KiB window, inside the runtime's space
+/// (`is_runtime_pos`), so its declarations are stdlib source in every
+/// judgment.
+pub const SLHDSA_BASE: u32 = CRYPTO_BASE + 0x0004_0000;
+
+/// Whether an offset is in the appended source of spec/crypto.md's
+/// SLH-DSA.
+pub fn is_slhdsa_pos(pos: u32) -> bool {
+    (SLHDSA_BASE..SLHDSA_BASE + hale_stdlib::SLHDSA_SOURCE.len() as u32).contains(&pos)
+}
+
+/// Where `crypto_hybrid.hl` parses: the crypto region's third window.
+pub const HYBRID_BASE: u32 = CRYPTO_BASE + 0x0008_0000;
+
+/// Where `crypto_lms.hl` parses: the crypto region's fourth window.
+pub const LMS_BASE: u32 = CRYPTO_BASE + 0x000C_0000;
+
+/// Whether an offset is in the appended source of spec/crypto.md's
+/// hybrids.
+pub fn is_hybrid_pos(pos: u32) -> bool {
+    (HYBRID_BASE..HYBRID_BASE + hale_stdlib::HYBRID_SOURCE.len() as u32).contains(&pos)
+}
+
+/// Whether an offset is in the appended source of spec/crypto.md's LMS
+/// and HSS verification.
+pub fn is_lms_pos(pos: u32) -> bool {
+    (LMS_BASE..LMS_BASE + hale_stdlib::LMS_SOURCE.len() as u32).contains(&pos)
+}
+
 /// Whether an offset is in the appended source of spec/crypto.md's
 /// ML-KEM, ML-DSA and profile.
 pub fn is_pqc_pos(pos: u32) -> bool {
@@ -1056,6 +1089,9 @@ pub fn is_appended_stdlib_pos(pos: u32) -> bool {
         || is_sha256_pos(pos)
         || is_pqc_pos(pos)
         || is_monocypher_pos(pos)
+        || is_slhdsa_pos(pos)
+        || is_hybrid_pos(pos)
+        || is_lms_pos(pos)
         || is_io_tls_pos(pos)
 }
 
@@ -1247,6 +1283,79 @@ fn inject_pqc(programs: &mut [&mut Program]) {
         Ok(rt) => programs[0].items.extend(rt.items),
         Err(ds) => eprintln!(
             "rpc_expand: std::crypto's post-quantum half did not parse: {}",
+            ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
+        ),
+    }
+}
+
+/// Whether the programs name a path of `crypto_slhdsa.hl`:
+/// `std::crypto::slhdsa::…`.
+fn mentions_slhdsa(programs: &[&mut Program]) -> bool {
+    spells(programs, &|w| w[1] == "std" && w[2] == "crypto" && w[3] == "slhdsa")
+}
+
+/// SLH-DSA, once, for a program that names it
+/// (`hale_stdlib::SLHDSA_SOURCE`): a program that uses none carries none
+/// of it.
+fn inject_slhdsa(programs: &mut [&mut Program]) {
+    let have = programs.iter().any(|p| {
+        p.items.iter().any(|d| matches!(d, TopDecl::Locus(l) if l.name.name == "__StdCryptoSlhdsaSigningKey"))
+    });
+    if have || programs.is_empty() {
+        return;
+    }
+    match parse_source_at(hale_stdlib::SLHDSA_SOURCE, SLHDSA_BASE) {
+        Ok(rt) => programs[0].items.extend(rt.items),
+        Err(ds) => eprintln!(
+            "rpc_expand: std::crypto::slhdsa did not parse: {}",
+            ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
+        ),
+    }
+}
+
+/// Whether the programs name `std::crypto::hybrid::…`.
+fn mentions_hybrid(programs: &[&mut Program]) -> bool {
+    spells(programs, &|w| w[1] == "std" && w[2] == "crypto" && w[3] == "hybrid")
+}
+
+/// spec/crypto.md's hybrids, once, for a program that names them
+/// (`hale_stdlib::HYBRID_SOURCE`).
+fn inject_hybrid(programs: &mut [&mut Program]) {
+    let have = programs.iter().any(|p| {
+        p.items
+            .iter()
+            .any(|d| matches!(d, TopDecl::Locus(l) if l.name.name == "__StdCryptoHybridX25519Mlkem768DecapsKey"))
+    });
+    if have || programs.is_empty() {
+        return;
+    }
+    match parse_source_at(hale_stdlib::HYBRID_SOURCE, HYBRID_BASE) {
+        Ok(rt) => programs[0].items.extend(rt.items),
+        Err(ds) => eprintln!(
+            "rpc_expand: std::crypto's hybrids did not parse: {}",
+            ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
+        ),
+    }
+}
+
+/// Whether the programs name `std::crypto::lms::…`.
+fn mentions_lms(programs: &[&mut Program]) -> bool {
+    spells(programs, &|w| w[1] == "std" && w[2] == "crypto" && w[3] == "lms")
+}
+
+/// LMS and HSS verification, once, for a program that names it
+/// (`hale_stdlib::LMS_SOURCE`).
+fn inject_lms(programs: &mut [&mut Program]) {
+    let have = programs
+        .iter()
+        .any(|p| p.items.iter().any(|d| matches!(d, TopDecl::Fn(f) if f.name.name == "__std_crypto_lms_verify")));
+    if have || programs.is_empty() {
+        return;
+    }
+    match parse_source_at(hale_stdlib::LMS_SOURCE, LMS_BASE) {
+        Ok(rt) => programs[0].items.extend(rt.items),
+        Err(ds) => eprintln!(
+            "rpc_expand: std::crypto::lms did not parse: {}",
             ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
         ),
     }
@@ -1465,6 +1574,19 @@ pub fn expand(
     }
     if mentions_monocypher(programs) {
         inject_monocypher(programs);
+    }
+    if mentions_slhdsa(programs) {
+        inject_slhdsa(programs);
+    }
+    // the hybrids stand on both families' primitives and answer
+    // `crypto_monocypher.hl`'s sealed shared secret
+    if mentions_hybrid(programs) {
+        inject_pqc(programs);
+        inject_monocypher(programs);
+        inject_hybrid(programs);
+    }
+    if mentions_lms(programs) {
+        inject_lms(programs);
     }
     if mentions_io_tls(programs) {
         inject_io_tls(programs);

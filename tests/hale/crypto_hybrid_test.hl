@@ -1,0 +1,396 @@
+// std::crypto::hybrid (spec/crypto.md § Hybrids, F.67).
+//
+// X25519MLKEM768 is RFC 10024's layout over two published sets of vectors,
+// so the hybrid's answer is checked against each half's:
+//   - NIST ACVP ML-KEM-keyGen-FIPS203 vsId 42 tcId 26, ML-KEM-encapDecap-
+//     FIPS203 vsId 42 encapsulation tcId 26 and decapsulation tcId 86 (the
+//     ML-KEM-768 halves; the same vectors tests/hale/crypto_mlkem_test.hl
+//     holds ML-KEM-768 to);
+//   - RFC 7748 § 6.1's exchange (the X25519 halves: Alice's key in the
+//     encapsulation key, Bob's as the ephemeral).
+// The Ed25519 + ML-DSA-65 composite is this repository's construction:
+// its halves are checked as the plain algorithms over the framed message
+// and the context the spec names, and one deterministic signature is
+// pinned by its SHA-256 so the construction cannot drift unnoticed.
+
+fn hex(s: String) -> Bytes {
+    return std::hex::decode(s) or b"";
+}
+
+fn sha(b: Bytes) -> String {
+    return std::hex::encode(std::crypto::sha256(b));
+}
+
+fn main() {
+    // RFC 7748 § 6.1
+    let alice = "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a";
+    let alice_pub = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
+    let bob = "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb";
+    let bob_pub = "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f";
+    let shared = "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742";
+
+    // ---- X25519MLKEM768 key generation: keyGen tcId 26's d || z, then
+    // Alice's X25519 secret
+    let (ek, dk) = std::crypto::hybrid::x25519_mlkem768::keygen_from_seed(
+        hex(
+            "662f991d44c84d2580dd89393968ec2ddd33b905195c3596ec5293cd714f78cb"
+                + "c843f5583d31b7593c28859da3a127764d124352b6a7cc5b87d74ffc22894e05" + alice,
+        ),
+    ) or {
+        std::test::assert(false, "keygen_from_seed refused a 96-byte seed");
+        return;
+    };
+    std::test::assert_eq_int(
+        len(ek),
+        1216,
+        "the encapsulation key is 1216 bytes (RFC 10024 § 4.1)",
+    );
+    std::test::assert_eq_str(
+        sha(std::bytes::slice(ek, 0, 1184)),
+        "1d36fae0368a910719b0a7f18524d0c4d4bad9f531a6b83d1b61ad2c37e1b165",
+        "keyGen tcId 26: ML-KEM-768's ek first",
+    );
+    std::test::assert_eq_str(
+        std::hex::encode(std::bytes::slice(ek, 1184, 1216)),
+        alice_pub,
+        "then Alice's X25519 public key",
+    );
+    std::test::assert(
+        dk.matches(
+            hex(
+                "7c0546f5aa7d1560b597377c9311227eb49c00754afbfa4c46327698d4af1c284d56ab3ae93895a23343d5799f7db269104a9a56084ec72267e224650d1b33f0e710d347c9f27209828b5cfff9852d6b8283da605fe85491915590e65e58d064c17b642651bd7eeb0f91580cd2aaa0b5b502d56c355331026801ab4344a9c7c758e573cd0c00d00860b81510688470b9e5c4597f2bc1e1177d498595cd0c38efd324cdc08ac590633f990dac25c18a3170fa47af159c289f35ccc9b6b1be7b8208a220077b6224702f148727104b5db913ca65c3574b5ba03e8914eaa28bc22c502407189b72703dcbba8fd7369d1216fcaa94e869c23a81689ad907707a4f0759bdeca4b30e9ab4b54a315ed54bc35ab0738b4862065933db8ba1b13851b769801ca412874ea95750bb4039f897733fe1a9b815646631126484746b4c11e679726e349685f840dbbb1c0e0176b1188086da7d14aca32f615a12a3609db6181fb2b6a08c88b542836d623602382847ec235bcb3e9d612dd60b3e8e19390dd5a33ce7105b714618e3cb2eec8fd33809b1b0b48c7cbd2eba771e254d49d16236ec8accb630d1fb45277a5bf1b3a2b020c3f50421eeb95e6d988750a58722e01a8705454b486ef9a42b53b49979c75e852475bf34b3c090b6df15c87b10976a5b4821118944c29d07194f8cc96588ea568b3401bbbb9db2c39e45774efafb70265a3a6f5a4eda962a9ad7ae1d328e3939c8e928189711a26ee7403028a4cd231fc11a12ada5569487762e753dea0c89f9c8683c00d05c3971d1954341c1698308adc1261a6e0820e7688946135f95bb1a6f101917f500cf7970a8cc5ae8925ea3fb1f6698621b593af50c3e473c645fd5a98186896069a4d4f575cc0a25cfd61ea4c5c5c61699ef7283fbdaac303568defcb418e29abbd50a646cc9ca387c751ca905bc0134fabab9b46254a90f01d4a1793387a4636d846b35b4eccb139934c74b8eaf9458dc7036e925c26ac58d816c9d9689ac601c33361324881a6d97d340501b94c6a93913bb910300c00e178cc1c63cdfe0a3b61310e843bb477b12ab196197f9a3e614435c18024bd763a935c2b21ba67a791422c1ca14e65d88eb0ff19cc70ca3bdb6251cc316b1739474024b051498c920083593100ea0c2a86fe504582208b8ca5b1466583954419018b62da47f31056122271953d693c7657643e8c1bab153f6455b266b2c2774bc3d42a56dc274b4e466b3d52d60f170d02034c378c1d0a66676ab80ddf972692a38e170cd02a4938fa152328a82584830df28309d7833f6d25513c1a94be687a103a9bca8bd9dec781c8494ddfc8a90ec710298000489729a3cbf8f1337bff2352c3191ea3c1c173cb809a0bc2f779607953ad9c20433c339119acb4d755d4e3161f7069ad43a917a97733262bf8df9ad3b06c84a14583782b6322ba19c7a6c5218aff361416bda5d4ae69cf821606ecabe111595edb57732b81fab620c88c2b71e6a34e163779313cc29e27f0c276991c27796aa4a2253a466d72aaaaa02d3479ac3fa1e0eea8f428626808a69918505104a0666c3196ea87bb22a419c0b74ee1c8fb2b073b16c3f8a862a1cd83ca0c922e16a6a7ca3a46e7b9ac463825e3c21a1d15a8044536999c8150218a945c7e9e3b8fe5ba8c55946be5b3aa071b80b362907738258436ecf311139a4906af6a1bd304b9cc34c45191d877642df538dc1048d0909a7a7006c48684881b255fa5c3345288e1d2b66e2432d4bec25732222b4944b5c0270b5009476366c3390a920300104c6bb6c19bcb8893edbe90958fb8390eb7831007936c0378b619dc057bb8d8a69c0c6340b2101edf26eef0987106cb5f0b68341780c6bf605a6922cf5116283e838e4121ccf01cfb6e89e9f1c72b43cc193e89cd715c06d34cd9e0135835132d064a09d016d9d18bae629cc66ca8f7452a62dd52de78960499a3d49f1b202a529c2c731041996af9882679955dda014733a05d294b26350348fd622c6174ec576630e37403d068c77542870d8777b247811d99ff9b16c34aa1506db88ce25cde10561aba87c74649157173441d565e097157cbb8c87174dc8979df99a4092d6a8a32c86fb0c53806330ddb719d590c7b62380f992027728a691597c093b423a601f077040b94626bb362fdb0319e77a2086638487273bc733ae81aa87f7961d7485181c08a8e24c1f3180bd2c0a14cba47ea31b728c23887847bb8b0a2015d1b93dac436ca925ffd49ebebbc9f8c18cda35784a37a018f68fe4b51479b51eb5a1a9eb030bfa1124972746193b27bf3a9a937c3d9bd8727333c4be70b5ff9838f9ab5fb23aba54b3ac3a6a3965cc8208614a57116e61439f25265ad0023e38f8c8568c5d24c372f649506351aab814028a82016a2c8fbc8c018dfb0cc8703a18d8238a43a58d68a82b5489a5031a84c5aad81bb6386435c8255041db2df1c891133434c7d09bd276b773a436aa548d4815665f388d65f15426d76fdaa454d675b634d253cb7bc18292717a4720e0fb221231a65ae01b6d311e9332c1df98a6b96c85191753374721135b04d9a65b5f3c35f432235c25cc4f59502deb322378b5ab6733bc581478d00b3fc06fe3e47aae48ce12f02495d82a9c115b0e1291354a074b9232d72b2aa886c082b08c93955559ac28354470b71251f74644f36683a0384abd317fc95a4412d52c56613e3125b7a5a89ceecab59cd480e2d7a15c1273b259156d461bba1a17b2ac30c6a7a97abaa7f0c51908559a10430766712185683541b769e6739ba0b56606266e64a31a94995a02b75a39b0ab8a5a51e718978ef28989a85f49c2aae3877389e34346e1220e463437a62e2df879c529315e31afa85c788928109a13a30ffb7bd29c5d89f67b878946ef39ac4191550a52b75013150e5349229805273a85d404246cc7397194516bb13362029d422a522e237c6776aca512b489408ea9d8b71ba00903a08eb4b548f75b1524cb4d6219799533af29a6adbba33ec07c7056539d3b135695c51af7182f80ca6b6de922d2b2c5ffb34c2da5aadaaab6a4dcb34125af5f186828d35f5ccab6d793a6aa355f9f3351074771be70bfcb07371e2316ba411170344f8c9bb861d754fd61b5fa198f35ecb33da58b3d231d602bc6d3a50e0db380f134513e2cb66655616914870a6c7b7a357f6f6b73dc8c208bab99057b1eb7eb6f00d57813c34acc88b4a353b8308cc2790c4fc6c1338d98a84c6295b0e93dff4e20e74771130bd4be793164992e1b51e46c07fc9cb40f71a8c3d42287012fa224bba234ce4ca619b72a9a5641e610ebb871e5c843f5583d31b7593c28859da3a127764d124352b6a7cc5b87d74ffc22894e05"
+                    + alice,
+            ),
+        ),
+        "the sealed key is keyGen tcId 26's dk, then Alice's secret",
+    );
+    std::test::assert_eq_str(
+        std::hex::encode(dk.encaps_key()),
+        std::hex::encode(ek),
+        "the key's own encapsulation key",
+    );
+
+    // ---- encapsulation: encapsulation tcId 26's ek and m, with Bob's
+    // X25519 secret as the ephemeral
+    let (ct, ss) = std::crypto::hybrid::x25519_mlkem768::encaps_from_seed(
+        std::bytes::concat(
+            hex(
+                "018a1fc1e2bd2c86099ca1558111661dfc88832419cbeb09e5353c0d210fe7b8460807938f694247b9ab59f3024108848586ad27e376fc4abca36a300463015b470e819abd6da451a00ca1a4ca85fdab1c348b0640c03f64225e475957e515c2091c4c7b7c0307662a734cc9c39a6dbf3085a7a671cbc45e4124560d4b9acef99bcbf4364fb59ef725bf7e68c41cc52ddf788ab70c08bcb8723442484bdb4ead3863a3ccc385c83d466aac1920a825c1208384059fac353516cd259cba5bb13f8052ca89c4c8cf032906442d623c3fad02112a176576dc0af3c2b0f52cb33d69178d09ceba52a641c87b21338c66f1b0f8c7a39ce46a4c33047f0a5d0f34b3857461dc073e3b4c8e73e453c8e09f9c2b283d349e304c8d1f4a73b45026b8477e217a0ba28669410b913928ccdb03aefd0c8b4ae5c8c4165e1802c334d68f53f5bfd86aa1ef432e83b8ab34157a27e78237c81ba70c8ed21827fe2849c5271f443218b112b4fec66095b74a64cba9a9c07713fcc646025787182d03589e209a5eb671833bea59f6493fa4643393e34579e88aed44c5bb77c9fd6b8f4e214227f825f8e22135530d94c19ec309509da094f9b3a9272117617132d0f16c7d78bb56145b3bd26be33ac68379a4ef81bf348bc6f4f9178c4a85411b5cebcc02de10c0db133b2b64c96154b4ce48bb77acb130f3005f90810e4a8c02ca81a9178a19d81cd3a120920088b18322962980a0c3767d49a5b29313e8c65875675774f5b34c2a2a03ac2ab11595eae43e1d2c3d5fc753da454cfbca3601aba7a130cff84a6ea82526fda8c2e267a39e054ce43167e3b7a90b6088646c786e0a3c0d4a4e0d24279ca857f0539ede0a2536acbd1fe25db105a174babb2f5b462ef05b4b61818db60d261a95737b0659c376d2589f787a1f5187cea0d44578192829ac8cb9089dd5d95e03388e86600294869a88b8583c49c3013a7a9012997aa31441409a64c611541c3e70b55d28fa83dd4b6d02ab3314724fb2b60b38f5cdb6f647ec067c80697b8bf1b7f0ab8753919d90b24966497d2e46b6952966cfbca43296ba4ed21514f991aef705a39a02efe86d1dc547622c48176716565036ff54923758218ec0872fa0643382a3fe5392cb326b47bcc13d5a16956c93330b44f4345314b5c80adc00e3427ba3a62b39e5579781591f71925c7bbe246a0aae119b1865751feb27d280bd316013002496b9f7929869b308f76cc5590a96f54bb0dac28a323831a251b2e65da3415272e91bb03453b71275beec997318b08c327248208a9d7ba3d8e94d5f31c1f4f0476dc48ad5473fb6662243d71c9939926d6783f774bd7237188b0b585b4315fa209b2e78980ff8586372cb926a0ed97a018ad1c3e0820abbb05d97e6cf7f42b160d874e27037163a629d2b1e84851cee2793720113faf8b79fa3abf232448b71cba6e931120bceaa1363fb678985a20802bc6fb5a2c846ba1c404cbe0a1b9da6c482b00a288df11d47c906aec63281b170e775bc7555a50f49c8cae3698bb372a447242ac22a836cc4519b7b53ba1ec02b583a4320f39a4ee2ac80da994e989c8c88891c22c720c2e700d8a43d859a1c302b58ba31a8c0e0abcbbbb57626cb6aea0f9898c3d99d7754bdaea7c07b21f23b899db09539e4a021",
+            ),
+            hex(alice_pub),
+        ),
+        hex("e6fdbf2bfa64beeac0fc8b546bdf79004a222e0aa372258f1f403246603258de"),
+        hex(bob),
+    ) or {
+        std::test::assert(false, "encaps_from_seed refused");
+        return;
+    };
+    std::test::assert_eq_int(len(ct), 1120, "the ciphertext is 1120 bytes (RFC 10024 § 4.2)");
+    std::test::assert_eq_str(
+        sha(std::bytes::slice(ct, 0, 1088)),
+        "bae62bf4f1e6fbdab0942c3fba15d785e21b7eec37d82ed4bfce24baddc91a70",
+        "encapsulation tcId 26: ML-KEM-768's c first",
+    );
+    std::test::assert_eq_str(
+        std::hex::encode(std::bytes::slice(ct, 1088, 1120)),
+        bob_pub,
+        "then Bob's X25519 public key",
+    );
+    std::test::assert(
+        ss.matches(
+            hex("35ef26ba6059871449db4367b76aac203869e75362f6e6af7864af6e0de22c88" + shared),
+        ),
+        "the secret is ML-KEM-768's k, then X25519's K (§ 4.3)",
+    );
+    std::test::assert(
+        !ss.matches(
+            hex(shared + "35ef26ba6059871449db4367b76aac203869e75362f6e6af7864af6e0de22c88"),
+        ),
+        "in that order",
+    );
+
+    // ---- decapsulation: decapsulation tcId 86's dk and c, with Alice's
+    // secret and Bob's public key
+    let held = std::crypto::hybrid::x25519_mlkem768::DecapsKey {
+        dk: hex(
+            "12776fcb35749636668b26cfc7833d6df343466b50e563bc0bcabd48e153034365f0438001ac92f4085a31679ee414852cd60c75ac8962c089bd4baeb2190a69cb687f291849503be8188dea36b57be0a0e3948764cc3117b6114362c65b1a46c64155fde951469a81ee766195d39bb7b82baee8083133cb12333fbe64cdedfa8cb080c857dba16d307f4d593e795ba855496a8d5c5a4de382f3aa444c758b3a239681218f8911a7cbd578e6624ed45bcf0c43520960a3254a343b1c38a1063f3db546a716c6481bcfe66c3c0f061363369869b06ef661b283f421dc937236946011aa10b2e61403081179970a94ba4be36386ef48a7e879b8cff938a95993d0e81b3606438190690e2b17ebc463471b1a8b593fca540e56e22bd1057588f1266948514cd3966b5b4f80832b121729e9e3c989e142d3750e296532e6273af8e16f286cbe4b129980ca32a6710519fbbd89c318e3043ba79125d8bc0c34e97bea35b92a28b802a6b07f54535491b5ac1458f088a779750a0f2c1c1745cf865515080b46fa6a71f054c73a538d2f8bcd453496ffeb4f5576383547b20431cdbec9c0a699b3efb818b665b0cac6ba3f9b19fb886ef8037ff9c87725c5980ae5a257f9c7bdc8c418c28abf50986e1083dcabcfdf855ae58241ccc88253d40f9e6786d3c195d339af9243017d0739d3526a874b62c6f01f505388284b5e8e3c75527acd7cbc3ff9e6951cab307ce307aed14d8a2132620085ea46c48b66266026862ec970468b1673962722b100d13297614b18390b3994c061a0721d53366b6a079641962985091d58b49300bd91e0306a562bc2122b21f7f4cffa847844f354011bb51e1563999bc50ed8ac19815008960f21563ef4c5c200ab392c10282ad967b43837856c89eb7812bf4a56d63caaa75252b854cf60482b9575123f617301f78226d642af06a9d5d73001bac703e7238ee3aa57949dcfda0ba7575e14a39ccfa5351617c3dab9a0464785a8a69d0dccc479aa5ccdd4a77ccac909342970e4628eb0bbf69b34fb91a0e2f168293b0e6786648d77a8e34a50bd0162bc59af7f062cf08ac7f131948b34597d176ff2fc2eb4192498a0381e02a90c133c32cabdaef6b9bac8562f69c7cb03ce9f4b18e6ab5cf6f19017465a4a2c4758c96d10927bdd8a4cca43079db6cabd87c0ebba1682b7c4242323fbe46a4e366a495bc1b5f0aa4222c78e78b5c3209f038c9c37858276a3cdcf2952461760790777d5855ab8d4579532ae647a1a39ec038ab1a090b9ce77f530e4974553ca3b2acb8d489558af490d6654c77739b6f48857008378f89cc5364b6260f315f3d76e43d03ef322c68d4989de78096c90a2364166dc6c8a4c98b1e051959c69ca3aaa3953817326e7045dc61f66ab0c419abdbc444ff6c72c6d3072ca3aa1412205633524d4a3701fc40477009cc82381419151b6b623ed345f17225fbe355b1c70144f971c39d3ca0fe97d74368d1e817f904214361684564c05f32571ae213caa3577e07248de758fb9016d7a32908e015e2c8c5a3f07b48ac8389f3b39e2ca54761550b5035216e377f3f634dab414f48612196266d3427c88e8687be4410251a42c28749a653e1c577f6808693936c26d4131ae009b95d050841756b1a23a0d4155cc05c5b6041f61b54ae1e58075ec899bc93b7772b9c70a1b61a1b1061bcae2922898a46bad93628f01b4cdaaba8bb5258f06a9ef0abea0b7857c2a72b3952ec32841033aaae7930c9766533024bbf554304e93a5209b8d03914283a450fe275ee4bca7d301628303761a9253bbd40d4ae3add4763de49aa18a16b29840664bb31b1117899fc3564783c348d28a15597f84344bc3d6a3a7b8a71298472aba9a3e07199814804554273e017fa089b61e575067ab9a78617dd7304450e1a975a4895f904c0d76100e64589152426aaba169b3654a156e2d32a46c6398734706df68bba254c295172d69b921645b999e5352f2e260dbda165bdc290af998964b97cfb23f7c2cc91e0a098507cced6b46058c2f111071f9f16226d3648fa3234b2c2a8e97038d5aa3b716189471a95a046d9059239dfaaa1ceba7c7909fc77641ddb2ae574b1b29f7b9258c0a3d632cfb11b52267baf4ac6a64608dc84b6ece9b5e8af9b3b00c451d29a7b4b5b5b5284f38ea30408255ead83f23f3a3ba3895e3e59ce5907c9d646339d9804ff883af588cd5480e37f619be0064fe83ac707323b37a4f7570c08e074b18669c96da2e841a960fb435f82853e7745a3406335518353ea13455128a51011717ca9cd9f29e40344db085437e151fff72a8c0b70af866b6ca309e90abc4d9008939740c163941cac8ad209269ec9c0c9027c8399c254df10b3bb625eedb269b2679f1705ad34ba8b7e8c5c53987a749358ff64f25807f637b4c420a58d71300a9636880d9a35c7b4c9d08ad40691000f570ddb48b9b25c1d6a7872cca8afcaa0bad776127e0ce1df111fc80c369e2aa57b4ae43cc7fdbea960980958af15811f8c0eb8880b7844cdfa16228298e6cec727988580165203e63a7ef7c83ade1c9d3fc7753a423882cb6cd6a2c0db1cb2af30e93ab7d1a0a336542a97b06a349a37f9a2a1b77b58d40c83d693a15a480b296b606861093db905c5d960cae4aad6e251643292c4430aeae3a1c56f16a81f9c4ea4aa6ccf58c8490ae6488087eb17acd71b9c7d4c17276c964e47dd6a74fa33b0b48433e009b3327720deff537e800b5c7a09d3a647982237ef71880fd9a8f57d7684ce52f96516a2228847b5837ead55c6a6671c0240f13508cfca4b63229872ae2bb77245fa7f20bc7285543e0c2a0cc686ba95bc5f2bafc604b8533a0992b8ff9c90cc051679fa79d3fc18fb8766b4b6ac8f936aaebdb6b74d4200a41a1c4649580e5aa7f8b86633642e49b1c14a550c9a7bf8bf2ce0bf03347da106c970974ec4fdf995a411284f6fa6c51f196f6ab9d4cf3946c7abaa57873daf29b1d226e9e51b984b2a9e352441e2ca0c5a2087e703933b4a5b7d728d11ccbed649bc8f52ade00aff0e107b836c9c3b8b1a01c1357100fcd57b0cc352b921986ee82c1cc115926b47c3cd2ac45f8536d43af299c029db74aded39e9e0a7759aacd4b656b91402a38313f916960c1bb3774459cd8eb9fd69c3aef3238d317aab040c01a56651ff9be1585878cc00ed5a0bb80b117ce29c94e835c24505f85816693fb03f010aba77665dc20afc08b95e10e206378059eff82b7a593fb892a46429fc1451e29ce010b5dd3f5403b408990522f7cfa4f35e38548d027759ee18343cdd47cf159b2badd1fc06e776bbb2bb5c433c2296402dea89f1b050fa8ff01d2d7ff24efbc7036cc015c5810443353",
+        ),
+        sk: hex(alice),
+        ek: b"",
+    };
+    let back = std::crypto::hybrid::x25519_mlkem768::decaps(
+        held,
+        hex(
+            "889e8a918b50d0ac92ab75b86d1c9bb527f8996d6010133907b6a5a7ab4e12be0ec454f503dfae5f587fbab550984ce4d056b8b8d0574bdf9ad1656f8045fa31cbae0d33c7e2e9fcb98105d6a2debd57126873d8eec5e51f366a8645f2d690e555a8d65ee7657f02e856adf931f3bef4dc543b6df0dd3dbe780e6d59d4e4da4d06366fc3abcc92e169b8af8ec735f457ac199b9564ad77667e32c7b6653e039b2c7b022488c58aafc6d8920376dc2792e36e18aa28ba68487e9287b883a995a0b12f1d2fef1e079864e834d2214d422853fb96a7f87cc72298f60f267e6c05076ae67f36493033c457d624e888df8b7ba6159d682c5012c61dd63c3cf2a04f0ceb5040c5316c4ea0acc55bba6a25e4fce16b546c47ff7050d691c824c4492e9de6fbf65f38058cb8123b98908a93605b5e624bdd02c983d911e9fa397109998477ec29207da724101bbc2c240ca1f72246fdcabfbb9491f4efe64e30693e16ab4516ba1a603fc335fa30b5aeb66d0485ad9c980f3011a3c411319f35f4060ecc3686534db9c66daa4f2368920185e63c6a40773902dbf19e1ab57ec3a63b048f744d128b3d90623d619bf3a8fd00ff13ed1b8c26964e5533c4fe38486a9b035735591f4f9afa9700772bf30320e9f6360150ef71bdcc997cd82084debc26e32990512c82d7f65839695f5395a1d25ce543022e65b376df36759eda0f81129a6bc1387ea4fe2379b8da56b6a44d53a859fbd2bab8dd3bef50a49a28f1668b053983d727bd744c07e008e9130fb426b9dc9cd34ce9a04cdbdaa5fe0e463575155e2d0342397f97bf1202c3d79264bcddd0e2922b4adc6171669cd6f9ed973ac7f42a68fc250e278d6b55f70820921cf3b3c0d4954c0e8781e69f8af1d351676701946492c205ee65287fd669d4b8924b99ab7c7da77449bab7f14015540d9d594026e779b8209f84357099c0198a0056c2d950f1e1902c7d51566368e977be47b387d35d1a3a75d7d23f434c59c229246a64ff97f55792a37b70827f77226e7fcaef7affcdec44dcc4c44979da47bbcb86a26a8b79e7736fc64a0a9f4ea46feca753e904fa55d55c55e586e2754f83e8a4388758e6e35ab77d0131797450feaf7d0164fbba81175cf75486f0f65b7482be1fdccfbb8315f319bfe35af822a9df460063308c6bdec6aabddf07108d4c616865608f994626b110818091e2e0eb69997461aeed4e2d57bcc02093127d1a7320df9873377f572e7ba23eb5516607c4052168243b80a4fe2f06c1a3915c33ecc4284ff695664e32ef10ba109e84df495c6615316f1784c75948528129cf54e150a3a2ee67117b126c21b7402526df2c2d2bdb27f301cc85b138ede87f28014d6101faf9689a51f0621a1b6a597c4048d5f4489bf237e0c7126fcd0df096036d1995eb9b8404ad304b7dc45f36ab8b1aa376f0a8423cdef848188e4cdd75d5ea219d9b58d93cf6f4e5c275020b7930a86f71807cf624cfd066dd27eb0aa42f7554e8b21bdaa2d02d319de2a45bd90ce5d1"
+                + bob_pub,
+        ),
+    ) or {
+        std::test::assert(false, "decaps refused");
+        return;
+    };
+    std::test::assert(
+        back.matches(
+            hex("b7b86cecd1b330e902fa7f1b444d128ad918270b188c8444d84ffa2c0d72b936" + shared),
+        ),
+        "decapsulation tcId 86: ML-KEM-768's k, then X25519's K",
+    );
+
+    // ---- round trip, and what a tampered ciphertext yields
+    let (ek2, dk2) = std::crypto::hybrid::x25519_mlkem768::keygen() or {
+        std::test::assert(false, "keygen refused");
+        return;
+    };
+    let (ct2, sender) = std::crypto::hybrid::x25519_mlkem768::encaps(ek2) or {
+        std::test::assert(false, "encaps refused");
+        return;
+    };
+    let receiver = std::crypto::hybrid::x25519_mlkem768::decaps(dk2, ct2) or {
+        std::test::assert(false, "decaps refused its own ciphertext");
+        return;
+    };
+    std::test::assert(sender.equals(receiver), "both ends hold one secret");
+    let first = std::bytes::at(ct2, 0) or 0;
+    let tampered = std::bytes::concat(
+        std::bytes::from_int((first + 1) % 256),
+        std::bytes::slice(ct2, 1, 1120),
+    );
+    let other = std::crypto::hybrid::x25519_mlkem768::decaps(dk2, tampered) or {
+        std::test::assert(
+            false,
+            "a tampered ML-KEM ciphertext is not an error (implicit rejection)",
+        );
+        return;
+    };
+    std::test::assert(!other.equals(sender), "and yields a secret the sender does not share");
+
+    // ---- the agreed secret keys a cipher at once
+    let key_a = std::crypto::aead::xchacha20poly1305::derive_key(
+        sender,
+        b"",
+        b"hybrid test v1",
+    ) or {
+        std::test::assert(false, "derive_key refused");
+        return;
+    };
+    let key_b = std::crypto::aead::xchacha20poly1305::derive_key(
+        receiver,
+        b"",
+        b"hybrid test v1",
+    ) or {
+        std::test::assert(false, "derive_key refused");
+        return;
+    };
+    let nonce = hex("000102030405060708090a0b0c0d0e0f1011121314151617");
+    let sealed = std::crypto::aead::xchacha20poly1305::seal(
+        key_a,
+        nonce,
+        b"over the hybrid",
+        b"",
+    ) or b"";
+    let opened = std::crypto::aead::xchacha20poly1305::open(key_b, nonce, sealed, b"") or b"";
+    std::test::assert_eq_str(
+        std::str::from_bytes(opened),
+        "over the hybrid",
+        "a key derived on each end opens the other's message",
+    );
+
+    // ---- refusals
+    let zero32 = hex("0000000000000000000000000000000000000000000000000000000000000000");
+    let small = std::bytes::concat(std::bytes::slice(ek2, 0, 1184), zero32);
+    let refused_small = std::crypto::hybrid::x25519_mlkem768::encaps(small) or {
+        std::test::assert(true, "");
+        (b"", std::crypto::SharedSecret { ss: b"" })
+    };
+    std::test::assert_eq_int(
+        len(refused_small.0),
+        0,
+        "an X25519 key of small order is refused (an all-zero secret)",
+    );
+    let small_ct = std::bytes::concat(std::bytes::slice(ct2, 0, 1088), zero32);
+    let refused_ct = std::crypto::hybrid::x25519_mlkem768::decaps(dk2, small_ct) or {
+        std::crypto::SharedSecret { ss: b"" }
+    };
+    std::test::assert(
+        refused_ct.matches(b""),
+        "a ciphertext whose X25519 key is of small order is refused",
+    );
+    let short = std::crypto::hybrid::x25519_mlkem768::encaps(std::bytes::slice(ek2, 0, 1215)) or {
+        (b"", std::crypto::SharedSecret { ss: b"" })
+    };
+    std::test::assert_eq_int(
+        len(short.0),
+        0,
+        "an encapsulation key that is not 1216 bytes is refused",
+    );
+    let seed95 = std::crypto::hybrid::x25519_mlkem768::keygen_from_seed(
+        std::bytes::slice(
+            hex(
+                "662f991d44c84d2580dd89393968ec2ddd33b905195c3596ec5293cd714f78cb"
+                    + "c843f5583d31b7593c28859da3a127764d124352b6a7cc5b87d74ffc22894e05" + alice,
+            ),
+            0,
+            95,
+        ),
+    ) or {
+        (b"", std::crypto::hybrid::x25519_mlkem768::DecapsKey { dk: b"", sk: b"", ek: b"" })
+    };
+    std::test::assert_eq_int(len(seed95.0), 0, "a seed that is not 96 bytes is refused");
+
+    // ---- Ed25519 + ML-DSA-65
+    let seed = hex(
+        "0000000000000000000000000000000000000000000000000000000000000000"
+            + "0101010101010101010101010101010101010101010101010101010101010101",
+    );
+    let (pk, sk) = std::crypto::hybrid::ed25519_mldsa65::keygen_from_seed(seed) or {
+        std::test::assert(false, "keygen_from_seed refused a 64-byte seed");
+        return;
+    };
+    std::test::assert(
+        std::str::starts_with(pk, "hybrid:"),
+        "the key is hybrid:<ed25519>.<ml-dsa-65>",
+    );
+    std::test::assert_eq_int(len(pk), 7 + 64 + 1 + 3904, "of the halves' lengths in hex");
+    std::test::assert_eq_str(sk.public_key(), pk, "the key's own public key");
+    let message = std::bytes::from_string("a release, signed twice");
+    let zero_rnd = zero32;
+    let sig = std::crypto::hybrid::ed25519_mldsa65::sign_from_seed(sk, message, zero_rnd) or "";
+    let again = std::crypto::hybrid::ed25519_mldsa65::sign_from_seed(sk, message, zero_rnd) or "";
+    std::test::assert_eq_str(sig, again, "deterministic with ML-DSA's rnd of zeros");
+    std::test::assert_eq_int(
+        len(sig),
+        7 + 128 + 1 + 6618,
+        "the signature is hybrid:<64 bytes>.<3309 bytes> in hex",
+    );
+    std::test::assert_eq_str(
+        sha(std::bytes::from_string(pk)),
+        "aea32bce0c3704a736a536f1671750118c00db571c50a2cfb6f296647606b798",
+        "the construction's pinned key (seed 00..00 || 01..01)",
+    );
+    std::test::assert_eq_str(
+        sha(std::bytes::from_string(sig)),
+        "1cfa56318fbeb7024c460532093d116c3270b89ee97b5f819919724b6caf0f1e",
+        "and its pinned signature (rnd 0)",
+    );
+    std::test::assert(
+        std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, sig),
+        "it verifies",
+    );
+    std::test::assert(
+        !std::crypto::hybrid::ed25519_mldsa65::verify(
+            pk,
+            std::bytes::from_string("another release"),
+            sig,
+        ),
+        "not over another message",
+    );
+
+    // each half is the plain algorithm over what the spec names
+    let ed_pk = hex(pk[7..71]);
+    let dsa_pk = hex(pk[72..len(pk)]);
+    let ed_sig = hex(sig[7..135]);
+    let dsa_sig = hex(sig[136..len(sig)]);
+    let ctx_ed = std::bytes::from_string("hale hybrid ed25519-mldsa65 v1: ed25519");
+    let framed = std::bytes::concat(
+        std::bytes::concat(std::bytes::from_int(0), std::bytes::from_int(len(ctx_ed))),
+        std::bytes::concat(ctx_ed, message),
+    );
+    std::test::assert(
+        std::crypto::ed25519_verify(ed_pk, framed, ed_sig),
+        "Ed25519 signs 0 || len(c) || c || message",
+    );
+    std::test::assert(
+        !std::crypto::ed25519_verify(ed_pk, message, ed_sig),
+        "and its half is no plain Ed25519 signature of the message",
+    );
+    let ctx_dsa = std::bytes::from_string("hale hybrid ed25519-mldsa65 v1: ml-dsa-65");
+    std::test::assert(
+        std::crypto::mldsa::verify(
+            std::crypto::mldsa::ParamSet::D65,
+            dsa_pk,
+            message,
+            ctx_dsa,
+            dsa_sig,
+        ),
+        "ML-DSA-65 signs the message under its context",
+    );
+    std::test::assert(
+        !std::crypto::mldsa::verify(
+            std::crypto::mldsa::ParamSet::D65,
+            dsa_pk,
+            message,
+            b"",
+            dsa_sig,
+        ),
+        "and its half is no ML-DSA-65 signature without it",
+    );
+
+    // both halves are required, and the encoding is exact
+    let (pk_other, sk_other) = std::crypto::hybrid::ed25519_mldsa65::keygen_from_seed(
+        hex(
+            "0202020202020202020202020202020202020202020202020202020202020202"
+                + "0303030303030303030303030303030303030303030303030303030303030303",
+        ),
+    ) or {
+        std::test::assert(false, "keygen_from_seed refused");
+        return;
+    };
+    let other_sig = std::crypto::hybrid::ed25519_mldsa65::sign_from_seed(
+        sk_other,
+        message,
+        zero_rnd,
+    ) or "";
+    let mixed = sig[0..136] + other_sig[136..len(other_sig)];
+    std::test::assert(
+        !std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, mixed),
+        "an ML-DSA half by another key fails, the Ed25519 half good",
+    );
+    let mixed2 = other_sig[0..136] + sig[136..len(sig)];
+    std::test::assert(
+        !std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, mixed2),
+        "an Ed25519 half by another key fails, the ML-DSA half good",
+    );
+    std::test::assert(
+        !std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, std::str::upper(sig)),
+        "uppercase hex is not the encoding",
+    );
+    std::test::assert(
+        !std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, sig + "0"),
+        "nor is a longer string",
+    );
+    std::test::assert(
+        !std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, "hybrid." + sig[7..len(sig)]),
+        "nor another prefix",
+    );
+    std::test::assert(
+        !std::crypto::hybrid::ed25519_mldsa65::verify(pk_other, message, sig),
+        "nor another key",
+    );
+
+    // hedged signing differs each time, and verifies
+    let h1 = std::crypto::hybrid::ed25519_mldsa65::sign(sk, message) or "";
+    let h2 = std::crypto::hybrid::ed25519_mldsa65::sign(sk, message) or "";
+    std::test::assert(h1 != h2, "hedged signatures differ");
+    std::test::assert(
+        std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, h1)
+            && std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, h2),
+        "and both verify",
+    );
+    std::test::assert(
+        sk.matches(
+            std::bytes::concat(
+                std::bytes::concat(
+                    hex("0000000000000000000000000000000000000000000000000000000000000000"),
+                    ed_pk,
+                ),
+                b"",
+            ),
+        ) == false,
+        "matches wants both secret halves",
+    );
+    let bad_seed = std::crypto::hybrid::ed25519_mldsa65::keygen_from_seed(
+        hex("0000000000000000000000000000000000000000000000000000000000000000"),
+    ) or {
+        ("", sk_other)
+    };
+    std::test::assert_eq_str(bad_seed.0, "", "a seed that is not 64 bytes is refused");
+}

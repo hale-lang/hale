@@ -1786,9 +1786,11 @@ crates/hale-codegen/tests/ws3_nested_if_tail.rs#4 f21fbc665a9c2254
 crates/hale-codegen/tests/ws3_nested_if_tail.rs#5 f21fbc665a9c2254
 crates/hale-stdlib/hl/api_client.hl 36ae064bec55aa33
 crates/hale-stdlib/hl/api_rpc.hl b632fb1a78833763
+crates/hale-stdlib/hl/crypto_lms.hl f0b519daf630d7d1
 crates/hale-stdlib/hl/crypto_monocypher.hl 3e864463f167f65f
 crates/hale-stdlib/hl/crypto_pqc.hl fdaee41fa8f57328
 crates/hale-stdlib/hl/crypto_sha256.hl b68948b7c74811dd
+crates/hale-stdlib/hl/crypto_slhdsa.hl c02edb9612fa9638
 crates/hale-stdlib/hl/io_tls.hl 4b8c2a99e348878a
 crates/hale-stdlib/hl/law.hl 5c26d41736ae0271
 crates/hale-stdlib/hl/observe.hl 2eacbac67dc5596b
