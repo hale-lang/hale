@@ -170,10 +170,10 @@ locus PqRecord {
         authors: Authors = Authors { };
         sigs: Authors = Authors { };
         dialling: Bool = false;
-        // whether a held row names the record's key, and whether one
-        // declares its composite key: how its own rows are signed next
-        keyed: Bool = false;
-        hybrid: Bool = false;
+        // the record's keys as the rows held establish them
+        // (`record_keys_step`): how its own rows are signed next, and what
+        // its readers verify them under
+        keys: RecordKeys = RecordKeys { };
     }
     dissolve() { self.conn.close(); }
     fn scope(record: String) {
@@ -255,20 +255,25 @@ locus PqRecord {
                 prev: std::json::find_string_field(line, "prev"),
                 digest: std::json::find_string_field(line, "digest")
             });
-            self.authors.push(std::json::find_string_field(line, "author"));
-            self.sigs.push(std::json::find_string_field(line, "sig"));
-            let kind = std::json::find_string_field(line, "kind");
-            if kind == "record.genesis" || kind == "record.key" {
-                let body = std::json::find_string_field(line, "body");
-                if len(std::json::find_string_field(body, "key")) > 0 { self.keyed = true; }
-                if len(declared_hybrid(body)) > 0 { self.hybrid = true; }
-            }
+            let author = std::json::find_string_field(line, "author");
+            let sig = std::json::find_string_field(line, "sig");
+            self.authors.push(author);
+            self.sigs.push(sig);
+            self.keys = record_keys_step(
+                self.keys,
+                seq,
+                std::json::find_string_field(line, "kind"),
+                std::json::find_string_field(line, "body"),
+                author,
+                std::json::find_string_field(line, "digest"),
+                sig,
+            );
         }
     }
     // Whether the record's own next row is signed `ed25519:`: it names a key
-    // and declares no composite one yet. A record that names no key yet is
-    // being born, and is signed with the composite from its first row.
-    fn signs_classical() -> Bool { return self.keyed && !self.hybrid; }
+    // and no composite one is established yet. A record that names no key
+    // yet is being born, and is signed with the composite from its first row.
+    fn signs_classical() -> Bool { return keys_sign_classical(self.keys); }
     fn revision() -> Int { return self.rows.len(); }
     fn head() -> String {
         if self.rows.len() == 0 { return "genesis"; }
@@ -589,8 +594,9 @@ locus RecordJournal {
             let start = self.store.head();
             let mut prev = start;
             // a declaration in the batch signs the rows after it with the
-            // composite, as a held one does
-            let mut classical = self.store.signs_classical();
+            // composite, as a held one does: the batch's rows go through the
+            // same rule as the rows held
+            let mut keys = self.store.keys;
             let b = std::json::Builder { };
             b.begin_array();
             let mut i = 0;
@@ -603,13 +609,10 @@ locus RecordJournal {
                 b.string_field("entity", row.entity);
                 b.string_field("body", row.body);
                 b.string_field("author", author);
-                b.string_field("sig", self.signer.sign(author, digest, classical));
+                let sig = self.signer.sign(author, digest, keys_sign_classical(keys));
+                b.string_field("sig", sig);
                 b.end_object();
-                if (row.kind == "record.key" || row.kind == "record.genesis")
-                    && len(declared_hybrid(row.body)) > 0
-                {
-                    classical = false;
-                }
+                keys = record_keys_step(keys, rev + i, row.kind, row.body, author, digest, sig);
                 prev = digest;
                 i = i + 1;
             }
@@ -733,12 +736,11 @@ locus MemoryReceipts {
 
 // ---- the record's own key and the people it admits -------------------------
 
-// The record's keys, as its rows state them:
-// - `key`, the `key` of the last `record.genesis` or `record.key` row
-//   (`init` writes one): the Ed25519 key, hex;
-// - `hybrid`, the composite key (spec/crypto.md § Hybrids) the last of
-//   them declares (`declared_hybrid`), and `hybrid_at`, the seq of the
-//   first that declares one (-1: none).
+// The record's keys, as its rows establish them (`record_keys_step`, row by
+// row, oldest first):
+// - `key`, the Ed25519 key, hex;
+// - `hybrid`, the composite key (spec/crypto.md § Hybrids), and
+//   `hybrid_at`, the seq of the row that first established one (-1: none).
 // A new record's birth declares its composite key in its first `record.key`
 // row; an older record's is appended by `hale dna upgrade`
 // (`declare_hybrid_key`), signed `ed25519:` like every row before it. An
@@ -751,24 +753,62 @@ type RecordKeys {
     hybrid_at: Int = -1;
 }
 
-@bounded_by(j)
-fn record_keys(j: RecordJournal) -> RecordKeys {
-    let mut out = RecordKeys { };
-    let mut i = 0;
-    while i < j.revision() {
-        let e = j.read(i);
-        if e.kind == "record.genesis" || e.kind == "record.key" {
-            let k = std::json::find_string_field(e.body, "key");
-            if len(k) > 0 { out.key = k; }
-            let h = declared_hybrid(e.body);
-            if len(h) > 0 {
-                out.hybrid = h;
-                if out.hybrid_at < 0 { out.hybrid_at = i; }
-            }
+// Whether the record's own next row is signed `ed25519:` under `keys`.
+fn keys_sign_classical(keys: RecordKeys) -> Bool {
+    return len(keys.key) > 0 && keys.hybrid_at < 0;
+}
+
+// `keys` after row `seq` (`kind`, `body`, written by `author`, with `digest`
+// and `sig`). Readers (`record_keys`) and the writer (`PqRecord.load`, and a
+// batch's rows) both go through this one rule:
+// - only a `record.genesis` or `record.key` row moves the keys;
+// - a record that names no key yet is being born: the first row naming one
+//   counts as it stands, its `key` and the composite key it declares
+//   (`declared_hybrid`);
+// - after that a key row counts only when it is the organism's (no person
+//   author), names the Ed25519 key already established, and its signature
+//   is the record's under the keys established before it (`record_signed`:
+//   `ed25519:` under the Ed25519 key while no composite key is established,
+//   `hybrid:` under the established composite key); such a row may declare
+//   the composite key. An unsigned row, a person's, one signed by another
+//   key or one naming another key moves nothing: the Ed25519 key is the
+//   one the record was born with.
+fn record_keys_step(
+    keys: RecordKeys,
+    seq: Int,
+    kind: String,
+    body: String,
+    author: String,
+    digest: String,
+    sig: String
+) -> RecordKeys {
+    if kind != "record.genesis" && kind != "record.key" { return keys; }
+    let k = std::json::find_string_field(body, "key");
+    let h = declared_hybrid(body);
+    let mut out = keys;
+    if len(keys.key) == 0 {
+        if len(k) > 0 { out.key = k; }
+        if len(h) > 0 {
+            out.hybrid = h;
+            if out.hybrid_at < 0 { out.hybrid_at = seq; }
         }
-        i = i + 1;
+        return out;
+    }
+    if k != keys.key || person_author(author) || !record_signed(keys, seq, digest, sig) {
+        return keys;
+    }
+    if len(h) > 0 {
+        out.hybrid = h;
+        if out.hybrid_at < 0 { out.hybrid_at = seq; }
     }
     return out;
+}
+
+// The record's keys as its rows establish them (`record_keys_step`), from
+// the rows the journal holds.
+fn record_keys(j: RecordJournal) -> RecordKeys {
+    if j.revision() == 0 { return RecordKeys { }; }
+    return j.store.keys;
 }
 
 // The record's public key, as its rows state it: the Ed25519 key
@@ -797,9 +837,10 @@ fn record_signed(keys: RecordKeys, i: Int, digest: String, sig: String) -> Bool 
 // the organism ("dna") and signed `ed25519:` under the key the record
 // already names, so the declaration stands on the record's trust. Every row
 // of the record's own after it is signed with the composite. "kept" when
-// the record declares one already, "declared" when it does now, else why
-// not (a record that names no key, or another key than the vault's, is
-// left as it is).
+// the record has established one already (a declaration that does not
+// count, unsigned or signed by another key, is not one), "declared" when it
+// does now, else why not (a record that names no key, or another key than
+// the vault's, is left as it is).
 fn declare_hybrid_key(j: RecordJournal, org: String) -> String {
     let keys = record_keys(j);
     if keys.hybrid_at >= 0 { return "kept"; }
@@ -815,6 +856,9 @@ fn declare_hybrid_key(j: RecordJournal, org: String) -> String {
     if len(body) == 0 { return "the record's composite key could not be made"; }
     let r = j.append_as(j.revision(), "record.key", "record", body, "dna", false);
     if !r.ok { return "memory refused the record's key (" + r.error + "): " + j.last_error(); }
+    if record_keys(j).hybrid_at < 0 {
+        return "the declaration was appended, but does not count (its signature is not the record's key's)";
+    }
     return "declared";
 }
 

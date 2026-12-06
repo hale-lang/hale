@@ -196,10 +196,21 @@ once, and the receiver keeps one in memory whenever it arrived; a
 delivery that cannot reach the peer records nothing and says to deliver
 again; **authorship** — every envelope is signed
 with the sending record's own key, and a receiver admits one only under
-a connection that pinned that key, or pinned the Ed25519 key that is
+a connection that holds that key, or holds the Ed25519 key that is
 its Ed25519 half (the sender's record took up the composite key after
-the connection was made; a connection that pinned a composite key never
-admits an Ed25519 one); **the disclosure scope** is the
+the connection was made; a connection that holds a composite key never
+admits an Ed25519 one). A sender signs for the peer as the connection
+holds the peer's key: with the composite once it holds the peer's
+composite key, and twice while it holds only its Ed25519 key — an
+`ed25519:` `sig` under `key`, which an older toolchain admits under the
+exact key it pinned, and a `hybrid:` `hybrid_sig` under `hybrid_key`,
+from which a receiver on this toolchain takes the composite key (both
+must hold). When a connection that holds a peer's Ed25519 key admits a
+line from it signed with the composite key whose Ed25519 half that is,
+the record appends `connection.peer_key {peer, peer_key}` (`handoff
+accept`, `handoff sync`); the connection holds that composite key from
+then on, and only a key that answers the one it holds moves it, so it
+never goes back to the Ed25519 key; **the disclosure scope** is the
 connection's classes, checked before anything is delivered and again
 before anything is admitted; **settlement only on the receiver's
 acceptance** — the origin's task moves to `transfer_accepted` when the
@@ -456,16 +467,29 @@ sync.
   (in the vault as `dna-exchange-<schema>`, never leaving the
   credential) over `hale-dna-row` + NUL + the digest: the Ed25519 +
   ML-DSA-65 composite (`hybrid:<ed25519 hex>.<ml-dsa-65 hex>`,
-  spec/crypto.md § Hybrids) once the record's key rows declare its
-  composite key (a `record.key` row whose `hybrid` is a composite key
-  with `key` as its Ed25519 half), and `ed25519:<hex>` before. A new
-  record declares it at birth, so all of its rows are composite. A
-  record born before the composite declares it at `hale dna
-  upgrade`: one `record.key {key, hybrid}` row,
-  appended by `dna` and signed `ed25519:` by the key the record already
-  names. An `ed25519:` row of the organism's verifies under the
-  record's Ed25519 key when it is at or before the first row declaring
-  the composite key, forever; one after it is refused (unverified,
+  spec/crypto.md § Hybrids) once the record's key rows establish its
+  composite key, and `ed25519:<hex>` before. **The keys a record's
+  rows establish**, oldest row first: the first `record.genesis` or
+  `record.key` row naming a key, while the record names none, counts
+  as it stands (its `key`, and its `hybrid` when that is a composite
+  key whose Ed25519 half is `key`). After it, a key row counts only
+  when it is written by the organism (no person author), names the
+  Ed25519 key already established, and is signed as the record's own
+  rows are under the keys established before it (`ed25519:` by the
+  Ed25519 key while no composite key is, `hybrid:` by the composite
+  key once one is); such a row may declare the composite key. An
+  unsigned row, a person's, one signed by another key or one naming
+  another key moves nothing, so a declaration nobody holding the
+  record's key wrote changes neither which rows verify nor how the
+  writer signs. Readers and the writer hold the record to this one
+  rule (`record_keys_step`). A new record declares the composite key
+  at birth, so all of its rows are composite. A record born before the
+  composite declares it at `hale dna upgrade`: one `record.key {key,
+  hybrid}` row, appended by `dna` and signed `ed25519:` by the key the
+  record already names, unless a declaration that counts is there
+  already. An `ed25519:` row of the organism's verifies under the
+  record's Ed25519 key when it is at or before the row that
+  established the composite key, forever; one after it is refused (unverified,
   admitted nowhere a verified signature is required, and never written
   by the toolchain); a `hybrid:` row verifies under the record's
   composite key, both halves. The two keys are one secret's: the
@@ -734,12 +758,17 @@ sync.
   separate record, and a connection is its only path; nothing selective
   leaves a record by sync.
   - **The card.** Every record publishes a card on its nerves:
-    `{identity, genome, key}` — its identity, its genome's root commit
-    and the key its envelopes are signed with, the record's composite
-    key (`hybrid:<ed25519 hex>.<ml-dsa-65 hex>`; an older toolchain's
-    card names its Ed25519 key, hex, and its envelopes are
-    `ed25519:`) — signed by that key, the one message of
-    `exchange.<org>.card` in its exchange
+    `{identity, genome, key, hybrid}` — its identity, its genome's root
+    commit, its Ed25519 key (hex) and its composite key
+    (`hybrid:<ed25519 hex>.<ml-dsa-65 hex>`) — signed twice: the line
+    carries `key` and an `ed25519:` `sig`, as an older toolchain's card
+    did and an older toolchain reads it (pinning the Ed25519 key), then
+    `hybrid_key` and a `hybrid:` `hybrid_sig` over the same text. A
+    reader on this toolchain requires both signatures to hold, under keys
+    that belong together (the composite key's Ed25519 half is `key`),
+    and pins the composite key; a card an older toolchain published
+    (`{identity, genome, key}`, `ed25519:` alone) pins its Ed25519 key.
+    It is the one message of `exchange.<org>.card` in its exchange
     stream (`DNA_<ID>_EXCHANGE` over `exchange.<org>.>`). `hale dna
     nerves migrate` creates the stream, its inbox consumer (`exchange`,
     over `exchange.<org>.in.>`) and the card, purging the one before.
@@ -747,7 +776,7 @@ sync.
     drawn by the graft and `upgrade` like the organism's other secrets:
     the Ed25519 half's seed is its SHA-256, ML-DSA-65's ξ an HMAC of it
     (**The record**). It signs through
-    `std::secret::Credential.sign_hybrid`, so neither the secret nor a
+    `std::secret::Credential.sign_hybrid` and `sign_ed25519`, so neither the secret nor a
     seed leaves the vault's credential. The record is the signer
     (a record-to-record act); the person who acted is named in the
     envelope.
@@ -838,8 +867,9 @@ sync.
     through `exchange_keep` (insert-only; memory schema 9), and
     acknowledged; anything else is acknowledged and refused. An envelope
     claiming a record this one has a live connection to, signed with any
-    key but the one that connection pinned (or the composite key whose
-    Ed25519 half it pinned), is acknowledged and dropped
+    key but the one that connection holds (or the composite key whose
+    Ed25519 half it holds; a line signed twice is signed with its
+    composite key), is acknowledged and dropped
     unkept, and the drain says so on stderr; one from a record not yet
     connected is kept beside any other claiming the same id, so a
     forgery never takes the place of the sender's own envelope, and only

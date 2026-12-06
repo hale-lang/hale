@@ -62,7 +62,7 @@ locus MemoryExchange {
         let a = db::Args { };
         a.add(r.id);
         a.add(r.sender);
-        a.add(exchange_signer(std::json::find_string_field(r.line, "key")));
+        a.add(exchange_signer(line_key(r.line)));
         a.add(r.kind);
         a.add(r.entity);
         a.add(r.line);
