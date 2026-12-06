@@ -96,6 +96,25 @@ pub const SHA256_SOURCE: &str = include_str!("../hl/crypto_sha256.hl");
 /// (`hale_types::rpc_expand`), and a program that uses none of them
 /// carries none of it.
 pub const PQC_SOURCE: &str = include_str!("../hl/crypto_pqc.hl");
+
+/// spec/crypto.md's hybrids (`crypto_hybrid.hl`, F.67): the X25519MLKEM768
+/// key encapsulation of RFC 10024 and the Ed25519 + ML-DSA-65 composite
+/// signature, over the primitives `crypto_pqc.hl` and
+/// `crypto_monocypher.hl` stand on. Appended only to a program that names
+/// `std::crypto::hybrid` (with those two files).
+pub const HYBRID_SOURCE: &str = include_str!("../hl/crypto_hybrid.hl");
+
+/// spec/crypto.md's LMS and HSS verification (`crypto_lms.hl`, F.67, RFC
+/// 8554 and SP 800-208): Hale over SHA-256, appended only to a program
+/// that names `std::crypto::lms`.
+pub const LMS_SOURCE: &str = include_str!("../hl/crypto_lms.hl");
+/// spec/crypto.md's SLH-DSA (`crypto_slhdsa.hl`): `std::crypto::slhdsa`,
+/// its parameter sets and the sealed locus that holds its signing key.
+/// Every stdlib declaration is lowered into every program, so it is
+/// appended only to a program that names `std::crypto::slhdsa`
+/// (`hale_types::rpc_expand`), and a program that uses none of it carries
+/// none of it.
+pub const SLHDSA_SOURCE: &str = include_str!("../hl/crypto_slhdsa.hl");
 /// spec/crypto.md's authenticated encryption, BLAKE2b, key derivations
 /// and X25519 with their sealed keys (`crypto_monocypher.hl`, F.68).
 /// Every stdlib declaration is lowered into every program, so it is
@@ -551,6 +570,31 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "crypto", "mldsa", "sign"], "__std_crypto_mldsa_sign"),
     (&["std", "crypto", "mldsa", "sign_from_seed"], "__std_crypto_mldsa_sign_from_seed"),
     (&["std", "crypto", "mldsa", "verify"], "__std_crypto_mldsa_verify"),
+    // spec/crypto.md's hybrids (crypto_hybrid.hl, appended on demand)
+    (&["std", "crypto", "hybrid", "x25519_mlkem768", "DecapsKey"], "__StdCryptoHybridX25519Mlkem768DecapsKey"),
+    (&["std", "crypto", "hybrid", "x25519_mlkem768", "keygen"], "__std_crypto_hybrid_kem_keygen"),
+    (&["std", "crypto", "hybrid", "x25519_mlkem768", "keygen_from_seed"], "__std_crypto_hybrid_kem_keygen_from_seed"),
+    (&["std", "crypto", "hybrid", "x25519_mlkem768", "encaps"], "__std_crypto_hybrid_kem_encaps"),
+    (&["std", "crypto", "hybrid", "x25519_mlkem768", "encaps_from_seed"], "__std_crypto_hybrid_kem_encaps_from_seed"),
+    (&["std", "crypto", "hybrid", "x25519_mlkem768", "decaps"], "__std_crypto_hybrid_kem_decaps"),
+    (&["std", "crypto", "hybrid", "ed25519_mldsa65", "SigningKey"], "__StdCryptoHybridEd25519Mldsa65SigningKey"),
+    (&["std", "crypto", "hybrid", "ed25519_mldsa65", "keygen"], "__std_crypto_hybrid_sig_keygen"),
+    (&["std", "crypto", "hybrid", "ed25519_mldsa65", "keygen_from_seed"], "__std_crypto_hybrid_sig_keygen_from_seed"),
+    (&["std", "crypto", "hybrid", "ed25519_mldsa65", "sign"], "__std_crypto_hybrid_sig_sign"),
+    (&["std", "crypto", "hybrid", "ed25519_mldsa65", "sign_from_seed"], "__std_crypto_hybrid_sig_sign_from_seed"),
+    (&["std", "crypto", "hybrid", "ed25519_mldsa65", "verify"], "__std_crypto_hybrid_sig_verify"),
+    // LMS / HSS verification (crypto_lms.hl, appended on demand)
+    (&["std", "crypto", "lms", "verify"], "__std_crypto_lms_verify"),
+    (&["std", "crypto", "lms", "hss_verify"], "__std_crypto_lms_hss_verify"),
+    // std::crypto::slhdsa (crypto_slhdsa.hl, appended on demand): SLH-DSA
+    // with its parameter sets and sealed signing key.
+    (&["std", "crypto", "slhdsa", "ParamSet"], "__StdCryptoSlhdsaParamSet"),
+    (&["std", "crypto", "slhdsa", "SigningKey"], "__StdCryptoSlhdsaSigningKey"),
+    (&["std", "crypto", "slhdsa", "keygen"], "__std_crypto_slhdsa_keygen"),
+    (&["std", "crypto", "slhdsa", "keygen_from_seed"], "__std_crypto_slhdsa_keygen_from_seed"),
+    (&["std", "crypto", "slhdsa", "sign"], "__std_crypto_slhdsa_sign"),
+    (&["std", "crypto", "slhdsa", "sign_from_seed"], "__std_crypto_slhdsa_sign_from_seed"),
+    (&["std", "crypto", "slhdsa", "verify"], "__std_crypto_slhdsa_verify"),
     // spec/crypto.md (crypto_monocypher.hl, appended on demand): BLAKE2b,
     // HKDF-SHA256, Argon2id, the sealed shared secret, X25519 and
     // XChaCha20-Poly1305.

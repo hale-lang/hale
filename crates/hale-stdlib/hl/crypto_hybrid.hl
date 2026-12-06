@@ -1,0 +1,412 @@
+// std::crypto's hybrids (spec/crypto.md § Hybrids, F.67): a classical
+// algorithm and a post-quantum one used together, so a result stands
+// while either holds.
+//
+// - `std::crypto::hybrid::x25519_mlkem768`: the key encapsulation of
+//   RFC 10024's X25519MLKEM768 (TLS 1.3's hybrid group), so an
+//   application's exchange is the one its TLS makes: the encapsulation
+//   key is ML-KEM-768's followed by X25519's, the ciphertext ML-KEM's
+//   followed by the X25519 ephemeral key, and the 64-byte shared secret
+//   ML-KEM's followed by X25519's.
+// - `std::crypto::hybrid::ed25519_mldsa65`: a composite signature, Ed25519
+//   and ML-DSA-65 over one message, each under its own context, both
+//   required to verify; key and signature are `hybrid:<ed25519 hex>.<ml-dsa
+//   hex>`.
+//
+// This file is appended only to a program that names
+// `std::crypto::hybrid` (with `crypto_pqc.hl` and `crypto_monocypher.hl`,
+// whose sealed shared secret its exchange answers). It calls the
+// primitives directly: `__mlkem_*`, `__mldsa_*`, `__x25519*` and
+// `ed25519_*`.
+
+/// ML-KEM-768's parameter set as the primitives take it.
+fn __std_crypto_hybrid_mlkem768() -> Bytes {
+    return std::u64::to_le_bytes(std::u64::from_int(768));
+}
+
+/// ML-DSA-65's parameter set as the primitives take it.
+fn __std_crypto_hybrid_mldsa65() -> Bytes {
+    return std::u64::to_le_bytes(std::u64::from_int(65));
+}
+
+/// Equal in time that depends on the lengths alone.
+fn __std_crypto_hybrid_ct_eq(a: Bytes, b: Bytes) -> Bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    let mut d = 0;
+    let mut i = 0;
+    while i < len(a) {
+        let x = std::bytes::at(a, i) or 0;
+        let y = std::bytes::at(b, i) or 0;
+        d = d | (x ^ y);
+        i = i + 1;
+    }
+    return d == 0;
+}
+
+/// Whether a 32-byte X25519 result is all zeros (a peer key of small
+/// order, RFC 7748 § 6.1, which TLS 1.3 refuses, RFC 8446 § 7.4.2),
+/// ORing every byte so the time does not depend on the secret.
+fn __std_crypto_hybrid_all_zero(b: Bytes) -> Bool {
+    let mut d = 0;
+    let mut i = 0;
+    while i < len(b) {
+        d = d | (std::bytes::at(b, i) or 0);
+        i = i + 1;
+    }
+    return d == 0;
+}
+
+// ---- X25519MLKEM768 ---------------------------------------------------------
+
+/// The decapsulation key of an X25519MLKEM768 exchange, sealed: ML-KEM-768's
+/// decapsulation key and the X25519 secret key, read only by its own
+/// methods. `keygen` / `keygen_from_seed` make one; a literal
+/// `DecapsKey { dk, sk, ek }` imports one a program already holds.
+@sealed locus __StdCryptoHybridX25519Mlkem768DecapsKey {
+    params {
+        dk: Bytes = b"";
+        sk: Bytes = b"";
+        ek: Bytes = b"";
+    }
+
+    /// The 1216-byte encapsulation key it answers (public).
+    fn encaps_key() -> Bytes {
+        return self.ek;
+    }
+
+    /// Whether `candidate` is this key's encoding, ML-KEM-768's 2400-byte
+    /// decapsulation key followed by the 32-byte X25519 secret, compared
+    /// in constant time.
+    @effects(is: { secret_use })
+    fn matches(candidate: Bytes) -> Bool {
+        return __std_crypto_hybrid_ct_eq(std::bytes::concat(self.dk, self.sk), candidate);
+    }
+
+    /// The 64-byte shared secret `ct` carries, or `b""` when it is refused
+    /// (a ciphertext of the wrong length, a key that fails ML-KEM's check,
+    /// or an X25519 key of small order).
+    @effects(is: { secret_use })
+    fn __decaps(ct: Bytes) -> Bytes {
+        if len(ct) != 1120 {
+            return b"";
+        }
+        let k = std::crypto::__mlkem_decaps(
+            __std_crypto_hybrid_mlkem768(),
+            self.dk,
+            std::bytes::slice(ct, 0, 1088),
+        );
+        let x = std::crypto::__x25519(self.sk, std::bytes::slice(ct, 1088, 1120));
+        if len(k) != 32 || len(x) != 32 || __std_crypto_hybrid_all_zero(x) {
+            return b"";
+        }
+        return std::bytes::concat(k, x);
+    }
+}
+
+/// `(ek, dk)` of a 96-byte seed: ML-KEM-768's `d || z` (64 bytes, FIPS 203
+/// ML-KEM.KeyGen_internal) followed by the X25519 secret key (32 bytes).
+/// `ek` is the 1216-byte encapsulation key, ML-KEM-768's (1184) followed
+/// by X25519's (32), as RFC 10024 § 4.1 lays the client's share out. A
+/// seed of another length is `CryptoError { kind: "hybrid_keygen" }`.
+fn __std_crypto_hybrid_kem_keygen_from_seed(
+    seed: Bytes
+) -> (Bytes, __StdCryptoHybridX25519Mlkem768DecapsKey) fallible(CryptoError) {
+    if len(seed) != 96 {
+        fail CryptoError { kind: "hybrid_keygen", detail: "the seed is not 96 bytes" };
+    }
+    let pair = std::crypto::__mlkem_keygen(
+        __std_crypto_hybrid_mlkem768(),
+        std::bytes::slice(seed, 0, 64),
+    );
+    let sk = std::bytes::slice(seed, 64, 96);
+    let pk = std::crypto::__x25519_public_key(sk);
+    if len(pair) != 1184 + 2400 || len(pk) != 32 {
+        fail CryptoError { kind: "hybrid_keygen", detail: "the key pair could not be made" };
+    }
+    let ek = std::bytes::concat(std::bytes::slice(pair, 0, 1184), pk);
+    return (
+        ek,
+        __StdCryptoHybridX25519Mlkem768DecapsKey {
+            dk: std::bytes::slice(pair, 1184, len(pair)),
+            sk: sk,
+            ek: ek,
+        }
+    );
+}
+
+/// `(ek, dk)` of a fresh seed drawn from `std::os::getrandom`.
+fn __std_crypto_hybrid_kem_keygen() -> (
+    Bytes,
+    __StdCryptoHybridX25519Mlkem768DecapsKey
+) fallible(CryptoError) {
+    let seed = std::os::getrandom(96) or {
+        fail CryptoError { kind: "hybrid_keygen", detail: "no randomness (getrandom failed)" };
+    };
+    return __std_crypto_hybrid_kem_keygen_from_seed(seed) or raise;
+}
+
+/// `(ct, ss)` for the holder of `ek`, from the 32-byte ML-KEM message `m`
+/// and the 32-byte X25519 ephemeral secret `eph` (the known-answer tests'
+/// form: both must be fresh randomness otherwise). `ct` is the 1120-byte
+/// ciphertext, ML-KEM-768's (1088) followed by the X25519 ephemeral key
+/// (32), as RFC 10024 § 4.2 lays the server's share out; `ss` is the
+/// 64-byte secret, ML-KEM-768's followed by X25519's (§ 4.3), sealed.
+/// An `ek` that is not 1216 bytes or fails FIPS 203's modulus check, an
+/// X25519 key of small order, or an `m` or `eph` that is not 32 bytes is
+/// `CryptoError { kind: "hybrid_encaps" }`.
+fn __std_crypto_hybrid_kem_encaps_from_seed(
+    ek: Bytes,
+    m: Bytes,
+    eph: Bytes
+) -> (Bytes, __StdCryptoSharedSecret) fallible(CryptoError) {
+    if len(ek) != 1216 || len(m) != 32 || len(eph) != 32 {
+        fail CryptoError {
+            kind: "hybrid_encaps",
+            detail: "the encapsulation key is not 1216 bytes, or the randomness is not 32 bytes",
+        };
+    }
+    let out = std::crypto::__mlkem_encaps(
+        __std_crypto_hybrid_mlkem768(),
+        std::bytes::slice(ek, 0, 1184),
+        m,
+    );
+    if len(out) != 1088 + 32 {
+        fail CryptoError {
+            kind: "hybrid_encaps",
+            detail: "the ML-KEM-768 encapsulation key fails the FIPS 203 modulus check",
+        };
+    }
+    let peer = std::bytes::slice(ek, 1184, 1216);
+    let x = std::crypto::__x25519(eph, peer);
+    let epk = std::crypto::__x25519_public_key(eph);
+    if len(x) != 32 || len(epk) != 32 || __std_crypto_hybrid_all_zero(x) {
+        fail CryptoError {
+            kind: "hybrid_encaps",
+            detail: "the X25519 key is of small order (an all-zero shared secret)",
+        };
+    }
+    return (
+        std::bytes::concat(std::bytes::slice(out, 0, 1088), epk),
+        __StdCryptoSharedSecret { ss: std::bytes::concat(std::bytes::slice(out, 1088, 1120), x) }
+    );
+}
+
+/// `(ct, ss)` for the holder of `ek`, drawing its randomness from
+/// `std::os::getrandom`.
+fn __std_crypto_hybrid_kem_encaps(
+    ek: Bytes
+) -> (Bytes, __StdCryptoSharedSecret) fallible(CryptoError) {
+    let r = std::os::getrandom(64) or {
+        fail CryptoError { kind: "hybrid_encaps", detail: "no randomness (getrandom failed)" };
+    };
+    return __std_crypto_hybrid_kem_encaps_from_seed(
+        ek,
+        std::bytes::slice(r, 0, 32),
+        std::bytes::slice(r, 32, 64),
+    ) or raise;
+}
+
+/// The 64-byte secret `ct` carries for `dk`, sealed. As with ML-KEM, a
+/// ciphertext not made for this key yields a secret its sender does not
+/// share; a ciphertext that is not 1120 bytes or whose X25519 key is of
+/// small order is `CryptoError { kind: "hybrid_decaps" }`.
+fn __std_crypto_hybrid_kem_decaps(
+    dk: __StdCryptoHybridX25519Mlkem768DecapsKey,
+    ct: Bytes
+) -> __StdCryptoSharedSecret fallible(CryptoError) {
+    let ss = dk.__decaps(ct);
+    if len(ss) != 64 {
+        fail CryptoError {
+            kind: "hybrid_decaps",
+            detail: "the ciphertext is not 1120 bytes, the key fails the FIPS 203 hash check, or the X25519 key is of small order",
+        };
+    }
+    return __StdCryptoSharedSecret { ss: ss };
+}
+
+// ---- Ed25519 + ML-DSA-65 ----------------------------------------------------
+
+/// The context ML-DSA-65 signs under (FIPS 204 § 5.2).
+fn __std_crypto_hybrid_ctx_mldsa() -> Bytes {
+    return std::bytes::from_string("hale hybrid ed25519-mldsa65 v1: ml-dsa-65");
+}
+
+/// What Ed25519 signs: `0x00 || len(ctx) || ctx || message`, FIPS 204
+/// § 5.2's framing of a context, under a context of its own, so neither
+/// half verifies as the other's or as a plain signature of the message.
+fn __std_crypto_hybrid_ed_message(message: Bytes) -> Bytes {
+    let ctx = std::bytes::from_string("hale hybrid ed25519-mldsa65 v1: ed25519");
+    return std::bytes::concat(
+        std::bytes::concat(std::bytes::from_int(0), std::bytes::from_int(len(ctx))),
+        std::bytes::concat(ctx, message),
+    );
+}
+
+/// `hybrid:<a hex>.<b hex>`.
+fn __std_crypto_hybrid_text(a: Bytes, b: Bytes) -> String {
+    return "hybrid:" + std::hex::encode(a) + "." + std::hex::encode(b);
+}
+
+/// The two halves of `hybrid:<a hex>.<b hex>` when `text` is exactly that,
+/// in lowercase hex, with halves of `na` and `nb` bytes; `(b"", b"")`
+/// otherwise.
+fn __std_crypto_hybrid_parse(text: String, na: Int, nb: Int) -> (Bytes, Bytes) {
+    let size = 7 + 2 * na + 1 + 2 * nb;
+    if len(text) != size || !std::str::starts_with(text, "hybrid:") {
+        return (b"", b"");
+    }
+    let ah = text[7..(7 + 2 * na)];
+    let dot = text[(7 + 2 * na)..(8 + 2 * na)];
+    let bh = text[(8 + 2 * na)..size];
+    if dot != "." {
+        return (b"", b"");
+    }
+    let a = std::hex::decode(ah) or b"";
+    let b = std::hex::decode(bh) or b"";
+    if len(a) != na || len(b) != nb || std::hex::encode(a) != ah || std::hex::encode(b) != bh {
+        return (b"", b"");
+    }
+    return (a, b);
+}
+
+/// An Ed25519 + ML-DSA-65 signing key, sealed: the 64-byte Ed25519 secret
+/// key and ML-DSA-65's 4032-byte signing key, read only by its own
+/// methods. `keygen` / `keygen_from_seed` make one; a literal
+/// `SigningKey { ed, dsa, pk }` imports one a program already holds.
+@sealed locus __StdCryptoHybridEd25519Mldsa65SigningKey {
+    params {
+        ed: Bytes = b"";
+        dsa: Bytes = b"";
+        pk: String = "";
+    }
+
+    /// The public key it verifies under: `hybrid:<ed25519 hex>.<ml-dsa-65
+    /// hex>` (public).
+    fn public_key() -> String {
+        return self.pk;
+    }
+
+    /// Whether `candidate` is this key's encoding, the Ed25519 secret key
+    /// followed by ML-DSA-65's, compared in constant time.
+    @effects(is: { secret_use })
+    fn matches(candidate: Bytes) -> Bool {
+        return __std_crypto_hybrid_ct_eq(std::bytes::concat(self.ed, self.dsa), candidate);
+    }
+
+    /// The composite signature of `message` over ML-DSA's 32 bytes `rnd`,
+    /// or `""` when an input is refused.
+    @effects(is: { secret_use })
+    fn __sign(message: Bytes, rnd: Bytes) -> String {
+        let e = std::crypto::ed25519_sign(self.ed, __std_crypto_hybrid_ed_message(message)) or b"";
+        let d = std::crypto::__mldsa_sign(
+            __std_crypto_hybrid_mldsa65(),
+            self.dsa,
+            message,
+            __std_crypto_hybrid_ctx_mldsa(),
+            rnd,
+        );
+        if len(e) != 64 || len(d) != 3309 {
+            return "";
+        }
+        return __std_crypto_hybrid_text(e, d);
+    }
+}
+
+/// `(pk, sk)` of a 64-byte seed: the Ed25519 seed (32 bytes, RFC 8032)
+/// followed by ML-DSA-65's xi (32 bytes, FIPS 204 ML-DSA.KeyGen_internal).
+/// `pk` is `hybrid:<ed25519 public hex>.<ml-dsa-65 public hex>`. A seed of
+/// another length is `CryptoError { kind: "hybrid_keygen" }`.
+fn __std_crypto_hybrid_sig_keygen_from_seed(
+    seed: Bytes
+) -> (String, __StdCryptoHybridEd25519Mldsa65SigningKey) fallible(CryptoError) {
+    if len(seed) != 64 {
+        fail CryptoError { kind: "hybrid_keygen", detail: "the seed is not 64 bytes" };
+    }
+    let (epk, esk) = std::crypto::ed25519_keypair(std::bytes::slice(seed, 0, 32)) or raise;
+    let pair = std::crypto::__mldsa_keygen(
+        __std_crypto_hybrid_mldsa65(),
+        std::bytes::slice(seed, 32, 64),
+    );
+    if len(pair) != 1952 + 4032 {
+        fail CryptoError { kind: "hybrid_keygen", detail: "the key pair could not be made" };
+    }
+    let pk = __std_crypto_hybrid_text(epk, std::bytes::slice(pair, 0, 1952));
+    return (
+        pk,
+        __StdCryptoHybridEd25519Mldsa65SigningKey {
+            ed: esk,
+            dsa: std::bytes::slice(pair, 1952, len(pair)),
+            pk: pk,
+        }
+    );
+}
+
+/// `(pk, sk)` of a fresh seed drawn from `std::os::getrandom`.
+fn __std_crypto_hybrid_sig_keygen() -> (
+    String,
+    __StdCryptoHybridEd25519Mldsa65SigningKey
+) fallible(CryptoError) {
+    let seed = std::os::getrandom(64) or {
+        fail CryptoError { kind: "hybrid_keygen", detail: "no randomness (getrandom failed)" };
+    };
+    return __std_crypto_hybrid_sig_keygen_from_seed(seed) or raise;
+}
+
+/// The composite signature of `message` with ML-DSA's signing randomness
+/// `rnd` (32 bytes; 32 zero bytes is FIPS 204's deterministic variant):
+/// `hybrid:<ed25519 hex>.<ml-dsa-65 hex>`, Ed25519 over
+/// `0x00 || len(c) || c || message` with `c` = "hale hybrid
+/// ed25519-mldsa65 v1: ed25519", and ML-DSA-65 over `message` under the
+/// context "hale hybrid ed25519-mldsa65 v1: ml-dsa-65". A key that is
+/// not its lengths or an `rnd` that is not 32 bytes is
+/// `CryptoError { kind: "hybrid_sign" }`.
+fn __std_crypto_hybrid_sig_sign_from_seed(
+    sk: __StdCryptoHybridEd25519Mldsa65SigningKey,
+    message: Bytes,
+    rnd: Bytes
+) -> String fallible(CryptoError) {
+    let sig = sk.__sign(message, rnd);
+    if len(sig) == 0 {
+        fail CryptoError {
+            kind: "hybrid_sign",
+            detail: "the key is not an Ed25519 + ML-DSA-65 key, or the randomness is not 32 bytes",
+        };
+    }
+    return sig;
+}
+
+/// The composite signature of `message`, hedged: ML-DSA's randomness is
+/// drawn from `std::os::getrandom`.
+fn __std_crypto_hybrid_sig_sign(
+    sk: __StdCryptoHybridEd25519Mldsa65SigningKey,
+    message: Bytes
+) -> String fallible(CryptoError) {
+    let rnd = std::os::getrandom(32) or {
+        fail CryptoError { kind: "hybrid_sign", detail: "no randomness (getrandom failed)" };
+    };
+    return __std_crypto_hybrid_sig_sign_from_seed(sk, message, rnd) or raise;
+}
+
+/// Whether `signature` is `pk`'s over `message`: both halves must verify,
+/// each under its own context. A key or signature not exactly
+/// `hybrid:<lowercase hex>.<lowercase hex>` of the halves' lengths is
+/// `false`, never an error.
+fn __std_crypto_hybrid_sig_verify(pk: String, message: Bytes, signature: String) -> Bool {
+    let (epk, dpk) = __std_crypto_hybrid_parse(pk, 32, 1952);
+    let (es, ds) = __std_crypto_hybrid_parse(signature, 64, 3309);
+    if len(epk) == 0 || len(es) == 0 {
+        return false;
+    }
+    let ed = std::crypto::ed25519_verify(epk, __std_crypto_hybrid_ed_message(message), es);
+    let verdict = std::crypto::__mldsa_verify(
+        __std_crypto_hybrid_mldsa65(),
+        dpk,
+        message,
+        __std_crypto_hybrid_ctx_mldsa(),
+        ds,
+    );
+    let dsa = len(verdict) == 1 && (std::bytes::read_u8(verdict, 0) or 0) == 1;
+    return ed && dsa;
+}

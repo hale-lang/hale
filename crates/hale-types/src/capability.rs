@@ -1083,6 +1083,10 @@ const WASM_PQC: Behaviour = std_wasm_reject(
     "ML-KEM and ML-DSA are PQClean's C, not built or tested for wasm32 yet",
     "key establishment and signing on the host, through an `@ffi(\"js\")` host import",
 );
+const WASM_SLHDSA: Behaviour = std_wasm_reject(
+    "SLH-DSA is slhdsa-c's C, which is not built or tested for the freestanding wasm runtime yet",
+    "signing and verification on the host, through an `@ffi(\"js\")` host import",
+);
 const WASM_SOCKOPT: Behaviour = std_wasm_reject(
     "socket options are syscalls the browser sandbox does not have",
     "(no sockets in the browser)",
@@ -1109,6 +1113,9 @@ pub const BEHAVIOURS: &[BehaviourRow] = &[
     std_ns("io::h2", STD_NATIVE, STD_NATIVE, WASM_H2),
     std_ns("crypto::mlkem", STD_NATIVE, STD_NATIVE, WASM_PQC),
     std_ns("crypto::mldsa", STD_NATIVE, STD_NATIVE, WASM_PQC),
+    std_ns("crypto::hybrid::x25519_mlkem768", STD_NATIVE, STD_NATIVE, WASM_PQC),
+    std_ns("crypto::hybrid::ed25519_mldsa65", STD_NATIVE, STD_NATIVE, WASM_PQC),
+    std_ns("crypto::slhdsa", STD_NATIVE, STD_NATIVE, WASM_SLHDSA),
     std_ns("io::stdin", STD_NATIVE, STD_NATIVE, WASM_STDIO),
     std_ns("io::stdout", STD_NATIVE, STD_NATIVE, WASM_STDIO),
     std_ns("term", STD_NATIVE, STD_NATIVE, WASM_TERM),
@@ -1124,6 +1131,7 @@ pub const BEHAVIOURS: &[BehaviourRow] = &[
     std_ns("crypto", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("crypto::Profile", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("crypto::aead::xchacha20poly1305", STD_NATIVE, STD_NATIVE, STD_WASM),
+    std_ns("crypto::lms", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("crypto::x25519", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("decimal", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("diag", STD_NATIVE, STD_NATIVE, STD_WASM),

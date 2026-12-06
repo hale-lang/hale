@@ -55,6 +55,10 @@ fn target_wasm_rejects_posix_stdlib() {
             "let _ = std::crypto::mldsa::verify(std::crypto::mldsa::ParamSet::D65, b\"\", b\"\", b\"\", b\"\");",
             "std::crypto::mldsa::verify",
         ),
+        (
+            "let _ = std::crypto::slhdsa::verify(std::crypto::slhdsa::ParamSet::Sha2_128s, b\"\", b\"\", b\"\", b\"\");",
+            "std::crypto::slhdsa::verify",
+        ),
     ];
     for (call, path) in cases {
         let src = format!("target wasm {{ }}\nfn main() {{ {} }}", call);

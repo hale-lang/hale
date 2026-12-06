@@ -716,10 +716,15 @@ row	~.acc	Acc	main	inherited
 
 == crates/hale-stdlib/hl/api_rpc.hl#9e5c2eab
 
+== crates/hale-stdlib/hl/crypto_lms.hl#69105932
+
 == crates/hale-stdlib/hl/crypto_monocypher.hl#8cf78d1d
 dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
 
 == crates/hale-stdlib/hl/crypto_pqc.hl#6a1cb3c2
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
+
+== crates/hale-stdlib/hl/crypto_slhdsa.hl#e8f64b5d
 dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
 
 == crates/hale-stdlib/hl/observe.hl#eae399b6
@@ -8841,6 +8846,13 @@ row	App@literal1	App	main	default
 row	~	Board	main	default
 row	~.w	Worker	main	inherited
 
+== tests/hale/crypto_hybrid_test.hl
+row	__StdCryptoHybridX25519Mlkem768DecapsKey@main1	__StdCryptoHybridX25519Mlkem768DecapsKey	main	default
+row	__StdCryptoHybridX25519Mlkem768DecapsKey@main5	__StdCryptoHybridX25519Mlkem768DecapsKey	main	default
+row	__StdCryptoSharedSecret@main2	__StdCryptoSharedSecret	main	default
+row	__StdCryptoSharedSecret@main3	__StdCryptoSharedSecret	main	default
+row	__StdCryptoSharedSecret@main4	__StdCryptoSharedSecret	main	default
+
 == tests/hale/crypto_kdf_test.hl
 row	__StdCryptoSharedSecret@main1	__StdCryptoSharedSecret	main	default
 
@@ -8858,6 +8870,9 @@ row	__StdCryptoSha256@main1	__StdCryptoSha256	main	default
 row	__StdCryptoSha256@main2	__StdCryptoSha256	main	default
 row	__StdCryptoSha256@main3	__StdCryptoSha256	main	default
 shared	dynamic	sites in the seed #49573352
+
+== tests/hale/crypto_slhdsa_test.hl
+dynamic	__StdCryptoSlhdsaSigningKey	on main	in the seed
 
 == tests/hale/crypto_x25519_test.hl
 row	__StdCryptoSharedSecret@main1	__StdCryptoSharedSecret	main	default

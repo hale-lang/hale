@@ -4313,6 +4313,31 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
+        // SLH-DSA (FIPS 205), slhdsa-c (`slhdsa_runtime`): linked only
+        // into a program that still calls one of these after the
+        // pipeline. Bytes in, Bytes out, as ML-DSA's: the first argument
+        // is the parameter set's number (FIPS 205 Table 2's SHA2 row: 1
+        // 128s, 2 128f, 5 256s) as one 64-bit little-endian integer; a
+        // result is empty when an input is refused, and `verify`'s is one
+        // byte (1: it verifies).
+        // declare ptr @lotus_slhdsa_keygen(ptr set, ptr seed3n)
+        self.module.add_function(
+            "lotus_slhdsa_keygen",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_slhdsa_sign(ptr set, ptr sk, ptr msg, ptr ctx, ptr addrnd)
+        self.module.add_function(
+            "lotus_slhdsa_sign",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_slhdsa_verify(ptr set, ptr pk, ptr msg, ptr ctx, ptr sig)
+        self.module.add_function(
+            "lotus_slhdsa_verify",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
         // XChaCha20-Poly1305, BLAKE2b, Argon2id and X25519 (Monocypher;
         // `monocypher_runtime`, spec/crypto.md): linked only into a
         // program that still calls one of these after the pipeline. Every
