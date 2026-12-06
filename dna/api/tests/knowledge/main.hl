@@ -67,7 +67,11 @@ fn seed(root: String, count: Int, saturated: Bool) {
     while i < count {
         let id = f.knowledge(
             "Knowledge " + to_string(i),
-            if saturated { filler(i, 4096 + (i * 977) % 4097) } else { "Recorded knowledge " + to_string(i) },
+            if saturated {
+                filler(i, 4096 + (i * 977) % 4097)
+            } else {
+                "Recorded knowledge " + to_string(i)
+            },
             "org/finance",
             "",
             true,
@@ -237,7 +241,8 @@ fn main() {
         "owned browser fixture root",
     );
     if action == "seed" {
-        let saturated = std::env::arg_or(4, "") == "saturated" || std::env::arg_or(5, "") == "saturated";
+        let saturated = std::env::arg_or(4, "") == "saturated"
+            || std::env::arg_or(5, "") == "saturated";
         seed(root, std::str::parse_int(std::env::arg_or(3, "3")) or 3, saturated);
     }
     else if action == "advance"
