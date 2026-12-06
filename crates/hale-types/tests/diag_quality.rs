@@ -1212,4 +1212,19 @@ fn a_program_cannot_call_a_stdlib_locus_s_own_method() {
         "a program's own `__` method is its own; got: {:?}",
         ds
     );
+    // ownership is the declaration's, never the spelling: a program's locus
+    // named like the stdlib's keeps its own `__` methods (#2308 review)
+    let named_like = r#"
+        locus __StdWorkshopCounter {
+            params { n: Int = 3; }
+            fn __count() -> Int { return self.n; }
+        }
+        fn main() { let c = __StdWorkshopCounter { }; println(c.__count()); }
+    "#;
+    let ds = diags(named_like);
+    assert!(
+        !ds.iter().any(|m| m.contains("standard library's own method")),
+        "a program's locus spelled like the stdlib's is the program's; got: {:?}",
+        ds
+    );
 }
