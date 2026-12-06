@@ -114,7 +114,10 @@ CMD ["sh", "-c", "mkdir -p /dist && cp -v /out/* /dist/ && echo '--- dist ---' &
 # Stage 3 — smoketest: CLEAN image with NO llvm-18-dev
 # =============================================================
 # ACCEPTANCE TEST. A fresh ubuntu:26.04 that installs ONLY the inherent
-# runtime deps (clang + openssl + certs + libc dev) and NOT `llvm-18-dev`.
+# runtime deps (clang + openssl + zlib + certs + libc dev) and NOT
+# `llvm-18-dev`. zlib1g-dev is named: every program's runtime compiles
+# lotus_compress.c (#include <zlib.h>), and nothing else here brings the
+# header (the stage failed without it on 24.04 as well).
 # It extracts the tarball and runs `hale run hello.hl`, proving the binary
 # launches AND compiles+runs a program WITHOUT the LLVM 18 dev stack.
 #
@@ -126,7 +129,7 @@ FROM ubuntu:26.04 AS smoketest
 ARG TARGET=x86_64-unknown-linux-gnu
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      clang-18 libssl-dev libc6-dev ca-certificates \
+      clang-18 libssl-dev zlib1g-dev libc6-dev ca-certificates \
     && ln -s /usr/bin/clang-18 /usr/bin/clang \
     && rm -rf /var/lib/apt/lists/*
 
