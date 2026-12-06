@@ -1224,8 +1224,12 @@ sync.
   `hale dna head` (or, from a checkout, `dna/face/start.sh`) starts the **stub provider** (`dna/oidc`: the
   discovery document, a JWKS, an authorization endpoint that signs in
   `local-sub`, and a token endpoint that exchanges a code or mints for a
-  subject, every ID token ES256 under its published test key) and signs
-  the person running it in as `local-sub`, mapped to `$USER`. Under
+  subject; its JWKS publishes a P-256 key and an ML-DSA-65 key, and a
+  fixture's stub signs every ID token ML-DSA-65 under its published test
+  key unless asked for ES256, while the provider a launch starts signs
+  ES256 under the key made for the launch and publishes no ML-DSA-65
+  key) and signs the person running it in as `local-sub`, mapped to
+  `$USER`. Under
   `oidc` a head serves nothing without a verified token: `/api/*`
   answers 401, `/` redirects to `/auth/login`. A session comes from OpenID Connect's
   authorization-code flow against `dna.oidc.issuer` (https, or plain
@@ -1243,12 +1247,21 @@ sync.
   (`dna.oidc.client`, its secret the vault's `oidc-client-<client>`,
   revealed on the one line that builds the token request,
   `dna.oidc.redirect` as the callback, else the head's own
-  `/auth/callback`). **Every ID token is verified**: its ES256
-  signature under a key of the issuer's JWKS — the head reads the
-  discovery document and its `jwks_uri` once, at start, and does not
-  start without them; an RS256 token is refused, the standard library
-  verifying ES256 only (`es256_refusal`) — then `claims_refusal` checks
-  the issuer, the client among the audience, the expiry and the nonce.
+  `/auth/callback`). **Every ID token is verified**: its signature
+  under a key of the issuer's JWKS — the head reads the discovery
+  document and its `jwks_uri` once, at start, and does not start
+  without them or without a signing key it can use (`jwks_keys`: a
+  `kty` EC, `crv` P-256 key, or a `kty` AKP, `alg` ML-DSA-65 key whose
+  `pub` is the 1952-byte FIPS 204 public key, each with no `use` or
+  `use` `sig`). The token's `alg` is `ES256` (the 64-byte r‖s) or
+  `ML-DSA-65` (RFC 9964's JOSE name: pure ML-DSA.Sign over the JWS
+  signing input under the empty context, the 3309-byte signature
+  base64url), and it verifies only under a key of that algorithm: the
+  one its `kid` names, or, with no `kid`, the issuer's one key of that
+  algorithm; a `kid` naming a key of the other algorithm is refused,
+  never tried, and `none`, RS256 and every other `alg` are refused
+  (`jws_refusal`) — then `claims_refusal` checks the issuer, the client
+  among the audience, the expiry and the nonce.
   A caller that is not a browser presents its ID token as
   `Authorization: Bearer`, checked the same way without a nonce
   (`bearer_refusal`). A command reaches the head's surface (`HeadCommands`) over its
@@ -1286,7 +1299,9 @@ sync.
   the habitat's declared address) is anyone's who can bind its port**, so
   its key is pinned: a head under
   a loopback issuer does not start without `dna.oidc.key` (the issuer's
-  SubjectPublicKeyInfo) and trusts that key alone. In local mode the stub
+  SubjectPublicKeyInfo, base64 — RFC 5480's for a P-256 key, RFC 9881's
+  `id-ml-dsa-65` for an ML-DSA-65 key; several, space-separated, pin
+  each) and trusts those keys alone. In local mode the stub
   signs under a key made for the launch, its client secret is the
   vault's `oidc-client-<client>`, which the stub and the head each read
   there (never the environment or argv), the face pins the key into a project it
@@ -1304,11 +1319,11 @@ sync.
   secret the vault's entry `oidc-service-<id>` (`std::secret`'s
   `vault:` source; the entry is the secret's exact bytes, no trailing
   newline), read at every ask and refused when there is none — with an
-  ES256 token whose subject is the client id and whose audience is the
-  issuer's relying party. A token verifies only in that shape (ES256,
-  `aud` the head's client): an identity provider whose
-  `client_credentials` tokens are RS256, or name another audience, is
-  not supported. The record maps it by `git config --local --add
+  ID token, signed as its others are, whose subject is the client id and
+  whose audience is the issuer's relying party. A token verifies only in
+  that shape (ES256 or ML-DSA-65, `aud` the head's client): an identity
+  provider whose `client_credentials` tokens are RS256, or name another
+  audience, is not supported. The record maps it by `git config --local --add
   dna.oidc.service "<subject>=<service>"`. A subject is a person or a
   service, never both: the face refuses a bearer whose subject the
   record maps as a member (a person signs in, and a service's token

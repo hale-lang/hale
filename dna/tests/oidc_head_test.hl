@@ -147,7 +147,7 @@ main locus App {
         let identity = git.identity();
         // the graph says who holds what: no local trust, alice at agent, bob nowhere
         let cfg = "sh\n-c\ncd \"$1\" && git config --local --unset-all dna.trust; git config --local dna.principal oidc && git config --local dna.oidc.issuer \"$2\" && git config --local dna.oidc.client dna-local && git config --local --add dna.oidc.member alice-sub=alice && git config --local --add dna.oidc.member bob-sub=bob && git config --local --add dna.oidc.member carol-sub=carol && git config --local --add dna.oidc.member alice2-sub=alice && git config --local --add dna.oidc.service alice2-sub=robot && git config --local dna.oidc.key \"$3\"\nsh\n"
-            + repo + "\n" + self.issuer + "\n" + oidc::STUB_SPKI;
+            + repo + "\n" + self.issuer + "\n" + oidc::stub_pin();
         std::test::assert_eq_int(dna::run_tool(cfg).code, 0, "the record's OIDC configuration");
         let as_alice = dna::RecordJournal { repo: repo, author: "alice" };
         std::test::assert(
@@ -256,6 +256,22 @@ main locus App {
             "the head describes the claim to alice, by her token's subject: " + described.stdout
                 + "\nthe head's log:\n" + (std::io::fs::read_file(repo + "/.hale/head.log") or ""),
         );
+        // the head verifies both algorithms the stub signs: alice's token
+        // above is ML-DSA-65, the stub's default; an ES256 one of hers too
+        std::test::assert(
+            std::str::contains(
+                dna::b64url_text(alice_token[0..std::str::index_of(alice_token, ".")]),
+                "\"alg\":\"ML-DSA-65\"",
+            ),
+            "the stub signs ML-DSA-65 by default",
+        );
+        let alice_es256 = oidc::stub_es256_token(self.issuer, "dna-local", "alice-sub", "", 600);
+        let described_es = describe(commands, alice_es256);
+        std::test::assert(
+            status_of(described_es) == "200"
+                && std::str::contains(described_es.stdout, "\"name\":\"oidc:alice-sub\""),
+            "an ES256 bearer still verifies: " + described_es.stdout,
+        );
         // the reads' server relays a caller's line to the commands port under
         // the caller's own bearer, which the exposure verifies: the same slice
         let relay = "http://127.0.0.1:" + to_string(port) + "/api/hale/v1/applications/" + identity
@@ -296,6 +312,17 @@ main locus App {
         std::test::assert(
             status_of(bad) == "401" && std::str::contains(bad.stdout, "signature"),
             "a token the issuer did not sign is refused: " + bad.stdout,
+        );
+        // an ML-DSA-65 signature with one byte changed: refused, saying why
+        let sig_at = last_of(alice_token, ".") + 1;
+        let first = alice_token[sig_at..(sig_at + 1)];
+        let flipped = alice_token[0..sig_at] + (if first == "A" { "B" } else { "A" })
+            + alice_token[(sig_at + 1)..len(alice_token)];
+        let flipped_call = post(commands, claimed, claim, flipped);
+        std::test::assert(
+            status_of(flipped_call) == "401"
+                && std::str::contains(flipped_call.stdout, "signature"),
+            "an ML-DSA-65 token with a changed signature is refused: " + flipped_call.stdout,
         );
         // ---- a subject no one maps: refused
         let stranger = post(
@@ -380,6 +407,13 @@ main locus App {
         );
         let token = std::json::find_string_field(issued.stdout, "id_token");
         std::test::assert(len(token) > 0, "the stub mints an ID token: " + issued.stdout);
+        std::test::assert(
+            std::str::contains(
+                dna::b64url_text(token[0..std::str::index_of(token, ".")]),
+                "ML-DSA-65",
+            ),
+            "the token endpoint's token is ML-DSA-65",
+        );
         // bob holds no position: his description lists him no claim, and the
         // row refuses it, naming the role it requires
         let bobs = post(

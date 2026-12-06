@@ -364,7 +364,7 @@ The table below lists environment variables set by operators; internal child-pro
 | `dna.oidc.member` | `<subject>=<name>` mapping from OIDC `sub` claim to a person in the record (multi-valued). |
 | `dna.oidc.service` | `<subject>=<service>` mapping from OIDC `sub` claim to a read-only service principal (multi-valued). |
 | `dna.oidc.board` | Comma-separated member names authorized to act with `board` authority. |
-| `dna.oidc.key` | Base64 `SubjectPublicKeyInfo` pinned signing key required for loopback OIDC issuers. |
+| `dna.oidc.key` | Pinned signing keys required for loopback OIDC issuers: base64 `SubjectPublicKeyInfo`s (P-256 or ML-DSA-65), space-separated. |
 | `dna.github.board` | Comma-separated logins whose reviews at the forge carry `board` authority (the repository is the forge allocation's, `hale habitat forge`). |
 
 ---
