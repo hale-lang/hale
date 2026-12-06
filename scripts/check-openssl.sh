@@ -127,7 +127,10 @@ check_binary() {
     if is_openssl <<<"$needed"; then
       fail "$bin loads OpenSSL dynamically, so it runs with the machine's (3.0 on Ubuntu 24.04): link it statically against scripts/openssl-static.sh's (OPENSSL_STATIC=1 OPENSSL_DIR=<prefix>); it needs: $(tr '\n' ' ' <<<"$needed")"
     fi
-    if [ ${#LIBPATH[@]} -gt 0 ]; then
+    # a library path the caller named is the tree's only source, even
+    # when it names no directory that exists (an empty or mistyped
+    # --sysroot): the host's libraries never stand in for the target's
+    if [ "$PATHS_GIVEN" = 1 ]; then
       # shellcheck disable=SC2046 # one NEEDED name per word
       walk_tree "$bin" "$machine" $(tr '\n' ' ' <<<"$needed")
       linkage="needs $(tr '\n' ' ' <<<"$needed" | sed 's/ *$//'), none of them OpenSSL through the library path"
@@ -323,6 +326,7 @@ STUB
               "binary native-ldd-clean-3.5.8 pass" "binary native-ldd-ssl-3.5.8 fail" \
               "binary native-ldd-notfound-3.5.8 fail" "binary native-ldd-fails-3.5.8 fail" \
               "binary foreign-no-libpath-3.5.8 fail" \
+              "binary native-ldd-clean-3.5.8 fail emptyroot" \
               "binary needs-libssl-3.5.8 fail" "binary aarch64-needs-libcrypto-3.5.8 fail" \
               "binary not-elf-3.5.8 fail" "binary only-version-3.5.8 fail" \
               "binary unreadable-3.5.8 fail" "binary missing-3.5.8 fail" \
@@ -334,6 +338,9 @@ STUB
     subject=$2 want=$3 args=()
     [ "$1" = binary ] && subject="$dir/$2"
     [ "${4:-}" = lib ] && args=(--libpath "$dir/lib")
+    # an empty sysroot: nothing to resolve against, and no falling back
+    # to the host's ldd (#2313 review)
+    [ "${4:-}" = emptyroot ] && mkdir -p "$dir/emptyroot" && args=(--sysroot "$dir/emptyroot")
     # root reads a file whatever its mode
     if [ "$2" = unreadable-3.5.8 ] && [ -r "$subject" ]; then
       echo "self-test: $2 not run (this user reads it anyway)"
@@ -351,10 +358,12 @@ case "${1:-}" in
   binary)
     shift
     LIBPATH=()
+    PATHS_GIVEN=0
     while [ $# -gt 1 ]; do
       case "$1" in
-        --libpath) LIBPATH+=("${2:?--libpath needs a directory}"); shift 2 ;;
+        --libpath) PATHS_GIVEN=1; LIBPATH+=("${2:?--libpath needs a directory}"); shift 2 ;;
         --sysroot)
+          PATHS_GIVEN=1
           for d in "${2:?--sysroot needs a directory}"/{lib,lib64,usr/lib,usr/lib64} \
                    "$2"/lib/*-linux-gnu* "$2"/usr/lib/*-linux-gnu*; do
             if [ -d "$d" ]; then LIBPATH+=("$d"); fi
