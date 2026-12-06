@@ -508,6 +508,7 @@ locus __StdHttpBodyReader {
             self.req.url.port,
             self.is_tls,
             __http_left_ms(self.deadline),
+            self.req.ca_file,
         ) or {
             failure = __http_connect_detail(err, self.timeout_ms);
                 -1
@@ -698,6 +699,7 @@ fn __http_sse_request(req: std::http::ClientRequest) -> std::http::ClientRequest
         headers: headers,
         body: req.body,
         follow_redirects: req.follow_redirects,
+        ca_file: req.ca_file,
     };
 }
 
