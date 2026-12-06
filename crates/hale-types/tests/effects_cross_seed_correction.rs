@@ -329,6 +329,7 @@ fn api() {
         WorkflowRead::row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         WorkflowRead::usage  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         allocation_links  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        allocation_of_row  does={syscall,block,env,alloc}
         applied_at  does={syscall,block,env,alloc}
         applies_dir  does={syscall,block,env,alloc}
         board_write  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -397,8 +398,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        2018,
-        2018,
+        2022,
+        2022,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -560,8 +561,10 @@ fn host() {
         forge_kind  does={syscall,block,env,alloc}
         forge_name  does={syscall,block,env,alloc}
         forge_token_slot  does={syscall,block,env,alloc}
-        forgejo_exec  does={syscall,block,env,alloc}
+        forgejo_exec  does={syscall,block,time,env,alloc,stdio}
         forgejo_healthy  does={syscall,block,time,env,alloc}
+        forgejo_up  does={syscall,block,time,env,alloc,secret_use,stdio}
+        forgejo_user  does={syscall,block,time,env,alloc,secret_use,stdio}
         forget_allocation_items  does={syscall,block,env,alloc}
         forget_newest_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         forget_organism_slots  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -588,6 +591,8 @@ fn host() {
         git_config_all  does={syscall,block,env,alloc}
         habitat_address  does={syscall,block,alloc}
         habitat_apply_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        habitat_forge_personas_verb  does={syscall,block,time,env,alloc,secret_use,stdio}
+        habitat_forge_provision_verb  does={syscall,block,time,env,alloc,secret_use,stdio}
         habitat_forget_unrecorded_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_teardown_run_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         heart_handover_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -630,8 +635,9 @@ fn host() {
         ownership_graph_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ownership_note  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         peer_exchange_key  does={syscall,block,alloc}
+        persona_ensure  does={syscall,block,time,env,alloc,secret_use,stdio}
         persona_grant  does={syscall,block,env,alloc,secret_use}
-        persona_remove  does={syscall,block,env,alloc}
+        persona_remove  does={syscall,block,time,env,alloc,stdio}
         postgres_secrets_path  does={syscall,block,env,alloc}
         practice_candidates  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         profile_name  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
