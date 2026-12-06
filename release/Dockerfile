@@ -18,18 +18,26 @@
 #   - `clang` on PATH  — codegen recompiles the embedded C runtime and
 #     links every build via `Command::new("clang")` (codegen.rs:1606).
 #   - OpenSSL dev       — the embedded TLS runtime #includes
-#     <openssl/ssl.h> and codegen always links `-lssl -lcrypto`.
+#     <openssl/ssl.h> and codegen always links `-lssl -lcrypto`: a
+#     program links the OpenSSL of the machine that builds it (3.5 or
+#     later for hybrid post-quantum key exchange).
 #   - libc dev + crt objects for the final link.
 # The `smoketest` stage documents exactly this minimal runtime set.
 #
-# Base is ubuntu:24.04 (noble): the only common base that carries
-# llvm-18 / clang-18 in stock apt (no apt.llvm.org PPA), matching the
-# `ubuntu-latest` CI runner (tests.yml / release.yml).
+# `hale` itself links OpenSSL STATICALLY, the pinned 3.5 that
+# scripts/openssl-static.sh builds, as the published Linux tarballs do
+# (build-binaries.yml): its own TLS does not depend on the OpenSSL of the
+# machine it lands on. scripts/check-openssl.sh holds the build to that.
+#
+# Base is ubuntu:26.04 (resolute): llvm-18 / clang-18 in stock apt (no
+# apt.llvm.org PPA), and OpenSSL 3.5 for the smoketest's programs. Its
+# glibc is 2.43, so this tarball runs on 26.04-era systems; the published
+# tarballs are built on the ubuntu-24.04 runners (glibc 2.39).
 
 # =============================================================
 # Stage 1 — builder: full LLVM-18 dev stack + pinned Rust
 # =============================================================
-FROM ubuntu:24.04 AS builder
+FROM ubuntu:26.04 AS builder
 
 ARG RUST_VERSION=1.95.0
 ARG TARGET=x86_64-unknown-linux-gnu
@@ -40,6 +48,7 @@ ARG TARGET=x86_64-unknown-linux-gnu
 #   lld-18       — LTO builds link with `-fuse-ld=lld` (codegen.rs:1619)
 #   libssl-dev   — links -lssl -lcrypto into every native build
 #   pkg-config git curl build-essential ca-certificates — toolchain glue
+#                  (curl, perl and make also build the static OpenSSL)
 RUN apt-get update && apt-get install -y --no-install-recommends \
       llvm-18-dev libpolly-18-dev libzstd-dev \
       clang-18 libclang-18-dev zlib1g-dev lld-18 \
@@ -62,8 +71,11 @@ COPY . .
 # hale-ts-shim staticlib target, so `libhale_ts_shim.a` never lands in
 # target/release/. That staticlib MUST ship next to `hale` or every
 # user-program link fails `undefined reference to lotus_ts_*` (codegen
-# path-probes `$(dirname current_exe)/libhale_ts_shim.a`). This mirrors CI.
-RUN cargo build --release --workspace
+# path-probes `$(dirname current_exe)/libhale_ts_shim.a`). This mirrors CI,
+# the static OpenSSL included.
+RUN scripts/openssl-static.sh --openssldir /usr/lib/ssl /opt/openssl-static \
+    && OPENSSL_STATIC=1 OPENSSL_DIR=/opt/openssl-static cargo build --release --workspace \
+    && bash scripts/check-openssl.sh binary target/release/hale
 
 # ---- assemble the release tarball (shape mirrors release.yml) ----
 # release.yml ships {hale, README, LICENSE} + a sibling .sha256. We ADD
@@ -80,7 +92,7 @@ RUN set -eux; \
     tarball="hale-${TARGET}.tar.gz"; \
     tar -czf "/out/${tarball}" -C /stage .; \
     ( cd /out && sha256sum "${tarball}" | tee "${tarball}.sha256" ); \
-    echo "=== ldd of shipped hale (expect NO libLLVM) ==="; \
+    echo "=== ldd of shipped hale (expect NO libLLVM, NO libssl) ==="; \
     ldd /stage/hale; \
     echo "=== binary size ==="; \
     ls -lh /stage/hale; \
@@ -94,14 +106,14 @@ RUN set -eux; \
 # host-bind-mounted /dist — so `docker compose run --rm build` drops the
 # tarball on the host. (ubuntu base, not scratch, only because we need a
 # shell for the copy; this image is transient and never shipped.)
-FROM ubuntu:24.04 AS package
+FROM ubuntu:26.04 AS package
 COPY --from=builder /out/ /out/
 CMD ["sh", "-c", "mkdir -p /dist && cp -v /out/* /dist/ && echo '--- dist ---' && ls -l /dist"]
 
 # =============================================================
 # Stage 3 — smoketest: CLEAN image with NO llvm-18-dev
 # =============================================================
-# ACCEPTANCE TEST. A fresh ubuntu:24.04 that installs ONLY the inherent
+# ACCEPTANCE TEST. A fresh ubuntu:26.04 that installs ONLY the inherent
 # runtime deps (clang + openssl + certs + libc dev) and NOT `llvm-18-dev`.
 # It extracts the tarball and runs `hale run hello.hl`, proving the binary
 # launches AND compiles+runs a program WITHOUT the LLVM 18 dev stack.
@@ -110,7 +122,7 @@ CMD ["sh", "-c", "mkdir -p /dist && cp -v /out/* /dist/ && echo '--- dist ---' &
 # dependency (clang is an LLVM tool). That is expected and unavoidable —
 # the point is proven by `ldd hale` showing our binary does not link it,
 # so `hale` needs no separate LLVM install. The user needs clang anyway.
-FROM ubuntu:24.04 AS smoketest
+FROM ubuntu:26.04 AS smoketest
 ARG TARGET=x86_64-unknown-linux-gnu
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
