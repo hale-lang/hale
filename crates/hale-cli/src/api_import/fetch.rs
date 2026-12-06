@@ -1,8 +1,8 @@
 //! Reading an imported surface's source: a local file, or an `http(s)` URL
 //! fetched with one request per connection (spec/api.md § Imported
 //! surfaces). The client is small on purpose: HTTP/1.1, `Connection:
-//! close`, a `Content-Length` or chunked body, TLS through the system
-//! OpenSSL the toolchain already links, redirects followed for a GET. An
+//! close`, a `Content-Length` or chunked body, TLS through the OpenSSL
+//! the toolchain already links, redirects followed for a GET. An
 //! MCP endpoint is asked over the same requests (`mcp_tools`).
 
 use std::io::{Read, Write};
@@ -80,6 +80,30 @@ fn parse_url(url: &str) -> Result<Url, String> {
     Ok(Url { tls, host, port, path })
 }
 
+/// The trust-root bundles distributions keep, in the order looked for:
+/// Debian and Ubuntu (Arch and Gentoo too), Fedora and RHEL, openSUSE,
+/// Alpine and macOS.
+const CA_BUNDLES: &[&str] = &[
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+];
+
+/// The machine's trust roots, beside OpenSSL's defaults. A Linux release
+/// links OpenSSL statically (scripts/openssl-static.sh), and its default
+/// paths are Debian's (/usr/lib/ssl): on a machine that keeps its roots
+/// elsewhere they find none, so the first bundle there is loaded as well.
+/// `SSL_CERT_FILE` names the one bundle to trust, as it does to OpenSSL.
+fn trust_the_system(builder: &mut openssl::ssl::SslConnectorBuilder) {
+    if std::env::var_os("SSL_CERT_FILE").is_some() {
+        return;
+    }
+    if let Some(bundle) = CA_BUNDLES.iter().find(|p| std::path::Path::new(p).is_file()) {
+        let _ = builder.set_ca_file(bundle);
+    }
+}
+
 trait Stream: Read + Write {}
 impl<T: Read + Write> Stream for T {}
 
@@ -97,9 +121,10 @@ fn connect(u: &Url) -> Result<Box<dyn Stream>, String> {
                 if !u.tls {
                     return Ok(Box::new(s));
                 }
-                let connector = openssl::ssl::SslConnector::builder(openssl::ssl::SslMethod::tls())
-                    .map_err(|e| format!("TLS: {e}"))?
-                    .build();
+                let mut builder = openssl::ssl::SslConnector::builder(openssl::ssl::SslMethod::tls())
+                    .map_err(|e| format!("TLS: {e}"))?;
+                trust_the_system(&mut builder);
+                let connector = builder.build();
                 let tls = connector
                     .connect(&u.host, s)
                     .map_err(|e| format!("TLS to {}: {e}", u.host))?;

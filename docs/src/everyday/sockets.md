@@ -111,7 +111,7 @@ To serve TLS, give the server a `std::io::tls::ServerOptions`: `std::http::Serve
 
 ### TLS Options and Post-Quantum Key Exchange
 
-`connect` offers the key exchange groups `X25519MLKEM768:X25519:P-256` and accepts TLS 1.2 or later (an `Options` asks for TLS 1.3 unless it says otherwise). The first is a hybrid of the post-quantum ML-KEM-768 and X25519, so a recording of today's traffic cannot be decrypted later by a quantum computer. OpenSSL has it from 3.5; linked against an older OpenSSL, the default offers X25519 and P-256 instead, and `hale build` says so once:
+`connect` offers the key exchange groups `X25519MLKEM768:X25519:P-256` and accepts TLS 1.2 or later (an `Options` asks for TLS 1.3 unless it says otherwise). The first is a hybrid of the post-quantum ML-KEM-768 and X25519, so a recording of today's traffic cannot be decrypted later by a quantum computer. OpenSSL has it from 3.5 (Ubuntu 26.04, Debian 13, Homebrew's `openssl@3`, and the toolchain image `ghcr.io/hale-lang/hale`, whose base is Ubuntu 26.04); linked against an older OpenSSL (Ubuntu 24.04's and Debian 12's are 3.0), the default offers X25519 and P-256 instead, and `hale build` says so once:
 
 ```text
 warning: this program uses std::io::tls and links OpenSSL 3.0.13 30 Jan 2024, which has no ML-KEM: hybrid post-quantum key exchange (X25519MLKEM768) is unavailable, and the default groups fall back to X25519 and P-256. OpenSSL 3.5 or later offers it.
