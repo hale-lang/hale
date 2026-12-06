@@ -60,6 +60,12 @@ fn main() {
 | `std::crypto::mldsa::keygen` | `fn(ParamSet) -> (Bytes, SigningKey) fallible(CryptoError)` | ML-DSA (FIPS 204) key pair: the public key, and the signing key sealed |
 | `std::crypto::mldsa::sign` | `fn(SigningKey, Bytes, Bytes) -> Bytes fallible(CryptoError)` | Hedged signature of `(message, context)` |
 | `std::crypto::mldsa::verify` | `fn(ParamSet, Bytes, Bytes, Bytes, Bytes) -> Bool` | Verifies `(pk, message, context, signature)` |
+| `std::crypto::hybrid::x25519_mlkem768::keygen` | `fn() -> (Bytes, DecapsKey) fallible(CryptoError)` | RFC 10024 X25519MLKEM768 key pair: the 1216-byte encapsulation key, and the decapsulation key sealed |
+| `std::crypto::hybrid::x25519_mlkem768::encaps` | `fn(Bytes) -> (Bytes, SharedSecret) fallible(CryptoError)` | A 1120-byte ciphertext, and the 64-byte secret it carries, sealed |
+| `std::crypto::hybrid::x25519_mlkem768::decaps` | `fn(DecapsKey, Bytes) -> SharedSecret fallible(CryptoError)` | The secret a ciphertext carries for the key |
+| `std::crypto::hybrid::ed25519_mldsa65::sign` | `fn(SigningKey, Bytes) -> String fallible(CryptoError)` | Composite signature `hybrid:<ed25519 hex>.<ml-dsa-65 hex>` |
+| `std::crypto::hybrid::ed25519_mldsa65::verify` | `fn(String, Bytes, String) -> Bool` | Verifies `(pk, message, signature)`: both halves must verify |
+| `std::crypto::lms::hss_verify` | `fn(Bytes, Bytes, Bytes) -> Bool` | Verifies an HSS signature `(pk, message, signature)` (RFC 8554, SP 800-208) |
 | `std::crypto::Profile` | `enum { Nist, Cnsa2 }`, `Profile::default()` | The program's parameter sets: `Nist` (default) is ML-KEM-768 + ML-DSA-65, `Cnsa2` ML-KEM-1024 + ML-DSA-87 |
 | `std::hex::encode` | `fn(Bytes) -> String` | Encodes bytes as lowercase hexadecimal (`2` chars per byte) |
 | `std::hex::decode` | `fn(String) -> Bytes fallible(ParseError)` | Strictly decodes hex string (case-insensitive, no `0x` or whitespace) |
@@ -317,6 +323,39 @@ let ok  = std::crypto::slhdsa::verify(set, pk, message, b"firmware-v1", sig);
 - **Pick the set by where you sign**: `Sha2_128s` (7856-byte signatures, about 250 ms to sign) for release artifacts and other offline signing, `Sha2_128f` (17088 bytes, about 12 ms) when signing is on a request path, `Sha2_256s` (29792 bytes, about 0.4 s) for NIST's category 5. Verification is under a millisecond at all three. There is no profile: the set is always named.
 - **The signing key stays sealed** (`slhdsa::SigningKey`, with `param_set()`, `public_key()` and `matches()`); keep the 3n-byte seed (48 bytes, 96 at `Sha2_256s`) and rebuild the pair with `keygen_from_seed`.
 - **Signing is hedged**; `sign_from_seed(sk, message, context, addrnd)` with the public key's first n bytes as `addrnd` (`std::bytes::slice(pk, 0, 16)` at the 128 sets) is FIPS 205's deterministic variant. A context is at most 255 bytes, and a signature verifies only under its own context.
+
+
+### Hybrids: classical and post-quantum together (`std::crypto::hybrid`)
+
+A hybrid holds while either of its algorithms does: a quantum computer that recovers the X25519 half still faces ML-KEM, and a flaw found in the newer algorithm still leaves the older one.
+
+```hale,fragment
+// key agreement: RFC 10024's X25519MLKEM768, the group TLS 1.3 negotiates
+let (ek, dk) = std::crypto::hybrid::x25519_mlkem768::keygen() or raise;          // ek: 1216 bytes, publish it
+let (ct, mine) = std::crypto::hybrid::x25519_mlkem768::encaps(ek) or raise;       // the sender's side: send ct
+let theirs = std::crypto::hybrid::x25519_mlkem768::decaps(dk, ct) or raise;       // the holder's side
+let key = std::crypto::aead::xchacha20poly1305::derive_key(theirs, b"", b"chat v1 a->b") or raise;
+
+// signing: Ed25519 and ML-DSA-65 over one message, both required
+let (pk, sk) = std::crypto::hybrid::ed25519_mldsa65::keygen() or raise;          // pk: "hybrid:<hex>.<hex>"
+let sig = std::crypto::hybrid::ed25519_mldsa65::sign(sk, message) or raise;
+let ok = std::crypto::hybrid::ed25519_mldsa65::verify(pk, message, sig);
+```
+
+- **The exchange is TLS's.** The encapsulation key, ciphertext and 64-byte secret are laid out as RFC 10024 lays out X25519MLKEM768 (ML-KEM first, then X25519). The secret is the same sealed `std::crypto::SharedSecret` that `x25519::agree` answers: derive keys from it, with an `info` naming each use.
+- **A composite signature is text**: `hybrid:<Ed25519 hex>.<ML-DSA-65 hex>`, for keys and signatures alike, as a Record's `ed25519:<hex>` rows are. Each half signs under its own context, so neither half verifies as a plain signature of the message, and `verify` needs both.
+- Neither is available on wasm32 yet.
+
+### Verifying LMS and HSS signatures (`std::crypto::lms`)
+
+Firmware and release signing often use LMS (RFC 8554, NIST SP 800-208): a stateful hash-based signature whose signer keeps its state in hardware. `std::crypto::lms` verifies them; it does not sign, since a signer that loses its state reuses a one-time key.
+
+```hale,fragment
+let ok = std::crypto::lms::hss_verify(pk, image, signature);   // an HSS key, `L || pub[0]`
+let one = std::crypto::lms::verify(lms_pk, image, lms_sig);     // a single LMS tree
+```
+
+Every SHA-256 parameter set verifies, SP 800-208's SHA-256/192 included; a SHAKE256 set, or anything malformed, is `false`. It runs on every target.
 
 ---
 
