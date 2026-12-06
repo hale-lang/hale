@@ -1354,10 +1354,11 @@ crates/hale-codegen/tests/policy_seed_no_code.rs#0 af5f0197dea01e7f
 crates/hale-codegen/tests/pool_affinity.rs#0 54e51064089beefc
 crates/hale-codegen/tests/portable_subset.rs#0 538b1364817465e5
 crates/hale-codegen/tests/portable_subset.rs#1 24d144539c4d28a6
-crates/hale-codegen/tests/portable_subset.rs#10 4946e0337ba43f6f
-crates/hale-codegen/tests/portable_subset.rs#11 100604dc3ce2d00b
+crates/hale-codegen/tests/portable_subset.rs#10 814f40a919c6823c
+crates/hale-codegen/tests/portable_subset.rs#11 644842f2cc2aa1ec
 crates/hale-codegen/tests/portable_subset.rs#12 d4275fdcef4d5b13
-crates/hale-codegen/tests/portable_subset.rs#13 100604dc3ce2d00b
+crates/hale-codegen/tests/portable_subset.rs#13 644842f2cc2aa1ec
+crates/hale-codegen/tests/portable_subset.rs#14 34c38c41bd09c8dc
 crates/hale-codegen/tests/portable_subset.rs#2 f21fbc665a9c2254
 crates/hale-codegen/tests/portable_subset.rs#3 d4275fdcef4d5b13
 crates/hale-codegen/tests/portable_subset.rs#4 d4275fdcef4d5b13
@@ -1792,6 +1793,7 @@ crates/hale-codegen/tests/ws3_nested_if_tail.rs#5 f21fbc665a9c2254
 crates/hale-stdlib/hl/api_client.hl 36ae064bec55aa33
 crates/hale-stdlib/hl/api_rpc.hl 5971b5cd0f4b3581
 crates/hale-stdlib/hl/crypto_lms.hl f0b519daf630d7d1
+crates/hale-stdlib/hl/crypto_monocypher.hl 3e864463f167f65f
 crates/hale-stdlib/hl/crypto_pqc.hl fdaee41fa8f57328
 crates/hale-stdlib/hl/crypto_sha256.hl b68948b7c74811dd
 crates/hale-stdlib/hl/crypto_slhdsa.hl c02edb9612fa9638

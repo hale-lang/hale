@@ -718,6 +718,9 @@ row	~.acc	Acc	main	inherited
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
+== crates/hale-stdlib/hl/crypto_monocypher.hl#8cf78d1d
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
+
 == crates/hale-stdlib/hl/crypto_pqc.hl#6a1cb3c2
 dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
 
@@ -5074,6 +5077,11 @@ row	__StdCryptoXChaCha20Poly1305Key@main1	__StdCryptoXChaCha20Poly1305Key	main	d
 
 == crates/hale-codegen/tests/portable_subset.rs#a0b4f2e7
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
+
+== crates/hale-codegen/tests/portable_subset.rs#ff7c83a3
+row	__StdCryptoXChaCha20Poly1305Key@main2	__StdCryptoXChaCha20Poly1305Key	main	default
+row	__StdSecretCredential@main1	__StdSecretCredential	main	default
+dynamic	__StdBytesBytesBuilder	on main	in the stdlib
 
 == crates/hale-codegen/tests/printable_rule.rs#131986c0
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default

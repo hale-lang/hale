@@ -174,7 +174,12 @@ open(key: Key, nonce: Bytes, sealed: Bytes, ad: Bytes) -> Bytes fallible(CryptoE
   cipher is no consumer of a revealed secret). A credential that
   resolves to nothing is `CryptoError { kind:
   "xchacha20poly1305_credential_key" }`. It carries `secret_use`, and a
-  vault read's `syscall` and `block`.
+  credential's `env`, `syscall` and `block`. It is declared in a file of
+  its own (`crypto_credential_key.hl`), appended only to a program that
+  names it: such a program is refused under `--target wasm32`, which has
+  no environment, file or vault to resolve a credential from, and a
+  program that uses the rest of the cipher without it is as portable as
+  before.
 - `seal` answers the ciphertext followed by the 16-byte tag (the draft's
   and libsodium's combined layout), `len(plaintext) + 16` bytes. The
   nonce must never repeat under one key: 24 random bytes never will in
