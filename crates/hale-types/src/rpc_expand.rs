@@ -1086,10 +1086,15 @@ pub fn is_tcp_serve_pos(pos: u32) -> bool {
 }
 
 /// The TCP substrate's declarations in the programs, by name: its loci and
-/// its free fns. Appended to the program's own seed, they are stdlib source
-/// the program names by its paths (`std::io::tcp::Listener`,
-/// `std::http::Server`); a judgment that leaves the stdlib out leaves
-/// them out too.
+/// its free fns, and `io_tls.hl`'s, appended with it (its consumers take a
+/// `std::io::tls::ServerOptions`) or for a program that names
+/// `std::io::tls`'s options. Appended to the program's own seed, they are
+/// stdlib source the program names by its paths (`std::io::tcp::Listener`,
+/// `std::http::Server`, `std::io::tls::connect_with`); a judgment that
+/// leaves the stdlib out leaves them out too: what their bodies call is
+/// the program's at the literal or the call that reaches them (#2312: the
+/// TLS primitives `io_tls.hl`'s bodies call were refused under wasm32 as if
+/// the program had written them, at no line of its own).
 #[derive(Debug, Default, Clone)]
 pub struct TcpServeDecls {
     pub loci: BTreeSet<String>,
@@ -1102,10 +1107,10 @@ impl TcpServeDecls {
         for p in programs {
             for item in p.items.iter() {
                 match item {
-                    TopDecl::Locus(l) if is_tcp_serve_pos(l.name.span.start.0) => {
+                    TopDecl::Locus(l) if Self::appended(l.name.span.start.0) => {
                         out.loci.insert(l.name.name.clone());
                     }
-                    TopDecl::Fn(f) if is_tcp_serve_pos(f.name.span.start.0) => {
+                    TopDecl::Fn(f) if Self::appended(f.name.span.start.0) => {
                         out.fns.insert(f.name.name.clone());
                     }
                     _ => {}
@@ -1113,6 +1118,11 @@ impl TcpServeDecls {
             }
         }
         out
+    }
+
+    /// Whether an offset is in the substrate's source or `io_tls.hl`'s.
+    fn appended(pos: u32) -> bool {
+        is_tcp_serve_pos(pos) || is_io_tls_pos(pos)
     }
 
     /// Whether a fn row (`locus` its locus, `None` for a free fn) is one of
