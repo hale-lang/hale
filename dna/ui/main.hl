@@ -153,7 +153,7 @@ locus Ui {
         jwks: String = ""; // GH #989: the issuer's signing keys (`dna::jwks_keys`), read with discovery
         jwks_uri: String = "";
         jwks_at: Int = 0; // when the keys were last read (unix seconds)
-        pinned: String = ""; // the issuer's key the record names (`dna.oidc.key`, a SubjectPublicKeyInfo); required of a loopback issuer
+        pinned: String = ""; // the issuer's keys the record names (`dna.oidc.key`, SubjectPublicKeyInfos, space-separated); required of a loopback issuer
         discovery_refused: String = ""; // why the discovery document's endpoints were not used
         bearer_refused: String = ""; // why the last bearer token was refused
         exchange: CodeExchange = CodeExchange { };
@@ -180,11 +180,12 @@ locus Ui {
         // the ID token it returns
         self.discovery_refused = dna::discovery_refusal(self.issuer, authorize, token);
         if len(self.discovery_refused) > 0 { return false; }
-        // every ID token is verified: ES256, under a key the issuer publishes
+        // every ID token is verified: ES256 or ML-DSA-65, under a key of
+        // that algorithm the issuer publishes
         // — and, for an issuer on this machine, which anyone on it can
-        // answer as, only under the key the record pins
+        // answer as, only under the keys the record pins
         if dna::issuer_loopback(self.issuer) && len(self.pinned) == 0 {
-            self.discovery_refused = "a loopback issuer is anyone's on this machine: the record pins its key (`git config dna.oidc.key <SubjectPublicKeyInfo, base64>`)";
+            self.discovery_refused = "a loopback issuer is anyone's on this machine: the record pins its keys (`git config dna.oidc.key <SubjectPublicKeyInfo, base64>`, several space-separated)";
             return false;
         }
         let jwks_uri = std::json::find_string_field(doc, "jwks_uri");
@@ -200,7 +201,7 @@ locus Ui {
         return true;
     }
     // The issuer's signing keys, read now: those its JWKS publishes, or
-    // the one the record pins. False (and why) when there are none.
+    // those of them the record pins. False (and why) when there are none.
     fn read_keys() -> Bool {
         let keys = std::http::get(dna::reach_url(self.jwks_uri)) or token_failed(err);
         if keys.status != 200 {
@@ -210,9 +211,9 @@ locus Ui {
         let read = dna::jwks_keys(std::str::from_bytes(keys.body), self.pinned);
         if len(read) == 0 {
             self.discovery_refused = if len(self.pinned) > 0 {
-                "jwks_uri: the issuer does not publish the key the record pins (dna.oidc.key)"
+                "jwks_uri: the issuer does not publish a key the record pins (dna.oidc.key)"
             } else {
-                "jwks_uri: the issuer publishes no ES256 signing key (RS256 is not verified)"
+                "jwks_uri: the issuer publishes no ES256 or ML-DSA-65 signing key (RS256 is not verified)"
             };
             return false;
         }
@@ -224,7 +225,7 @@ locus Ui {
     // issuer rotated in since the keys were read is read once more, at
     // most once a minute; a pinned key is never re-read.
     fn verify(token: String) -> String {
-        let why = dna::es256_refusal(token, self.jwks);
+        let why = dna::jws_refusal(token, self.jwks);
         if !std::str::starts_with(why, "key:")
             || len(self.pinned) > 0
             || std::time::now() - self.jwks_at < 60
@@ -232,7 +233,7 @@ locus Ui {
             return why;
         }
         if !self.read_keys() { return why; }
-        return dna::es256_refusal(token, self.jwks);
+        return dna::jws_refusal(token, self.jwks);
     }
     // GH #989: the subject a request's bearer ID token names, verified —
     // its signature under the issuer's keys, the issuer, this client

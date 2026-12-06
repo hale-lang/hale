@@ -601,7 +601,6 @@ fn verdict_changes() {
             "__lib_dna__core___principal__cookie_value",
             "__lib_dna__core___principal__discovery_refusal",
             "__lib_dna__core___principal__endpoint_allowed",
-            "__lib_dna__core___principal__es256_refusal",
             "__lib_dna__core___principal__head_cookie_clear",
             "__lib_dna__core___principal__head_cookie_name",
             "__lib_dna__core___principal__head_cookie_read",
@@ -609,6 +608,7 @@ fn verdict_changes() {
             "__lib_dna__core___principal__id_token_claims",
             "__lib_dna__core___principal__issuer_loopback",
             "__lib_dna__core___principal__jwks_keys",
+            "__lib_dna__core___principal__jws_refusal",
             "__lib_dna__core___principal__spki_pem",
             "__lib_dna__core___principal__url_parts",
             "__lib_dna__core___record__count_lines",
@@ -892,7 +892,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 10),
-            ("once-per-invocation -> per-iteration-reclaim", 292),
+            ("once-per-invocation -> per-iteration-reclaim", 294),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
         ],
         &[
@@ -3188,7 +3188,6 @@ fn verdict_changes() {
             "__lib_dna__core___principal__cookie_value",
             "__lib_dna__core___principal__discovery_refusal",
             "__lib_dna__core___principal__endpoint_allowed",
-            "__lib_dna__core___principal__es256_refusal",
             "__lib_dna__core___principal__head_cookie_clear",
             "__lib_dna__core___principal__head_cookie_name",
             "__lib_dna__core___principal__head_cookie_read",
@@ -3196,6 +3195,7 @@ fn verdict_changes() {
             "__lib_dna__core___principal__id_token_claims",
             "__lib_dna__core___principal__issuer_loopback",
             "__lib_dna__core___principal__jwks_keys",
+            "__lib_dna__core___principal__jws_refusal",
             "__lib_dna__core___principal__member_of",
             "__lib_dna__core___principal__spki_pem",
             "__lib_dna__core___principal__url_parts",
@@ -3223,7 +3223,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 7),
-            ("once-per-invocation -> per-iteration-reclaim", 32),
+            ("once-per-invocation -> per-iteration-reclaim", 34),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 28),
         ],
         &[

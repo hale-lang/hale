@@ -1,5 +1,6 @@
 // dna/tests/oidc_verify_test.hl — the stub provider's ID tokens verify
-// under its own JWKS, and nothing else does (GH #989).
+// under its own JWKS, and nothing else does (GH #989): ES256, and
+// ML-DSA-65 under RFC 9964's JOSE names.
 
 import "../core" as dna;
 import "../oidc" as oidc;
@@ -12,9 +13,9 @@ fn main() {
         std::str::starts_with(keys, oidc::STUB_KID + "\t"),
         "one signing key, by its kid: " + keys,
     );
-    let token = oidc::stub_id_token("http://127.0.0.1:9", "dna-local", "alice-sub", "", 600);
+    let token = oidc::stub_es256_token("http://127.0.0.1:9", "dna-local", "alice-sub", "", 600);
     std::test::assert_eq_str(
-        dna::es256_refusal(token, keys),
+        dna::jws_refusal(token, keys),
         "",
         "the stub's token verifies under its JWKS",
     );
@@ -35,20 +36,20 @@ fn main() {
         )
         + rest[b..len(rest)];
     std::test::assert(
-        std::str::starts_with(dna::es256_refusal(forged, keys), "signature:"),
-        "a changed payload does not verify: " + dna::es256_refusal(forged, keys),
+        std::str::starts_with(dna::jws_refusal(forged, keys), "signature:"),
+        "a changed payload does not verify: " + dna::jws_refusal(forged, keys),
     );
     // an unsigned or RS256 token is refused before any key is read
     let rs = oidc::b64("{\"alg\":\"RS256\"}") + "." + rest[0..b] + ".fixture";
     std::test::assert_eq_str(
-        dna::es256_refusal(rs, keys),
-        "algorithm: `RS256` is not ES256",
+        dna::jws_refusal(rs, keys),
+        "algorithm: `RS256` is not ES256 or ML-DSA-65",
         "RS256 is refused",
     );
     // another issuer's key: nothing verifies
     std::test::assert(
         std::str::starts_with(
-            dna::es256_refusal(token, dna::jwks_keys("{\"keys\":[]}", "")),
+            dna::jws_refusal(token, dna::jwks_keys("{\"keys\":[]}", "")),
             "key:",
         ),
         "no key, no token",
@@ -83,7 +84,7 @@ fn main() {
         + token[std::str::index_of(token, ".")..len(token)];
     std::test::assert(
         std::str::starts_with(
-            dna::es256_refusal(unnamed, dna::jwks_keys(two, "")),
+            dna::jws_refusal(unnamed, dna::jwks_keys(two, "")),
             "key: the token names no key",
         ),
         "a token naming no key among two is refused",
@@ -118,4 +119,209 @@ fn main() {
         ),
         "nbf is honoured",
     );
+    mldsa();
+}
+
+// The ML-DSA-65 half: the stub's JWKS as it serves it, its tokens, and
+// every way one is refused.
+fn mldsa() {
+    let stub = oidc::StubIssuer { base: "http://127.0.0.1:9" };
+    let jwks = stub.jwks();
+    // the JWKS carries an AKP key whose `pub` is the 1952-byte public key
+    let mut akp = "";
+    let mut it = std::json::array_first(std::json::find_field_raw(jwks, "keys"));
+    while !it.done {
+        if std::json::find_string_field(it.element, "kty") == "AKP" { akp = it.element; }
+        it = std::json::array_next(it);
+    }
+    std::test::assert_eq_str(
+        std::json::find_string_field(akp, "alg"),
+        "ML-DSA-65",
+        "the JWKS publishes an AKP key for ML-DSA-65: " + jwks,
+    );
+    std::test::assert_eq_str(
+        std::json::find_string_field(akp, "kid"),
+        oidc::STUB_MLDSA_KID,
+        "under its kid",
+    );
+    std::test::assert_eq_int(
+        len(dna::b64url_bytes(std::json::find_string_field(akp, "pub"))),
+        1952,
+        "its pub is the 1952-byte ML-DSA-65 public key",
+    );
+    std::test::assert(!std::str::contains(akp, "priv"), "and never its seed");
+    let keys = dna::jwks_keys(jwks, "");
+    std::test::assert_eq_str(
+        keys,
+        oidc::STUB_KID + "\t" + oidc::STUB_SPKI + "\n" + oidc::STUB_MLDSA_KID + "\t"
+            + oidc::mldsa_spki(oidc::STUB_SEED) + "\n",
+        "both keys, each as its SubjectPublicKeyInfo",
+    );
+    std::test::assert_eq_str(
+        dna::spki_alg(oidc::mldsa_spki(oidc::STUB_SEED)),
+        "ML-DSA-65",
+        "the ML-DSA-65 SubjectPublicKeyInfo names its algorithm",
+    );
+    std::test::assert_eq_str(
+        dna::jwks_keys(jwks, oidc::stub_pin()),
+        keys,
+        "the stub's pin names both",
+    );
+    std::test::assert_eq_str(
+        dna::jwks_keys(jwks, oidc::STUB_SPKI),
+        oidc::STUB_KID + "\t" + oidc::STUB_SPKI + "\n",
+        "a pin of one key keeps that key alone",
+    );
+    // the stub's tokens: ML-DSA-65 by default, ES256 where asked
+    let token = oidc::stub_id_token("http://127.0.0.1:9", "dna-local", "alice-sub", "", 600);
+    let header = dna::b64url_text(token[0..std::str::index_of(token, ".")]);
+    std::test::assert_eq_str(
+        header,
+        "{\"alg\":\"ML-DSA-65\",\"kid\":\"" + oidc::STUB_MLDSA_KID + "\",\"typ\":\"JWT\"}",
+        "the JOSE header names ML-DSA-65",
+    );
+    let dot = last_dot(token);
+    std::test::assert_eq_int(
+        len(dna::b64url_bytes(token[(dot + 1)..len(token)])),
+        3309,
+        "its signature is ML-DSA-65's 3309 bytes",
+    );
+    std::test::assert_eq_str(dna::jws_refusal(token, keys), "", "an ML-DSA-65 token verifies");
+    std::test::assert_eq_str(
+        dna::jws_refusal(stub.mint("alice-sub", "", 600), keys),
+        "",
+        "and so does the issuer's own",
+    );
+    let es = oidc::StubIssuer {
+        base: "http://127.0.0.1:9",
+        alg: "ES256",
+    }.mint("alice-sub", "", 600);
+    std::test::assert(
+        std::str::contains(dna::b64url_text(es[0..std::str::index_of(es, ".")]), "\"ES256\""),
+        "an issuer asked for ES256 signs ES256",
+    );
+    std::test::assert_eq_str(dna::jws_refusal(es, keys), "", "and its token verifies too");
+    // its signature under the empty context, over the signing input exactly
+    let pk = dna::b64url_bytes(oidc::mldsa_public(oidc::STUB_SEED));
+    let input = std::bytes::from_string(token[0..dot]);
+    let sig = dna::b64url_bytes(token[(dot + 1)..len(token)]);
+    std::test::assert(
+        std::crypto::mldsa::verify(std::crypto::mldsa::ParamSet::D65, pk, input, b"", sig),
+        "the signature is ML-DSA-65 over the signing input, empty context",
+    );
+    // one flipped signature byte
+    let bytes = std::bytes::BytesBuilder { };
+    let mut i = 0;
+    while i < len(sig) {
+        let v = std::bytes::at(sig, i) or 0;
+        bytes.append_u8(if i == 100 { (v + 1) % 256 } else { v });
+        i = i + 1;
+    }
+    let flipped = token[0..(dot + 1)] + std::text::base64::url_encode(bytes.snapshot() or b"");
+    std::test::assert(
+        std::str::starts_with(dna::jws_refusal(flipped, keys), "signature: does not verify"),
+        "a flipped signature byte is refused: " + dna::jws_refusal(flipped, keys),
+    );
+    // a changed payload under the same signature
+    let a = std::str::index_of(token, ".");
+    let forged = token[0..(a + 1)]
+        + oidc::b64(
+            "{\"iss\":\"http://127.0.0.1:9\",\"aud\":\"dna-local\",\"sub\":\"mallory\",\"exp\":9999999999}",
+        )
+        + token[dot..len(token)];
+    std::test::assert(
+        std::str::starts_with(dna::jws_refusal(forged, keys), "signature:"),
+        "a changed payload does not verify: " + dna::jws_refusal(forged, keys),
+    );
+    // an ML-DSA-65 token checked against only an EC key, and the reverse
+    let ec_only = dna::jwks_keys(jwks, oidc::STUB_SPKI);
+    std::test::assert(
+        std::str::starts_with(dna::jws_refusal(token, ec_only), "key:"),
+        "an ML-DSA-65 token is never verified under an EC key: " + dna::jws_refusal(token, ec_only),
+    );
+    let mldsa_only = dna::jwks_keys(jwks, oidc::mldsa_spki(oidc::STUB_SEED));
+    let es_token = oidc::stub_es256_token("http://127.0.0.1:9", "dna-local", "alice-sub", "", 600);
+    std::test::assert(
+        std::str::starts_with(dna::jws_refusal(es_token, mldsa_only), "key:"),
+        "an ES256 token is never verified under an ML-DSA-65 key: "
+            + dna::jws_refusal(es_token, mldsa_only),
+    );
+    // a header naming the other algorithm's kid: refused, never tried
+    let swapped = oidc::b64("{\"alg\":\"ML-DSA-65\",\"kid\":\"" + oidc::STUB_KID + "\"}")
+        + token[a..len(token)];
+    std::test::assert_eq_str(
+        dna::jws_refusal(swapped, keys),
+        "key: `" + oidc::STUB_KID
+            + "` is not an ML-DSA-65 key, and a token verifies only under a key of its algorithm",
+        "a kid naming an EC key for an ML-DSA-65 token is refused",
+    );
+    let es_swapped = oidc::b64("{\"alg\":\"ES256\",\"kid\":\"" + oidc::STUB_MLDSA_KID + "\"}")
+        + es_token[std::str::index_of(es_token, ".")..len(es_token)];
+    std::test::assert(
+        std::str::starts_with(
+            dna::jws_refusal(es_swapped, keys),
+            "key: `" + oidc::STUB_MLDSA_KID + "` is not an ES256 key",
+        ),
+        "a kid naming an ML-DSA-65 key for an ES256 token is refused: "
+            + dna::jws_refusal(es_swapped, keys),
+    );
+    // an unknown kid
+    let unknown = oidc::b64("{\"alg\":\"ML-DSA-65\",\"kid\":\"nobody\"}") + token[a..len(token)];
+    std::test::assert_eq_str(
+        dna::jws_refusal(unknown, keys),
+        "key: the issuer's JWKS has no ML-DSA-65 signing key `nobody`",
+        "an unknown kid is refused",
+    );
+    // no kid: the one key of the token's algorithm, among keys of two
+    let unnamed = oidc::b64("{\"alg\":\"ML-DSA-65\"}") + token[a..len(token)];
+    std::test::assert(
+        !std::str::starts_with(dna::jws_refusal(unnamed, keys), "key:"),
+        "a token naming no key takes the one ML-DSA-65 key: " + dna::jws_refusal(unnamed, keys),
+    );
+    // none and RS256
+    std::test::assert_eq_str(
+        dna::jws_refusal(oidc::b64("{\"alg\":\"none\"}") + token[a..dot] + ".", keys),
+        "algorithm: `none` is not ES256 or ML-DSA-65",
+        "an unsigned token is refused",
+    );
+    std::test::assert_eq_str(
+        dna::jws_refusal(
+            oidc::b64("{\"alg\":\"RS256\",\"kid\":\"" + oidc::STUB_MLDSA_KID + "\"}")
+                + token[a..len(token)],
+            keys,
+        ),
+        "algorithm: `RS256` is not ES256 or ML-DSA-65",
+        "RS256 is refused",
+    );
+    // an AKP key for another algorithm, or with a short pub, is no key
+    std::test::assert_eq_str(
+        dna::jwks_keys(
+            std::str::replace(jwks, "\"alg\":\"ML-DSA-65\"", "\"alg\":\"ML-DSA-44\""),
+            oidc::mldsa_spki(oidc::STUB_SEED),
+        ),
+        "",
+        "an AKP key of another algorithm is not kept",
+    );
+    std::test::assert_eq_str(
+        dna::mldsa65_spki("AAAA"),
+        "",
+        "a pub that is not 1952 bytes is no key",
+    );
+    // an issuer with no seed publishes no ML-DSA-65 key and signs ES256
+    let launch = oidc::StubIssuer { base: "http://127.0.0.1:9", seed: "" };
+    std::test::assert(!std::str::contains(launch.jwks(), "AKP"), "no seed, no AKP key");
+    std::test::assert_eq_str(
+        dna::jws_refusal(launch.mint("alice-sub", "", 600), dna::jwks_keys(launch.jwks(), "")),
+        "",
+        "and it signs ES256 under its one key",
+    );
+}
+
+fn last_dot(s: String) -> Int {
+    let mut i = len(s) - 1;
+    while i >= 0 {
+        if std::str::byte_at_unchecked(s, i) == 46 { return i; }
+        i = i - 1;
+    }
+    return -1;
 }

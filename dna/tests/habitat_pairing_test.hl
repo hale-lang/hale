@@ -222,7 +222,7 @@ main locus App {
         // ---- under OIDC: ada at the Board, bob at a position that is not
         // it; this account is ada on the socket
         let cfg = "sh\n-c\ncd \"$1\" && git config --local --unset-all dna.trust; git config --local dna.principal oidc && git config --local dna.oidc.issuer \"$2\" && git config --local dna.oidc.client dna-local && git config --local --add dna.oidc.member ada-sub=ada && git config --local --add dna.oidc.member bob-sub=bob && git config --local dna.oidc.key \"$3\" && git config --local --replace-all dna.unix.member \"uid:$4=ada\"\nsh\n"
-            + repo + "\n" + self.issuer + "\n" + oidc::STUB_SPKI + "\n"
+            + repo + "\n" + self.issuer + "\n" + oidc::stub_pin() + "\n"
             + to_string(std::process::uid());
         std::test::assert_eq_int(dna::run_tool(cfg).code, 0, "the record's OIDC configuration");
         let as_ada = dna::RecordJournal { repo: repo, author: "ada" };

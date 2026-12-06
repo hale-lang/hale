@@ -10,8 +10,8 @@
 //
 //   - under OIDC (GH #989) the token is an ID token or a service's
 //     `client_credentials` token (#1200), verified as the head verifies
-//     every token (ES256 under the issuer's keys, the issuer, this client,
-//     unexpired); its principal is `oidc:<subject>`, which the record's
+//     every token (ES256 or ML-DSA-65 under the issuer's keys, the
+//     issuer, this client, unexpired); its principal is `oidc:<subject>`, which the record's
 //     roles map through `dna.oidc.member` — a service maps to no person,
 //     so no row's role is held by it and admission refuses its commands;
 //   - under a fixture's trusted-local session the token is the head's
