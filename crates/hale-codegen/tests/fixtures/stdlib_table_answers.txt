@@ -485,6 +485,7 @@ ns std::io::tls open_prefixes=[]
   __alpn_selected pure
   __connect_opts syscall|block
   __peer_cert_sha256 pure
+  __recv_status syscall|block
   __upgrade_opts syscall|block
   alpn_selected pure
   close syscall
@@ -1250,6 +1251,7 @@ std::io::tls::__connect_opts | lookup=io::tls@3 | locus=false | effects=syscall|
 std::io::tls::__peer_cert_sha256 | lookup=io::tls@3 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__peer_cert_sha256
 std::io::tls::__recv_bytes_until | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Int, Int) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__recv_bytes_until
 std::io::tls::__recv_into_until | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int, Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=__recv_into_until
+std::io::tls::__recv_status | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__recv_status
 std::io::tls::__send_bytes_until | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bytes, Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__send_bytes_until
 std::io::tls::__upgrade_opts | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Bytes, Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__upgrade_opts
 std::io::tls::alpn_selected | lookup=io::tls@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=alpn_selected
