@@ -5209,7 +5209,31 @@ fn handover_with(root: &Path, derive: bool, with: &str) -> Result<Vec<(String, S
     if let Some(why) = o.trim().strip_prefix("none: ") {
         return Err(why.to_string());
     }
-    Ok(o.lines().filter(|l| l.starts_with("HALE_DNA_")).filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))).collect())
+    let mut lines: Vec<(String, String)> = o.lines().filter(|l| l.starts_with("HALE_DNA_")).filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))).collect();
+    let serves = lines.iter().any(|(k, _)| k == "HALE_DNA_DATABASE_DSN" || k == "HALE_DNA_BROKER_URL");
+    lines.extend(heart_tls_env(Path::new(&local_habitat_dir()), serves, std::env::var("SSL_CERT_DIR").ok().as_deref()));
+    Ok(lines)
+}
+
+/// What a heart that runs on this machine (a migration `graft` runs, a heart
+/// `dna dev` runs) is handed beside its roles' DSN and URL, which reach the
+/// habitat's servers over TLS (spec/habitat.md, The habitat's TLS): the CA
+/// itself (`HALE_DNA_TLS_CA`), and `SSL_CERT_DIR` with the CA's hashed
+/// directory after the directories already named (or the system's,
+/// `/etc/ssl/certs`), which adds the CA to an OpenSSL or Go client's trust
+/// without replacing the system's bundle, so a client of the heart's own
+/// that reads neither `sslrootcert` nor the CA verifies the servers
+/// unchanged. Nothing when the heart is handed no role, or the habitat has
+/// no CA (an operator's backends).
+fn heart_tls_env(habitat: &Path, serves: bool, cert_dir: Option<&str>) -> Vec<(String, String)> {
+    let ca = tls::ca_path(habitat);
+    if !serves || !ca.is_file() {
+        return Vec::new();
+    }
+    let hashed = tls::tls_dir(habitat).join("ca.d");
+    let before = cert_dir.map(str::trim).filter(|d| !d.is_empty()).unwrap_or("/etc/ssl/certs");
+    let dirs = if before.split(':').any(|d| Path::new(d) == hashed) { before.to_string() } else { format!("{before}:{}", hashed.display()) };
+    vec![("HALE_DNA_TLS_CA".to_string(), ca.display().to_string()), ("SSL_CERT_DIR".to_string(), dirs)]
 }
 
 /// The heart's service client mapped in the child's record (`git config
@@ -5251,6 +5275,30 @@ fn manifest_pin_in_text(text: &str) -> Option<String> {
     table.get("dna").and_then(|d| d.get("record")).and_then(|v| v.as_str()).map(str::to_string)
 }
 
+
+#[cfg(test)]
+mod heart_tls_tests {
+    use super::*;
+
+    /// A heart handed a role is handed the CA and a trust directory that
+    /// adds it to the system's; one handed none, or a habitat with no CA,
+    /// nothing.
+    #[test]
+    fn a_heart_with_a_role_is_handed_the_ca() {
+        let h = std::env::temp_dir().join(format!("hale-heart-tls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        assert!(heart_tls_env(&h, true, None).is_empty(), "no CA, nothing");
+        tls::ensure_ca(&h, "lab", 1_800_000_000).unwrap();
+        assert!(heart_tls_env(&h, false, None).is_empty(), "no role, nothing");
+        let ca = h.join("tls/ca.pem").display().to_string();
+        let hashed = h.join("tls/ca.d").display().to_string();
+        assert_eq!(heart_tls_env(&h, true, None), vec![("HALE_DNA_TLS_CA".to_string(), ca.clone()), ("SSL_CERT_DIR".to_string(), format!("/etc/ssl/certs:{hashed}"))]);
+        assert_eq!(heart_tls_env(&h, true, Some("/opt/certs"))[1].1, format!("/opt/certs:{hashed}"), "after the directories already named");
+        let named = format!("/opt/certs:{hashed}");
+        assert_eq!(heart_tls_env(&h, true, Some(&named))[1].1, named, "never twice");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -576,16 +576,21 @@ fn services_roles(root: String, organism: String) -> ServicesRoles {
         let port = allocation_port_of(nerves, "nerves-" + nerves);
         if len(port) > 0 {
             out.words = out.words
-                + handover_word(
-                    "HALE_DNA_BROKER_NODE_URL",
-                    habitat_nerves_url("127.0.0.1:" + port),
-                );
+                + handover_word("HALE_DNA_BROKER_NODE_URL", "tls://127.0.0.1:" + port)
+                + handover_word("HALE_DNA_BROKER_NODE_CA", habitat_ca_file());
         }
         out.secrets = out.secrets + "\t" + heart_broker_vault(org) + "\n" + "\t"
             + heart_broker_node_vault(org) + "\n";
         out.servers = out.servers + "nerves-" + nerves + "\t" + BROKER_ALIAS + "\n";
     }
     return out;
+}
+
+// `url` without its query (`?…`): what a heart's own client is handed of a
+// URL of the habitat's, whose `?ca=` only pond's client reads.
+fn url_without_query(url: String) -> String {
+    let q = std::str::index_of(url, "?");
+    return if q < 0 { url } else { url[0..q] };
 }
 
 // `name='<value>'` and a space, as a shell hands compose a handover's line.
