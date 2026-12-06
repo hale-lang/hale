@@ -12,8 +12,19 @@ import "../../../core" as dna;
 import "../../../operations" as ops;
 import "../fixture" as fixtures;
 
-fn seed(root: String, count: Int) {
-    std::test::assert(count >= 0 && count <= 50, "bounded knowledge fixture size");
+// A saturated seed: each neighbour's text is 4–8 KB, as a grafted
+// organization's knowledge is, so the face's list is read without the texts.
+fn filler(i: Int, size: Int) -> String {
+    let line = "Knowledge " + to_string(i)
+        + " records what the organization decided, why, and what it changes for each position. ";
+    let mut out = "";
+    while len(out) < size { out = out + line; }
+    return out[0..size];
+}
+
+fn seed(root: String, count: Int, saturated: Bool) {
+    let most = if saturated { 400 } else { 50 };
+    std::test::assert(count >= 0 && count <= most, "bounded knowledge fixture size");
     let f = fixtures::Fixture { root: root, port: 1 };
     let target = "org/support/équipe";
     let predecessor = f.knowledge(
@@ -56,7 +67,11 @@ fn seed(root: String, count: Int) {
     while i < count {
         let id = f.knowledge(
             "Knowledge " + to_string(i),
-            "Recorded knowledge " + to_string(i),
+            if saturated {
+                filler(i, 4096 + (i * 977) % 4097)
+            } else {
+                "Recorded knowledge " + to_string(i)
+            },
             "org/finance",
             "",
             true,
@@ -225,7 +240,11 @@ fn main() {
         std::str::starts_with(root, "/tmp/hale-face-browser."),
         "owned browser fixture root",
     );
-    if action == "seed" { seed(root, std::str::parse_int(std::env::arg_or(3, "3")) or 3); }
+    if action == "seed" {
+        let saturated = std::env::arg_or(4, "") == "saturated"
+            || std::env::arg_or(5, "") == "saturated";
+        seed(root, std::str::parse_int(std::env::arg_or(3, "3")) or 3, saturated);
+    }
     else if action == "advance"
         || action == "protect"
         || action == "protect-predecessor"

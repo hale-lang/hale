@@ -164,7 +164,13 @@ function errorText(e) { return e instanceof ReadError ? `${e.code}: ${e.message}
 
 // ---- loading -------------------------------------------------------------
 
-async function loadAll() {
+// `first`: the page's first load, which returns once the application and
+// its reads are known, so the page draws while the rest arrive: the chart,
+// the board, Hats and the Record say "reading the record…" until the calls
+// the head offers (`describe`) and their reads land, and Knowledge draws its
+// list when knowledge lands, its forms once the calls are known. A load
+// after a write waits for everything, so the receipt's screen is current.
+async function loadAll(first = false) {
   S.hat = null; S.hatPending = null;
   const apps = await readJson(`${API}`);
   const item = apps.data && apps.data.items && apps.data.items[0];
@@ -174,7 +180,33 @@ async function loadAll() {
   const caps = await read(S.app, "capabilities");
   S.principal = caps.data.principal || null;
   S.reads = caps.data.reads || {};
+  // first in line: the head answers one request at a time, and knowledge
+  // needs only the application and its reads
+  const knowledge = loadKnowledge(first);
+  if (first) {
+    S.calls = new Set();
+    S.reading = true;
+    const done = () => {
+      S.reading = false;
+      if (!S.drawn || !S.route) return;
+      // Knowledge, drawn before them, takes the review links and the
+      // organization's name from these reads: it is drawn again unless
+      // something is being typed there, and the shell is current either way
+      if (READING_VIEWS.includes(S.route.tab) || (S.route.tab === "knowledge" && !S.typing)) render();
+      else renderShell();
+    };
+    readTheRest().then(done, done);
+    return;
+  }
+  await Promise.all([readTheRest(), knowledge]);
+}
+
+// The calls the head offers, then every read but knowledge's.
+async function readTheRest() {
   S.calls = await describe(S.app);
+  // Knowledge, drawn before the calls were known, gains its forms (unless
+  // something is being typed there; it gains them when the rest lands)
+  if (S.reading && S.drawn && S.route && S.route.tab === "knowledge" && !S.knowledgeLoading && !S.typing) render();
   const jobs = [
     command(S.app, "Index", { limit: 200 }).then(x => { S.index = x; }, e => { S.errors.index = e; }),
     // the org chart row; a head without it answers a malformed-call
@@ -182,7 +214,6 @@ async function loadAll() {
     // every organization's UIs, where this head is a habitat's (`Uis`)
     (S.calls.has("Uis") ? command(S.app, "Uis", { limit: 200 }).then(x => { if (x && x.ok) S.uis = parseList(x.uis); }, () => {}) : Promise.resolve()),
     command(S.app, "Org", { limit: 500 }).then(x => { if (x && x.ok) S.org = x; else S.errors.org = new ReadError(200, "org_refused", (x && (x.why || (x.refusal && x.refusal.reason))) || ""); }, e => { S.errors.org = e; }),
-    readAllKnowledge().then(x => { S.knowledge = x; }, e => { S.errors.knowledge = e; }),
     read(S.app, "dna/reviews?limit=100").then(x => { S.reviews = x.data.items; }, e => { S.errors.reviews = e; }),
     read(S.app, "dna/practices?limit=100").then(x => { S.practices = x.data.items; }, e => { S.errors.practices = e; }),
     readTasks().then(x => { S.tasks = x; }, e => { S.errors.tasks = e; }),
@@ -194,6 +225,29 @@ async function loadAll() {
     (S.calls.has("Amendments") ? command(S.app, "Amendments", { limit: 100 }).then(x => { S.amendments = x && x.ok ? parseList(x.amendments) : []; }, () => { S.amendments = []; }) : Promise.resolve()),
   ];
   await Promise.all(jobs);
+}
+
+// The screens drawn from the calls and the reads besides knowledge.
+const READING_VIEWS = ["org", "board", "hats", "record"];
+
+// Knowledge is the largest read and on the first load no other screen waits
+// for it: it lands on its own and fills in the Knowledge screen if that is
+// what is shown. A newer load supersedes an older one still in flight.
+function loadKnowledge(first) {
+  const mine = S.knowledgeLoad = {};
+  // a new load reads relations afresh (a write may have changed them)
+  S.relationReads = new Map();
+  S.knowledgeLoading = true;
+  const land = () => {
+    if (S.knowledgeLoad !== mine) return;
+    S.knowledgeLoading = false;
+    // on the first load the Knowledge screen draws it (a chart without the
+    // head's org read takes each position's mandate from it); a load after a
+    // write draws once, when it is done, with the write's receipt
+    if (first && S.drawn && S.route && (S.route.tab === "knowledge" || (S.route.tab === "org" && !S.org))) render();
+  };
+  return readAllKnowledge().then(x => { if (S.knowledgeLoad === mine) { S.knowledge = x; S.errors.knowledge = null; } land(); },
+    e => { if (S.knowledgeLoad === mine) S.errors.knowledge = e; land(); });
 }
 
 // Handed Tasks: the surface's row, which answers wherever the head
@@ -228,12 +282,21 @@ async function readAllKnowledge() {
   }));
 }
 
+// The list carries each node's summary, not its text (`fields=summary`, up
+// to 500 a page); a node's text is read when it is opened. A head that
+// predates the summary list refuses the field, and the whole list is read.
 async function readProjectedKnowledge() {
   S.knowledgeSource = "memory";
+  try { return await readKnowledgePages("fields=summary&limit=500"); }
+  catch (e) { if (!(e instanceof ReadError) || e.status !== 400) throw e; }
+  return readKnowledgePages("limit=100");
+}
+
+async function readKnowledgePages(shape) {
   const items = [];
   let cursor = null, snapshot = null;
   for (let page = 0; page < 20; page++) {
-    let q = "dna/knowledge/nodes?limit=100";
+    let q = `dna/knowledge/nodes?${shape}`;
     if (cursor) q += `&cursor=${encodeURIComponent(cursor)}&snapshot=${encodeURIComponent(snapshot)}`;
     const r = await read(S.app, q);
     items.push(...(r.data.items || []));
@@ -244,7 +307,48 @@ async function readProjectedKnowledge() {
   return items;
 }
 
-async function readNodeRelations(id) {
+// One read of a listed node's whole text, however often it is drawn while
+// the read is out: when it answers, the screen is drawn again if that node,
+// from the list still shown, is the one open. A failed read may be retried.
+const textReads = new WeakMap();
+function nodeText(node) {
+  let pending = textReads.get(node);
+  if (!pending) {
+    pending = readNodeText(node);
+    textReads.set(node, pending);
+    pending.then(() => {
+      if (S.route.tab === "knowledge" && S.route.id === node.id && (S.knowledge || []).includes(node)) render();
+    }, () => { textReads.delete(node); });
+  }
+  return pending;
+}
+
+// One node with its whole text (`nodes?id=`), merged into the listed node.
+async function readNodeText(node) {
+  const r = await read(S.app, `dna/knowledge/nodes?id=${encodeURIComponent(node.id)}&limit=1`);
+  const full = (r.data.items || []).find(x => x.id === node.id);
+  if (!full || typeof full.text !== "string") throw new ReadError(404, "node_gone", "the node is no longer in memory");
+  Object.assign(node, full);
+  return node;
+}
+
+// An entry's relations are read once per load of knowledge, however often
+// the screen is drawn: the head answers one request at a time, and an
+// overview drawn three times on a first load had sent its reads three times
+// (GH #2306). A failed read may be tried again.
+function readNodeRelations(id) {
+  const reads = S.relationReads || (S.relationReads = new Map());
+  let pending = reads.get(id);
+  if (!pending) {
+    pending = readNodeRelationsNow(id);
+    reads.set(id, pending);
+    const drop = () => { if (reads.get(id) === pending) reads.delete(id); };
+    pending.then(r => { if (S.knowledgeSource === "memory" && (r.edges === null || r.bindings === null)) drop(); }, drop);
+  }
+  return pending;
+}
+
+async function readNodeRelationsNow(id) {
   if (S.knowledgeSource !== "memory") {
     // a record-only head: a proposal's binding is its target
     const n = (S.knowledge || []).find(k => k.id === id);
@@ -462,7 +566,7 @@ function positionInspector(n, org) {
     n.roles && n.roles.length ? el("dt", {}, "roles") : "", n.roles && n.roles.length ? el("dd", {}, n.roles.join(" ")) : "",
   );
   wrap.append(dl);
-  if (n.mandate.node) wrap.append(el("p", { class: "text" }, n.mandate.node.text), el("p", { class: "note mono" }, n.mandate.node.name, " · ", n.mandate.node.id.slice(0, 19)));
+  if (n.mandate.node) wrap.append(el("p", { class: "text" }, typeof n.mandate.node.text === "string" ? n.mandate.node.text : (n.mandate.node.summary || "")), el("p", { class: "note mono" }, n.mandate.node.name, " · ", n.mandate.node.id.slice(0, 19)));
   const reviews = (S.reviews || []).filter(r => r.state === "pending" && (r.id === n.review || names(r.question || "", n.name)));
   if (reviews.length) wrap.append(el("h3", {}, "waiting for approval"), el("ul", {}, reviews.map(r => el("li", {}, el("a", { href: href("board", r.id) }, r.question)))));
   return wrap;
@@ -822,10 +926,12 @@ function follow() {
 // Answers the refusal's card for the form to show; a landed write's card
 // rides the re-rendered screen instead, and the form, now detached, gets
 // nothing back.
-async function settled(reply, said) {
+// `where` is the screen the write was made from, taken when it was
+// submitted (another may be open by the time the head answers).
+async function settled(reply, said, where = { tab: S.route.tab, id: S.route.id }) {
   const card = receiptCard(reply, said);
   if (!reply || reply.ok === false) return card;
-  S.receipt = { tab: S.route.tab, id: S.route.id, card };
+  S.receipt = { tab: where.tab, id: where.id, card };
   try { await loadAll(); } catch (e) { card.append(el("div", { class: "note" }, "the record could not be read again: " + errorText(e))); }
   render();
   return null;
@@ -1638,6 +1744,7 @@ const KIND_ORDER = ["purpose", "mandate", "practice", "idea", "concept", "graph"
 const REVISABLE_KINDS = ["idea", "concept", "practice", "task_concept"];
 
 function renderKnowledge(main) {
+  if (S.knowledgeLoading && S.knowledge === null) { main.append(stateCard("", "loading knowledge…")); return; }
   if (S.errors.knowledge) { main.append(stateCard("unavailable", "knowledge is unavailable: " + errorText(S.errors.knowledge))); return; }
   const nodes = S.knowledge || [];
   const search = el("input", { type: "search", placeholder: `search ${nodes.length} entries`, value: S.filter || "", "aria-label": "Search knowledge", oninput: ev => { S.filter = ev.target.value; const groups = $("kn-groups"); if (groups) groups.replaceWith(knowledgeGroups()); } });
@@ -1647,11 +1754,17 @@ function renderKnowledge(main) {
   // the graph: the selected entry and what it relates to, two steps out;
   // with none selected, every entry by kind and the relations memory holds
   const graph = el("div", { class: "graph kgraph", role: "img", "aria-label": node ? "The entry and what it relates to" : "Every entry, by kind" });
-  queueMicrotask(() => drawKnowledgeGraph(graph, nodes, node));
+  // after the list is painted: laying out hundreds of entries takes a while
+  requestAnimationFrame(() => setTimeout(() => { if (graph.isConnected) drawKnowledgeGraph(graph, nodes, node); }, 0));
   if (!node) {
     page.append(el("h2", {}, "Knowledge"), el("p", { class: "note" }, `${nodes.length} entries: the organization's purpose, what each position is responsible for, and the practices it follows. Click one.`));
     if (S.knowledgeSource === "record") page.append(el("p", { class: "note" }, "related entries are not available here", S.knowledgeWhy ? ` (${S.knowledgeWhy})` : ""));
     if (S.calls.has("KnowledgeNodePropose")) page.append(nodeForm(null));
+  } else if (typeof node.text !== "string") {
+    // the list carries a summary: the whole text is read when it is opened
+    page.append(nodePage(node), el("p", { class: "note", role: "status" }, "reading the whole text…"));
+    S.textPending = true;
+    nodeText(node).then(() => {}, e => { page.append(stateCard("unavailable", "the text could not be read: " + errorText(e))); });
   } else {
     page.append(nodePage(node));
     readNodeRelations(node.id).then(rel => page.append(relations(node, rel)));
@@ -1665,13 +1778,13 @@ function renderKnowledge(main) {
   // the search field itself kept
   function knowledgeGroups() {
     const q = (S.filter || "").toLowerCase();
-    const shown = nodes.filter(n => !q || (n.name || "").toLowerCase().includes(q) || (n.text || "").toLowerCase().includes(q));
+    const shown = nodes.filter(n => !q || (n.name || "").toLowerCase().includes(q) || (n.text || n.summary || "").toLowerCase().includes(q));
     const kinds = [...new Set(shown.map(n => n.kind))].sort((a, b) => (KIND_ORDER.indexOf(a) + 99) % 99 - (KIND_ORDER.indexOf(b) + 99) % 99 || a.localeCompare(b));
     return el("div", { id: "kn-groups" }, kinds.map(k => el("div", { class: "group" },
       el("h3", {}, k, " ", el("span", { class: "mono" }, String(shown.filter(n => n.kind === k).length))),
       el("ul", { class: "items" }, shown.filter(n => n.kind === k).sort((a, b) => (a.name || "").localeCompare(b.name || "")).map(n =>
         el("li", {}, el("a", { href: href("knowledge", n.id), "aria-current": n.id === S.route.id ? "true" : null },
-          n.name || n.id.slice(0, 19), el("span", { class: "sub" }, (n.text || "").slice(0, 90))))))),
+          n.name || n.id.slice(0, 19), el("span", { class: "sub" }, (n.text || n.summary || "").slice(0, 90))))))),
     ), shown.length ? "" : el("p", { class: "note", style: "padding: 8px 12px" }, "no node matches"));
   }
 }
@@ -1687,12 +1800,14 @@ function nodeForm(prev) {
   const out = el("div", {});
   return el("form", { class: "act", onsubmit: async ev => {
     ev.preventDefault();
+    // the entry it is written from, before the head answers
+    const where = { tab: S.route.tab, id: S.route.id };
     out.replaceChildren(el("div", { class: "receipt" }, "submitting…"));
     const payload = { request_id: requestId(), record_head: S.record.record_head, kind: prev ? prev.kind : kind.value, name: name.value.trim(), text: text.value, author: (S.principal && S.principal.name) || "", target: target.value.trim() || "org", rationale: rationale.value.trim() };
     if (prev) payload.supersedes = prev.id;
     try {
       const reply = await command(S.app, prev ? "KnowledgeNodeRevise" : "KnowledgeNodePropose", payload);
-      const refusal = await settled(reply, prev ? `revision of ${prev.name} proposed` : `${kind.value} ${name.value.trim()} proposed`);
+      const refusal = await settled(reply, prev ? `revision of ${prev.name} proposed` : `${kind.value} ${name.value.trim()} proposed`, where);
       if (refusal) out.replaceChildren(refusal);
     } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
   } },
@@ -1712,10 +1827,12 @@ function retireForm(node) {
   const out = el("div", {});
   return el("form", { class: "act", onsubmit: async ev => {
     ev.preventDefault();
+    // the entry it is written from, before the head answers
+    const where = { tab: S.route.tab, id: S.route.id };
     out.replaceChildren(el("div", { class: "receipt" }, "submitting…"));
     try {
       const reply = await command(S.app, "KnowledgeNodeRetire", { request_id: requestId(), record_head: S.record.record_head, id: node.id, rationale: rationale.value.trim() });
-      const refusal = await settled(reply, `retirement of ${node.name} proposed`);
+      const refusal = await settled(reply, `retirement of ${node.name} proposed`, where);
       if (refusal) out.replaceChildren(refusal);
     } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
   } },
@@ -1730,7 +1847,7 @@ function nodePage(n) {
   const practice = (S.practices || []).find(p => p.digest === n.id);
   const wrap = el("div", {},
     el("header", {}, el("h2", {}, n.name || n.id), el("span", { class: "badge " + (n.accepted ? "ratified" : n.projection_state) }, n.kind, " · ", n.accepted ? "ratified" : n.projection_state)),
-    el("p", { class: "text" }, n.text || ""),
+    el("p", { class: "text" }, typeof n.text === "string" ? n.text : (n.summary || "")),
     el("dl", {},
       el("dt", {}, "id"), el("dd", { class: "mono" }, n.id),
       el("dt", {}, "author"), el("dd", {}, n.author || ""),
@@ -1850,35 +1967,45 @@ function renderShell() {
 }
 
 function render() {
+  S.typing = false;
+  S.textPending = false;
   S.route = readRoute();
   renderShell();
   const main = $("main");
   main.replaceChildren();
-  if (S.route.tab === "org") renderOrg(main);
+  if (S.reading && READING_VIEWS.includes(S.route.tab)) main.append(stateCard("", "reading the record…"));
+  else if (S.route.tab === "org") renderOrg(main);
   else if (S.route.tab === "board") renderBoard(main);
   else if (S.route.tab === "hats") renderHats(main);
   else if (S.route.tab === "record") renderRecord(main);
   else renderKnowledge(main);
   // a write's receipt stays in view on the screen it came from
+  // (on Knowledge, on the entry it was written from)
   const r = S.receipt;
-  if (r && r.tab === S.route.tab) {
+  const here = r && r.tab === S.route.tab && (r.tab !== "knowledge" || (r.id || "") === (S.route.id || ""));
+  if (here) {
     const insp = main.querySelector(".insp") || main.querySelector(".node") || main.querySelector(".hats-screen");
     if (insp) insp.prepend(r.card);
   }
-  S.receipt = null;
+  // the open node's text still being read draws this screen again: its
+  // receipt stays for that draw
+  S.receipt = here && S.textPending ? r : null;
 }
 
 async function boot() {
   const main = $("main");
   main.replaceChildren(stateCard("", "reading the record…"));
-  try { await loadAll(); }
+  try { await loadAll(true); }
   catch (e) {
     if (e instanceof ReadError && e.status === 401) { location.href = "/auth/login"; return; }
     main.replaceChildren(stateCard("refused", errorText(e)));
     return;
   }
+  S.drawn = true;
   render();
 }
 
 addEventListener("hashchange", render);
+// something typed on the screen: a late read does not draw over it
+$("main").addEventListener("input", ev => { if (ev.target.type !== "search") S.typing = true; });
 boot();
