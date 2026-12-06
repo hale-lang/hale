@@ -320,6 +320,11 @@ if ((shared_identity)); then
   . "$identity_env"
   set +a
   [[ -n "${HALE_DNA_OIDC_ISSUER:-}" && -n "${HALE_DNA_OIDC_KEY:-}" && -n "${HALE_DNA_OIDC_DIAL:-}" ]] || fail "$identity_env does not name the habitat's provider"
+  # published before the habitat's heads spoke TLS: its provider serves
+  # https now, as this head does, with the same leaf
+  if [[ "$scheme" == https && "$HALE_DNA_OIDC_DIAL" == http://* ]]; then
+    export HALE_DNA_OIDC_DIAL="https://${HALE_DNA_OIDC_DIAL#http://}" HALE_DNA_OIDC_ISSUER="https://${HALE_DNA_OIDC_ISSUER#http://}"
+  fi
   # an organism's face the habitat runs on a project network (macOS) dials
   # the provider where this machine's loopback is from there, as every
   # service of the habitat's reaches a port published on it

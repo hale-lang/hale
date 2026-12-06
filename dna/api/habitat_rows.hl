@@ -730,7 +730,7 @@ fn habitat_uis(root: String, limit: Int) -> UiRows {
         // its face, as its graft row holds its address
         ui_entry(
             out, organism, "face", "face", organism + " face",
-            UiAt { url: std::json::find_string_field(e.body, "face") }, "",
+            UiAt { url: dna::head_url_now(std::json::find_string_field(e.body, "face")) }, "",
         );
         n = n + 1;
         let dir = organism_root_of(key);

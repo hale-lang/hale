@@ -141,8 +141,9 @@ fn host_command(verb: &str, dir: &Path) -> Result<(Command, PathBuf), String> {
     if let Some(u) = habitat::head_flag() {
         cmd.env("HALE_DNA_HEAD_URL", u);
     } else if !named("HALE_DNA_HEAD_URL") {
+        // as it is reached now: https once the habitat's heads speak TLS
         if let Some(u) = habitat::head_flag_or_local_url() {
-            cmd.env("HALE_DNA_HEAD_URL", u);
+            cmd.env("HALE_DNA_HEAD_URL", habitat::head_now(&u));
         }
     }
     Ok((cmd, root))
@@ -1455,8 +1456,9 @@ fn work_exec(dir: &Path, args: &[String]) -> ExitCode {
     if let Some(u) = habitat::head_flag() {
         cmd.env_remove("HALE_DNA_API").env("HALE_DNA_HEAD_URL", u);
     } else if !named("HALE_DNA_API") && !named("HALE_DNA_HEAD_URL") {
+        // as it is reached now: https once the habitat's heads speak TLS
         if let Some(u) = habitat::head_flag_or_local_url() {
-            cmd.env("HALE_DNA_HEAD_URL", u);
+            cmd.env("HALE_DNA_HEAD_URL", habitat::head_now(&u));
         }
     }
     #[cfg(unix)]

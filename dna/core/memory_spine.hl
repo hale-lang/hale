@@ -1570,6 +1570,20 @@ fn head_tls_options() -> std::io::tls::ServerOptions {
     };
 }
 
+// A face's or a head's URL as this head's habitat reaches it now: one a row
+// recorded before the habitat's heads spoke TLS (`http://` to one of the
+// habitat's hosts, `habitat_host`) is its `https://` URL while this head
+// serves TLS, as every head the habitat runs does; any other is as given.
+fn head_url_now(url: String) -> String {
+    if !head_serves_tls()
+        || !std::str::starts_with(url, "http://")
+        || !habitat_host(url_host(url))
+    {
+        return url;
+    }
+    return "https://" + url[7..len(url)];
+}
+
 // The CA file this process verifies the habitat's servers against: the one
 // its launch names (HALE_DNA_TLS_CA, where a heart's container mounts it),
 // else the habitat's own.

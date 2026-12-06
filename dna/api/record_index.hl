@@ -278,7 +278,9 @@ fn organism_face_of(j: dna::Journal, name: String) -> String {
         if e.kind == "habitat.grafted" && dna::habitat_holds(grafted, e.entity, i) {
             let named = std::json::find_string_field(e.body, "name");
             if named == name || (len(named) == 0 && e.entity == name) {
-                return e.entity + "\t" + std::json::find_string_field(e.body, "face");
+                // as it is reached now (https once the habitat's heads speak TLS)
+                return e.entity + "\t"
+                    + dna::head_url_now(std::json::find_string_field(e.body, "face"));
             }
         }
         i = i + 1;
@@ -298,7 +300,8 @@ fn index_organisms(root: String, j: dna::Journal, cap: Int, seer: Observer) -> S
     while i < j.revision() && n < cap {
         let e = j.read(i);
         if e.kind == "habitat.grafted" && dna::habitat_holds(grafted, e.entity, i) {
-            let face = std::json::find_string_field(e.body, "face");
+            // as they are reached now (https once the habitat's heads speak TLS)
+            let face = dna::head_url_now(std::json::find_string_field(e.body, "face"));
             let name = std::json::find_string_field(e.body, "name");
             out.begin_object();
             out.string_field("name", if len(name) > 0 { name } else { e.entity });
@@ -308,7 +311,10 @@ fn index_organisms(root: String, j: dna::Journal, cap: Int, seer: Observer) -> S
                 if len(face) > 0 && index_answers(face) { "up" } else { "grafted" },
             );
             out.string_field("face", face);
-            out.string_field("head", std::json::find_string_field(e.body, "head"));
+            out.string_field(
+                "head",
+                dna::head_url_now(std::json::find_string_field(e.body, "head")),
+            );
             // phase 4: its declared purpose, taken at its graft, and its
             // pulse, the worst its allocations' providers observe now
             out.string_field("purpose", std::json::find_string_field(e.body, "purpose"));
