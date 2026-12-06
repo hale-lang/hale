@@ -1320,7 +1320,18 @@ const IO_TLS_NAMES: &[&str] = &[
 
 /// Whether the programs name a path of `io_tls.hl`.
 fn mentions_io_tls(programs: &[&mut Program]) -> bool {
-    spells(programs, &|w| w[0] == "std" && w[1] == "io" && w[2] == "tls" && IO_TLS_NAMES.contains(&w[3]))
+    spells(programs, &names_io_tls)
+}
+
+fn names_io_tls(w: &[&str; 4]) -> bool {
+    w[0] == "std" && w[1] == "io" && w[2] == "tls" && IO_TLS_NAMES.contains(&w[3])
+}
+
+/// Whether a declaration names a path of `io_tls.hl` itself, so the file
+/// is appended because it, or another declaration that names one, is (the
+/// substrate appends it as well: [`item_names_tcp_serve`]).
+pub fn item_names_io_tls(item: &TopDecl) -> bool {
+    item_spells(item, &names_io_tls)
 }
 
 /// `std::io::tls::Options` and the calls that take one, once, for a program
