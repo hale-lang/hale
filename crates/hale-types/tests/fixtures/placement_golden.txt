@@ -722,6 +722,9 @@ dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in th
 == crates/hale-stdlib/hl/crypto_pqc.hl#6a1cb3c2
 dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
 
+== crates/hale-stdlib/hl/crypto_slhdsa.hl#e8f64b5d
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
+
 == crates/hale-stdlib/hl/observe.hl#eae399b6
 
 == crates/hale-cli/tests/api_client_binding.rs#da1c8079
@@ -8817,6 +8820,9 @@ row	__StdCryptoSha256@main1	__StdCryptoSha256	main	default
 row	__StdCryptoSha256@main2	__StdCryptoSha256	main	default
 row	__StdCryptoSha256@main3	__StdCryptoSha256	main	default
 shared	dynamic	sites in the seed #49573352
+
+== tests/hale/crypto_slhdsa_test.hl
+dynamic	__StdCryptoSlhdsaSigningKey	on main	in the seed
 
 == tests/hale/crypto_x25519_test.hl
 row	__StdCryptoSharedSecret@main1	__StdCryptoSharedSecret	main	default

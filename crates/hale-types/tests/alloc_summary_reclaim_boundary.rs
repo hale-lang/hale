@@ -700,6 +700,9 @@ fn per_target_moves() {
 /// `mode_is_a_name_test` (F.61) is a new target: one tag of a value its
 /// fns hand back moves into the caller's arena; no leak site goes or
 /// appears.
+///
+/// `crypto_slhdsa_test` (SLH-DSA) is a new target the same way: one tag
+/// of a value its fns hand back; no leak site goes or appears.
 /// GH #2090 widened the scratch-local class to plain records (taken and
 /// built, not returned) and the `bounded` builtins on a fn's own locals, so
 /// more fns free at return: every DNA target and the API, JSON and record
@@ -786,6 +789,7 @@ const PINNED: &[&str] = &[
     "tests/hale/codegen_gaps_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
     "tests/hale/contextual_keywords_test.hl: 0 go, 0 appear; dump 3 tags, 0 reclaim, 0 verdicts",
     "tests/hale/crypto_sha256_stream_test.hl: 0 go, 0 appear; dump 0 tags, 0 reclaim, 5 verdicts",
+    "tests/hale/crypto_slhdsa_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/decorator_stack_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/display_test.hl: 0 go, 0 appear; dump 5 tags, 0 reclaim, 0 verdicts",
     "tests/hale/dot_variant_patterns_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",

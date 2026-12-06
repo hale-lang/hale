@@ -1788,6 +1788,7 @@ crates/hale-stdlib/hl/api_rpc.hl b632fb1a78833763
 crates/hale-stdlib/hl/crypto_monocypher.hl 3e864463f167f65f
 crates/hale-stdlib/hl/crypto_pqc.hl fdaee41fa8f57328
 crates/hale-stdlib/hl/crypto_sha256.hl b68948b7c74811dd
+crates/hale-stdlib/hl/crypto_slhdsa.hl c02edb9612fa9638
 crates/hale-stdlib/hl/http_read.hl 1fc27db38d44bca7
 crates/hale-stdlib/hl/law.hl 5c26d41736ae0271
 crates/hale-stdlib/hl/observe.hl 2eacbac67dc5596b
