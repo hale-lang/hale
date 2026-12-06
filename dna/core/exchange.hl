@@ -39,7 +39,7 @@ type Card {
     ok: Bool = false;
     identity: String = "";
     genome: String = "";
-    key: String = ""; // ed25519 public key, hex
+    key: String = ""; // the key it is signed with: `hybrid:<ed25519 hex>.<ml-dsa-65 hex>`, or an older record's ed25519 hex
     why: String = "";
     unreachable: Bool = false; // the read did not happen: try again later
 }
@@ -121,12 +121,18 @@ fn signed_line_holds(line: String) -> Bool { return signed_line_holds_as(line, S
 
 // ---- signing: the record's own key -----------------------------------------
 //
-// A record signs what it sends with an ed25519 key whose seed is the
-// sha256 of a secret the vault holds (`exchange_key_vault`), drawn by the
-// organism's bootstrap like its other secrets; `std::secret::Credential`
-// signs, and neither the secret nor the seed leaves it. The record is the writer: a
-// non-person writer's key is the vault's (GH #1590); the person who acted
-// is named in the envelope.
+// A record signs what it sends with the Ed25519 + ML-DSA-65 composite
+// (spec/crypto.md § Hybrids): `hybrid:<ed25519 hex>.<ml-dsa-65 hex>`, both
+// halves of one secret the vault holds (`exchange_key_vault`, 32 random
+// bytes drawn by the organism's bootstrap like its other secrets).
+// `std::secret::Credential` signs, and neither the secret nor a seed leaves
+// it. The Ed25519 half's seed is the sha256 of that secret, as the key a
+// record signed with before the composite was (`ed25519:<hex>`), so an
+// older record's key is its composite key's Ed25519 half: a signature of
+// that era still verifies under it, and a connection that pinned it admits
+// the composite whose Ed25519 half it is (`key_answers_pin`). The record
+// is the writer: a non-person writer's key is the vault's (GH #1590); the
+// person who acted is named in the envelope.
 
 fn exchange_key_vault(org: String) -> String { return "dna-exchange-" + identifier_part(org, 60); }
 
@@ -160,9 +166,17 @@ fn tagged_bytes(tag: String, text: String) -> Bytes {
     return b.snapshot() or b"";
 }
 
-// Whether `sig` is `key`'s over `text` under `tag`.
+// Whether `sig` is `key`'s over `text` under `tag`: a `hybrid:` signature
+// under a `hybrid:` key (both halves must hold), an `ed25519:` one under an
+// Ed25519 key (64 hex digits). Nothing else holds: an `ed25519:` signature
+// does not stand for a composite key, nor a composite one for an Ed25519
+// key.
 fn signature_holds(key: String, tag: String, text: String, sig: String) -> Bool {
-    if !std::str::starts_with(sig, "ed25519:") { return false; }
+    if std::str::starts_with(sig, "hybrid:") {
+        return std::str::starts_with(key, "hybrid:")
+            && std::crypto::hybrid::ed25519_mldsa65::verify(key, tagged_bytes(tag, text), sig);
+    }
+    if !std::str::starts_with(sig, "ed25519:") || len(key) != 64 { return false; }
     return std::crypto::ed25519_verify(
         hex_bytes(key),
         tagged_bytes(tag, text),
@@ -170,19 +184,64 @@ fn signature_holds(key: String, tag: String, text: String, sig: String) -> Bool 
     );
 }
 
+// The Ed25519 half of a composite key (its 64 hex digits), "" when `key`
+// is not one.
+fn hybrid_ed_half(key: String) -> String {
+    if !std::str::starts_with(key, "hybrid:") || len(key) != 7 + 64 + 1 + 3904 { return ""; }
+    if key[71..72] != "." { return ""; }
+    return key[7..71];
+}
+
+// How the inbox names the key an envelope is signed with (memory's
+// `exchange_rows.signer`, part of the row's key): an Ed25519 key as it is;
+// a composite key, nearly 4 000 characters and past what a btree index
+// entry holds, as `sha256:` and the hex of its SHA-256.
+fn exchange_signer(key: String) -> String {
+    if len(key) <= 64 { return key; }
+    return "sha256:" + hex(std::crypto::sha256(std::bytes::from_string(key)));
+}
+
+// Whether a line signed under `key` answers a connection that pinned
+// `pinned`: the same key, or the composite key whose Ed25519 half is the
+// Ed25519 key it pinned (the peer's record took up the composite after
+// the connection was made; the Ed25519 half proves the same holder). A
+// connection that pinned a composite key never admits an Ed25519 one.
+fn key_answers_pin(pinned: String, key: String) -> Bool {
+    if len(pinned) == 0 || len(key) == 0 { return false; }
+    if key == pinned { return true; }
+    return len(pinned) == 64 && hybrid_ed_half(key) == pinned;
+}
+
 // The record's key, held where the vault holds it: the secret is revealed
-// into the one call that uses it, never kept.
+// into the one call that uses it, never kept. It signs with the composite;
+// `classical` signs `ed25519:` instead, which only a record's own rows ask
+// for, while its key rows declare no composite key yet (memory_record.hl).
 locus ExchangeKey {
-    params { vault: String = ""; }
+    params {
+        vault: String = "";
+        classical: Bool = false;
+    }
     fn ready() -> Bool { return std::secret::Credential { vault: self.vault }.ready(); }
+    // The Ed25519 key (hex): the composite key's Ed25519 half, and the key
+    // an older record signed with.
     fn public() -> String {
         return hex(std::secret::Credential { vault: self.vault }.ed25519_public());
     }
-    // `text` signed under `tag` (`SIG_TAG_*`): "ed25519:<hex>", "" when the key is missing.
+    // The composite key, `hybrid:<ed25519 hex>.<ml-dsa-65 hex>` ("" when the
+    // key is missing).
+    fn hybrid_public() -> String {
+        return std::secret::Credential { vault: self.vault }.hybrid_public();
+    }
+    // The key this handle's signatures verify under.
+    fn signing_public() -> String {
+        return if self.classical { self.public() } else { self.hybrid_public() };
+    }
+    // `text` signed under `tag` (`SIG_TAG_*`): "hybrid:<ed25519 hex>.<ml-dsa-65
+    // hex>" ("ed25519:<hex>" when `classical`), "" when the key is missing.
     fn sign(tag: String, text: String) -> String {
-        let sig = std::secret::Credential { vault: self.vault }.sign_ed25519(
-            tagged_bytes(tag, text),
-        );
+        let c = std::secret::Credential { vault: self.vault };
+        if !self.classical { return c.sign_hybrid(tagged_bytes(tag, text)); }
+        let sig = c.sign_ed25519(tagged_bytes(tag, text));
         if len(sig) == 0 { return ""; }
         return "ed25519:" + hex(sig);
     }
@@ -191,11 +250,11 @@ locus ExchangeKey {
         let text = envelope_json(e);
         let sig = self.sign(SIG_TAG_ENVELOPE, text);
         if len(sig) == 0 { return ""; }
-        return signed_line(text, self.public(), sig);
+        return signed_line(text, self.signing_public(), sig);
     }
     // This record's card, signed by its key ("" when the key is missing).
     fn card(identity: String, genome: String) -> String {
-        let key = self.public();
+        let key = self.signing_public();
         if len(key) == 0 { return ""; }
         let text = card_text(identity, genome, key);
         return signed_line(text, key, self.sign(SIG_TAG_CARD, text));

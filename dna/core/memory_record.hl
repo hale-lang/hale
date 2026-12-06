@@ -9,7 +9,9 @@
 //   no writer role may update or delete a row;
 // - authorship: each row carries its writer's signature over its digest.
 //   The organism's own rows (the spine, a node, the host) are signed with
-//   the record's key, which the vault holds; a person's rows with the
+//   the record's key, which the vault holds — the Ed25519 + ML-DSA-65
+//   composite (`hybrid:`) once the record's key rows declare it, `ed25519:`
+//   before (see "the record's own key" below); a person's rows with the
 //   person's own key, through git's signing configuration and `ssh-keygen
 //   -Y sign` (gpg is not supported yet). An unsigned row is admitted only
 //   where the record's trust is `local`.
@@ -42,6 +44,32 @@ fn person_author(author: String) -> Bool {
 
 // The record's own key: the one its card names (dna/core/exchange.hl).
 fn record_key(org: String) -> ExchangeKey { return ExchangeKey { vault: exchange_key_vault(org) }; }
+
+// The body of a `record.key` row declaring `key`: `key`, its Ed25519 half
+// (hex, what every reader of the record's key reads), and `hybrid`, the
+// composite key the record's rows are signed with from then on. "" when the
+// key is missing.
+fn record_key_body(key: ExchangeKey) -> String {
+    let ed = key.public();
+    let hybrid = key.hybrid_public();
+    if len(ed) == 0 || len(hybrid) == 0 { return ""; }
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("key", ed);
+    b.string_field("hybrid", hybrid);
+    b.end_object();
+    return b.result();
+}
+
+// The composite key a `record.key` row's body declares: its `hybrid`, when
+// that is a composite key whose Ed25519 half is the row's own `key` (the
+// declaration extends the key the record already names); "" otherwise.
+fn declared_hybrid(body: String) -> String {
+    let hybrid = std::json::find_string_field(body, "hybrid");
+    let ed = std::json::find_string_field(body, "key");
+    if len(ed) == 0 || hybrid_ed_half(hybrid) != ed { return ""; }
+    return hybrid;
+}
 
 // The key a person signs with in this clone: git's `user.signingkey` when
 // `gpg.format` is `ssh` and it names a key file ("" otherwise).
@@ -95,7 +123,9 @@ locus RecordSigner {
         person_key: String = "";
         person_key_read: Bool = false;
     }
-    fn sign(author: String, digest: String) -> String {
+    // `classical`: the record's key rows declare no composite key yet, so
+    // its own rows are signed `ed25519:` (memory_record's `RecordKeys`).
+    fn sign(author: String, digest: String, classical: Bool) -> String {
         if person_author(author) {
             if !self.person_key_read {
                 self.person_key = person_signing_key(self.repo);
@@ -105,7 +135,10 @@ locus RecordSigner {
             return ssh_sign(self.person_key, digest);
         }
         if len(self.org) == 0 { return ""; }
-        return record_key(self.org).sign(SIG_TAG_ROW, digest);
+        return ExchangeKey {
+            vault: exchange_key_vault(self.org),
+            classical: classical,
+        }.sign(SIG_TAG_ROW, digest);
     }
 }
 
@@ -137,6 +170,10 @@ locus PqRecord {
         authors: Authors = Authors { };
         sigs: Authors = Authors { };
         dialling: Bool = false;
+        // whether a held row names the record's key, and whether one
+        // declares its composite key: how its own rows are signed next
+        keyed: Bool = false;
+        hybrid: Bool = false;
     }
     dissolve() { self.conn.close(); }
     fn scope(record: String) {
@@ -220,8 +257,18 @@ locus PqRecord {
             });
             self.authors.push(std::json::find_string_field(line, "author"));
             self.sigs.push(std::json::find_string_field(line, "sig"));
+            let kind = std::json::find_string_field(line, "kind");
+            if kind == "record.genesis" || kind == "record.key" {
+                let body = std::json::find_string_field(line, "body");
+                if len(std::json::find_string_field(body, "key")) > 0 { self.keyed = true; }
+                if len(declared_hybrid(body)) > 0 { self.hybrid = true; }
+            }
         }
     }
+    // Whether the record's own next row is signed `ed25519:`: it names a key
+    // and declares no composite one yet. A record that names no key yet is
+    // being born, and is signed with the composite from its first row.
+    fn signs_classical() -> Bool { return self.keyed && !self.hybrid; }
     fn revision() -> Int { return self.rows.len(); }
     fn head() -> String {
         if self.rows.len() == 0 { return "genesis"; }
@@ -493,7 +540,7 @@ locus RecordJournal {
         while attempt < 200 {
             let prev = self.store.head();
             let digest = event_digest(prev, kind, entity, body);
-            let sig = self.signer.sign(author, digest);
+            let sig = self.signer.sign(author, digest, self.store.signs_classical());
             let r = self.store.insert(
                 if exact { rev } else { -1 },
                 prev,
@@ -541,6 +588,9 @@ locus RecordJournal {
         while attempt < 200 {
             let start = self.store.head();
             let mut prev = start;
+            // a declaration in the batch signs the rows after it with the
+            // composite, as a held one does
+            let mut classical = self.store.signs_classical();
             let b = std::json::Builder { };
             b.begin_array();
             let mut i = 0;
@@ -553,8 +603,13 @@ locus RecordJournal {
                 b.string_field("entity", row.entity);
                 b.string_field("body", row.body);
                 b.string_field("author", author);
-                b.string_field("sig", self.signer.sign(author, digest));
+                b.string_field("sig", self.signer.sign(author, digest, classical));
                 b.end_object();
+                if (row.kind == "record.key" || row.kind == "record.genesis")
+                    && len(declared_hybrid(row.body)) > 0
+                {
+                    classical = false;
+                }
                 prev = digest;
                 i = i + 1;
             }
@@ -678,22 +733,89 @@ locus MemoryReceipts {
 
 // ---- the record's own key and the people it admits -------------------------
 
-// The record's public key, as its rows state it: the `key` of the last
-// `record.genesis` or `record.key` row (`init` writes one); "" when the
-// record names none.
+// The record's keys, as its rows state them:
+// - `key`, the `key` of the last `record.genesis` or `record.key` row
+//   (`init` writes one): the Ed25519 key, hex;
+// - `hybrid`, the composite key (spec/crypto.md § Hybrids) the last of
+//   them declares (`declared_hybrid`), and `hybrid_at`, the seq of the
+//   first that declares one (-1: none).
+// A new record's birth declares its composite key in its first `record.key`
+// row; an older record's is appended by `hale dna upgrade`
+// (`declare_hybrid_key`), signed `ed25519:` like every row before it. An
+// `ed25519:` row of the record's verifies under `key` up to and including
+// `hybrid_at`, forever, and is refused after it; a `hybrid:` row verifies
+// under `hybrid`.
+type RecordKeys {
+    key: String = "";
+    hybrid: String = "";
+    hybrid_at: Int = -1;
+}
+
 @bounded_by(j)
-fn record_public_key(j: RecordJournal) -> String {
-    let mut key = "";
+fn record_keys(j: RecordJournal) -> RecordKeys {
+    let mut out = RecordKeys { };
     let mut i = 0;
     while i < j.revision() {
         let e = j.read(i);
         if e.kind == "record.genesis" || e.kind == "record.key" {
             let k = std::json::find_string_field(e.body, "key");
-            if len(k) > 0 { key = k; }
+            if len(k) > 0 { out.key = k; }
+            let h = declared_hybrid(e.body);
+            if len(h) > 0 {
+                out.hybrid = h;
+                if out.hybrid_at < 0 { out.hybrid_at = i; }
+            }
         }
         i = i + 1;
     }
-    return key;
+    return out;
+}
+
+// The record's public key, as its rows state it: the Ed25519 key
+// (`RecordKeys.key`); "" when the record names none.
+@bounded_by(j)
+fn record_public_key(j: RecordJournal) -> String { return record_keys(j).key; }
+
+// Whether `sig`, on row `i` with `digest`, is the record's own: a `hybrid:`
+// signature under its composite key; an `ed25519:` one under its Ed25519
+// key, on a row at or before the one declaring the composite key.
+fn record_signed(keys: RecordKeys, i: Int, digest: String, sig: String) -> Bool {
+    if std::str::starts_with(sig, "hybrid:") {
+        return len(keys.hybrid) > 0 && signature_holds(keys.hybrid, SIG_TAG_ROW, digest, sig);
+    }
+    if std::str::starts_with(sig, "ed25519:") {
+        return len(keys.key) > 0
+            && (keys.hybrid_at < 0 || i <= keys.hybrid_at)
+            && signature_holds(keys.key, SIG_TAG_ROW, digest, sig);
+    }
+    return false;
+}
+
+// The record's composite key declared, for a record whose key rows declare
+// none yet (one from before it): a `record.key` row naming the same Ed25519
+// key and the composite key of the same secret, appended at the tail by
+// the organism ("dna") and signed `ed25519:` under the key the record
+// already names, so the declaration stands on the record's trust. Every row
+// of the record's own after it is signed with the composite. "kept" when
+// the record declares one already, "declared" when it does now, else why
+// not (a record that names no key, or another key than the vault's, is
+// left as it is).
+fn declare_hybrid_key(j: RecordJournal, org: String) -> String {
+    let keys = record_keys(j);
+    if keys.hybrid_at >= 0 { return "kept"; }
+    let key = record_key(org);
+    if !key.ready() {
+        return "the record's key is not in the vault (" + exchange_key_vault(org) + ")";
+    }
+    if len(keys.key) == 0 { return "the record names no key"; }
+    if keys.key != key.public() {
+        return "the record names another key than the vault's (" + keys.key[0..12] + "…)";
+    }
+    let body = record_key_body(key);
+    if len(body) == 0 { return "the record's composite key could not be made"; }
+    let r = j.append_as(j.revision(), "record.key", "record", body, "dna", false);
+    if !r.ok { return "memory refused the record's key (" + r.error + "): " + j.last_error(); }
+    return "declared";
 }
 
 // The people the record admits signed rows from: `<who> <ssh key>` per line,
@@ -705,7 +827,7 @@ fn record_public_key(j: RecordJournal) -> String {
 // counts as it stands.
 @bounded_by(j)
 fn enrolled_keys(j: RecordJournal) -> String {
-    let record = record_public_key(j);
+    let record = record_keys(j);
     let mut out = "\n";
     let mut i = 0;
     while i < j.revision() {
@@ -716,10 +838,7 @@ fn enrolled_keys(j: RecordJournal) -> String {
         if len(who) == 0 || std::str::contains(who, " ") { continue; }
         let sig = j.sig_of(e.seq);
         let author = j.author_of(e.seq);
-        let by_record = std::str::starts_with(sig, "ed25519:")
-            && !person_author(author)
-            && len(record) > 0
-            && signature_holds(record, SIG_TAG_ROW, e.digest, sig);
+        let by_record = !person_author(author) && record_signed(record, e.seq, e.digest, sig);
         let by_person = std::str::starts_with(sig, "ssh:")
             && out != "\n"
             && ssh_verify(out[1..len(out)], author, e.digest, sig);
@@ -752,15 +871,13 @@ fn row_signer(j: RecordJournal, i: Int) -> Signer {
     if len(sig) == 0 { return Signer { }; }
     let e = j.read(i);
     let author = j.author_of(i);
-    if std::str::starts_with(sig, "ed25519:") {
-        let key = record_public_key(j);
-        let ok = len(key) > 0
-            && !person_author(author)
-            && signature_holds(key, SIG_TAG_ROW, e.digest, sig);
+    if std::str::starts_with(sig, "ed25519:") || std::str::starts_with(sig, "hybrid:") {
+        let keys = record_keys(j);
+        let ok = !person_author(author) && record_signed(keys, i, e.digest, sig);
         return Signer {
             signed: true,
             verified: ok,
-            key: if ok { "record " + key[0..12] } else { "" },
+            key: if ok { "record " + keys.key[0..12] } else { "" },
         };
     }
     if std::str::starts_with(sig, "ssh:") {

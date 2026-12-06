@@ -223,13 +223,14 @@ locus NatsExchange {
                 && dna::signed_line_holds(line)
                 && len(e.id) > 0;
             // a sender this record is connected to signs with the key its
-            // connection pinned: an envelope claiming it under another key is
+            // connection pinned (or the composite key whose Ed25519 half it
+            // pinned): an envelope claiming it under another key is
             // acknowledged and dropped, never kept, so it cannot stand in for
             // the sender's own envelope of the same id
             let pinned = pin_of(self.pins, e.sender);
             let forged = ours
                 && len(pinned) > 0
-                && std::json::find_string_field(line, "key") != pinned;
+                && !dna::key_answers_pin(pinned, std::json::find_string_field(line, "key"));
             if forged {
                 self.forged = self.forged + 1;
                 eprintln(
@@ -823,7 +824,9 @@ fn admission_refusal(p: Projection, line: String) -> String {
             + ": this record admits nothing from it (`hale dna connect <its nerves> --record "
             + e.sender + "`)";
     }
-    if !dna::signed_line_holds(line) || std::json::find_string_field(line, "key") != c.peer_key {
+    if !dna::signed_line_holds(line)
+        || !dna::key_answers_pin(c.peer_key, std::json::find_string_field(line, "key"))
+    {
         return "it is not signed with the key connection `" + c.name + "` pinned for record "
             + short(e.sender);
     }

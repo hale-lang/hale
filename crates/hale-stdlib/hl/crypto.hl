@@ -119,3 +119,90 @@ fn __std_crypto_secp256k1_recover(
     }
     return public;
 }
+
+// ---- the Ed25519 + ML-DSA-65 composite's framing ---------------------------
+//
+// spec/crypto.md § Hybrids. `std::crypto::hybrid::ed25519_mldsa65` lives in
+// `crypto_hybrid.hl`, appended only to a program that names it; its framing
+// is here, in every program, because `std::secret::Credential.sign_hybrid`
+// signs with it wherever a credential is held, and the two must agree.
+
+/// ML-DSA-65's parameter set as the primitives take it.
+fn __std_crypto_hybrid_mldsa65() -> Bytes {
+    return std::u64::to_le_bytes(std::u64::from_int(65));
+}
+
+/// The context ML-DSA-65 signs under (FIPS 204 § 5.2).
+fn __std_crypto_hybrid_ctx_mldsa() -> Bytes {
+    return std::bytes::from_string("hale hybrid ed25519-mldsa65 v1: ml-dsa-65");
+}
+
+/// What Ed25519 signs: `0x00 || len(ctx) || ctx || message`, FIPS 204
+/// § 5.2's framing of a context, under a context of its own, so neither
+/// half verifies as the other's or as a plain signature of the message.
+fn __std_crypto_hybrid_ed_message(message: Bytes) -> Bytes {
+    let ctx = std::bytes::from_string("hale hybrid ed25519-mldsa65 v1: ed25519");
+    return std::bytes::concat(
+        std::bytes::concat(std::bytes::from_int(0), std::bytes::from_int(len(ctx))),
+        std::bytes::concat(ctx, message),
+    );
+}
+
+/// `hybrid:<a hex>.<b hex>`.
+fn __std_crypto_hybrid_text(a: Bytes, b: Bytes) -> String {
+    return "hybrid:" + std::hex::encode(a) + "." + std::hex::encode(b);
+}
+
+/// The composite public key of a 64-byte seed (the Ed25519 seed, then
+/// ML-DSA-65's xi), or `""` when the seed is refused: what
+/// `std::crypto::hybrid::ed25519_mldsa65::keygen_from_seed` answers.
+fn __std_crypto_hybrid_seed_public(seed: Bytes) -> String {
+    if len(seed) != 64 {
+        return "";
+    }
+    let epk = std::crypto::__ed25519_public_key(std::bytes::slice(seed, 0, 32));
+    let pair = std::crypto::__mldsa_keygen(
+        __std_crypto_hybrid_mldsa65(),
+        std::bytes::slice(seed, 32, 64),
+    );
+    if len(epk) != 32 || len(pair) != 1952 + 4032 {
+        return "";
+    }
+    return __std_crypto_hybrid_text(epk, std::bytes::slice(pair, 0, 1952));
+}
+
+/// The composite signature of `message` under a 64-byte seed's key,
+/// deterministic (ML-DSA's 32 zero bytes of randomness, FIPS 204's
+/// deterministic variant), or `""` when the seed is refused: what
+/// `sign_from_seed` over `keygen_from_seed(seed)` answers.
+fn __std_crypto_hybrid_seed_sign(seed: Bytes, message: Bytes) -> String {
+    if len(seed) != 64 {
+        return "";
+    }
+    let pair = std::crypto::__mldsa_keygen(
+        __std_crypto_hybrid_mldsa65(),
+        std::bytes::slice(seed, 32, 64),
+    );
+    if len(pair) != 1952 + 4032 {
+        return "";
+    }
+    let mut rnd = std::bytes::from_int(0);
+    while len(rnd) < 32 {
+        rnd = std::bytes::concat(rnd, rnd);
+    }
+    let e = std::crypto::ed25519_sign(
+        std::bytes::slice(seed, 0, 32),
+        __std_crypto_hybrid_ed_message(message),
+    ) or b"";
+    let d = std::crypto::__mldsa_sign(
+        __std_crypto_hybrid_mldsa65(),
+        std::bytes::slice(pair, 1952, len(pair)),
+        message,
+        __std_crypto_hybrid_ctx_mldsa(),
+        rnd,
+    );
+    if len(e) != 64 || len(d) != 3309 {
+        return "";
+    }
+    return __std_crypto_hybrid_text(e, d);
+}

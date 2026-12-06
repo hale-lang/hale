@@ -196,7 +196,10 @@ once, and the receiver keeps one in memory whenever it arrived; a
 delivery that cannot reach the peer records nothing and says to deliver
 again; **authorship** — every envelope is signed
 with the sending record's own key, and a receiver admits one only under
-a connection that pinned that key; **the disclosure scope** is the
+a connection that pinned that key, or pinned the Ed25519 key that is
+its Ed25519 half (the sender's record took up the composite key after
+the connection was made; a connection that pinned a composite key never
+admits an Ed25519 one); **the disclosure scope** is the
 connection's classes, checked before anything is delivered and again
 before anything is admitted; **settlement only on the receiver's
 acceptance** — the origin's task moves to `transfer_accepted` when the
@@ -423,8 +426,10 @@ sync.
   `record.genesis {genome, nonce}` (the genome's root commit, and a
   nonce so two projects made alike are two records), pins its digest in
   `hale.toml` (`[dna] record`), provisions memory (the record's Ledger
-  with it), and appends it at 0, then `record.key {key}` (the public
-  half of the record's key). A clone whose history does not
+  with it), and appends it at 0, then `record.key {key, hybrid}` (the
+  public half of the record's key: its Ed25519 key, hex, and its
+  Ed25519 + ML-DSA-65 composite key, `hybrid:<ed25519 hex>.<ml-dsa-65
+  hex>`, whose Ed25519 half is `key`). A clone whose history does not
   hold the genome a record was born on does not open it (the
   `hale.toml` naming it was copied from another project).
 - **The rows are read through the toolchain.** `hale dna record-rows
@@ -448,8 +453,28 @@ sync.
   only a wedged memory reaches; an exact append is one attempt.
 - **Every row is signed as its writer signs.** The organism's parts
   (`dna`, `spine`, `host`, a node, a leg …) sign with the record's key
-  (Ed25519, in the vault as `dna-exchange-<schema>`, never leaving the
-  credential) over `hale-dna-row` + NUL + the digest; a person signs
+  (in the vault as `dna-exchange-<schema>`, never leaving the
+  credential) over `hale-dna-row` + NUL + the digest: the Ed25519 +
+  ML-DSA-65 composite (`hybrid:<ed25519 hex>.<ml-dsa-65 hex>`,
+  spec/crypto.md § Hybrids) once the record's key rows declare its
+  composite key (a `record.key` row whose `hybrid` is a composite key
+  with `key` as its Ed25519 half), and `ed25519:<hex>` before. A new
+  record declares it at birth, so all of its rows are composite. A
+  record born before the composite declares it at `hale dna
+  upgrade`: one `record.key {key, hybrid}` row,
+  appended by `dna` and signed `ed25519:` by the key the record already
+  names. An `ed25519:` row of the organism's verifies under the
+  record's Ed25519 key when it is at or before the first row declaring
+  the composite key, forever; one after it is refused (unverified,
+  admitted nowhere a verified signature is required, and never written
+  by the toolchain); a `hybrid:` row verifies under the record's
+  composite key, both halves. The two keys are one secret's: the
+  Ed25519 seed is the SHA-256 of the vault's value, as it always was, so
+  an older record's key is its composite key's Ed25519 half, and
+  ML-DSA-65's ξ is HMAC-SHA256 keyed by it over `hale record ml-dsa-65
+  v1` (`std::secret::Credential.sign_hybrid`); the value is drawn as 32
+  random bytes (64 hex characters), and one an earlier toolchain drew at
+  16 is read as it is. A person signs
   with their own ssh key (`ssh-keygen -Y sign -n hale-dna-record`, the
   key git's `user.signingkey` names under `gpg.format ssh`), and is
   unsigned with none configured. Under `dna.trust = signed` a person's
@@ -710,15 +735,20 @@ sync.
   leaves a record by sync.
   - **The card.** Every record publishes a card on its nerves:
     `{identity, genome, key}` — its identity, its genome's root commit
-    and the ed25519 public key its envelopes are signed with — signed by
-    that key, the one message of `exchange.<org>.card` in its exchange
+    and the key its envelopes are signed with, the record's composite
+    key (`hybrid:<ed25519 hex>.<ml-dsa-65 hex>`; an older toolchain's
+    card names its Ed25519 key, hex, and its envelopes are
+    `ed25519:`) — signed by that key, the one message of
+    `exchange.<org>.card` in its exchange
     stream (`DNA_<ID>_EXCHANGE` over `exchange.<org>.>`). `hale dna
     nerves migrate` creates the stream, its inbox consumer (`exchange`,
     over `exchange.<org>.in.>`) and the card, purging the one before.
-    The key's seed is the SHA-256 of the vault's `dna-exchange-<org>`,
-    drawn by the graft and `upgrade` like the organism's other secrets; it signs
-    through `std::secret::Credential.sign_ed25519`, so neither the secret
-    nor the seed leaves the vault's credential. The record is the signer
+    The key is the vault's `dna-exchange-<org>` (32 random bytes, hex),
+    drawn by the graft and `upgrade` like the organism's other secrets:
+    the Ed25519 half's seed is its SHA-256, ML-DSA-65's ξ an HMAC of it
+    (**The record**). It signs through
+    `std::secret::Credential.sign_hybrid`, so neither the secret nor a
+    seed leaves the vault's credential. The record is the signer
     (a record-to-record act); the person who acted is named in the
     envelope.
   - **Connecting.** `hale dna connect <nerves-url> --record <identity>
@@ -802,11 +832,14 @@ sync.
     `handoff accept`, `handoff sync`) first drain its inbox into memory:
     each envelope addressed to this record, from the sender its subject
     names, whose signature holds under the key it carries, is kept once
-    by its sender, its id and the key that signed it in `exchange_rows`
+    by its sender, its id and the key that signed it (a composite key
+    by `sha256:` and its SHA-256's hex, past what an index entry holds)
+    in `exchange_rows`
     through `exchange_keep` (insert-only; memory schema 9), and
     acknowledged; anything else is acknowledged and refused. An envelope
     claiming a record this one has a live connection to, signed with any
-    key but the one that connection pinned, is acknowledged and dropped
+    key but the one that connection pinned (or the composite key whose
+    Ed25519 half it pinned), is acknowledged and dropped
     unkept, and the drain says so on stderr; one from a record not yet
     connected is kept beside any other claiming the same id, so a
     forgery never takes the place of the sender's own envelope, and only
@@ -6396,6 +6429,7 @@ secret, by its vault name, and never creates one.
 | `postgres-owner-<id>`, when the organism has a memory allocation | drawn | the memory allocation's superuser in the local habitat |
 | `nats-<org>-<role>`, for `owner spine head reflexes` | drawn | the nerves' accounts (**The nerves**) |
 | `nats-<org>-app-<name>`, while the record attaches the application | drawn | the application's broker account (**The application's account**) |
+| `dna-exchange-<org>` | drawn (64 hex characters) | the record's key: the seed of its composite key, what its organism's rows, its card and its envelopes are signed with (**The record**) |
 | `oidc-client-<dna.oidc.client>` (`dna-local` when unset) | drawn for an issuer on the loopback, else a slot | the head's OIDC client |
 | `oidc-service-<service>`, per `dna.oidc.service` | drawn | a service client (**The principal source**) |
 | `forge-token` | slot | the forge's token: with none, nothing is done at the forge, never as `gh`'s own login |
@@ -6407,7 +6441,8 @@ secret, by its vault name, and never creates one.
 | `secret-<org>-<name>--<organism>`, per tenant of a models provider | drawn (a family) | a tenant's key at the habitat's models, the provider's `key` family (**The habitat's models**) |
 
 - **Drawn or a slot.** A secret the organism owns the value of is drawn
-  from urandom (32 hex characters) into the vault when the vault lacks
+  from urandom (32 hex characters; the record's key 64, the 32 bytes its
+  composite key is made from) into the vault when the vault lacks
   it; the nerves' are drawn anew on every graft and `upgrade`, since
   the server's include is written from the same draw. The habitat's
   allocations read theirs from files written from the same draw as the

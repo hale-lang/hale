@@ -54,7 +54,7 @@ locus MemoryExchange {
         return true;
     }
     // Keep one envelope; one already kept from its sender under its id and
-    // its signer's key stays as it was.
+    // its signer's key (`exchange_signer`) stays as it was.
     // `self.error` holds only the last failure, replaced whole.
     @bounded_by(self.error)
     fn keep(r: ExchangeRow, seq: Int) -> Bool {
@@ -62,7 +62,7 @@ locus MemoryExchange {
         let a = db::Args { };
         a.add(r.id);
         a.add(r.sender);
-        a.add(std::json::find_string_field(r.line, "key"));
+        a.add(exchange_signer(std::json::find_string_field(r.line, "key")));
         a.add(r.kind);
         a.add(r.entity);
         a.add(r.line);

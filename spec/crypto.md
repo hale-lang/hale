@@ -527,7 +527,11 @@ verify(pk: String, message: Bytes, signature: String) -> Bool
   is `hybrid:<Ed25519 signature>.<ML-DSA-65 signature>`, each half in
   lowercase hex: 7 + 64 + 1 + 3904 characters for a key and
   7 + 128 + 1 + 6618 for a signature. Text, because the
-  rows it signs in a Record are text, as `ed25519:<hex>` rows are.
+  rows it signs in a Record are text: a DNA record signs its own rows,
+  its card and its envelopes with it (spec/dna.md § The record), where
+  an older record's rows were `ed25519:<hex>`, which still verify.
+  `std::secret::Credential.sign_hybrid` signs with a key of this
+  construction held in the vault (spec/stdlib.md § `std::secret`).
   `verify` accepts exactly that form: another prefix, uppercase or
   non-hex digits, a half of another length, or anything after it is
   `false`.

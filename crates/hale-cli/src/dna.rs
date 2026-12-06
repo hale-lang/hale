@@ -2475,6 +2475,19 @@ fn upgrade(dir: &Path) -> Result<Vec<String>, String> {
         }
         out.push(organism_secrets(&root, true));
     }
+    // the record's composite key (spec/crypto.md § Hybrids): a record from
+    // before it declares it now, in a `record.key` row signed by the Ed25519
+    // key it already names; its own rows are signed with the composite from
+    // then on (dna/core/memory_record.hl, `declare_hybrid_key`)
+    if in_memory {
+        let declared = host_run("record-key", &root, &[]);
+        match declared.as_deref().map(str::trim) {
+            Ok("declared") => out.push("record  its composite key declared (record.key): its rows are signed Ed25519 + ML-DSA-65 from now on".to_string()),
+            Ok("kept") => {}
+            Ok(other) => out.push(format!("note    the record's composite key is not declared: {}", other.strip_prefix("none: ").unwrap_or(other))),
+            Err(e) => out.push(format!("note    the record's composite key is not declared: {e}")),
+        }
+    }
     let main_text = fs::read_to_string(org_dir.join("main.hl")).unwrap_or_default();
     if main_text.contains("main locus Org") && main_text.contains("unix(") {
         out.push(format!(

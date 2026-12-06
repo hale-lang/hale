@@ -212,7 +212,7 @@ main locus App {
         ex.publish_card("b", two.card("b", "g-b"));
         let card = ex.card("mem://b", "b");
         std::test::assert(
-            card.ok && card.key == two.public() && card.genome == "g-b",
+            card.ok && card.key == two.hybrid_public() && card.genome == "g-b",
             "a card read and its key: " + card.why,
         );
         std::test::assert(!ex.card("mem://b", "c").ok, "a card that is not the named record's");
@@ -235,12 +235,15 @@ main locus App {
         let text = std::json::find_string_field(line, "envelope");
         let sig = std::json::find_string_field(line, "sig");
         std::test::assert(
-            dna::signature_holds(one.public(), dna::SIG_TAG_ENVELOPE, text, sig),
+            std::str::starts_with(sig, "hybrid:")
+                && std::json::find_string_field(line, "key") == one.hybrid_public()
+                && dna::signature_holds(one.hybrid_public(), dna::SIG_TAG_ENVELOPE, text, sig),
             "an envelope's signature holds as an envelope's",
         );
         std::test::assert(
-            !dna::signature_holds(one.public(), dna::SIG_TAG_ROW, text, sig)
-                && !dna::signature_holds(one.public(), dna::SIG_TAG_CARD, text, sig),
+            !dna::signature_holds(one.hybrid_public(), dna::SIG_TAG_ROW, text, sig)
+                && !dna::signature_holds(one.hybrid_public(), dna::SIG_TAG_CARD, text, sig)
+                && !dna::signature_holds(one.public(), dna::SIG_TAG_ENVELOPE, text, sig),
             "and never as a row's or a card's",
         );
         let one_card = one.card("a", "g-a");
@@ -442,7 +445,7 @@ main locus App {
             record_lines_with(
                 firm,
                 "\"kind\": \"connection.proposed\"\t\\\"peer_key\\\": \\\""
-                    + dna::ExchangeKey { vault: dna::exchange_key_vault(acct_org) }.public()
+                    + dna::ExchangeKey { vault: dna::exchange_key_vault(acct_org) }.hybrid_public()
                     + "\\\"\t\\\"exchange\\\": \\\"nerves\\\"",
             ),
             1,
