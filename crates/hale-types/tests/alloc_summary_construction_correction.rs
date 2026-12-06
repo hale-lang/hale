@@ -1450,10 +1450,11 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // the ledger of drawn slots saying why it was not cleared or
                 // could not be written, and replacing itself whole
                 // GH #2274: HostAuthority's one site moved here from
-                // dna/organization_runtime; ten more where the receipt
-                // key left memory: the sealing, and the migration that seals
-                // old bodies again (dna/core/memory_protected.hl)
-                "dna__core: 587",
+                // dna/organization_runtime; eighteen more where the receipt
+                // key left memory: the sealing, the migration that seals
+                // old bodies again and the check of a key against them
+                // (dna/core/memory_protected.hl)
+                "dna__core: 595",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'

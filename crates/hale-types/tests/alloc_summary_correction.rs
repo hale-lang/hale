@@ -1165,7 +1165,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 80),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3167),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3175),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1468,6 +1468,14 @@ fn verdict_changes() {
             "__lib_dna__core___memory_ledger__PqLedger::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #5 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StringConcat #2 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StringConcat #7 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #2 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #3 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #4 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #5 InvokedUnboundedly",
             "__lib_dna__core___memory_protected__receipt_ad BytesLit #1 InvokedUnboundedly",
             "__lib_dna__core___memory_protected__receipt_key_step StructLit(\"db::Args\") #1 InUnboundedLoop",
             "__lib_dna__core___memory_protected__receipt_key_vault StringConcat #1 InvokedUnboundedly",
