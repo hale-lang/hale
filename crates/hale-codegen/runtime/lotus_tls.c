@@ -38,8 +38,9 @@
  * kept for the life of the process (lotus_tls__ctx_for); `connect`,
  * `connect_within` and `upgrade` use the defaults' context: groups
  * X25519MLKEM768:X25519:P-256 (the hybrid post-quantum group first,
- * dropped where the linked OpenSSL lacks it, before 3.5), TLS 1.3 at
- * least, the system trust store, no client certificate, no ALPN.
+ * dropped where the linked OpenSSL lacks it, before 3.5), TLS 1.2 at
+ * least (as they always took it; an `Options` asks for 1.3), the system
+ * trust store, no client certificate, no ALPN.
  */
 
 #include <openssl/ssl.h>
@@ -307,7 +308,11 @@ static char *lotus_tls__dup(const char *p, size_t n) {
 static int lotus_tls__opts_parse(const char *text, size_t n, lotus_tls_opts_t *o,
                                  lotus_tls_refusal_t *r) {
     memset(o, 0, sizeof *o);
-    o->min_version = TLS1_3_VERSION;
+    /* A minimum not given is TLS 1.2: the empty text `connect`,
+     * `connect_within` and `upgrade` (and `std::http` through them) pass,
+     * so those keep reaching the TLS 1.2 servers they always reached.
+     * `Options` writes its own, TLS 1.3 unless the program says 1.2. */
+    o->min_version = TLS1_2_VERSION;
     if (memchr(text, '\0', n)) {
         lotus_tls__refuse(r, "invalid", 0, "the TLS options hold a NUL byte");
         return -1;

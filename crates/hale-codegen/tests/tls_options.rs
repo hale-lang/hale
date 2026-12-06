@@ -14,8 +14,9 @@
 //! it a self-signed server is refused; `peer_cert_sha256` is the SHA-256 of
 //! the certificate's DER as `openssl x509 -outform DER` writes it; an
 //! explicit `X25519MLKEM768` is refused before 3.5 naming the group and the
-//! OpenSSL (and connects from 3.5); the TLS 1.3 default minimum refuses a
-//! TLS 1.2-only server that `min_version: "1.2"` reaches; ALPN is
+//! OpenSSL (and connects from 3.5); `Options`' TLS 1.3 default minimum refuses
+//! a TLS 1.2-only server that `min_version: "1.2"` and plain `connect`
+//! (TLS 1.2 as before) reach; ALPN is
 //! negotiated; a client certificate is presented to a server that demands
 //! one; `upgrade_with` wraps a dialed fd. And, only where the `openssl`
 //! binary and the linked library are both 3.5 or later, a server that
@@ -340,8 +341,10 @@ fn tls_1_3_is_the_default_minimum() {
     assert_eq!(refused["outcome"], "err", "{refused:?}");
     assert_eq!(refused["kind"], "connection_refused", "{refused:?}");
     assert!(refused["detail"].contains("protocol version"), "{refused:?}");
+    // `connect` (and `std::http` through it) keeps TLS 1.2 as its minimum:
+    // only `Options` defaults to 1.3
     let plain = run("plain", &server, &[], Some(&ca));
-    assert_eq!(plain["outcome"], "err", "connect's default is TLS 1.3 too: {plain:?}");
+    assert_eq!(plain["outcome"], "ok", "connect still reaches a TLS 1.2 server: {plain:?}");
     let twelve = run("min", &server, &[&ca, "1.2"], None);
     assert_eq!(twelve["outcome"], "ok", "{twelve:?}");
     assert_eq!(twelve["reply"], "200", "{twelve:?}");
