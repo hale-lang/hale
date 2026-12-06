@@ -3,7 +3,7 @@
 # other measure only down, and `seam fallbacks (static)` is held at 0. Phase 1 ended with
 # every value's type the checker's: no fallback, and a missing row a located internal error.
 measure	static typers	9
-measure	value+type lowerings	380
-measure	CodegenTy built in an expression	981
+measure	value+type lowerings	378
+measure	CodegenTy built in an expression	979
 measure	seam fallbacks (static)	0
 measure	seam reads	49
