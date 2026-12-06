@@ -1131,6 +1131,7 @@ pub const BEHAVIOURS: &[BehaviourRow] = &[
     std_ns("crypto", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("crypto::Profile", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("crypto::aead::xchacha20poly1305", STD_NATIVE, STD_NATIVE, STD_WASM),
+    std_ns("crypto::lms", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("crypto::x25519", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("decimal", STD_NATIVE, STD_NATIVE, STD_WASM),
     std_ns("diag", STD_NATIVE, STD_NATIVE, STD_WASM),

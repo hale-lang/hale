@@ -102,6 +102,9 @@ schema = 1
 "std::crypto::aead::xchacha20poly1305" = { tier = "experimental", why = "new (spec/crypto.md, RFC #2298): authenticated encryption and its sealed key" }
 "std::crypto::mldsa" = { tier = "experimental", why = "new (F.67, RFC #2298): ML-DSA and its sealed signing key" }
 "std::crypto::mlkem" = { tier = "experimental", why = "new (F.67, RFC #2298): ML-KEM and its sealed keys and secrets" }
+"std::crypto::hybrid::ed25519_mldsa65" = { tier = "experimental", why = "new (F.67, RFC #2298): the composite Ed25519 + ML-DSA-65 signature and its sealed signing key" }
+"std::crypto::hybrid::x25519_mlkem768" = { tier = "experimental", why = "new (F.67, RFC #2298): RFC 10024's X25519MLKEM768 key encapsulation and its sealed key" }
+"std::crypto::lms" = { tier = "experimental", why = "new (F.67, RFC #2298): LMS and HSS signature verification (RFC 8554, SP 800-208)" }
 "std::crypto::slhdsa" = { tier = "experimental", why = "new (RFC #2298): SLH-DSA (FIPS 205) at three SHA2 sets and its sealed signing key" }
 "std::crypto::x25519" = { tier = "experimental", why = "new (spec/crypto.md, RFC #2298): X25519 and its sealed secret key, the classical half of a hybrid to come" }
 "std::diag" = { tier = "experimental", why = "counters for tests and leak hunts, not a program's interface" }

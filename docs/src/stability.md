@@ -43,6 +43,9 @@ namespace or spec file cannot land without a tier.
 | `std::crypto` | stable | experimental: `keccak256`, `rsa_pss_sha256_sign`, `rsa_pss_sha256_verify`, `secp256k1_public_key`, `secp256k1_sign`, `secp256k1_verify`, `secp256k1_recover`, `argon2id`, `argon2id_with`, `blake2b`, `blake2b_keyed`, `constant_time_eq`, `hkdf_sha256`, `hkdf_sha256_expand`, `hkdf_sha256_extract`. the chain-signing primitives are new (#1935), and so are spec/crypto.md's hashes and key derivations |
 | `std::crypto::Profile` | experimental | new (F.67, RFC #2298): the post-quantum profile; the hybrids are still to come |
 | `std::crypto::aead::xchacha20poly1305` | experimental | new (spec/crypto.md, RFC #2298): authenticated encryption and its sealed key |
+| `std::crypto::hybrid::ed25519_mldsa65` | experimental | new (F.67, RFC #2298): the composite Ed25519 + ML-DSA-65 signature and its sealed signing key |
+| `std::crypto::hybrid::x25519_mlkem768` | experimental | new (F.67, RFC #2298): RFC 10024's X25519MLKEM768 key encapsulation and its sealed key |
+| `std::crypto::lms` | experimental | new (F.67, RFC #2298): LMS and HSS signature verification (RFC 8554, SP 800-208) |
 | `std::crypto::mldsa` | experimental | new (F.67, RFC #2298): ML-DSA and its sealed signing key |
 | `std::crypto::mlkem` | experimental | new (F.67, RFC #2298): ML-KEM and its sealed keys and secrets |
 | `std::crypto::slhdsa` | experimental | new (RFC #2298): SLH-DSA (FIPS 205) at three SHA2 sets and its sealed signing key |

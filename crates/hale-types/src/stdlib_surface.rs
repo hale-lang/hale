@@ -874,6 +874,38 @@ pub const SURFACES: &[NsSurface] = &[
         ],
         open_prefixes: &[],
     },
+    // spec/crypto.md § Hybrids (crypto_hybrid.hl): RFC 10024's
+    // X25519MLKEM768 and the Ed25519 + ML-DSA-65 composite, each with its
+    // sealed key. The plain forms draw from `std::os::getrandom`.
+    NsSurface {
+        ns: &["crypto", "hybrid", "ed25519_mldsa65"],
+        fns: &[
+            row!("keygen", ENTROPY | SYSCALL, _, Renamed),
+            row!("keygen_from_seed", PURE, _, Renamed),
+            row!("sign", ENTROPY | SYSCALL, _, Renamed),
+            row!("sign_from_seed", PURE, _, Renamed),
+            row!("verify", PURE, _, Renamed),
+        ],
+        open_prefixes: &[],
+    },
+    NsSurface {
+        ns: &["crypto", "hybrid", "x25519_mlkem768"],
+        fns: &[
+            row!("decaps", PURE, _, Renamed),
+            row!("encaps", ENTROPY | SYSCALL, _, Renamed),
+            row!("encaps_from_seed", PURE, _, Renamed),
+            row!("keygen", ENTROPY | SYSCALL, _, Renamed),
+            row!("keygen_from_seed", PURE, _, Renamed),
+        ],
+        open_prefixes: &[],
+    },
+    // spec/crypto.md § LMS and HSS verification (crypto_lms.hl): Hale over
+    // SHA-256.
+    NsSurface {
+        ns: &["crypto", "lms"],
+        fns: &[row!("hss_verify", PURE, _, Renamed), row!("verify", PURE, _, Renamed)],
+        open_prefixes: &[],
+    },
     // spec/crypto.md: XChaCha20-Poly1305 with its sealed key, and X25519
     // with its sealed secret key (crypto_monocypher.hl). `keygen` draws from
     // `std::os::getrandom`.

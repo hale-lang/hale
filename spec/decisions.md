@@ -5200,9 +5200,9 @@ twice; writing the call once keeps one.
 
 ### F.67 — Post-quantum primitives in `std::crypto`: ML-KEM and ML-DSA
 
-**Status: accepted and implemented (2026-12-05).** RFC #2298, part P1
-(its first half: ML-KEM and ML-DSA; SLH-DSA, the hybrids and LMS
-verification follow).
+**Status: accepted and implemented (2026-12-05; the second half
+2026-12-06).** RFC #2298, part P1: ML-KEM and ML-DSA, then SLH-DSA,
+the hybrids and LMS verification (§ "The second half" below).
 
 **Problem.** NIST IR 8547 deprecates every quantum-vulnerable public-key
 algorithm after 2030 and disallows it after 2035, and every key
@@ -5276,6 +5276,46 @@ generated per release and larger to vendor; PQClean's `clean` sets
 match NIST's ACVP vectors through the glue and namespace each set's
 symbols so all six link side by side. *Profile as a build flag.* That
 is the rebuild the agility rule exists to avoid.
+
+**The second half.** SLH-DSA, the hybrids and LMS verification
+(spec/crypto.md):
+
+- *SLH-DSA* (FIPS 205) at SHA2-128s, SHA2-128f and SHA2-256s,
+  `std::crypto::slhdsa` in ML-DSA's shape: hedged by default, context
+  strings, a sealed signing key. It is pq-code-package's `slhdsa-c`
+  (MIT, ISC or Apache-2.0, portable C, its own SHA-2), vendored under
+  `runtime/third_party/slhdsa`, because PQClean carries only the
+  pre-standard SPHINCS+ round-3 sets, which FIPS 205 changed. It is
+  linked apart from PQClean, so a program using one family carries none
+  of the other.
+- *X25519MLKEM768* (`std::crypto::hybrid::x25519_mlkem768`) is RFC
+  10024's layout byte for byte (ML-KEM's key, ciphertext and secret
+  first, then X25519's), so a program's exchange is the one its TLS
+  1.3 connection negotiates. It answers the sealed
+  `std::crypto::SharedSecret`, which keys a cipher with
+  `derive_key`.
+- *The composite signature* (`std::crypto::hybrid::ed25519_mldsa65`)
+  is the text `hybrid:<Ed25519 hex>.<ML-DSA-65 hex>`, for keys and
+  signatures alike. Text, because a Record row is text and its
+  `ed25519:<hex>` rows become these (RFC #2298 decision 4). Each half
+  signs under a context of its own (ML-DSA's § 5.2 context; FIPS 204's
+  `0 || len || ctx` framing in front of the message for Ed25519, which
+  has none), so neither half verifies as a plain signature or as the
+  other's, and both must verify.
+- *LMS and HSS* (RFC 8554, SP 800-208) are verify only, over SHA-256
+  and SHA-256/192, in Hale over `std::crypto::sha256`. Signing is
+  stateful, and a library cannot keep a program from reusing a one-time
+  key; the SHAKE256 sets wait for a SHAKE in `std::crypto`.
+
+*Considered and rejected.* *PQClean's SPHINCS+ as SLH-DSA.* It is not
+FIPS 205: the final standard changed its message processing and domain
+separation, so its signatures would not verify under a FIPS 205
+verifier. *A length-prefixed binary composite.* It would need its own
+framing in every text format that carries one, and the Record's rows,
+the first such format, are text. *A KDF inside the hybrid KEM.* RFC
+10024 concatenates the secrets and leaves the KDF to TLS's key
+schedule; the sealed secret's `derive` is that step here, so an
+application's derivation names its own use.
 
 ### F.68 — Authenticated encryption, key derivation and X25519 in `std::crypto`
 

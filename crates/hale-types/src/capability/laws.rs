@@ -564,10 +564,9 @@ fn the_tables_have_the_reviewed_shape() {
     // #2302: `std::crypto::aead::xchacha20poly1305` and `std::crypto::x25519`,
     // lowered on every target (Monocypher's); Q1b:
     // `std::crypto::hybrid::{x25519_mlkem768, ed25519_mldsa65}` (refused on
-    // wasm32 with ML-KEM and ML-DSA) and `std::crypto::slhdsa`.
-    // (`std::crypto::lms` is Hale over SHA-256 and every target's, under
-    // `std::crypto`'s own row.)
-    assert_eq!((m.behaviours.len(), std), (131, 70), "behaviour rows (all, std::)");
+    // wasm32 with ML-KEM and ML-DSA), `std::crypto::slhdsa`, and
+    // `std::crypto::lms` (Hale over SHA-256, every target).
+    assert_eq!((m.behaviours.len(), std), (132, 71), "behaviour rows (all, std::)");
     assert_eq!(m.invocations.len(), 3);
     assert_eq!(m.obligations.len(), 10);
     // On wasm32: 22 namespaces (the 11 browser-unavailable, `std::net`'s
