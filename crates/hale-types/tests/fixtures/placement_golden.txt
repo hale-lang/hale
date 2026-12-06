@@ -5078,6 +5078,11 @@ row	__StdCryptoXChaCha20Poly1305Key@main1	__StdCryptoXChaCha20Poly1305Key	main	d
 == crates/hale-codegen/tests/portable_subset.rs#a0b4f2e7
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
+== crates/hale-codegen/tests/portable_subset.rs#ff7c83a3
+row	__StdCryptoXChaCha20Poly1305Key@main2	__StdCryptoXChaCha20Poly1305Key	main	default
+row	__StdSecretCredential@main1	__StdSecretCredential	main	default
+dynamic	__StdBytesBytesBuilder	on main	in the stdlib
+
 == crates/hale-codegen/tests/printable_rule.rs#131986c0
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
@@ -8883,6 +8888,10 @@ row	__StdCryptoX25519SecretKey@main3	__StdCryptoX25519SecretKey	main	default
 row	__StdCryptoXChaCha20Poly1305Key@main1	__StdCryptoXChaCha20Poly1305Key	main	default
 row	__StdCryptoXChaCha20Poly1305Key@main2	__StdCryptoXChaCha20Poly1305Key	main	default
 row	__StdCryptoXChaCha20Poly1305Key@main3	__StdCryptoXChaCha20Poly1305Key	main	default
+row	__StdCryptoXChaCha20Poly1305Key@main6	__StdCryptoXChaCha20Poly1305Key	main	default
+row	__StdSecretCredential@main4	__StdSecretCredential	main	default
+row	__StdSecretCredential@main5	__StdSecretCredential	main	default
+dynamic	__StdBytesBytesBuilder	on main	in the stdlib
 
 == tests/hale/decimal_scale_wire_test.hl
 row	Sink@main1	Sink	main	default
@@ -10953,7 +10962,7 @@ dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api__tests__fixture___main__Fixture	on main
 shared	dynamic	sites in api/tests/fixture #a0b32d68
 shared	dynamic	sites in core #ee955449
-shared	dynamic	sites in oidc #f5f825c3
+shared	dynamic	sites in oidc #d7cadd78
 shared	dynamic	sites in the stdlib #a037c975
 
 == dna/api/tests/read_wire_test.hl
@@ -12737,7 +12746,7 @@ row	App@literal1.head	__StdProcessChild	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
 shared	App@literal1.server	__StdHttpServer #e3960846
 shared	dynamic	sites in core #de2fb49b
-shared	dynamic	sites in oidc #f5f825c3
+shared	dynamic	sites in oidc #d7cadd78
 -- dynamic	sites in tests
 dynamic	__StdBytesBytesBuilder	on pool:io|unknown (no instance)
 dynamic	__StdHttpResponder	on pool:io
@@ -12914,7 +12923,7 @@ shared	App@literal1.journal	__lib_dna__core___routing__RoutedJournal #d907b0f2
 shared	App@literal1.server	__StdHttpServer #e3960846
 shared	dynamic	sites in core #0caf16f5
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in oidc #f5f825c3
+shared	dynamic	sites in oidc #d7cadd78
 -- dynamic	sites in tests
 dynamic	__StdBytesBytesBuilder	on pool:io
 dynamic	__StdHttpResponder	on pool:io
@@ -13444,7 +13453,7 @@ row	App@literal1.head	__StdProcessChild	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
 shared	App@literal1.server	__StdHttpServer #e3960846
 shared	dynamic	sites in core #de2fb49b
-shared	dynamic	sites in oidc #f5f825c3
+shared	dynamic	sites in oidc #d7cadd78
 -- dynamic	sites in tests
 dynamic	__StdBytesBytesBuilder	on pool:io|unknown (no instance)
 dynamic	__StdHttpResponder	on pool:io
@@ -13461,6 +13470,32 @@ dynamic	__lib_dna__operations___graph__GraphEdge	on main
 shared	dynamic	sites in the stdlib #a037c975
 
 == dna/tests/oidc_verify_test.hl
+root	App
+domain	pool:io
+row	App@literal1	App	main	default
+-- App@literal1.server	__StdHttpServer
+row	~	__StdHttpServer	pool:io	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:io	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
+row	~.conns.handler	__StdHttpResponder	pool:io	inherited
+row	~.conns.handler.handler	FileJwks	pool:io	inherited
+row	~.handler	FileJwks	pool:io	inherited
+row	~.relay	__StdIoTcpRelay	pool:io	inherited
+-- dynamic	sites in oidc
+dynamic	__StdBytesBytesBuilder	on main
+dynamic	__StdCryptoMldsaSigningKey	on main
+dynamic	__StdJsonBuilder	on main
+dynamic	__StdSecretCredential	on main
+-- dynamic	sites in tests
+dynamic	__StdBytesBytesBuilder	on main|pool:io
+dynamic	__StdHttpResponder	on pool:io
+dynamic	__StdIoTcpConnFlow	on pool:io
+dynamic	__StdIoTcpConnInline	on pool:io
+dynamic	__StdIoTcpConnections	on pool:io
+dynamic	__StdIoTcpStream	on pool:io
+dynamic	__lib_dna__oidc___stub__StubIssuer	on main
+dynamic	__lib_dna__ui___main__Ui	on main
+shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/onboarding/todo/api/tests/api_test.hl
 root	RpcDesk
@@ -14404,13 +14439,19 @@ row	App@literal1	App	main	default
 row	App@literal1.hosted	__lib_dna__core___models__FakeModel	main	default
 shared	App@literal1.bare	__lib_dna__core___assembly__Dna #3fddf039
 shared	App@literal1.head	__lib_dna__core___memory_store__Pq #8cf65563
+-- App@literal1.kept2	__lib_dna__core___memory_protected__PqProtected
+row	~	__lib_dna__core___memory_protected__PqProtected	main	default
+row	~.conn	__lib_dna__core__pond__pq___pq__PgConn	main	inherited
+row	~.conn.rx_buf	__StdBytesBytesBuilder	main	inherited
 shared	App@literal1.owner_conn	__lib_dna__core___memory_store__Pq #8cf65563
 shared	App@literal1.spine	__lib_dna__core___memory_store__Pq #8cf65563
 shared	dynamic	sites in core #0caf16f5
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	__StdSecretCredential	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___evidence__EvidenceStore	on main
+dynamic	__lib_dna__core___memory_protected__PqProtected	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -20926,8 +20967,9 @@ dynamic	__StdSecretCredential	on main
 dynamic	__StdBytesBytesBuilder	on main
 dynamic	__StdJsonBuilder	on main|unknown (no caller)
 
-== shared sites in oidc #f5f825c3
+== shared sites in oidc #d7cadd78
 dynamic	__StdBytesBytesBuilder	on pool:io
+dynamic	__StdCryptoMldsaSigningKey	on pool:io
 dynamic	__StdJsonBuilder	on pool:io
 dynamic	__StdSecretCredential	on pool:io
 

@@ -398,8 +398,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        2022,
-        2022,
+        2034,
+        2034,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -826,8 +826,8 @@ fn organization_source() {
 fn ui() {
     pinned(
         "ui",
-        27,
-        30,
+        28,
+        31,
         "
         Ui::bearer_subject  does={syscall,block,time,env,alloc}
         Ui::begin_sign_in  does={syscall,block,time,entropy,env,alloc}

@@ -394,3 +394,28 @@ fn argon2id_on_wasm32_keeps_its_area_when_a_larger_one_is_refused() {
     assert_eq!(out.trim(), "first=32 larger=refused again=32 same=true", "{out}");
 }
 
+
+/// `xchacha20poly1305::credential_key` resolves a `std::secret::Credential`
+/// (the environment, a file, the vault's HTTP API), none of which wasm32
+/// has: a program that names it is refused there, naming `std::env`. It
+/// lives in a file of its own (`crypto_credential_key.hl`), so a program
+/// that uses the rest of the cipher without it is not (the portable
+/// subset's xchacha20poly1305 case, and the Argon2id one above).
+#[test]
+fn credential_key_is_refused_on_wasm32() {
+    let missing: Vec<&str> = ["clang", "wasm-ld", "node"].into_iter().filter(|t| tool(t).is_none()).collect();
+    if !missing.is_empty() {
+        eprintln!("SKIP: {} not found", missing.join(", "));
+        return;
+    }
+    let node = tool("node").expect("checked above");
+    let src = r#"
+        fn main() {
+            let k = std::crypto::aead::xchacha20poly1305::credential_key(std::secret::Credential { vault: "k" }, b"", b"v1") or std::crypto::aead::xchacha20poly1305::Key { };
+            println("ready=", k.ready());
+        }
+    "#;
+    let program = hale_syntax::parse_source(src).expect("parses");
+    let err = run_wasm("credential_key_wasm", src, &program, Entry::Main, &node).expect_err("refused on wasm32");
+    assert!(err.contains("wasm32 build") && err.contains("std::env"), "{err}");
+}

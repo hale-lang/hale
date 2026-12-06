@@ -12,11 +12,15 @@
 // `oidc-service-<id>`), read fresh at every ask and refused when the
 // vault has none, and the token names the service's client id as its
 // subject, for this issuer's relying party (`client`).
-// Every ID token is ES256 under the issuer's key: STUB_KEY, published
-// here, for a fixture; a key made for the launch, never on disk beyond a
-// 0600 file, where `dna/face/start.sh` runs it. A record pins the key of
-// an issuer on the loopback (`dna.oidc.key`), since anyone on the machine
-// can answer there; a deployment names a real issuer.
+// An ID token is a JWS under one of the issuer's two keys, which its JWKS
+// publishes both of: ML-DSA-65 (RFC 9964's JOSE names: `alg` ML-DSA-65, a
+// JWK of `kty` AKP whose `pub` is the FIPS 204 public key), the default,
+// or ES256 (`alg: "ES256"`). For a fixture the keys are the test keys
+// here: STUB_SEED's ML-DSA-65 key and STUB_KEY. Where `dna/face/start.sh`
+// runs it, the launch makes its own P-256 key, never on disk beyond a
+// 0600 file, publishes no ML-DSA-65 key and signs ES256. A record pins the
+// keys of an issuer on the loopback (`dna.oidc.key`), since anyone on the
+// machine can answer there; a deployment names a real issuer.
 
 const STUB_KID: String = "stub-1";
 const STUB_SUBJECT: String = "local-sub";
@@ -27,6 +31,13 @@ const STUB_Y: String = "nYpAT097tf4vmcZUYGmR1Q9PgKJ7OLQZMdOhWw01yAY";
 // Its SubjectPublicKeyInfo (base64): what a record pins (`dna.oidc.key`)
 // to trust a fixture's stub on the loopback.
 const STUB_SPKI: String = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEghlE0g1vpW8pqXmtkYSCY4YfmvSthUqwnYXfv1qMswmdikBPT3u1/i+ZxlRgaZHVD0+Aons4tBkx06FbDTXIBg==";
+// The ML-DSA-65 test key: the 32-byte seed ξ (hex) its key pair is
+// FIPS 204's KeyGen of, and its `kid`. The seed is the private key.
+const STUB_MLDSA_KID: String = "stub-mldsa-1";
+const STUB_SEED: String = "2d2d2068616c6520646e61206f69646320737475622074657374207365656420";
+// The DER of an ML-DSA-65 SubjectPublicKeyInfo before the key (RFC 9881:
+// id-ml-dsa-65, no parameters, a BIT STRING of 1952 bytes).
+const STUB_MLDSA65_SPKI_PREFIX: String = "308207b2300b0609608648016503040312038207a100";
 
 type IssuedCode {
     code: String = "";
@@ -99,7 +110,59 @@ fn b64(text: String) -> String {
     return std::text::base64::url_encode(std::bytes::from_string(text));
 }
 
-// An ID token for `subject`, ES256 under the stub's published test key.
+// An ML-DSA-65 key pair from its seed (hex): the public key and the
+// signing key; an empty public key when the seed is not 32 bytes.
+fn mldsa_pair(seed: String) -> (Bytes, std::crypto::mldsa::SigningKey) {
+    let (pk, sk) = std::crypto::mldsa::keygen_from_seed(
+        std::crypto::mldsa::ParamSet::D65,
+        std::hex::decode(seed) or b"",
+    ) or {
+        return (
+            b"",
+            std::crypto::mldsa::SigningKey {
+                set: std::crypto::mldsa::ParamSet::D65,
+                sk: b"",
+                pk: b"",
+            }
+        );
+    };
+    return (pk, sk);
+}
+
+// The ML-DSA-65 public key of `seed` (hex), base64url: its JWK's `pub`.
+fn mldsa_public(seed: String) -> String {
+    let (pk, sk) = mldsa_pair(seed);
+    return std::text::base64::url_encode(pk);
+}
+
+// The SubjectPublicKeyInfo (base64) of `seed`'s ML-DSA-65 public key.
+fn mldsa_spki(seed: String) -> String {
+    let (pk, sk) = mldsa_pair(seed);
+    return std::text::base64::encode(
+        std::bytes::concat(std::hex::decode(STUB_MLDSA65_SPKI_PREFIX) or b"", pk),
+    );
+}
+
+// What a record pins (`dna.oidc.key`) to trust a fixture's stub on the
+// loopback with both its keys: their SubjectPublicKeyInfos, P-256 and
+// ML-DSA-65, space-separated.
+fn stub_pin() -> String { return STUB_SPKI + " " + mldsa_spki(STUB_SEED); }
+
+// An ID token's claims, as JSON.
+fn id_claims(issuer: String, client: String, subject: String, nonce: String, ttl: Int) -> String {
+    let claims = std::json::Builder { };
+    claims.begin_object();
+    claims.string_field("iss", issuer);
+    claims.string_field("aud", client);
+    claims.string_field("sub", subject);
+    if len(nonce) > 0 { claims.string_field("nonce", nonce); }
+    claims.int_field("iat", std::time::now());
+    claims.int_field("exp", std::time::now() + ttl);
+    claims.end_object();
+    return claims.result();
+}
+
+// An ID token for `subject`, ML-DSA-65 under the stub's published test key.
 fn stub_id_token(
     issuer: String,
     client: String,
@@ -107,7 +170,38 @@ fn stub_id_token(
     nonce: String,
     ttl: Int
 ) -> String {
+    return mldsa_id_token(STUB_SEED, STUB_MLDSA_KID, issuer, client, subject, nonce, ttl);
+}
+
+// An ID token for `subject`, ES256 under the stub's published test key.
+fn stub_es256_token(
+    issuer: String,
+    client: String,
+    subject: String,
+    nonce: String,
+    ttl: Int
+) -> String {
     return signed_id_token(STUB_KEY, STUB_KID, issuer, client, subject, nonce, ttl);
+}
+
+// An ID token for `subject`, ML-DSA-65 under `seed`'s key (RFC 9964): the
+// header names `alg` ML-DSA-65, and the signature is FIPS 204's ML-DSA.Sign
+// over the JWS signing input, pure, under the empty context, hedged (fresh
+// signing randomness each time), base64url as every JWS signature is.
+fn mldsa_id_token(
+    seed: String,
+    kid: String,
+    issuer: String,
+    client: String,
+    subject: String,
+    nonce: String,
+    ttl: Int
+) -> String {
+    let signed = b64("{\"alg\":\"ML-DSA-65\",\"kid\":\"" + kid + "\",\"typ\":\"JWT\"}") + "."
+        + b64(id_claims(issuer, client, subject, nonce, ttl));
+    let (pk, sk) = mldsa_pair(seed);
+    let sig = std::crypto::mldsa::sign(sk, std::bytes::from_string(signed), b"") or b"";
+    return signed + "." + std::text::base64::url_encode(sig);
 }
 
 // An ID token for `subject`, ES256 under `key` (a PEM private key).
@@ -120,17 +214,8 @@ fn signed_id_token(
     nonce: String,
     ttl: Int
 ) -> String {
-    let claims = std::json::Builder { };
-    claims.begin_object();
-    claims.string_field("iss", issuer);
-    claims.string_field("aud", client);
-    claims.string_field("sub", subject);
-    if len(nonce) > 0 { claims.string_field("nonce", nonce); }
-    claims.int_field("iat", std::time::now());
-    claims.int_field("exp", std::time::now() + ttl);
-    claims.end_object();
     let signed = b64("{\"alg\":\"ES256\",\"kid\":\"" + kid + "\",\"typ\":\"JWT\"}") + "."
-        + b64(claims.result());
+        + b64(id_claims(issuer, client, subject, nonce, ttl));
     let sig = std::crypto::ecdsa_p256_sign(
         std::bytes::from_string(key),
         std::bytes::from_string(signed),
@@ -147,12 +232,18 @@ locus StubIssuer {
         // one the token endpoint checks (sealed: matched, never read out)
         secret_vault: String = "";
         subject: String = ""; // who /authorize signs in without a login_hint ("" = STUB_SUBJECT)
-        // the signing key and its public coordinates (base64url): the
+        // the P-256 signing key and its public coordinates (base64url): the
         // published test key unless a launch made its own
         key: String = STUB_KEY;
         kid: String = STUB_KID;
         x: String = STUB_X;
         y: String = STUB_Y;
+        // the ML-DSA-65 key's seed (hex) and kid: the published test key;
+        // "" publishes no ML-DSA-65 key (a launch's provider)
+        seed: String = STUB_SEED;
+        mldsa_kid: String = STUB_MLDSA_KID;
+        // which key signs: `ML-DSA-65` (when there is a seed) or `ES256`
+        alg: String = "ML-DSA-65";
         ttl: Int = 28800; // a face session's eight hours: the head forwards the ID token it signed in with
         services: String = ""; // the service clients' ids, space-separated; each secret is the vault's `oidc-service-<id>`
         // a habitat's shared provider: a file of more service clients' ids,
@@ -179,6 +270,30 @@ locus StubIssuer {
         b.end_object();
         return self.json(b);
     }
+    // An ID token for `subject`, under the key `alg` names.
+    fn mint(subject: String, nonce: String, ttl: Int) -> String {
+        if self.alg == "ML-DSA-65" && len(self.seed) > 0 {
+            return mldsa_id_token(
+                self.seed,
+                self.mldsa_kid,
+                self.base,
+                self.client,
+                subject,
+                nonce,
+                ttl,
+            );
+        }
+        return signed_id_token(self.key, self.kid, self.base, self.client, subject, nonce, ttl);
+    }
+    // The JWKS: the P-256 key, and the ML-DSA-65 key when there is one.
+    fn jwks() -> String {
+        let ec = "{\"kty\":\"EC\",\"crv\":\"P-256\",\"use\":\"sig\",\"alg\":\"ES256\",\"kid\":\""
+            + self.kid + "\",\"x\":\"" + self.x + "\",\"y\":\"" + self.y + "\"}";
+        if len(self.seed) == 0 { return "{\"keys\":[" + ec + "]}"; }
+        return "{\"keys\":[" + ec
+            + ",{\"kty\":\"AKP\",\"alg\":\"ML-DSA-65\",\"use\":\"sig\",\"kid\":\""
+            + self.mldsa_kid + "\",\"pub\":\"" + mldsa_public(self.seed) + "\"}]}";
+    }
     fn handle(req: std::http::Request) -> std::http::Response {
         let ctx = std::http::build_context(req);
         let b = std::json::Builder { };
@@ -195,8 +310,7 @@ locus StubIssuer {
             return std::http::Response {
                 status: 200,
                 content_type: "application/json",
-                body: "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"use\":\"sig\",\"alg\":\"ES256\",\"kid\":\""
-                    + self.kid + "\",\"x\":\"" + self.x + "\",\"y\":\"" + self.y + "\"}]}",
+                body: self.jwks(),
             };
         }
         if std::http::is_route(ctx, "GET", "/test/exchanges") {
@@ -289,17 +403,7 @@ locus StubIssuer {
                         body: "{\"error\":\"invalid_request\"}",
                     };
                 }
-                return self.token_answer(
-                    signed_id_token(
-                        self.key,
-                        self.kid,
-                        self.base,
-                        self.client,
-                        subject,
-                        "",
-                        self.ttl,
-                    ),
-                );
+                return self.token_answer(self.mint(subject, "", self.ttl));
             }
             let code = form_field(req.body, "code");
             let mut i = 0;
@@ -308,17 +412,7 @@ locus StubIssuer {
                 if issued.code == code && len(code) > 0 {
                     self.codes.set(i, IssuedCode { }) or discard;
                     self.exchanges = self.exchanges + 1;
-                    return self.token_answer(
-                        signed_id_token(
-                            self.key,
-                            self.kid,
-                            self.base,
-                            self.client,
-                            issued.subject,
-                            issued.nonce,
-                            self.ttl,
-                        ),
-                    );
+                    return self.token_answer(self.mint(issued.subject, issued.nonce, self.ttl));
                 }
                 i = i + 1;
             }
@@ -365,7 +459,7 @@ locus StubIssuer {
         b.begin_object();
         b.string_field(
             "access_token",
-            signed_id_token(self.key, self.kid, self.base, self.client, id, "", self.service_ttl),
+            self.mint(id, "", self.service_ttl),
         );
         b.string_field("token_type", "Bearer");
         b.int_field("expires_in", self.service_ttl);

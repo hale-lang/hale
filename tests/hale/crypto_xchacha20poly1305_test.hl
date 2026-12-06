@@ -4,7 +4,8 @@
 // then the ways `open` fails closed (a flipped bit in the ciphertext or
 // the tag, the wrong additional data, nonce or key, a truncated
 // message), round trips, the refusals, and a key that goes from an X25519
-// agreement to the cipher without the program holding it.
+// agreement to the cipher without the program holding it, and one derived
+// from a credential (`credential_key`).
 
 fn hex(s: String) -> Bytes {
     return std::hex::decode(s) or b"";
@@ -198,4 +199,52 @@ fn main() {
         "bob opens what alice sealed",
     );
     std::test::assert_eq_str(open_kind(kx, n3, note, b""), refused, "a key for another use cannot");
+
+    // A key from a credential (a vault entry, or here an environment
+    // variable every run has): HKDF-SHA256 of what it resolves to, sealed,
+    // the credential's bytes never in the program's hands.
+    let source = std::secret::Credential { env_var: "PATH" };
+    let kc = std::crypto::aead::xchacha20poly1305::credential_key(source, b"", b"hale test v1") or {
+        std::test::assert(false, "credential_key refused a credential that resolves");
+        return;
+    };
+    std::test::assert(
+        kc.matches(
+            std::crypto::hkdf_sha256(
+                b"",
+                std::bytes::from_string(std::env::var("PATH")),
+                b"hale test v1",
+                32,
+            )
+            or b"",
+        ),
+        "the key is HKDF-SHA256 of the credential",
+    );
+    let kd = std::crypto::aead::xchacha20poly1305::credential_key(source, b"", b"hale test v2") or {
+        std::test::assert(false, "credential_key refused a credential that resolves");
+        return;
+    };
+    let n4 = std::os::getrandom(24) or b"";
+    let kept = std::crypto::aead::xchacha20poly1305::seal(kc, n4, b"kept", b"") or b"";
+    std::test::assert_eq_str(
+        open_kind(kd, n4, kept, b""),
+        refused,
+        "another use's key cannot open it",
+    );
+    kind = "";
+    let nothing = std::crypto::aead::xchacha20poly1305::credential_key(
+        std::secret::Credential { },
+        b"",
+        b"hale test v1",
+    )
+    or {
+        kind = err.kind;
+        std::crypto::aead::xchacha20poly1305::Key { }
+    };
+    std::test::assert_eq_str(
+        kind,
+        "xchacha20poly1305_credential_key",
+        "a credential that resolves to nothing is refused",
+    );
+    std::test::assert(!nothing.ready(), "and makes no key");
 }

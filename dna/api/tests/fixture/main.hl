@@ -539,7 +539,7 @@ locus Fixture {
         self.git("config\ndna.oidc.member\nalice-sub=alice");
         self.git("config\ndna.oidc.board\nalice");
         // the fixture's issuer is on the loopback: the record pins its key (GH #989)
-        self.git("config\ndna.oidc.key\n" + oidc::STUB_SPKI);
+        self.git("config\ndna.oidc.key\n" + oidc::stub_pin());
         self.start();
     }
     fn sign_in(hint: String) -> HttpResponse {

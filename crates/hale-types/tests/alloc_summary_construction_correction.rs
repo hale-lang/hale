@@ -329,9 +329,7 @@ fn own_scope_let_block_scope_test() {
             // (`__tls_recv`, #2312 review); 555 since `std::secret::Credential`
             // signs with the Ed25519 + ML-DSA-65 composite (`sign_hybrid`,
             // `hybrid_public`, its seed helper, and the composite's six
-            // framing fns in `crypto.hl`); 556 since an https request
-            // verified against its own CA file dials through
-            // `__http_tls_dial_ca` (`std::http::ClientRequest.ca_file`)
+            // framing fns in `crypto.hl`)
             changed_lines(&stable_dump(&old.render()), &stable_dump(&now.render())),
             [
                 "- # 556 fns, 32 entry points, 133 invoked-unboundedly",
@@ -528,15 +526,21 @@ fn reached_unowned_literal_positions() {
 fn reached_oidc() {
     pinned_unreached(
         "dna/oidc",
-        (156, 13),
+        (162, 13),
         &[
             "b64",
             "decode",
             "form_field",
+            "id_claims",
+            "mldsa_id_token",
+            "mldsa_pair",
+            "mldsa_public",
             "printable",
             "signed_id_token",
             "StubIssuer::handle",
             "StubIssuer::json",
+            "StubIssuer::jwks",
+            "StubIssuer::mint",
             "StubIssuer::service_token",
             "StubIssuer::token_answer",
         ],
@@ -548,6 +552,24 @@ fn reached_oidc() {
             "+ fn decode",
             "- fn form_field   [invoked-unboundedly]",
             "+ fn form_field",
+            "- fn id_claims   [invoked-unboundedly]",
+            "+ fn id_claims",
+            "- fn mldsa_id_token   [invoked-unboundedly]",
+            "+ fn mldsa_id_token",
+            "- alloc string-concat    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #5",
+            "+ alloc string-concat    escaping=return      once-per-invocation    reclaim@locus-dissolve #5",
+            "- fn mldsa_pair   [invoked-unboundedly]",
+            "+ fn mldsa_pair",
+            "- alloc bytes-literal    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #2",
+            "+ alloc bytes-literal    escaping=return      once-per-invocation    reclaim@locus-dissolve #2",
+            "- alloc struct std::crypto::mldsa::SigningKey escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #1",
+            "+ alloc struct std::crypto::mldsa::SigningKey escaping=return      once-per-invocation    reclaim@locus-dissolve #1",
+            "- alloc bytes-literal    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #3",
+            "+ alloc bytes-literal    escaping=return      once-per-invocation    reclaim@locus-dissolve #3",
+            "- alloc bytes-literal    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #4",
+            "+ alloc bytes-literal    escaping=return      once-per-invocation    reclaim@locus-dissolve #4",
+            "- fn mldsa_public   [invoked-unboundedly]",
+            "+ fn mldsa_public",
             "- fn printable   [invoked-unboundedly, scratch-local]",
             "+ fn printable   [scratch-local]",
             "- fn signed_id_token   [invoked-unboundedly]",
@@ -558,16 +580,14 @@ fn reached_oidc() {
             "+ fn StubIssuer::handle",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #2",
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #2",
-            "- alloc string-concat    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #4",
-            "+ alloc string-concat    escaping=return      once-per-invocation    reclaim@locus-dissolve #4",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #3",
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #3",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #4",
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #4",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #6",
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #6",
-            "- alloc string-concat    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #13",
-            "+ alloc string-concat    escaping=return      once-per-invocation    reclaim@locus-dissolve #13",
+            "- alloc string-concat    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #7",
+            "+ alloc string-concat    escaping=return      once-per-invocation    reclaim@locus-dissolve #7",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #8",
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #8",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #9",
@@ -580,6 +600,14 @@ fn reached_oidc() {
             "+ fn StubIssuer::json",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #1",
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #1",
+            "- fn StubIssuer::jwks   [invoked-unboundedly]",
+            "+ fn StubIssuer::jwks",
+            "- alloc string-concat    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #7",
+            "+ alloc string-concat    escaping=return      once-per-invocation    reclaim@locus-dissolve #7",
+            "- alloc string-concat    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #9",
+            "+ alloc string-concat    escaping=return      once-per-invocation    reclaim@locus-dissolve #9",
+            "- fn StubIssuer::mint   [invoked-unboundedly]",
+            "+ fn StubIssuer::mint",
             "- fn StubIssuer::service_token   [invoked-unboundedly]",
             "+ fn StubIssuer::service_token",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #2",
@@ -1456,15 +1484,13 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // could not be written, and replacing itself whole
                 // GH #2274: HostAuthority's one site moved here from
                 // dna/organization_runtime
-                // 1 more in the core: the forge's address as it is reached
-                // now (`forgejo_address_now`, https)
-                "dna__core: 626",
+                "dna__core: 644",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'
                 // loops make and keep within an iteration
                 // (`forgejo_healthy`'s poll, `append_lines`' row)
-                "dna__host: 822",
+                "dna__host: 823",
                 "dna__operations: 266",
                 "the stdlib's copy: 1",
             ])

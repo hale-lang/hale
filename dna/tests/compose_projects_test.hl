@@ -118,7 +118,7 @@ fn main() {
     let pw_a = text_of(alloc_a + "/postgres.secrets");
     let pw_b = text_of(alloc_b + "/postgres.secrets");
     std::test::assert(
-        len(pw_a) == 32 && len(pw_b) == 32 && pw_a != pw_b,
+        len(pw_a) == 64 && len(pw_b) == 64 && pw_a != pw_b,
         "each organism's password is drawn, and its own",
     );
     std::test::assert_eq_str(
