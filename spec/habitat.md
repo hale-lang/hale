@@ -2228,7 +2228,10 @@ placed on.
   `ssl_min_protocol_version=TLSv1.3` and
   `ssl_groups=X25519MLKEM768:X25519:prime256v1`, so a client on an OpenSSL
   from 3.5 negotiates the hybrid post-quantum `X25519MLKEM768`, and an
-  older one X25519. Its entrypoint copies the leaf's key to where the
+  older one X25519. The habitat's body and face run in the toolchain image
+  (Ubuntu 26.04, OpenSSL 3.5), so their own clients negotiate the hybrid; a
+  DNA program the toolchain builds on the habitat's machine links that
+  machine's OpenSSL, and negotiates it where that is 3.5 or later. Its entrypoint copies the leaf's key to where the
   server's own user owns it (Postgres reads only a key of its own) and
   writes its host-based authentication: TCP over TLS alone (`hostssl`,
   SCRAM), the container's own socket trusted (the habitat's `psql` inside
