@@ -1,0 +1,36 @@
+[package]
+name = "hale-verify"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Verifies a Hale release artifact's ML-DSA-65 signature (FIPS 204) against the release key"
+
+# The verifier every release ships, per platform, for install.sh: no
+# dependencies beyond std and the vendored PQClean ML-DSA-65 (compiled by
+# build.rs), so it links statically (RUSTFLAGS="-C target-feature=+crt-static"
+# on Linux, as build-binaries.yml builds it). hale-cli links the library half
+# to verify a toolchain download with the same code.
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hale-verify"
+path = "src/main.rs"
+
+# CI's signer and the operator's key generator (scripts/release-sign.sh,
+# scripts/release-key.sh). Never shipped: it builds only with `--features sign`.
+[[bin]]
+name = "hale-release-sign"
+path = "src/bin/hale-release-sign.rs"
+required-features = ["sign"]
+
+[features]
+default = []
+# Key generation and signing (`sign` module, `hale-release-sign`).
+sign = []
+
+[build-dependencies]
+cc = "1"

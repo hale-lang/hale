@@ -84,6 +84,11 @@ jobs:
       labels: ${{ needs.plan.outputs.image_labels }}
       # never `latest`: that is the newest release's
       flavor: latest=false
+      # its digest signed for the nightly's pre-release
+      name: ${{ needs.plan.outputs.tag }}
+      publish: true
+    secrets:
+      RELEASE_MLDSA65_KEY: ${{ secrets.RELEASE_MLDSA65_KEY }}
 
   # Published only when both halves built: the pre-release is what the next
   # run's plan reads as "built", so a run whose image failed builds again.
@@ -111,6 +116,23 @@ jobs:
           pattern: hale-*-*-*
           merge-multiple: true
 
+      - name: Download the image's signed digest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-image-signature
+          path: image-signature
+
+      # Every asset signed with the release key, as a release's are
+      # (scripts/release-sign.sh; release.yml says the rule); the image's
+      # digest was signed where it was pushed, and joins after.
+      - name: Sign the assets
+        env:
+          RELEASE_MLDSA65_KEY: ${{ secrets.RELEASE_MLDSA65_KEY }}
+        run: |
+          set -euo pipefail
+          scripts/release-sign.sh --publish dist
+          cp image-signature/* dist/
+
       - name: Create the pre-release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,7 +144,7 @@ jobs:
           ls -l dist
           scripts/nightly.sh notes "$TAG" "$VERSION" "$SHA" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
-          gh release create "$TAG" dist/*.tar.gz dist/*.sha256 \
+          gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$SHA" \
             --prerelease \

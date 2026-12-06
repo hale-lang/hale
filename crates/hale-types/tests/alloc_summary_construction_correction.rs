@@ -1454,11 +1454,7 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // could not be written, and replacing itself whole
                 // GH #2274: HostAuthority's one site moved here from
                 // dna/organization_runtime
-                // 36 more in the core (#2323): the habitat's TLS, its
-                // servers' names and leaf state read (the hashes it was
-                // issued with), the TLS words of its DSNs and URLs, and why
-                // an allocation's files were not written
-                "dna__core: 620",
+                "dna__core: 625",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'

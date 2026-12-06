@@ -13,7 +13,22 @@ curl -fsSL https://hale-lang.org/install.sh | sh
 ```
 
 - Set `HALE_INSTALL=/custom/dir` to change the installation directory.
-- Set `HALE_VERSION=v0.39.0` to pin a specific version, or `HALE_VERSION=nightly` for the newest [nightly build](#nightly-builds).
+- Set `HALE_VERSION=v0.40.0` to pin a specific version, or `HALE_VERSION=nightly` for the newest [nightly build](#nightly-builds).
+
+### Verified Downloads
+
+Releases are signed, from the first one made after the release key was committed (`release/pubkey`). Each asset (the archives, their `.sha256` files, the verifier, the image's digest) has a `.sig` beside it: an ML-DSA-65 signature (FIPS 204, post-quantum) by the release key, whose public half is that file, served at `https://hale-lang.org/release/pubkey`, and shipped with each release as `hale-release-pubkey.pem`.
+
+The install script carries that key itself. It downloads `hale-verify` (a tiny static verifier every release ships for each platform), checks the verifier against a sha256 the script pins, and installs the archive only when its signature verifies against the script's key. A release published before releases were signed has no signature; the script refuses it unless you set `HALE_ALLOW_UNSIGNED_TOOLCHAIN=1`, in which case it installs against the sha256 alone and says so. A signature that does not verify is refused regardless. (Until the key exists, the script checks the sha256 alone and says so.)
+
+To check an archive by hand, with a `hale-verify` you trust (from a release you verified, or built from source with `cargo build --release -p hale-verify`):
+
+```sh
+hale-verify hale-release-pubkey.pem hale-<version>-<triple>.tar.gz hale-<version>-<triple>.tar.gz.sig
+# verified hale-<version>-<triple>.tar.gz: signed by the release key <key id>
+```
+
+It exits 0 when the signature holds and non-zero, saying why, when it does not. The habitat checks the toolchains it installs on hosts, and the published image it pulls, against the key built into your `hale` the same way.
 
 ### Nightly Builds
 
@@ -24,7 +39,7 @@ curl -fsSL https://hale-lang.org/install.sh | HALE_VERSION=nightly sh           
 curl -fsSL https://hale-lang.org/install.sh | HALE_VERSION=nightly-2026-11-21 sh   # that day's
 ```
 
-The newest 14 nightlies are kept. A nightly has had the full test suite (nothing reaches `main` without it) but none of a release's settling, and its changes are listed in its release notes rather than in `CHANGELOG.md` until the next release folds them in. Without `HALE_VERSION`, the script installs the latest release, never a nightly.
+Nightlies are signed like releases. The newest 14 nightlies are kept. A nightly has had the full test suite (nothing reaches `main` without it) but none of a release's settling, and its changes are listed in its release notes rather than in `CHANGELOG.md` until the next release folds them in. Without `HALE_VERSION`, the script installs the latest release, never a nightly.
 
 ### Manual Archive Installation
 
@@ -36,7 +51,7 @@ Download the tarball for your platform from the [GitHub Releases page](https://g
 | Linux ARM64 (glibc) | `hale-<version>-aarch64-unknown-linux-gnu.tar.gz` |
 | macOS Apple Silicon | `hale-<version>-aarch64-apple-darwin.tar.gz` |
 
-Extract the archive and add the directory to your `PATH`:
+Check its signature (above), then extract the archive and add the directory to your `PATH`:
 
 ```sh
 mkdir -p ~/.hale/bin
