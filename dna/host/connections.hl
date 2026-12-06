@@ -863,13 +863,20 @@ fn handoff_publish_verb(
 // envelope is signed with, and which carries its class.
 fn admission_refusal(p: Projection, line: String) -> String {
     let e = dna::envelope_of(std::json::find_string_field(line, "envelope"));
-    let c = connection_to(p, e.sender);
+    return admission_refusal_under(connection_to(p, e.sender), line);
+}
+
+// `admission_refusal` under the connection `c` as it stands now: its peer's
+// key as the lines admitted before this one left it (`dna::admit_line`),
+// not as a projection opened before them read it.
+fn admission_refusal_under(c: Connection, line: String) -> String {
+    let e = dna::envelope_of(std::json::find_string_field(line, "envelope"));
     if !c.present {
         return "no connection in force to record " + short(e.sender)
             + ": this record admits nothing from it (`hale dna connect <its nerves> --record "
             + e.sender + "`)";
     }
-    if !dna::signed_line_holds(line) || !dna::key_answers_pin(c.peer_key, dna::line_key(line)) {
+    if !dna::admit_line(c.peer_key, line).ok {
         return "it is not signed with the key connection `" + c.name + "` pinned for record "
             + short(e.sender);
     }
@@ -1089,7 +1096,9 @@ fn handoff_sync_verb(root: String, seed: String, memory: dna::Memory) -> Answer 
             continue;
         }
         if !connection_live(c) { continue; }
-        let mut peer_key = c.peer_key;
+        // the connection as each acceptance is checked: a composite one that
+        // moves the peer's key moves it for every acceptance after it
+        let mut now = c;
         let mut rest = lines;
         while len(rest) > 0 {
             let lnl = std::str::index_of(rest, "\n");
@@ -1098,14 +1107,9 @@ fn handoff_sync_verb(root: String, seed: String, memory: dna::Memory) -> Answer 
             if len(line) == 0 { continue; }
             let env = dna::envelope_of(std::json::find_string_field(line, "envelope"));
             if env.kind != "accepted" || env.sender != c.peer { continue; }
-            if len(admission_refusal(p, line)) > 0 { continue; }
-            if dna::line_key(line) != peer_key {
-                peer_key = note_peer_key(
-                    root,
-                    Connection { present: true, name: c.name, peer: c.peer, peer_key: peer_key },
-                    line,
-                    memory,
-                );
+            if len(admission_refusal_under(now, line)) > 0 { continue; }
+            if dna::admit_line(now.peer_key, line).peer_key != now.peer_key {
+                now.peer_key = note_peer_key(root, now, line, memory);
             }
             let ent = env.entity;
             let body = env.body;

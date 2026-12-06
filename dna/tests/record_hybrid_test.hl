@@ -252,6 +252,81 @@ main locus App {
                 && !dna::key_answers_pin(learned, dna::line_key(old_line)),
             "never back to its Ed25519 key, nor to another record's key; an ed25519: line no longer answers",
         );
+        // acceptances checked in a row, as `handoff sync` checks them: each
+        // under the pin the one before left. A composite one moves the pin,
+        // and an Ed25519-only one after it is refused; in the other order
+        // both are admitted
+        let first = dna::admit_line(held, composite);
+        let second = dna::admit_line(first.peer_key, old_line);
+        std::test::assert(
+            first.ok && first.peer_key == upgraded.hybrid_public() && !second.ok
+                && second.peer_key == first.peer_key,
+            "after a composite acceptance moved the pin, an ed25519: one is refused",
+        );
+        let ed_first = dna::admit_line(held, old_line);
+        let then = dna::admit_line(ed_first.peer_key, composite);
+        std::test::assert(
+            ed_first.ok && ed_first.peer_key == held && then.ok
+                && then.peer_key == upgraded.hybrid_public(),
+            "an ed25519: acceptance and then a composite one are both admitted",
+        );
+        std::test::assert(
+            !dna::admit_line(
+                held,
+                std::str::replace(twice, std::json::find_string_field(twice, "hybrid_sig"), ""),
+            ).ok,
+            "a line naming a composite key with no composite signature is refused",
+        );
+
+        // a card that declares a composite key is read only when its
+        // composite signature holds under that key: never on its Ed25519
+        // signature alone, which would pin a weaker key than it declares
+        let declared = dna::card_text("b", "g-b", me.public(), me.hybrid_public());
+        let ed_only = dna::signed_line(
+            declared,
+            me.public(),
+            dna::ExchangeKey {
+                vault: "dna-exchange-test-self",
+                classical: true,
+            }.sign(dna::SIG_TAG_CARD, declared),
+        );
+        std::test::assert(
+            !dna::card_of(ed_only, "b").ok,
+            "a card declaring a composite key with only an ed25519: signature is refused",
+        );
+        let good = me.card("b", "g-b");
+        let no_hybrid_sig = std::str::replace(
+            good,
+            std::json::find_string_field(good, "hybrid_sig"),
+            "",
+        );
+        let wrong_hybrid_sig = std::str::replace(
+            good,
+            std::json::find_string_field(good, "hybrid_sig"),
+            dna::ExchangeKey { vault: "dna-exchange-test-peer" }.sign(dna::SIG_TAG_CARD, declared),
+        );
+        let other_text = dna::card_text("b", "g-b", me.public(), "");
+        let undeclared_key = dna::dual_line(
+            other_text,
+            me.public(),
+            dna::ExchangeKey {
+                vault: "dna-exchange-test-self",
+                classical: true,
+            }.sign(dna::SIG_TAG_CARD, other_text),
+            me.hybrid_public(),
+            me.sign(dna::SIG_TAG_CARD, other_text),
+        );
+        std::test::assert(
+            dna::card_of(good, "b").ok
+                && !dna::card_of(no_hybrid_sig, "b").ok
+                && !dna::card_of(wrong_hybrid_sig, "b").ok
+                && !dna::card_of(undeclared_key, "b").ok,
+            "nor with its composite signature missing or another key's, nor naming a key its text does not",
+        );
+        std::test::assert(
+            dna::card_of(old_card(old_peer, "p", "g-p"), "p").ok,
+            "an older record's card, declaring only its Ed25519 key, still reads",
+        );
         // a composite signature with either half another key's holds nowhere
         let text = "the same text";
         let mine = me.sign(dna::SIG_TAG_ENVELOPE, text);

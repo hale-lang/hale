@@ -766,7 +766,10 @@ sync.
     `hybrid_key` and a `hybrid:` `hybrid_sig` over the same text. A
     reader on this toolchain requires both signatures to hold, under keys
     that belong together (the composite key's Ed25519 half is `key`),
-    and pins the composite key; a card an older toolchain published
+    and pins the composite key; a card (or any line) that declares a
+    composite key, in its text's `hybrid` or a `hybrid_key`, is refused
+    unless its composite signature holds under it, so it never pins a
+    weaker key than it declares; a card an older toolchain published
     (`{identity, genome, key}`, `ed25519:` alone) pins its Ed25519 key.
     It is the one message of `exchange.<org>.card` in its exchange
     stream (`DNA_<ID>_EXCHANGE` over `exchange.<org>.>`). `hale dna
@@ -884,7 +887,10 @@ sync.
     lineage, purpose and fact) and delivers an `accepted` envelope into
     the origin's inbox; accepting it again delivers that envelope again.
     `hale dna handoff sync` admits, for every connection in force, each
-    acceptance the other record sent — under the pinned key — once, as `handoff.accepted_by_peer` and, for a Task,
+    acceptance the other record sent — under the pinned key, each checked
+    under the key the acceptances before it left (one that moved the
+    connection to the peer's composite key refuses an Ed25519-only one
+    after it) — once, as `handoff.accepted_by_peer` and, for a Task,
     `task.transfer_accepted`, each row checked on its own, so a crash
     between the two is completed at the next sync rather than
     suppressing it (#637). The Task settles only then, the rule

@@ -132,9 +132,12 @@ fn dual_line(
 
 // Whether a signed line's signature holds over its envelope under the key
 // it names and the domain `tag` (integrity; whether that key is the
-// sender's is the connection's to say). A line signed twice (`dual_line`)
-// holds only when both do, and its composite key's Ed25519 half is its
-// `key`.
+// sender's is the connection's to say). A line that names a composite key
+// beside its `key` (`dual_line`'s `hybrid_key`) holds only when its
+// composite signature holds under that key too, and that key's Ed25519 half
+// is its `key`: a line declaring a composite key is never taken on its
+// Ed25519 signature alone. A line that names none holds on its one
+// signature, as an older toolchain's does.
 fn signed_line_holds_as(line: String, tag: String) -> Bool {
     let text = std::json::find_string_field(line, "envelope");
     let key = std::json::find_string_field(line, "key");
@@ -144,17 +147,20 @@ fn signed_line_holds_as(line: String, tag: String) -> Bool {
         return false;
     }
     let hybrid_sig = std::json::find_string_field(line, "hybrid_sig");
-    if len(hybrid_sig) == 0 { return true; }
     let hybrid_key = std::json::find_string_field(line, "hybrid_key");
-    return hybrid_ed_half(hybrid_key) == key && signature_holds(hybrid_key, tag, text, hybrid_sig);
+    if len(hybrid_sig) == 0 && len(hybrid_key) == 0 { return true; }
+    return len(hybrid_key) > 0
+        && hybrid_ed_half(hybrid_key) == key
+        && signature_holds(hybrid_key, tag, text, hybrid_sig);
 }
 
-// The key a line is signed with: its composite key when it is signed twice
+// The key a line is signed with: its composite key when it names one
 // (`dual_line`), else its `key`. What a connection's pin is compared with
 // (`key_answers_pin`), once the line holds.
 fn line_key(line: String) -> String {
-    if len(std::json::find_string_field(line, "hybrid_sig")) > 0 {
-        return std::json::find_string_field(line, "hybrid_key");
+    let hybrid_key = std::json::find_string_field(line, "hybrid_key");
+    if len(hybrid_key) > 0 || len(std::json::find_string_field(line, "hybrid_sig")) > 0 {
+        return hybrid_key;
     }
     return std::json::find_string_field(line, "key");
 }
@@ -241,6 +247,24 @@ fn hybrid_ed_half(key: String) -> String {
 // never goes back to an Ed25519 one.
 fn peer_key_after(held: String, shown: String) -> String {
     return if key_answers_pin(held, shown) && len(shown) > 0 { shown } else { held };
+}
+
+// One line through a connection's admission, in the order lines arrive:
+// `ok` when it holds and its key answers the peer's key the connection
+// holds (`peer_key`), and `peer_key`, the key the connection holds after
+// it (`peer_key_after`). Lines checked in a row each go through the pin the
+// one before left, so an Ed25519-only line after a composite one moved the
+// pin is refused.
+type Admitted {
+    ok: Bool = false;
+    peer_key: String = "";
+}
+
+fn admit_line(peer_key: String, line: String) -> Admitted {
+    if !signed_line_holds(line) || !key_answers_pin(peer_key, line_key(line)) {
+        return Admitted { peer_key: peer_key };
+    }
+    return Admitted { ok: true, peer_key: peer_key_after(peer_key, line_key(line)) };
 }
 
 // Whether this record signs twice for a peer whose key its connection holds
@@ -346,7 +370,9 @@ fn card_text(identity: String, genome: String, key: String, hybrid: String) -> S
 // A card as read: its signatures must hold under the keys it names, and it
 // must be `record`'s. Its key is the one it is signed with (`line_key`): the
 // composite key of a card signed twice, the Ed25519 key of an older
-// record's.
+// record's. A card whose text declares a composite key (`hybrid`) must name
+// that key beside its `key` and hold under it (`signed_line_holds_as`), so a
+// card never pins a weaker key than it declares.
 fn card_of(line: String, record: String) -> Card {
     if !signed_line_holds_as(line, SIG_TAG_CARD) {
         return Card { why: "the card's signature does not hold" };
