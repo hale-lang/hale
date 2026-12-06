@@ -369,7 +369,14 @@ added is kept in its row and shown with its fingerprint (trust on first
 use), every connection trusts that key alone (a known-hosts file written
 from the row, the host's name its alias, `StrictHostKeyChecking=yes`),
 and a host that answers with another key is refused
-(`host_key_changed`). What a host offers is probed over SSH: `compose`
+(`host_key_changed`). **Key exchange is post-quantum only**: every
+connection pins `KexAlgorithms` to `mlkem768x25519-sha256` and
+`sntrup761x25519-sha512@openssh.com`, narrowed to the ones the local
+`ssh` knows (`ssh -Q kex`; an OpenSSH before 9.9 refuses the whole
+option over a name it does not know, and has only the second). A local
+`ssh` that knows neither (OpenSSH before 8.5) runs nothing, and a host
+whose sshd offers neither is refused with a reason saying so, never
+spoken to with a classical exchange. What a host offers is probed over SSH: `compose`
 when docker compose answers there, `systemd-user` when the user's systemd
 does, `nvidia-gpu` when `nvidia-smi -L` lists a GPU there, and its OS and
 architecture. A host that does not accept the

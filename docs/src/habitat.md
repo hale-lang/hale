@@ -316,6 +316,8 @@ hale habitat host probe rack-a.lan
 hale habitat graft voice --host rack-a.lan
 ```
 
+The habitat's SSH uses post-quantum key exchange only: `mlkem768x25519-sha256` (OpenSSH 9.9 and later) or `sntrup761x25519-sha512@openssh.com` (OpenSSH 8.5 and later), on both your machine and the host. A host whose sshd offers neither is refused, and `host probe` says why; upgrade its OpenSSH rather than weakening the exchange.
+
 ### 4. Apply Allocations and Start `voice` Services
 
 `hale habitat apply` materializes each placed allocation on its target host via that host's provider and reports live health (`up`, `degraded`, or `down`):
