@@ -641,9 +641,9 @@ mod tests {
     }
 
     #[test]
-    fn a_drawn_key_is_32_hex_characters() {
+    fn a_drawn_key_is_32_bytes_64_hex_characters() {
         let k = draw().unwrap();
-        assert_eq!(k.len(), 32);
+        assert_eq!(k.len(), 64);
         assert!(k.chars().all(|c| c.is_ascii_hexdigit()), "{k}");
         assert_ne!(k, draw().unwrap());
     }
