@@ -3,8 +3,10 @@ name: build-binaries
 # The release tarballs, built once per platform and uploaded as the run's
 # artifacts `hale-<target>` (the tarball and its .sha256): the build half of
 # release.yml (a `v*` tag) and of nightly.yml (main, daily), which each
-# publish them their own way. Moved here unchanged from release.yml's
-# `build` job; see release.yml for why these three platforms.
+# publish them their own way. Moved here from release.yml's `build` job;
+# see release.yml for why these three platforms. The Linux binaries link a
+# pinned OpenSSL 3.5 statically (scripts/openssl-static.sh), and
+# scripts/check-openssl.sh holds them to it.
 #
 #   - Linux x86_64 (ubuntu-24.04)
 #   - Linux arm64 (ubuntu-24.04-arm)
@@ -123,11 +125,31 @@ jobs:
           # explicitly to guard against the formula's deps shifting.
           brew install llvm@18 zstd
 
+      # The Linux `hale` links OpenSSL statically, the pinned 3.5 that
+      # scripts/openssl-static.sh builds: the runners stay on 24.04 for the
+      # tarball's glibc floor, and a dynamic libssl.so.3 would be whatever
+      # the user's machine has (3.0 on Ubuntu 24.04 and Debian 12). Its
+      # run-time OPENSSLDIR is Debian's; the TLS client `hale` has also
+      # loads the distribution's CA bundle wherever it is (api_import/fetch.rs).
+      - name: Cache the static OpenSSL (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/hale/openssl-static/${{ matrix.target }}
+          key: openssl-static-${{ matrix.target }}-${{ hashFiles('scripts/openssl-static.sh') }}
+
+      - name: Build the static OpenSSL (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/openssl-static.sh --openssldir /usr/lib/ssl "$HOME/.cache/hale/openssl-static/${{ matrix.target }}"
+
       - name: Build release binary
         env:
           LLVM_SYS_180_PREFIX: ${{ matrix.llvm-prefix }}
         run: |
           set -eux
+          if [ "$RUNNER_OS" = Linux ]; then
+            export OPENSSL_STATIC=1 OPENSSL_DIR="$HOME/.cache/hale/openssl-static/${{ matrix.target }}"
+          fi
           # --workspace (not --bin hale) so libhale_ts_shim.a is also
           # built — codegen needs it beside the binary to link programs.
           cargo build --release --workspace
@@ -183,6 +205,16 @@ jobs:
           # binary runs at all.
           ./target/release/hale || true
           file ./target/release/hale
+
+      # No libssl.so in its ldd, and the OpenSSL it carries is 3.5 or later.
+      # macOS ships Homebrew's openssl@3 dylibs beside the binary (Vendor
+      # step), which are 3.5 or later themselves.
+      - name: The binary links OpenSSL 3.5 statically (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -eux
+          bash scripts/check-openssl.sh --self-test
+          bash scripts/check-openssl.sh binary target/release/hale
 
       - name: The binary reports the version
         if: inputs.version != ''
