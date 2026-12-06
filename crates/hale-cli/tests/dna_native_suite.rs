@@ -1382,6 +1382,7 @@ fn dna_fixture_set_is_complete() {
             "habitat_placement_test.hl",
             "habitat_recovery_test.hl",
             "habitat_saplings_test.hl",
+            "habitat_tls_test.hl",
             "habitat_up_host_test.hl",
             "habitat_up_test.hl",
             "handed_task_test.hl",

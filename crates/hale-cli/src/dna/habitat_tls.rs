@@ -373,8 +373,12 @@ mod tests {
     use openssl::x509::{X509StoreContext, X509VerifyResult};
     use openssl::stack::Stack;
 
+    /// A directory of this test's own: the pid and a process-local
+    /// counter, so two tests of one process never share one.
     fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("hale-habitat-tls-{tag}-{}-{:?}", std::process::id(), std::thread::current().id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("hale-habitat-tls-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

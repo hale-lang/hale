@@ -2219,8 +2219,21 @@ names it is asked for change, or when it no longer chains to the habitat's
 CA, whenever the files are written again (`up`, `apply`, an upgrade, a
 migration); its serial labels its service (`hale.tls`), so a leaf issued
 again changes the service's definition and compose recreates it, reading
-the new one. Its directory travels with the allocation to a host it is
-placed on.
+the new one. `issued` records the SHA-256 of the CA certificate that issued
+the leaf and of the leaf's certificate and key; the habitat's code reuses a
+leaf without asking the toolchain only while the habitat's CA file, the
+copy beside the leaf and the leaf's files still hash to those, so a CA
+recovered or replaced, or a key that is not its certificate's, sends the
+leaf back to the issuer, which checks its chain and key pair and issues it
+again. Its directory travels with the allocation to a host it is placed on,
+and an allocation's files are written again before it is shipped there
+(each apply of a placement, a move included): a server moved to another
+host is shipped with a leaf that names that host's address, never the one
+issued for where it was. The habitat's own services are handed the CA's
+hash (`HALE_DNA_TLS_CA_SHA256`, on its body, its face and the organisms'
+bodies): a process reads the CA's file when it first dials and keeps what
+it read, so a CA made again moves their definition and `up` recreates
+them.
 
 - **Memory.** A new allocation's memory is Postgres 18 on Debian trixie
   (`pgvector/pgvector:pg18-trixie`, OpenSSL 3.5), its volume at
@@ -2249,7 +2262,11 @@ placed on.
   before its handshake is refused: the server reads it as a broken handshake
   and closes the connection, answering nothing. A
   configuration written before the habitat's TLS gains the block when the
-  allocation's files are next written.
+  allocation's files are next written, before the compose file is: one
+  that cannot be written stops the write there, and the apply is refused,
+  naming the file and why (`the nerves server's configuration was not given
+  its TLS: cannot write …`), so the server is never recreated with its TLS
+  label over a configuration without TLS.
 
 **Every client of the habitat's verifies the server against the CA.** A
 DSN of a server of the habitat's says `sslmode=verify-full` with the CA as

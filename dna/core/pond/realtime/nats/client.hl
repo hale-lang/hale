@@ -255,7 +255,10 @@ locus NatsClient {
         }
         if self.scheme == "tls" || self.tls_required {
             let fd = self.io.sock;
-            let t = std::io::tls::upgrade_with(
+            // `Int` named: `upgrade_with` is in no program it is not
+            // appended to, and a value of a type the summary cannot see,
+            // stored into the transport, would be a copy it is not
+            let t: Int = std::io::tls::upgrade_with(
                 fd,
                 self.host,
                 true,

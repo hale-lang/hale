@@ -397,8 +397,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        1998,
-        1998,
+        2005,
+        2005,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -656,7 +656,7 @@ fn host() {
         secrets_status_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         seeded_listing  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         senses_up_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        server_conf_rewrite  does={syscall,block,env,alloc}
+        server_conf_rewrite  does={syscall,block,env,alloc,stdio}
         shared_here  does={syscall,block,env,alloc}
         signers_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         signing  does={syscall,block,env,alloc}
@@ -669,7 +669,7 @@ fn host() {
         under_node  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         write_app_secret  does={syscall,block,time,env,alloc,secret_use,stdio}
         write_include_secret  does={syscall,block,time,env,alloc,secret_use,stdio}
-        write_nerves_conf  does={syscall,block,env,alloc}
+        write_nerves_conf  does={syscall,block,env,alloc,stdio}
         write_nerves_secrets  does={syscall,block,time,env,alloc,secret_use,stdio}
         ",
     );
