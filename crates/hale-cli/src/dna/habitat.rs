@@ -3229,54 +3229,44 @@ fn habitat_address() -> String {
 
 /// `ghcr.io/hale-lang/hale:<this version>` pulled and tagged `tag`, when it
 /// runs exactly this toolchain (`hale --version` alike: a build of another
-/// commit under the same version is not this one): the published image's
-/// name, or `None` (none published, unreachable, or another build), when
-/// compose builds the image instead.
+/// commit under the same version is not this one) and, when this toolchain
+/// carries the release key, its digest is the one the release signed —
+/// checked before anything of the image runs (`release::adopt_published`):
+/// the published image's name, or `None` (none published, unreachable,
+/// unsigned, or another build), when compose builds the image instead.
 fn pull_published(tag: &str) -> Option<String> {
     let published = published_image();
     let ours = Command::new(std::env::current_exe().ok()?).arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())?;
     progress(&format!("pulling {published}, this release's image"));
-    if !matches!(docker(&["pull", "-q", &published]), Docker::Answered(_)) {
-        return None;
-    }
-    let theirs = match docker(&["run", "--rm", "--entrypoint", "hale", &published, "--version"]) {
-        Docker::Answered(v) => v.trim().to_string(),
-        _ => return None,
+    let key = match release::built_in_key() {
+        Ok(k) => k,
+        Err(why) => {
+            progress(&format!("{why}; building the image instead"));
+            return None;
+        }
     };
-    if theirs != ours {
-        progress(&format!("{published} is another build of this version; building the image instead"));
-        return None;
-    }
-    // with a release key built in, only the image whose digest the release signed
-    let digests = match docker(&["image", "inspect", "-f", "{{json .RepoDigests}}", &published]) {
-        Docker::Answered(v) => v,
-        _ => String::new(),
+    let release_tag = hosted::release_tag(env!("CARGO_PKG_VERSION"));
+    let mut local = |args: &[&str]| match docker(args) {
+        Docker::Answered(v) => Some(v),
+        _ => None,
     };
-    if let Err(why) = published_image_signed(&published, &digests) {
-        progress(&format!("{why}; building the image instead"));
-        return None;
+    match release::adopt_published(&published, &release_tag, tag, &ours, None, key.as_ref(), &release::curl, &mut local) {
+        Ok(pinned) => {
+            if key.is_some() {
+                progress(&format!("{published} is {pinned}, the image {release_tag} signed"));
+            }
+            Some(published)
+        }
+        Err(release::NotAdopted::NotPulled) => None,
+        Err(release::NotAdopted::AnotherBuild) => {
+            progress(&format!("{published} is another build of this version; building the image instead"));
+            None
+        }
+        Err(release::NotAdopted::Unsigned(why)) => {
+            progress(&format!("{why}; building the image instead"));
+            None
+        }
     }
-    matches!(docker(&["tag", &published, tag]), Docker::Answered(_)).then_some(published)
-}
-
-/// Whether the pulled `published` image is the one this toolchain's release
-/// signed (`release::image_digest_signed`): its manifest-list digest, as the
-/// registry reported it on the pull (`repo_digests`, docker's
-/// `{{json .RepoDigests}}` of it, on whichever machine pulled it), held to
-/// `hale-<tag>-image.digest.sig` with the key built in here. A toolchain
-/// without a release key checks nothing here.
-pub(super) fn published_image_signed(published: &str, repo_digests: &str) -> Result<(), String> {
-    let Some(key) = release::built_in_key()? else { return Ok(()) };
-    let repo = published.rsplit_once(':').map(|(r, _)| r).unwrap_or(published);
-    let digests = serde_json::from_str::<Vec<String>>(repo_digests.trim()).unwrap_or_default();
-    let digest = digests
-        .iter()
-        .find_map(|d| d.strip_prefix(repo).and_then(|r| r.strip_prefix('@')))
-        .ok_or_else(|| format!("{published} has no digest from {repo}"))?;
-    let tag = hosted::release_tag(env!("CARGO_PKG_VERSION"));
-    release::image_digest_signed(Some(&key), &tag, digest, &release::curl)?;
-    progress(&format!("{published} is {digest}, the digest {tag} signed (release key {})", key.key_id()));
-    Ok(())
 }
 
 /// The socket address the habitat's listener on `port` is probed at.

@@ -122,6 +122,72 @@ pub(super) fn image_digest_signed(
     Ok(Some(key.key_id()))
 }
 
+/// Why a published image was not adopted (`adopt_published`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NotAdopted {
+    /// The pull failed: none published for this platform, or unreachable.
+    NotPulled,
+    /// Its digest is not the one the release signed (or none could be read);
+    /// nothing of the image ran.
+    Unsigned(String),
+    /// It runs another build of this version (`hale --version` differs).
+    AnotherBuild,
+}
+
+/// The release's published image `published` (`<repo>:<version>`) pulled
+/// and tagged `tag`, through `docker` (its arguments; stdout on success,
+/// `None` on failure: the local docker, or the host's over SSH), in an
+/// order that never runs code from an image before it is known: pulled;
+/// its manifest-list digest read by `image inspect` (no container); that
+/// digest held to release `release`'s signature with `key` (none built
+/// in: nothing to hold it to); then the image by that digest alone,
+/// `<repo>@sha256:<hex>`, immutable, is what answers `hale --version`
+/// (held to `ours`) and what is tagged. `platform` pins the pull and the
+/// run to one (`--platform`), as a remote host's does. The answer is the
+/// digest reference used.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn adopt_published(
+    published: &str,
+    release: &str,
+    tag: &str,
+    ours: &str,
+    platform: Option<&str>,
+    key: Option<&PublicKey>,
+    fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+    docker: &mut dyn FnMut(&[&str]) -> Option<String>,
+) -> Result<String, NotAdopted> {
+    let with_platform = |args: &[&'static str], rest: &[&str]| -> Vec<String> {
+        let mut v: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        if let Some(p) = platform {
+            v.push("--platform".into());
+            v.push(p.to_string());
+        }
+        v.extend(rest.iter().map(|s| s.to_string()));
+        v
+    };
+    let call = |docker: &mut dyn FnMut(&[&str]) -> Option<String>, v: &[String]| docker(&v.iter().map(String::as_str).collect::<Vec<_>>());
+    call(docker, &with_platform(&["pull", "-q"], &[published])).ok_or(NotAdopted::NotPulled)?;
+    let repo = published.rsplit_once(':').map(|(r, _)| r).unwrap_or(published);
+    let inspected = docker(&["image", "inspect", "-f", "{{json .RepoDigests}}", published]).unwrap_or_default();
+    let digests = serde_json::from_str::<Vec<String>>(inspected.trim()).unwrap_or_default();
+    let digest = digests
+        .iter()
+        .find_map(|d| d.strip_prefix(repo).and_then(|r| r.strip_prefix('@')))
+        .filter(|d| d.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())))
+        .ok_or_else(|| NotAdopted::Unsigned(format!("{published} has no digest from {repo}")))?
+        .to_string();
+    if let Some(k) = key {
+        image_digest_signed(Some(k), release, &digest, fetch).map_err(NotAdopted::Unsigned)?;
+    }
+    let pinned = format!("{repo}@{digest}");
+    let theirs = call(docker, &with_platform(&["run", "--rm"], &["--entrypoint", "hale", &pinned, "--version"])).map(|s| s.trim().to_string()).unwrap_or_default();
+    if theirs.is_empty() || theirs != ours.trim() {
+        return Err(NotAdopted::AnotherBuild);
+    }
+    docker(&["tag", &pinned, tag]).ok_or(NotAdopted::NotPulled)?;
+    Ok(pinned)
+}
+
 /// A URL's bytes, through `curl` (`-f`: an HTTP error is a failure).
 pub(super) fn curl(url: &str) -> Result<Vec<u8>, String> {
     let o = std::process::Command::new("curl")
@@ -198,6 +264,74 @@ mod tests {
         let s3 = key.sign_release(elsewhere.as_bytes()).unwrap();
         assert!(check_sums(Some(&pk), false, ASSET, elsewhere.as_bytes(), Some(s3.as_bytes())).unwrap_err().contains("another file"));
         assert!(check_sums(None, false, ASSET, b"nothex  x\n", None).unwrap_err().contains("names no sha256"));
+    }
+
+    /// The order the published image is adopted in: nothing of it runs
+    /// before its digest is held to the release's signature, and what runs
+    /// and is tagged is that digest. The docker here is a recording fake,
+    /// standing for the local docker (`platform` none) and for the host's
+    /// over SSH (`platform` its own, the commands as `remote::docker_line`
+    /// writes them).
+    #[test]
+    fn a_published_image_runs_only_after_its_signature_holds() {
+        const PUBLISHED: &str = "ghcr.io/hale-lang/hale:9.9.9";
+        let digest = format!("sha256:{DIGEST}");
+        let pinned = format!("ghcr.io/hale-lang/hale@{digest}");
+        let key = SecretKey::from_seed([4; 32]);
+        let pk = key.public_key();
+        let good = key.sign_release(digest.as_bytes()).unwrap();
+        let other = SecretKey::from_seed([5; 32]).sign_release(digest.as_bytes()).unwrap();
+        for platform in [None, Some("linux/arm64")] {
+            let adopt = |sig: Option<&str>, key: Option<&PublicKey>, version: &str| {
+                let issued = std::cell::RefCell::new(Vec::<String>::new());
+                let mut docker = |args: &[&str]| -> Option<String> {
+                    let line = match platform {
+                        None => args.join(" "),
+                        Some(_) => super::super::remote::docker_line(args),
+                    };
+                    issued.borrow_mut().push(line);
+                    match args.first().copied() {
+                        Some("pull") => Some(format!("{PUBLISHED}\n")),
+                        Some("image") => Some(format!("[\"ghcr.io/hale-lang/hale@{digest}\"]\n")),
+                        Some("run") => Some(format!("{version}\n")),
+                        Some("tag") => Some(String::new()),
+                        _ => None,
+                    }
+                };
+                let fetch = |_: &str| -> Result<Vec<u8>, String> { sig.map(|s| s.as_bytes().to_vec()).ok_or_else(|| "404".to_string()) };
+                let r = adopt_published(PUBLISHED, "v9.9.9", "hale-habitat:abc", "hale 9.9.9", platform, key, &fetch, &mut docker);
+                (r, issued.into_inner())
+            };
+            // how many of the commands are docker's `<verb>`, local or quoted for the host
+            let count = |issued: &[String], verb: &str| issued.iter().filter(|l| l.split_whitespace().map(|w| w.trim_matches('\'')).find(|w| *w != "docker") == Some(verb)).count();
+            let runs = |issued: &[String]| count(issued, "run");
+            // signed: inspected before it runs, run and tagged by digest
+            let (r, issued) = adopt(Some(&good), Some(&pk), "hale 9.9.9");
+            assert_eq!(r, Ok(pinned.clone()), "{issued:?}");
+            assert_eq!((runs(&issued), count(&issued, "tag")), (1, 1), "{issued:?}");
+            let at = |word: &str| issued.iter().position(|l| l.contains(word)).unwrap();
+            assert!(at("pull") < at("inspect") && at("inspect") < at("run") && at("run") < at("tag"), "{issued:?}");
+            assert!(issued[at("run")].contains(&pinned) && issued[at("tag")].contains(&pinned), "{issued:?}");
+            assert!(!issued[at("run")].contains(PUBLISHED), "{issued:?}");
+            if platform.is_some() {
+                assert!(issued[at("pull")].contains("'--platform' 'linux/arm64'") && issued[at("run")].contains("'--platform' 'linux/arm64'"), "{issued:?}");
+            }
+            // another key's signature, or none: refused, and nothing ran
+            for sig in [Some(other.as_str()), None] {
+                let (r, issued) = adopt(sig, Some(&pk), "hale 9.9.9");
+                assert!(matches!(r, Err(NotAdopted::Unsigned(_))), "{r:?}");
+                assert_eq!(runs(&issued), 0, "{issued:?}");
+                assert_eq!(count(&issued, "tag"), 0, "{issued:?}");
+            }
+            // no key built in: the version alone, still by digest
+            let (r, issued) = adopt(None, None, "hale 9.9.9");
+            assert_eq!(r, Ok(pinned.clone()));
+            assert_eq!((runs(&issued), count(&issued, "tag")), (1, 1));
+            // another build: not tagged
+            let (r, issued) = adopt(Some(&good), Some(&pk), "hale 9.9.8");
+            assert_eq!(r, Err(NotAdopted::AnotherBuild));
+            assert_eq!(count(&issued, "tag"), 0, "{issued:?}");
+        }
     }
 
     #[test]

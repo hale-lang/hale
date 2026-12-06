@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
-use super::{default_habitat_image_tag, face_state_dir, published_image, published_image_signed, head_url_file, http_surface_call, manifest_pin_in_text, usage_text, HABITAT_PIN, HALE_GIT};
+use super::{default_habitat_image_tag, face_state_dir, published_image, head_url_file, http_surface_call, manifest_pin_in_text, usage_text, HABITAT_PIN, HALE_GIT};
 use crate::dna::local_habitat_dir;
 
 /// The pointer's file, in the local habitat's directory.
@@ -636,29 +636,31 @@ fn ensure_image(t: &Target, tag: &str) -> Result<String, String> {
         let published = published_image();
         super::progress(&format!("pulling {published} on {}{mismatch}", t.host));
         let ours = Command::new(std::env::current_exe().map_err(|e| e.to_string())?).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        let theirs = t.run(&format!("docker pull -q --platform {m} {p} >/dev/null 2>&1 && docker run --rm --platform {m} --entrypoint hale {p} --version", p = sq(&published), m = sq(&machine))).map(|s| s.trim().to_string()).unwrap_or_default();
-        // with a release key built in here, only the image whose digest the release signed
-        let unsigned = if !theirs.is_empty() && theirs == ours {
-            let digests = t.run(&format!("docker image inspect -f '{{{{json .RepoDigests}}}}' {}", sq(&published))).unwrap_or_default();
-            published_image_signed(&published, &digests).err()
-        } else {
-            None
+        // pulled, its digest held to the release's signature before anything
+        // of it runs there, then run and tagged by that digest alone
+        let key = super::release::built_in_key()?;
+        let release_tag = super::hosted::release_tag(env!("CARGO_PKG_VERSION"));
+        let mut there = |args: &[&str]| t.run(&docker_line(args)).ok();
+        let why = match super::release::adopt_published(&published, &release_tag, tag, &ours, Some(&machine), key.as_ref(), &super::release::curl, &mut there) {
+            Ok(pinned) => return Ok(format!("{:<8}{tag} (pulled there as {published}, {pinned})", "image")),
+            Err(super::release::NotAdopted::NotPulled) => format!("has no {machine} image"),
+            Err(super::release::NotAdopted::AnotherBuild) => "is another build".to_string(),
+            Err(super::release::NotAdopted::Unsigned(why)) => format!("is refused ({why})"),
         };
-        if !theirs.is_empty() && theirs == ours && unsigned.is_none() {
-            t.run(&format!("docker tag {} {}", sq(&published), sq(tag)))?;
-            return Ok(format!("{:<8}{tag} (pulled there as {published})", "image"));
-        }
-        super::progress(&format!(
-            "{published} {} on {}; building it there instead",
-            match (&unsigned, theirs.is_empty()) {
-                (Some(why), _) => why.clone(),
-                (None, true) => format!("has no {machine} image"),
-                (None, false) => "is another build".to_string(),
-            },
-            t.host
-        ));
+        super::progress(&format!("{published} {why} on {}; building it there instead", t.host));
     }
     build_there(t, tag, &machine, &mismatch)
+}
+
+/// A docker command as a script line for the host: every argument quoted,
+/// its output and nothing else on stdout (`pull -q` prints the reference).
+pub(super) fn docker_line(args: &[&str]) -> String {
+    let mut s = "docker".to_string();
+    for a in args {
+        s.push(' ');
+        s.push_str(&sq(a));
+    }
+    s
 }
 
 /// The toolchain image built on the machine from this toolchain's commit
