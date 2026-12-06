@@ -97,19 +97,27 @@ fn jwks_keys(doc: String, pinned: String) -> String {
     return out;
 }
 
-// Whether `url` is an issuer on this machine (plain http to the loopback),
-// or the habitat's own on the address it declares (plain http to exactly
-// that host: phase 4's LAN, named by its DNS, no TLS of the habitat's),
-// whose key a record must pin.
+// Whether `url` is an issuer on this machine (the loopback), or the
+// habitat's own on the address it declares (exactly that host: phase 4's
+// LAN, named by its DNS), over plain http or over the habitat's TLS, whose
+// key a record must pin: anyone on the machine can answer on a loopback
+// port, and a leaf of the habitat's CA is no person's.
 fn issuer_loopback(url: String) -> Bool {
+    let at = if std::str::starts_with(url, "https://") {
+        url[8..len(url)]
+    } else if std::str::starts_with(url, "http://") {
+        url[7..len(url)]
+    } else {
+        ""
+    };
     let declared = declared_address();
-    return std::str::starts_with(url, "http://127.0.0.1:")
-        || std::str::starts_with(url, "http://127.0.0.1/")
-        || std::str::starts_with(url, "http://localhost:")
-        || std::str::starts_with(url, "http://localhost/")
+    return std::str::starts_with(at, "127.0.0.1:")
+        || std::str::starts_with(at, "127.0.0.1/")
+        || std::str::starts_with(at, "localhost:")
+        || std::str::starts_with(at, "localhost/")
         || (len(declared) > 0
-                && (std::str::starts_with(url, "http://" + declared + ":")
-                        || std::str::starts_with(url, "http://" + declared + "/")));
+                && (std::str::starts_with(at, declared + ":")
+                        || std::str::starts_with(at, declared + "/")));
 }
 
 // The address the habitat this process serves declares, its face, head and

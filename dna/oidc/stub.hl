@@ -223,12 +223,17 @@ locus StubIssuer {
             } else {
                 ""
             };
-            if !std::str::starts_with(redirect, "http://127.0.0.1:")
-                && !std::str::starts_with(redirect, "http://localhost:")
-                && (
-                    len(declared) == 0
-                        || !std::str::starts_with(redirect, "http://" + declared + ":")
-                )
+            // (over plain http, or https when the head serves TLS)
+            let at = if std::str::starts_with(redirect, "https://") {
+                redirect[8..len(redirect)]
+            } else if std::str::starts_with(redirect, "http://") {
+                redirect[7..len(redirect)]
+            } else {
+                ""
+            };
+            if !std::str::starts_with(at, "127.0.0.1:")
+                && !std::str::starts_with(at, "localhost:")
+                && (len(declared) == 0 || !std::str::starts_with(at, declared + ":"))
             {
                 return std::http::Response {
                     status: 400,

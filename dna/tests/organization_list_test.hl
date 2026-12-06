@@ -217,6 +217,11 @@ fn main() {
     std::test::assert_eq_str(api::organizations_origin(FACE + "/x"), "", "a path");
     std::test::assert_eq_str(
         api::organizations_origin("https://habitat.example.test:9024"),
+        "habitat.example.test\t9024",
+        "the habitat's TLS",
+    );
+    std::test::assert_eq_str(
+        api::organizations_origin("ftp://habitat.example.test:9024"),
         "",
         "another scheme",
     );

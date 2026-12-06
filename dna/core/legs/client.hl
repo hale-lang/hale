@@ -171,6 +171,8 @@ locus Head {
             url: u,
             headers: headers,
             body: std::bytes::from_string(body),
+            // the habitat's head over https, verified against its CA
+            ca_file: dna::habitat_ca_for(url),
         };
         return std::http::request(req) or raise;
     }

@@ -68,6 +68,7 @@ fn exchange(
     if fd < 0 { return Upstream { code: "connect_failed" }; }
     return exchange_on(
         fd,
+            -1,
         "127.0.0.1:" + to_string(port),
         method,
         target,
@@ -80,10 +81,13 @@ fn exchange(
 // `exchange` against `host`:`port`, a listener that may not be this
 // machine's loopback (a habitat's head, as an organism's head reaches it):
 // the dial itself bounded by `dial`, so a host that never answers costs
-// that and no more.
+// that and no more. Over TLS when `ca_file` names the CA the server is
+// verified against (the habitat's, for its face over https); plain when
+// it is "".
 fn exchange_at(
     host: String,
     port: Int,
+    ca_file: String,
     method: String,
     target: String,
     headers: String,
@@ -92,14 +96,44 @@ fn exchange_at(
     timeout_ns: Int
 ) -> Upstream {
     if len(host) == 0 || port < 1 || port > 65535 { return Upstream { code: "connect_failed" }; }
+    if len(ca_file) > 0 {
+        let h = std::io::tls::connect_within_with(
+            host,
+            port,
+            dial,
+            std::io::tls::Options { ca_file: ca_file },
+        ) or - 1;
+        if h < 0 { return Upstream { code: "connect_failed" }; }
+        return exchange_on(
+                -1,
+            h,
+            host + ":" + to_string(port),
+            method,
+            target,
+            headers,
+            body,
+            timeout_ns,
+        );
+    }
     let fd = std::io::tcp::connect_within(host, port, dial) or - 1;
     if fd < 0 { return Upstream { code: "connect_failed" }; }
-    return exchange_on(fd, host + ":" + to_string(port), method, target, headers, body, timeout_ns);
+    return exchange_on(
+        fd,
+            -1,
+        host + ":" + to_string(port),
+        method,
+        target,
+        headers,
+        body,
+        timeout_ns,
+    );
 }
 
-// The exchange on the connected `fd`, `authority` its Host.
+// The exchange on the connected `fd` (through the TLS session `tls` over it
+// when `tls` >= 0), `authority` its Host.
 fn exchange_on(
     fd: Int,
+    tls: Int,
     authority: String,
     method: String,
     target: String,
@@ -107,8 +141,12 @@ fn exchange_on(
     body: String,
     timeout_ns: Int
 ) -> Upstream {
-    let armed = std::io::tcp::__set_recv_timeout_ns(fd, min(timeout_ns, UPSTREAM_SLICE_NS));
-    let s = std::io::tcp::Stream { conn_fd: fd };
+    if tls >= 0 {
+        std::io::tls::set_recv_timeout(tls, min(timeout_ns, UPSTREAM_SLICE_NS) * 1ns) or discard;
+    } else {
+        let armed = std::io::tcp::__set_recv_timeout_ns(fd, min(timeout_ns, UPSTREAM_SLICE_NS));
+    }
+    let s = std::io::tcp::Stream { conn_fd: fd, tls: tls };
     let head = method + " " + target + " HTTP/1.1\r\nHost: " + authority + "\r\n"
         + headers + "Connection: close\r\n\r\n";
     s.send(head + body) or discard;
@@ -121,7 +159,11 @@ fn exchange_on(
     // unless the process is stopping; EOF (0) and an error (-1) end it
     let started = std::time::monotonic_ns();
     while reading {
-        let n = std::io::tcp::recv_into(fd, received, 65536);
+        let n = if tls >= 0 {
+            std::io::tls::recv_into(tls, received, 65536)
+        } else {
+            std::io::tcp::recv_into(fd, received, 65536)
+        };
         if n > 0 {
             total = total + n;
             if total > MAX_UPSTREAM_BYTES { reading = false; }

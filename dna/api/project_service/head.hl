@@ -151,11 +151,11 @@ fn public_port_of(cfg: HeadConfig) -> Int {
     return if cfg.public_port > 0 { cfg.public_port } else { cfg.port };
 }
 // The origin a browser reaches the head at: the habitat's declared
-// address, else the loopback.
+// address, else the loopback; https when the head serves TLS.
 fn head_origin(cfg: HeadConfig) -> String {
     let declared = dna::declared_address();
-    return "http://" + (if len(declared) > 0 { declared } else { "127.0.0.1" }) + ":"
-        + to_string(public_port_of(cfg));
+    return dna::head_scheme() + "://" + (if len(declared) > 0 { declared } else { "127.0.0.1" })
+        + ":" + to_string(public_port_of(cfg));
 }
 fn children_dir(cfg: HeadConfig) -> String { return cfg.state_dir + "/children"; }
 // Where the API child reports the ports it got (`HALE_DNA_API_PORTS`).
@@ -397,14 +397,20 @@ fn attach_project(cfg: HeadConfig, root_in: String, command_id: String) -> Attac
     let mut repinned = false;
     if cfg.principal_mode == "oidc" {
         let named = record.setting("oidc.issuer");
-        if (len(principal) > 0 && principal != "oidc") || (len(named) > 0 && named != cfg.issuer) {
+        // an issuer recorded before this head's identity spoke TLS is the
+        // same issuer, recorded again below as it is reached now
+        let same = named == cfg.issuer
+            || (std::str::starts_with(cfg.issuer, "https://")
+                    && std::str::starts_with(named, "http://")
+                    && "https://" + named[7..len(named)] == cfg.issuer);
+        if (len(principal) > 0 && principal != "oidc") || (len(named) > 0 && !same) {
             return AttachResult {
                 refused: "principal_unsupported",
                 reason: "the project is served under another principal source (dna.principal "
                     + principal + ", issuer " + named + ")",
             };
         }
-        repinned = record.setting("oidc.key") != cfg.pin;
+        repinned = record.setting("oidc.key") != cfg.pin || (len(named) > 0 && named != cfg.issuer);
         let wrote = record.git("config\n--local\ndna.principal\noidc").code == 0
             && record.git("config\n--local\ndna.oidc.issuer\n" + cfg.issuer).code == 0
             && record.git("config\n--local\ndna.oidc.client\n" + cfg.client).code == 0
@@ -1891,7 +1897,7 @@ locus Head {
                     false,
                 );
             }
-            let slot = claim_push_slot(self.slots, req.conn_fd);
+            let slot = claim_push_slot(self.slots, req.conn_fd, req.conn_tls);
             if slot < 0 {
                 return self.error(
                     503,
@@ -1902,7 +1908,7 @@ locus Head {
             }
             // the head writes the response head itself, before the slot is
             // ready: an event is never written ahead of it
-            open_push_stream(self.slots, slot, req.conn_fd);
+            open_push_stream(self.slots, slot, req.conn_fd, req.conn_tls);
             return std::http::Response { status: 200, body: "", takeover_raw: true };
         }
         if path == HEAD_PREFIX + "/commands" {

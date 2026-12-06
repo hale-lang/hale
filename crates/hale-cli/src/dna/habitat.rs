@@ -747,7 +747,7 @@ pub(crate) fn head_url_file() -> PathBuf {
 /// row in its record, then `dna.head.url` + 1.
 pub(crate) fn head_endpoint() -> Option<String> {
     if let Some(u) = head_flag_or_local_url() {
-        return Some(u);
+        return Some(head_now(&u));
     }
     let genome = genome_dir();
     if !IN_HEAD_ENDPOINT.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -760,10 +760,23 @@ pub(crate) fn head_endpoint() -> Option<String> {
             .filter(|s| !s.is_empty());
         IN_HEAD_ENDPOINT.store(false, std::sync::atomic::Ordering::SeqCst);
         if let Some(u) = found {
-            return Some(u);
+            return Some(head_now(&u));
         }
     }
-    head_url_at(&genome).as_deref().and_then(loopback_port).map(|base| format!("http://{}:{}", habitat_address(), base + 1))
+    head_url_at(&genome).as_deref().and_then(loopback_port).map(|base| format!("{}://{}:{}", head_scheme(), habitat_address(), base + 1))
+}
+
+/// The scheme the habitat's heads serve at (`tls::head_scheme`): https once
+/// it holds its head leaf.
+pub(crate) fn head_scheme() -> &'static str {
+    tls::head_scheme(Path::new(&local_habitat_dir()))
+}
+
+/// A head, face or identity URL of the habitat's as it is reached now
+/// (`tls::head_url_now`): one recorded before its heads spoke TLS is its
+/// https URL.
+pub(crate) fn head_now(url: &str) -> String {
+    tls::head_url_now(Path::new(&local_habitat_dir()), &habitat_address(), url)
 }
 
 /// The link that signs the person in to the habitat's face: the face's URL
@@ -835,6 +848,13 @@ pub(super) fn http_surface_call(endpoint: &str, member: &str, payload: &serde_js
     let token = head_token();
     let mut cmd = Command::new("curl");
     cmd.args(["-s", "-w", "\n%{http_code}", "-X", "POST", "-H", "Content-Type: application/json", "-H", "Hale-Surface-Digest: "]);
+    // the habitat's head over https, verified against the habitat's CA (the
+    // copy a pointer keeps, for a habitat on another machine)
+    if url.starts_with("https://") {
+        if let Some(ca) = tls::client_ca(Path::new(&local_habitat_dir())) {
+            cmd.arg("--cacert").arg(ca);
+        }
+    }
     if !token.is_empty() {
         cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
@@ -2222,6 +2242,13 @@ pub(super) fn compose_labels(organism: &str, role: &str) -> String {
     format!("    labels:\n      hale.habitat: {}\n      hale.organism: {}\n      hale.role: {}\n", q(&habitat_label()), q(organism), q(role))
 }
 
+/// The label a face service carries of the head leaf it serves with (its
+/// serial, under `compose_labels`), so a leaf issued again recreates every
+/// face; "" before the habitat holds one.
+pub(super) fn face_tls_label() -> String {
+    tls::head_serial(Path::new(&local_habitat_dir())).map(|s| format!("      hale.tls: {}\n", serde_json::to_string(&s).unwrap_or_default())).unwrap_or_default()
+}
+
 /// Whether `name` is a DNS label: 1 to 63 lowercase letters, digits and
 /// `-`, neither first nor last a `-`.
 pub(crate) fn habitat_name_ok(name: &str) -> bool {
@@ -2686,6 +2713,10 @@ fn bring_up(backends: &str, name: &str, with_body: bool) -> Result<Vec<String>, 
     // leaf it issued, each written as the server's files are
     std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
     out.extend(tls::ensure_for_up(Path::new(&local_habitat_dir()), name)?);
+    // and the head leaf every head it runs serves HTTPS with (its face,
+    // its head and its identity's stub, an organism's as its own), before
+    // anything records a head's URL
+    tls::head_leaf(Path::new(&local_habitat_dir()), &habitat_address(), &habitat_listen_host())?;
     // its forge's port, chosen before anything this `up` starts runs git:
     // each is handed git's configuration of the forge's HTTPS
     tls::ensure_forge_port(Path::new(&local_habitat_dir()), &local_habitat_project())?;
@@ -2834,8 +2865,8 @@ fn birth(genome: &Path, backends: &str, name: &str, with_body: bool) -> Result<V
         let mut body = serde_json::json!({ "profile": "local", "backends": backends, "project": local_habitat_project(), "name": name });
         if with_body {
             let base = head_block(genome, &granted_bases(genome))?;
-            let face_url = format!("http://{}:{base}", habitat_address());
-            let head_url = format!("http://{}:{}", habitat_address(), base + 1);
+            let face_url = format!("{}://{}:{base}", head_scheme(), habitat_address());
+            let head_url = format!("{}://{}:{}", head_scheme(), habitat_address(), base + 1);
             std::fs::write(head_url_file(), format!("{head_url}\n")).map_err(|e| format!("write {}: {e}", head_url_file().display()))?;
             body["face"] = serde_json::json!(face_url);
             body["head"] = serde_json::json!(head_url);
@@ -3067,10 +3098,12 @@ pub(crate) fn head_url_at(root: &Path) -> Option<String> {
 }
 
 /// The port of a head URL on this machine (the loopback, or the address the
-/// habitat is recorded at), `None` for any other address.
+/// habitat is recorded at, over http or https), `None` for any other
+/// address.
 pub(crate) fn loopback_port(url: &str) -> Option<u16> {
-    let recorded = format!("http://{}:", habitat_address());
-    let rest = url.strip_prefix("http://127.0.0.1:").or_else(|| url.strip_prefix("http://localhost:")).or_else(|| url.strip_prefix(recorded.as_str()))?;
+    let after = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let recorded = format!("{}:", habitat_address());
+    let rest = after.strip_prefix("127.0.0.1:").or_else(|| after.strip_prefix("localhost:")).or_else(|| after.strip_prefix(recorded.as_str()))?;
     let port: u16 = rest.trim_end_matches('/').parse().ok()?;
     (port >= 1 && u32::from(port) + u32::from(HEAD_BLOCK) <= 65535).then_some(port)
 }
@@ -3099,8 +3132,19 @@ fn block_free(base: u16) -> bool {
 /// habitat's starting point that no block in `taken` overlaps and whose
 /// ports are free, recorded there.
 fn head_block(root: &Path, taken: &[u16]) -> Result<u16, String> {
-    if let Some(port) = head_url_at(root).as_deref().and_then(loopback_port) {
-        return Ok(port);
+    if let Some(recorded) = head_url_at(root) {
+        if let Some(port) = loopback_port(&recorded) {
+            // recorded before the habitat's heads spoke TLS: its scheme as
+            // they serve now (a person's own `hale dna head` reads it)
+            let now = format!("{}://127.0.0.1:{port}", head_scheme());
+            if recorded.trim_end_matches('/') != now {
+                let ok = Command::new("git").arg("-C").arg(root).args(["config", "--local", "dna.head.url", &now]).status().is_ok_and(|s| s.success());
+                if !ok {
+                    return Err(format!("could not record the head's address in {}'s git config", root.display()));
+                }
+            }
+            return Ok(port);
+        }
     }
     let h = openssl::sha::sha256(local_habitat_dir().as_bytes());
     let blocks = (65000 - u32::from(HEAD_BLOCK_FROM)) / u32::from(HEAD_BLOCK);
@@ -3110,7 +3154,7 @@ fn head_block(root: &Path, taken: &[u16]) -> Result<u16, String> {
         if taken.iter().any(|t| t.abs_diff(base) < HEAD_BLOCK) || overlaps_fixed(base) || !block_free(base) {
             continue;
         }
-        let ok = Command::new("git").arg("-C").arg(root).args(["config", "--local", "dna.head.url", &format!("http://127.0.0.1:{base}")]).status().is_ok_and(|s| s.success());
+        let ok = Command::new("git").arg("-C").arg(root).args(["config", "--local", "dna.head.url", &format!("{}://127.0.0.1:{base}", head_scheme())]).status().is_ok_and(|s| s.success());
         if !ok {
             return Err(format!("could not record the head's address in {}'s git config", root.display()));
         }
@@ -3299,10 +3343,13 @@ fn listen_socket(port: u16) -> std::net::SocketAddr {
 /// `hale.pin`), brings them up with `docker compose up -d`, and waits on
 /// their probes.
 fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: Option<&str>) -> Result<Vec<String>, String> {
-    let base = head_block(genome, &granted_bases(genome))?;
-    let face_url = format!("http://{}:{base}", habitat_address());
-    let head_url = format!("http://{}:{}", habitat_address(), base + 1);
+    // the head leaf the face, its head and its identity serve HTTPS with,
+    // issued (or kept) before their URLs are recorded as https
     std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
+    tls::head_leaf(Path::new(&local_habitat_dir()), &habitat_address(), &habitat_listen_host())?;
+    let base = head_block(genome, &granted_bases(genome))?;
+    let face_url = format!("{}://{}:{base}", head_scheme(), habitat_address());
+    let head_url = format!("{}://{}:{}", head_scheme(), habitat_address(), base + 1);
     std::fs::write(head_url_file(), format!("{head_url}\n")).map_err(|e| format!("write {}: {e}", head_url_file().display()))?;
     ensure_profile_head(genome, backends, name, &face_url, &head_url)?;
     std::fs::create_dir_all(face_state_dir()).map_err(|e| format!("create {}: {e}", face_state_dir().display()))?;
@@ -3443,6 +3490,10 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
         }
     }
 
+    // the head leaf the face, its head and its identity serve HTTPS with
+    // (an organism's face the same: `face_environment`)
+    let head_tls_env: String = tls::head_tls_env(Path::new(&hab_dir)).iter().filter(|(_, v)| !v.contains(['"', '\n', '\r'])).map(|(k, v)| format!("      {k}: \"{v}\"\n")).collect();
+
     // Grafana, behind the face: on the face's loopback at the block's
     // GRAFANA_OFFSET, trusting the header only the two of them know
     // (none without a senses' store of the habitat's own to chart: an
@@ -3522,6 +3573,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     let restart = restart_policy_at(&hab_dir, "on-failure");
     services_block.push_str(&format!("    volumes:\n{mounts_yaml}\n    command: [\"dna\", \"dev\", \"{g}\", \"--no-iris\"]\n    restart: {restart}\n    stop_grace_period: {drain_secs}s\n{depends}  face:\n    image: \"{image}\"\n"));
     services_block.push_str(&compose_labels("habitat", "face"));
+    services_block.push_str(&face_tls_label());
     services_block.push_str(&build_spec);
     services_block.push_str("    init: true\n");
     services_block.push_str(&user_spec);
@@ -3531,6 +3583,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     services_block.push_str(&format!("    environment:\n      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_HEAD_STATE: \"{fstate}\"\n      HALE_DNA_FACE_HOME: \"/app/\"\n      HALE_DNA_IDENTITY: \"publish\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n"));
     services_block.push_str(loopback);
     services_block.push_str(&forwarded_env);
+    services_block.push_str(&head_tls_env);
     services_block.push_str(&grafana_env);
     services_block.push_str(&format!("    volumes:\n{mounts_yaml}\n    command: [\"dna\", \"head\", \"{g}\"]\n    restart: {restart}\n"));
     if let Some((port, header)) = &grafana {
@@ -3564,7 +3617,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     // its published identity (it signs in through the habitat's) and its
     // landing page (the operator face is the habitat's alone: an organism's
     // lands on its own organization)
-    let face_environment = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n{loopback}{forwarded_env}");
+    let face_environment = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n{loopback}{forwarded_env}{head_tls_env}");
     let face_publish = if is_macos { declared.clone() } else { String::new() };
     bodies::keep_shape(&bodies::BodyShape { image: image.clone(), user: user_spec.clone(), network: net_or_hosts.clone(), hostname, env_file: env_file_spec.clone(), environment: body_env.clone(), mounts: mounted.clone(), stop_grace_secs: drain_secs, face_environment, face_publish })?;
 
@@ -3804,10 +3857,11 @@ fn status() -> ExitCode {
     println!("{:<8}{}", "body", body_state().unwrap_or_else(|| "down: `hale habitat up` starts it".to_string()));
     match head_url_at(&genome).as_deref().and_then(loopback_port) {
         Some(port) => {
-            println!("{:<8}http://{}:{port}/ ({})", "face", habitat_address(), face_running().map(|s| format!("up, {s}")).unwrap_or_else(|| "down: `hale habitat up` starts it".to_string()));
-            let link = sign_in_link(&format!("http://{}:{port}", habitat_address()));
+            let face = format!("{}://{}:{port}", head_scheme(), habitat_address());
+            println!("{:<8}{face}/ ({})", "face", face_running().map(|s| format!("up, {s}")).unwrap_or_else(|| "down: `hale habitat up` starts it".to_string()));
+            let link = sign_in_link(&face);
             if !readings::grafana_off() {
-                println!("{:<8}http://{}:{port}{}", "grafana", habitat_address(), readings::GRAFANA_PATH);
+                println!("{:<8}{face}{}", "grafana", readings::GRAFANA_PATH);
             }
             if !link.is_empty() && face_running().is_some() {
                 println!("{:<8}{link}", "sign in");
@@ -4993,7 +5047,7 @@ fn graft_lines(dir: &Path, attach: bool, library: bool, pack: bool, shape: &Shap
         taken.extend(head_url_at(&genome).as_deref().and_then(loopback_port));
         let base = head_block(&root, &taken)?;
         let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let mut body = serde_json::json!({ "child": child, "parent": parent, "needs": needs, "backends": backends, "name": name, "face": format!("http://{}:{base}", habitat_address()), "head": format!("http://{}:{}", habitat_address(), base + 1) });
+        let mut body = serde_json::json!({ "child": child, "parent": parent, "needs": needs, "backends": backends, "name": name, "face": format!("{}://{}:{base}", head_scheme(), habitat_address()), "head": format!("{}://{}:{}", head_scheme(), habitat_address(), base + 1) });
         // its declared purpose (dna/org/purpose.hl), for the habitat's index
         body["purpose"] = serde_json::json!(declared_purpose(&root));
         // a sapling's graft says which sapling, revision and digest it is
@@ -5467,6 +5521,18 @@ mod tests {
         let line = super::services_status("7817e28279f2/services", &seen);
         assert!(line.contains("on laptop: degraded (1 of 5 running; not running: nats (created))"), "{line}");
         assert!(super::services_status("aaaaaaaaaaaa/services", &seen).contains("not observed"));
+    }
+
+    #[test]
+    fn a_head_block_reads_from_its_url_over_either_scheme() {
+        // the habitat's address is the loopback here (no HALE_DNA_HABITAT_ADDRESS
+        // in a test's environment)
+        assert_eq!(super::loopback_port("http://127.0.0.1:8800"), Some(8800), "recorded before the heads spoke TLS");
+        assert_eq!(super::loopback_port("https://127.0.0.1:8800"), Some(8800));
+        assert_eq!(super::loopback_port("https://localhost:8808/"), Some(8808));
+        assert_eq!(super::loopback_port("https://example.com:8800"), None, "another host");
+        assert_eq!(super::loopback_port("ftp://127.0.0.1:8800"), None);
+        assert_eq!(super::loopback_port("https://127.0.0.1:65530"), None, "no room for the block");
     }
 
     #[test]
