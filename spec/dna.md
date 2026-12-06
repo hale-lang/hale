@@ -483,7 +483,13 @@ sync.
   memory's `memory_keys`, else drawn; a vault served over HTTP
   (`HALE_VAULT_ADDR`) is provisioned out of band: a migration with an
   older toolchain's key or bodies to seal again refuses until the entry is
-  there, naming it, and one with neither goes on without it. A `HALE_DNA_RECEIPT_KEY` that is not the key
+  there, naming it, and one with neither goes on without it. A memory
+  that already keeps bodies sealed under the vault's key (a restore, a
+  vault moved or emptied) is never given a new key: with the entry gone
+  the migration draws none and refuses, naming the entry and how to
+  restore it, until the original is in the vault or given as
+  `HALE_DNA_RECEIPT_KEY`; a key given, or one the vault holds, is taken
+  only when one of the latest sealed bodies opens under it. A `HALE_DNA_RECEIPT_KEY` that is not the key
   the vault holds is refused at migration, because bodies sealed under
   the vault's would no longer open under it; the variable never reaches
   memory. `PqProtected` seals a body with XChaCha20-Poly1305
@@ -505,7 +511,13 @@ sync.
   or shorter than a nonce and a tag), whoever files it;
   `receipt_read(digest)` answers the body as kept, its class, when it
   was kept and how it is sealed (`seal`: `xchacha20poly1305`, `none` for
-  an unsealed body); `receipt_keep` keeps a public or internal one;
+  an unsealed body); `receipt_keep` keeps a public or internal one. A
+  class and its seal go together, in memory and in the reader: the
+  table's check `protected_receipts_class_seal` (added by the migration
+  to 11) admits a `customer` or `confidential` row only sealed and a
+  `public` or `internal` one only unsealed, and `PqProtected` reads a
+  protected body only by opening it, and an unsealed one only when its
+  text is its digest's;
   `receipt_erase(digest, at)` deletes the body and keeps its digest in
   `protected_redactions`. Heads and the spine may execute
   `receipt_file` and `receipt_read`; only the spine may execute

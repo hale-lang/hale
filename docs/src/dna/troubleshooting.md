@@ -179,6 +179,12 @@ the vault already holds another receipt key (`dna-receipt-…`); bodies sealed u
 ```
 
 ```text
+the vault holds no receipt key (`dna-receipt-…`), and memory keeps protected bodies sealed under one: a new key would leave them unreadable, so none is drawn; restore the original key into the vault entry `dna-receipt-…`, or give it as HALE_DNA_RECEIPT_KEY
+the vault's receipt key (`dna-receipt-…`) does not open the protected bodies memory keeps: they were sealed under another; …
+HALE_DNA_RECEIPT_KEY does not open the protected bodies memory keeps: they were sealed under another key; …
+```
+
+```text
 … is sealed inside memory under its old key (pgp); `hale dna memory migrate` seals it again under the vault's
 … does not open under the vault's receipt key (`dna-receipt-…`) as a … body filed under that digest
 ```
@@ -190,6 +196,7 @@ receipt file: … was redacted; a redacted body is not filed again
 
 - **Cause & Fix:**
   - **Missing receipt key:** Filing or reading `customer` or `confidential` evidence needs the record's receipt key in the vault (`dna-receipt-<schema>`). `hale dna memory migrate` provisions it in a local vault (from `HALE_DNA_RECEIPT_KEY` when set); with an HTTP vault (`HALE_VAULT_ADDR`) put the entry there. If the vault lost the entry, bodies sealed under it cannot be opened: restore it from your backup.
+  - **None is drawn / does not open the protected bodies:** Memory already keeps bodies sealed under a receipt key the vault no longer holds (a database restored onto another machine, a vault moved or emptied). A new key would leave them unreadable, so the migration refuses. Put the original key back into the vault entry, or run the migration once with it as `HALE_DNA_RECEIPT_KEY`; it is checked against a body memory keeps before it is taken.
   - **Another receipt key:** `HALE_DNA_RECEIPT_KEY` is only a seed for an empty vault entry. Unset it, or give the key the vault already holds.
   - **Sealed inside memory under its old key:** The memory was sealed by an older toolchain and has not been migrated. Run `hale dna memory migrate` (or `hale dna upgrade`); it re-seals every body under the vault's key and deletes the key from the database.
   - **Does not open under the vault's receipt key:** The body was sealed under another key (the vault entry was replaced), or it was moved under another digest or class in the database.

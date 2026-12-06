@@ -660,24 +660,55 @@ main locus App {
             "sealed inside memory as the older toolchain sealed it: " + old_row.data,
         );
         self.owner_conn.conn.close();
+        // memory already keeps a body sealed under the vault's key (`d2`):
+        // with the vault's entry gone (a restore, a vault moved), a migration
+        // draws no new key, takes a given one only when it opens what memory
+        // keeps, and the old bodies are sealed under that one
         let vault_file = std::secret::vault_local_dir() + "/" + dna::receipt_key_vault(org);
         let removed = in_dir(scratch, "rm\n-f\n" + vault_file);
         std::test::assert(
             removed.code == 0
                 && !std::secret::Credential { vault: dna::receipt_key_vault(org) }.ready(),
-            "and a vault that holds no receipt key for the record",
+            "a vault that holds no receipt key for the record",
         );
-        let upgraded = migrate_plain(app, owner);
+        let undrawn_plain = migrate_plain(app, owner);
+        std::test::assert(
+            undrawn_plain.code != 0
+                && std::str::contains(
+                    undrawn_plain.stdout + undrawn_plain.stderr,
+                    "none is drawn",
+                )
+                && std::str::contains(
+                    undrawn_plain.stdout + undrawn_plain.stderr,
+                    dna::receipt_key_vault(org),
+                )
+                && !std::secret::Credential { vault: dna::receipt_key_vault(org) }.ready(),
+            "a memory keeping sealed bodies is given no new key: " + undrawn_plain.stdout
+                + undrawn_plain.stderr,
+        );
+        let wrong_given = migrate_with(app, owner, "a key of forty characters that is not it");
+        std::test::assert(
+            wrong_given.code != 0
+                && std::str::contains(
+                    wrong_given.stdout + wrong_given.stderr,
+                    "does not open the protected bodies",
+                )
+                && !std::secret::Credential { vault: dna::receipt_key_vault(org) }.ready(),
+            "a given key they do not open under is refused, and nothing written: "
+                + wrong_given.stdout + wrong_given.stderr,
+        );
+        let upgraded = migrate_with(app, owner, key);
         std::test::assert_eq_int(
             upgraded.code,
             0,
-            "the migration seals the old bodies again: " + upgraded.stdout + upgraded.stderr,
+            "the original key is taken, and the old bodies sealed again: " + upgraded.stdout
+                + upgraded.stderr,
         );
         std::test::assert(
             std::secret::Credential { vault: dna::receipt_key_vault(org) }.matches(
-                std::bytes::from_string(old_key),
+                std::bytes::from_string(key),
             ),
-            "the vault's entry is seeded from the key memory held, so the setup keeps its key",
+            "the vault holds the original key again",
         );
         self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
         let os4 = self.owner_conn.conn.open();
@@ -719,6 +750,11 @@ main locus App {
             read3.present && read3.text == secret3 && read3.class == "customer",
             "the store reads it through the vault's key: " + self.kept2.last_error(),
         );
+        let read2 = self.kept2.get(d2);
+        std::test::assert(
+            read2.present && read2.text == secret2,
+            "and the body sealed before the vault lost its entry: " + self.kept2.last_error(),
+        );
         let again = migrate_plain(app, owner);
         self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
         let os5 = self.owner_conn.conn.open();
@@ -734,13 +770,88 @@ main locus App {
         let reverted = self.owner_conn.conn.exec(
             "UPDATE " + org + ".protected_receipts SET seal = 'pgp' WHERE digest = '" + d3 + "'",
         );
-        self.owner_conn.conn.close();
         let stale = self.kept2.get(d3);
         std::test::assert(
             reverted.ok && !stale.present
                 && std::str::contains(self.kept2.last_error(), "hale dna memory migrate"),
             "a body still sealed inside memory is refused, naming the migration: "
                 + self.kept2.last_error(),
+        );
+
+        // ---- an older memory with nothing sealed under the vault's key:
+        // the key it held seeds the vault's entry, so the setup keeps it
+        let cleared = self.owner_conn.conn.exec(
+            "SELECT " + org + ".receipt_erase('" + d2 + "', 4); SELECT " + org + ".receipt_erase('"
+                + d3 + "', 4)",
+        );
+        let secret4 = "customer 91 disputes invoice INV-12 of 2026-05-03";
+        let d4 = dna::digest_of(secret4);
+        let staged4 = self.owner_conn.conn.exec(
+            old_receipt_file(org) + "; INSERT INTO " + org
+                + ".memory_keys (name, value) VALUES ('receipt', '" + old_key + "'); SELECT " + org
+                + ".receipt_file('" + d4 + "', 'customer', '" + secret4 + "', 5); UPDATE " + org
+                + ".memory_meta SET value = '10' WHERE key = 'schema_version'",
+        );
+        std::test::assert(
+            cleared.ok && staged4.ok,
+            "an older memory again: " + cleared.err.detail + staged4.err.detail,
+        );
+        self.owner_conn.conn.close();
+        let removed4 = in_dir(scratch, "rm\n-f\n" + vault_file);
+        let seeded = migrate_plain(app, owner);
+        std::test::assert(
+            removed4.code == 0 && seeded.code == 0,
+            "the migration seals the old body again: " + seeded.stdout + seeded.stderr,
+        );
+        std::test::assert(
+            std::secret::Credential { vault: dna::receipt_key_vault(org) }.matches(
+                std::bytes::from_string(old_key),
+            ),
+            "the vault's entry is seeded from the key memory held",
+        );
+        let read4 = self.kept2.get(d4);
+        std::test::assert(
+            read4.present && read4.text == secret4,
+            "and the body reads under it: " + self.kept2.last_error(),
+        );
+
+        // ---- a class and its seal go together
+        self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
+        let os6 = self.owner_conn.conn.open();
+        std::test::assert(os6.ok, "the owner connects: " + os6.err.detail);
+        let unsealed_protected = self.owner_conn.conn.exec(
+            "UPDATE " + org + ".protected_receipts SET sealed = false, seal = 'none', body = '"
+                + secret4 + "' WHERE digest = '" + d4 + "'",
+        );
+        std::test::assert(
+            !unsealed_protected.ok
+                && std::str::contains(
+                    unsealed_protected.err.detail,
+                    "protected_receipts_class_seal",
+                ),
+            "memory refuses a protected body kept unsealed: " + unsealed_protected.err.detail,
+        );
+        let unchecked = self.owner_conn.conn.exec(
+            "ALTER TABLE " + org
+                + ".protected_receipts DROP CONSTRAINT protected_receipts_class_seal; UPDATE " + org
+                + ".protected_receipts SET sealed = false, seal = 'none', body = '" + secret4
+                + "' WHERE digest = '" + d4 + "'; INSERT INTO " + org
+                + ".protected_receipts (digest, class, body, stored_at, sealed, seal) VALUES ('"
+                + dna::digest_of("the text the digest names")
+                + "', 'public', 'other text', 6, false, 'none')",
+        );
+        self.owner_conn.conn.close();
+        std::test::assert(unchecked.ok, "rows past the check: " + unchecked.err.detail);
+        let as_unsealed = self.kept2.get(d4);
+        std::test::assert(
+            !as_unsealed.present && std::str::contains(self.kept2.last_error(), "kept unsealed"),
+            "a customer body kept unsealed is not read: " + self.kept2.last_error(),
+        );
+        let mismatched = self.kept2.get(dna::digest_of("the text the digest names"));
+        std::test::assert(
+            !mismatched.present
+                && std::str::contains(self.kept2.last_error(), "is not that digest's"),
+            "nor a public body that is not its digest's: " + self.kept2.last_error(),
         );
         std::test::assert_eq_str(
             dna::unmigrate(owner, record),
