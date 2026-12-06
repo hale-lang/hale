@@ -134,5 +134,9 @@ mod tests {
         assert!(u.uses && u.required_mlkem.is_empty());
         let u = of("fn g() -> String { return \"MLKEM768\"; } fn main() { let o = std::io::tls::Options { groups: g() }; }");
         assert!(u.required_mlkem.is_empty());
+        // a server's options are read as a client's
+        let u = of("fn main() { let o = std::io::tls::ServerOptions { cert_file: \"c\", groups: \"X25519MLKEM768\" }; }");
+        assert!(u.uses);
+        assert_eq!(u.required_mlkem.iter().map(|(g, _)| g.as_str()).collect::<Vec<_>>(), ["X25519MLKEM768"]);
     }
 }
