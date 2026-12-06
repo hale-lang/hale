@@ -857,6 +857,7 @@ fn write_remote_ca(ca: &str) -> Result<(), String> {
         let _ = std::fs::remove_file(&path);
         return Ok(());
     }
+    std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
     std::fs::write(&path, ca).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
