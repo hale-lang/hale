@@ -397,8 +397,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        1985,
-        1985,
+        1993,
+        1993,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -466,8 +466,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        601,
-        610,
+        604,
+        612,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -543,6 +543,7 @@ fn host() {
         declared_secret_line  does={syscall,block,env,alloc}
         descendants  does={syscall,block,alloc}
         draw_secret  does={syscall,block,alloc}
+        draw_secret_sized  does={syscall,block,alloc}
         drop_here  does={syscall,block,alloc}
         drop_include_line  does={syscall,block,alloc}
         edge_admits_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -644,6 +645,7 @@ fn host() {
         record_head_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_identity  does={syscall,block,alloc}
         record_identity_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        record_key_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_refusal  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         request_digest_id  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         review_knowledge  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
