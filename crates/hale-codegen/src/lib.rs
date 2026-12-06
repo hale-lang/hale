@@ -50,6 +50,7 @@ pub mod deployment;
 pub(crate) mod channels;
 pub mod codegen;
 pub(crate) mod h2_runtime;
+pub(crate) mod pqc_runtime;
 pub(crate) mod monocypher_runtime;
 pub(crate) mod conversion;
 pub(crate) mod form;

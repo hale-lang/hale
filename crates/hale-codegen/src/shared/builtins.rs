@@ -4237,6 +4237,48 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             i64_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
+        // ML-KEM (FIPS 203) and ML-DSA (FIPS 204), PQClean (`pqc_runtime`,
+        // F.67): linked only into a program that still calls one of these
+        // after the pipeline. Bytes in, Bytes out: the first argument is
+        // the parameter set's number (512 / 768 / 1024, or 44 / 65 / 87)
+        // as one 64-bit little-endian integer; a result is empty when an
+        // input is refused, and `verify`'s is one byte (1: it verifies).
+        // declare ptr @lotus_mlkem_keygen(ptr set, ptr seed64)
+        self.module.add_function(
+            "lotus_mlkem_keygen",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mlkem_encaps(ptr set, ptr ek, ptr m32)
+        self.module.add_function(
+            "lotus_mlkem_encaps",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mlkem_decaps(ptr set, ptr dk, ptr ct)
+        self.module.add_function(
+            "lotus_mlkem_decaps",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mldsa_keygen(ptr set, ptr seed32)
+        self.module.add_function(
+            "lotus_mldsa_keygen",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mldsa_sign(ptr set, ptr sk, ptr msg, ptr ctx, ptr rnd32)
+        self.module.add_function(
+            "lotus_mldsa_sign",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_mldsa_verify(ptr set, ptr pk, ptr msg, ptr ctx, ptr sig)
+        self.module.add_function(
+            "lotus_mldsa_verify",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
         // XChaCha20-Poly1305, BLAKE2b, Argon2id and X25519 (Monocypher;
         // `monocypher_runtime`, spec/crypto.md): linked only into a
         // program that still calls one of these after the pipeline. Every

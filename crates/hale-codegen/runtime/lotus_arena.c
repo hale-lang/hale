@@ -31619,6 +31619,13 @@ void *lotus_fs_read_bytes_global(const char *path) {
  *     want more.
  *   - Any read error from the underlying source surfaces as
  *     NULL + errno from the failing call.
+ *
+ * Under recording the call is journaled by its identity (the kind and
+ * `n`) and the length drawn, never the bytes: `lotus_obs_journal_bytes`
+ * withholds a getrandom value under every policy (F.67), since what it
+ * draws is key material. A replay therefore draws live and names the
+ * withheld read; a recording made before the change still serves what
+ * it holds.
  */
 #define LOTUS_GETRANDOM_PER_CALL_MAX 8192
 

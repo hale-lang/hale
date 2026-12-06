@@ -704,7 +704,7 @@ pub fn runtime_source_at(pos: u32) -> Option<(&'static str, &'static str, usize)
 /// none of them; a stdlib module's declarations
 /// ([`crate::stdlib_modules`]) read them here, so `std::io::tcp::*`
 /// holds `std::io::tcp::Listener` (GH #2218).
-pub const RUNTIME_FILES: [(u32, &str, &str); 12] = [
+pub const RUNTIME_FILES: [(u32, &str, &str); 13] = [
     (RUNTIME_BASE, "api_rpc.hl", hale_stdlib::API_RUNTIME_SOURCE),
     (REST_FALLBACK_BASE, "api_rest_fallback.hl", hale_stdlib::API_REST_FALLBACK_SOURCE),
     (crate::client_expand::CLIENT_RUNTIME_BASE, "api_client.hl", hale_stdlib::API_CLIENT_SOURCE),
@@ -716,6 +716,7 @@ pub const RUNTIME_FILES: [(u32, &str, &str); 12] = [
     (OBSERVE_BASE, "observe.hl", hale_stdlib::OBSERVE_SOURCE),
     (HTTP_READ_BASE, "http_read.hl", hale_stdlib::HTTP_READ_SOURCE),
     (SHA256_BASE, "crypto_sha256.hl", hale_stdlib::SHA256_SOURCE),
+    (PQC_BASE, "crypto_pqc.hl", hale_stdlib::PQC_SOURCE),
     (MONOCYPHER_BASE, "crypto_monocypher.hl", hale_stdlib::MONOCYPHER_SOURCE),
 ];
 
@@ -988,6 +989,24 @@ pub fn is_sha256_pos(pos: u32) -> bool {
     (SHA256_BASE..SHA256_BASE + hale_stdlib::SHA256_SOURCE.len() as u32).contains(&pos)
 }
 
+/// The window of spec/crypto.md's larger appended files: 2 MiB of the
+/// runtime's space between the hub's file (`RUNTIME_BASE + 0x80_0000`)
+/// and HTTP/2's (`+ 0xC0_0000`), in 256 KiB windows, one a file. The
+/// space past the incremental SHA-256 holds `crypto_monocypher.hl` and
+/// ends there: the RPC topics start at `API_SYNTH_BASE + 0x0500_0000`,
+/// and a file parsed past it would be judged the program's own code.
+pub const CRYPTO_BASE: u32 = RUNTIME_BASE + 0x00A0_0000;
+
+/// Where `crypto_pqc.hl` parses (spec/crypto.md, F.67): the crypto
+/// region's first window.
+pub const PQC_BASE: u32 = CRYPTO_BASE;
+
+/// Whether an offset is in the appended source of spec/crypto.md's
+/// ML-KEM, ML-DSA and profile.
+pub fn is_pqc_pos(pos: u32) -> bool {
+    (PQC_BASE..PQC_BASE + hale_stdlib::PQC_SOURCE.len() as u32).contains(&pos)
+}
+
 /// Where `crypto_monocypher.hl` parses (spec/crypto.md, F.68): past the
 /// incremental SHA-256, whose 16 KiB it leaves room for, up to the end of
 /// the runtime's space (48 KiB).
@@ -1012,15 +1031,17 @@ pub fn is_observe_pos(pos: u32) -> bool {
 /// Whether an offset is in stdlib source appended to the program because
 /// it names it, and not in the stdlib copy: the TCP substrate's, the
 /// observe backends', the client binding's (`client_expand`), the
-/// streamed body readers', the incremental SHA-256's or spec/crypto.md's
-/// AEAD, hashes, key derivations and X25519's. A `std::` path to one of
-/// its loci names the program's declaration.
+/// streamed body readers', the incremental SHA-256's, spec/crypto.md's
+/// AEAD, hashes, key derivations and X25519's, or the post-quantum half
+/// of std::crypto's. A `std::` path to one of its loci names the
+/// program's declaration.
 pub fn is_appended_stdlib_pos(pos: u32) -> bool {
     is_tcp_serve_pos(pos)
         || is_observe_pos(pos)
         || crate::client_expand::is_client_runtime_pos(pos)
         || is_http_read_pos(pos)
         || is_sha256_pos(pos)
+        || is_pqc_pos(pos)
         || is_monocypher_pos(pos)
 }
 
@@ -1186,6 +1207,32 @@ fn inject_sha256(programs: &mut [&mut Program]) {
         Ok(rt) => programs[0].items.extend(rt.items),
         Err(ds) => eprintln!(
             "rpc_expand: the incremental SHA-256 did not parse: {}",
+            ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
+        ),
+    }
+}
+
+/// Whether the programs name a path of `crypto_pqc.hl`:
+/// `std::crypto::mlkem::…`, `std::crypto::mldsa::…` or
+/// `std::crypto::Profile`.
+fn mentions_pqc(programs: &[&mut Program]) -> bool {
+    spells(programs, &|w| w[1] == "std" && w[2] == "crypto" && matches!(w[3], "mlkem" | "mldsa" | "Profile"))
+}
+
+/// ML-KEM, ML-DSA and the profile, once, for a program that names one of
+/// them (`hale_stdlib::PQC_SOURCE`): a program that uses none carries none
+/// of it.
+fn inject_pqc(programs: &mut [&mut Program]) {
+    let have = programs.iter().any(|p| {
+        p.items.iter().any(|d| matches!(d, TopDecl::Locus(l) if l.name.name == "__StdCryptoMlkemDecapsKey"))
+    });
+    if have || programs.is_empty() {
+        return;
+    }
+    match parse_source_at(hale_stdlib::PQC_SOURCE, PQC_BASE) {
+        Ok(rt) => programs[0].items.extend(rt.items),
+        Err(ds) => eprintln!(
+            "rpc_expand: std::crypto's post-quantum half did not parse: {}",
             ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
         ),
     }
@@ -1370,6 +1417,9 @@ pub fn expand(
     }
     if mentions_sha256(programs) {
         inject_sha256(programs);
+    }
+    if mentions_pqc(programs) {
+        inject_pqc(programs);
     }
     if mentions_monocypher(programs) {
         inject_monocypher(programs);
@@ -3637,5 +3687,31 @@ mod receiver_slots {
         }
         assert!(src.contains(&format!("return self.id * {} + slot;", super::SLOT_RADIX)), "key_of keys by SLOT_RADIX");
         assert!(super::MAX_RECEIVERS as i64 <= super::SLOT_RADIX, "a slot fits within its key");
+    }
+}
+
+#[cfg(test)]
+mod runtime_windows {
+    use super::{is_runtime_pos, runtime_source_at, RUNTIME_FILES};
+
+    /// Every file appended on demand parses wholly inside the runtime's
+    /// space, so every judgment reads it as stdlib source and never as the
+    /// program's own (a window past `is_runtime_pos`'s end put
+    /// `crypto_pqc.hl`'s functions in a program's effects manifest), and no
+    /// two files' windows overlap.
+    #[test]
+    fn every_appended_file_is_inside_the_runtime_space_and_alone() {
+        for (base, name, src) in RUNTIME_FILES {
+            let last = base + src.len() as u32 - 1;
+            assert!(is_runtime_pos(base) && is_runtime_pos(last), "{name} [{base:#x}, {last:#x}] is not inside the runtime's space");
+            assert_eq!(runtime_source_at(base).map(|f| f.0), Some(name), "{name}'s first byte is another file's");
+            assert_eq!(runtime_source_at(last).map(|f| f.0), Some(name), "{name}'s last byte is another file's");
+        }
+        for (i, (a, an, asrc)) in RUNTIME_FILES.iter().enumerate() {
+            for (b, bn, bsrc) in RUNTIME_FILES.iter().skip(i + 1) {
+                let (a_end, b_end) = (a + asrc.len() as u32, b + bsrc.len() as u32);
+                assert!(a_end <= *b || b_end <= *a, "{an} and {bn} overlap");
+            }
+        }
     }
 }

@@ -496,3 +496,51 @@ fn ring_exhaustion_fails_a_recorded_run_loudly() {
     let _ = std::fs::remove_file(&bin);
     let _ = std::fs::remove_file(&rec);
 }
+
+/// F.67: the bytes `std::os::getrandom` draws are key material
+/// (`std::crypto::mlkem::keygen` draws its seed through it), so the
+/// input journal records the read's identity and length and never the
+/// bytes, under every policy. The program prints what it drew; no
+/// window of it may appear anywhere in the artifact, and the read is
+/// still there, withheld, with its length.
+#[test]
+fn getrandom_never_journals_the_bytes_it_draws() {
+    const DRAW: &str = r#"
+        fn main() {
+            let a = std::os::getrandom(48) or b"";
+            println(std::hex::encode(a));
+        }
+    "#;
+    let bin = build("getrandom_withheld", DRAW);
+    for policy in ["", "full"] {
+        let rec = rec_path(&format!("getrandom_withheld_{policy}"));
+        let mut cmd = Command::new(&bin);
+        cmd.env("LOTUS_OBS_RECORD", &rec);
+        if !policy.is_empty() {
+            cmd.env("LOTUS_OBS_RECORD_ENV", policy);
+        }
+        let out = cmd.output().expect("run recorded");
+        assert!(out.status.success(), "recorded run: {}", String::from_utf8_lossy(&out.stderr));
+        let hex = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(hex.len(), 96, "48 bytes drawn: {hex:?}");
+        let drawn: Vec<u8> =
+            (0..48).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex")).collect();
+        let raw = std::fs::read(&rec).expect("read recording");
+        // 8 bytes of a 48-byte uniform draw recurring by chance in a
+        // recording of a few KiB is ~2^-50
+        assert!(
+            !drawn.windows(8).any(|w| raw.windows(8).any(|r| r == w)),
+            "policy {policy:?}: the recording holds bytes getrandom drew"
+        );
+        let r = obs::read_recording(&rec).expect("parse recording");
+        assert!(r.clean, "the recorded run must finalize cleanly");
+        const JK_OS_GETRANDOM: u32 = 4;
+        let reads: Vec<&obs::RecJournal> = r.journal.iter().filter(|j| j.jkind == JK_OS_GETRANDOM).collect();
+        assert_eq!(reads.len(), 1, "policy {policy:?}: the one read is journaled");
+        assert!(reads[0].withheld, "policy {policy:?}: its value is withheld");
+        assert_eq!(reads[0].args, 48i64.to_le_bytes(), "its argument, n");
+        assert_eq!(reads[0].result, 48u64.to_le_bytes(), "the length drawn, in the value's place");
+        let _ = std::fs::remove_file(&rec);
+    }
+    let _ = std::fs::remove_file(&bin);
+}

@@ -813,6 +813,19 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
                 ("__x25519_public_key", &["secret"], "lotus_x25519_public_key")
             }
             IntrinsicId::CryptoX25519Raw => ("__x25519", &["secret", "public"], "lotus_x25519"),
+            // ML-KEM / ML-DSA (`lotus_pqc.c`, F.67): the parameter set's
+            // number first, as 64-bit little-endian Bytes; `__mldsa_verify`
+            // answers one byte, 1 for a signature that verifies
+            IntrinsicId::CryptoMlkemKeygenRaw => ("__mlkem_keygen", &["set", "seed"], "lotus_mlkem_keygen"),
+            IntrinsicId::CryptoMlkemEncapsRaw => ("__mlkem_encaps", &["set", "ek", "m"], "lotus_mlkem_encaps"),
+            IntrinsicId::CryptoMlkemDecapsRaw => ("__mlkem_decaps", &["set", "dk", "ct"], "lotus_mlkem_decaps"),
+            IntrinsicId::CryptoMldsaKeygenRaw => ("__mldsa_keygen", &["set", "seed"], "lotus_mldsa_keygen"),
+            IntrinsicId::CryptoMldsaSignRaw => {
+                ("__mldsa_sign", &["set", "sk", "message", "context", "rnd"], "lotus_mldsa_sign")
+            }
+            IntrinsicId::CryptoMldsaVerifyRaw => {
+                ("__mldsa_verify", &["set", "pk", "message", "context", "signature"], "lotus_mldsa_verify")
+            }
             other => {
                 return Err(CodegenError::Unsupported(format!(
                     "not a Bytes-to-Bytes std::crypto row: {other:?}"
@@ -896,6 +909,7 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
         let v = self.call_crypto_runtime("lotus_crypto_secp256k1_recover", &vals, "secp256k1.recover")?;
         Ok((v, CodegenTy::Bytes))
     }
+
 
     /// `std::crypto::rsa_pss_sha256_sign(key: Bytes, message: Bytes) ->
     /// Bytes fallible(CryptoError)` (GH #1929): RSASSA-PSS over SHA-256,

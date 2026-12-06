@@ -77,6 +77,7 @@ compiler consults, with the reasons it gives.
 | `std::io::tls` | raw TLS isn't available; the browser performs TLS transparently for `wss://` / `https://` | the browser does TLS transparently for `wss://` / `https://` |
 | `std::io::fs`, `std::io::file` | filesystem access isn't available in the browser sandbox; use `fetch` (via an `@ffi("js")` host import) or a bus message | `fetch` via an `@ffi("js")` host import, or a bus message |
 | `std::io::h2` | the HTTP/2 server is nghttp2 and a TCP listener, neither of which the wasm link reaches | a WebSocket bus adapter (`ws://`), or an `@ffi("js")` host import |
+| `std::crypto::mlkem`, `std::crypto::mldsa` | ML-KEM and ML-DSA are PQClean's C, not built or tested for wasm32 yet | key establishment and signing on the host, through an `@ffi("js")` host import |
 | `std::io::stdin`, `std::io::stdout` | raw terminal I/O isn't available; use `println(...)` (the loader routes it to the host console) | `println(...)` (the loader routes it to the host console) |
 | `std::term` | terminal control (`std::term`) isn't available in the browser | (no terminal in the browser) |
 | `std::process` | OS process control (`std::process`) isn't available in the browser | (no OS process control) |
@@ -90,7 +91,7 @@ compiler consults, with the reasons it gives.
 | `std::time` | the browser module has no clock of its own: the shim's inline `clock_gettime` writes zero and `sleep`'s `clock_nanosleep` is an import stubbed to 0, so a read is always the epoch and a sleep never waits | a host clock (`performance.now`, `Date.now`) or timer through an `@ffi("js")` host import |
 | `std::ts` | the tree-sitter parser is a native static library the wasm link never reaches | parsing on the host, through an `@ffi("js")` host import |
 
-Every other namespace is available: `std::api`, `std::bus`, `std::bytes`, `std::bytes::builder`, `std::cli`, `std::compress`, `std::crypto`, `std::crypto::aead::xchacha20poly1305`, `std::crypto::x25519`, `std::decimal`, `std::diag`, `std::hex`, `std::io`, `std::iter`, `std::json`, `std::json::Value`, `std::lang`, `std::log`, `std::math`, `std::metrics`, `std::name`, `std::observe`, `std::os`, `std::rand`, `std::regex`, `std::secret`, `std::shm`, `std::source`, `std::str`, `std::tagged`, `std::tar`, `std::test`, `std::text`, `std::text::base64`, `std::u256`, `std::i256`, `std::u64`, `std::i32`, `std::u32`, `std::i16`, `std::u16`, `std::i8`, `std::u8`, `std::url`, `std::yaml`.
+Every other namespace is available: `std::api`, `std::bus`, `std::bytes`, `std::bytes::builder`, `std::cli`, `std::compress`, `std::crypto`, `std::crypto::Profile`, `std::crypto::aead::xchacha20poly1305`, `std::crypto::x25519`, `std::decimal`, `std::diag`, `std::hex`, `std::io`, `std::iter`, `std::json`, `std::json::Value`, `std::lang`, `std::log`, `std::math`, `std::metrics`, `std::name`, `std::observe`, `std::os`, `std::rand`, `std::regex`, `std::secret`, `std::shm`, `std::source`, `std::str`, `std::tagged`, `std::tar`, `std::test`, `std::text`, `std::text::base64`, `std::u256`, `std::i256`, `std::u64`, `std::i32`, `std::u32`, `std::i16`, `std::u16`, `std::i8`, `std::u8`, `std::url`, `std::yaml`.
 
 **Placement and the bus.**
 

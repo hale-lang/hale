@@ -1178,3 +1178,53 @@ fn main() {{ let s = Sink {{ }}; }}
         assert!(!ds.iter().any(refused), "{ok}: {ds:?}");
     }
 }
+
+/// A stdlib locus's `__` method is the standard library's own: it is how
+/// the stdlib's free functions reach a sealed value and may hand back
+/// what the value seals (`Credential.__resolved` answers the secret), so a
+/// program's own code is refused the call (#2308 review). The program's
+/// own `__` methods stay its own.
+#[test]
+fn a_program_cannot_call_a_stdlib_locus_s_own_method() {
+    let src = r#"
+        fn main() {
+            let c = std::secret::Credential { vault: "x" };
+            println(len(c.__resolved()));
+        }
+    "#;
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|m| m.contains("`__resolved` is the standard library's own method of `std::secret::Credential`")),
+        "expected the stdlib-own-method refusal; got: {:?}",
+        ds
+    );
+    let own = r#"
+        locus Pool {
+            params { n: Int = 1; }
+            fn __inner() -> Int { return self.n; }
+            fn outer() -> Int { return self.__inner(); }
+        }
+        fn main() { let p = Pool { }; println(p.__inner() + p.outer()); }
+    "#;
+    let ds = diags(own);
+    assert!(
+        !ds.iter().any(|m| m.contains("standard library's own method")),
+        "a program's own `__` method is its own; got: {:?}",
+        ds
+    );
+    // ownership is the declaration's, never the spelling: a program's locus
+    // named like the stdlib's keeps its own `__` methods (#2308 review)
+    let named_like = r#"
+        locus __StdWorkshopCounter {
+            params { n: Int = 3; }
+            fn __count() -> Int { return self.n; }
+        }
+        fn main() { let c = __StdWorkshopCounter { }; println(c.__count()); }
+    "#;
+    let ds = diags(named_like);
+    assert!(
+        !ds.iter().any(|m| m.contains("standard library's own method")),
+        "a program's locus spelled like the stdlib's is the program's; got: {:?}",
+        ds
+    );
+}

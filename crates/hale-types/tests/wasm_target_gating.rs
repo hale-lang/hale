@@ -45,6 +45,16 @@ fn target_wasm_rejects_posix_stdlib() {
         ("let _ = std::process::pid();", "std::process::pid"),
         // GH #1908: no resolver in the browser
         ("let _ = std::net::resolve(\"localhost\") or raise;", "std::net::resolve"),
+        // F.67: the post-quantum units are not built or tested for
+        // wasm32 yet
+        (
+            "let (ek, dk) = std::crypto::mlkem::keygen(std::crypto::mlkem::ParamSet::K768) or raise;",
+            "std::crypto::mlkem::keygen",
+        ),
+        (
+            "let _ = std::crypto::mldsa::verify(std::crypto::mldsa::ParamSet::D65, b\"\", b\"\", b\"\", b\"\");",
+            "std::crypto::mldsa::verify",
+        ),
     ];
     for (call, path) in cases {
         let src = format!("target wasm {{ }}\nfn main() {{ {} }}", call);
