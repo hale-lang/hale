@@ -110,9 +110,15 @@ fn sshd_files(dir: String) {
         dir + "/docker.sh",
         "#!/bin/sh\nif [ -z \"$DOCKER_API_VERSION\" ]; then\n  max=\"$(/usr/bin/docker version 2>&1 | sed -n 's/.*Maximum supported API version is \\([0-9.]*\\).*/\\1/p' | head -n 1)\"\n  [ -n \"$max\" ] && export DOCKER_API_VERSION=\"$max\"\nfi\nexec /usr/bin/docker \"$@\"\n",
     ) or discard;
+    // the entrypoint runs at every start, the restart after `compose stop`
+    // included: each step is one a second run leaves as the first did. The
+    // user is looked for by name in /etc/passwd, not by `id hale`, which a
+    // CI runner's restart answered with a failure while the user was there,
+    // and the `adduser` that followed ("user 'hale' in use") ended the
+    // container under `set -e` (C6, #2304's diagnostics)
     std::io::fs::write_file(
         dir + "/entry.sh",
-        "set -e\nchmod 666 /var/run/docker.sock 2>/dev/null || true\nDOCKER_GID=\"$(stat -c %g /var/run/docker.sock 2>/dev/null || echo \"${DOCKER_GID:-0}\")\"\naddgroup -g \"$DOCKER_GID\" dockerhost 2>/dev/null || true\ngroup=$(getent group \"$DOCKER_GID\" | cut -d: -f1)\nid hale >/dev/null 2>&1 || adduser -D -H -h \"$HOST_HOME\" -u \"$HOST_UID\" -s /bin/sh hale\naddgroup hale \"$group\" 2>/dev/null || true\nsed -i 's/^hale:!/hale:*/' /etc/shadow\nexec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o PermitRootLogin=no\n",
+        "set -e\nchmod 666 /var/run/docker.sock 2>/dev/null || true\nDOCKER_GID=\"$(stat -c %g /var/run/docker.sock 2>/dev/null || echo \"${DOCKER_GID:-0}\")\"\naddgroup -g \"$DOCKER_GID\" dockerhost 2>/dev/null || true\ngroup=$(getent group \"$DOCKER_GID\" | cut -d: -f1)\nif grep -q '^hale:' /etc/passwd; then id hale >/dev/null 2>&1 || echo \"entry: hale is in /etc/passwd, and id hale said: $(id hale 2>&1)\" >&2; else adduser -D -H -h \"$HOST_HOME\" -u \"$HOST_UID\" -s /bin/sh hale; fi\naddgroup hale \"$group\" 2>/dev/null || true\nsed -i 's/^hale:!/hale:*/' /etc/shadow\nexec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o PermitRootLogin=no\n",
     ) or discard;
 }
 
