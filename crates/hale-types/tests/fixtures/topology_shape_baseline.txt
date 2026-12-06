@@ -1676,6 +1676,7 @@ crates/hale-codegen/tests/tls_async_io_park.rs#6 0bbdb837882f1ad4
 crates/hale-codegen/tests/tls_async_io_park.rs#9 4ed59dc29894d8c6
 crates/hale-codegen/tests/tls_fast_io.rs#0 81110b55437dd3ef
 crates/hale-codegen/tests/tls_fast_io.rs#1 b32b366c8225f102
+crates/hale-codegen/tests/tls_options.rs#0 9eed9e06ce0837ad
 crates/hale-codegen/tests/top_level_const.rs#0 f21fbc665a9c2254
 crates/hale-codegen/tests/top_level_const.rs#1 26100d38a417eab6
 crates/hale-codegen/tests/top_level_const.rs#2 f21fbc665a9c2254
@@ -1790,6 +1791,7 @@ crates/hale-stdlib/hl/crypto_monocypher.hl 3e864463f167f65f
 crates/hale-stdlib/hl/crypto_pqc.hl fdaee41fa8f57328
 crates/hale-stdlib/hl/crypto_sha256.hl b68948b7c74811dd
 crates/hale-stdlib/hl/crypto_slhdsa.hl c02edb9612fa9638
+crates/hale-stdlib/hl/io_tls.hl 4b8c2a99e348878a
 crates/hale-stdlib/hl/law.hl 5c26d41736ae0271
 crates/hale-stdlib/hl/observe.hl 2eacbac67dc5596b
 crates/hale-syntax/tests/intra_locus_pool_safety.rs#0 f40fa2d69d577ab4
