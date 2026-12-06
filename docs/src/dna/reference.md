@@ -342,7 +342,7 @@ The table below lists environment variables set by operators; internal child-pro
 | `HALE_DNA_MEMORY_DSN_SPINE` | Postgres spine role DSN required by `hale dna run` (printed by `hale dna memory migrate`). |
 | `HALE_DNA_NATS_URL_SPINE`, `HALE_DNA_NATS_ORG` | Spine NATS URL and organization stream token required by `hale dna run` (printed by `hale dna nerves migrate`). |
 | `HALE_DNA_MEMORY_DSN_HEAD` | Postgres head role DSN used exclusively by the head API server (printed by `hale dna memory migrate`). |
-| `HALE_DNA_RECEIPT_KEY` | Encryption key (16+ characters) used to seal `customer` and `confidential` evidence in Postgres memory; passed once to `hale dna memory migrate`. |
+| `HALE_DNA_RECEIPT_KEY` | Optional (16+ characters): seeds the record's receipt key in the vault (`dna-receipt-<schema>`) at `hale dna memory migrate` when the vault holds none. The key seals `customer` and `confidential` evidence in the organism's process; it is never written to Postgres, and one that is not the vault's is refused. |
 | `HALE_DNA_OWNER_KEYS` | Space-separated `<owner>=<key>` pairs defining organization owners on a shared record during `hale dna memory migrate`. |
 | `HALE_DNA_API`, `HALE_DNA_ID_TOKEN` | Default head HTTP URL and OIDC bearer token used by `hale dna work` when `--api` is omitted. |
 | `HALE_DNA_GENOME_POLL` | Interval in seconds (default `300`) between polls of the remote Git repository for genome updates. |

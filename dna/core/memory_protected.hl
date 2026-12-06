@@ -3,12 +3,220 @@
 // A customer or confidential body never enters the record: not a git
 // receipt, so `sync` cannot carry it to a clone. Memory is its only
 // keeper, in the record's own schema (GH #613), and every read of it is
-// an act the record names. Each body is encrypted at rest with
-// pgcrypto's OpenPGP symmetric cipher (AES-256) under a key memory holds
-// (GH #985): `PqProtected` files, reads and erases through memory's own
-// functions (receipt_file, receipt_read, receipt_erase), so no client
-// ever holds the key. A dump of the database carries the key and the
-// ciphertext together; treat it as the evidence itself (GH #989).
+// an act the record names. Each body is sealed before it reaches memory:
+// XChaCha20-Poly1305 under a key the vault holds for the record
+// (`dna-receipt-<org>`, `receipt_key_vault`), never memory. The
+// organism's process seals and opens (`PqProtected`); memory keeps the
+// ciphertext and still decides what may be filed — the class, a redacted
+// digest — through its own functions (receipt_file, receipt_read,
+// receipt_erase). A dump of the database, or a role that may read the
+// sealed table, holds ciphertext and no key.
+
+// What a sealed body is (the `seal` column of `protected_receipts`), and
+// the use its key is derived for from the vault's entry.
+const RECEIPT_SEAL: String = "xchacha20poly1305";
+const RECEIPT_KEY_INFO: String = "hale-dna receipt key v1";
+
+// The vault entry holding a record's receipt key (`org` is the record's
+// schema, as `exchange_key_vault`'s is).
+fn receipt_key_vault(org: String) -> String { return "dna-receipt-" + identifier_part(org, 60); }
+
+// What a sealed body is bound to besides its key: its digest and its
+// class, so a body sealed under one digest does not open filed under
+// another, nor under another class.
+fn receipt_ad(digest: String, class: String) -> Bytes {
+    let b = std::bytes::BytesBuilder { };
+    b.append_str("hale-dna-receipt");
+    b.append_u8(0);
+    b.append_str(digest);
+    b.append_u8(0);
+    b.append_str(class);
+    return b.snapshot() or b"";
+}
+
+// A body sealed or opened: `text` is the sealed body (base64 of the
+// 24-byte nonce, then the ciphertext and its tag) or the plaintext; `why`
+// when it could not be.
+type ReceiptSealed {
+    ok: Bool = false;
+    text: String = "";
+    why: String = "";
+}
+
+fn receipt_no_key(org: String) -> String {
+    return "the vault holds no receipt key (`" + receipt_key_vault(org)
+        + "`): `hale dna memory migrate` draws it (or `hale dna secrets` names it, for a vault served over HTTP)";
+}
+
+// `text` sealed under the record's receipt key, bound to its digest and
+// class.
+fn seal_receipt(org: String, digest: String, class: String, text: String) -> ReceiptSealed {
+    let key = std::crypto::aead::xchacha20poly1305::credential_key(
+        std::secret::Credential { vault: receipt_key_vault(org) },
+        b"",
+        std::bytes::from_string(RECEIPT_KEY_INFO),
+    )
+    or { return ReceiptSealed { why: receipt_no_key(org) }; };
+    let nonce = std::os::getrandom(24) or {
+        return ReceiptSealed { why: "no randomness for a nonce" };
+    };
+    let sealed = std::crypto::aead::xchacha20poly1305::seal(
+        key,
+        nonce,
+        std::bytes::from_string(text),
+        receipt_ad(digest, class),
+    )
+    or { return ReceiptSealed { why: "sealing: " + err.detail }; };
+    return ReceiptSealed {
+        ok: true,
+        text: std::text::base64::encode(std::bytes::concat(nonce, sealed)),
+    };
+}
+
+// A sealed body opened under the record's receipt key, as filed under
+// `digest` and `class`; the plaintext must be the digest's.
+fn open_receipt(org: String, digest: String, class: String, sealed: String) -> ReceiptSealed {
+    let raw = std::text::base64::decode(sealed);
+    if len(raw) < 40 { return ReceiptSealed { why: digest + " is not a sealed body" }; }
+    let key = std::crypto::aead::xchacha20poly1305::credential_key(
+        std::secret::Credential { vault: receipt_key_vault(org) },
+        b"",
+        std::bytes::from_string(RECEIPT_KEY_INFO),
+    )
+    or { return ReceiptSealed { why: receipt_no_key(org) }; };
+    let plain = std::crypto::aead::xchacha20poly1305::open(
+        key,
+        std::bytes::slice(raw, 0, 24),
+        std::bytes::slice(raw, 24, len(raw)),
+        receipt_ad(digest, class),
+    )
+    or {
+        return ReceiptSealed {
+            why: digest + " does not open under the vault's receipt key (`" + receipt_key_vault(org)
+                + "`) as a " + class + " body filed under that digest",
+        };
+    };
+    let text = std::str::from_bytes(plain);
+    if digest_of(text) != digest {
+        return ReceiptSealed { why: "the body filed under " + digest + " is not that digest's" };
+    }
+    return ReceiptSealed { ok: true, text: text };
+}
+
+// The key an owner gives at migration (HALE_DNA_RECEIPT_KEY), "" when none.
+fn receipt_key_given() -> String {
+    return if std::env::var_exists("HALE_DNA_RECEIPT_KEY") {
+        std::env::var("HALE_DNA_RECEIPT_KEY")
+    } else {
+        ""
+    };
+}
+
+// `value` into the local vault as `name`, mode 600; "" when a real vault is
+// configured (`HALE_VAULT_ADDR`: provisioned out of band) or it could not be
+// kept, else "seeded".
+fn vault_seed_local(name: String, value: String) -> String {
+    if std::env::var_exists("HALE_VAULT_ADDR") || len(value) == 0 { return ""; }
+    if !std::secret::vault_name_is_safe(name) { return ""; }
+    let dir = std::secret::vault_local_dir();
+    let path = dir + "/" + name;
+    if run_tool("sh\n-c\numask 077 && mkdir -p \"$1\" && : > \"$2\"\nsh\n" + dir + "\n" + path).code
+        != 0
+    {
+        return "";
+    }
+    std::io::fs::write_file(path, value) or discard;
+    return if std::secret::Credential { vault: name }.matches(std::bytes::from_string(value)) {
+        "seeded"
+    } else {
+        ""
+    };
+}
+
+// The record's receipt key, at migration, in the owner's transaction: the
+// vault's entry stands, or is seeded — from HALE_DNA_RECEIPT_KEY, else from
+// the key an older toolchain kept in memory (`memory_keys`), else drawn —
+// and a HALE_DNA_RECEIPT_KEY that is not the vault's is refused, as a
+// key that would leave sealed bodies dark. Then every body an older
+// toolchain sealed inside memory (pgcrypto under `memory_keys`; `seal` =
+// `pgp`) is opened there one last time and sealed again under the vault's
+// key, and the key memory held is deleted: memory holds no key after it.
+// In one transaction with the rest of the migration, so a migration that
+// stops part way changes nothing and the next one starts over; with no
+// old body and no old key it does nothing. "" when done, else why.
+fn receipt_key_step(c: pq::PgConn, record_id: String) -> String {
+    let org = schema_for(record_id);
+    let name = receipt_key_vault(org);
+    let given = receipt_key_given();
+    if len(given) > 0 && len(given) < 16 {
+        return "HALE_DNA_RECEIPT_KEY: a short key is no key (sixteen characters at least)";
+    }
+    let held = c.query_one("SELECT value FROM memory_keys WHERE name = 'receipt'");
+    if !held.ok && held.err.kind != "no_row" {
+        return "receipt key: " + held.err.kind + " " + held.err.detail;
+    }
+    let old = if held.ok { held.data } else { "" };
+    if std::secret::Credential { vault: name }.ready() {
+        if len(given) > 0
+            && !std::secret::Credential { vault: name }.matches(std::bytes::from_string(given))
+        {
+            return "the vault already holds another receipt key (`" + name
+                + "`); bodies sealed under it would no longer open, so HALE_DNA_RECEIPT_KEY does not replace it (unset it, or give the vault's)";
+        }
+    } else {
+        let seed = if len(given) > 0 { given } else { old };
+        let kept = if len(seed) > 0 {
+            vault_seed_local(name, seed)
+        } else {
+            vault_provision_local(name)
+        };
+        if len(kept) == 0 {
+            return "the vault holds no receipt key (`" + name + "`) and "
+                + (if std::env::var_exists("HALE_VAULT_ADDR") {
+                    "a vault served over HTTP is provisioned out of band: put one there (`hale dna secrets` names it)"
+                } else {
+                    "it could not be written into the local vault"
+                });
+        }
+    }
+    let pending = c.query_one(
+        "SELECT count(*) FROM protected_receipts WHERE sealed AND seal = 'pgp'",
+    );
+    if !pending.ok { return "receipt key: " + pending.err.kind + " " + pending.err.detail; }
+    let total = std::str::parse_int(trim_nl(pending.data)) or 0;
+    if total > 0 && !held.ok {
+        return "memory holds " + to_string(total)
+            + " protected bodies sealed under a key it no longer holds (`memory_keys`); they cannot be sealed again";
+    }
+    let mut n = 0;
+    while n < total {
+        let r = c.query_one(
+            "SELECT row_to_json(t)::text FROM (SELECT digest, class, pgp_sym_decrypt(dearmor(body), (SELECT value FROM memory_keys WHERE name = 'receipt')) AS text FROM protected_receipts WHERE sealed AND seal = 'pgp' ORDER BY digest LIMIT 1) t",
+        );
+        if !r.ok { return "receipt key: opening an old body: " + r.err.kind + " " + r.err.detail; }
+        let row = trim_nl(r.data);
+        let digest = std::json::find_string_field(row, "digest");
+        let class = std::json::find_string_field(row, "class");
+        let s = seal_receipt(org, digest, class, std::json::find_string_field(row, "text"));
+        if !s.ok { return "receipt key: sealing " + digest + " again: " + s.why; }
+        let a = db::Args { };
+        a.add(digest);
+        a.add(s.text);
+        a.add(RECEIPT_SEAL);
+        let put = c.exec_params(
+            "UPDATE protected_receipts SET body = $2, seal = $3 WHERE digest = $1 AND seal = 'pgp'",
+            a,
+        );
+        if !put.ok {
+            return "receipt key: sealing " + digest + " again: " + put.err.kind + " "
+                + put.err.detail;
+        }
+        n = n + 1;
+    }
+    let gone = c.exec("DELETE FROM memory_keys WHERE name = 'receipt'");
+    if !gone.ok { return "receipt key: " + gone.err.kind + " " + gone.err.detail; }
+    return "";
+}
 
 type Protected {
     present: Bool = false;
@@ -52,7 +260,7 @@ type ProtectedRow {
     }
     // a store holds one connection, and gives it back when it goes (GH #985)
     dissolve() { self.conn.close(); }
-    fn kind() -> String { return "postgres (pgcrypto, AES-256)"; }
+    fn kind() -> String { return "postgres (XChaCha20-Poly1305 under the vault's receipt key)"; }
     // The record this store is scoped to, and the environment variable its
     // DSN is read from at open (GH #985): set through the store, which is
     // sealed.
@@ -62,9 +270,8 @@ type ProtectedRow {
         self.dsn_env = env_name;
         self.opened = false;
     }
-    // The key is memory's, not this process's (GH #985): a store is ready
-    // when it knows where memory is; one that holds no key says so when a
-    // body is filed or read.
+    // A store is ready when it knows where memory is; a vault that holds
+    // no receipt key is said when a body is filed or read.
     fn ready() -> Bool { return len(self.dsn_env) > 0 || len(self.conn.user) > 0; }
     fn why_not() -> String {
         return "no memory named (HALE_DNA_MEMORY_DSN_SPINE / HALE_DNA_MEMORY_DSN_HEAD)";
@@ -106,13 +313,21 @@ type ProtectedRow {
     }
     fn put(digest: String, class: String, text: String, at: Int) -> Bool {
         if !self.ready() { self.error = self.why_not(); return false; }
+        // memory keeps the ciphertext alone, so it cannot check the digest:
+        // the body is checked here, and its reader checks it again
+        if digest != digest_of(text) {
+            self.error = "put: the digest is not the body's";
+            return false;
+        }
         if !self.open() { return false; }
+        let sealed = seal_receipt(schema_for(self.record_id), digest, class, text);
+        if !sealed.ok { self.error = "put: " + sealed.why; return false; }
         let a = db::Args { };
         a.add(digest);
         a.add(class);
-        a.add(text);
+        a.add(sealed.text);
         a.add(to_string(at));
-        // sealed inside memory, under a key this process never holds
+        // sealed here, under the vault's key; memory never holds it
         let r = self.conn.exec_params("SELECT receipt_file($1, $2, $3, $4::bigint)", a);
         if r.ok { return true; }
         // the connection may be gone (a restart, a failover, an idle
@@ -161,7 +376,7 @@ type ProtectedRow {
         if !self.open() { return Protected { }; }
         let a = db::Args { };
         a.add(digest);
-        // opened inside memory; the process never holds the key
+        // memory answers the sealed body; it is opened here
         let mut rows = self.conn.query_params("SELECT receipt_read($1)", a);
         if !rows.ok {
             let first = "get: " + rows.err.kind + " " + rows.err.detail;
@@ -181,10 +396,23 @@ type ProtectedRow {
         let row = if nl < 0 { rows.csv } else { rows.csv[0..nl] };
         // no such body: the function answers null
         if len(trim_nl(row)) == 0 { return Protected { }; }
+        let class = std::json::find_string_field(row, "class");
+        let seal = std::json::find_string_field(row, "seal");
+        let mut text = std::json::find_string_field(row, "text");
+        if seal == RECEIPT_SEAL {
+            let opened = open_receipt(schema_for(self.record_id), digest, class, text);
+            if !opened.ok { self.error = "get: " + opened.why; return Protected { }; }
+            text = opened.text;
+        } else if seal != "none" {
+            // a body an older toolchain sealed inside memory (`pgp`)
+            self.error = "get: " + digest + " is sealed inside memory under its old key (" + seal
+                + "); `hale dna memory migrate` seals it again under the vault's";
+            return Protected { };
+        }
         return Protected {
             present: true,
-            class: std::json::find_string_field(row, "class"),
-            text: std::json::find_string_field(row, "text"),
+            class: class,
+            text: text,
             stored_at: std::json::find_int_field(row, "stored_at")
         };
     }

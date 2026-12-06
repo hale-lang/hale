@@ -37,11 +37,12 @@ fn as_head(dir: String, head_dsn: String, argv: String) -> dna::RunResult {
     );
 }
 
-// `hale dna memory migrate` in `dir` with the owner's DSN and a receipt key.
-fn migrate_with(dir: String, owner: String, key: String) -> dna::RunResult {
+// `hale dna memory migrate` in `dir` with the owner's DSN (the receipt key
+// is the vault's, drawn at migration).
+fn migrate_with(dir: String, owner: String) -> dna::RunResult {
     return dna::run_tool(
-        "sh\n-c\ncd \"$1\" && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_MEMORY_DSN_OWNER=\"$2\" HALE_DNA_RECEIPT_KEY=\"$3\" && exec \"$4\" dna memory migrate\nsh\n"
-            + dir + "\n" + owner + "\n" + key + "\n" + toolchain(),
+        "sh\n-c\ncd \"$1\" && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_MEMORY_DSN_OWNER=\"$2\" && exec \"$3\" dna memory migrate\nsh\n"
+            + dir + "\n" + owner + "\n" + toolchain(),
     );
 }
 
@@ -416,14 +417,14 @@ main locus App {
             return;
         }
         let record = dna::RecordJournal { repo: app }.genesis();
-        let migrated = migrate_with(app, owner, "a receipt key of forty characters, test");
+        let migrated = migrate_with(app, owner);
         let head_dsn = line_value(migrated.stdout, "HALE_DNA_MEMORY_DSN_HEAD");
         let spine_dsn = line_value(migrated.stdout, "HALE_DNA_MEMORY_DSN_SPINE");
         std::test::assert(
             migrated.code == 0
                 && std::str::starts_with(head_dsn, "postgres")
                 && std::str::starts_with(spine_dsn, "postgres"),
-            "the owner migrates memory with the receipt key: " + migrated.stdout + migrated.stderr,
+            "the owner migrates memory: " + migrated.stdout + migrated.stderr,
         );
         self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
         let st = self.owner_conn.conn.open();

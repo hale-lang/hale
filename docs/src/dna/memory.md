@@ -115,12 +115,19 @@ Verification outputs, semantic diffs, model prompts, and user-filed documents ar
 - **`public` and `internal`**: Stored unsealed in PostgreSQL by digest.
 - **`customer` and `confidential` (Protected)**: Encrypted at rest in PostgreSQL. Only the digest and classification (`receipt.classified`) are written to `record_rows`. If working memory is unavailable, the payload is rejected and `receipt.withheld` is logged.
 
-Protected receipts are encrypted using `HALE_DNA_RECEIPT_KEY` (minimum 16 characters), supplied in the owner's environment during migration and stored once in the owner-only `memory_keys` table. Supplying a different key on a subsequent migration is rejected so existing ciphertext remains decryptable. Runtime processes never read `memory_keys` directly; instead, they call three `SECURITY DEFINER` SQL functions owned by the schema owner:
-- `receipt_file` and `receipt_read`: Callable by `head` and `spine` roles.
+Protected receipts are sealed by the organism's own process before they reach PostgreSQL: XChaCha20-Poly1305 under the record's **receipt key**, which lives in the vault (`dna-receipt-<schema>`, listed by `hale dna secrets`) and never in the database. The key is derived from the vault entry inside the standard library (`std::crypto::aead::xchacha20poly1305::credential_key`), so even the process never holds the vault's bytes. Each sealed body is bound to its digest and class (the cipher's additional data), so a body moved under another digest does not open, and the reader checks that the opened body hashes to its digest.
+
+Memory's migration provisions the key when the vault has none: from `HALE_DNA_RECEIPT_KEY` (16+ characters) when you give one, else from the key an older toolchain kept in memory, else a fresh draw. Giving a `HALE_DNA_RECEIPT_KEY` that is not the vault's is refused, so evidence never goes dark under a key you did not mean. With an HTTP vault (`HALE_VAULT_ADDR`) you put the entry there yourself; the migration names it.
+
+Runtime processes reach the sealed table only through four `SECURITY DEFINER` SQL functions owned by the schema owner, none of which holds a key:
+- `receipt_file` and `receipt_read`: Callable by `head` and `spine` roles. `receipt_file` keeps only a sealed body of a protected class, and refuses a digest that was redacted.
+- `receipt_keep`: Keeps a `public` or `internal` body unsealed.
 - `receipt_erase`: Callable only by `spine`; deletes the encrypted body while retaining the digest stub so the erased payload can never be re-filed.
 
-> [!WARNING]
-> A full PostgreSQL database dump (`pg_dump`) contains both the `memory_keys` table and the encrypted receipt bodies. Protect and retain database backups with the same access controls as the raw confidential evidence.
+> [!NOTE]
+> A PostgreSQL dump (`pg_dump`) holds ciphertext and no key. Back up the vault entry `dna-receipt-<schema>` separately: without it, the protected bodies in memory and in every dump cannot be read.
+
+**Upgrading a memory an older toolchain sealed.** Before memory schema 11 the key was kept in the database (`memory_keys`) and bodies were sealed there with pgcrypto. The next migration (`hale dna upgrade`, `hale habitat migrate`, or `hale dna memory migrate`) re-seals every such body under the vault's key in one transaction and deletes the key from the database; it keeps your key (the one in memory, or `HALE_DNA_RECEIPT_KEY`) as the vault's entry when the vault has none. Until it runs, the new toolchain refuses the memory with the schema fence; afterwards an older toolchain refuses it the same way.
 
 ### Receipt CLI Commands
 

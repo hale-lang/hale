@@ -305,11 +305,11 @@ main locus App {
             "two records: " + firm_genesis + " " + acct_genesis,
         );
         let fm = dna::run_tool(
-            "sh\n-c\ncd \"$1\" && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_MEMORY_DSN_OWNER=\"$2\" HALE_DNA_RECEIPT_KEY=handoff-test-receipt-key && exec \"$3\" dna memory migrate\nsh\n"
+            "sh\n-c\ncd \"$1\" && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_MEMORY_DSN_OWNER=\"$2\" && exec \"$3\" dna memory migrate\nsh\n"
                 + firm + "\n" + owner + "\n" + toolchain(),
         );
         let am = dna::run_tool(
-            "sh\n-c\ncd \"$1\" && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_MEMORY_DSN_OWNER=\"$2\" HALE_DNA_RECEIPT_KEY=handoff-test-receipt-key && exec \"$3\" dna memory migrate\nsh\n"
+            "sh\n-c\ncd \"$1\" && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_MEMORY_DSN_OWNER=\"$2\" && exec \"$3\" dna memory migrate\nsh\n"
                 + acct + "\n" + owner + "\n" + toolchain(),
         );
         self.firm_head = line_value(fm.stdout, "HALE_DNA_MEMORY_DSN_HEAD");

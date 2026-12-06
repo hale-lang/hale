@@ -614,6 +614,7 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "crypto", "x25519", "public_key"], "__std_crypto_x25519_public_key"),
     (&["std", "crypto", "x25519", "shared"], "__std_crypto_x25519_shared"),
     (&["std", "crypto", "aead", "xchacha20poly1305", "Key"], "__StdCryptoXChaCha20Poly1305Key"),
+    (&["std", "crypto", "aead", "xchacha20poly1305", "credential_key"], "__std_crypto_xchacha20poly1305_credential_key"),
     (&["std", "crypto", "aead", "xchacha20poly1305", "derive_key"], "__std_crypto_xchacha20poly1305_derive_key"),
     (&["std", "crypto", "aead", "xchacha20poly1305", "keygen"], "__std_crypto_xchacha20poly1305_keygen"),
     (&["std", "crypto", "aead", "xchacha20poly1305", "open"], "__std_crypto_xchacha20poly1305_open"),

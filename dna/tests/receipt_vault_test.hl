@@ -2,10 +2,13 @@
 // becomes a git receipt, so no clone can hold it: without memory it is
 // withheld (the record keeps the digest and the class), and a hosted
 // model refuses a request carrying that class. With memory, the body is
-// kept there alone, sealed under a key only memory holds (GH #985: a
-// head files and reads through memory's own functions and never sees the
-// key or the table); reading it is refused until a disclosure names the
-// reader and the purpose, and every read and refusal is a row.
+// kept there alone, sealed by the organism under the vault's receipt key
+// (memory holds the ciphertext and no key; a head files and reads through
+// memory's own functions and never reaches the table); reading it is
+// refused until a disclosure names the reader and the purpose, and every
+// read and refusal is a row. A memory an older toolchain sealed inside
+// itself (pgcrypto under `memory_keys`) is sealed again under the vault's
+// key at migration, and its key deleted.
 
 import "../core" as dna;
 fn toolchain() -> String {
@@ -43,6 +46,29 @@ fn migrate_with(dir: String, owner: String, key: String) -> dna::RunResult {
     );
 }
 
+// `hale dna memory migrate` in `dir` with the owner's DSN and no receipt key
+// given.
+fn migrate_plain(dir: String, owner: String) -> dna::RunResult {
+    return dna::run_tool(
+        "sh\n-c\ncd \"$1\" && unset HALE_DNA_RECEIPT_KEY && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_MEMORY_DSN_OWNER=\"$2\" && exec \"$3\" dna memory migrate\nsh\n"
+            + dir + "\n" + owner + "\n" + toolchain(),
+    );
+}
+
+// `receipt_file` as a toolchain before the vault held the receipt key made
+// it: sealed inside memory with pgcrypto under `memory_keys`.
+fn old_receipt_file(sch: String) -> String {
+    return "CREATE OR REPLACE FUNCTION " + sch
+        + ".receipt_file(p_digest text, p_class text, p_body text, p_at bigint) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = "
+        + sch + ", public AS $f$ DECLARE k text; BEGIN "
+        + "IF p_class NOT IN ('customer', 'confidential') THEN RAISE EXCEPTION 'class % is not protected (customer | confidential)', p_class; END IF; "
+        + "IF p_digest <> 'sha256:' || encode(digest(p_body, 'sha256'), 'hex') THEN RAISE EXCEPTION 'the digest is not the body''s'; END IF; "
+        + "SELECT value INTO k FROM memory_keys WHERE name = 'receipt'; "
+        + "IF k IS NULL THEN RAISE EXCEPTION 'no receipt key'; END IF; "
+        + "INSERT INTO protected_receipts (digest, class, body, stored_at) VALUES (p_digest, p_class, armor(pgp_sym_encrypt(p_body, k, 'cipher-algo=aes256')), p_at) ON CONFLICT (digest) DO NOTHING; "
+        + "RETURN true; END $f$";
+}
+
 // The value of `NAME=` on its own line of `text`.
 fn line_value(text: String, name: String) -> String {
     let at = std::str::index_of(text, name + "=");
@@ -69,6 +95,7 @@ main locus App {
         head: dna::Pq = dna::Pq { };
         spine: dna::Pq = dna::Pq { };
         owner_conn: dna::Pq = dna::Pq { };
+        kept2: dna::PqProtected = dna::PqProtected { };
     }
     fn rows(repo: String, kind: String, entity: String) -> Int {
         std::test::assert_eq_str(
@@ -212,6 +239,30 @@ main locus App {
                 && std::str::contains(short.stdout + short.stderr, "a short key is no key"),
             "a short receipt key is refused at migration: " + short.stdout + short.stderr,
         );
+        // the bootstrap drew the record's receipt key into the vault; a vault
+        // that holds none (an organism grafted before it was one of the
+        // organism's secrets) takes the key the owner gives
+        let org = dna::schema_for(record);
+        let drawn_key = std::secret::Credential { vault: dna::receipt_key_vault(org) };
+        std::test::assert(
+            drawn_key.ready(),
+            "the graft drew the record's receipt key into the vault",
+        );
+        let other_first = migrate_with(app, owner, key);
+        std::test::assert(
+            other_first.code != 0
+                && std::str::contains(
+                    other_first.stdout + other_first.stderr,
+                    "another receipt key",
+                ),
+            "a key given that is not the vault's is refused, so nothing sealed goes dark: "
+                + other_first.stdout + other_first.stderr,
+        );
+        let undrawn = in_dir(
+            scratch,
+            "rm\n-f\n" + std::secret::vault_local_dir() + "/" + dna::receipt_key_vault(org),
+        );
+        std::test::assert_eq_int(undrawn.code, 0, "the vault's entry removed: " + undrawn.stderr);
         let migrated = migrate_with(app, owner, key);
         std::test::assert_eq_int(
             migrated.code,
@@ -229,6 +280,12 @@ main locus App {
                 && std::str::contains(other_key.stdout + other_key.stderr, "another receipt key"),
             "a different key later is refused, so nothing sealed goes dark: " + other_key.stdout
                 + other_key.stderr,
+        );
+        std::test::assert(
+            std::secret::Credential { vault: dna::receipt_key_vault(org) }.matches(
+                std::bytes::from_string(key),
+            ),
+            "the key given seeds the vault's entry for the record",
         );
 
         let secret = "invoice INV-7 to globex: 980.00, bank account ending 3321";
@@ -383,21 +440,137 @@ main locus App {
         );
         std::test::assert_eq_int(self.rows(app, "receipt.read", d1), 1, "and no read row either");
 
-        // at rest it is an OpenPGP message under memory's key, and the head
-        // reaches neither the table nor the key
+        // at rest it is ciphertext the organism sealed under the vault's key;
+        // memory holds no key at all, and the head reaches neither the table
+        // nor the key table
         self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
         let st = self.owner_conn.conn.open();
         std::test::assert(st.ok, "the owner connects: " + st.err.detail);
         let at_rest = self.owner_conn.conn.query_one(
-            "SELECT body FROM " + dna::schema_for(record) + ".protected_receipts WHERE digest = '"
-                + d1 + "'",
+            "SELECT body FROM " + org + ".protected_receipts WHERE digest = '" + d1 + "'",
+        );
+        let body1 = dna::trim_nl(at_rest.data);
+        std::test::assert(
+            at_rest.ok && len(body1) > 0 && !std::str::contains(body1, "3321")
+                && !std::str::contains(
+                    std::str::from_bytes(std::text::base64::decode(body1)),
+                    "3321",
+                ),
+            "at rest it is ciphertext, not the body: " + body1,
+        );
+        let seal1 = self.owner_conn.conn.query_one(
+            "SELECT seal FROM " + org + ".protected_receipts WHERE digest = '" + d1 + "'",
+        );
+        std::test::assert_eq_str(
+            dna::trim_nl(seal1.data),
+            "xchacha20poly1305",
+            "sealed by the organism: " + seal1.err.detail,
+        );
+        let keys = self.owner_conn.conn.query_one("SELECT count(*) FROM " + org + ".memory_keys");
+        std::test::assert(
+            keys.ok && dna::trim_nl(keys.data) == "0",
+            "memory holds no key, so none in the database opens it: " + keys.data
+                + keys.err.detail,
+        );
+        let opened = dna::open_receipt(org, d1, "confidential", body1);
+        std::test::assert(
+            opened.ok && opened.text == secret,
+            "the vault's key opens it: " + opened.why,
+        );
+        // a second body, to move and to bind
+        let secret2 = "payroll run 12: 4 people, 18400.00 total";
+        let d2 = dna::digest_of(secret2);
+        self.kept2 = dna::PqProtected {
+            conn: dna::pq_conn(
+                dna::parse_dsn(line_value(migrated.stdout, "HALE_DNA_MEMORY_DSN_SPINE")),
+            ),
+        };
+        let kept2 = self.kept2;
+        kept2.scope(record);
+        std::test::assert(
+            kept2.put(d2, "customer", secret2, 1),
+            "the spine's store files a second body: " + kept2.last_error(),
         );
         std::test::assert(
-            at_rest.ok
-                && std::str::contains(at_rest.data, "BEGIN PGP MESSAGE")
-                && !std::str::contains(at_rest.data, "3321"),
-            "at rest it is an OpenPGP message, not the body: " + at_rest.data,
+            !kept2.put(d1, "customer", secret2, 1)
+                && std::str::contains(kept2.last_error(), "not the body's"),
+            "a digest that is not the body's is refused before anything is sealed: "
+                + kept2.last_error(),
         );
+        let back2 = kept2.get(d2);
+        std::test::assert(
+            back2.present && back2.text == secret2 && back2.class == "customer",
+            "and reads it back: " + kept2.last_error(),
+        );
+        let row2 = self.owner_conn.conn.query_one(
+            "SELECT body FROM " + org + ".protected_receipts WHERE digest = '" + d2 + "'",
+        );
+        let body2 = dna::trim_nl(row2.data);
+        std::test::assert(
+            !dna::open_receipt(org, d1, "customer", body2).ok,
+            "a body sealed under one digest does not open filed under another",
+        );
+        std::test::assert(
+            !dna::open_receipt(org, d2, "confidential", body2).ok,
+            "nor under another class",
+        );
+        let moved = self.owner_conn.conn.exec(
+            "UPDATE " + org + ".protected_receipts SET body = '" + body2 + "' WHERE digest = '" + d1
+                + "'",
+        );
+        let moved_read = kept2.get(d1);
+        std::test::assert(
+            moved.ok && !moved_read.present
+                && std::str::contains(kept2.last_error(), "does not open"),
+            "a sealed body moved to another digest's row is refused on reading: "
+                + kept2.last_error(),
+        );
+        let restored = self.owner_conn.conn.exec(
+            "UPDATE " + org + ".protected_receipts SET body = '" + body1 + "' WHERE digest = '" + d1
+                + "'",
+        );
+        std::test::assert(restored.ok, "put back: " + restored.err.detail);
+        std::test::assert_eq_str(
+            dna::vault_seed_local(
+                dna::receipt_key_vault("another_org"),
+                "another key of forty characters, wrong",
+            ),
+            "seeded",
+            "another record's key, in the same vault",
+        );
+        let wrong = dna::open_receipt("another_org", d2, "customer", body2);
+        std::test::assert(
+            !wrong.ok && std::str::contains(wrong.why, "does not open"),
+            "the wrong vault key does not open it: " + wrong.why,
+        );
+        let unsealed = self.owner_conn.conn.query_one(
+            "SELECT " + org + ".receipt_file('" + d2 + "x', 'confidential', '" + secret + "', 1)",
+        );
+        std::test::assert(
+            !unsealed.ok && std::str::contains(unsealed.err.detail, "not a sha256 digest"),
+            "memory refuses a digest that is not one: " + unsealed.err.detail,
+        );
+        let plain = self.owner_conn.conn.query_one(
+            "SELECT " + org + ".receipt_file('" + dna::digest_of("x") + "', 'confidential', '"
+                + secret + "', 1)",
+        );
+        std::test::assert(
+            !plain.ok && std::str::contains(plain.err.detail, "not sealed"),
+            "and a body that is not sealed: " + plain.err.detail,
+        );
+        // a public or internal body is kept as it is
+        let open_text = "a note anyone in the record may read, kept in memory";
+        let kept_open = git_receipts.store(open_text);
+        let open_row = self.owner_conn.conn.query_one(
+            "SELECT body || '|' || seal FROM " + org + ".protected_receipts WHERE digest = 'sha256:"
+                + kept_open + "'",
+        );
+        std::test::assert_eq_str(
+            dna::trim_nl(open_row.data),
+            open_text + "|none",
+            "an internal body is kept unsealed: " + open_row.err.detail,
+        );
+        std::test::assert_eq_str(git_receipts.read(kept_open), open_text, "and read as it is");
         self.owner_conn.conn.close();
         self.head = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(head_dsn)) };
         let hs = self.head.conn.open();
@@ -460,6 +633,115 @@ main locus App {
             "refused inside memory, not only by the head: " + direct.err.detail,
         );
         self.owner_conn.conn.close();
+
+        // ---- a memory an older toolchain sealed inside itself
+        // its key in `memory_keys`, a body sealed there with pgcrypto under
+        // it, at the schema version before the vault held the key; and a
+        // vault that never held one
+        let old_key = "the key an older toolchain kept in memory, forty+";
+        let secret3 = "customer 88 asked to close account 5150 on 2026-04-01";
+        let d3 = dna::digest_of(secret3);
+        self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
+        let os3 = self.owner_conn.conn.open();
+        std::test::assert(os3.ok, "the owner connects: " + os3.err.detail);
+        let staged = self.owner_conn.conn.exec(
+            old_receipt_file(org) + "; INSERT INTO " + org
+                + ".memory_keys (name, value) VALUES ('receipt', '" + old_key + "'); SELECT " + org
+                + ".receipt_file('" + d3 + "', 'customer', '" + secret3 + "', 3); UPDATE " + org
+                + ".memory_meta SET value = '10' WHERE key = 'schema_version'",
+        );
+        std::test::assert(staged.ok, "the old memory is staged: " + staged.err.detail);
+        let old_row = self.owner_conn.conn.query_one(
+            "SELECT seal || '|' || body FROM " + org + ".protected_receipts WHERE digest = '" + d3
+                + "'",
+        );
+        std::test::assert(
+            std::str::starts_with(old_row.data, "pgp|-----BEGIN PGP MESSAGE"),
+            "sealed inside memory as the older toolchain sealed it: " + old_row.data,
+        );
+        self.owner_conn.conn.close();
+        let vault_file = std::secret::vault_local_dir() + "/" + dna::receipt_key_vault(org);
+        let removed = in_dir(scratch, "rm\n-f\n" + vault_file);
+        std::test::assert(
+            removed.code == 0
+                && !std::secret::Credential { vault: dna::receipt_key_vault(org) }.ready(),
+            "and a vault that holds no receipt key for the record",
+        );
+        let upgraded = migrate_plain(app, owner);
+        std::test::assert_eq_int(
+            upgraded.code,
+            0,
+            "the migration seals the old bodies again: " + upgraded.stdout + upgraded.stderr,
+        );
+        std::test::assert(
+            std::secret::Credential { vault: dna::receipt_key_vault(org) }.matches(
+                std::bytes::from_string(old_key),
+            ),
+            "the vault's entry is seeded from the key memory held, so the setup keeps its key",
+        );
+        self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
+        let os4 = self.owner_conn.conn.open();
+        std::test::assert(os4.ok, "the owner connects: " + os4.err.detail);
+        let keys_after = self.owner_conn.conn.query_one(
+            "SELECT count(*) FROM " + org + ".memory_keys",
+        );
+        std::test::assert_eq_str(
+            dna::trim_nl(keys_after.data),
+            "0",
+            "memory's key is deleted: " + keys_after.err.detail,
+        );
+        let new_row = self.owner_conn.conn.query_one(
+            "SELECT seal || '|' || body FROM " + org + ".protected_receipts WHERE digest = '" + d3
+                + "'",
+        );
+        let new_text = dna::trim_nl(new_row.data);
+        std::test::assert(
+            std::str::starts_with(new_text, "xchacha20poly1305|")
+                && !std::str::contains(new_text, "5150"),
+            "the body is sealed under the vault's key now: " + new_text,
+        );
+        let reopened = dna::open_receipt(org, d3, "customer", new_text[18..len(new_text)]);
+        std::test::assert(
+            reopened.ok && reopened.text == secret3,
+            "and opens to the body it was: " + reopened.why,
+        );
+        let fn_text = self.owner_conn.conn.query_one(
+            "SELECT prosrc FROM pg_proc WHERE proname = 'receipt_file' AND pronamespace = '" + org
+                + "'::regnamespace",
+        );
+        std::test::assert(
+            fn_text.ok && !std::str::contains(fn_text.data, "memory_keys"),
+            "the old filing function is replaced: " + fn_text.data + fn_text.err.detail,
+        );
+        self.owner_conn.conn.close();
+        let read3 = self.kept2.get(d3);
+        std::test::assert(
+            read3.present && read3.text == secret3 && read3.class == "customer",
+            "the store reads it through the vault's key: " + self.kept2.last_error(),
+        );
+        let again = migrate_plain(app, owner);
+        self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
+        let os5 = self.owner_conn.conn.open();
+        let same_row = self.owner_conn.conn.query_one(
+            "SELECT seal || '|' || body FROM " + org + ".protected_receipts WHERE digest = '" + d3
+                + "'",
+        );
+        std::test::assert(
+            again.code == 0 && os5.ok && dna::trim_nl(same_row.data) == new_text,
+            "a second migration changes nothing: " + again.stdout + again.stderr,
+        );
+        // a body left in the old form is an error naming the migration
+        let reverted = self.owner_conn.conn.exec(
+            "UPDATE " + org + ".protected_receipts SET seal = 'pgp' WHERE digest = '" + d3 + "'",
+        );
+        self.owner_conn.conn.close();
+        let stale = self.kept2.get(d3);
+        std::test::assert(
+            reverted.ok && !stale.present
+                && std::str::contains(self.kept2.last_error(), "hale dna memory migrate"),
+            "a body still sealed inside memory is refused, naming the migration: "
+                + self.kept2.last_error(),
+        );
         std::test::assert_eq_str(
             dna::unmigrate(owner, record),
             "",

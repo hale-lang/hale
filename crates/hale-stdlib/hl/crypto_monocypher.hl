@@ -411,6 +411,35 @@ fn __std_crypto_xchacha20poly1305_derive_key(
     return __StdCryptoXChaCha20Poly1305Key { key: key };
 }
 
+/// The key a `std::secret::Credential` derives for the use `info` under
+/// `salt`: HKDF-SHA256 (`salt`, `info`) of what the credential resolves
+/// to — a vault entry read fresh, as every privileged use of one is — its
+/// first 32 bytes, sealed. The credential's bytes go from their source to
+/// the cipher without the program holding them, as `derive_key` takes an
+/// agreement's. A credential that resolves to nothing is `CryptoError {
+/// kind: "xchacha20poly1305_credential_key", detail }`.
+fn __std_crypto_xchacha20poly1305_credential_key(
+    credential: __StdSecretCredential,
+    salt: Bytes,
+    info: Bytes
+) -> __StdCryptoXChaCha20Poly1305Key fallible(CryptoError) {
+    let material = credential.__resolved();
+    if len(material) == 0 {
+        fail CryptoError {
+            kind: "xchacha20poly1305_credential_key",
+            detail: "the credential resolves to nothing",
+        };
+    }
+    let key = __std_crypto_hkdf_sha256(salt, material, info, 32) or b"";
+    if len(key) != 32 {
+        fail CryptoError {
+            kind: "xchacha20poly1305_credential_key",
+            detail: "the key could not be derived",
+        };
+    }
+    return __StdCryptoXChaCha20Poly1305Key { key: key };
+}
+
 /// XChaCha20-Poly1305 encryption (draft-irtf-cfrg-xchacha § 2.3): the
 /// ciphertext of `plaintext` followed by its 16-byte tag, which covers the
 /// ciphertext and the additional data `ad` (sent beside it, not

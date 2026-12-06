@@ -171,11 +171,16 @@ hale dna: `… …` was not written to the ledger: …
 ### Protected evidence
 
 ```text
-no receipt key: memory keeps no protected evidence until hale dna memory migrate with HALE_DNA_RECEIPT_KEY
+the vault holds no receipt key (`dna-receipt-…`): `hale dna memory migrate` draws it (or `hale dna secrets` names it, for a vault served over HTTP)
 ```
 
 ```text
-memory already seals protected evidence under another receipt key; bodies sealed under it would no longer open, so it is not replaced
+the vault already holds another receipt key (`dna-receipt-…`); bodies sealed under it would no longer open, so HALE_DNA_RECEIPT_KEY does not replace it (unset it, or give the vault's)
+```
+
+```text
+… is sealed inside memory under its old key (pgp); `hale dna memory migrate` seals it again under the vault's
+… does not open under the vault's receipt key (`dna-receipt-…`) as a … body filed under that digest
 ```
 
 ```text
@@ -184,7 +189,10 @@ receipt file: … was redacted; a redacted body is not filed again
 ```
 
 - **Cause & Fix:**
-  - **Missing receipt key:** Filing or reading `customer` or `confidential` evidence requires an encryption key in Postgres memory. Run `hale dna memory migrate` with `HALE_DNA_RECEIPT_KEY` set (at least 16 characters). Once set, the key cannot be replaced with a different one.
+  - **Missing receipt key:** Filing or reading `customer` or `confidential` evidence needs the record's receipt key in the vault (`dna-receipt-<schema>`). `hale dna memory migrate` provisions it in a local vault (from `HALE_DNA_RECEIPT_KEY` when set); with an HTTP vault (`HALE_VAULT_ADDR`) put the entry there. If the vault lost the entry, bodies sealed under it cannot be opened: restore it from your backup.
+  - **Another receipt key:** `HALE_DNA_RECEIPT_KEY` is only a seed for an empty vault entry. Unset it, or give the key the vault already holds.
+  - **Sealed inside memory under its old key:** The memory was sealed by an older toolchain and has not been migrated. Run `hale dna memory migrate` (or `hale dna upgrade`); it re-seals every body under the vault's key and deletes the key from the database.
+  - **Does not open under the vault's receipt key:** The body was sealed under another key (the vault entry was replaced), or it was moved under another digest or class in the database.
   - **Redacted body:** Once a receipt digest is redacted via `hale dna receipt redact`, its plaintext body can never be re-filed.
   - **`receipt.withheld` instead of `receipt.classified`:** Protected evidence was generated when no Postgres memory was configured; only the digest and class were recorded. Re-generate the evidence while connected to memory.
 

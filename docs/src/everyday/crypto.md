@@ -40,6 +40,7 @@ fn main() {
 | `std::crypto::aead::xchacha20poly1305::seal` | `fn(Key, Bytes, Bytes, Bytes) -> Bytes fallible(CryptoError)` | `(key, nonce24, plaintext, ad)` -> ciphertext followed by a 16-byte tag |
 | `std::crypto::aead::xchacha20poly1305::open` | `fn(Key, Bytes, Bytes, Bytes) -> Bytes fallible(CryptoError)` | `(key, nonce24, sealed, ad)` -> plaintext; any tampering is a `CryptoError` |
 | `std::crypto::aead::xchacha20poly1305::keygen` / `derive_key` | `fn() -> Key` / `fn(SharedSecret, Bytes, Bytes) -> Key`, both `fallible(CryptoError)` | A sealed 32-byte key, drawn at random or derived from an agreement |
+| `std::crypto::aead::xchacha20poly1305::credential_key` | `fn(std::secret::Credential, Bytes, Bytes) -> Key fallible(CryptoError)` | `(credential, salt, info)` -> a sealed key derived (HKDF-SHA256) from a secret the vault holds, which the program never sees |
 | `std::crypto::x25519::keygen` | `fn() -> (Bytes, SecretKey) fallible(CryptoError)` | A fresh X25519 pair: the 32-byte public key and the sealed secret key (also `keygen_from_seed`) |
 | `std::crypto::x25519::agree` | `fn(SecretKey, Bytes) -> SharedSecret fallible(CryptoError)` | The sealed secret shared with a peer's public key (small-order keys refused) |
 | `std::crypto::SharedSecret` | sealed: `derive(salt, info, length) -> Bytes`, `matches`, `equals` | A shared secret that leaves only as HKDF-derived key material |
@@ -159,6 +160,16 @@ let key    = std::crypto::aead::xchacha20poly1305::derive_key(shared, salt, b"ch
 ```
 
 The raw shared secret is never a key: `derive_key` runs HKDF-SHA256 over it with an `info` naming the use, and seals the result, so the key goes from the agreement to the cipher without the program holding it. A public key of small order (which would make the secret all zeros) is refused. `x25519::public_key(secret)` and `x25519::shared(secret, public)` are the raw `Bytes` forms for keys handed over as bytes and for test vectors.
+
+A key kept in the vault reaches the cipher the same way, sealed:
+
+```hale,fragment
+let vaulted = std::crypto::aead::xchacha20poly1305::credential_key(
+    std::secret::Credential { vault: "backup-key" }, b"", b"backups v1"
+) or raise;
+```
+
+`credential_key` reads the vault entry (fresh, as every use of a `Credential` does) and derives the cipher key from it with HKDF-SHA256; `reveal` could not do this, since a revealed secret may only go to a wire or a comparison.
 
 ### Deriving keys (`hkdf_sha256`) and hashing passwords (`argon2id`)
 
