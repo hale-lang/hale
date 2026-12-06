@@ -14856,6 +14856,13 @@ shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in tests #bd578611
 shared	dynamic	sites in the stdlib #c3a51769
 
+== dna/tests/todo_nerves_info_test.hl
+dynamic	__StdIoTcpStream	on main	in tests/onboarding/todo/api
+dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)	in the stdlib
+-- __lib_dna__tests__onboarding__todo__api__nerves__nerves__Nerves@main1	__lib_dna__tests__onboarding__todo__api__nerves__nerves__Nerves
+row	~	__lib_dna__tests__onboarding__todo__api__nerves__nerves__Nerves	main	default
+row	~.credential	__StdSecretCredential	main	inherited
+
 == dna/tests/tool_loop_test.hl
 root	App
 row	App@literal1	App	main	default

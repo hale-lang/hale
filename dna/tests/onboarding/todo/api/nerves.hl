@@ -31,6 +31,45 @@ fn app_name(user: String) -> String {
     return "todo";
 }
 
+/// The server's greeting as it arrives, read by `info_take` a piece at a
+/// time: what came so far, the whole `INFO` line once it is there (without
+/// its `\r\n`), and why it can never be one.
+type InfoRead {
+    got: String = "";
+    line: String = "";
+    why: String = "";
+}
+
+/// The most a greeting may hold before it is no greeting: a server's INFO
+/// is well under this.
+const INFO_MAX: Int = 65536;
+
+/// `r` with the piece `chunk` read after it: the line once its `\r\n` has
+/// arrived (TCP may split a greeting anywhere, so a piece that stops short
+/// of it is kept and the next read goes on), or why not: a greeting that is
+/// not `INFO`, one past `INFO_MAX`, or bytes after the line, which the
+/// server never sends before the client's handshake.
+fn info_take(r: InfoRead, chunk: String) -> InfoRead {
+    let got = r.got + chunk;
+    if len(got) >= 4 && !std::str::starts_with(got, "INFO") {
+        return InfoRead { got: got, why: "the server's greeting is not INFO" };
+    }
+    let end = std::str::index_of(got, "\r\n");
+    if end < 0 {
+        if len(got) > INFO_MAX {
+            return InfoRead { got: got, why: "the server's INFO has no end" };
+        }
+        return InfoRead { got: got };
+    }
+    if end + 2 < len(got) {
+        return InfoRead {
+            got: got,
+            why: "the server sent more than its INFO before the handshake",
+        };
+    }
+    return InfoRead { got: got, line: got[0..end] };
+}
+
 locus Nerves {
     params {
         // nats://host:port; empty is not attached
@@ -123,11 +162,21 @@ locus Nerves {
         let tail = "}\r\nPUB " + subject + " " + to_string(len(body)) + "\r\n" + body
             + "\r\nPING\r\n";
         if tls {
-            // the server's INFO, the one plaintext line, then the handshake
-            let info = std::io::tcp::Stream { conn_fd: fd, owns_fd: false }.recv(4096) or "";
-            if !std::str::starts_with(info, "INFO") {
+            // the server's INFO, the one plaintext line, read whole (to its
+            // `\r\n`, however TCP splits it, within the wait), then the
+            // handshake
+            let plain = std::io::tcp::Stream { conn_fd: fd, owns_fd: false };
+            let deadline = std::time::monotonic() + 2s;
+            let mut info = InfoRead { };
+            while len(info.line) == 0 && len(info.why) == 0 && std::time::monotonic() < deadline {
+                let piece = plain.recv(4096) or "";
+                if len(piece) == 0 { std::time::sleep(10ms); }
+                info = info_take(info, piece);
+            }
+            if len(info.line) == 0 {
                 std::io::tcp::close_fd(fd);
-                self.last_error = "no INFO from " + self.url;
+                self.last_error = "no INFO from " + self.url
+                    + (if len(info.why) > 0 { ": " + info.why } else { " within the wait" });
                 return false;
             }
             let t: Int = std::io::tls::upgrade_with(

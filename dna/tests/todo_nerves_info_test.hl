@@ -1,0 +1,143 @@
+// dna/tests/todo_nerves_info_test.hl — the todo application's own NATS
+// client reads the server's whole INFO line before it starts TLS (#2323).
+//
+// A habitat's nerves speak TLS alone, and a NATS server greets a client
+// with one plaintext line, `INFO {...}\r\n`, before the client's handshake.
+// TCP may split that line anywhere: a client that upgraded after its first
+// read would hand the rest of the greeting to its TLS handshake, which
+// fails. The todo onboarding repository's client (`api/nerves.hl`) reads
+// through the line's end, a piece at a time (`info_take`), within its wait.
+// Here the pieces are fed by hand, then a stand-in server (python3, on a
+// loopback port it binds itself) writes its greeting in two writes half a
+// second apart and only then speaks TLS, with a leaf of a CA of the test's
+// own: the client's publish gets its PONG. Without python3 the stand-in
+// part is not exercised.
+
+import "../core" as dna;
+import "./onboarding/todo/api/nerves" as todo;
+
+fn toolchain() -> String {
+    if std::env::var_exists("HALE_BIN") { return std::env::var("HALE_BIN"); }
+    return "hale";
+}
+
+// The stand-in: binds 127.0.0.1:0 and writes the port it got, greets the
+// one client it takes in two writes with a pause between, then serves TLS
+// with the leaf it is given, answers the client's PING with a PONG and
+// keeps what the client sent.
+const STAND_IN: String = "import os, socket, ssl, sys, time\n"
+    + "cert, key, out = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+    + "s = socket.socket()\n"
+    + "s.bind((\"127.0.0.1\", 0))\n"
+    + "s.listen(1)\n"
+    + "s.settimeout(60)\n"
+    + "open(out + \".port.tmp\", \"w\").write(str(s.getsockname()[1]))\n"
+    + "os.rename(out + \".port.tmp\", out + \".port\")\n"
+    + "c, _ = s.accept()\n"
+    + "c.sendall(b'INFO {\"server_id\":\"stand-in\",\"tls_required\":true,')\n"
+    + "time.sleep(0.5)\n"
+    + "c.sendall(b'\"max_payload\":1048576}\\r\\n')\n"
+    + "ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\n"
+    + "ctx.load_cert_chain(cert, key)\n"
+    + "t = ctx.wrap_socket(c, server_side=True)\n"
+    + "got = b''\n"
+    + "while b'PING\\r\\n' not in got:\n"
+    + "    d = t.recv(4096)\n"
+    + "    if not d:\n"
+    + "        break\n"
+    + "    got += d\n"
+    + "t.sendall(b'PONG\\r\\n')\n"
+    + "open(out + \".seen\", \"wb\").write(got)\n"
+    + "time.sleep(1)\n"
+    + "t.close()\n";
+
+fn main() {
+    // ---- the line, however it is split
+    let mut r = todo::InfoRead { };
+    r = todo::info_take(r, "IN");
+    std::test::assert(len(r.line) == 0 && len(r.why) == 0, "two bytes are no greeting yet");
+    r = todo::info_take(r, "FO {\"server_id\":\"x\",");
+    std::test::assert(len(r.line) == 0 && len(r.why) == 0, "a greeting without its end waits");
+    r = todo::info_take(r, "\"tls_required\":true}\r");
+    std::test::assert(len(r.line) == 0 && len(r.why) == 0, "nor is a lone \\r its end");
+    r = todo::info_take(r, "\n");
+    std::test::assert_eq_str(
+        r.line,
+        "INFO {\"server_id\":\"x\",\"tls_required\":true}",
+        "the whole line, once its \\r\\n is there",
+    );
+    std::test::assert(
+        len(todo::info_take(todo::InfoRead { }, "-ERR 'no'\r\n").why) > 0,
+        "a greeting that is not INFO is refused",
+    );
+    std::test::assert(
+        len(todo::info_take(todo::InfoRead { }, "INFO {}\r\nPONG\r\n").why) > 0,
+        "and so are bytes after the line, before the handshake",
+    );
+    let mut big = todo::InfoRead { };
+    let mut n = 0;
+    while n < 70 {
+        big = todo::info_take(big, if n == 0 { "INFO {" } else { std::str::repeat("x", 1024) });
+        n = n + 1;
+    }
+    std::test::assert(
+        len(big.why) > 0 && len(big.line) == 0,
+        "a greeting past its bound has no end",
+    );
+
+    // ---- a server that splits its greeting, then speaks TLS
+    if dna::run_tool("python3\n--version").code != 0 {
+        eprintln(
+            "todo_nerves_info_test: the stand-in not exercised (python3 is not on PATH)",
+        );
+        return;
+    }
+    let scratch = dna::scratch_root("todo-nerves-info");
+    dna::reap_on_exit(scratch);
+    let issued = dna::run_tool(
+        "env\nHALE_DNA_HABITAT=" + scratch + "/habitat\n" + toolchain()
+            + "\nhabitat\ntls\nissue\n" + scratch + "/leaf\nstand-in\nlocalhost\n127.0.0.1",
+    );
+    std::test::assert_eq_int(issued.code, 0, "a leaf of the test's own CA: " + issued.stderr);
+    std::io::fs::write_file(scratch + "/stand_in.py", STAND_IN) or discard;
+    let out = scratch + "/stand-in";
+    let started = dna::run_tool(
+        "sh\n-c\nnohup python3 \"$1\" \"$2\" \"$3\" \"$4\" >\"$4.log\" 2>&1 </dev/null & echo $!\nsh\n"
+            + scratch + "/stand_in.py\n" + scratch + "/leaf/cert.pem\n" + scratch
+            + "/leaf/key.pem\n" + out,
+    );
+    let pid = dna::trim_nl(started.stdout);
+    let mut port = "";
+    let mut tries = 0;
+    while len(port) == 0 && tries < 100 {
+        port = dna::trim_nl(std::io::fs::read_file(out + ".port") or "");
+        if len(port) == 0 { std::time::sleep(100ms); }
+        tries = tries + 1;
+    }
+    std::test::assert(
+        len(port) > 0,
+        "the stand-in listens: " + (std::io::fs::read_file(out + ".log") or ""),
+    );
+    let sense = todo::Nerves {
+        url: "tls://127.0.0.1:" + port,
+        ca_file: scratch + "/habitat/tls/ca.pem",
+        user: "app-todo",
+        org: "org",
+    };
+    sense.overdue(7, "file the report", "2026-10-01T00:00:00Z");
+    std::test::assert_eq_int(
+        sense.said,
+        1,
+        "the publish gets its PONG over TLS, the greeting read whole first: " + sense.last_error
+            + " " + (std::io::fs::read_file(out + ".log") or ""),
+    );
+    std::test::assert(
+        std::str::contains(
+            std::io::fs::read_file(out + ".seen") or "",
+            "PUB org.app.todo.concern.raised ",
+        ),
+        "and the server read the publish",
+    );
+    dna::run_tool("kill\n" + pid);
+    dna::scratch_done(scratch);
+}

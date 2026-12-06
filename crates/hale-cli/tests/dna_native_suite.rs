@@ -1490,6 +1490,7 @@ fn dna_fixture_set_is_complete() {
             "task_board_test.hl",
             "task_decide_test.hl",
             "task_evidence_test.hl",
+            "todo_nerves_info_test.hl",
             "tool_loop_test.hl",
             "two_owners_test.hl",
             "ui_assets_test.hl",
