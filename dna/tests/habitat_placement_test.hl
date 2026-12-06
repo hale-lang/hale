@@ -565,6 +565,13 @@ fn main() {
                 "docker\ninspect\n-f\nexit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} restarts={{.RestartCount}}\n"
                     + container,
             ).stdout
+        // when it started and died, each time, since the fixture made
+        // it (compose start, restarts, the exit and its code)
+            + "; its events: "
+            + dna::run_tool(
+                "docker\nevents\n--since\n30m\n--until\n0s\n--filter\ncontainer=" + container
+                    + "\n--filter\nevent=start\n--filter\nevent=die\n--filter\nevent=stop\n--filter\nevent=kill\n--format\n{{.Time}} {{.Action}} {{index .Actor.Attributes \"exitCode\"}}",
+            ).stdout
             + "; its last words: "
             + dna::run_tool(compose + "\nlogs\n--no-color\n--tail\n40\nsshd").stdout
             + "; port " + to_string(port) + " is held by: "
