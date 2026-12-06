@@ -182,9 +182,9 @@ staging    = "fleets/staging"
 |---|---|
 | `hale fleet check <fleet-dir>` | Extracts component artifacts, derives cross-binary routes, and verifies all fleet `claims { }`. |
 | `hale fleet export <fleet-dir>` | Exports the resolved instances, seed hashes, hosts, derived routes, and claims as JSON. |
-| `hale fleet keygen <name>` | Generates an ES256 signing keypair (`<name>.pem` and `<name>.pub.pem`). |
-| `hale fleet sign <fleet-dir> --key <name>.pem` | Signs the exact fleet export bytes, writing `<fleet-dir>/fleet.sig`. |
-| `hale fleet check <fleet-dir> --trust <name>.pub.pem` | Verifies `fleet.sig` (and component artifact hashes) before checking claims. Also configurable via `[fleet_trust] keys = [...]` in `hale.toml`. |
+| `hale fleet keygen <name> [--alg mldsa65\|es256]` | Generates a signing keypair (`<name>.pem`, PKCS#8, and `<name>.pub.pem`, SPKI): ML-DSA-65 by default, ES256 with `--alg es256`. |
+| `hale fleet sign <fleet-dir> --key <name>.pem` | Signs the exact fleet export bytes with the key's algorithm, writing `<fleet-dir>/fleet.sig` (`mldsa65:<hex>` or `es256:<hex>`). |
+| `hale fleet check <fleet-dir> --trust <name>.pub.pem` | Verifies `fleet.sig` (and component artifact hashes) before checking claims, against the trusted keys of the signature's own algorithm (ML-DSA-65 and ES256 keys may be mixed). Also configurable via `[fleet_trust] keys = [...]` in `hale.toml`. |
 
 When a fleet claim fails, `hale fleet check` prints the exact cross-binary witness path:
 

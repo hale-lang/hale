@@ -14,10 +14,15 @@
 #     and `lotus_*.c` sources are include_str!'d into the binary, so they
 #     aren't shipped; but clang needs libc dev headers + crt objects.
 #
-# Base is ubuntu:24.04 (noble) for BOTH stages: it's the only common base
-# that carries llvm-18/clang-18 in apt, and it matches the `ubuntu-latest`
-# runner the CI builds + tests on (tests.yml / release.yml). Debian
-# bookworm ships LLVM 14-16 only, so it can't build or run this.
+# Base is ubuntu:26.04 (resolute) for BOTH stages: it carries llvm-18/
+# clang-18 in apt (18.1.8, as 24.04 does), and OpenSSL 3.5 and OpenSSH 10,
+# which 24.04 (3.0, 9.6) does not. Every program `hale build` links in the
+# image links that OpenSSL, so std::io::tls offers the hybrid post-quantum
+# X25519MLKEM768 there by default, and its ssh client (the habitat's way to
+# its hosts) offers OpenSSH 10's ML-KEM key exchange by default. scripts/check-openssl.sh
+# holds a built image to both (build-image.yml). A program built here asks
+# for this base's glibc (2.43): the image it runs in is 26.04 or newer.
+# Debian bookworm ships LLVM 14-16 only, so it can't build or run this.
 #
 # Where `hale` comes from is HALE_FROM: `source` (the default: the builder
 # stage compiles it, for `hale habitat image build`, a habitat compose's
@@ -25,13 +30,13 @@
 # CI's: the build context is a directory holding exactly `hale` and
 # `libhale_ts_shim.a` from `cargo build --release --workspace`, and nothing
 # is compiled here). An artifact must have been built against this base's
-# glibc or an older one (CI builds on the ubuntu-24.04 runner); a
+# glibc or an older one (CI builds on the ubuntu-24.04 runner: 2.39); a
 # `dynamic-llvm` build's libLLVM-18.so.1 is `libllvm18`, which clang-18
 # brings. BuildKit builds only the stages the chosen one needs.
 ARG HALE_FROM=source
 
 # ---- builder: full LLVM-18 dev to compile the compiler ----
-FROM ubuntu:24.04 AS builder
+FROM ubuntu:26.04 AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       curl ca-certificates build-essential git \
@@ -55,7 +60,7 @@ COPY . .
 RUN cargo build --release --workspace
 
 # ---- runtime: NO llvm dev libs; LLVM is statically linked into hale ----
-FROM ubuntu:24.04 AS runtime-base
+FROM ubuntu:26.04 AS runtime-base
 
 # clang-18 compiles the embedded C runtime + links programs; libc6-dev
 # supplies the headers/crt objects clang needs at link time. libssl-dev is

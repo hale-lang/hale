@@ -44,7 +44,7 @@ Each row in `record_rows` contains:
 hale dna record-rows
 ```
 
-The record's `<identity>` is the SHA-256 digest of its first row, `record.genesis {genome, nonce}`, which combines the repository's root commit with a random nonce (`hale habitat graft` appends `record.genesis` followed by `record.key {key}`, the record's Ed25519 public key). Both the PostgreSQL schema and the NATS JetStream prefix are named `dna_<identity>`.
+The record's `<identity>` is the SHA-256 digest of its first row, `record.genesis {genome, nonce}`, which combines the repository's root commit with a random nonce (`hale habitat graft` appends `record.genesis` followed by `record.key {key, hybrid}`: the record's Ed25519 public key and its Ed25519 + ML-DSA-65 composite key, whose Ed25519 half is `key`). The organism's own rows are signed with the composite key (`hybrid:<ed25519 hex>.<ml-dsa-65 hex>`). A record born before the composite key keeps its `ed25519:` rows, which verify forever; `hale dna upgrade` appends the `record.key` row that declares its composite key, signed by its Ed25519 key, and from that row on an `ed25519:` row of the organism's is refused. A declaration counts only when the record's own key signed it: an unsigned one, a person's, or one signed by another key changes nothing. The record's card is signed twice (`ed25519:` and the composite), so a peer on an older toolchain can still connect, and an envelope to a peer is signed with the composite once that peer has shown its composite key, and twice until then. Both the PostgreSQL schema and the NATS JetStream prefix are named `dna_<identity>`.
 
 `hale habitat graft` pins this identity in `hale.toml`:
 

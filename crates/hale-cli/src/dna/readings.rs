@@ -825,11 +825,14 @@ pub(super) fn grafana_user(user_spec: &str, uid: u32, gid: u32) -> String {
 /// (the face reaches it on the loopback, and nothing is published), on
 /// `port`, served under `/grafana/` of the face at `face_url`, trusting
 /// `header` for the person's name. `user_spec` is its user (`grafana_user`).
-pub(super) fn grafana_service(hab_dir: &str, port: u16, face_url: &str, header: &str, user_spec: &str) -> String {
+pub(super) fn grafana_service(hab_dir: &str, port: u16, face_url: &str, header: &str, user_spec: &str) -> Result<String, String> {
     // drawn at every `up`: Grafana takes it only when it makes its
-    // database, and no one signs in with it (the login form is off)
-    let mut bytes = [0u8; 16];
-    let admin_password = if getrandom(&mut bytes).is_ok() { bytes.iter().map(|b| format!("{b:02x}")).collect::<String>() } else { format!("{:x}", std::process::id() as u64 * 0x9e37_79b9) };
+    // database, and no one signs in with it (the login form is off). With
+    // no randomness there is no password: the service is not written,
+    // rather than given one a process id could predict.
+    let mut bytes = [0u8; 32];
+    getrandom(&mut bytes).map_err(|e| format!("grafana's admin password could not be drawn ({e}); refusing to write the service with a predictable one"))?;
+    let admin_password = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let mut s = String::from("  grafana:\n");
     s.push_str(&format!("    image: \"{GRAFANA_IMAGE}\"\n"));
     s.push_str(&super::compose_labels("habitat", "grafana"));
@@ -880,7 +883,7 @@ pub(super) fn grafana_service(hab_dir: &str, port: u16, face_url: &str, header: 
     s.push_str(&format!(
         "    volumes:\n      - \"{hab_dir}/grafana/provisioning:/etc/grafana/provisioning:ro\"\n      - \"{hab_dir}/grafana/data:/var/lib/grafana\"\n    mem_limit: {GRAFANA_MEM_LIMIT}\n    restart: {restart}\n"
     ));
-    s
+    Ok(s)
 }
 
 /// What the face is told of Grafana: its port and header, and, when it runs
@@ -951,7 +954,11 @@ mod tests {
 
     #[test]
     fn grafana_trusts_the_header_from_the_loopback_only_and_is_never_published() {
-        let s = grafana_service("/h", 8805, "http://10.0.0.5:8800/", "X-Hale-Grafana-00", "");
+        let s = grafana_service("/h", 8805, "http://10.0.0.5:8800/", "X-Hale-Grafana-00", "").expect("urandom");
+        let pw = |s: &str| s.lines().find_map(|l| l.trim().strip_prefix("GF_SECURITY_ADMIN_PASSWORD: \"")).map(|v| v.trim_end_matches('"').to_string()).expect("an admin password");
+        let (a, b) = (pw(&s), pw(&grafana_service("/h", 8805, "http://10.0.0.5:8800/", "X-Hale-Grafana-00", "").expect("urandom")));
+        assert!(a.len() == 64 && a.bytes().all(|c| c.is_ascii_hexdigit()), "32 random bytes, hex: {a}");
+        assert_ne!(a, b, "drawn afresh at every render, never derived from the process");
         assert!(s.contains("network_mode: \"service:face\""));
         assert!(s.contains("GF_SERVER_HTTP_ADDR: \"127.0.0.1\""));
         assert!(s.contains("GF_SERVER_ROOT_URL: \"http://10.0.0.5:8800/grafana/\""));
@@ -999,14 +1006,14 @@ mod tests {
         assert_eq!(grafana_user(linux, 1000, 1000), linux, "the face's own user, as before");
         let mac = grafana_user("", 501, 20);
         assert_eq!(mac, "    user: \"501:20\"\n");
-        let s = grafana_service("/Users/p/.local/share/hale/habitat/local", 8805, "http://127.0.0.1:8800/", "X-Hale-Grafana-00", &mac);
+        let s = grafana_service("/Users/p/.local/share/hale/habitat/local", 8805, "http://127.0.0.1:8800/", "X-Hale-Grafana-00", &mac).expect("urandom");
         assert!(s.contains("    user: \"501:20\"\n"), "{s}");
         assert!(s.contains("      - \"/Users/p/.local/share/hale/habitat/local/grafana/data:/var/lib/grafana\"\n"), "{s}");
     }
 
     #[test]
     fn grafana_is_capped_and_trimmed() {
-        let s = grafana_service("/h", 8805, "http://127.0.0.1:8800/", "X-Hale-Grafana-00", "");
+        let s = grafana_service("/h", 8805, "http://127.0.0.1:8800/", "X-Hale-Grafana-00", "").expect("urandom");
         assert!(s.contains("      GOMEMLIMIT: \"200MiB\"\n"), "{s}");
         assert!(s.contains("    mem_limit: 384m\n"), "{s}");
         assert!(s.contains("GF_PLUGINS_PREINSTALL_DISABLED: \"true\""));

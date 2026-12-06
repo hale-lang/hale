@@ -392,6 +392,7 @@ Every event row contains a `kind`, `entity`, `body`, and `author`. In Postgres m
 | `receipt.held` / `receipt.hold_released` | `ledger` | Retention hold preventing redaction of a receipt digest, and its release. |
 | `receipt.redacted` | `ledger` | Permanent erasure of a receipt body while retaining its digest and policy note. |
 | `connection.proposed` / `connection.closed` | `record` | Proposal to connect to an external record (`hale dna connect`), and connection closure (`hale dna disconnect`). |
+| `connection.peer_key` | `record` | The peer took up its composite key: the connection holds it from then on, and envelopes to that peer are signed with the composite alone (`hale dna handoff accept`, `hale dna handoff sync`). |
 | `handoff.published` / `handoff.refused` | `ledger` | Fact published across a connection (`hale dna handoff`), or refusal reason. |
 | `handoff.received` | `ledger` | Incoming handoff envelope in the receiving record's exchange inbox. |
 | `handoff.accepted` / `handoff.accepted_by_peer` | `ledger` | Acceptance of a received handoff locally, and confirmation synced back to the origin record. |

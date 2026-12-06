@@ -48,7 +48,7 @@ hale --help
 > [!IMPORTANT]
 > Keep all extracted files (`hale`, `libhale_ts_shim.a`, and any bundled macOS dylibs) in the **same directory**. The compiler looks for `libhale_ts_shim.a` alongside its own executable when linking `std::ts` programs.
 
-The prebuilt `hale` binary statically links LLVM 18; you do not need LLVM installed to run the prebuilt compiler. (Intel macOS does not have a prebuilt archive—use [Build from Source](#3-build-from-source) below.)
+The prebuilt `hale` binary statically links LLVM 18; you do not need LLVM installed to run the prebuilt compiler. The Linux archives also link OpenSSL 3.5 statically for the compiler's own TLS (`hale api import` of an `https://` URL), so it does not depend on the OpenSSL your machine has; they ask for glibc 2.39 or later (Ubuntu 24.04, Debian 13). The macOS archive carries Homebrew's `openssl@3` (3.5 or later) beside the binary. (Intel macOS does not have a prebuilt archive—use [Build from Source](#3-build-from-source) below.)
 
 ---
 
@@ -61,6 +61,8 @@ When you run `hale build` or `hale run`, the compiler emits native object code, 
 | **Ubuntu / Debian** | `clang`, `libssl-dev`, `zlib1g-dev` (`lld` optional for faster linking / LTO / WASM) | `sudo apt install clang lld libssl-dev zlib1g-dev` |
 | **Fedora / RHEL** | `clang`, `lld`, `openssl-devel`, `zlib-devel` | `sudo dnf install clang lld openssl-devel zlib-devel` |
 | **macOS (Homebrew)** | Xcode Command Line Tools (`clang`) + `openssl@3` | `brew install openssl@3` |
+
+A program links OpenSSL (the system's `libssl` on Linux; Homebrew's `openssl@3`, statically, on macOS), and the OpenSSL it runs with decides whether `std::io::tls` offers hybrid post-quantum key exchange (`X25519MLKEM768`): OpenSSL 3.5 or later has it (Ubuntu 26.04, Debian 13, Homebrew's `openssl@3`, the toolchain image `ghcr.io/hale-lang/hale`); Ubuntu 24.04 and Debian 12 ship 3.0, and `hale build` there warns that the default falls back to X25519 and P-256 ([TLS Options and Post-Quantum Key Exchange](../everyday/sockets.md#tls-options-and-post-quantum-key-exchange)).
 
 > **Debian/Ubuntu note:** Ensure the binary named `clang` is on your `PATH` (installing `clang-18` alone only provides `/usr/bin/clang-18`; install the `clang` wrapper package as well).
 
@@ -111,7 +113,7 @@ The compiled binary is placed at `target/release/hale` (with `libhale_ts_shim.a`
 
 ### Containerized Release Build
 
-To build a self-contained Linux `x86_64` tarball inside a pinned Ubuntu 24.04 + LLVM 18 container:
+To build a self-contained Linux `x86_64` tarball inside a pinned Ubuntu 26.04 + LLVM 18 container, with OpenSSL 3.5 linked statically as the published archives have it (this one asks for glibc 2.43, the container's; the published archives are built on Ubuntu 24.04):
 
 ```sh
 docker compose -f release/docker-compose.yml run --rm build

@@ -1890,12 +1890,22 @@ claim a message will arrive, and a signature never claims the code is
 good. Out of scope, deliberately: a compromised builder, a malicious
 compiler, runtime memory tampering.
 
-The scheme is **ES256** (ECDSA P-256 over SHA-256), because the
-system already speaks it: it is `std::crypto`'s signature suite,
-OpenSSL-backed in the runtime, PEM keys, raw `r‖s` 64-byte
-signatures. One algorithm end to end means a Hale program — a
+Two schemes, each one `std::crypto` also speaks, so a Hale program — a
 supervisor, a deploy gate — verifies the same signature with the
-language's own stdlib.
+language's own stdlib:
+
+- **ML-DSA-65** (FIPS 204, pure, hedged), the default for a new key. A
+  signature is `ML-DSA.Sign` under the § 5.2 context string
+  **`hale fleet v1`** (13 bytes, ASCII), 3309 bytes. A Hale verifier
+  calls `std::crypto::mldsa::verify(ParamSet::D65, pk, rows,
+  std::bytes::from_string("hale fleet v1"), sig)` with the raw
+  1952-byte key. The CLI compiles the same vendored PQClean sources
+  the runtime links for `std::crypto::mldsa`
+  (spec/crypto.md § ML-DSA), not OpenSSL's.
+- **ES256** (ECDSA P-256 over SHA-256), OpenSSL's: raw `r‖s` 64-byte
+  signatures, `std::crypto::ecdsa_p256_verify`. Existing keys and
+  signatures keep verifying; `hale fleet keygen --alg es256` still
+  makes one.
 
 A signature covers the fleet's `deployment` rows: the **exact bytes**
 `hale fleet export <seed>` writes — each instance's seed, host and
@@ -1903,11 +1913,30 @@ component shape hash, the derived routes, the claims. That is sound
 because the rows re-derive byte for byte from the same source, and a
 component whose model changes moves its shape hash. Nothing signs a
 digest. The signature lives beside the fleet seed's source, in
-`fleet.sig`, one line, `es256:<128 hex>`; an unknown prefix is a
-refusal, not a skip.
+`fleet.sig`, one line: `mldsa65:<6618 hex>` or `es256:<128 hex>`. The
+prefix names the algorithm, and a signature is checked only against
+the trusted keys of its own algorithm: an `mldsa65:` signature is
+never tried against an EC key, nor an `es256:` one against an ML-DSA
+key, and a trust set with no key of the signature's algorithm refuses
+it as such. An unknown prefix is a refusal, not a skip.
+
+Key files are the standard encodings, so other tools (OpenSSL 3.5 and
+later among them) read them:
+
+| Key | File | Encoding |
+|---|---|---|
+| ML-DSA-65 private | `<prefix>.pem`, 0600 | PKCS#8 `PRIVATE KEY` PEM, algorithm `id-ml-dsa-65` (2.16.840.1.101.3.4.3.18, no parameters), the private key the 32-byte seed ξ in RFC 9881's `seed` form (`[0]`); the only ML-DSA private form `sign` reads |
+| ML-DSA-65 public | `<prefix>.pub.pem` | SPKI `PUBLIC KEY` PEM, the same algorithm, the 1952-byte key as the BIT STRING |
+| ES256 private | `<prefix>.pem`, 0600 | PKCS#8 (or SEC1) PEM, P-256 |
+| ES256 public | `<prefix>.pub.pem` | SPKI PEM |
+
+`sign` takes its algorithm from the key file; `--trust` takes either
+kind of public key, and one trust set may hold both. A key's id is the
+first 8 bytes of SHA-256 over its SPKI DER, hex, for either kind.
 
 ```sh
-hale fleet keygen ops                     # ops.pem (0600) + ops.pub.pem
+hale fleet keygen ops                     # ops.pem (0600) + ops.pub.pem, ML-DSA-65
+hale fleet keygen legacy --alg es256      # an ES256 pair
 hale fleet sign fleets/prod --key ops.pem # fleets/prod/fleet.sig
 hale fleet check fleets/prod --trust ops.pub.pem
 ```

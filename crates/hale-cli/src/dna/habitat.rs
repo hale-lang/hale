@@ -3482,7 +3482,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
         // as the person wherever it runs: it writes its database in the
         // habitat's directory (on macOS the face has no user of its own)
         let grafana_user = readings::grafana_user(&user_spec, unsafe { libc::geteuid() }, unsafe { libc::getegid() });
-        services_block.push_str(&readings::grafana_service(&hab_dir, *port, &face_url, header, &grafana_user));
+        services_block.push_str(&readings::grafana_service(&hab_dir, *port, &face_url, header, &grafana_user)?);
     }
 
     let compose_path = dir.join("compose.yaml");

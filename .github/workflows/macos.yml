@@ -294,7 +294,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/hale/sysroot/aarch64-unknown-linux-gnu
-          key: sysroot-aarch64-unknown-linux-gnu-macos14-${{ hashFiles('scripts/target-sysroot.sh', 'crates/hale-ts-shim/Cargo.toml', 'crates/hale-codegen/runtime/lotus_treesitter.rs', 'Cargo.lock') }}
+          key: sysroot-aarch64-unknown-linux-gnu-macos14-${{ hashFiles('scripts/target-sysroot.sh', 'scripts/openssl-static.sh', 'crates/hale-ts-shim/Cargo.toml', 'crates/hale-codegen/runtime/lotus_treesitter.rs', 'Cargo.lock') }}
 
       - name: (g) GH #970 — a Mac builds a Linux binary
         # The Mac→Linux half of the cross story: zig as the cross C

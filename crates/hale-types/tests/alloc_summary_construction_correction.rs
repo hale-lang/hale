@@ -326,11 +326,14 @@ fn own_scope_let_block_scope_test() {
             // 545 since `std::io::tcp::Stream` sends through a TLS session
             // it carries (`__tls_send`, a TLS server's connections); 546
             // since it reads through it too, saying how the read ended
-            // (`__tls_recv`, #2312 review)
+            // (`__tls_recv`, #2312 review); 555 since `std::secret::Credential`
+            // signs with the Ed25519 + ML-DSA-65 composite (`sign_hybrid`,
+            // `hybrid_public`, its seed helper, and the composite's six
+            // framing fns in `crypto.hl`)
             changed_lines(&stable_dump(&old.render()), &stable_dump(&now.render())),
             [
-                "- # 546 fns, 32 entry points, 132 invoked-unboundedly",
-                "+ # 546 fns, 32 entry points, 131 invoked-unboundedly",
+                "- # 555 fns, 32 entry points, 132 invoked-unboundedly",
+                "+ # 555 fns, 32 entry points, 131 invoked-unboundedly",
                 "- call  count loop_depth=0 result=local",
                 "+ call  <unresolved: count> loop_depth=0 result=local",
                 "- call  count loop_depth=0 result=local",
@@ -1451,13 +1454,13 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // could not be written, and replacing itself whole
                 // GH #2274: HostAuthority's one site moved here from
                 // dna/organization_runtime
-                "dna__core: 582",
+                "dna__core: 589",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'
                 // loops make and keep within an iteration
                 // (`forgejo_healthy`'s poll, `append_lines`' row)
-                "dna__host: 817",
+                "dna__host: 822",
                 "dna__operations: 266",
                 "the stdlib's copy: 1",
             ])
