@@ -87,7 +87,9 @@ main locus App {
         let deadline = std::time::now() + dna::wait_secs(20);
         while len(self.lost) == 0 && std::time::now() <= deadline {
             std::time::sleep(50ms);
-            self.silent.audit();
+            // the violation reaches the owner's `on_failure`; the call's own
+            // failure (pond's audit is fallible) adds nothing to it
+            self.silent.audit() or discard;
         }
         std::test::assert(
             std::str::contains(self.lost, "unacknowledged after 200 ms"),

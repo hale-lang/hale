@@ -10,10 +10,11 @@
 // against the RFC 7677 vector — same pattern as wire.hl and its
 // offline test.
 //
-// Scope: SCRAM-SHA-256 WITHOUT channel binding (gs2 header "n,,",
-// c=biws). We never advertise "y"/-PLUS — that is a mandatory reject
-// per RFC 5802 §6 and tls-server-end-point binding needs a cert
-// digest Hale does not expose. Passwords are treated as raw UTF-8
+// Scope: SCRAM-SHA-256 (gs2 header "n,,", c=biws), and, when the caller
+// asks (PgConn's `channel_binding`; the decision is wire.hl's
+// scram_binding), "y,," or SCRAM-SHA-256-PLUS with tls-server-end-point
+// channel binding (RFC 5929), the server certificate's SHA-256
+// (std::io::tls::peer_cert_sha256): compute_client_final_bound. Passwords are treated as raw UTF-8
 // bytes (no SASLprep normalization); callers use ASCII passwords.
 //
 // !! BytesBuilder rule (hale arena bug daydream-dhu): any builder
@@ -112,6 +113,41 @@ fn compute_client_final(@secret password: String, client_first_bare: String,
         };
     }
 
+// compute_client_final_bound — compute_client_final with the channel
+// (RFC 5802 §7, RFC 5929): c= is base64(gs2 || cbind_data), "biws" for
+// "n,," and no data; SCRAM-SHA-256-PLUS sends "p=tls-server-end-point,,"
+// and the server certificate's hash. The password reaches only
+// salted_password, in the statement that names it; everything after is
+// derived from SaltedPassword, as in compute_client_final, whose reviewed
+// body is left as it is.
+fn compute_client_final_bound(@secret password: String, client_first_bare: String,
+    server_first: String, gs2: String, cbind_data: Bytes) -> ScramClientFinal {
+        let sf = parse_server_first(server_first);
+        if !sf.ok {
+            return ScramClientFinal { ok: false, err: "malformed server-first-message" };
+        }
+        let want_nonce = scram_field_after(client_first_bare, "r=");
+        if !std::str::starts_with(sf.nonce, want_nonce) || len(sf.nonce) <= len(want_nonce) {
+            return ScramClientFinal { ok: false,
+                err: "nonce mismatch: server r= does not extend the client nonce" };
+        }
+        let salted = salted_password(password, std::text::base64::decode(sf.salt_b64), sf.iters);
+        let cb = std::bytes::BytesBuilder { initial_cap: len(gs2) + len(cbind_data) };
+        cb.append_str(gs2);
+        cb.append(cbind_data);
+        let client_key = std::crypto::hmac_sha256(salted, std::bytes::from_string("Client Key"));
+        let stored_key = std::crypto::sha256(client_key);
+        let cfmwp = "c=" + std::text::base64::encode(cb.snapshot() or raise) + ",r=" + sf.nonce;
+        let auth_b = std::bytes::from_string(client_first_bare + "," + server_first + "," + cfmwp);
+        let client_proof = scram_xor(client_key, std::crypto::hmac_sha256(stored_key, auth_b));
+        let server_key = std::crypto::hmac_sha256(salted, std::bytes::from_string("Server Key"));
+        return ScramClientFinal {
+            client_final: cfmwp + ",p=" + std::text::base64::encode(client_proof),
+            server_sig_b64: std::text::base64::encode(std::crypto::hmac_sha256(server_key, auth_b)),
+            ok: true,
+        };
+    }
+
 // parse_server_first — pull r= / s= / i= out of the
 // server-first-message "r=<nonce>,s=<salt>,i=<iters>". Each field is
 // anchored so a base64 salt containing padding never fools the split;
@@ -176,6 +212,15 @@ fn make_client_first_bare(username: String, nonce: String) -> String {
 // gs2_header — channel-binding-absent GS2 header. base64("n,,") =
 // "biws", the fixed c= value used in the client-final-message.
 fn gs2_header() -> String { return "n,,"; }
+
+// gs2_header_for — the gs2 header for a binding decision (wire.hl
+// scram_binding): "p=tls-server-end-point,," when the channel is bound,
+// "y,," when it could be but the server did not offer it, else "n,,".
+fn gs2_header_for(binding: String) -> String {
+    if binding == "plus" { return "p=tls-server-end-point,,"; }
+    if binding == "y" { return "y,,"; }
+    return "n,,";
+}
 
 // client_nonce — 18 random bytes, base64url (printable, comma-free,
 // per RFC 5802 nonce constraints). Returns "" if the CSPRNG fails, so

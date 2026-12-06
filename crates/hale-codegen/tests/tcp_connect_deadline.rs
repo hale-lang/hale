@@ -518,7 +518,8 @@ fn the_http_client_timeout_bounds_a_held_response_and_its_retries() {
 /// pond's `NatsClient.open_as` dialed with `std::io::tcp::connect`,
 /// ignoring the client's `timeout`, so a blackholed host blocked its
 /// caller for the kernel's ~2 min of SYN retransmits. It dials with
-/// `connect_within(…, timeout)` now, and `last_error` names the timeout.
+/// `connect_within(…, timeout)` now, and `last_error` names the timeout
+/// (`connect: tcp to <host>:<port>: timeout`, as pond writes it).
 #[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "the full-accept-queue blackhole is Linux's SYN-drop contract")]
 fn the_nats_client_dial_ends_at_its_timeout() {
@@ -555,7 +556,7 @@ fn main() {{
     let took = ms(&stdout, "open");
     assert!((280..1500).contains(&took), "the dial must end at the client's timeout; took {took} ms: {stdout}");
     let line = stdout.lines().find(|l| l.starts_with("error ")).expect("error line");
-    assert!(line.contains("connect: tcp to 127.0.0.1:") && line.contains("timeout: no connection within 300 ms"), "{line:?}");
+    assert!(line.contains("connect: tcp to 127.0.0.1:") && line.ends_with(": timeout"), "{line:?}");
 }
 
 /// A peer that accepts a large request a slice at a time — 64 KiB every

@@ -300,7 +300,7 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
     ("crates/hale-codegen/tests/fixtures/examples/docs-server", 1),
     ("crates/hale-codegen/tests/fixtures/examples/http-hello", 1),
     ("dna/oidc", 34),
-    ("dna/reflexes", 68),
+    ("dna/reflexes", 86),
     ("tests/hale/api_big_reply_test.hl", 2),
     // GH #2228: five calls on an element of an array of loci
     // (`self.cs[0].bump()`, `ls[k].bump()`), whose type only the check
@@ -566,7 +566,7 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        4850,
+        4853,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -997,7 +997,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5941,
+        5962,
         139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1173,7 +1173,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 86),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3203),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3210),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1603,6 +1603,7 @@ fn verdict_changes() {
             "__lib_dna__core___memory_store__dsn_param StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___memory_store__parse_dsn StructLit(\"__lib_dna__core___memory_store__Dsn\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__parse_dsn StructLit(\"__lib_dna__core___memory_store__Dsn\") #2 InvokedUnboundedly",
+            "__lib_dna__core___memory_store__pq_tls StructLit(\"std::io::tls::Options\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_store__schema_for StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___models__digest_of StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___models__model_key_slot StringConcat #1 InvokedUnboundedly",
@@ -1805,10 +1806,15 @@ fn verdict_changes() {
             "__lib_dna__core__pond__pq___pq__PgConn::exec_params StructLit(\"db::ExecResult\") #1 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::exec_params StructLit(\"db::ExecResult\") #2 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::open StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core__pond__pq___pq__PgConn::open StringConcat #3 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::open StructLit(\"db::DbError\") #1 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::open StructLit(\"db::DbError\") #2 InvokedUnboundedly",
+            "__lib_dna__core__pond__pq___pq__PgConn::open StructLit(\"db::DbError\") #3 InvokedUnboundedly",
+            "__lib_dna__core__pond__pq___pq__PgConn::open StructLit(\"db::DbError\") #4 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::open StructLit(\"db::Status\") #1 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::open StructLit(\"db::Status\") #2 InvokedUnboundedly",
+            "__lib_dna__core__pond__pq___pq__PgConn::open StructLit(\"db::Status\") #3 InvokedUnboundedly",
+            "__lib_dna__core__pond__pq___pq__PgConn::open StructLit(\"db::Status\") #4 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::query_one StructLit(\"db::DbError\") #1 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::query_one StructLit(\"db::DbError\") #2 InvokedUnboundedly",
             "__lib_dna__core__pond__pq___pq__PgConn::query_one StructLit(\"db::Row\") #1 InvokedUnboundedly",
@@ -1816,6 +1822,7 @@ fn verdict_changes() {
             "__lib_dna__core__pond__pq___pq__PgConn::query_one StructLit(\"db::Row\") #3 InvokedUnboundedly",
             "__lib_dna__core__pond__realtime__nats___client__NatsClient::fail_with StructLit(\"__lib_dna__core__pond__realtime__nats___types__NatsError\") #1 InvokedUnboundedly",
             "__lib_dna__core__pond__realtime__nats___jetstream__js_error_of StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core__pond__realtime__nats___jetstream__js_refused StructLit(\"__lib_dna__core__pond__realtime__nats___types__NatsError\") #1 InvokedUnboundedly",
             "__lib_dna__host___connections__admission_refusal_under StringConcat #1 InvokedUnboundedly",
             "__lib_dna__host___connections__admission_refusal_under StringConcat #5 InvokedUnboundedly",
             "__lib_dna__host___connections__admission_refusal_under StringConcat #8 InvokedUnboundedly",
@@ -2931,7 +2938,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5612,
+        5633,
         139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3130,7 +3137,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/operations",
-        3401,
+        3404,
         138,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3189,7 +3196,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/organization_runtime",
-        3445,
+        3448,
         138,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3244,7 +3251,7 @@ fn verdict_changes() {
     // loci; 139 more call lines name what they call, 137 inserts are listed.
     pinned_with_inserts(
         "dna/ui",
-        2201,
+        2204,
         137,
         &[
             "__lib_dna__core___knowledge__url_encode",
@@ -3508,7 +3515,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/core",
-        2160,
+        2163,
         137,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3527,7 +3534,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
-        2227,
+        2248,
         137,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3546,7 +3553,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organization_source",
-        2233,
+        2236,
         137,
         &[
             "__lib_dna__core___memory_record__MemoryRecord::identity",

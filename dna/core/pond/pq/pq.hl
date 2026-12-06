@@ -84,11 +84,19 @@ locus PgConn {
         // free. Validated at open(); an unknown value is rejected.
         sslmode: String = "prefer";
 
-        // sslrootcert — a PEM file of the certificates the server is
-        // verified against (libpq's `sslrootcert`), in place of the system
-        // trust store: a habitat's servers present leaves of the habitat's
-        // own CA. "" = the system's. Read only when TLS is negotiated.
-        sslrootcert: String = "";
+        // tls_options — the TLS the upgrade is made with
+        // (std::io::tls::Options): key-exchange groups (hybrid
+        // post-quantum first where the linked OpenSSL has them), minimum
+        // version, `ca_file` (libpq's sslrootcert: verify-full verifies
+        // against it instead of the system store), `client_cert` /
+        // `client_key` (sslcert / sslkey), ALPN. TLS 1.2 at least, as
+        // before.
+        tls_options: std::io::tls::Options = std::io::tls::Options { min_version: "1.2" };
+
+        // channel_binding — "disable" (default) | "prefer" | "require":
+        // SCRAM-SHA-256-PLUS binding the TLS channel (wire.hl
+        // scram_binding). Validated at open().
+        channel_binding: String = "disable";
 
         // connect_timeout_ms — the bound on one dial's TCP connect, in
         // milliseconds (libpq's `connect_timeout`, in its unit of ours).
@@ -148,6 +156,16 @@ locus PgConn {
             return db::Status { ok: false, err: db::DbError { kind: "config",
                 engine_code: 0, detail: "invalid sslmode '" + self.sslmode
                     + "' (want disable|prefer|require|verify-full)" } };
+        }
+        if !is_valid_channel_binding(self.channel_binding) {
+            return db::Status { ok: false, err: db::DbError { kind: "config",
+                engine_code: 0, detail: "invalid channel_binding '" + self.channel_binding
+                    + "' (want disable|prefer|require)" } };
+        }
+        if self.channel_binding == "require" && !sslmode_wants_tls(self.sslmode) {
+            return db::Status { ok: false, err: db::DbError { kind: "config",
+                engine_code: 0,
+                detail: "channel_binding=require needs TLS, and sslmode=disable never asks for it" } };
         }
         let mut attempt = 0;
         let mut last = db::Status {
@@ -293,28 +311,48 @@ locus PgConn {
         }
         let code = sasl_r_code(auth.body);
         if code == 10 { // AuthenticationSASL
-            // A1: verify the server actually advertised plain SCRAM-SHA-256
-            // before starting the exchange. pq speaks only SCRAM-SHA-256 (no
-            // channel binding, never -PLUS). A server offering only
-            // SCRAM-SHA-256-PLUS, or a non-SCRAM mechanism, shares no
-            // mechanism with us — without this check the exchange would send
-            // a SASLInitialResponse hardcoding "SCRAM-SHA-256" and fail with
-            // an opaque auth_failed. Instead fail fast ("unsupported" is in
+            // A1: choose the mechanism the server offered before starting
+            // the exchange. SCRAM-SHA-256-PLUS when channel_binding asks,
+            // the connection is TLS and the server offered it (wire.hl
+            // scram_binding); else plain SCRAM-SHA-256, which the server
+            // must have offered. `require` that cannot be met, or a server
+            // offering neither (a non-SCRAM mechanism, or -PLUS alone with
+            // binding off), fails fast ("unsupported" is in
             // is_fail_fast_kind, so no 8x retry storm) with a clear message
             // naming what the server DID offer.
-            if !sasl_offers_scram_sha256(auth.body, auth.total) {
+            let cert_hash = if self.tls { std::io::tls::peer_cert_sha256(self.sock) } else { b"" };
+            let binding = scram_binding(self.channel_binding, self.tls,
+                sasl_offers(auth.body, auth.total, "SCRAM-SHA-256-PLUS"), len(cert_hash) == 32);
+            if binding == "refuse" {
+                self.connected = false;
+                return db::Status { ok: false, err: db::DbError { kind: "unsupported",
+                    engine_code: 0, detail: "channel_binding=require cannot be met ("
+                        + (
+                            if self.tls {
+                                "the server offered: " + sasl_mechanisms(auth.body, auth.total)
+                            }
+                            else { "the connection is not TLS" }) + ")" } };
+            }
+            if binding != "plus" && !sasl_offers_scram_sha256(auth.body, auth.total) {
                 self.connected = false;
                 return db::Status { ok: false, err: db::DbError { kind: "unsupported",
                     engine_code: 0, detail: "no mutually supported SASL mechanism (server offered: "
                         + sasl_mechanisms(auth.body, auth.total)
-                        + "; pq supports SCRAM-SHA-256)" } };
+                        + "; pq supports SCRAM-SHA-256 and SCRAM-SHA-256-PLUS)" } };
             }
-            let se = self.__sasl_exchange();
+            let se = self.__sasl_exchange(binding, cert_hash);
             if !se.ok {
                 self.connected = false;
                 return db::Status { ok: false, err: db::DbError { kind: se.err_kind,
                     engine_code: 0, detail: se.err_detail } };
             }
+        } else if code == 0 && self.channel_binding == "require" {
+            // authenticated without SCRAM (trust): nothing bound the
+            // channel, which require insists on (libpq fails it alike)
+            self.connected = false;
+            return db::Status { ok: false, err: db::DbError { kind: "unsupported",
+                engine_code: 0,
+                detail: "channel_binding=require, but the server authenticated without SCRAM" } };
         } else if code != 0 { // MD5 (5) etc.
             self.connected = false;
             return db::Status { ok: false, err: db::DbError { kind: "unsupported",
@@ -390,13 +428,15 @@ locus PgConn {
         let outcome = classify_ssl_reply(b, self.sslmode);
         if outcome == "upgrade" {
             let verify = sslmode_verify(self.sslmode);
-            let handle = std::io::tls::upgrade_with(
-                self.sock,
-                self.host,
-                verify,
-                std::io::tls::Options { ca_file: self.sslrootcert },
-            )
-            or __on_upgrade_fail(err);
+            // why the handshake failed, as the runtime says it (a
+            // certificate it could not verify, a TLS group the linked
+            // OpenSSL lacks), carried into the error
+            let mut why = "";
+            let handle = std::io::tls::upgrade_with(self.sock, self.host, verify, self.tls_options)
+            or {
+                why = err.detail;
+                    -1
+            };
             if handle < 0 {
                 // Handshake failed. std::io::tls::upgrade owns its own SSL
                 // cleanup on EVERY failure path and never closes our fd (it
@@ -420,7 +460,8 @@ locus PgConn {
                 self.sock = -1;
                 return db::Status { ok: false, err: db::DbError { kind: "tls",
                     engine_code: 0, detail: "ssl: TLS handshake failed to " + self.host
-                        + " (sslmode=" + self.sslmode + ")" } };
+                        + " (sslmode=" + self.sslmode + ")"
+                        + (if len(why) > 0 { ": " + why } else { "" }) } };
             }
             self.sock = handle;
             self.tls = true;
@@ -456,7 +497,7 @@ locus PgConn {
     // method owns only the message sequencing. Fails CLOSED: any
     // framing error, a rejected password (ErrorResponse 'E'), a nonce
     // that doesn't extend the client's (RFC 5802 §5.1, enforced inside
-    // compute_client_final), or a server-signature mismatch returns
+    // compute_client_final_bound), or a server-signature mismatch returns
     // ok=false with a useful detail.
     //
     // err_kind split (F2): a read failure here (!m2/m3/m4.ok) is always
@@ -466,7 +507,7 @@ locus PgConn {
     // else here (ErrorResponse, a protocol violation, a bad nonce/
     // signature) is definitive and stays "auth_failed", which open()
     // fail-fasts on via is_fail_fast_kind() (wire.hl).
-    fn __sasl_exchange() -> __SaslResult {
+    fn __sasl_exchange(binding: String, cert_hash: Bytes) -> __SaslResult {
         // client-first: gs2 header "n,," + "n=,r=<nonce>". Empty SASL
         // username — postgres authenticates the StartupMessage user.
         let nonce = client_nonce();
@@ -475,7 +516,11 @@ locus PgConn {
                 err_detail: "auth: CSPRNG failed generating SCRAM client nonce" };
         }
         let cfb = make_client_first_bare("", nonce);
-        __send_raw(self.sock, self.tls, build_sasl_initial(gs2_header() + cfb));
+        // the channel bound (SCRAM-SHA-256-PLUS, binding "plus") or not
+        // ("y", "n"): wire.hl scram_binding
+        let gs2 = gs2_header_for(binding);
+        let mechanism = if binding == "plus" { "SCRAM-SHA-256-PLUS" } else { "SCRAM-SHA-256" };
+        __send_raw(self.sock, self.tls, build_sasl_initial_as(mechanism, gs2 + cfb));
 
         // server-first: AuthenticationSASLContinue (code 11).
         let m2 = self.__read_one_msg();
@@ -495,13 +540,16 @@ locus PgConn {
 
         // compute the client-final message + expected server signature.
         let cf = if len(self.vault) > 0 {
-            compute_client_final(
+            compute_client_final_bound(
                 std::secret::Credential { vault: self.vault }.reveal_text(),
                 cfb,
                 server_first,
+                gs2,
+                if binding == "plus" { cert_hash } else { b"" },
             )
         } else {
-            compute_client_final(self.password, cfb, server_first)
+            compute_client_final_bound(self.password, cfb, server_first, gs2,
+                if binding == "plus" { cert_hash } else { b"" })
         };
         if !cf.ok {
             return __SaslResult { ok: false, err_kind: "auth_failed",
@@ -731,13 +779,6 @@ locus PgConn {
 // ===== free-fn helpers (fallible / parsing) =====
 
 fn __on_connect_fail(e: IoError) -> Int {
-    return -1;
-}
-
-// __on_upgrade_fail — `or`-handler for std::io::tls::upgrade. Returns a
-// sentinel -1 so __negotiate_tls can detect the handshake failure and
-// tear down the (still caller-owned) fd itself.
-fn __on_upgrade_fail(e: IoError) -> Int {
     return -1;
 }
 

@@ -1448,8 +1448,16 @@ fn pq_conn(d: Dsn) -> pq::PgConn {
         vault: d.vault,
         database: d.database,
         sslmode: d.sslmode,
-        sslrootcert: d.sslrootcert,
+        tls_options: pq_tls(d.sslrootcert),
     };
+}
+
+// The TLS a connection to a DSN's server is made with: pond's default
+// (TLS 1.2 at least) verifying the server against the DSN's
+// `sslrootcert` ("" = the system's trust store) when its sslmode is
+// verify-full, as libpq reads it.
+fn pq_tls(ca: String) -> std::io::tls::Options {
+    return std::io::tls::Options { min_version: "1.2", ca_file: ca };
 }
 
 // The schema a record's projections live in (GH #613): `dna_<identity>`,

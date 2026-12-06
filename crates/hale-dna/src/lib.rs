@@ -326,6 +326,8 @@ pub const POND_FILES: &[EmbeddedFile] = at![
     "dna/core/pond/realtime/nats/jetstream.hl",
     "dna/core/pond/realtime/nats/log.hl",
     "dna/core/pond/realtime/nats/proto.hl",
+    "dna/core/pond/realtime/nats/pull.hl",
+    "dna/core/pond/realtime/nats/state.hl",
     "dna/core/pond/realtime/nats/types.hl",
 ];
 
