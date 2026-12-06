@@ -60,7 +60,7 @@ namespace or spec file cannot land without a tier.
 | `std::io::stdin` | stable |  |
 | `std::io::stdout` | stable |  |
 | `std::io::tcp` | stable |  |
-| `std::io::tls` | stable |  |
+| `std::io::tls` | stable | experimental: `connect_with`, `connect_within_with`, `upgrade_with`, `peer_cert_sha256`, `alpn_selected`. the options record and the calls that take one or read the peer are new (post-quantum key exchange groups) |
 | `std::io::udp` | stable |  |
 | `std::io::unix` | stable |  |
 | `std::json` | stable |  |

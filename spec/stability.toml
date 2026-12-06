@@ -65,7 +65,13 @@ schema = 1
 "std::io::stdin" = { tier = "stable" }
 "std::io::stdout" = { tier = "stable" }
 "std::io::tcp" = { tier = "stable" }
-"std::io::tls" = { tier = "stable" }
+"std::io::tls" = { tier = "stable", experimental_fns = [
+    "connect_with",
+    "connect_within_with",
+    "upgrade_with",
+    "peer_cert_sha256",
+    "alpn_selected",
+], why = "the options record and the calls that take one or read the peer are new (post-quantum key exchange groups)" }
 "std::io::udp" = { tier = "stable" }
 "std::io::unix" = { tier = "stable" }
 "std::json" = { tier = "stable" }
