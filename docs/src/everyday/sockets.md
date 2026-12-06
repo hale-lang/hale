@@ -107,7 +107,7 @@ println(std::str::from_bytes(resp));
 std::io::tls::close(h);
 ```
 
-`std::io::tls` is **client-side only** (there is no TLS server in the standard library).
+To serve TLS, give the server a `std::io::tls::ServerOptions`: `std::http::Server { tls }` serves HTTPS ([HTTP](http.md#serving-https-tls)), and `std::io::tcp::Listener { tls }` and `std::io::tcp::Connections { tls }` hand their handlers a connection that reads and writes through the TLS session. A server connection's handle (`Accepted.tls`, `Stream.tls`) works with every `std::io::tls` call a client handle does.
 
 ### TLS Options and Post-Quantum Key Exchange
 

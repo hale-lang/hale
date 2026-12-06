@@ -27,7 +27,7 @@ Builtin-only namespaces (no `.hl` in this directory):
 | `std::decimal` | Decimal helpers | codegen (i128 mantissa ops) |
 | `std::compress` / `std::tar` | gzip/deflate, ustar | C (zlib) + codegen |
 | `std::io::fs` / `std::io::stdin` / `std::io::stdout` | filesystem + stdio | C + codegen |
-| `std::io::tls` | TLS client (connect/upgrade/send/recv; `Options` and the calls that take one or read the peer in `io_tls.hl`, appended on demand) | C in `lotus_tls.c` (a client context per distinct options); `io_tls.hl`'s primitives lower through `src/stdlib/crypto.rs`'s Bytes-to-Bytes table |
+| `std::io::tls` | TLS client (connect/upgrade/send/recv; `Options` and the calls that take one or read the peer in `io_tls.hl`, appended on demand) and TLS server (`ServerOptions`, whose handshake the TCP substrate's consumer runs, `io_tcp_serve.hl`; `io_tls.hl` is appended with the substrate) | C in `lotus_tls.c` (a context per distinct options, a server's keyed `role=server`); `io_tls.hl`'s primitives lower through `src/stdlib/crypto.rs`'s Bytes-to-Bytes table |
 | `std::ring` | SPSC ring primitive | C + codegen |
 
 The authoritative name list for *every* namespace — `.hl`-backed

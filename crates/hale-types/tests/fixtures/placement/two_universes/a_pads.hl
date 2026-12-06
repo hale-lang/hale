@@ -1,7 +1,7 @@
 // Two universes, one numeric id (the placement correspondence, § 3
 // case 12). Each `PadN` is two sites (the declaration and the `run`
-// the omitted-run desugar adds) and `pad_odd` one, so the 132 pads and
-// it put `Collider` at seed 0, index 265: the id the stdlib analysis
+// the omitted-run desugar adds), so the 166 pads put `Collider` at
+// seed 0, index 332: the id the stdlib analysis
 // copy, minted alone from seed 0 and index 0, gives `__StdIoUdpReader`.
 // The test asserts the collision before anything else, so a stdlib
 // edit that moves the reader is a red test and a new padding count,
@@ -138,7 +138,40 @@ locus Pad128 { }
 locus Pad129 { }
 locus Pad130 { }
 locus Pad131 { }
-fn pad_odd() { }
+locus Pad132 { }
+locus Pad133 { }
+locus Pad134 { }
+locus Pad135 { }
+locus Pad136 { }
+locus Pad137 { }
+locus Pad138 { }
+locus Pad139 { }
+locus Pad140 { }
+locus Pad141 { }
+locus Pad142 { }
+locus Pad143 { }
+locus Pad144 { }
+locus Pad145 { }
+locus Pad146 { }
+locus Pad147 { }
+locus Pad148 { }
+locus Pad149 { }
+locus Pad150 { }
+locus Pad151 { }
+locus Pad152 { }
+locus Pad153 { }
+locus Pad154 { }
+locus Pad155 { }
+locus Pad156 { }
+locus Pad157 { }
+locus Pad158 { }
+locus Pad159 { }
+locus Pad160 { }
+locus Pad161 { }
+locus Pad162 { }
+locus Pad163 { }
+locus Pad164 { }
+locus Pad165 { }
 
 locus Collider {
     params {

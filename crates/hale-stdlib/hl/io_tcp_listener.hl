@@ -16,12 +16,13 @@ fn __default_on_connection(s: std::io::tcp::Stream) {
     println("__default_on_connection fd=", s.conn_fd);
 }
 
-// Per-connection scope owner. Wraps the accepted fd in a Stream locus
-// literal whose dissolve (= __close_fd) fires when this fn returns, and
-// invokes the user's callback in between: the fn-level dissolve frame
-// (m82) closes each connection as it is served.
-fn __handle_one_connection(conn_fd: Int, on_conn: fn (std::io::tcp::Stream)) {
-    let s = std::io::tcp::Stream { conn_fd: conn_fd };
+// Per-connection scope owner. Wraps the accepted fd (and its TLS session,
+// `tls`, when the Listener serves TLS) in a Stream locus literal whose
+// dissolve (= __close_fd, or the session's close) fires when this fn
+// returns, and invokes the user's callback in between: the fn-level
+// dissolve frame (m82) closes each connection as it is served.
+fn __handle_one_connection(conn_fd: Int, tls: Int, on_conn: fn (std::io::tcp::Stream)) {
+    let s = std::io::tcp::Stream { conn_fd: conn_fd, tls: tls };
     on_conn(s);
 }
 
@@ -33,7 +34,7 @@ locus __StdIoTcpCallback {
         on_connection: fn (std::io::tcp::Stream) = __default_on_connection;
     }
     fn serve(c: __StdIoTcpAccepted) {
-        __handle_one_connection(c.fd, self.on_connection);
+        __handle_one_connection(c.fd, c.tls, self.on_connection);
     }
 }
 
@@ -49,6 +50,11 @@ locus __StdIoTcpCallback {
 /// (`listener`, `host:<bound port>`), for `std::io::tcp::stop(name)`. A
 /// socket it cannot bind is no violation: it accepts nothing. Birth and
 /// dissolve print the address (`__StdIoTcpListener.birth host=… port=…`).
+/// `tls` (a `std::io::tls::ServerOptions`) makes every connection a TLS
+/// server's: the handshake runs where the connection is served, and the
+/// callback's Stream reads and writes through the session. Options that
+/// cannot make a server are, as an unbindable socket is, no violation:
+/// birth prints why and it accepts nothing.
 locus __StdIoTcpListener {
     params {
         host: String = "127.0.0.1";
@@ -65,6 +71,8 @@ locus __StdIoTcpListener {
         on_connection: fn (std::io::tcp::Stream) = __default_on_connection;
         // On an async_io pool, the most connections served at once.
         max_connections: Int = 256;
+        // TLS: the server options; left empty, plaintext
+        tls: __StdIoTlsServerOptions = __StdIoTlsServerOptions { };
         // the name it goes by (its bound address), set at birth
         listener: String = "";
         // the listener's end of the bus, named and armed by birth(); the
@@ -84,6 +92,12 @@ locus __StdIoTcpListener {
             std::io::tcp::__close_fd(self.listen_fd);
         }
         self.listen_fd = std::io::tcp::__listen_socket(self.host, self.port);
+        let refused = __std_io_tls_server_refusal(self.tls);
+        if len(refused) > 0 && self.listen_fd >= 0 {
+            println("__StdIoTcpListener.birth tls refused: ", refused);
+            std::io::tcp::__close_fd(self.listen_fd);
+            self.listen_fd = -1;
+        }
         self.relay.armed = false;
         if self.conns.armed {
             // a rebirth: the consumer a previous birth built leaves its
@@ -107,7 +121,8 @@ locus __StdIoTcpListener {
             self.conns = __StdIoTcpConnections {
                 listener: self.listener,
                 handler: __StdIoTcpCallback { on_connection: self.on_connection },
-                max_connections: self.max_connections
+                max_connections: self.max_connections,
+                tls: self.tls
             };
         }
     }

@@ -89,6 +89,7 @@ fn admitted(src: &str) {
 }
 
 const TCP: &str = "raw TCP sockets don't exist in the browser; use a WebSocket bus adapter (`ws://`) for networking";
+const TLS: &str = "raw TLS isn't available; the browser performs TLS transparently for `wss://` / `https://`";
 const PROCESS: &str = "OS process control (`std::process`) isn't available in the browser";
 
 /// Paired case 1: a call spelled with its stdlib path, refused with the
@@ -129,7 +130,7 @@ fn a_construction_is_refused_at_the_literal_with_its_lifecycle() {
                 37,
                 &format!(
                     "`std::http` is unavailable under {{selector}}: {http} — witness: {take} → `__StdIoTcpConnInline` \
-                     → `birth()` → `std::http::Responder::serve` → `__http_handle_one_conn` → `std::http::write_response`"
+                     → `birth()` → `__tcp_serve_one` → `std::http::Responder::serve` → `__http_handle_one_conn` → `std::http::write_response`"
                 ),
             ),
             (
@@ -138,6 +139,16 @@ fn a_construction_is_refused_at_the_literal_with_its_lifecycle() {
                 &format!(
                     "`std::io::tcp` is unavailable under {{selector}}: {TCP} — witness: `std::io::tcp::Listener` → \
                      `birth()` → `std::io::tcp::__close_fd`"
+                ),
+            ),
+            // #2312: its birth makes its TLS options' context (`tls`, the
+            // consumer's option, empty here but reached all the same)
+            (
+                5,
+                37,
+                &format!(
+                    "`std::io::tls` is unavailable under {{selector}}: {TLS} — witness: `std::io::tcp::Listener` → \
+                     `birth()` → `__std_io_tls_server_refusal` → `std::io::tls::__accept_opts`"
                 ),
             ),
             (5, 37, &format!("`std::time` is unavailable under {{selector}}: {time} — witness: {take} → `std::time::sleep`")),
@@ -160,7 +171,10 @@ fn a_substrate_server_is_refused_at_its_literal() {
     let at: std::collections::BTreeSet<(usize, usize)> = got.iter().map(|(l, c, _)| (*l, *c)).collect();
     assert_eq!(at, [(9, 32)].into_iter().collect(), "every refusal is at the literal: {got:?}");
     let namespaces: Vec<&str> = got.iter().map(|(_, _, m)| m.split('`').nth(1).unwrap_or("")).collect();
-    assert_eq!(namespaces, ["std::http", "std::io::tcp", "std::io::unix", "std::time"], "{got:?}");
+    // `std::io::tls` since #2312: the Server's birth makes its `tls`
+    // options' context (the substrate's own `io_tls.hl` bodies are beyond
+    // the horizon, so that is refused here, at the literal, too)
+    assert_eq!(namespaces, ["std::http", "std::io::tcp", "std::io::tls", "std::io::unix", "std::time"], "{got:?}");
     assert!(got.iter().all(|(_, _, m)| m.contains("witness: `std::http::Server` → `birth()`")), "{got:?}");
     assert_eq!(check(src, None), vec![], "the host admits it");
 }
@@ -171,14 +185,25 @@ fn a_substrate_server_is_refused_at_its_literal() {
 fn a_handle_method_is_refused_at_the_receiver_call() {
     refused_on_wasm32(
         "fn serve(conn: std::io::tcp::Stream) {\n    let _ = conn.recv(64) or \"\";\n}\n\nfn main() { }\n",
-        &[(
-            2,
-            13,
-            &format!(
-                "`std::io::tcp` is unavailable under {{selector}}: {TCP} — witness: `std::io::tcp::Stream::recv` → \
-                 `std::io::tcp::__recv`"
+        &[
+            (
+                2,
+                13,
+                &format!(
+                    "`std::io::tcp` is unavailable under {{selector}}: {TCP} — witness: `std::io::tcp::Stream::recv` → \
+                     `std::io::tcp::__recv`"
+                ),
             ),
-        )],
+            // #2312: a Stream reads through the TLS session it may carry
+            (
+                2,
+                13,
+                &format!(
+                    "`std::io::tls` is unavailable under {{selector}}: {TLS} — witness: `std::io::tcp::Stream::recv` → \
+                     `std::io::tcp::Stream::__tls_recv` → `std::io::tls::__recv_status`"
+                ),
+            ),
+        ],
     );
     admitted("fn serve(conn: std::io::tcp::Stream) { }\n\nfn main() { }\n");
 }
