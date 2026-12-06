@@ -182,6 +182,7 @@ ns std::crypto::lms open_prefixes=[]
   hss_verify pure
   verify pure
 ns std::crypto::aead::xchacha20poly1305 open_prefixes=[]
+  credential_key syscall|block|env|secret_use
   derive_key pure
   keygen syscall|entropy
   open pure
@@ -964,6 +965,7 @@ std::crypto::__x25519_public_key | lookup=crypto@2 | locus=false | effects=pure 
 std::crypto::__xchacha20poly1305_open | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__xchacha20poly1305_open
 std::crypto::__xchacha20poly1305_seal | lookup=crypto@2 | locus=false | effects=pure | sig=(Bytes, Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__xchacha20poly1305_seal
 std::crypto::aead::xchacha20poly1305::Key | lookup=crypto::aead::xchacha20poly1305@4 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
+std::crypto::aead::xchacha20poly1305::credential_key | lookup=crypto::aead::xchacha20poly1305@4 | locus=false | effects=syscall|block|env|secret_use | sig=- | parks=false | holds=true | unknown=- | suggest=credential_key
 std::crypto::aead::xchacha20poly1305::derive_key | lookup=crypto::aead::xchacha20poly1305@4 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=derive_key
 std::crypto::aead::xchacha20poly1305::keygen | lookup=crypto::aead::xchacha20poly1305@4 | locus=false | effects=syscall|entropy | sig=- | parks=false | holds=false | unknown=- | suggest=keygen
 std::crypto::aead::xchacha20poly1305::open | lookup=crypto::aead::xchacha20poly1305@4 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=open

@@ -1002,13 +1002,13 @@ locus S3Cases {
         let am = in_dir(
             self.alpha,
             "env\nHALE_DNA_MEMORY_DSN_OWNER=" + owner
-                + "\nHALE_DNA_RECEIPT_KEY=s3-test-receipt-key\n" + toolchain()
+                + "\n" + toolchain()
                 + "\ndna\nmemory\nmigrate",
         );
         let bm = in_dir(
             self.beta,
             "env\nHALE_DNA_MEMORY_DSN_OWNER=" + owner
-                + "\nHALE_DNA_RECEIPT_KEY=s3-test-receipt-key\n" + toolchain()
+                + "\n" + toolchain()
                 + "\ndna\nmemory\nmigrate",
         );
         std::test::assert(
