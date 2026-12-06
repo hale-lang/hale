@@ -397,8 +397,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        1994,
-        1994,
+        1995,
+        1995,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

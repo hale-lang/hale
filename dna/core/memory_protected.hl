@@ -301,10 +301,16 @@ fn receipt_key_step(c: pq::PgConn, record_id: String) -> String {
     }
     let gone = c.exec("DELETE FROM memory_keys WHERE name = 'receipt'");
     if !gone.ok { return "receipt key: " + gone.err.kind + " " + gone.err.detail; }
-    // a class and its seal go together: a protected body is kept sealed
-    // (`pgp` only until this migration seals it again), a public or
-    // internal one unsealed; an unsealed row an older toolchain kept carries
-    // the column's default and is said as it is
+    return "";
+}
+
+// A class and its seal go together, at every migration whichever way its
+// receipt key was settled (`receipt_key_step`): a protected body is kept
+// sealed (`pgp` only until a migration seals it again), a public or
+// internal one unsealed. An unsealed row an older toolchain kept carries
+// the column's default and is said as it is first. "" when the check
+// stands, else why.
+fn receipt_class_seal_step(c: pq::PgConn) -> String {
     let tied = c.exec(
         "UPDATE protected_receipts SET seal = 'none' WHERE NOT sealed AND seal <> 'none'; "
             + "DO $c$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'protected_receipts_class_seal' AND conrelid = 'protected_receipts'::regclass) THEN "

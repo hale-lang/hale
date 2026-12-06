@@ -796,6 +796,8 @@ fn migrate_on(c: pq::PgConn, record_id: String, owners: String) -> String {
     if !gate.ok { return abort(c, "the ledger's insert function", gate.err); }
     let key = receipt_key_step(c, record_id);
     if len(key) > 0 { let rb = c.exec("ROLLBACK"); return key; }
+    let tied = receipt_class_seal_step(c);
+    if len(tied) > 0 { let rb = c.exec("ROLLBACK"); return tied; }
     let role = spine_role(record_id);
     let made = c.exec(role_sql(role));
     if !made.ok { return abort(c, "role " + role, made.err); }

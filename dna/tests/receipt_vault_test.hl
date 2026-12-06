@@ -69,6 +69,44 @@ fn old_receipt_file(sch: String) -> String {
         + "RETURN true; END $f$";
 }
 
+// A vault served over HTTP that holds the local vault's entries but never a
+// receipt key: `/v1/secret/<name>` from `dir`, 404 for `dna-receipt-*`. It
+// binds a port of its own and writes it to `portfile`.
+const HTTP_VAULT_STUB: String = "import http.server, os, sys
+d, portfile = sys.argv[1], sys.argv[2]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        name = self.path.rsplit('/', 1)[-1]
+        p = os.path.join(d, name)
+        if not self.path.startswith('/v1/secret/') or name.startswith('dna-receipt-') or not os.path.isfile(p):
+            self.send_response(404)
+            self.end_headers()
+            return
+        b = open(p, 'rb').read()
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+    def log_message(self, *a):
+        pass
+s = http.server.HTTPServer(('127.0.0.1', 0), H)
+open(portfile + '.tmp', 'w').write(str(s.server_address[1]))
+os.rename(portfile + '.tmp', portfile)
+s.serve_forever()
+";
+
+// `hale dna memory migrate` in `dir` against a vault served over HTTP that
+// holds no receipt key (`HTTP_VAULT_STUB` over the local vault's entries).
+fn migrate_http_vault(dir: String, owner: String, scratch: String) -> dna::RunResult {
+    let stub = scratch + "/http_vault_stub.py";
+    std::io::fs::write_file(stub, HTTP_VAULT_STUB) or discard;
+    return dna::run_tool(
+        "sh\n-c\ncd \"$1\" && unset HALE_DNA_RECEIPT_KEY && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off; python3 \"$2\" \"$3\" \"$4\" & P=$!; i=0; while [ ! -s \"$4\" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; HALE_VAULT_ADDR=\"http://127.0.0.1:$(cat \"$4\")\" HALE_VAULT_TOKEN=stub HALE_DNA_MEMORY_DSN_OWNER=\"$5\" \"$6\" dna memory migrate; r=$?; kill $P; exit $r\nsh\n"
+            + dir + "\n" + stub + "\n" + std::secret::vault_local_dir() + "\n" + scratch
+            + "/http_vault.port\n" + owner + "\n" + toolchain(),
+    );
+}
+
 // The value of `NAME=` on its own line of `text`.
 fn line_value(text: String, name: String) -> String {
     let at = std::str::index_of(text, name + "=");
@@ -852,6 +890,33 @@ main locus App {
             !mismatched.present
                 && std::str::contains(self.kept2.last_error(), "is not that digest's"),
             "nor a public body that is not its digest's: " + self.kept2.last_error(),
+        );
+        // ---- a vault served over HTTP that holds no receipt key yet: the
+        // migration goes on without it (nothing to seal again), and the
+        // check tying a class to its seal stands all the same
+        std::test::assert_eq_str(
+            dna::unmigrate(owner, record),
+            "",
+            "a fresh memory for the record",
+        );
+        let http = migrate_http_vault(app, owner, scratch);
+        std::test::assert_eq_int(
+            http.code,
+            0,
+            "migrated against a vault served over HTTP with no receipt key: " + http.stdout
+                + http.stderr,
+        );
+        self.owner_conn = dna::Pq { conn: dna::pq_conn(dna::parse_dsn(owner)) };
+        let os7 = self.owner_conn.conn.open();
+        let check = self.owner_conn.conn.query_one(
+            "SELECT count(*) FROM pg_constraint WHERE conname = 'protected_receipts_class_seal' AND conrelid = '"
+                + org + ".protected_receipts'::regclass",
+        );
+        self.owner_conn.conn.close();
+        std::test::assert(
+            os7.ok && dna::trim_nl(check.data) == "1",
+            "the check tying a class to its seal is installed before any receipt key is: "
+                + check.data + check.err.detail,
         );
         std::test::assert_eq_str(
             dna::unmigrate(owner, record),
