@@ -2199,7 +2199,10 @@ OpenSSL 3.0 on a host, Go's crypto/x509, Postgres, a browser (browsers
 refuse Ed25519 certificates; Go and Postgres's OpenSSL before 3.5 refuse
 ML-DSA ones). The post-quantum part of the habitat's TLS is its key
 exchange, not its signatures. `<habitat>/tls/ca.d` holds the same
-certificate under its subject hash, for `SSL_CERT_DIR` (below). `up` prints
+certificate under its subject hash, for `SSL_CERT_DIR` (below), and is
+reconciled against the CA pair every time the CA is read: a pair restored
+from a backup, or a first run stopped before its copies, gets them back,
+and an entry of any other CA is removed. `up` prints
 where the CA is and how to trust it; `hale habitat tls` prints the same.
 
 Each server of an allocation is issued a leaf of the CA when its

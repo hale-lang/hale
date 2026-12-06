@@ -118,6 +118,12 @@ pub(crate) fn ensure_ca(habitat: &Path, name: &str, now: i64) -> Result<(X509, P
         if !cert.public_key().map_err(es)?.public_eq(&key) {
             return Err(format!("{} is not the key of {}: the habitat's CA is damaged (move both away and the next `hale habitat up` makes a new one)", key_path.display(), cert_path.display()));
         }
+        // the trust copies follow the pair that is there: a CA restored
+        // from a backup (only `ca.pem` and `ca.key` copied back), or a
+        // first run stopped between the pair and its copies, leaves
+        // `ca.d` missing or naming another CA, and containers would not
+        // trust the servers this CA's leaves serve
+        write_hashed(habitat, &cert)?;
         return Ok((cert, key, false));
     }
     if cert_path.exists() || key_path.exists() {
@@ -157,12 +163,28 @@ pub(crate) fn ensure_ca(habitat: &Path, name: &str, now: i64) -> Result<(X509, P
 /// `ca.pem` beside it): the directory a container's OpenSSL (and Go) reads
 /// as `SSL_CERT_DIR`, which adds the habitat's CA to the system's without
 /// replacing the system's bundle.
+///
+/// Idempotent, and written only where it differs. A hash entry of any
+/// other CA (one this habitat had before) is removed, so a container
+/// trusts the habitat's current CA alone.
 fn write_hashed(habitat: &Path, cert: &X509) -> Result<(), String> {
     let dir = tls_dir(habitat).join("ca.d");
     make_dir(&dir, 0o755)?;
     let pem = cert.to_pem().map_err(es)?;
-    write_atomic(&dir.join(format!("{:08x}.0", cert.subject_name_hash())), &pem, 0o644)?;
-    write_atomic(&dir.join("ca.pem"), &pem, 0o644)
+    let hashed = format!("{:08x}.0", cert.subject_name_hash());
+    for name in [hashed.as_str(), "ca.pem"] {
+        let p = dir.join(name);
+        if std::fs::read(&p).ok().as_deref() != Some(pem.as_slice()) {
+            write_atomic(&p, &pem, 0o644)?;
+        }
+    }
+    for e in std::fs::read_dir(&dir).map_err(|e| format!("read {}: {e}", dir.display()))?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name != hashed && name.len() == 10 && name.ends_with(".0") && name[..8].bytes().all(|b| b.is_ascii_hexdigit()) {
+            std::fs::remove_file(e.path()).map_err(|err| format!("remove {}: {err}", e.path().display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// What `issue` did: the leaf's serial (hex), when it falls due
@@ -432,6 +454,34 @@ mod tests {
         assert_eq!(std::fs::read(hashed).unwrap(), ca.to_pem().unwrap());
         assert!(ca.signature_algorithm().object().nid() == Nid::ECDSA_WITH_SHA256);
         let _ = std::fs::remove_dir_all(&h);
+    }
+
+    /// A CA restored from a backup (the pair alone), or a first run that
+    /// stopped before its trust copies, gets them back from the pair; a
+    /// hash entry of a CA the habitat had before is removed (#2323 review).
+    #[test]
+    fn the_trust_copies_follow_the_ca_pair() {
+        let first = scratch("restore-a");
+        let (ca, _, _) = ensure_ca(&first, "lab", 1_800_000_000).unwrap();
+        let pem = ca.to_pem().unwrap();
+        let hashed = format!("tls/ca.d/{:08x}.0", ca.subject_name_hash());
+        // a second habitat restores only the pair
+        let restored = scratch("restore-b");
+        std::fs::create_dir_all(restored.join("tls")).unwrap();
+        std::fs::copy(first.join("tls/ca.pem"), restored.join("tls/ca.pem")).unwrap();
+        std::fs::copy(first.join("tls/ca.key"), restored.join("tls/ca.key")).unwrap();
+        // and holds an entry of another CA it once had
+        std::fs::create_dir_all(restored.join("tls/ca.d")).unwrap();
+        std::fs::write(restored.join("tls/ca.d/0badc0de.0"), "another CA").unwrap();
+        for _ in 0..2 {
+            let (again, _, made) = ensure_ca(&restored, "lab", 1_800_000_100).unwrap();
+            assert!(!made && again.to_pem().unwrap() == pem, "the restored CA is kept");
+            assert_eq!(std::fs::read(restored.join("tls/ca.d/ca.pem")).unwrap(), pem);
+            assert_eq!(std::fs::read(restored.join(&hashed)).unwrap(), pem);
+            assert!(!restored.join("tls/ca.d/0badc0de.0").exists(), "another CA's entry is not trusted");
+        }
+        let _ = std::fs::remove_dir_all(&first);
+        let _ = std::fs::remove_dir_all(&restored);
     }
 
     #[test]
