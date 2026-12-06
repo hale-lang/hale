@@ -20,7 +20,7 @@
 //! handshake is dropped at `handshake_timeout` while the server goes on
 //! serving others; options that cannot make a server are the Server's
 //! `tls_failed` violation at birth; and a `Listener`'s callback Stream
-//! speaks TLS.
+//! speaks TLS, its session reading the certificate the client presented.
 
 #![cfg(target_os = "linux")]
 
@@ -78,12 +78,14 @@ main locus App {
 fn main() { App { }; }
 "#;
 
-/// A `Listener` whose callback echoes one read back, over TLS:
-/// `<cert> <key>`, one connection, then it ends.
+/// A `Listener` whose callback echoes one read back over TLS, with the
+/// SHA-256 of the certificate the client presented: `<cert> <key>
+/// <client_ca>`, one connection, then it ends.
 const LISTENER: &str = r#"
 fn echo(s: std::io::tcp::Stream) {
     let got = s.recv(1024) or "";
-    s.send("echo " + got) or discard;
+    let peer = std::hex::encode(std::io::tls::peer_cert_sha256(s.tls));
+    s.send("echo " + got + " peer=" + peer) or discard;
 }
 
 main locus App {
@@ -92,7 +94,11 @@ main locus App {
             port: 0,
             max_accepts: 1,
             on_connection: echo,
-            tls: std::io::tls::ServerOptions { cert_file: std::env::arg(1), key_file: std::env::arg(2) }
+            tls: std::io::tls::ServerOptions {
+                cert_file: std::env::arg(1),
+                key_file: std::env::arg(2),
+                client_ca_file: std::env::arg(3)
+            }
         };
     }
 }
@@ -452,11 +458,19 @@ fn a_listeners_callback_stream_speaks_tls() {
         return;
     }
     let pki = Pki::make();
-    let mut server = Server::start(listener_bin(), &[&pki.path("server.pem"), &pki.path("server.key")]);
+    let ca = pki.path("ca.pem");
+    let mut server = Server::start(listener_bin(), &[&pki.path("server.pem"), &pki.path("server.key"), &ca]);
     let port = server.port.to_string();
-    let got = run(&["echo", &port, &pki.path("ca.pem"), "", "", ""], "/nonexistent/tls-server-no-store.pem");
+    let got = run(
+        &["echo", &port, &ca, &pki.path("client.pem"), &pki.path("client.key"), ""],
+        "/nonexistent/tls-server-no-store.pem",
+    );
     assert_eq!(got["outcome"], "ok", "{got:?}");
-    assert_eq!(got["body"], "echo ping", "{got:?}");
+    // the server reads the certificate the client presented
+    openssl(&pki.dir, &["x509", "-in", "client.pem", "-outform", "DER", "-out", "client.der"]);
+    let der = std::fs::read(pki.dir.join("client.der")).expect("read the DER");
+    let sha: String = openssl::sha::sha256(&der).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(got["body"], format!("echo ping peer={sha}"), "{got:?}");
     // one connection, then the Listener ends
     let deadline = Instant::now() + Duration::from_secs(20);
     while !child::exited(server.child.id()) && Instant::now() < deadline {
