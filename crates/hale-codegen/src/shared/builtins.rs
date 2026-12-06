@@ -4217,7 +4217,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             i64_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // Ed25519 (RFC 8032, Monocypher; `ed25519_runtime`): linked only
+        // Ed25519 (RFC 8032, Monocypher; `monocypher_runtime`): linked only
         // into a program that still calls one of these after the pipeline.
         // declare ptr @lotus_ed25519_public_key(ptr seed)
         self.module.add_function(
@@ -4239,43 +4239,81 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         );
         // ML-KEM (FIPS 203) and ML-DSA (FIPS 204), PQClean (`pqc_runtime`,
         // F.67): linked only into a program that still calls one of these
-        // after the pipeline. The first argument is the parameter set
-        // (512 / 768 / 1024, or 44 / 65 / 87); every result is a Bytes,
-        // empty when an input is refused.
-        // declare ptr @lotus_mlkem_keygen(i64 set, ptr seed64)
+        // after the pipeline. Bytes in, Bytes out: the first argument is
+        // the parameter set's number (512 / 768 / 1024, or 44 / 65 / 87)
+        // as one 64-bit little-endian integer; a result is empty when an
+        // input is refused, and `verify`'s is one byte (1: it verifies).
+        // declare ptr @lotus_mlkem_keygen(ptr set, ptr seed64)
         self.module.add_function(
             "lotus_mlkem_keygen",
-            ptr_t.fn_type(&[i64_t.into(), ptr_t.into()], false),
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // declare ptr @lotus_mlkem_encaps(i64 set, ptr ek, ptr m32)
+        // declare ptr @lotus_mlkem_encaps(ptr set, ptr ek, ptr m32)
         self.module.add_function(
             "lotus_mlkem_encaps",
-            ptr_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into()], false),
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // declare ptr @lotus_mlkem_decaps(i64 set, ptr dk, ptr ct)
+        // declare ptr @lotus_mlkem_decaps(ptr set, ptr dk, ptr ct)
         self.module.add_function(
             "lotus_mlkem_decaps",
-            ptr_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into()], false),
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // declare ptr @lotus_mldsa_keygen(i64 set, ptr seed32)
+        // declare ptr @lotus_mldsa_keygen(ptr set, ptr seed32)
         self.module.add_function(
             "lotus_mldsa_keygen",
-            ptr_t.fn_type(&[i64_t.into(), ptr_t.into()], false),
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // declare ptr @lotus_mldsa_sign(i64 set, ptr sk, ptr msg, ptr ctx, ptr rnd32)
+        // declare ptr @lotus_mldsa_sign(ptr set, ptr sk, ptr msg, ptr ctx, ptr rnd32)
         self.module.add_function(
             "lotus_mldsa_sign",
-            ptr_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
-        // declare i64 @lotus_mldsa_verify(i64 set, ptr pk, ptr msg, ptr ctx, ptr sig)
+        // declare ptr @lotus_mldsa_verify(ptr set, ptr pk, ptr msg, ptr ctx, ptr sig)
         self.module.add_function(
             "lotus_mldsa_verify",
-            i64_t.fn_type(&[i64_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // XChaCha20-Poly1305, BLAKE2b, Argon2id and X25519 (Monocypher;
+        // `monocypher_runtime`, spec/crypto.md): linked only into a
+        // program that still calls one of these after the pipeline. Every
+        // result is a Bytes, empty when an input is refused (`open`'s
+        // first byte is its status).
+        // declare ptr @lotus_aead_xchacha20poly1305_seal(ptr key, ptr nonce, ptr text, ptr ad)
+        self.module.add_function(
+            "lotus_aead_xchacha20poly1305_seal",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_aead_xchacha20poly1305_open(ptr key, ptr nonce, ptr sealed, ptr ad)
+        self.module.add_function(
+            "lotus_aead_xchacha20poly1305_open",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_blake2b(ptr key, ptr msg, ptr size)
+        self.module.add_function(
+            "lotus_blake2b",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_argon2id(ptr pass, ptr salt, ptr key, ptr ad, ptr params)
+        self.module.add_function(
+            "lotus_argon2id",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
+        // declare ptr @lotus_x25519_public_key(ptr secret)
+        self.module.add_function("lotus_x25519_public_key", ptr_t.fn_type(&[ptr_t.into()], false), None);
+        // declare ptr @lotus_x25519(ptr secret, ptr public)
+        self.module.add_function(
+            "lotus_x25519",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
             None,
         );
         // declare ptr @lotus_text_base64_encode(ptr bytes)

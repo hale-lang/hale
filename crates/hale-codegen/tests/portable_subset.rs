@@ -220,6 +220,58 @@ const PROGRAMS: &[(&str, Entry, &str)] = &[
         }
         "#,
     ),
+    // spec/crypto.md's Monocypher primitives, compiled for wasm32 by the
+    // same link (Argon2id's work area from the bundled libc's `malloc`):
+    // an XChaCha20-Poly1305 seal and open, BLAKE2b-512("abc"), RFC 9106's
+    // Argon2id vector and RFC 7748 § 6.1's X25519 secret.
+    (
+        "monocypher_symmetric",
+        Entry::Main,
+        r#"
+        fn fill(v: Int, n: Int) -> Bytes {
+            let mut b = b"";
+            let mut i = 0;
+            while i < n {
+                b = std::bytes::concat(b, std::bytes::from_int(v));
+                i = i + 1;
+            }
+            return b;
+        }
+
+        fn main() {
+            let key = std::crypto::aead::xchacha20poly1305::Key { key: fill(7, 32) };
+            let sealed = std::crypto::aead::xchacha20poly1305::seal(key, fill(9, 24), b"portable", b"ad") or b"";
+            println("sealed=" + std::hex::encode(sealed));
+            let opened = std::crypto::aead::xchacha20poly1305::open(key, fill(9, 24), sealed, b"ad") or b"refused";
+            println("opened=" + std::str::from_bytes(opened));
+            println("blake2b=" + std::hex::encode(std::crypto::blake2b(b"abc")));
+            let tag = std::crypto::argon2id_with(fill(1, 32), fill(2, 16), fill(3, 8), fill(4, 12), 32, 3, 4, 32) or b"";
+            println("argon2id=" + std::hex::encode(tag));
+            let a = std::hex::decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a") or b"";
+            let b = std::hex::decode("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f") or b"";
+            let k = std::crypto::x25519::shared(a, b) or b"";
+            println("x25519=" + std::hex::encode(k));
+        }
+        "#,
+    ),
+    // #2302 review: Argon2id's work area is reused on wasm32, whose `free`
+    // reclaims nothing: 70 checks of 64 MiB in one instance stay within
+    // wasm32's 4 GiB, where an area a call (4.4 GiB) would not.
+    (
+        "monocypher_argon2_reuse",
+        Entry::Main,
+        r#"
+        fn main() {
+            let mut i = 0;
+            let mut tag = b"";
+            while i < 70 {
+                tag = std::crypto::argon2id_with(b"password", b"saltsalt", b"", b"", 65536, 1, 1, 32) or b"";
+                i = i + 1;
+            }
+            println("checks=", i, " tag=" + std::hex::encode(tag));
+        }
+        "#,
+    ),
     (
         "portable_stdlib",
         Entry::Main,
@@ -315,3 +367,30 @@ fn the_portable_subset_prints_the_same_bytes_natively_and_under_node() {
     });
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// #2302 review: on wasm32 a larger Argon2id work area that cannot be had
+/// (one past wasm32's 4 GiB) is that call's refusal, and the area the
+/// module already holds stays for the calls that fit it: the same check
+/// again answers the same tag. Wasm32 only: natively the large area would
+/// be granted (and filled).
+#[test]
+fn argon2id_on_wasm32_keeps_its_area_when_a_larger_one_is_refused() {
+    let missing: Vec<&str> = ["clang", "wasm-ld", "node"].into_iter().filter(|t| tool(t).is_none()).collect();
+    if !missing.is_empty() {
+        eprintln!("SKIP: {} not found", missing.join(", "));
+        return;
+    }
+    let node = tool("node").expect("checked above");
+    let src = r#"
+        fn main() {
+            let first = std::crypto::argon2id_with(b"password", b"saltsalt", b"", b"", 65536, 1, 1, 32) or b"";
+            let larger = std::crypto::argon2id_with(b"password", b"saltsalt", b"", b"", 4190000, 1, 1, 32) or b"refused";
+            let again = std::crypto::argon2id_with(b"password", b"saltsalt", b"", b"", 65536, 1, 1, 32) or b"";
+            println("first=", len(first), " larger=" + std::str::from_bytes(larger), " again=", len(again), " same=", std::crypto::constant_time_eq(first, again));
+        }
+    "#;
+    let program = hale_syntax::parse_source(src).expect("parses");
+    let out = run_wasm("argon2_refused_growth", src, &program, Entry::Main, &node).expect("runs under node");
+    assert_eq!(out.trim(), "first=32 larger=refused again=32 same=true", "{out}");
+}
+

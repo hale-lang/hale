@@ -413,7 +413,7 @@ fn seeded(n: Int) {
     // FIPS 203 § 7.3: a decapsulation key is refused when its H(ek) is
     // not its ek's. The seeded key's bytes are rebuilt here from the
     // runtime primitive, since the sealed key never hands them out.
-    let pair = std::crypto::__mlkem_keygen(n, seed);
+    let pair = std::crypto::__mlkem_keygen(std::u64::to_le_bytes(std::u64::from_int(n)), seed);
     let raw = std::bytes::slice(pair, len(ek1), len(pair));
     std::test::assert(dk1.matches(raw), name + ": the sealed key is the primitive's");
     let h_at = len(raw) - 64;

@@ -91,9 +91,15 @@ fn __std_crypto_mlkem_ek_len(set: __StdCryptoMlkemParamSet) -> Int {
     return __std_crypto_mlkem_vec_len(set) + 32;
 }
 
+/// A parameter set's number as the primitives take it: one 64-bit
+/// little-endian integer, so every primitive is Bytes in and Bytes out.
+fn __std_crypto_pqc_set(n: Int) -> Bytes {
+    return std::u64::to_le_bytes(std::u64::from_int(n));
+}
+
 /// Equal in time that depends on the lengths alone, never on where the
 /// bytes first differ.
-fn __std_crypto_constant_time_eq(a: Bytes, b: Bytes) -> Bool {
+fn __std_crypto_pqc_constant_time_eq(a: Bytes, b: Bytes) -> Bool {
     if len(a) != len(b) {
         return false;
     }
@@ -138,14 +144,18 @@ fn __std_crypto_constant_time_eq(a: Bytes, b: Bytes) -> Bool {
     /// time (a known-answer test's check; nothing of the key leaves).
     @effects(is: { secret_use })
     fn matches(candidate: Bytes) -> Bool {
-        return __std_crypto_constant_time_eq(self.dk, candidate);
+        return __std_crypto_pqc_constant_time_eq(self.dk, candidate);
     }
 
     /// The stdlib's own: the 32-byte shared secret of `ct`, or empty.
     /// `std::crypto::mlkem::decaps` seals it at once.
     @effects(is: { secret_use })
     fn __decaps(ct: Bytes) -> Bytes {
-        return std::crypto::__mlkem_decaps(__std_crypto_mlkem_bits(self.set), self.dk, ct);
+        return std::crypto::__mlkem_decaps(
+            __std_crypto_pqc_set(__std_crypto_mlkem_bits(self.set)),
+            self.dk,
+            ct,
+        );
     }
 }
 
@@ -160,14 +170,14 @@ fn __std_crypto_constant_time_eq(a: Bytes, b: Bytes) -> Bool {
     /// Whether `candidate` is this secret, in constant time.
     @effects(is: { secret_use })
     fn matches(candidate: Bytes) -> Bool {
-        return __std_crypto_constant_time_eq(self.ss, candidate);
+        return __std_crypto_pqc_constant_time_eq(self.ss, candidate);
     }
 
     /// Whether `other` holds the same secret, in constant time (the two
     /// ends of one exchange agree).
     @effects(is: { secret_use })
     fn equals(other: __StdCryptoMlkemSharedSecret) -> Bool {
-        return __std_crypto_constant_time_eq(self.ss, other.ss);
+        return __std_crypto_pqc_constant_time_eq(self.ss, other.ss);
     }
 
     /// `length` bytes of key material: HKDF-SHA256 (RFC 5869) with the
@@ -208,7 +218,10 @@ fn __std_crypto_mlkem_keygen_from_seed(
     if len(seed) != 64 {
         fail CryptoError { kind: "mlkem_keygen", detail: "the seed is not 64 bytes (d || z)" };
     }
-    let pair = std::crypto::__mlkem_keygen(__std_crypto_mlkem_bits(set), seed);
+    let pair = std::crypto::__mlkem_keygen(
+        __std_crypto_pqc_set(__std_crypto_mlkem_bits(set)),
+        seed,
+    );
     let n = __std_crypto_mlkem_ek_len(set);
     if len(pair) <= n {
         fail CryptoError { kind: "mlkem_keygen", detail: "the key pair could not be made" };
@@ -250,7 +263,11 @@ fn __std_crypto_mlkem_encaps_from_seed(
     if len(m) != 32 {
         fail CryptoError { kind: "mlkem_encaps", detail: "the message is not 32 bytes" };
     }
-    let out = std::crypto::__mlkem_encaps(__std_crypto_mlkem_bits(set), ek, m);
+    let out = std::crypto::__mlkem_encaps(
+        __std_crypto_pqc_set(__std_crypto_mlkem_bits(set)),
+        ek,
+        m,
+    );
     if len(out) <= 32 {
         fail CryptoError {
             kind: "mlkem_encaps",
@@ -320,7 +337,7 @@ fn __std_crypto_mlkem_decaps(
     /// time (a known-answer test's check; nothing of the key leaves).
     @effects(is: { secret_use })
     fn matches(candidate: Bytes) -> Bool {
-        return __std_crypto_constant_time_eq(self.sk, candidate);
+        return __std_crypto_pqc_constant_time_eq(self.sk, candidate);
     }
 
     /// The signature of `message` under `context` (at most 255 bytes),
@@ -328,7 +345,7 @@ fn __std_crypto_mlkem_decaps(
     @effects(is: { secret_use })
     fn __sign(message: Bytes, context: Bytes, rnd: Bytes) -> Bytes {
         return std::crypto::__mldsa_sign(
-            __std_crypto_mldsa_level(self.set),
+            __std_crypto_pqc_set(__std_crypto_mldsa_level(self.set)),
             self.sk,
             message,
             context,
@@ -350,7 +367,7 @@ fn __std_crypto_mldsa_keygen_from_seed(
         fail CryptoError { kind: "mldsa_keygen", detail: "the seed is not 32 bytes" };
     }
     let level = __std_crypto_mldsa_level(set);
-    let pair = std::crypto::__mldsa_keygen(level, seed);
+    let pair = std::crypto::__mldsa_keygen(__std_crypto_pqc_set(level), seed);
     let n = if level == 44 { 1312 } else { if level == 65 { 1952 } else { 2592 } };
     if len(pair) <= n {
         fail CryptoError { kind: "mldsa_keygen", detail: "the key pair could not be made" };
@@ -428,11 +445,13 @@ fn __std_crypto_mldsa_verify(
     context: Bytes,
     signature: Bytes
 ) -> Bool {
-    return std::crypto::__mldsa_verify(
-        __std_crypto_mldsa_level(set),
+    // one byte, 1 for a signature that verifies
+    let verdict = std::crypto::__mldsa_verify(
+        __std_crypto_pqc_set(__std_crypto_mldsa_level(set)),
         pk,
         message,
         context,
         signature,
     );
+    return len(verdict) == 1 && (std::bytes::read_u8(verdict, 0) or 0) == 1;
 }

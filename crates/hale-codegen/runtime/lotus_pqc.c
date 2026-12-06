@@ -97,6 +97,26 @@ static uint8_t *lotus_pqc_out(int64_t n, void **blob) {
     return *blob ? (uint8_t *)lotus_bytes_data(*blob) : NULL;
 }
 
+/* The parameter set's number: one 64-bit little-endian integer (the Hale
+ * side's `std::u64::to_le_bytes`), or -1 for anything else, which no
+ * set's sizes accept. */
+static int64_t lotus_pqc_set(const void *b) {
+    if (lotus_pqc_len(b) != 8) return -1;
+    const uint8_t *p = lotus_pqc_bytes(b);
+    uint64_t v = 0;
+    for (int k = 7; k >= 0; k--) v = (v << 8) | p[k];
+    return v > 1024 ? -1 : (int64_t)v;
+}
+
+/* A one-byte answer: 1 or 0. */
+static void *lotus_pqc_verdict(int yes) {
+    void *blob;
+    uint8_t *out = lotus_pqc_out(1, &blob);
+    if (!out) return lotus_pqc_empty();
+    out[0] = yes ? 1 : 0;
+    return blob;
+}
+
 static int lotus_pqc_equal(const uint8_t *a, const uint8_t *b, size_t n) {
     uint8_t d = 0;
     for (size_t i = 0; i < n; i++) d |= (uint8_t)(a[i] ^ b[i]);
@@ -143,7 +163,8 @@ static int lotus_mlkem_dk_ok(const uint8_t *dk, const lotus_mlkem_set *s) {
 
 /* `__mlkem_keygen(set, seed)`: ek || dk of a 64-byte seed d || z
  * (FIPS 203 ML-KEM.KeyGen_internal), or empty. */
-void *lotus_mlkem_keygen(int64_t set, const void *seed_b) {
+void *lotus_mlkem_keygen(const void *set_b, const void *seed_b) {
+    int64_t set = lotus_pqc_set(set_b);
     lotus_mlkem_set s;
     if (!lotus_mlkem_sizes(set, &s) || lotus_pqc_len(seed_b) != 64) return lotus_pqc_empty();
     void *blob;
@@ -162,7 +183,8 @@ void *lotus_mlkem_keygen(int64_t set, const void *seed_b) {
 
 /* `__mlkem_encaps(set, ek, m)`: ct || ss of a 32-byte message m
  * (ML-KEM.Encaps_internal), or empty when ek fails §7.2. */
-void *lotus_mlkem_encaps(int64_t set, const void *ek_b, const void *m_b) {
+void *lotus_mlkem_encaps(const void *set_b, const void *ek_b, const void *m_b) {
+    int64_t set = lotus_pqc_set(set_b);
     lotus_mlkem_set s;
     if (!lotus_mlkem_sizes(set, &s) || lotus_pqc_len(ek_b) != s.ek || lotus_pqc_len(m_b) != 32
         || !lotus_mlkem_ek_ok(lotus_pqc_bytes(ek_b), s.k)) {
@@ -186,7 +208,8 @@ void *lotus_mlkem_encaps(int64_t set, const void *ek_b, const void *m_b) {
 /* `__mlkem_decaps(set, dk, ct)`: the 32-byte shared secret (an implicit
  * rejection's, for a ciphertext that is not the key's), or empty when the
  * lengths are wrong or dk fails §7.3. */
-void *lotus_mlkem_decaps(int64_t set, const void *dk_b, const void *ct_b) {
+void *lotus_mlkem_decaps(const void *set_b, const void *dk_b, const void *ct_b) {
+    int64_t set = lotus_pqc_set(set_b);
     lotus_mlkem_set s;
     if (!lotus_mlkem_sizes(set, &s) || lotus_pqc_len(dk_b) != s.dk || lotus_pqc_len(ct_b) != s.ct
         || !lotus_mlkem_dk_ok(lotus_pqc_bytes(dk_b), &s)) {
@@ -221,7 +244,8 @@ static int lotus_mldsa_sizes(int64_t set, lotus_mldsa_set *s) {
 
 /* `__mldsa_keygen(set, seed)`: pk || sk of a 32-byte seed xi
  * (FIPS 204 ML-DSA.KeyGen_internal), or empty. */
-void *lotus_mldsa_keygen(int64_t set, const void *seed_b) {
+void *lotus_mldsa_keygen(const void *set_b, const void *seed_b) {
+    int64_t set = lotus_pqc_set(set_b);
     lotus_mldsa_set s;
     if (!lotus_mldsa_sizes(set, &s) || lotus_pqc_len(seed_b) != 32) return lotus_pqc_empty();
     void *blob;
@@ -244,8 +268,9 @@ void *lotus_mldsa_keygen(int64_t set, const void *seed_b) {
  * ML-DSA.Sign (pure, with a context string of at most 255 bytes, FIPS 204
  * §5.2) over 32 bytes of signing randomness (all zero for the
  * deterministic variant), or empty. */
-void *lotus_mldsa_sign(int64_t set, const void *sk_b, const void *msg_b, const void *ctx_b,
+void *lotus_mldsa_sign(const void *set_b, const void *sk_b, const void *msg_b, const void *ctx_b,
                        const void *rnd_b) {
+    int64_t set = lotus_pqc_set(set_b);
     lotus_mldsa_set s;
     if (!lotus_mldsa_sizes(set, &s) || lotus_pqc_len(sk_b) != s.sk || lotus_pqc_len(ctx_b) > 255
         || lotus_pqc_len(rnd_b) != 32) {
@@ -272,14 +297,16 @@ void *lotus_mldsa_sign(int64_t set, const void *sk_b, const void *msg_b, const v
     return blob;
 }
 
-/* `__mldsa_verify(set, pk, message, context, signature)`: 1 when the
- * signature is the key's over the message and context, else 0. */
-int64_t lotus_mldsa_verify(int64_t set, const void *pk_b, const void *msg_b, const void *ctx_b,
-                           const void *sig_b) {
+/* `__mldsa_verify(set, pk, message, context, signature)`: one byte, 1
+ * when the signature is the key's over the message and context, else 0
+ * (an empty Bytes only when the answer cannot be allocated). */
+void *lotus_mldsa_verify(const void *set_b, const void *pk_b, const void *msg_b, const void *ctx_b,
+                         const void *sig_b) {
+    int64_t set = lotus_pqc_set(set_b);
     lotus_mldsa_set s;
     if (!lotus_mldsa_sizes(set, &s) || lotus_pqc_len(pk_b) != s.pk || lotus_pqc_len(sig_b) != s.sig
         || lotus_pqc_len(ctx_b) > 255) {
-        return 0;
+        return lotus_pqc_verdict(0);
     }
     const uint8_t *pk = lotus_pqc_bytes(pk_b), *m = lotus_pqc_bytes(msg_b), *ctx = lotus_pqc_bytes(ctx_b),
                   *sig = lotus_pqc_bytes(sig_b);
@@ -290,5 +317,5 @@ int64_t lotus_mldsa_verify(int64_t set, const void *pk_b, const void *msg_b, con
     case 65: rc = PQCLEAN_MLDSA65_CLEAN_crypto_sign_verify_ctx(sig, (size_t)s.sig, m, mlen, ctx, ctxlen, pk); break;
     default: rc = PQCLEAN_MLDSA87_CLEAN_crypto_sign_verify_ctx(sig, (size_t)s.sig, m, mlen, ctx, ctxlen, pk); break;
     }
-    return rc == 0 ? 1 : 0;
+    return lotus_pqc_verdict(rc == 0);
 }

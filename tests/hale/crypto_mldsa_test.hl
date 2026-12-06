@@ -354,7 +354,7 @@ fn seeded(n: Int) {
         return;
     };
     std::test::assert_eq_str(sha(pk1), sha(pk2), name + ": one seed, one key pair");
-    let pair = std::crypto::__mldsa_keygen(n, seed);
+    let pair = std::crypto::__mldsa_keygen(std::u64::to_le_bytes(std::u64::from_int(n)), seed);
     std::test::assert(
         sk1.matches(std::bytes::slice(pair, len(pk1), len(pair))),
         name + ": the sealed key is the primitive's",
@@ -384,7 +384,7 @@ fn sign_accepts(context: Bytes, rnd: Bytes) -> Bool {
 fn sign_with_foreign_key_accepts() -> Bool {
     // a 65 key's bytes named as 87's
     let seed = std::crypto::sha256(b"xi");
-    let pair = std::crypto::__mldsa_keygen(65, seed);
+    let pair = std::crypto::__mldsa_keygen(std::u64::to_le_bytes(std::u64::from_int(65)), seed);
     let key = std::crypto::mldsa::SigningKey {
         set: std::crypto::mldsa::ParamSet::D87,
         sk: std::bytes::slice(pair, 1952, len(pair)),

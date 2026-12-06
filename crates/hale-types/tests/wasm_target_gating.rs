@@ -45,8 +45,8 @@ fn target_wasm_rejects_posix_stdlib() {
         ("let _ = std::process::pid();", "std::process::pid"),
         // GH #1908: no resolver in the browser
         ("let _ = std::net::resolve(\"localhost\") or raise;", "std::net::resolve"),
-        // F.67: PQClean's SHAKE allocates with malloc, which the
-        // freestanding wasm runtime lacks
+        // F.67: the post-quantum units are not built or tested for
+        // wasm32 yet
         (
             "let (ek, dk) = std::crypto::mlkem::keygen(std::crypto::mlkem::ParamSet::K768) or raise;",
             "std::crypto::mlkem::keygen",

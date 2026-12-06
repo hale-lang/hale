@@ -5248,8 +5248,8 @@ with no dependence on the host's OpenSSL (spec/crypto.md):
   would otherwise grow `fn main() { }`). The C is
   compiled into the runtime object cache and linked only into a program
   that reaches it, natively and in a cross build. A wasm32 build that
-  reaches it is refused: PQClean's SHAKE allocates with `malloc`, which
-  the freestanding wasm runtime lacks.
+  reaches it is refused: the units are not built or tested for wasm32
+  yet.
 - *Randomness is not recorded.* `std::os::getrandom`'s bytes are never
   written to the observation journal, under any policy; the journal
   keeps the call and its length, and a replay draws live and names the
@@ -5276,3 +5276,70 @@ generated per release and larger to vendor; PQClean's `clean` sets
 match NIST's ACVP vectors through the glue and namespace each set's
 symbols so all six link side by side. *Profile as a build flag.* That
 is the rebuild the agility rule exists to avoid.
+
+### F.68 — Authenticated encryption, key derivation and X25519 in `std::crypto`
+
+**Status: accepted and implemented (2026-12-05).** RFC #2298, the
+classical groundwork of part P1. (F.67 is the post-quantum primitives,
+ML-KEM and ML-DSA, which share this chapter and its rules.)
+
+**Problem.** `std::crypto` had hashes, HMAC and signatures, and nothing
+to encrypt with, derive a key with or agree on one with: no AEAD, no
+password hash, no KDF and no Diffie-Hellman. A program that needed to
+keep a message secret, store a password or turn a shared secret into a
+key reached for a C library through `@ffi` or wrote its own, and the
+hybrid key agreement RFC #2298 asks for (X25519 with ML-KEM-768) had no
+classical half. Monocypher, already vendored for Ed25519, carries all
+four.
+
+**Decision.** `std::crypto` carries them itself, over Monocypher's core
+(spec/crypto.md):
+
+- *Algorithms.* XChaCha20-Poly1305 (`aead::xchacha20poly1305::{seal,
+  open}`, a 24-byte nonce safe to draw at random), BLAKE2b
+  (`blake2b`, `blake2b_keyed`), HKDF-SHA256 (`hkdf_sha256`, `_extract`,
+  `_expand`, Hale over the existing HMAC), Argon2id (`argon2id`,
+  `argon2id_with`) and X25519 (`x25519::{keygen, keygen_from_seed,
+  agree, public_key, shared}`), with `constant_time_eq`.
+- *The agility rule.* Every algorithm choice is named in data: the
+  algorithm is in every call's path and every sealed key's type, and
+  every cost or size is an argument. Argon2id's default is a named
+  value, RFC 9106 § 4's second recommended option (64 MiB, 3 passes, 4
+  lanes, a 32-byte tag), and `argon2id_with` names every parameter.
+- *Secrets are sealed.* Public values are `Bytes`; a cipher key
+  (`aead::xchacha20poly1305::Key`), an X25519 secret key
+  (`x25519::SecretKey`) and a shared secret (`SharedSecret`) are
+  `@sealed` loci made by free functions and used by free functions that
+  take them or by their methods, with constant-time `matches` /
+  `equals`, HKDF-SHA256 `derive` as the one way key material leaves a
+  shared secret, and `derive_key` to seal a derived cipher key at once.
+  None has a `reveal`. Raw `Bytes` forms stay where a vector or another
+  implementation needs them (`x25519::shared`, the hashes and KDFs).
+- *Fail closed.* `open` answers one `CryptoError` for any tag that does
+  not verify and releases no plaintext; `agree` and `shared` refuse a
+  public key of small order (an all-zero secret).
+- *Implementation.* `runtime/lotus_monocypher.c` beside the Ed25519
+  glue, linked only into a program that reaches it, natively, in a
+  cross build and on wasm32 (Argon2id's work area from the bundled
+  libc's `malloc`). The surface is Hale bodies in `crypto_monocypher.hl`, appended
+  only to a program that names one of its paths, over
+  `__`-named primitives that answer an empty `Bytes` for a refused
+  input.
+
+**Considered and rejected.** *AES-GCM or ChaCha20-Poly1305 with a
+12-byte nonce.* A 96-bit nonce cannot be drawn at random for many
+messages under one key, and AES-GCM is fast and constant-time only with
+hardware support; XChaCha20-Poly1305 is neither's problem.
+*Keys as plain `Bytes`, as Ed25519's are.* Nothing would stop a program
+from logging a cipher key; the sealed shape costs a program nothing it
+needs, and the raw forms remain for vectors. *A `reveal` on a key.* The
+reveal rule admits a wire write, a whole-value comparison or a `@secret`
+parameter, and a key's use is a cipher or a derivation, which run on
+the sealed side instead. *A nonce drawn inside `seal`.* It would hide
+the nonce the receiver needs and break the published vectors; a nonce
+is public, and 24 random bytes from `std::os::getrandom` are the
+caller's one line. *Argon2id's first recommended option (2 GiB) as the
+default.* A default must run on a small host; 64 MiB is RFC 9106's own
+answer for that case. *HKDF in C.* It is a few lines of Hale over the
+HMAC the runtime has, and stays the general one the post-quantum
+shared secret's `derive` calls.

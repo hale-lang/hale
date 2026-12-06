@@ -12,7 +12,7 @@
 //! the musl cross targets included. `runtime/lotus_pqc.c` is the glue:
 //! bytes in, bytes out, and no entropy of its own (the Hale side draws it).
 //!
-//! As with Monocypher (`ed25519_runtime`), each `.c` is one translation
+//! As with Monocypher (`monocypher_runtime`), each `.c` is one translation
 //! unit, assembled by replacing every quoted `#include` with the text of
 //! the header of that name — from the unit's own parameter set first,
 //! then `common` — so no include directory is staged and no two sets'

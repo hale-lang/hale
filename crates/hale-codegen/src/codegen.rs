@@ -2930,17 +2930,18 @@ fn build_resolved_lowered(
                 cx.cells.class.name()
             )));
         };
-        // ML-KEM / ML-DSA (`pqc_runtime`) are not in the wasm32 link:
-        // PQClean's incremental SHAKE allocates with `malloc`, which the
-        // freestanding wasm runtime does not provide, so a program that
+        // ML-KEM / ML-DSA (`pqc_runtime`) are not in the wasm32 link: their
+        // units are not built or tested for wasm32 (PQClean's SHAKE state
+        // would come from the bundled libc's never-freeing `malloc`, and
+        // ML-DSA's working arrays live on the stack), so a program that
         // reaches them is refused here, by name, rather than linked with
         // undefined imports the loader would stub.
         if module_references_pqc(&cx.module) {
             return Err(CodegenError::Unsupported(
                 "std::crypto::mlkem and std::crypto::mldsa are not available on wasm32: \
-                 their vendored implementation (PQClean) allocates with malloc, which the \
-                 freestanding wasm runtime has no libc for; build for a native or cross \
-                 target (spec/crypto.md § Implementation and targets)"
+                 their vendored implementation (PQClean) is not built or tested for it yet; \
+                 build for a native or cross target (spec/crypto.md § Implementation and \
+                 targets)"
                     .to_string(),
             ));
         }
@@ -2952,7 +2953,7 @@ fn build_resolved_lowered(
             &cx.wasm_exports,
             &options.csrc_files,
             &options.link_libs,
-            module_references_ed25519(&cx.module),
+            module_references_monocypher(&cx.module),
         )?;
         let _ = std::fs::remove_file(&obj_path);
         return Ok(());
@@ -3185,10 +3186,11 @@ fn build_resolved_lowered(
     } else {
         Vec::new()
     };
-    // Monocypher's Ed25519 and its glue: likewise, only into a program
-    // that reaches `lotus_ed25519_*` (`std::crypto::ed25519_*`).
-    let ed25519_objs = if module_references_ed25519(&cx.module) {
-        crate::ed25519_runtime::ed25519_objects(options, &["clang".to_string()], "", &rt_cflags)?
+    // Monocypher and its glue: likewise, only into a program that
+    // reaches `lotus_ed25519_*`, `lotus_aead_*`, `lotus_blake2b`,
+    // `lotus_argon2id` or `lotus_x25519*` (spec/crypto.md).
+    let ed25519_objs = if module_references_monocypher(&cx.module) {
+        crate::monocypher_runtime::monocypher_objects(options, &["clang".to_string()], "", &rt_cflags)?
     } else {
         Vec::new()
     };
@@ -3781,8 +3783,8 @@ fn link_cross(
     if module_references_h2(module) {
         rt_objs.extend(crate::h2_runtime::h2_objects(options, &cc, &cc_version, &rt_cflags)?);
     }
-    if module_references_ed25519(module) {
-        rt_objs.extend(crate::ed25519_runtime::ed25519_objects(options, &cc, &cc_version, &rt_cflags)?);
+    if module_references_monocypher(module) {
+        rt_objs.extend(crate::monocypher_runtime::monocypher_objects(options, &cc, &cc_version, &rt_cflags)?);
     }
     if module_references_pqc(module) {
         rt_objs.extend(crate::pqc_runtime::pqc_objects(options, &cc, &cc_version, &rt_cflags)?);
@@ -3937,9 +3939,10 @@ fn link_wasm(
     // `[ffi] link` names system dynamic libraries. There is no such
     // thing on wasm, so this is rejected rather than ignored.
     link_libs: &[String],
-    // The program reaches `lotus_ed25519_*`: Monocypher's units and their
-    // glue are compiled for wasm32 and linked (they call no libc).
-    ed25519: bool,
+    // The program reaches Monocypher's glue (`lotus_ed25519_*`, the AEAD,
+    // BLAKE2b, Argon2id, X25519): its units are compiled for wasm32 and
+    // linked (they call no libc but the bundled `malloc` / `free`).
+    monocypher: bool,
 ) -> Result<(), CodegenError> {
     let mkerr = |m: String| CodegenError::Link(m);
     // Unique temp dir for the staged runtime sources.
@@ -4062,8 +4065,8 @@ fn link_wasm(
         })?;
         csrc_objs.push(o);
     }
-    if ed25519 {
-        for (stem, source) in crate::ed25519_runtime::units() {
+    if monocypher {
+        for (stem, source) in crate::monocypher_runtime::units() {
             let src = dir.join(format!("{stem}.c"));
             std::fs::write(&src, &source)
                 .map_err(|e| mkerr(format!("stage {stem} for wasm32: {e}")))?;
@@ -4244,17 +4247,17 @@ if (typeof process !== "undefined" && process.versions && process.versions.node)
 /// unoptimized build (`LOTUS_ASAN=1` skips the pipeline) keeps the
 /// dead bodies and therefore answers yes; that is also correct,
 /// since its object really does carry the undefined symbols.
-/// Whether anything still calls a `lotus_ed25519_*` symbol: the link then
-/// needs Monocypher's objects (`ed25519_runtime`). Asked like
-/// `module_references_h2`.
-fn module_references_ed25519(module: &inkwell::module::Module<'_>) -> bool {
+/// Whether anything still calls a Monocypher glue symbol
+/// (`monocypher_runtime::is_monocypher_symbol`): the link then needs
+/// Monocypher's objects. Asked like `module_references_h2`.
+fn module_references_monocypher(module: &inkwell::module::Module<'_>) -> bool {
     use inkwell::values::BasicValue;
     let mut f = module.get_first_function();
     while let Some(func) = f {
         let is_ed_symbol = func
             .get_name()
             .to_str()
-            .map(crate::ed25519_runtime::is_ed25519_symbol)
+            .map(crate::monocypher_runtime::is_monocypher_symbol)
             .unwrap_or(false);
         if is_ed_symbol && func.as_global_value().get_first_use().is_some() {
             return true;
@@ -31661,13 +31664,22 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoSecp256k1PublicKeyRaw
             | Id::CryptoSecp256k1SignRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
             Id::CryptoSecp256k1RecoverRaw => self.lower_std_crypto_secp256k1_recover_raw(args, scope),
-            // ML-KEM / ML-DSA (F.67): the parameter set's number, then Bytes.
+            // ML-KEM / ML-DSA (F.67): Bytes in, Bytes out, the parameter
+            // set's number first (`lotus_pqc.c`).
             Id::CryptoMldsaKeygenRaw
             | Id::CryptoMldsaSignRaw
             | Id::CryptoMldsaVerifyRaw
             | Id::CryptoMlkemDecapsRaw
             | Id::CryptoMlkemEncapsRaw
-            | Id::CryptoMlkemKeygenRaw => self.lower_std_crypto_pqc_raw(id, args, scope),
+            | Id::CryptoMlkemKeygenRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
+            // spec/crypto.md's Monocypher primitives: Bytes and Int in,
+            // Bytes out (`lotus_monocypher.c`).
+            Id::CryptoArgon2idRaw
+            | Id::CryptoBlake2bRaw
+            | Id::CryptoX25519Raw
+            | Id::CryptoX25519PublicKeyRaw
+            | Id::CryptoXchacha20poly1305OpenRaw
+            | Id::CryptoXchacha20poly1305SealRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
             Id::CryptoRsaPssSha256Verify | Id::CryptoSecp256k1Verify => {
                 self.lower_std_crypto_verify(id, args, scope)
             }
@@ -32475,6 +32487,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::BytesFromString
             | Id::BytesIsAllocFailRaw
             | Id::BytesSlice
+            | Id::CryptoArgon2idRaw
+            | Id::CryptoBlake2bRaw
             | Id::CryptoCrc32
             | Id::CryptoEcdsaP256Verify
             | Id::CryptoEd25519PublicKeyRaw
@@ -32501,6 +32515,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoSha256NewRaw
             | Id::CryptoSha256UpdateRaw
             | Id::CryptoSha512
+            | Id::CryptoX25519Raw
+            | Id::CryptoX25519PublicKeyRaw
+            | Id::CryptoXchacha20poly1305OpenRaw
+            | Id::CryptoXchacha20poly1305SealRaw
             | Id::DecimalFormat
             | Id::DecimalFromInt
             | Id::DecimalToFloat

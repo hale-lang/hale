@@ -1,0 +1,315 @@
+// tests/hale/crypto_kdf_test.hl — BLAKE2b, HKDF-SHA256 and Argon2id in
+// `std::crypto` (spec/crypto.md § Hashing and key derivation) against
+// their published vectors, and their refusals:
+//   - BLAKE2b-512("abc"), RFC 7693 appendix A, and the keyed BLAKE2b-512
+//     known answers of the BLAKE2 reference (BLAKE2/BLAKE2 on GitHub,
+//     testvectors/blake2b-kat.txt: key 00..3f, input 00..(n-1)) for
+//     inputs of 0, 1, 3, 128 and 255 bytes;
+//   - HKDF-SHA256, RFC 5869 appendix A.1, A.2 and A.3, the PRK and the
+//     OKM of each;
+//   - Argon2id, RFC 9106 § 5.3 (32 KiB, 3 passes, 4 lanes, a 32-byte tag,
+//     with a secret and associated data).
+// It also checks `constant_time_eq` and ends with `SharedSecret.derive`,
+// which is HKDF-SHA256 of the secret.
+
+fn hex(s: String) -> Bytes {
+    return std::hex::decode(s) or b"";
+}
+
+/// The bytes 00, 01, ..., n-1.
+fn counting(n: Int) -> Bytes {
+    let mut b = b"";
+    let mut i = 0;
+    while i < n {
+        b = std::bytes::concat(b, std::bytes::from_int(i));
+        i = i + 1;
+    }
+    return b;
+}
+
+/// `n` copies of the byte `v`.
+fn filled(v: Int, n: Int) -> Bytes {
+    let mut b = b"";
+    let mut i = 0;
+    while i < n {
+        b = std::bytes::concat(b, std::bytes::from_int(v));
+        i = i + 1;
+    }
+    return b;
+}
+
+fn blake2b_kat(n: Int, hash: String) {
+    let got = std::crypto::blake2b_keyed(counting(64), counting(n), 64) or b"";
+    std::test::assert_eq_str(
+        std::hex::encode(got),
+        hash,
+        "blake2b-kat.txt, keyed, " + to_string(n) + " bytes in",
+    );
+}
+
+fn hkdf_case(
+    name: String,
+    ikm: String,
+    salt: String,
+    info: String,
+    l: Int,
+    prk: String,
+    okm: String
+) {
+    std::test::assert_eq_str(
+        std::hex::encode(std::crypto::hkdf_sha256_extract(hex(salt), hex(ikm))),
+        prk,
+        name + ": PRK",
+    );
+    let expanded = std::crypto::hkdf_sha256_expand(hex(prk), hex(info), l) or b"";
+    std::test::assert_eq_str(std::hex::encode(expanded), okm, name + ": OKM by expand");
+    let whole = std::crypto::hkdf_sha256(hex(salt), hex(ikm), hex(info), l) or b"";
+    std::test::assert_eq_str(std::hex::encode(whole), okm, name + ": OKM by hkdf_sha256");
+}
+
+fn refused_kind(what: String, kind: String, expected: String) {
+    std::test::assert_eq_str(kind, expected, what);
+}
+
+fn main() {
+    // BLAKE2b, RFC 7693 appendix A.
+    std::test::assert_eq_str(
+        std::hex::encode(std::crypto::blake2b(b"abc")),
+        "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d1"
+            + "7d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923",
+        "RFC 7693 appendix A: BLAKE2b-512(\"abc\")",
+    );
+    let unkeyed = std::crypto::blake2b_keyed(b"", b"abc", 64) or b"";
+    std::test::assert_eq_str(
+        std::hex::encode(unkeyed),
+        std::hex::encode(std::crypto::blake2b(b"abc")),
+        "an empty key is the plain hash",
+    );
+    let short = std::crypto::blake2b_keyed(b"", b"abc", 32) or b"";
+    std::test::assert_eq_int(len(short), 32, "BLAKE2b-256 is 32 bytes");
+    std::test::assert(
+        std::hex::encode(short) != std::hex::encode(std::bytes::slice(unkeyed, 0, 32)),
+        "and not a truncation of BLAKE2b-512 (the size is a parameter of the hash)",
+    );
+
+    // BLAKE2b keyed, the reference's known answers.
+    blake2b_kat(
+        0,
+        "10ebb67700b1868efb4417987acf4690ae9d972fb7a590c2f02871799aaa4786"
+            + "b5e996e8f0f4eb981fc214b005f42d2ff4233499391653df7aefcbc13fc51568",
+    );
+    blake2b_kat(
+        1,
+        "961f6dd1e4dd30f63901690c512e78e4b45e4742ed197c3c5e45c549fd25f2e4"
+            + "187b0bc9fe30492b16b0d0bc4ef9b0f34c7003fac09a5ef1532e69430234cebd",
+    );
+    blake2b_kat(
+        3,
+        "33d0825dddf7ada99b0e7e307104ad07ca9cfd9692214f1561356315e784f3e5"
+            + "a17e364ae9dbb14cb2036df932b77f4b292761365fb328de7afdc6d8998f5fc1",
+    );
+    blake2b_kat(
+        128,
+        "72065ee4dd91c2d8509fa1fc28a37c7fc9fa7d5b3f8ad3d0d7a25626b57b1b44"
+            + "788d4caf806290425f9890a3a2a35a905ab4b37acfd0da6e4517b2525c9651e4",
+    );
+    blake2b_kat(
+        255,
+        "142709d62e28fcccd0af97fad0f8465b971e82201dc51070faa0372aa43e9248"
+            + "4be1c1e73ba10906d5d1853db6a4106e0a7bf9800d373d6dee2d46d62ef2a461",
+    );
+
+    // BLAKE2b's refusals.
+    let mut kind = "";
+    let b0 = std::crypto::blake2b_keyed(b"", b"m", 0) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("a zero digest size", kind, "blake2b");
+    kind = "";
+    let b65 = std::crypto::blake2b_keyed(b"", b"m", 65) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("a 65-byte digest", kind, "blake2b");
+    kind = "";
+    let long_key = std::crypto::blake2b_keyed(counting(65), b"m", 32) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("a 65-byte key", kind, "blake2b");
+    std::test::assert_eq_int(
+        len(b0) + len(b65) + len(long_key),
+        0,
+        "nothing hashed by the refusals",
+    );
+
+    // HKDF-SHA256, RFC 5869 appendix A.
+    hkdf_case(
+        "A.1",
+        "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+        "000102030405060708090a0b0c",
+        "f0f1f2f3f4f5f6f7f8f9",
+        42,
+        "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5",
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+    );
+    hkdf_case(
+        "A.2",
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+            + "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+            + "404142434445464748494a4b4c4d4e4f",
+        "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+            + "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"
+            + "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+        "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf"
+            + "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef"
+            + "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        82,
+        "06a6b88c5853361a06104c9ceb35b45cef760014904671014a193f40c15fc244",
+        "b11e398dc80327a1c8e7f78c596a49344f012eda2d4efad8a050cc4c19afa97c"
+            + "59045a99cac7827271cb41c65e590e09da3275600c2f09b8367793a9aca3db71"
+            + "cc30c58179ec3e87c14c01d5c1f3434f1d87",
+    );
+    hkdf_case(
+        "A.3",
+        "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+        "",
+        "",
+        42,
+        "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04",
+        "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8",
+    );
+    let longest = std::crypto::hkdf_sha256(b"salt", b"ikm", b"info", 8160) or b"";
+    std::test::assert_eq_int(len(longest), 8160, "255 blocks is the longest output");
+
+    // HKDF's refusals.
+    kind = "";
+    let h0 = std::crypto::hkdf_sha256(b"", b"ikm", b"", 0) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("a zero length", kind, "hkdf_sha256");
+    kind = "";
+    let h1 = std::crypto::hkdf_sha256(b"", b"ikm", b"", 8161) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("a length past 255 blocks", kind, "hkdf_sha256");
+    kind = "";
+    let h2 = std::crypto::hkdf_sha256_expand(b"short prk", b"", 32) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("a pseudorandom key shorter than a hash", kind, "hkdf_sha256");
+    std::test::assert_eq_int(len(h0) + len(h1) + len(h2), 0, "nothing derived by the refusals");
+
+    // Argon2id, RFC 9106 § 5.3.
+    let tag = std::crypto::argon2id_with(
+        filled(1, 32),
+        filled(2, 16),
+        filled(3, 8),
+        filled(4, 12),
+        32,
+        3,
+        4,
+        32,
+    )
+    or b"";
+    std::test::assert_eq_str(
+        std::hex::encode(tag),
+        "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659",
+        "RFC 9106 § 5.3: the Argon2id tag",
+    );
+
+    // The defaults are RFC 9106's second recommended option (64 MiB, 3
+    // passes, 4 lanes, a 32-byte tag): the same as naming them.
+    let salt = b"sixteen byte slt";
+    let by_default = std::crypto::argon2id(b"correct horse", salt) or b"";
+    let named = std::crypto::argon2id_with(
+        b"correct horse",
+        salt,
+        b"",
+        b"",
+        65536,
+        3,
+        4,
+        32,
+    ) or b"";
+    std::test::assert_eq_int(len(by_default), 32, "the default tag is 32 bytes");
+    std::test::assert_eq_str(
+        std::hex::encode(by_default),
+        std::hex::encode(named),
+        "the defaults, named",
+    );
+    let other = std::crypto::argon2id(b"correct horsf", salt) or b"";
+    std::test::assert(
+        std::hex::encode(other) != std::hex::encode(by_default),
+        "another password, another tag",
+    );
+    // A password checks by recomputing the tag and comparing it whole.
+    std::test::assert(
+        std::crypto::constant_time_eq(by_default, named),
+        "the same tag compares equal",
+    );
+    std::test::assert(!std::crypto::constant_time_eq(by_default, other), "another tag does not");
+    std::test::assert(
+        !std::crypto::constant_time_eq(by_default, std::bytes::slice(by_default, 0, 31)),
+        "nor a prefix of it",
+    );
+    std::test::assert(std::crypto::constant_time_eq(b"", b""), "two empty values are equal");
+
+    // Argon2id's refusals.
+    kind = "";
+    let a1 = std::crypto::argon2id(b"pw", b"seven b") or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("a salt shorter than 8 bytes", kind, "argon2id");
+    kind = "";
+    let a2 = std::crypto::argon2id_with(b"pw", salt, b"", b"", 31, 1, 4, 32) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("less than 8 KiB per lane", kind, "argon2id");
+    kind = "";
+    let a3 = std::crypto::argon2id_with(b"pw", salt, b"", b"", 64, 0, 1, 32) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("zero passes", kind, "argon2id");
+    kind = "";
+    let a4 = std::crypto::argon2id_with(b"pw", salt, b"", b"", 64, 1, 0, 32) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("zero lanes", kind, "argon2id");
+    kind = "";
+    let a5 = std::crypto::argon2id_with(b"pw", salt, b"", b"", 64, 1, 1, 3) or {
+        kind = err.kind;
+        b""
+    };
+    refused_kind("a 3-byte tag", kind, "argon2id");
+    std::test::assert_eq_int(
+        len(a1) + len(a2) + len(a3) + len(a4) + len(a5),
+        0,
+        "nothing by the refusals",
+    );
+
+    // A shared secret derives with HKDF-SHA256: RFC 5869 A.1 again, the
+    // secret its IKM.
+    let ss = std::crypto::SharedSecret { ss: hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b") };
+    std::test::assert_eq_str(
+        std::hex::encode(
+            ss.derive(hex("000102030405060708090a0b0c"), hex("f0f1f2f3f4f5f6f7f8f9"), 42),
+        ),
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+        "SharedSecret.derive is HKDF-SHA256 of the secret",
+    );
+    std::test::assert_eq_int(len(ss.derive(b"", b"", 0)), 0, "and empty for a refused length");
+    std::test::assert(
+        ss.matches(hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b")),
+        "it matches its bytes",
+    );
+    std::test::assert(!ss.matches(b""), "and not others");
+}

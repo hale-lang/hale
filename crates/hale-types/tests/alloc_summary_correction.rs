@@ -283,7 +283,12 @@ fn no_other_target_changes() {
 
 /// The targets whose dump only names more of what it calls: no verdict,
 /// no fn's tag and no advisory site moves.
-const CALL_LINES_ONLY: [(&str, usize); 43] = [
+const CALL_LINES_ONLY: [(&str, usize); 45] = [
+    // spec/crypto.md's tests: calls of the appended file's functions and
+    // sealed loci's methods (`crypto_monocypher.hl`), which only the
+    // renames name
+    ("tests/hale/crypto_x25519_test.hl", 11),
+    ("tests/hale/crypto_xchacha20poly1305_test.hl", 3),
     // The two programs that start `std::io::tcp::Listener`: since it is
     // the TCP connection substrate's, appended to the program that names
     // it, the program alone holds its connection loop too, and its call

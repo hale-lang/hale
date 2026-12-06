@@ -115,12 +115,6 @@ pub(crate) trait CryptoStdlib<'ctx> {
         scope: &Scope<'ctx>,
     ) -> Result<FallibleCallResult<'ctx>, CodegenError>;
 
-    fn lower_std_crypto_pqc_raw(
-        &mut self,
-        id: IntrinsicId,
-        args: &[Expr],
-        scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError>;
 }
 
 impl<'ctx, 'p> Cx<'ctx, 'p> {
@@ -797,6 +791,41 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
             IntrinsicId::CryptoSecp256k1SignRaw => {
                 ("__secp256k1_sign", &["secret", "digest"], "lotus_crypto_secp256k1_sign")
             }
+            // spec/crypto.md's Monocypher primitives (`lotus_monocypher.c`):
+            // Bytes in, Bytes out (an integer crosses as 64-bit little-endian
+            // Bytes), a refused input an empty Bytes `crypto_monocypher.hl`'s
+            // bodies never pass and turn into a CryptoError
+            IntrinsicId::CryptoXchacha20poly1305SealRaw => (
+                "__xchacha20poly1305_seal",
+                &["key", "nonce", "plaintext", "ad"],
+                "lotus_aead_xchacha20poly1305_seal",
+            ),
+            IntrinsicId::CryptoXchacha20poly1305OpenRaw => (
+                "__xchacha20poly1305_open",
+                &["key", "nonce", "sealed", "ad"],
+                "lotus_aead_xchacha20poly1305_open",
+            ),
+            IntrinsicId::CryptoBlake2bRaw => ("__blake2b", &["key", "message", "size"], "lotus_blake2b"),
+            IntrinsicId::CryptoArgon2idRaw => {
+                ("__argon2id", &["password", "salt", "key", "ad", "params"], "lotus_argon2id")
+            }
+            IntrinsicId::CryptoX25519PublicKeyRaw => {
+                ("__x25519_public_key", &["secret"], "lotus_x25519_public_key")
+            }
+            IntrinsicId::CryptoX25519Raw => ("__x25519", &["secret", "public"], "lotus_x25519"),
+            // ML-KEM / ML-DSA (`lotus_pqc.c`, F.67): the parameter set's
+            // number first, as 64-bit little-endian Bytes; `__mldsa_verify`
+            // answers one byte, 1 for a signature that verifies
+            IntrinsicId::CryptoMlkemKeygenRaw => ("__mlkem_keygen", &["set", "seed"], "lotus_mlkem_keygen"),
+            IntrinsicId::CryptoMlkemEncapsRaw => ("__mlkem_encaps", &["set", "ek", "m"], "lotus_mlkem_encaps"),
+            IntrinsicId::CryptoMlkemDecapsRaw => ("__mlkem_decaps", &["set", "dk", "ct"], "lotus_mlkem_decaps"),
+            IntrinsicId::CryptoMldsaKeygenRaw => ("__mldsa_keygen", &["set", "seed"], "lotus_mldsa_keygen"),
+            IntrinsicId::CryptoMldsaSignRaw => {
+                ("__mldsa_sign", &["set", "sk", "message", "context", "rnd"], "lotus_mldsa_sign")
+            }
+            IntrinsicId::CryptoMldsaVerifyRaw => {
+                ("__mldsa_verify", &["set", "pk", "message", "context", "signature"], "lotus_mldsa_verify")
+            }
             other => {
                 return Err(CodegenError::Unsupported(format!(
                     "not a Bytes-to-Bytes std::crypto row: {other:?}"
@@ -881,75 +910,6 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
         Ok((v, CodegenTy::Bytes))
     }
 
-    /// The post-quantum primitives (F.67, `lotus_pqc.c` over PQClean):
-    /// `__mlkem_keygen(set, seed)`, `__mlkem_encaps(set, ek, m)`,
-    /// `__mlkem_decaps(set, dk, ct)`, `__mldsa_keygen(set, seed)`,
-    /// `__mldsa_sign(set, sk, message, context, rnd)` (Bytes) and
-    /// `__mldsa_verify(set, pk, message, context, signature)` (Bool). The
-    /// first argument is the parameter set's number, an `Int`; the rest
-    /// are Bytes. A refused input answers an empty Bytes (0 for a
-    /// verification), which `crypto_pqc.hl`'s bodies turn into a CryptoError.
-    fn lower_std_crypto_pqc_raw(
-        &mut self,
-        id: IntrinsicId,
-        args: &[Expr],
-        scope: &Scope<'ctx>,
-    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
-        let (surface, names, c_fn, verify): (&str, &[&str], &str, bool) = match id {
-            IntrinsicId::CryptoMlkemKeygenRaw => ("__mlkem_keygen", &["seed"], "lotus_mlkem_keygen", false),
-            IntrinsicId::CryptoMlkemEncapsRaw => ("__mlkem_encaps", &["ek", "m"], "lotus_mlkem_encaps", false),
-            IntrinsicId::CryptoMlkemDecapsRaw => ("__mlkem_decaps", &["dk", "ct"], "lotus_mlkem_decaps", false),
-            IntrinsicId::CryptoMldsaKeygenRaw => ("__mldsa_keygen", &["seed"], "lotus_mldsa_keygen", false),
-            IntrinsicId::CryptoMldsaSignRaw => {
-                ("__mldsa_sign", &["sk", "message", "context", "rnd"], "lotus_mldsa_sign", false)
-            }
-            IntrinsicId::CryptoMldsaVerifyRaw => {
-                ("__mldsa_verify", &["pk", "message", "context", "signature"], "lotus_mldsa_verify", true)
-            }
-            other => {
-                return Err(CodegenError::Unsupported(format!(
-                    "not a post-quantum std::crypto primitive: {other:?}"
-                )))
-            }
-        };
-        if args.len() != names.len() + 1 {
-            return Err(CodegenError::Unsupported(format!(
-                "std::crypto::{surface} takes {} args (set, {}), got {}",
-                names.len() + 1,
-                names.join(", "),
-                args.len()
-            )));
-        }
-        let (set, ty) = self.lower_expr(&args[0], scope)?;
-        if ty != CodegenTy::Int {
-            return Err(CodegenError::Unsupported(format!(
-                "std::crypto::{surface}: the parameter set must be Int, got {ty}"
-            )));
-        }
-        let mut vals: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> = vec![set.into()];
-        vals.extend(
-            self.lower_crypto_bytes_args(surface, names, &args[1..], scope)?
-                .iter()
-                .map(|v| -> inkwell::values::BasicMetadataValueEnum<'ctx> { (*v).into() }),
-        );
-        if verify {
-            let iv = self.call_crypto_runtime(c_fn, &vals, surface)?.into_int_value();
-            let b = self
-                .builder
-                .build_int_compare(
-                    inkwell::IntPredicate::NE,
-                    iv,
-                    self.context.i64_type().const_zero(),
-                    &format!("{surface}.bool"),
-                )
-                .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-            return Ok((b.into(), CodegenTy::Bool));
-        }
-        // the result lives in the caller's arena
-        self.emit_set_caller_arena()?;
-        let v = self.call_crypto_runtime(c_fn, &vals, surface)?;
-        Ok((v, CodegenTy::Bytes))
-    }
 
     /// `std::crypto::rsa_pss_sha256_sign(key: Bytes, message: Bytes) ->
     /// Bytes fallible(CryptoError)` (GH #1929): RSASSA-PSS over SHA-256,
