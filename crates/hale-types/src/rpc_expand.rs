@@ -989,12 +989,17 @@ pub fn is_sha256_pos(pos: u32) -> bool {
     (SHA256_BASE..SHA256_BASE + hale_stdlib::SHA256_SOURCE.len() as u32).contains(&pos)
 }
 
-/// Where `crypto_pqc.hl` parses (spec/crypto.md, F.67): 64 KiB past the
-/// incremental SHA-256, clear of the windows the files before it and
-/// spec/crypto.md's other appended half (`SHA256_BASE + 16 KiB`, 48 KiB)
-/// take, and still inside the runtime's space (`is_runtime_pos`, up to
-/// the topics' window).
-pub const PQC_BASE: u32 = SHA256_BASE + 0x0001_0000;
+/// The window of spec/crypto.md's larger appended files: 2 MiB of the
+/// runtime's space between the hub's file (`RUNTIME_BASE + 0x80_0000`)
+/// and HTTP/2's (`+ 0xC0_0000`), in 256 KiB windows, one a file. The
+/// space past the incremental SHA-256 holds `crypto_monocypher.hl` and
+/// ends there: the RPC topics start at `API_SYNTH_BASE + 0x0500_0000`,
+/// and a file parsed past it would be judged the program's own code.
+pub const CRYPTO_BASE: u32 = RUNTIME_BASE + 0x00A0_0000;
+
+/// Where `crypto_pqc.hl` parses (spec/crypto.md, F.67): the crypto
+/// region's first window.
+pub const PQC_BASE: u32 = CRYPTO_BASE;
 
 /// Whether an offset is in the appended source of spec/crypto.md's
 /// ML-KEM, ML-DSA and profile.
@@ -3682,5 +3687,31 @@ mod receiver_slots {
         }
         assert!(src.contains(&format!("return self.id * {} + slot;", super::SLOT_RADIX)), "key_of keys by SLOT_RADIX");
         assert!(super::MAX_RECEIVERS as i64 <= super::SLOT_RADIX, "a slot fits within its key");
+    }
+}
+
+#[cfg(test)]
+mod runtime_windows {
+    use super::{is_runtime_pos, runtime_source_at, RUNTIME_FILES};
+
+    /// Every file appended on demand parses wholly inside the runtime's
+    /// space, so every judgment reads it as stdlib source and never as the
+    /// program's own (a window past `is_runtime_pos`'s end put
+    /// `crypto_pqc.hl`'s functions in a program's effects manifest), and no
+    /// two files' windows overlap.
+    #[test]
+    fn every_appended_file_is_inside_the_runtime_space_and_alone() {
+        for (base, name, src) in RUNTIME_FILES {
+            let last = base + src.len() as u32 - 1;
+            assert!(is_runtime_pos(base) && is_runtime_pos(last), "{name} [{base:#x}, {last:#x}] is not inside the runtime's space");
+            assert_eq!(runtime_source_at(base).map(|f| f.0), Some(name), "{name}'s first byte is another file's");
+            assert_eq!(runtime_source_at(last).map(|f| f.0), Some(name), "{name}'s last byte is another file's");
+        }
+        for (i, (a, an, asrc)) in RUNTIME_FILES.iter().enumerate() {
+            for (b, bn, bsrc) in RUNTIME_FILES.iter().skip(i + 1) {
+                let (a_end, b_end) = (a + asrc.len() as u32, b + bsrc.len() as u32);
+                assert!(a_end <= *b || b_end <= *a, "{an} and {bn} overlap");
+            }
+        }
     }
 }

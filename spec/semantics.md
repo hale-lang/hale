@@ -2060,6 +2060,12 @@ refused when a specialization binds `T` to a sealed locus, and so is a
 chain of fields of any depth reaching one, a field typed as another
 generic applied to the parameters included (`self.h.s.key` with
 `h: Holder<T>` and `Holder<A>`'s `s: A`).
+A standard-library locus's `__`-named methods (`Credential.__resolved`,
+`std::crypto::mlkem::DecapsKey.__decaps`) are the standard library's
+own: they are how its free functions reach a sealed value, and may
+answer what the value seals, so a call of one is refused unless it is
+the standard library's own code. A program's own `__`-named methods
+are its own.
 `std::secret::Credential`
 is sealed, and its `reveal()` / `reveal_text()` are the one named way
 its material leaves as a `Bytes` or `String` — a raw token or password

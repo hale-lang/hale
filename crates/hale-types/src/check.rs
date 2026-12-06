@@ -1405,6 +1405,7 @@ fn walk_bundle(
         this_is_callee: false,
         callee_unshadowed: false,
         current_locus: None,
+        current_fn: None,
         in_lifecycle: false,
         in_closure: false,
         empty_array_typed: false,
@@ -11604,6 +11605,10 @@ struct Checker<'a> {
     /// builtin, whatever binding of the name is in scope.
     callee_unshadowed: bool,
     current_locus: Option<&'a LocusInfo>,
+    /// The fn or method whose body is being checked (`check_fn`): a call
+    /// of a stdlib locus's `__` method is the stdlib's own only from a
+    /// body the stdlib declares.
+    current_fn: Option<*const FnDecl>,
     in_lifecycle: bool,
     in_closure: bool,
     /// GH #1942: the expression being walked is `[]` as the value of a
@@ -16337,6 +16342,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_fn_vectorized(&mut self, decl: &'a FnDecl, locus: Option<&'a LocusInfo>) {
+        let prev_fn = self.current_fn.replace(decl as *const FnDecl);
         let prev_body = std::mem::replace(&mut self.body, decl.id);
         let prev_tpl = std::mem::replace(
             &mut self.in_display_template,
@@ -16345,6 +16351,20 @@ impl<'a> Checker<'a> {
         self.check_fn_at(decl, locus);
         self.in_display_template = prev_tpl;
         self.body = prev_body;
+        self.current_fn = prev_fn;
+    }
+
+    /// Whether the code being checked is the standard library's own: text
+    /// an expansion appended to the program (`rpc_expand`'s windows), a
+    /// stdlib locus's body (`__Std…`), or a fn the program's own files do
+    /// not declare (the bundled stdlib).
+    fn in_stdlib_source(&self, span: Span) -> bool {
+        let pos = span.start.0;
+        crate::rpc_expand::runtime_source_at(pos).is_some()
+            || crate::rpc_expand::is_appended_stdlib_pos(pos)
+            || crate::rpc_expand::is_tcp_serve_appended_pos(pos)
+            || self.current_locus.is_some_and(|l| l.name.starts_with("__Std"))
+            || self.current_fn.is_some_and(|f| !self.user_fns.contains(&f))
     }
 
     fn check_fn_at(&mut self, decl: &'a FnDecl, locus: Option<&'a LocusInfo>) {
@@ -27008,6 +27028,25 @@ impl<'a> Checker<'a> {
                 // `params { restart: Int }`), as the call's callee row
                 // (`view_method`) and lowering take it
                 let method = if is_callee { self.declared_method_ty(&rt, &name.name) } else { None };
+                // A stdlib locus's `__` method is the standard library's
+                // own (`DecapsKey.__decaps`, `Credential.__resolved`): it
+                // is how the stdlib's free functions reach a sealed value,
+                // and may hand back what the value seals, so a program's
+                // own code calls the locus's public methods only.
+                if method.is_some() && name.name.starts_with("__") && !self.in_stdlib_source(*span) {
+                    if let Some(locus) = rt_named(&rt).filter(|n| n.starts_with("__Std")) {
+                        self.diags.push(Diag::ty(
+                            *span,
+                            format!(
+                                "`{}` is the standard library's own method of `{}`, not part of its surface: \
+                                 a program calls the locus's public methods (spec/semantics.md § \
+                                 \"`@sealed` and a revealed secret\")",
+                                name.name,
+                                crate::stdlib_bodies::demangle_str(locus, &[])
+                            ),
+                        ));
+                    }
+                }
                 match method.or_else(|| self.field_ty(&rt, &name.name)) {
                     Some(t) => {
                         if !is_callee {

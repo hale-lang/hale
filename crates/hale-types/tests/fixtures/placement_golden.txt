@@ -716,12 +716,6 @@ row	~.acc	Acc	main	inherited
 
 == crates/hale-stdlib/hl/api_rpc.hl#9e5c2eab
 
-== crates/hale-stdlib/hl/crypto_monocypher.hl#8cf78d1d
-dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
-
-== crates/hale-stdlib/hl/crypto_pqc.hl#6a1cb3c2
-dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
-
 == crates/hale-stdlib/hl/observe.hl#eae399b6
 
 == crates/hale-cli/tests/api_client_binding.rs#da1c8079
@@ -6866,6 +6860,9 @@ row	~	L	main	default
 row	~.p	V1	main	inherited
 
 == crates/hale-types/tests/diag_quality.rs#5dae0d32
+
+== crates/hale-types/tests/diag_quality.rs#bd475a0e
+row	Pool@main1	Pool	main	default
 
 == crates/hale-types/tests/dispatch_plan.rs#9e6280fe
 root	App

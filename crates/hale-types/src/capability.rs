@@ -1080,8 +1080,7 @@ const WASM_H2: Behaviour = std_wasm_reject(
     "a WebSocket bus adapter (`ws://`), or an `@ffi(\"js\")` host import",
 );
 const WASM_PQC: Behaviour = std_wasm_reject(
-    "ML-KEM and ML-DSA are PQClean's C, whose SHAKE state is allocated with `malloc`, which the \
-     freestanding wasm runtime does not provide",
+    "ML-KEM and ML-DSA are PQClean's C, not built or tested for wasm32 yet",
     "key establishment and signing on the host, through an `@ffi(\"js\")` host import",
 );
 const WASM_SOCKOPT: Behaviour = std_wasm_reject(

@@ -97,8 +97,9 @@ open (whoever writes the literal holds the bytes already). The
 `__`-named methods (`Key.__seal`, `Key.__open`, `SecretKey.__agree`,
 `DecapsKey.__decaps`, `SigningKey.__sign`) are the standard library's
 own, as `Credential.__resolved` is: they are how `seal`, `open`,
-`agree`, `decaps` and `sign` reach the key, and are not part of the
-surface. No `reveal` is offered: the reveal rule admits a revealed
+`agree`, `decaps` and `sign` reach the key, are not part of the
+surface, and a program's own call of one is refused at the check
+([semantics.md](semantics.md) § "`@sealed` and a revealed secret"). No `reveal` is offered: the reveal rule admits a revealed
 secret only into a wire write, a whole-value comparison or a `@secret`
 parameter, and the use of a key is a derivation or a cipher, which is
 none of those; the derivation and the cipher run on the sealed side

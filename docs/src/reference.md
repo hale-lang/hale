@@ -33,7 +33,7 @@ This chapter provides a quick-reference cheat sheet of Hale's syntax, decorators
 | `@form(vec\|hashmap\|set\|ring_buffer\|lru_cache\|heap)` | `locus` | Specializes the locus as an arena-backed collection over its `capacity` slot |
 | `@repo(RecordType)` | `locus` | Enforces keyed CRUD interface (`get`, `create`, `put`, `remove`) and state effects (`reads(T)`, `writes(T)`, etc.) |
 | `@idempotent` / `@not_idempotent` | `fn` on `@repo(T)` | Declares retry safety on custom repository mutators |
-| `@sealed` | `locus` | Restricts read/write access to `params` fields to the locus's own methods |
+| `@sealed` | `locus` | Restricts read/write access to `params` fields to the locus's own methods; a standard-library locus's `__`-named methods are the standard library's own, and a program's call of one is refused |
 | `@supervised` | `locus` | Requires every child locus in its subtree to have an `on_failure` policy |
 | `@phase_effects(birth: {...}, run: {...})` | `locus` | Restricts which effect classes each lifecycle phase may reach |
 | `@effects(none\|only\|is\|publish\|causes\|depends: {...})` | `fn` | Declares or restricts transitive side effects |

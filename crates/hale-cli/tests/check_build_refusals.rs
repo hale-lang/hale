@@ -1089,3 +1089,17 @@ fn receiver_text_sources_nested_eight_deep_build() {
     let _ = std::fs::remove_dir_all(&d);
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "AB");
 }
+
+/// #2308 review: a sealed key's `__` method answers what the key seals
+/// (`DecapsKey.__decaps` is the raw shared secret), and is how the
+/// stdlib's `decaps` reaches it; a program's own call of it is refused at
+/// the check, as for any stdlib locus's own method.
+#[test]
+fn a_sealed_key_s_own_method_is_the_stdlib_s() {
+    refused(
+        "fn main() {\n    let (ek, dk) = std::crypto::mlkem::keygen(std::crypto::mlkem::ParamSet::K768) or raise;\n    let (ct, ss) = std::crypto::mlkem::encaps(std::crypto::mlkem::ParamSet::K768, ek) or raise;\n    let raw = dk.__decaps(ct);\n    println(len(raw));\n}\n",
+        "decaps_own",
+        "4:15",
+        "`__decaps` is the standard library's own method of `std::crypto::mlkem::DecapsKey`",
+    );
+}
