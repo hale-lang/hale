@@ -905,6 +905,9 @@ impl Target {
                     c.args(["-F", &cfg]);
                 }
                 c.args(["-o", "BatchMode=yes"]);
+                // the vault values a placement sends travel this connection:
+                // post-quantum key exchange only, as the provider's own
+                c.args(["-o", &format!("KexAlgorithms={}", super::remote::pq_kex())]);
                 if terminal {
                     c.arg("-tt");
                 }
@@ -1728,6 +1731,9 @@ readers = ["api"]
         let args: Vec<_> = ssh.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(ssh.get_program(), "ssh");
         assert!(args.ends_with(&["-p".into(), "2222".into(), "-l".into(), "op".into(), "habitat-box.lan".into(), "exec /bin/sh -c 'true'".into()]), "{args:?}");
+        // the operator's login carries placement's secrets: post-quantum
+        // key exchange only, whatever the login's own SSH config allows
+        assert!(args.contains(&format!("KexAlgorithms={}", super::super::remote::pq_kex())), "{args:?}");
         let here = Target::Here.command("true", false);
         assert_eq!((here.get_program().to_string_lossy().into_owned(), here.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()), ("sh".to_string(), vec!["-c".to_string(), "true".to_string()]));
     }

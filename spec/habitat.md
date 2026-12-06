@@ -376,7 +376,10 @@ connection pins `KexAlgorithms` to `mlkem768x25519-sha256` and
 option over a name it does not know, and has only the second). A local
 `ssh` that knows neither (OpenSSH before 8.5) runs nothing, and a host
 whose sshd offers neither is refused with a reason saying so, never
-spoken to with a classical exchange. What a host offers is probed over SSH: `compose`
+spoken to with a classical exchange. The connections the CLI makes over the
+operator's own SSH login (`organism place`, which delivers the declared
+vault values, and the remote image and toolchain steps) pin the same
+exchanges (`remote::pq_kex`), whatever the login's SSH config allows. What a host offers is probed over SSH: `compose`
 when docker compose answers there, `systemd-user` when the user's systemd
 does, `nvidia-gpu` when `nvidia-smi -L` lists a GPU there, and its OS and
 architecture. A host that does not accept the

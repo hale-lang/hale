@@ -95,6 +95,7 @@ impl Target {
             c.args(["-F", &cfg]);
         }
         c.args(["-o", "BatchMode=yes"]);
+        c.args(["-o", &format!("KexAlgorithms={}", pq_kex())]);
         if tty {
             c.arg("-tt");
         }
@@ -133,6 +134,35 @@ pub(super) fn posix(script: &str) -> String {
 /// session has one (sudo asks there), its output shown as it comes and its
 /// outcome line kept back; elsewhere `sudo -n` and the output captured.
 /// The outcome, or why it failed.
+/// The post-quantum key exchanges every SSH connection the habitat makes
+/// admits, in preference order (the `ssh` provider's `PQ_KEX` in
+/// dna/core/ssh_provider.hl): ML-KEM-768 and Streamlined NTRU Prime, each
+/// hybridized with X25519.
+pub(super) const PQ_KEX: [&str; 2] = ["mlkem768x25519-sha256", "sntrup761x25519-sha512@openssh.com"];
+
+/// `PQ_KEX` narrowed to the exchanges this machine's `ssh` knows (`ssh -Q
+/// kex`, read once): an OpenSSH before 9.9 refuses a `KexAlgorithms` naming
+/// `mlkem768x25519-sha256` outright, though it speaks `sntrup761x25519`.
+/// When it knows neither (or cannot say), the whole list is handed over,
+/// and ssh refuses it with its own reason rather than falling back to a
+/// classical exchange.
+pub(super) fn pq_kex() -> String {
+    static KNOWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KNOWN
+        .get_or_init(|| {
+            let known = Command::new("ssh").args(["-Q", "kex"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            pq_kex_of(&known)
+        })
+        .clone()
+}
+
+/// `PQ_KEX` narrowed to those `known` lists one per line; all of it when
+/// none is.
+fn pq_kex_of(known: &str) -> String {
+    let have: Vec<&str> = PQ_KEX.iter().copied().filter(|k| known.lines().any(|l| l.trim() == *k)).collect();
+    if have.is_empty() { PQ_KEX.join(",") } else { have.join(",") }
+}
+
 pub(super) fn login_script(host: &str, user: Option<&str>, port: Option<u16>, script: impl Fn(&str) -> String) -> Result<String, String> {
     use std::io::{Read, Write};
     let t = Target { host: host.to_string(), user: user.map(str::to_string), port };
@@ -1781,6 +1811,22 @@ pub(super) fn refuse_local_up(p: &serde_json::Value) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    /// Every SSH connection the habitat makes pins post-quantum key
+    /// exchange: the exchanges this ssh knows, in order, and the whole
+    /// list (for ssh to refuse) when it knows neither, never a classical one.
+    #[test]
+    fn the_operator_login_pins_post_quantum_key_exchange() {
+        let ml = "mlkem768x25519-sha256";
+        let sn = "sntrup761x25519-sha512@openssh.com";
+        assert_eq!(super::pq_kex_of(&format!("curve25519-sha256\n{sn}\n{ml}\n")), format!("{ml},{sn}"));
+        assert_eq!(super::pq_kex_of(&format!("curve25519-sha256\n{sn}\necdh-sha2-nistp256\n")), sn);
+        assert_eq!(super::pq_kex_of("curve25519-sha256\ndiffie-hellman-group14-sha256\n"), format!("{ml},{sn}"));
+        let t = super::Target { host: "rack-a.lan".into(), user: Some("op".into()), port: None };
+        let args: Vec<String> = t.ssh(false).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let kex = args.iter().find_map(|a| a.strip_prefix("KexAlgorithms=")).expect("a KexAlgorithms option");
+        assert!(!kex.is_empty() && kex.split(',').all(|k| super::PQ_KEX.contains(&k)), "{args:?}");
+    }
+
     #[test]
     fn a_host_named_another_way_is_the_machine_the_pointer_records() {
         assert!(same_machine("rack-a.example.net", "rack-a"));
