@@ -8,6 +8,329 @@ behavior.
 
 ## Unreleased
 
+## v0.40.0 — post-quantum cryptography in the language, and a chart changed by amendments (2026-12-06)
+
+This release puts post-quantum cryptography in the language and uses it in the toolchain's own signatures. It also makes an amendment the one way an organization's chart changes.
+
+- **Post-quantum cryptography in `std::crypto`.**
+  - **The standards:** ML-KEM (FIPS 203) at 512, 768 and 1024, ML-DSA (FIPS 204) at 44, 65 and 87, and SLH-DSA (FIPS 205) at SHA2-128s, SHA2-128f and SHA2-256s (#2308, #2311).
+    - They are built into the runtime from portable C, so they work whatever OpenSSL the machine has.
+    - Each is held to NIST's ACVP vectors.
+    - A program that names none of them carries none of it.
+    - `std::crypto::Profile` names the defaults: `Nist` (ML-KEM-768, ML-DSA-65) or `Cnsa2` (ML-KEM-1024, ML-DSA-87).
+  - **Hybrids:** `hybrid::x25519_mlkem768` (RFC 10024's X25519MLKEM768, byte for byte what TLS 1.3 negotiates) and `hybrid::ed25519_mldsa65`, a composite signature. LMS/HSS verification is there for signatures made elsewhere.
+  - **Classical primitives** come from the Monocypher the runtime already carried (#2302): XChaCha20-Poly1305, BLAKE2b, Argon2id, X25519 and HKDF.
+- **TLS with post-quantum key exchange.**
+  - **Clients:** `std::io::tls::Options` sets a connection's groups, minimum version, CA, client certificate and ALPN (#2310). The default groups are `X25519MLKEM768:X25519:P-256`, so a connection negotiates the hybrid post-quantum group wherever the linked OpenSSL has it.
+  - **Servers:** `std::http::Server`, `std::io::tcp::Connections` and `Listener` serve TLS from the same listener as plaintext, through `ServerOptions` (#2312).
+- **OpenSSL 3.5 everywhere `hale` is built or shipped (#2313).**
+  - The Linux release archives link a pinned OpenSSL 3.5 statically.
+  - The toolchain image moves to Ubuntu 26.04 (OpenSSL 3.5.5, OpenSSH 10.2), so programs built there negotiate the hybrid group by default.
+  - `scripts/check-openssl.sh` refuses a release binary or image that would fall back to an older OpenSSL.
+- **The toolchain's own signatures.**
+  - **Records:** a DNA record signs its rows, card and envelopes with the Ed25519 + ML-DSA-65 composite (#2314). An older record's rows still verify, and a peer still on an older toolchain is sent a signature it can read.
+  - **Fleets:** fleet signatures speak ML-DSA-65 beside ES256, and `hale fleet keygen` makes ML-DSA keys (#2316).
+  - **Releases:** releases are built to be signed with ML-DSA-65 and checked before install, and `hale-verify` ships for every platform (#2318).
+    - **This release is not signed.** There is no release key (`release/pubkey`) yet. `hale-verify` ships with it, so the first signed release, the one after the key is committed, can be checked from day one.
+    - **How to check this one:** check this release's downloads against their `.sha256` as before.
+- **The org chart changes by amendment (#2274).** An amendment is the one way an organization's chart changes: `Commands::amend` takes chart steps (#2277, #2289).
+  - **Who decides:** an amendment is applied at once by the Board's only person, and otherwise decided by another person on the Board. The old position, fill and batch commands are gone.
+  - **Tasks** run a definition: ordered steps, each at a position, with `one-off` built in (#2279, #2292).
+  - **A hat** is layers: the org's, the position's, the wearer's, the task's and the step's (#2281).
+  - **A step's work** is linked to its task in the forge (#2285).
+  - **One fold:** the chart is read by one fold over the record (#2291), and the organization source's editing reads are gone from the head (#2293).
+  - **The face** follows:
+    - an org chart drawn top-down, where every change is a draft amendment (#2275, #2278);
+    - a Board of task runs by step (#2280);
+    - a Hats screen (#2283);
+    - forge chips on a task's card (#2288).
+- **Face fixes.**
+  - Two heads on one machine no longer sign each other out of one browser: a head's cookies are named for it (#2299).
+  - A knowledge page that would pass the 1 MiB response is shortened rather than refused (#2300).
+  - The Knowledge screen lists summaries and opens a node's text on demand, so an organization with hundreds of large entries lists them in about a second (#2305).
+- **Claims and checks.**
+  - **Claims see more:** a constitution's claims see through bus adapters, an imported application's own law, recursion and doc comments (#2257, #2258, #2265, #2266, #2267, #2269).
+  - **Check and verify catch up:** `hale check` and `hale verify` give rule 9's unsubscribed-topic warning for an imported seed's topic, as `hale build` did (#2262). A client transport spelled outside `api::client(…)` is refused at the check (#2273).
+  - **Fixes:** a borrow the build let through is refused (#2260), and a generic call in a record field's default builds (#2261).
+
+Breaking changes, each with its migration below:
+- returning or storing an imported locus literal that holds a frame's `let` (#2260);
+- `hale verify` failing on an imported seed's unsubscribed topic (#2262);
+- `--env` choosing between two manifests by `entrypoints` (#2263);
+- a client transport named outside `api::client(…)` (#2273);
+- chart changes through the head as amendments, not Board Reviews (#2277);
+- the removed head commands `open_position`, `fill`, `apply_batch` (#2289) and `reassign_task`, and `open_task` without a definition writing a one-off (#2292);
+- the removed organization-source routes and types (#2293);
+- a head's cookies named per head (#2299);
+- a stdlib locus's `__` methods refused to programs, and `getrandom`'s bytes no longer journaled (#2308);
+- a verified TLS upgrade with an empty host refused, and the default TLS groups now `X25519MLKEM768:X25519:P-256` (#2310);
+- the toolchain image's base moving from Ubuntu 24.04 to 26.04 (#2313);
+- an upgraded record refusing its own new `ed25519:` rows, and `record.key` rows authenticated (#2314);
+- `hale fleet keygen` making ML-DSA-65 keys (#2316).
+
+The item-level notes follow, breaking changes first.
+
+### Breaking
+
+- A program that returns, or stores into `self`, a literal of an imported locus holding a `let` of its frame or a handler's payload no longer builds. It read freed memory. Build the held locus inside the holder's literal (`lib::Outer { inner: lib::Inner { … } }`), or hand a field of `self`.
+- `hale verify` fails on a program whose imported seed publishes a topic the program neither subscribes to, binds to a transport, nor claims may go unsubscribed. `hale build` already warned about it. Subscribe to the topic, bind it, or state `count subscribers(topic lib::T) == 0;` (or `>= 0`) in the program's claims; a library can state `>= 0` for its own topic once for every importer.
+- When two manifests at or above a program both declare an environment of the same name, `--env` takes the one whose `entrypoints` list the program, and refuses as ambiguous when both or neither list it. It used to take the nearest. List the program in one of them, or rename one environment.
+- A program that names `std::api::http::Client` or `std::api::mcp::Client` (or `http::Client`, `mcp::Client`) outside `api::client(…)` no longer checks. It did not build before either. Hold the surface as `NAME: api::Client = api::client(Surface, http::Client { … });` and call `self.NAME`'s methods.
+- DNA: through the head, opening a position, filling one, and a batch of chart steps alone no longer file a Board Review. They are amendments: applied at once when the person asking is the Board's only person, and otherwise awaiting `Commands::decide_amendment` from another person on the Board (not `Commands::verdict`). A client that waited for `structure.state: requested`/`proposed` reads `applied`, `review` or `refused`. A batch that proposes knowledge and a fill of an organization's member keep their Review. The CLI verbs are unchanged.
+- `Commands::open_position`, `Commands::fill` and `Commands::apply_batch` are removed from the head's command surface, with their types `PositionOpening`, `HoldFill` and `BatchApplication`; the head answers `dna.position.open`, `dna.hold.fill` and `dna.batch.apply` with `commands_unsupported`. Migrate to `Commands::amend` with the matching steps (`open`, `fill`, and the batch's steps); `hale dna apply` and `hale dna fill` are unchanged.
+- `Commands::reassign_task` (`TaskReassign`, payload `TaskReassignment`) is removed; the head answers `dna.task.reassign` with `commands_unsupported`. Move a task with `Commands::hand_task` (`TaskHand`) under the one rule (the caller holds the step's position). `CommandLookup` still recovers an earlier reassignment.
+- `Commands::open_task` without a `definition` now writes a `task.opened` running `one-off` instead of `task.born` and `task.handed`; a reader of those two rows sees no new task from it. Read tasks through the board (`Commands::board`) or `/dna/tasks`.
+- The head's `/dna/organization/source-status`, `/dna/organization/source-impact` and `/dna/organization/draft` routes are removed, along with the `dna.organization.draft.v1` capability (`organization_drafts` in `/capabilities`) and the candidate view of an organization-source Review under `/dna/reviews/candidate`; each now answers as an unknown path. Propose chart changes as amendments (`Commands::amend`) and read the chart through the Org read.
+- `dna/api`'s `OrganizationRuntimeProvider`, `NoOrganizationRuntime`, `OrganizationCandidateWire`, `OrganizationStatusWire`, `OrganizationImpactWire` and `OrganizationDraftWire`, `dna/operations`' `OrganizationImpact`, and `dna/organization_runtime`'s `OrganizationRuntime` are removed; `serve_with_source_runtime` and `serve_with_people` lose their runtime parameter. A program composing the head drops that argument.
+- `HostAuthority` and `FENCE_MARGIN` moved from `dna/organization_runtime` to `dna/core` (`dna::HostAuthority`, `dna::FENCE_MARGIN`); a program importing them through the runtime imports `dna/core` instead.
+- A head's cookies are named `dna_session_<scope>`, `dna_signin_<scope>` and `dna_local_<scope>` (the scope from the head's record) instead of `dna_session`, `dna_signin` and `dna_local`. A browser signed in before signs in once more. A client that sent `Cookie: dna_local=<token>` sends the launch token as `X-Hale-Token`, or the cookie the head's launch URL sets.
+- A program's call of a standard-library locus's `__`-named method is refused at the check (`` `__resolved` is the standard library's own method of `std::secret::Credential` ``).
+  - Such a method is how the library's own functions reach a sealed value, and it may answer what the value seals: `Credential.__resolved` answered the secret, and `std::crypto::mlkem::DecapsKey.__decaps` answers the raw shared secret.
+  - Migration: call the locus's public methods instead (`reveal()` / `reveal_text()` for a credential, `std::crypto::mlkem::decaps` for a key). A program's own `__`-named methods are unaffected.
+- The observation journal no longer records the bytes `std::os::getrandom` draws, under any policy, `LOTUS_OBS_RECORD_ENV=full` included. Its entry keeps the call and the length drawn.
+  - A replay of a recording made from now on draws live there, so a program that branches on random bytes can diverge from its recording.
+  - The replay names the read as a withheld divergence (spec/runtime.md § Input journal).
+  - Migration: a test that needs a replay to reproduce random bytes passes them in (a seed it records itself, or the `_from_seed` forms) instead of reading them back from the journal.
+- `std::io::tls::upgrade(fd, "", true)` (a verified upgrade with an empty host) fails with kind `invalid` before the handshake; it verified the certificate's chain without checking whose certificate it was. Migrate: pass the peer's host name, or `verify: false` to encrypt without authenticating the peer. The fd stays the caller's.
+
+- `std::io::tls::connect`, `connect_within` and `upgrade` (and so `std::http`'s https requests) offer the key exchange groups `X25519MLKEM768:X25519:P-256`, where they offered the linked OpenSSL's built-in list. Before OpenSSL 3.5, that list also held P-384, P-521, X448 and the FFDHE groups.
+  - A server that accepts none of X25519MLKEM768, X25519 and P-256 now fails the handshake.
+  - Migrate: `std::io::tls::connect_with(host, port, std::io::tls::Options { groups: "X25519:P-256:P-384", min_version: "1.2" })` names the groups it needs.
+  - Their minimum version stays TLS 1.2.
+- The toolchain image's base moves from Ubuntu 24.04 to 26.04. For anything run inside it, these change:
+  - OpenSSL, 3.0.13 → 3.5.5;
+  - OpenSSH, 9.6 → 10.2, with no DSA keys;
+  - coreutils, now uutils';
+  - glibc: a program built there may use any symbol of its glibc (2.43).
+  
+  Migrate: base the image a built program runs in on `ubuntu:26.04`. The package names `libssl3t64` and `zlib1g` are unchanged.
+- After `hale dna upgrade`, an `ed25519:` row written to that record is reported unverified, and refused under `dna.trust = signed`. A process from an older toolchain that still writes to an upgraded record writes such rows: stop it and upgrade it before it writes again.
+- A `record.key` row after a record's first key no longer moves the record's key unless the organism wrote it, it names the same Ed25519 key, and the record's key signed it. No toolchain wrote another kind; a record that holds one keeps the key it was born with.
+- `hale fleet keygen <prefix>` now writes an ML-DSA-65 key pair instead of an EC P-256 one: a PKCS#8 seed-form `<prefix>.pem` and an SPKI `<prefix>.pub.pem`, both `id-ml-dsa-65`. `hale fleet sign` with such a key writes an `mldsa65:<hex>` `fleet.sig`.
+  - **A script that expects an EC PEM from `keygen`**, for example to feed it to `std::crypto::ecdsa_p256_sign` or `openssl ec`: pass `--alg es256` to keep the old pair.
+  - **Verifiers:** a fleet signed with an ML-DSA key verifies only on a toolchain from this release on. An older `hale fleet check --trust` refuses both the key and the `mldsa65:` signature. Upgrade every verifier before signing with an ML-DSA key, or keep signing with an ES256 key until then.
+  - Existing ES256 keys and `es256:` signatures keep verifying unchanged.
+
+### Fixed
+
+- A publish on a topic the main locus binds to an adapter (`bindings { Pinged: Out { }; }`) reaches the adapter's `send` in a `forbid reaches` claim, as a bus step (`Pinger::ping -(publishes "Pinged")-> Out::send`), and on through what the `send` reaches. `bound` counts what the `send` carries, and an `only edges` law reads the publish as an edge into the adapter's locus, granted by `publish Pinged;`. A claim whose only path ran through a bound adapter used to hold while every publish ran the adapter (GH #2256).
+
+### Fixed
+
+- An imported `main locus`'s law (inline or adopted, `alias::claim`) dispatches an interface call only over the implementations its own seed and the seeds it imports declare, in `forbid reaches` and `bound`. A test running two applications side by side, sharing an interface, used to fail the first application's law on the second's handler, though each checked clean alone (GH #2255). An application whose own handler, or a library's it imports, breaks its law is still refused through the import, and a law the importer states still dispatches over every implementation.
+
+### Fixed
+
+- A function returning a literal of an imported locus that holds a `let` of its own frame (`return lib::Outer { inner: i }`) is refused by the borrow rule, as the same program in one file already was. It used to build, and the returned value read the frame's reclaimed binding (GH #2259).
+
+### Fixed
+
+- A generic fn called in a record field's default (`type Box { n: Int = wrap(1); }`) builds. The check accepted it and the build refused it, because the call had no typed-body row (GH #2204).
+
+### Fixed
+
+- `hale check` and `hale verify` report rule 9's "bus topic `X` is published but has no subscriber" when the topic is declared and published in an imported seed and nothing in the program subscribes to it, as `hale build` always did, at the library's `publish` (GH #2207).
+
+### Changed
+
+- A `count subscribers(topic T)` claim in force whose range admits zero (`== 0`, `<= N`, `>= 0`) answers rule 9's "published but has no subscriber" for `T`: the warning is not given, and the claim is judged as a claim. The program's own claims count, and so does a library's own top-level `claims { }`, which travels with its import, so a library that publishes a topic only some programs hear states `count subscribers(topic T) >= 0` once. A range that excludes zero answers nothing (GH #2207). The DNA core states it for `ExecutionRefused` and `RowLanded`.
+
+### Fixed
+
+- `--env <name>` reads the `hale.toml` that declares `[environments.<name>]`, the workspace manifest `--matrix` reads, instead of the nearest one. A program with a manifest of its own for its `[deps]` can be checked, built and run under the workspace's environment (GH #2221).
+
+### Fixed
+
+- `bound C <= N` and `@budget(<user class> = N)` count a recursion by what it carries. One that reaches a counted site is still unbounded; one that reaches none repeats zero, as a loop that carries none already did. An application using `std::api::http::Client` checked alone was refused over the api runtime's `Router::handle` recursion, though nothing in it reached the class, while the same application imported by a test held (GH #2264).
+
+### Changed
+
+- A `///` doc comment documents a `group`, a `constitution`, each of a constitution's claims and each claim of a `claims { }` block, instead of being warned at as documenting nothing. `hale doc` renders groups and constitutions with their docs, and each claim, under its constitution or its main locus, with its own (GH #2231).
+
+### Fixed
+
+- `constitution Mine extends std::law::Standard { … }` and `claims { adopt std::law::Standard; }` parse and resolve, as `--adopt std::law::Standard` and an environment's `constitution = "std::law::Standard"` already did. A name the stdlib does not declare is reported at the name. Another seed's constitution is still named bare across the import, and `extends pol::Base` is one parse error that says so (GH #2229).
+- After a parse error at the top level, parsing resumes at `main locus` instead of at `locus`, so a main's `claims` block is no longer reported as one in a locus that is not `main`.
+
+### Fixed
+
+- A seed imported only so the law's names resolve (a policy seed) no longer brings the payload codec of a topic its own imports declare into a program that never builds the publishing locus or subscribes. A payload type's decoders are emitted only where something in the program reads them (GH #2230).
+
+### Fixed
+
+- A claim no longer fails closed ("cannot be certified … on a receiver the compiler cannot type") on a method call whose receiver the checker types but the claim walk could not: a stdlib call's result, an `or`-unwrapped stdlib call, an `if` whose branches are interface-typed, and an element of an array of loci. The walk now uses the checker's type, and the call reaches what it calls: an interface-typed receiver reaches each implementation. A receiver neither can type still fails closed (GH #2228).
+
+### Fixed
+
+- A message a remote binding's reader receives in the boot window is delivered when its subscription registers, even when the registration lands while the reader is buffering it. Such a message used to wait for the binding's next message, so a peer that sent one message and waited for the answer could wait forever (GH #2270).
+
+### Fixed
+
+- A client's transport (`http::Client`, `mcp::Client`, or its `std::api::` path) written anywhere but as `api::client(…)`'s second argument is refused by `hale check`, at the spelling. Such a program never built, and the check judged its claims without the transport's calls, so a `forbid reaches` or `bound` over them held (GH #2272).
+
+### Changed
+
+- The face's Organization screen draws the org chart top-down: one box per position under what it sits under, joined by connector lines. Each box shows its holders as avatars (a person round, an agent dashed), its model role, and how many open tasks wait on it. A vacant or proposed position is dashed. Selecting a box shows its charter and actions. On a phone the chart scrolls sideways inside its own frame. The Cytoscape graph and the chips under it are gone from this screen; the Knowledge screen keeps its graph.
+
+### Changed
+
+- DNA: an **amendment** is the one way the org chart changes (#2274). `Commands::amend` takes chart steps of the batch language (`open`, `fill`, `vacate`, `move`, `close`, `amend`, `assign`/`unassign`, and the new `set <position> prompt|model|review|agents [<value>]`), approved or refused as a whole. Its approval is computed from the chart before the change. The Board's only person applies it at once, as two record rows (`amendment.proposed`, `amendment.applied`) and no Review. Otherwise, and always for a person's agent or a step touching a `review two-person` position, it waits for another person on the Board (`Commands::decide_amendment`). `Commands::amendments` lists them. `close` now moves the positions under it up. The Org read gives each position its `charter`, `prompt`, `model`, `two_person` and `agents_approve`, and lists a position a pending amendment opens as `proposed`.
+- DNA: `Commands::open_position`, `Commands::fill` (of a position) and `Commands::apply_batch` (of chart steps alone) write an amendment instead of `position.requested`, `hold.requested` or a Board Review.
+
+### Changed
+
+- Every change to the face's org chart is an amendment. A selected position offers its changes: a position under it, fill, vacate, move, close, its description, prompt and model role. Each adds a step to a draft beside the chart, which shows the chart lines it changes before it is sent as one `Amend`. Once sent, the draft shows the head's answer: applied directly, waiting for a verdict and from whom, or refused, each with the reason. Amendments waiting for a verdict are listed with who decides them, and a decider who did not ask approves or rejects there. The positions they touch are outlined on the chart. The face's old one-change forms are gone.
+
+### Changed
+
+- DNA: every task runs a **definition** (#2274): ordered steps, each at a position or the task's assignee, each work or a verdict. `one-off` and `amendment` are built in. An organization adds its own with the amendment step `define <name> | <title> | <Step> @<position|assignee> <work|verdict>: <brief>; …` (`undefine <name>` retires one), and `hale dna pack apply task-definitions` adopts five examples. A task stores its current step and that step's state (`task.opened`, `task.step` in the Ledger), and the new read `Commands::board` returns each task's definition, step, column, who acts, history, links and why it is stuck. One rule authorizes a step: hold its position. Whoever did a task's work never gives its verdict. `Commands::hand_back_task` and `Commands::verdict_task` are new, and `Commands::open_task` takes a `definition` and a `repo`. An amendment awaiting its verdict is a verdict task on the board.
+- DNA: `Commands::preview_amendment` (face call `AmendmentPreview`) says, before anything is written, what proposing an amendment would do for the caller (`direct`, `review` with who decides, or `refused`) and why, by the same check `Commands::amend` makes.
+
+### Changed
+
+- The face's Board draws each task as a run of its definition, in columns from its stored step state: To do, Doing, Awaiting verdict and Done (the last five, expandable), with counts per column and how many are stuck. The old Backlog and In review columns are gone. A card shows its definition, current step and progress, who it waits on or who took it ("Taken by You"), why it is stuck, and its step timeline on a click. Its actions are the signed-in person's: take, hand back, done, approve, request changes or reject. Filters narrow the board to what waits on your hats, a position or a definition, or a search. A form opens a task under a definition, position and repo. The amendment draft now shows, before it is sent, whether it applies directly, goes to review and to whom, or is refused, and why.
+
+### Changed
+
+- DNA: a **hat is layers** (#2274): org (`set org prompt|model`), position (`set <position> prompt|model`), the holder's own (`Commands::save_hat`), the task, and the step's brief. Prompts add up in that order. The last layer that names a model role (a habitat category, `<mode>.<size>`) wins, and with none named the `model.rule` cascade decides as before. A Work's hat carries its layers. The new read `Commands::hat_context` returns the layers, the prompt, the role and the model that fills it.
+- DNA: the amendment step `charter <name> | <text>` restates a position's charter. `amend` restates its text.
+
+### Changed
+
+- The face has a Hats screen. Pick a position, an open step it would pull and who wears it, and it shows the hat's layers as the head reads them: the org's default, the position's, the wearer's own, the task and the step's brief, each prompt and model role. It then shows the prompt they add up to, the role and the model the habitat maps it to. The position's prompt and model role change by amendment from there, and the person wearing a hat saves their own layer directly. "Who wears what" lists every position with its wearers, model role and open steps. On the Organization screen a selected position offers Charter, which restates its charter (`charter <name> | <text>`), beside Description.
+
+### Changed
+
+- DNA: a step's work lands in the forge, linked to its task (#2274). `Commands::link_task` records a forge item a step produced (`pr`, `issue`, `tag` or `doc`). It is recorded as the position's forge user, with who wore the hat, and gives the `hale-task: <id>` line the item's body carries to name its task. The board returns each task's links. `Commands::record_rows` lists the record's and the Ledger's rows, newest first. The Org read gives each position its `forge_user`.
+
+### Changed
+
+- The DNA standard face shows what a task's steps made in the forge: each linked PR, issue, tag or doc is a chip on the task's card that opens it, and the task's inspector lists them with the step, the position's forge user and who wore the hat. A selected position shows its forge user. A new Record screen lists the record's rows newest first, marking those written since it was last drawn (#2274).
+
+### DNA
+
+- The head's chart changes are amendments only: `Commands::open_position`, `Commands::fill` and `Commands::apply_batch` (`PositionOpen`, `HoldFill`, `BatchApply`) are gone (#2274). `CommandLookup` still recovers such a command a record holds.
+
+### DNA
+
+- The chart is one fold over the record (#2274): the graph, a hat's charter, the seats authorization reads and whether a performer's position is on the chart all take a record row's chart rows through one step (`dna::chart_rows_at`). A hat's charter now reads a position a ratified hole states, as the graph does.
+
+### DNA
+
+- Every task the head opens runs a definition: `Commands::open_task` with none named opens the built-in `one-off` (#2274), and the head writes no solo task rows. Tasks a record already holds as solo rows read as one-offs and are acted on as before.
+
+### DNA
+
+- The head no longer serves the organization source's editing reads (#2274): the chart changes by amendment. The host still launches an organization from its applied source, as before.
+
+### Fixed
+
+- Two heads on one machine (the habitat's face and a grafted organism's, on two ports) no longer sign each other out in one browser (#2295): every cookie a head sets is named for that head, and `/auth/logout` clears only its own.
+
+### Fixed
+
+- A knowledge page whose items pass the 1 MiB response is shortened instead of refused (#2296): it answers what fits with `has_more` and a cursor at the next item, and only a single item that alone passes the cap is `knowledge_read_limit`. Every knowledge node carries a `summary`, and `fields=summary` lists nodes without their `text`, up to 500 a page.
+
+### std::crypto
+
+- Authenticated encryption, hashing and key derivation, from the Monocypher the runtime already carries (#2302, F.68): `std::crypto::aead::xchacha20poly1305::{keygen, derive_key, seal, open}` (`open` fails closed), `std::crypto::blake2b` and `blake2b_keyed`, `std::crypto::argon2id` (RFC 9106's second recommended defaults) and `argon2id_with`, `std::crypto::hkdf_sha256` (with `_extract` and `_expand`), `std::crypto::x25519::{keygen, keygen_from_seed, agree}`, and `std::crypto::constant_time_eq`. Keys and shared secrets are sealed values (`Key`, `SecretKey`, `SharedSecret`, whose `derive` is HKDF-SHA256); raw `Bytes` forms stay for vectors and interop. `spec/crypto.md` is the new chapter.
+
+### Changed
+
+- The DNA standard face's Knowledge screen lists each node's summary (`fields=summary`) and reads a node's whole text when it is opened, so an organization with hundreds of large entries lists them in about a second. Knowledge is read first and no longer holds up the other screens: the chart, the board, Hats and the Record draw from their own reads while it arrives, and the Knowledge screen says it is loading until it does. A head without the summary list is read whole, as before (#2297).
+
+### Added
+
+- `std::crypto::mlkem` and `std::crypto::mldsa`: ML-KEM (FIPS 203) at 512, 768 and 1024, and ML-DSA (FIPS 204) at 44, 65 and 87, built into the runtime from PQClean's portable C, with no dependence on the host's OpenSSL.
+  - Every call takes its parameter set (`mlkem::ParamSet`, `mldsa::ParamSet`).
+  - `std::crypto::Profile` names the default: `Nist`, which is ML-KEM-768 and ML-DSA-65, or `Cnsa2`, which is ML-KEM-1024 and ML-DSA-87.
+  - Secret keys and shared secrets are sealed values (`mlkem::DecapsKey`, `mldsa::SigningKey`, `mlkem::SharedSecret`) with constant-time `matches`/`equals`, and an HKDF-SHA256 `derive` as the only way key material leaves a shared secret.
+  - The `_from_seed` forms are FIPS 203/204's internal functions, held to NIST's ACVP vectors.
+  - A program that names neither family carries none of it. A wasm32 build that reaches one is refused (spec/crypto.md, decision F.67).
+- A variant of an enum the standard library declares is a value and a pattern by its path (`std::crypto::mlkem::ParamSet::K768`). A function the library names under an enum's path (`std::crypto::Profile::default()`) is that function.
+
+### std::io::tls: options and post-quantum key exchange
+
+- `std::io::tls::Options` (`groups`, `min_version`, `ca_file`, `client_cert` / `client_key`, `alpn`) and the calls that take one: `connect_with`, `connect_within_with` and `upgrade_with`.
+  - `peer_cert_sha256(handle)` gives the SHA-256 of the peer certificate's DER: SCRAM's `tls-server-end-point` channel binding for a certificate signed with SHA-256.
+  - `alpn_selected(handle)` gives the negotiated protocol.
+  - An `Options` asks for TLS 1.3 unless it says `min_version: "1.2"`.
+- The key exchange groups default to `X25519MLKEM768:X25519:P-256`: the hybrid post-quantum group where the linked OpenSSL has it (3.5 and later), and X25519 and P-256 where it does not.
+  - A list a program gives is exact: a group the library lacks fails the connect with kind `unsupported`, naming the group and the OpenSSL.
+  - `?X25519MLKEM768` offers a group only where it exists.
+- `hale build` of a program that uses `std::io::tls` warns once when the OpenSSL it links is older than 3.5, naming the version, and refuses an `Options` literal that requires an ML-KEM group by name there.
+- A TLS client context per distinct options, where there was one per process.
+
+### Added
+
+- `std::crypto::slhdsa`: SLH-DSA (FIPS 205) at SHA2-128s, SHA2-128f and SHA2-256s.
+  - It has the same shape as `std::crypto::mldsa`: parameter sets by value, hedged signing with context strings, `_from_seed` forms, and a sealed `SigningKey`.
+  - It is built into the runtime from `slhdsa-c`.
+- `std::crypto::hybrid::x25519_mlkem768`: RFC 10024's X25519MLKEM768 key encapsulation, byte for byte the hybrid group TLS 1.3 negotiates.
+  - Its shared secret is the sealed `std::crypto::SharedSecret`, which `aead::xchacha20poly1305::derive_key` turns into a cipher key.
+- `std::crypto::hybrid::ed25519_mldsa65`: a composite Ed25519 + ML-DSA-65 signature.
+  - Keys and signatures are the text `hybrid:<ed25519 hex>.<ml-dsa-65 hex>`.
+  - Each half signs under a context of its own, and a signature verifies only when both halves do.
+- `std::crypto::lms::verify` and `hss_verify`: LMS and HSS signature verification (RFC 8554, NIST SP 800-208) over SHA-256 and SHA-256/192. Verify only.
+- None of these is available on wasm32 except `std::crypto::lms`. A program that names none of them carries none of their code. Spec: spec/crypto.md, decision F.67.
+
+### std::io::tls: TLS servers
+
+- `std::io::tls::ServerOptions` serves TLS from the TCP connection substrate, on the same listener, relay and consumer as plaintext:
+  - `std::http::Server { tls }` serves HTTPS;
+  - `std::io::tcp::Connections { tls }` and `std::io::tcp::Listener { tls }` serve TLS to their handlers.
+- `ServerOptions`' fields:
+  - `cert_file` and `key_file` (PEM);
+  - `client_ca_file`: when set, a client certificate is required and verified against it;
+  - `groups` and `min_version`, with a client's defaults: `X25519MLKEM768:X25519:P-256`, and TLS 1.3 at least;
+  - `alpn`: the server's protocols in its order of preference. `std::http::Server` takes only `http/1.1` and `http/1.0`, the protocols it serves; `Connections` and `Listener` take any list;
+  - `handshake_timeout`: 10 s.
+  
+  Left at its defaults, the server is plaintext.
+- The handshake runs in the consumer's child for each connection, never in the listener. On an `async_io` pool it parks only that connection's coroutine, and a client that has not finished it by `handshake_timeout` is closed unserved.
+- `std::http::Server` makes its TLS context at birth. Options that cannot make a server (a missing file, a key that is not the certificate's, a group the linked OpenSSL lacks, an `alpn` naming a protocol other than HTTP/1.x) are its new `tls_failed` violation, raised before anything binds, with the reason on stderr.
+- A TLS connection reaches its handler as `std::io::tcp::Accepted.tls`, the session's handle for every `std::io::tls` call. A `std::io::tcp::Stream` given `tls` reads, writes and closes through the session.
+  - Its reads answer as a plaintext Stream's: empty at the peer's close_notify and at the recv timeout, and an `IoError` for a failed read, a corrupt record or a connection cut without a close_notify, so a truncated transfer is never read as a clean end.
+  - Over TLS, an HTTP handler's `req.conn_fd` is `-1`, and a connection takeover or a streamed body is answered `500`.
+- A closed TLS handle's slot is given to a later session under a new generation, and a slot is retired before its generation could repeat, so no handle is ever given twice. A long-running server's handle table no longer grows by a slot per connection, and a stale handle never reaches a later session.
+
+### Toolchain
+
+- The Linux release archives link OpenSSL 3.5 statically (a pinned 3.5.8, built by `scripts/openssl-static.sh`), so `hale`'s own TLS no longer depends on the OpenSSL of the machine it lands on. `scripts/check-openssl.sh` refuses a release binary or toolchain image below OpenSSL 3.5, and an image below OpenSSH 10.
+- The toolchain image `ghcr.io/hale-lang/hale` and `release/Dockerfile` are built on Ubuntu 26.04, with OpenSSL 3.5.5 and OpenSSH 10.2, so programs built in the image offer hybrid post-quantum key exchange (`X25519MLKEM768`) by default.
+- `hale api import` of an `https://` URL also trusts the distribution's CA bundle where it keeps one (Fedora, openSUSE, Alpine, macOS), unless `SSL_CERT_FILE` names one.
+- `release/Dockerfile`'s smoketest stage installs `zlib1g-dev`; without it, its build failed.
+
+### DNA
+- The record signs with the Ed25519 + ML-DSA-65 composite (spec/crypto.md § Hybrids):
+  - **A new record:** its `record.key` row declares `{key, hybrid}`, and its organism's rows are `hybrid:`.
+  - **An older record:** its `ed25519:` rows verify forever. `hale dna upgrade` appends the `record.key` row declaring its composite key, signed by its Ed25519 key. After that, an `ed25519:` row of its own is refused.
+  - **Key rows are authenticated:** after the record's first key, a `record.key` row counts only when the organism wrote it, it names the established Ed25519 key, and the record's key signed it. An unsigned or forged declaration changes neither which rows verify nor how the record signs.
+  - **Cards and envelopes:** the card is signed twice (`ed25519:` under `key`, and the composite under `hybrid_key`), so a peer on an older toolchain still reads it and pins the Ed25519 key, while a peer on this toolchain pins the composite key. An envelope or acceptance to a peer is signed twice while the connection holds that peer's Ed25519 key, and with the composite alone once the peer has shown its composite key. That upgrade is recorded as `connection.peer_key` before the line it came on is accepted or settled (a pin the record does not take stops the handoff, to be taken again from the start), and never goes back, and the acceptances `hale dna handoff sync` admits are each checked under the key the ones before them left. A card or line that declares a composite key is refused unless its composite signature holds under that key.
+  - **The key secret:** the record's key secret is drawn at 32 bytes.
+- `std::secret::Credential.sign_hybrid(message)` and `hybrid_public()`: the composite over one vault credential. Signing is deterministic, and the Ed25519 half is `ed25519_public()`'s key.
+
+### Fleet
+- Fleet signatures speak ML-DSA-65 (FIPS 204, pure, hedged, context `hale fleet v1`) beside ES256:
+  - `hale fleet keygen [--alg mldsa65|es256]`;
+  - `sign` takes its algorithm from the key file;
+  - a trust set may mix both kinds, and each signature is checked only against keys of its own algorithm.
+- The CLI builds the same vendored PQClean sources the runtime links, so a Hale program verifies `fleet.sig` with `std::crypto::mldsa::verify(ParamSet::D65, pk, rows, std::bytes::from_string("hale fleet v1"), sig)`.
+
+### Releases are signed (ML-DSA-65)
+
+- Releases and nightlies are signed with ML-DSA-65 (FIPS 204) under the context `hale release v1`.
+  - **What is signed:** every asset gets an `<asset>.sig` (`mldsa65:<hex>`): each toolchain archive, its `.sha256`, each `hale-verify-<target>`, and the image's digest as `hale-<tag>-image.digest`. The public key ships as `hale-release-pubkey.pem`.
+  - **When it starts:** with the first release after the release key (`release/pubkey`) is committed. Until then CI signs nothing and says so. From then on, a tag or nightly that lacks the key fails before it publishes, and the image's public tags move only once its digest is signed.
+- `hale-verify <pubkey> <file> <sig>` (the new crate `crates/hale-verify`) is a small static verifier that ships with every release for each platform. `install.sh` checks it against a pinned sha256, then verifies the archive with it against the key the script carries.
+- `hale habitat organism place` checks the toolchain release it installs on a host against the release key built into your `hale`:
+  - the release's signed `.sha256` is verified on your machine, and the archive is checked against it on the host before unpacking;
+  - a `hale` that carries the key uses a pulled published image only when the release signed its digest, checked before anything of the image runs; the image then runs and is tagged by that digest;
+  - a `hale` built before the key existed checks the sha256 alone, as before, and says so.
+- `HALE_ALLOW_UNSIGNED_TOOLCHAIN=1` installs a release published before signing began, against its sha256 alone.
+
+- **The habitat's Grafana admin password is never predictable.** It is drawn as 32 random bytes; when no randomness can be read, `hale habitat up` fails and says why. It used to fall back to a value derived from the process id.
+
 ## v0.39.0 — claims that hold, and a habitat that cleans up after itself (2026-12-02)
 
 This release makes a program's claims hold where they used to fail open, finishes moving the build onto the checker's types, and has the habitat clean up after itself.
