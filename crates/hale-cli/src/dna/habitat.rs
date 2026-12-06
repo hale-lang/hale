@@ -3403,6 +3403,13 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
             }
         }
     }
+    // the CA its processes verify the habitat's servers against, by its
+    // hash: a process reads the CA's file once, when it first dials, so a
+    // CA made again (recovered or replaced) moves the services' definition
+    // and compose recreates them, the organisms' bodies with them
+    if let Some(sha) = tls::ca_sha256(Path::new(&hab_dir)) {
+        forwarded_env.push_str(&format!("      HALE_DNA_TLS_CA_SHA256: \"{sha}\"\n"));
+    }
 
     // Grafana, behind the face: on the face's loopback at the block's
     // GRAFANA_OFFSET, trusting the header only the two of them know

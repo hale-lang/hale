@@ -152,6 +152,18 @@ fn placed_apply(key: String, role: String) -> RenderApplied {
     if (role == "memory" || role == "nerves") && part_held_by_habitat(key, role) {
         return RenderApplied { ok: true };
     }
+    // its files written again first: a leaf names where its server runs, so
+    // one placed somewhere new (a move to another host) is shipped with the
+    // leaf issued for that host, never the one issued for where it was
+    let pr = placed_role(role);
+    if pr == "memory" || pr == "nerves" || pr == "senses" {
+        let unwritten = allocation_files_for_placement(key);
+        if len(unwritten) > 0 {
+            return RenderApplied {
+                why: "its files were not written for where it is placed: " + unwritten,
+            };
+        }
+    }
     let p = placed_on(key, role);
     let r = placed_render(key, role, p);
     if p.host == "local" { return ComposeProvider { }.apply("local", r); }

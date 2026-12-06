@@ -411,20 +411,41 @@ fn nerves_server_text(keys: String) -> String {
         + "}\n";
 }
 
+// What writing a nerves server's nats.conf did: whether it changed, and
+// why it could not be written ("" when it was, or needed no change).
+type NervesConf {
+    changed: Bool = false;
+    why: String = "";
+}
+
 // The nerves server whose allocation is at `dir` configured for the
 // accounts its `nerves.d/` holds (each an account and its secrets, both
-// written): whether its nats.conf changed.
-fn nerves_server_conf_write(dir: String) -> Bool {
-    if len(dir) == 0 { return false; }
+// written): whether its nats.conf changed, or why it could not be written.
+fn nerves_server_conf_written(dir: String) -> NervesConf {
+    if len(dir) == 0 { return NervesConf { }; }
     let listed = run_tool(
         "sh\n-c\ncd \"$1\" 2>/dev/null || exit 0; for a in *.account.conf; do k=${a%.account.conf}; [ -f \"$k.secrets.conf\" ] && echo \"$k\"; done; true\nsh\n"
             + dir + "/nerves.d",
     );
     let text = nerves_server_text(if listed.code == 0 { listed.stdout } else { "" });
     let conf = dir + "/nats.conf";
-    if (std::io::fs::read_file(conf) or "") == text { return false; }
-    std::io::fs::write_file(conf, text) or discard;
-    return true;
+    if (std::io::fs::read_file(conf) or "") == text { return NervesConf { }; }
+    let mut why = "";
+    std::io::fs::write_file(conf, text) or {
+        why = "cannot write " + conf + " (" + err.kind + ")";
+    };
+    if len(why) == 0 && (std::io::fs::read_file(conf) or "") != text {
+        why = "cannot write " + conf + " (what is there is not what was written)";
+    }
+    return if len(why) > 0 { NervesConf { why: why } } else { NervesConf { changed: true } };
+}
+
+// `nerves_server_conf_written`, as whether the nats.conf changed: a write
+// that failed is said on stderr and reads as no change.
+fn nerves_server_conf_write(dir: String) -> Bool {
+    let w = nerves_server_conf_written(dir);
+    if len(w.why) > 0 { eprintln("the nerves server's configuration: ", w.why); }
+    return w.changed;
 }
 
 // The attached application's user, publishing on its own subjects alone

@@ -1563,26 +1563,46 @@ fn issued_value(state: String, key: String) -> String {
     return if nl < 0 { rest } else { rest[0..nl] };
 }
 
+// Lowercase hex of the SHA-256 of the file at `path`, "" when it cannot be
+// read: how a leaf's `issued` state names the files it was issued with.
+fn file_sha256(path: String) -> String {
+    let text = std::io::fs::read_file(path) or "";
+    if len(text) == 0 { return ""; }
+    return hex(std::crypto::sha256(std::bytes::from_string(text)));
+}
+
+// Whether the leaf in `out`, whose `issued` state is `state`, is the one to
+// keep for the names `asked`: not yet due, asked for the same names, and
+// its files the ones its issuer checked: the habitat's CA certificate, the
+// copy beside the leaf, the leaf's certificate and its key each hash to
+// what the state recorded when the toolchain issued (or last kept) it, so
+// a leaf of a CA since replaced, or whose key is not its certificate's, is
+// never reused here; the toolchain decides it again.
+fn leaf_reusable(out: String, state: String, asked: String) -> Bool {
+    let due = std::str::parse_int(issued_value(state, "renew_after")) or 0;
+    let ca = issued_value(state, "ca");
+    return len(state) > 0
+        && issued_value(state, "asked") == asked
+        && std::time::now() < due
+        && len(ca) > 0
+        && file_sha256(habitat_ca_file()) == ca
+        && file_sha256(out + "/ca.pem") == ca
+        && file_sha256(out + "/cert.pem") == issued_value(state, "cert")
+        && file_sha256(out + "/key.pem") == issued_value(state, "key");
+}
+
 // The leaf of the server of `role` (`memory`, `nerves`) of the allocations
-// at `dir`, keyed `k`: kept while it is whole, for the same names and not
-// yet due, else issued by the toolchain (`hale habitat tls issue`). Its
-// serial, which labels the service so a leaf issued again recreates it; ""
-// when it could not be issued.
+// at `dir`, keyed `k`: kept while `leaf_reusable` says so, else issued (or
+// kept, after its chain and key pair are checked) by the toolchain (`hale
+// habitat tls issue`). Its serial, which labels the service so a leaf
+// issued again recreates it; "" when it could not be issued (why on
+// stderr).
 fn allocation_leaf(dir: String, k: String, role: String) -> String {
     let out = dir + "/tls/" + role;
     let names = server_names(k, role);
     let asked = std::str::replace(std::str::trim(names), "\n", ",");
     let state = std::io::fs::read_file(out + "/issued") or "";
-    let due = std::str::parse_int(issued_value(state, "renew_after")) or 0;
-    if len(state) > 0
-        && issued_value(state, "asked") == asked
-        && std::time::now() < due
-        && std::io::fs::file_exists(out + "/cert.pem")
-        && std::io::fs::file_exists(out + "/key.pem")
-        && std::io::fs::file_exists(out + "/ca.pem")
-    {
-        return issued_value(state, "serial");
-    }
+    if leaf_reusable(out, state, asked) { return issued_value(state, "serial"); }
     let hale = if std::env::var_exists("HALE_BIN") { std::env::var("HALE_BIN") } else { "hale" };
     let r = run_tool(
         "env\nHALE_DNA_HABITAT=" + local_habitat_dir() + "\n" + hale + "\nhabitat\ntls\nissue\n"
@@ -1770,53 +1790,68 @@ fn with_habitat_block(text: String, existing: String) -> String {
     return text[0..(tv + 1)] + block + text[(tv + 1)..len(text)];
 }
 
-// `docker compose` on the organism's allocations in the local habitat,
-// newline-separated, its files written the first time: the arguments go
-// after it. "" when the organism has no identity yet. The other
-// organisms' allocations are the same project's: compose is told not to
-// count them as orphans.
-fn allocation_compose(root: String) -> String {
+// The organism's allocations' files written (`allocation_compose`), or why
+// not: what a bring-up names when it refuses.
+fn allocation_files_written(root: String) -> String {
     let k = allocation_key(root);
-    if len(k) == 0 { return ""; }
-    let dir = allocation_dir(root);
+    if len(k) == 0 { return "the organism has no record identity"; }
+    return allocation_files_at(allocation_dir(root), k, organism_label(root));
+}
+
+// The allocations' files at `dir`, keyed `k`, for the organism called
+// `organism`, written the first time and kept as this toolchain writes
+// them: the servers' leaves issued (again when due, or when the names their
+// clients dial moved, as a placement on another host moves them), a nerves
+// configuration written before the habitat's TLS given its TLS, and the
+// compose file, then what the services mount. The nerves' configuration is
+// written before the compose file, and a failure there stops the rest: a
+// compose file that moved (a new leaf's label) recreates its service, and
+// a nerves server recreated with its TLS label must read a TLS
+// configuration. "" once written, else why not.
+fn allocation_files_at(dir: String, k: String, organism: String) -> String {
     let made = run_tool("mkdir\n-p\n-m\n700\n" + dir);
-    if made.code != 0 { return ""; }
+    if made.code != 0 { return "cannot make " + dir + ": " + trim_nl(made.stderr); }
     // the habitat's own text, so written again whenever it changed: compose
     // recreates a service whose definition moved, and keeps its volume
     let compose = dir + "/compose.yaml";
     let existing = std::io::fs::read_file(compose) or "";
     // the servers' leaves, issued the first time and again when due
     let memory_tls = allocation_leaf(dir, k, "memory");
+    if len(memory_tls) == 0 { return "the memory server's TLS leaf was not issued"; }
     let nerves_tls = allocation_leaf(dir, k, "nerves");
-    if len(memory_tls) == 0 || len(nerves_tls) == 0 { return ""; }
+    if len(nerves_tls) == 0 { return "the nerves server's TLS leaf was not issued"; }
+    // a nerves server's configuration written before its TLS gains it
+    // (its accounts as they are)
+    let nats_conf = std::io::fs::read_file(dir + "/nats.conf") or "";
+    if len(nats_conf) > 0 && !std::str::contains(nats_conf, "\ntls {\n") {
+        let w = nerves_server_conf_written(dir);
+        if len(w.why) > 0 {
+            return "the nerves server's configuration was not given its TLS: " + w.why;
+        }
+    }
     let text = with_habitat_block(
-        allocation_compose_text(
-            k,
-            organism_label(root),
-            memory_tls,
-            nerves_tls,
-            memory_kept_on_16(existing),
-        ),
+        allocation_compose_text(k, organism, memory_tls, nerves_tls, memory_kept_on_16(existing)),
         existing,
     );
     if existing != text {
-        std::io::fs::write_file(compose, text) or discard;
-    }
-    // a nerves server's configuration written before its TLS gains it
-    // (its accounts as they are): the service, recreated for its leaf,
-    // reads it
-    let nats_conf = std::io::fs::read_file(dir + "/nats.conf") or "";
-    if len(nats_conf) > 0 && !std::str::contains(nats_conf, "\ntls {\n") {
-        let rewritten = nerves_server_conf_write(dir);
+        let mut why = "";
+        std::io::fs::write_file(compose, text) or {
+            why = "cannot write " + compose + " (" + err.kind + ")";
+        };
+        if len(why) > 0 { return why; }
     }
     if !std::io::fs::file_exists(dir + "/senses.yml") {
         std::io::fs::write_file(dir + "/senses.yml", allocation_senses_text()) or discard;
     }
     // the store's targets of the machines, mounted as a directory: a file
     // written in place there is seen, where a file's own mount keeps the old
-    if run_tool("mkdir\n-p\n" + dir + "/senses.d").code != 0 { return ""; }
+    if run_tool("mkdir\n-p\n" + dir + "/senses.d").code != 0 {
+        return "cannot make " + dir + "/senses.d";
+    }
     // the nerves server's accounts and their secrets (`nerves_server_text`)
-    if run_tool("mkdir\n-p\n-m\n700\n" + dir + "/nerves.d").code != 0 { return ""; }
+    if run_tool("mkdir\n-p\n-m\n700\n" + dir + "/nerves.d").code != 0 {
+        return "cannot make " + dir + "/nerves.d";
+    }
     let ports = dir + "/ports.yaml";
     if !std::io::fs::file_exists(ports) {
         let text = "# The host ports these allocations publish on, chosen once (GH #1653).\n"
@@ -1829,6 +1864,63 @@ fn allocation_compose(root: String) -> String {
             + to_string(allocation_port("senses-" + k, 19000)) + ":9090\"]\n";
         std::io::fs::write_file(ports, text) or discard;
     }
+    return "";
+}
+
+// The organism an allocation's compose file `text` labels its services as
+// (`hale.organism`), "" when it labels none.
+fn compose_organism(text: String) -> String {
+    let mark = "      " + LABEL_ORGANISM + ": \"";
+    let at = std::str::index_of(text, mark);
+    if at < 0 { return ""; }
+    let rest = text[(at + len(mark))..len(text)];
+    let mut out = "";
+    let mut i = 0;
+    while i < len(rest) {
+        let c = rest[i..(i + 1)];
+        if c == "\"" { return out; }
+        if c == "\\" && i + 1 < len(rest) {
+            out = out + rest[(i + 1)..(i + 2)];
+            i = i + 2;
+            continue;
+        }
+        out = out + c;
+        i = i + 1;
+    }
+    return "";
+}
+
+// The allocations keyed `key` written again before one of them is shipped
+// to where it is placed (`placed_apply`): its servers' leaves carry the
+// names of where it runs now, and the compose file their serials. "" once
+// written (or when nothing is written for them yet), else why not.
+fn allocation_files_for_placement(key: String) -> String {
+    let dir = local_habitat_dir() + "/allocations/" + key;
+    let existing = std::io::fs::read_file(dir + "/compose.yaml") or "";
+    if len(existing) == 0 { return ""; }
+    let organism = compose_organism(existing);
+    if len(organism) == 0 {
+        return "the allocations' compose file in " + dir + " names no organism";
+    }
+    return allocation_files_at(dir, key, organism);
+}
+
+// `docker compose` on the organism's allocations in the local habitat,
+// newline-separated, its files written the first time: the arguments go
+// after it. "" when the organism has no identity yet. The other
+// organisms' allocations are the same project's: compose is told not to
+// count them as orphans.
+fn allocation_compose(root: String) -> String {
+    let k = allocation_key(root);
+    if len(k) == 0 { return ""; }
+    let dir = allocation_dir(root);
+    let unwritten = allocation_files_at(dir, k, organism_label(root));
+    if len(unwritten) > 0 {
+        eprintln("the allocations of ", k, " were not written: ", unwritten);
+        return "";
+    }
+    let compose = dir + "/compose.yaml";
+    let ports = dir + "/ports.yaml";
     return "env\nCOMPOSE_IGNORE_ORPHANS=1\ndocker\ncompose\n-p\n" + local_habitat_project()
         + "\n--project-directory\n" + dir + "\n-f\n" + compose + "\n-f\n" + ports;
 }

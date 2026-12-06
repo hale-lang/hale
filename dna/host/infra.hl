@@ -213,8 +213,11 @@ locus ReferenceInfrastructure {
         let service = dna::allocation_service(self.root, "memory");
         // its files written the first time, then brought up where it is
         // placed, by that host's provider
-        if len(dna::allocation_compose(self.root)) == 0 {
-            return dna::Database { why: "the allocation's files could not be written" };
+        let unwritten = dna::allocation_files_written(self.root);
+        if len(unwritten) > 0 {
+            return dna::Database {
+                why: "the allocation's files could not be written: " + unwritten,
+            };
         }
         let up = dna::placed_apply(key, "memory");
         if !up.ok { return dna::Database { why: up.why }; }
@@ -322,8 +325,11 @@ locus ReferenceInfrastructure {
         let service = dna::allocation_service(self.root, "nerves");
         // its files written the first time, then brought up where it is
         // placed, by that host's provider
-        if len(dna::allocation_compose(self.root)) == 0 {
-            return dna::Database { why: "the allocation's files could not be written" };
+        let unwritten = dna::allocation_files_written(self.root);
+        if len(unwritten) > 0 {
+            return dna::Database {
+                why: "the allocation's files could not be written: " + unwritten,
+            };
         }
         let up = dna::placed_apply(dna::allocation_key(self.root), "nerves");
         if !up.ok { return dna::Database { why: up.why }; }
@@ -354,8 +360,11 @@ locus ReferenceInfrastructure {
         let service = dna::allocation_service(self.root, "senses");
         // its files written the first time, then brought up where it is
         // placed, by that host's provider
-        if len(dna::allocation_compose(self.root)) == 0 {
-            return dna::Database { why: "the allocation's files could not be written" };
+        let unwritten = dna::allocation_files_written(self.root);
+        if len(unwritten) > 0 {
+            return dna::Database {
+                why: "the allocation's files could not be written: " + unwritten,
+            };
         }
         let up = dna::placed_apply(dna::allocation_key(self.root), "senses");
         if !up.ok { return dna::Database { why: up.why }; }

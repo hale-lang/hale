@@ -91,6 +91,26 @@ fn probe_memory(compose: String, service: String) -> String {
     return r.stdout + r.stderr;
 }
 
+// What `openssl verify` says of the leaf in `dir` against the CA file `ca`,
+// for the host check `check` (`-verify_ip\n<addr>` or `-verify_hostname\n<name>`):
+// its exit code and what it printed.
+fn verify_leaf(dir: String, ca: String, check: String) -> String {
+    let r = dna::run_tool(
+        "openssl\nverify\n-CAfile\n" + ca + "\n" + check + "\n" + dir + "/cert.pem",
+    );
+    return to_string(r.code) + " " + dna::trim_nl(r.stdout + r.stderr);
+}
+
+// The nerves server's configuration `text` as a toolchain before the
+// habitat's TLS wrote it: no `tls` block.
+fn without_tls_block(text: String) -> String {
+    let at = std::str::index_of(text, "tls {\n");
+    if at < 0 { return text; }
+    let rest = text[at..len(text)];
+    let end = std::str::index_of(rest, "}\n");
+    return text[0..at] + rest[(end + 2)..len(rest)];
+}
+
 fn main() {
     if dna::run_tool("docker\ncompose\nversion").code != 0 {
         eprintln("habitat_tls_test: not exercised (docker compose is not on PATH)");
@@ -206,6 +226,51 @@ fn main() {
         "and a plain one is refused: " + nerves_plain.stdout + nerves_plain.stderr,
     );
 
+    // ---- a server placed on another host is shipped with a leaf issued for
+    // that host: its allocation's apply (`placed_apply`) writes the files
+    // again before the provider ships them, so the leaf it ships names the
+    // host's address, and the compose file the new leaf's serial (the host
+    // is one no SSH reaches: the apply fails at the provider, after the
+    // files were written)
+    let local_serial = issued(alloc + "/tls/memory", "serial");
+    let placed = dna::place_cache(
+        key,
+        "memory",
+        dna::AppliedOn { host: "rack-tls", provider: "ssh", address: "10.9.8.7", project: "p" },
+    );
+    std::test::assert_eq_str(placed, "", "the memory is placed on another host");
+    let shipped = dna::placed_apply(key, "memory");
+    std::test::assert(!shipped.ok, "the apply there fails (no such host): " + shipped.why);
+    let placed_serial = issued(alloc + "/tls/memory", "serial");
+    std::test::assert(
+        placed_serial != local_serial
+            && std::str::starts_with(
+                verify_leaf(alloc + "/tls/memory", ca, "-verify_ip\n10.9.8.7"),
+                "0 ",
+            ),
+        "the leaf it would ship verifies for the host's address: "
+            + verify_leaf(alloc + "/tls/memory", ca, "-verify_ip\n10.9.8.7"),
+    );
+    std::test::assert(
+        std::str::contains(
+            std::io::fs::read_file(alloc + "/compose.yaml") or "",
+            "hale.tls: \"" + placed_serial + "\"",
+        ),
+        "and the compose file shipped with it names that leaf",
+    );
+    // placed here again: a leaf for this machine's names alone
+    std::io::fs::unlink(alloc + "/placed.memory") or discard;
+    std::io::fs::unlink(alloc + "/ports.remote.yaml") or discard;
+    std::test::assert_eq_str(dna::allocation_files_for_placement(key), "", "written again");
+    std::test::assert(
+        !std::str::starts_with(verify_leaf(alloc + "/tls/memory", ca, "-verify_ip\n10.9.8.7"), "0 ")
+            && std::str::starts_with(
+                verify_leaf(alloc + "/tls/memory", ca, "-verify_ip\n127.0.0.1"),
+                "0 ",
+            ),
+        "and back here, its leaf names this machine's alone",
+    );
+
     // ---- a leaf that falls due is issued again by the next `up`, and the
     // server presents the new one
     let before = issued(alloc + "/tls/memory", "serial");
@@ -246,6 +311,117 @@ fn main() {
             "true|TLSv1.3|",
         ),
         "still verified against the same CA",
+    );
+
+    // ---- a CA replaced (the old one moved away, a new one made): the
+    // allocations' files written through their usual entry point issue
+    // leaves that chain to the new CA, never keep one of the old
+    let old_ca = scratch + "/old-tls";
+    std::test::assert_eq_int(
+        dna::run_tool("mv\n" + habitat + "/tls\n" + old_ca).code,
+        0,
+        "the CA moved away",
+    );
+    std::test::assert(
+        len(dna::allocation_compose(genome)) > 0,
+        "the allocations' files are written",
+    );
+    std::test::assert(
+        std::str::starts_with(
+            verify_leaf(alloc + "/tls/memory", ca, "-verify_hostname\nlocalhost"),
+            "0 ",
+        )
+            && std::str::starts_with(
+                verify_leaf(alloc + "/tls/nerves", ca, "-verify_hostname\nlocalhost"),
+                "0 ",
+            ),
+        "both leaves chain to the new CA: "
+            + verify_leaf(alloc + "/tls/memory", ca, "-verify_hostname\nlocalhost"),
+    );
+    std::test::assert(
+        !std::str::starts_with(
+            verify_leaf(alloc + "/tls/memory", old_ca + "/ca.pem", "-verify_hostname\nlocalhost"),
+            "0 ",
+        ),
+        "and not to the old one",
+    );
+    // the servers recreated by the next `up`, whose processes (each dials
+    // afresh, reading the CA's file) open memory and the nerves verified
+    // against the new CA; this process read the old CA's file when it
+    // first dialled and keeps that context, as any long-lived process does
+    // (the habitat's own are recreated when the CA moves:
+    // `HALE_DNA_TLS_CA_SHA256`), so the server's leaf is checked here by a
+    // client of its own
+    let recovered = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        recovered.code == 0
+            && std::str::contains(recovered.stdout, "memory  migrated")
+            && std::str::contains(recovered.stdout, "nerves  migrated"),
+        "up again migrates memory and the nerves over TLS, verified against the new CA: "
+            + recovered.stdout + recovered.stderr,
+    );
+    let presented = dna::run_tool(
+        "sh\n-c\nopenssl s_client -connect \"$1\" -starttls postgres -CAfile \"$2\" -verify_hostname localhost -verify_return_error -brief </dev/null 2>&1\nsh\n"
+            + hp + "\n" + ca,
+    );
+    std::test::assert(
+        std::str::contains(presented.stdout, "Verification: OK"),
+        "and the memory server presents a leaf of the new CA: " + presented.stdout,
+    );
+
+    // ---- a nerves configuration from before the habitat's TLS that cannot
+    // be given its TLS: the apply is refused with the reason, and nothing is
+    // recreated (the compose file is not written, the server keeps running)
+    let conf = alloc + "/nats.conf";
+    let compose_file = alloc + "/compose.yaml";
+    // the server running as an older toolchain left it: a definition this
+    // toolchain would change (here, its leaf's label), so an apply that went
+    // on would recreate it
+    let marked = std::str::replace(
+        std::io::fs::read_file(compose_file) or "",
+        "hale.tls: \"" + issued(alloc + "/tls/nerves", "serial") + "\"",
+        "hale.tls: \"before\"",
+    );
+    std::io::fs::write_file(compose_file, marked) or discard;
+    let as_before = dna::run_tool(compose + "\nup\n-d\nnerves-" + key);
+    std::test::assert_eq_int(as_before.code, 0, "the nerves run as before: " + as_before.stderr);
+    std::io::fs::write_file(conf, without_tls_block(std::io::fs::read_file(conf) or "")) or discard;
+    let nerves_id = dna::trim_nl(dna::run_tool(compose + "\nps\n-q\nnerves-" + key).stdout);
+    std::test::assert_eq_int(
+        dna::run_tool("chmod\n444\n" + conf).code,
+        0,
+        "nats.conf made read-only",
+    );
+    let refused = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        refused.code != 0
+            && std::str::contains(
+                refused.stdout + refused.stderr,
+                "the nerves server's configuration was not given its TLS: cannot write " + conf,
+            ),
+        "the apply is refused, naming why: " + refused.stdout + refused.stderr,
+    );
+    std::test::assert(
+        (std::io::fs::read_file(compose_file) or "") == marked
+            && !std::str::contains(std::io::fs::read_file(conf) or "", "\ntls {\n")
+            && dna::trim_nl(dna::run_tool(compose + "\nps\n-q\nnerves-" + key).stdout) == nerves_id,
+        "and nothing is recreated: the compose file and the server are as they were",
+    );
+    std::test::assert_eq_int(dna::run_tool("chmod\n644\n" + conf).code, 0, "writable again");
+    let healed = in_dir(scratch, toolchain() + "\nhabitat\nup\n--no-body");
+    std::test::assert(
+        healed.code == 0 && std::str::contains(healed.stdout, "nerves  migrated"),
+        "once it can be written, the next up takes the owner over the nerves' TLS: "
+            + healed.stdout + healed.stderr,
+    );
+    std::test::assert(
+        std::str::contains(std::io::fs::read_file(conf) or "", "\ntls {\n"),
+        "the configuration has its TLS: " + (std::io::fs::read_file(conf) or ""),
+    );
+    let healed_id = dna::trim_nl(dna::run_tool(compose + "\nps\n-q\nnerves-" + key).stdout);
+    std::test::assert(
+        healed_id != nerves_id && len(healed_id) > 0,
+        "and the server was recreated for it: " + nerves_id + " -> " + healed_id,
     );
 
     let stopped = in_dir(scratch, toolchain() + "\nhabitat\ndown");

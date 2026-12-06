@@ -18,7 +18,11 @@
 //! `key.pem` (0600) and a copy of `ca.pem`, and `issued`, the line-per-field
 //! state its issuer and the habitat's DNA code read to know when a leaf is
 //! due (`renew_after=<unix seconds>`, `sans=<comma-separated, sorted>`,
-//! `asked=<the names as they were asked for>`, `serial=<hex>`). A leaf is valid for a year and issued again when it
+//! `asked=<the names as they were asked for>`, `serial=<hex>`), and the
+//! SHA-256 of the CA certificate that issued it and of the leaf's own
+//! certificate and key (`ca=`, `cert=`, `key=`): a reader reuses the leaf
+//! only while the habitat's CA file and the leaf's files still hash to
+//! those, so a CA replaced or a key swapped sends it back to the issuer. A leaf is valid for a year and issued again when it
 //! comes within thirty days of its end, when the names it is asked for
 //! change, or when the CA that signed it is no longer the habitat's.
 
@@ -204,6 +208,33 @@ fn kept_leaf(out: &Path, ca: &X509, sans: &[String], now: i64) -> Option<Issued>
     Some(Issued { serial: state_value(&state, "serial")?.to_string(), renew_after, issued: false })
 }
 
+/// Lowercase hex of the SHA-256 of `bytes`: how `issued` names the files a
+/// leaf was issued with, so a reader can tell, without parsing a
+/// certificate, that they are still those (the habitat's DNA code reuses a
+/// leaf on that alone: `dna::allocation_leaf`).
+fn sha256_hex(bytes: &[u8]) -> String {
+    openssl::sha::sha256(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The `issued` state of the leaf in `out`: when it falls due, the names it
+/// carries (sorted) and was asked for (as given), its serial, and the
+/// SHA-256 of the CA's certificate that issued it, of the leaf's
+/// certificate and of its key, as the files hold them. A reader that finds
+/// the CA's file, the certificate and the key hashing to these has the
+/// files the issuer checked: the leaf chains to that CA and the key is the
+/// certificate's.
+fn state_text(out: &Path, renew_after: i64, sans: &[String], asked: &str, serial: &str, ca: &X509) -> Result<String, String> {
+    let cert = std::fs::read(out.join("cert.pem")).map_err(|e| format!("read {}: {e}", out.join("cert.pem").display()))?;
+    let key = std::fs::read(out.join("key.pem")).map_err(|e| format!("read {}: {e}", out.join("key.pem").display()))?;
+    Ok(format!(
+        "renew_after={renew_after}\nsans={}\nasked={asked}\nserial={serial}\nca={}\ncert={}\nkey={}\n",
+        sans.join(","),
+        sha256_hex(&ca.to_pem().map_err(es)?),
+        sha256_hex(&cert),
+        sha256_hex(&key)
+    ))
+}
+
 /// A leaf for the server `cn`, valid for the names `sans` (a name that
 /// parses as an IP address is an IP SAN, every other a DNS one), signed by
 /// the habitat's CA (made when there is none) and written into `out`; kept
@@ -219,6 +250,13 @@ pub(crate) fn issue(habitat: &Path, habitat_name: &str, out: &Path, cn: &str, sa
     }
     let (ca, ca_key, _) = ensure_ca(habitat, habitat_name, now)?;
     if let Some(kept) = kept_leaf(out, &ca, &sans, now) {
+        // its state brought up to date (the names asked in another order,
+        // or a state written before it named the files' hashes), so the
+        // next reader reuses it without asking again
+        let state = state_text(out, kept.renew_after, &sans, &asked, &kept.serial, &ca)?;
+        if std::fs::read_to_string(out.join("issued")).ok().as_deref() != Some(state.as_str()) {
+            write_atomic(&out.join("issued"), state.as_bytes(), 0o644)?;
+        }
         return Ok(kept);
     }
     make_dir(out, 0o700)?;
@@ -262,9 +300,15 @@ pub(crate) fn issue(habitat: &Path, habitat_name: &str, out: &Path, cn: &str, sa
     write_atomic(&out.join("cert.pem"), &cert.to_pem().map_err(es)?, 0o644)?;
     write_atomic(&out.join("ca.pem"), &ca.to_pem().map_err(es)?, 0o644)?;
     let renew_after = not_after - RENEW_DAYS * DAY;
-    let state = format!("renew_after={renew_after}\nsans={}\nasked={asked}\nserial={serial_hex}\n", sans.join(","));
+    let state = state_text(out, renew_after, &sans, &asked, &serial_hex, &ca)?;
     write_atomic(&out.join("issued"), state.as_bytes(), 0o644)?;
     Ok(Issued { serial: serial_hex, renew_after, issued: true })
+}
+
+/// The SHA-256 of the habitat's CA certificate file, lowercase hex, when
+/// it has one: what its long-lived services are told of the CA they trust.
+pub(crate) fn ca_sha256(habitat: &Path) -> Option<String> {
+    std::fs::read(ca_path(habitat)).ok().map(|b| sha256_hex(&b))
 }
 
 /// The habitat's name, as it was born (its `name` file), else `local`.
@@ -446,10 +490,29 @@ mod tests {
         assert!(first.issued);
         assert_eq!(first.renew_after, now + (LEAF_DAYS - RENEW_DAYS) * DAY, "due thirty days before its end");
         let state = std::fs::read_to_string(out.join("issued")).unwrap();
-        assert_eq!(state, format!("renew_after={}\nsans=127.0.0.1,localhost\nasked=localhost,127.0.0.1\nserial={}\n", first.renew_after, first.serial));
-        // a day later, and the names in another order: kept
+        let ca = X509::from_pem(&std::fs::read(h.join("tls/ca.pem")).unwrap()).unwrap();
+        assert_eq!(
+            state,
+            format!(
+                "renew_after={}\nsans=127.0.0.1,localhost\nasked=localhost,127.0.0.1\nserial={}\nca={}\ncert={}\nkey={}\n",
+                first.renew_after,
+                first.serial,
+                sha256_hex(&ca.to_pem().unwrap()),
+                sha256_hex(&std::fs::read(out.join("cert.pem")).unwrap()),
+                sha256_hex(&std::fs::read(out.join("key.pem")).unwrap())
+            ),
+            "the state names the CA and the leaf's files by their hashes"
+        );
+        assert_eq!(state_value(&state, "ca").unwrap(), sha256_hex(&std::fs::read(h.join("tls/ca.pem")).unwrap()), "the CA's hash is its file's");
+        // a day later, and the names in another order: kept, its state
+        // naming the order asked now
         let kept = issue(&h, "lab", &out, "nerves", &sans(&["127.0.0.1", "localhost"]), now + DAY).unwrap();
         assert_eq!(kept, Issued { issued: false, ..first.clone() });
+        assert_eq!(state_value(&std::fs::read_to_string(out.join("issued")).unwrap(), "asked"), Some("127.0.0.1,localhost"));
+        // a state written without the hashes is brought up to date when kept
+        std::fs::write(out.join("issued"), format!("renew_after={}\nsans=127.0.0.1,localhost\nasked=x\nserial={}\n", first.renew_after, first.serial)).unwrap();
+        let again = issue(&h, "lab", &out, "nerves", &sans(&["127.0.0.1", "localhost"]), now + DAY).unwrap();
+        assert!(!again.issued && std::fs::read_to_string(out.join("issued")).unwrap().contains("\nca="), "kept, and its state names the CA again");
         // within thirty days of its end: issued again
         let due = issue(&h, "lab", &out, "nerves", &names, first.renew_after).unwrap();
         assert!(due.issued && due.serial != first.serial, "renewed when due");
