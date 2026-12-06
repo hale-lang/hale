@@ -344,6 +344,13 @@ pub const LOCUS_PATHS: &[&[&str]] = &[
     &["std", "cli", "Resolver"],
     // the incremental SHA-256 (crypto.hl)
     &["std", "crypto", "Sha256"],
+    // the post-quantum surface's types (crypto_pqc.hl, F.67, appended on demand)
+    &["std", "crypto", "Profile"],
+    &["std", "crypto", "mldsa", "ParamSet"],
+    &["std", "crypto", "mldsa", "SigningKey"],
+    &["std", "crypto", "mlkem", "DecapsKey"],
+    &["std", "crypto", "mlkem", "ParamSet"],
+    &["std", "crypto", "mlkem", "SharedSecret"],
     // spec/crypto.md's sealed values (crypto_monocypher.hl, appended on
     // demand): a shared secret, an
     // X25519 secret key and an XChaCha20-Poly1305 key
@@ -796,6 +803,49 @@ pub const SURFACES: &[NsSurface] = &[
             row!("__sha256_new", PURE, [] -> Int, Intrinsic(CryptoSha256NewRaw)),
             row!("__sha256_update", PURE, [Int, Bytes] -> Int, Intrinsic(CryptoSha256UpdateRaw)),
             row!("sha512", PURE, [Bytes] -> Bytes, Intrinsic(CryptoSha512)),
+            // ML-KEM (FIPS 203) and ML-DSA (FIPS 204), PQClean in the
+            // runtime (F.67): the parameter set as its number (512 / 768 /
+            // 1024, 44 / 65 / 87), Bytes in and Bytes out, an empty
+            // result for a refused input. Pure: no entropy inside — the
+            // Hale bodies (`crypto_pqc.hl`, appended to a program that
+            // names one) draw it and pass it in.
+            row!("__mldsa_keygen", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoMldsaKeygenRaw)),
+            row!("__mldsa_sign", PURE, [Bytes, Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoMldsaSignRaw)),
+            row!("__mldsa_verify", PURE, [Bytes, Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoMldsaVerifyRaw)),
+            row!("__mlkem_decaps", PURE, [Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoMlkemDecapsRaw)),
+            row!("__mlkem_encaps", PURE, [Bytes, Bytes, Bytes] -> Bytes, Intrinsic(CryptoMlkemEncapsRaw)),
+            row!("__mlkem_keygen", PURE, [Bytes, Bytes] -> Bytes, Intrinsic(CryptoMlkemKeygenRaw)),
+        ],
+        open_prefixes: &[],
+    },
+    // `std::crypto::Profile::default()`: a function under the enum's path
+    // (its variants are values by that path, `std::crypto::Profile::Nist`).
+    NsSurface {
+        ns: &["crypto", "Profile"],
+        fns: &[row!("default", PURE, _, Renamed)],
+        open_prefixes: &[],
+    },
+    NsSurface {
+        ns: &["crypto", "mldsa"],
+        fns: &[
+            row!("for_profile", PURE, _, Renamed),
+            row!("keygen", ENTROPY | SYSCALL, _, Renamed),
+            row!("keygen_from_seed", PURE, _, Renamed),
+            row!("sign", ENTROPY | SYSCALL, _, Renamed),
+            row!("sign_from_seed", PURE, _, Renamed),
+            row!("verify", PURE, _, Renamed),
+        ],
+        open_prefixes: &[],
+    },
+    NsSurface {
+        ns: &["crypto", "mlkem"],
+        fns: &[
+            row!("decaps", PURE, _, Renamed),
+            row!("encaps", ENTROPY | SYSCALL, _, Renamed),
+            row!("encaps_from_seed", PURE, _, Renamed),
+            row!("for_profile", PURE, _, Renamed),
+            row!("keygen", ENTROPY | SYSCALL, _, Renamed),
+            row!("keygen_from_seed", PURE, _, Renamed),
         ],
         open_prefixes: &[],
     },
@@ -2042,6 +2092,12 @@ pub enum IntrinsicId {
     CryptoHmacSha384,
     CryptoHmacSha512,
     CryptoKeccak256,
+    CryptoMldsaKeygenRaw,
+    CryptoMldsaSignRaw,
+    CryptoMldsaVerifyRaw,
+    CryptoMlkemDecapsRaw,
+    CryptoMlkemEncapsRaw,
+    CryptoMlkemKeygenRaw,
     CryptoArgon2idRaw,
     CryptoBlake2bRaw,
     CryptoX25519Raw,

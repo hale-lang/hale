@@ -4,7 +4,8 @@
 // `stdlib_call_fixtures` builds it to IR. `ecdsa_p256_sign` can fail, so
 // it takes an `or` (S5): the empty Bytes its bare call used to answer;
 // so does `rsa_pss_sha256_sign`. spec/crypto.md's Monocypher primitives
-// take Bytes, then the Ints of their sizes and costs.
+// and the post-quantum ones (F.67) take and return Bytes: sizes, costs and
+// a parameter set's number as 64-bit little-endian Bytes, the set first.
 
 fn main() {
     let b = std::bytes::from_string("message");
@@ -49,6 +50,19 @@ fn main() {
         pss_ok,
         k1_ok,
     );
+    std::crypto::__mlkem_keygen(b, b);
+    std::crypto::__mlkem_encaps(b, b, b);
+    std::crypto::__mlkem_decaps(b, b, b);
+    std::crypto::__mldsa_keygen(b, b);
+    std::crypto::__mldsa_sign(b, b, b, b, b);
+    std::crypto::__mldsa_verify(b, b, b, b, b);
+    let kem = std::crypto::__mlkem_keygen(b, b);
+    let enc = std::crypto::__mlkem_encaps(b, kem, b);
+    let dec = std::crypto::__mlkem_decaps(b, kem, enc);
+    let dsa = std::crypto::__mldsa_keygen(b, b);
+    let dsig = std::crypto::__mldsa_sign(b, dsa, b, b, b);
+    let dok = std::crypto::__mldsa_verify(b, dsa, b, b, dsig);
+    println(len(kem) + len(enc) + len(dec) + len(dsa) + len(dsig) + len(dok));
     std::crypto::__xchacha20poly1305_seal(b, b, b, b);
     std::crypto::__xchacha20poly1305_open(b, b, b, b);
     std::crypto::__blake2b(b, b, b);

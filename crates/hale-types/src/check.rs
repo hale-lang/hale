@@ -265,6 +265,14 @@ fn match_is_exhaustive(
                             Some(target) => (target, *v),
                             None => continue,
                         },
+                        // F.67: a stdlib enum's variant by its path
+                        // (`std::crypto::mlkem::ParamSet::K768`)
+                        [head @ .., v] if head.first() == Some(&"std") => {
+                            match crate::stdlib_bodies::mangled_locus_name(head) {
+                                Some(target) => (target, *v),
+                                None => continue,
+                            }
+                        }
                         _ => continue,
                     };
                     {
@@ -1397,6 +1405,7 @@ fn walk_bundle(
         this_is_callee: false,
         callee_unshadowed: false,
         current_locus: None,
+        current_fn: None,
         in_lifecycle: false,
         in_closure: false,
         empty_array_typed: false,
@@ -2219,6 +2228,33 @@ use crate::typed_bodies::Unsatisfied;
 /// The bus adapter's contract (`__StdBusAdapter`) is judged without the
 /// error channel, as it always has been; every interface conformance
 /// with it.
+/// Whether the top-level declaration `name` at `span` is the standard
+/// library's: one the bundled stdlib declares (its names are reserved: a
+/// program may not declare one again, `stdlib_names`), or one an expansion
+/// appended in a window of its own. Never by its spelling.
+pub(crate) fn stdlib_declaration(name: &str, span: Span) -> bool {
+    static BUNDLED: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    let bundled = BUNDLED.get_or_init(|| {
+        crate::stdlib_bodies::program()
+            .map(|p| {
+                p.items
+                    .iter()
+                    .filter_map(|d| match d {
+                        TopDecl::Locus(l) => Some(l.name.name.clone()),
+                        TopDecl::Interface(i) => Some(i.name.name.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    let pos = span.start.0;
+    bundled.contains(name)
+        || crate::rpc_expand::runtime_source_at(pos).is_some()
+        || crate::rpc_expand::is_appended_stdlib_pos(pos)
+        || crate::rpc_expand::is_tcp_serve_appended_pos(pos)
+}
+
 pub(crate) fn conformance_witness(
     top: &TopScope,
     locus_name: &str,
@@ -2233,9 +2269,18 @@ pub(crate) fn conformance_witness(
         Some(TopSymbol::Locus(l)) => l,
         _ => return Err(Unsatisfied::NotALocus),
     };
+    // A stdlib locus's `__` methods are the standard library's own: they
+    // satisfy the stdlib's own interfaces, never one a program declares,
+    // so no interface reaches what a direct call may not (#2308 review).
+    let own_hidden =
+        stdlib_declaration(locus_name, locus.span) && !stdlib_declaration(iface_name, iface.span);
     for im in &iface.methods {
         let method = im.name.clone();
-        let Some(lm) = locus.methods.iter().find(|lm| lm.name == im.name) else {
+        let Some(lm) = locus
+            .methods
+            .iter()
+            .find(|lm| lm.name == im.name && !(own_hidden && lm.name.starts_with("__")))
+        else {
             return Err(Unsatisfied::Missing { method });
         };
         if lm.params.len() != im.params.len() {
@@ -11596,6 +11641,10 @@ struct Checker<'a> {
     /// builtin, whatever binding of the name is in scope.
     callee_unshadowed: bool,
     current_locus: Option<&'a LocusInfo>,
+    /// The fn or method whose body is being checked (`check_fn`): a call
+    /// of a stdlib locus's `__` method is the stdlib's own only from a
+    /// body the stdlib declares.
+    current_fn: Option<&'a FnDecl>,
     in_lifecycle: bool,
     in_closure: bool,
     /// GH #1942: the expression being walked is `[]` as the value of a
@@ -16329,6 +16378,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_fn_vectorized(&mut self, decl: &'a FnDecl, locus: Option<&'a LocusInfo>) {
+        let prev_fn = self.current_fn.replace(decl);
         let prev_body = std::mem::replace(&mut self.body, decl.id);
         let prev_tpl = std::mem::replace(
             &mut self.in_display_template,
@@ -16337,6 +16387,36 @@ impl<'a> Checker<'a> {
         self.check_fn_at(decl, locus);
         self.in_display_template = prev_tpl;
         self.body = prev_body;
+        self.current_fn = prev_fn;
+    }
+
+    /// Whether a parse-space offset is stdlib text an expansion appended
+    /// to the program (`rpc_expand`'s windows).
+    fn appended_stdlib_text(pos: u32) -> bool {
+        crate::rpc_expand::runtime_source_at(pos).is_some()
+            || crate::rpc_expand::is_appended_stdlib_pos(pos)
+            || crate::rpc_expand::is_tcp_serve_appended_pos(pos)
+    }
+
+    /// Whether the locus `name` is the standard library's, by where its
+    /// declaration is: one the program's own files do not declare (the
+    /// bundled stdlib), or one an expansion appended. Never by its
+    /// spelling: a program's locus may be named like the stdlib's.
+    fn stdlib_locus(&self, name: &str) -> bool {
+        self.locus_decls.get(name).is_some_and(|d| {
+            !self.user_loci.contains(&(*d as *const LocusDecl)) || Self::appended_stdlib_text(d.name.span.start.0)
+        })
+    }
+
+    /// Whether the code being checked is the standard library's own: text
+    /// an expansion appended, a stdlib locus's body, or a fn the stdlib
+    /// declares, each by its declaration (`stdlib_locus`).
+    fn in_stdlib_source(&self, span: Span) -> bool {
+        Self::appended_stdlib_text(span.start.0)
+            || self.current_locus.is_some_and(|l| self.stdlib_locus(&l.name))
+            || self.current_fn.is_some_and(|f| {
+                !self.user_fns.contains(&(f as *const FnDecl)) || Self::appended_stdlib_text(f.name.span.start.0)
+            })
     }
 
     fn check_fn_at(&mut self, decl: &'a FnDecl, locus: Option<&'a LocusInfo>) {
@@ -23199,6 +23279,23 @@ impl<'a> Checker<'a> {
     /// its merged name, resolved through the import table as
     /// [`Self::imported_const`] resolves a const; `None` where `E` declares
     /// no `V` (which [`Self::missing_variant`] says).
+    /// A variant of an enum the stdlib declares, by the enum's path
+    /// (`std::crypto::Profile::Nist`): the enum, under its declared
+    /// (mangled) name.
+    fn stdlib_variant(&self, path: &QualifiedName) -> Option<Ty> {
+        let (variant, head) = path.segments.split_last()?;
+        let key: Vec<&str> = head.iter().map(|s| s.name.as_str()).collect();
+        let mangled = crate::stdlib_bodies::mangled_locus_name(&key)?;
+        match self.top.symbols.get(mangled) {
+            Some(TopSymbol::Type(TypeInfo { kind: TypeKind::Enum(variants), .. }))
+                if variants.iter().any(|v| v.name == variant.name) =>
+            {
+                Some(Ty::Named(mangled.to_string()))
+            }
+            _ => None,
+        }
+    }
+
     fn imported_variant(&self, path: &QualifiedName) -> Option<Ty> {
         let (variant, head) = path.segments.split_last()?;
         if head.len() < 2 {
@@ -25398,6 +25495,14 @@ impl<'a> Checker<'a> {
             }
             Expr::Path(qn) => {
                 let is_callee = std::mem::take(&mut self.this_is_callee);
+                // F.67: a variant of an enum the stdlib declares, spelled
+                // by its path (`std::crypto::mlkem::ParamSet::K768`), is
+                // that enum, as an imported seed's `alias::E::V` is.
+                if qn.segments.first().is_some_and(|s| s.name == "std") {
+                    if let Some(ty) = self.stdlib_variant(qn) {
+                        return ty;
+                    }
+                }
                 if !is_callee && qn.segments.first().is_some_and(|s| s.name == "std") {
                     return self.stdlib_fn_value(qn);
                 }
@@ -26975,6 +27080,25 @@ impl<'a> Checker<'a> {
                 // `params { restart: Int }`), as the call's callee row
                 // (`view_method`) and lowering take it
                 let method = if is_callee { self.declared_method_ty(&rt, &name.name) } else { None };
+                // A stdlib locus's `__` method is the standard library's
+                // own (`DecapsKey.__decaps`, `Credential.__resolved`): it
+                // is how the stdlib's free functions reach a sealed value,
+                // and may hand back what the value seals, so a program's
+                // own code calls the locus's public methods only.
+                if method.is_some() && name.name.starts_with("__") && !self.in_stdlib_source(*span) {
+                    if let Some(locus) = rt_named(&rt).filter(|n| self.stdlib_locus(n)) {
+                        self.diags.push(Diag::ty(
+                            *span,
+                            format!(
+                                "`{}` is the standard library's own method of `{}`, not part of its surface: \
+                                 a program calls the locus's public methods (spec/semantics.md § \
+                                 \"`@sealed` and a revealed secret\")",
+                                name.name,
+                                crate::stdlib_bodies::demangle_str(locus, &[])
+                            ),
+                        ));
+                    }
+                }
                 match method.or_else(|| self.field_ty(&rt, &name.name)) {
                     Some(t) => {
                         if !is_callee {

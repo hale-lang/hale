@@ -5,7 +5,9 @@ first sections are shared by every algorithm in it: the agility rule,
 how secret material is held, and where randomness comes from. The
 algorithms follow, each family in its own part: authenticated
 encryption (XChaCha20-Poly1305), hashing and key derivation (BLAKE2b,
-HKDF-SHA256, Argon2id) and key agreement (X25519), decision F.68 in
+HKDF-SHA256, Argon2id) and key agreement (X25519), decision F.68, and
+the post-quantum part (ML-KEM, FIPS 203, and ML-DSA, FIPS 204, with the
+profile that picks their parameter sets), decision F.67, both in
 [decisions.md](decisions.md). The classical rows (the hashes, HMAC,
 ECDSA P-256, RSA-PSS, Ed25519, secp256k1) are listed in
 [stdlib.md](stdlib.md) § `std::crypto`.
@@ -20,28 +22,38 @@ a sealed key is a type of its algorithm (`aead::xchacha20poly1305::Key`,
 `x25519::SecretKey`), and every cost or size an algorithm takes is an
 argument (`argon2id_with`'s memory, passes, lanes and tag size,
 `blake2b_keyed`'s digest size, `hkdf_sha256`'s length), with a default
-that is a named value (`argon2id`'s, below), not a build flag. Moving a
-program from one algorithm or cost to another changes a call or a value
-the program passes; nothing is rebuilt with a different switch, and two
-choices are usable side by side in one program. A format that stores or
-sends one of these values (a record row, a token, a wire message) names
-the algorithm and its parameters beside it, so the next change is a new
-value and not a reinterpretation of old bytes: an Argon2id tag is
-stored with its salt, memory, passes, lanes and size, a sealed message
-with the name of its cipher and its nonce.
+that is a named value (`argon2id`'s, below), not a build flag. A
+post-quantum parameter set is an argument of every call that makes or
+reads one (`std::crypto::mlkem::ParamSet::K768`,
+`std::crypto::mldsa::ParamSet::D65`), a sealed key carries the set it
+was made for (`DecapsKey.param_set()`, `SigningKey.param_set()`), and a
+program's default is a value (`std::crypto::Profile`). Moving a program
+from one algorithm, cost or set to another, or from NIST's sets to
+CNSA 2.0's, changes a call or a value the program passes; nothing is
+rebuilt with a different switch, and two choices are usable side by
+side in one program. A format that stores or sends one of these values
+(a record row, a token, a wire message) names the algorithm and its
+parameters beside it, so the next change is a new value and not a
+reinterpretation of old bytes: an Argon2id tag is stored with its salt,
+memory, passes, lanes and size, a sealed message with the name of its
+cipher and its nonce, a post-quantum key or signature with its set.
 
 ## Secret material
 
 This rule is shared by every keyed algorithm in `std::crypto`. Public
-values (a public key, a ciphertext, a tag, a nonce, a salt) are `Bytes`.
-**A secret is a sealed value**: a secret key or a shared secret is a
-`@sealed` locus ([semantics.md](semantics.md) § "`@sealed` and a
-revealed secret") whose `params` are read only by its own methods, made
-by a free function and used through its methods, and none has a
-`reveal`. This part's are the XChaCha20-Poly1305 key
-`std::crypto::aead::xchacha20poly1305::Key`, the X25519 secret key
-`std::crypto::x25519::SecretKey` and the shared secret
-`std::crypto::SharedSecret`: no program reads `key.key`, `sk.sk` or
+values (a public key, an encapsulation key, a ciphertext, a signature,
+a tag, a nonce, a salt) are `Bytes`. **A secret is a sealed value**: a
+secret key or a shared secret is a `@sealed` locus
+([semantics.md](semantics.md) § "`@sealed` and a revealed secret") whose
+`params` are read only by its own methods, made by a free function and
+used through its methods, and none has a `reveal`. They are the
+XChaCha20-Poly1305 key `std::crypto::aead::xchacha20poly1305::Key`, the
+X25519 secret key `std::crypto::x25519::SecretKey`, the shared secret
+`std::crypto::SharedSecret`, and the post-quantum part's decapsulation
+key `std::crypto::mlkem::DecapsKey`, signing key
+`std::crypto::mldsa::SigningKey` and shared secret
+`std::crypto::mlkem::SharedSecret`: no program reads `key.key`,
+`sk.sk`, `key.dk` or
 `ss.ss`.
 
 What leaves, and how:
@@ -50,6 +62,8 @@ What leaves, and how:
 |---|---|
 | `aead::xchacha20poly1305::Key { key }` | `ready() -> Bool` (the key is 32 bytes), `matches(candidate: Bytes) -> Bool` |
 | `x25519::SecretKey { sk }` | `public_key() -> Bytes` (X25519(sk, 9); `b""` for a key that is not 32 bytes), `matches(candidate: Bytes) -> Bool` |
+| `DecapsKey { set, dk }` | `param_set()`, `encaps_key() -> Bytes` (public: FIPS 203 keeps `ek` inside `dk`), `matches(candidate: Bytes) -> Bool` |
+| `SigningKey { set, sk, pk }` | `param_set()`, `public_key() -> Bytes`, `matches(candidate: Bytes) -> Bool` |
 | `SharedSecret { ss }` | `matches(candidate: Bytes) -> Bool`, `equals(other: SharedSecret) -> Bool`, `derive(salt: Bytes, info: Bytes, length: Int) -> Bytes` |
 
 - `matches` and `equals` compare in constant time (the time depends on
@@ -76,13 +90,16 @@ locus method may not hand back a locus (the factory rule, semantics.md
 free functions that build the sealed value (`std::io::file::open` is
 the precedent), and the operations over a secret are free functions
 that take it (`seal`, `open`, `agree`) or its methods. A literal
-`Key { key }`, `SecretKey { sk }` or `SharedSecret { ss }` imports a
+`Key { key }`, `SecretKey { sk }`, `SharedSecret { ss }`,
+`DecapsKey { set, dk }` or `SigningKey { set, sk, pk }` imports a
 secret a program already holds, since `@sealed` leaves the write side
 open (whoever writes the literal holds the bytes already). The
-`__`-named methods (`Key.__seal`, `Key.__open`, `SecretKey.__agree`)
-are the standard library's own, as `Credential.__resolved` is: they are
-how `seal`, `open` and `agree` reach the key, and are not part of the
-surface. No `reveal` is offered: the reveal rule admits a revealed
+`__`-named methods (`Key.__seal`, `Key.__open`, `SecretKey.__agree`,
+`DecapsKey.__decaps`, `SigningKey.__sign`) are the standard library's
+own, as `Credential.__resolved` is: they are how `seal`, `open`,
+`agree`, `decaps` and `sign` reach the key, are not part of the
+surface, and a program's own call of one is refused at the check
+([semantics.md](semantics.md) § "`@sealed` and a revealed secret"). No `reveal` is offered: the reveal rule admits a revealed
 secret only into a wire write, a whole-value comparison or a `@secret`
 parameter, and the use of a key is a derivation or a cipher, which is
 none of those; the derivation and the cipher run on the sealed side
@@ -98,12 +115,14 @@ key it was handed, or checks a published vector, does.
 
 **The seed is the key.** A key made by `keygen` lives as long as its
 locus and is not written anywhere; to keep a key across runs, a program
-keeps the seed it passes to `keygen_from_seed` (32 bytes for X25519)
+keeps the seed it passes to `keygen_from_seed` (32 bytes for X25519
+and ML-DSA, 64 for ML-KEM)
 the way it keeps any secret, for example in the vault behind
 `std::secret::Credential`, or derives it again (`derive_key`).
 
-**Wiping.** The runtime wipes its own copies of digests, shared secrets
-and Argon2id's work area before a call returns. The bytes a sealed locus
+**Wiping.** The runtime wipes its own copies of digests, shared secrets,
+Argon2id's work area, seeds, signing randomness and the post-quantum
+intermediate hashes before a call returns. The bytes a sealed locus
 holds live in its arena until the locus dissolves, as `std::secret`'s
 do; zeroization of arena memory is out of scope here as it is there.
 
@@ -115,10 +134,12 @@ is missing) and pass it in, so the seeded and the random forms are one
 code path (`x25519::keygen` is `keygen_from_seed` of 32 drawn bytes).
 A nonce or a salt is the caller's to draw: `std::os::getrandom(24)` for
 an XChaCha20-Poly1305 nonce, `std::os::getrandom(16)` for an Argon2id
-salt. `std::os::getrandom` is an interposed input of the observation
-journal ([runtime.md](runtime.md) § Input journal), so a recording of a
-run that generates keys holds the bytes it drew: keep such a recording
-as you keep the keys.
+salt. Under recording, the observation journal records each
+`getrandom` call by its identity and length and **never the bytes it
+drew**, under every policy (LOTUS_OBS_RECORD_ENV=full included): a
+recording would otherwise hold every key the run made. A replay of such
+a run draws live and names the withheld read
+([runtime.md](runtime.md) § Input journal).
 
 ## Authenticated encryption: XChaCha20-Poly1305
 
@@ -261,9 +282,104 @@ shared(secret: Bytes, public: Bytes) -> Bytes fallible(CryptoError)
   function itself, for its vectors and for keys handed over as bytes);
   wrong lengths are `CryptoError { kind: "x25519" }`.
 
+## Post-quantum: ML-KEM and ML-DSA
+
+### Profiles and parameter sets
+
+| `std::crypto::Profile` | ML-KEM | ML-DSA |
+|---|---|---|
+| `Nist` (the default: `Profile::default()`) | ML-KEM-768 (`K768`) | ML-DSA-65 (`D65`) |
+| `Cnsa2` | ML-KEM-1024 (`K1024`) | ML-DSA-87 (`D87`) |
+
+`std::crypto::mlkem::for_profile(p) -> mlkem::ParamSet` and
+`std::crypto::mldsa::for_profile(p) -> mldsa::ParamSet` are the table.
+ML-KEM-512 (`K512`) and ML-DSA-44 (`D44`) are available by name and in
+no profile. A variant is a value by its path
+(`std::crypto::Profile::Cnsa2`) and a pattern by its path, and a match
+over a parameter set that names every variant is exhaustive.
+
+Sizes, in bytes:
+
+| Set | Public | Secret | Ciphertext / signature | Shared secret |
+|---|---|---|---|---|
+| ML-KEM-512 | ek 800 | dk 1632 | ct 768 | 32 |
+| ML-KEM-768 | ek 1184 | dk 2400 | ct 1088 | 32 |
+| ML-KEM-1024 | ek 1568 | dk 3168 | ct 1568 | 32 |
+| ML-DSA-44 | pk 1312 | sk 2560 | sig 2420 | — |
+| ML-DSA-65 | pk 1952 | sk 4032 | sig 3309 | — |
+| ML-DSA-87 | pk 2592 | sk 4896 | sig 4627 | — |
+
+Encodings are FIPS 203's and FIPS 204's own (ByteEncode of the key
+vectors; the decapsulation key is `dk_PKE || ek || H(ek) || z`), with no
+framing added.
+
+### ML-KEM (`std::crypto::mlkem`)
+
+```text
+keygen(set: ParamSet) -> (Bytes, DecapsKey) fallible(CryptoError)
+keygen_from_seed(set: ParamSet, seed: Bytes) -> (Bytes, DecapsKey) fallible(CryptoError)
+encaps(set: ParamSet, ek: Bytes) -> (Bytes, SharedSecret) fallible(CryptoError)
+encaps_from_seed(set: ParamSet, ek: Bytes, m: Bytes) -> (Bytes, SharedSecret) fallible(CryptoError)
+decaps(dk: DecapsKey, ct: Bytes) -> SharedSecret fallible(CryptoError)
+for_profile(p: Profile) -> ParamSet
+```
+
+- `keygen` draws a 64-byte seed `d || z` from `std::os::getrandom` and
+  answers `(ek, dk)`: the encapsulation key as `Bytes` and the
+  decapsulation key sealed. `keygen_from_seed` is FIPS 203's
+  `ML-KEM.KeyGen_internal` of a given seed (the known-answer tests'
+  form, and a key a program derives from a seed it keeps); a seed that
+  is not 64 bytes is refused.
+- `encaps` draws the 32-byte message `m` and answers `(ct, ss)`: the
+  ciphertext as `Bytes` and the shared secret sealed.
+  `encaps_from_seed` is `ML-KEM.Encaps_internal` of a given `m`, for
+  known-answer tests only: `m` must be fresh randomness. An `ek` of the
+  wrong length for `set`, or one with a coefficient at or above q (FIPS
+  203 § 7.2's modulus check), is refused.
+- `decaps` answers the shared secret `ct` carries for `dk`. A ciphertext
+  not made for this key still yields a secret, one its sender does not
+  share (FIPS 203's implicit rejection): a program detects a tampered or
+  misdirected ciphertext by the secrets disagreeing, never by an error.
+  A ciphertext of the wrong length, or a `dk` whose `H(ek)` is not its
+  `ek`'s hash (§ 7.3's check), is refused.
+
+Every refusal is `CryptoError { kind, detail }` with `kind` the
+function's family (`mlkem_keygen`, `mlkem_encaps`, `mlkem_decaps`) and a
+`detail` that names what was wrong and nothing of the key; no
+randomness (`getrandom` failing) is a refusal too.
+
+### ML-DSA (`std::crypto::mldsa`)
+
+```text
+keygen(set: ParamSet) -> (Bytes, SigningKey) fallible(CryptoError)
+keygen_from_seed(set: ParamSet, seed: Bytes) -> (Bytes, SigningKey) fallible(CryptoError)
+sign(sk: SigningKey, message: Bytes, context: Bytes) -> Bytes fallible(CryptoError)
+sign_from_seed(sk: SigningKey, message: Bytes, context: Bytes, rnd: Bytes) -> Bytes fallible(CryptoError)
+verify(set: ParamSet, pk: Bytes, message: Bytes, context: Bytes, signature: Bytes) -> Bool
+for_profile(p: Profile) -> ParamSet
+```
+
+- `keygen` draws the 32-byte seed ξ and answers `(pk, sk)`: the public
+  key as `Bytes` and the signing key sealed; `keygen_from_seed` is FIPS
+  204's `ML-DSA.KeyGen_internal` of a given ξ (a seed that is not 32
+  bytes is refused).
+- `sign` is `ML-DSA.Sign` (FIPS 204 § 5.2), pure (no pre-hash), hedged:
+  its 32 bytes of signing randomness come from `std::os::getrandom`, so
+  two signatures of one message differ and both verify.
+  `sign_from_seed` takes `rnd`: 32 zero bytes is FIPS 204's
+  deterministic variant, and a given `rnd` is the known-answer tests'
+  form. `context` is the § 5.2 context string, at most 255 bytes, `b""`
+  for none; a signature verifies only under the context it was made
+  with. A longer context, an `rnd` that is not 32 bytes, or a key that
+  is not its set's length is `CryptoError { kind: "mldsa_sign", … }`.
+- `verify` is `ML-DSA.Verify` (§ 5.3): `true` only for a signature by
+  the key behind `pk` over `message` under `context`. Wrong lengths and
+  a context past 255 bytes are `false`, never an error. The external
+  interface with pre-hashing (HashML-DSA) is not offered.
+
 ## Implementation and targets
 
-The primitives are **Monocypher 4.0.3**'s core (BSD-2-Clause or
+The classical primitives are **Monocypher 4.0.3**'s core (BSD-2-Clause or
 CC0-1.0, vendored unmodified under
 `crates/hale-codegen/runtime/third_party/monocypher`, as Ed25519 uses
 it): `crypto_aead_lock` / `crypto_aead_unlock`, `crypto_blake2b_keyed`,
@@ -292,6 +408,29 @@ build and for wasm32: Monocypher calls no libc, and the glue's only
 libc call is Argon2id's `malloc` / `free`, which the wasm32 runtime's
 bundled libc provides.
 
+The post-quantum primitives are PQClean's `clean` implementations of
+`ml-kem-{512,768,1024}` and `ml-dsa-{44,65,87}` with its shared Keccak,
+vendored unmodified under
+`crates/hale-codegen/runtime/third_party/pqclean` (CC0 and public
+domain; its README names the upstream commit). They are portable C99
+with no assembly. `runtime/lotus_pqc.c` is the glue (`lotus_mlkem_*`,
+`lotus_mldsa_*`): bytes in, bytes out, the FIPS 203 § 7 input checks,
+constant-time comparison of `H(ek)`, and wiping of its secret
+intermediates. The Hale half (the functions, the enums and the sealed loci) is
+`crates/hale-stdlib/hl/crypto_pqc.hl`, appended only to a program that
+names `std::crypto::mlkem`, `std::crypto::mldsa` or
+`std::crypto::Profile`, since every declaration of the bundled standard
+library is lowered into every program. The C units are compiled once
+per flag set into the runtime's object cache and linked only into a
+program that still calls `lotus_mlkem_*` / `lotus_mldsa_*` after
+optimization, natively and in a
+cross build (linux x86_64 and arm64, macOS arm64, the musl targets).
+
+**wasm32: not available yet.** The post-quantum units are not built
+or tested for wasm32, so a wasm32 build of a program that reaches
+`std::crypto::mlkem` or `std::crypto::mldsa` is refused at link time
+with an error that says so.
+
 ## Known-answer tests
 
 `tests/hale/crypto_xchacha20poly1305_test.hl`,
@@ -307,3 +446,10 @@ bit, other additional data, another nonce, another key and a truncated
 message, the small-order refusals, and every other refusal above.
 `crates/hale-codegen/tests/portable_subset.rs` holds the wasm32 build to
 the native one's output.
+
+`tests/hale/crypto_mlkem_test.hl` and `tests/hale/crypto_mldsa_test.hl`
+hold the primitives to NIST's ACVP vectors (FIPS 203 key generation,
+encapsulation, decapsulation and both key checks; FIPS 204 key
+generation, deterministic and hedged signing with a context, and
+verification), naming each vector's vsId and tcId, and then to round
+trips, tampering and the refusals above.

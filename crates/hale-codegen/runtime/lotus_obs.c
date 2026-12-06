@@ -3128,9 +3128,13 @@ void lotus_obs_journal_bytes(uint32_t jkind, const void *args,
   /* Env VALUES are withheld under the default policy — the entry
    * keeps the call's exact identity (kind + args) and the value's
    * length, so replay reports a NAMED withheld divergence instead
-   * of substituting anything. */
-  int withhold = !g_rec_env_full &&
-      (jkind == JK_ENV_VAR || jkind == JK_ENV_ARG);
+   * of substituting anything. The bytes `std::os::getrandom` draws
+   * are withheld under every policy (F.67): they are key material
+   * (`std::crypto::mlkem::keygen` draws its seed through it), and a
+   * recording that held them would hold the keys. Its replay draws
+   * live and names the withheld read. */
+  int withhold = (jkind == JK_OS_GETRANDOM) ||
+      (!g_rec_env_full && (jkind == JK_ENV_VAR || jkind == JK_ENV_ARG));
   if (args_len > 0xFFFFFFFFull) return;
   uint32_t al = (uint32_t)args_len;
   /* A withheld value still records its LENGTH (8-byte LE in the

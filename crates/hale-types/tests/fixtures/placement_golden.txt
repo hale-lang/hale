@@ -719,6 +719,9 @@ row	~.acc	Acc	main	inherited
 == crates/hale-stdlib/hl/crypto_monocypher.hl#8cf78d1d
 dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
 
+== crates/hale-stdlib/hl/crypto_pqc.hl#6a1cb3c2
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
+
 == crates/hale-stdlib/hl/observe.hl#eae399b6
 
 == crates/hale-cli/tests/api_client_binding.rs#da1c8079
@@ -6864,6 +6867,12 @@ row	~.p	V1	main	inherited
 
 == crates/hale-types/tests/diag_quality.rs#5dae0d32
 
+== crates/hale-types/tests/diag_quality.rs#bd475a0e
+row	Pool@main1	Pool	main	default
+
+== crates/hale-types/tests/diag_quality.rs#63b8d49d
+row	__StdWorkshopCounter@main1	__StdWorkshopCounter	main	default
+
 == crates/hale-types/tests/dispatch_plan.rs#9e6280fe
 root	App
 row	App@literal1	App	main	default
@@ -8799,6 +8808,14 @@ row	~.w	Worker	main	inherited
 
 == tests/hale/crypto_kdf_test.hl
 row	__StdCryptoSharedSecret@main1	__StdCryptoSharedSecret	main	default
+
+== tests/hale/crypto_mldsa_test.hl
+dynamic	__StdCryptoMldsaSigningKey	on main	in the seed
+
+== tests/hale/crypto_mlkem_test.hl
+-- dynamic	sites in the seed
+dynamic	__StdCryptoMlkemDecapsKey	on main
+dynamic	__StdCryptoMlkemSharedSecret	on main
 
 == tests/hale/crypto_sha256_stream_test.hl
 template	__StdCryptoSha256@main3	unbounded (built in a loop)

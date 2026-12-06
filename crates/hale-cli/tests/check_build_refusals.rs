@@ -1089,3 +1089,36 @@ fn receiver_text_sources_nested_eight_deep_build() {
     let _ = std::fs::remove_dir_all(&d);
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "AB");
 }
+
+/// #2308 review: a sealed key's `__` method answers what the key seals
+/// (`DecapsKey.__decaps` is the raw shared secret), and is how the
+/// stdlib's `decaps` reaches it; a program's own call of it is refused at
+/// the check, as for any stdlib locus's own method.
+#[test]
+fn a_sealed_key_s_own_method_is_the_stdlib_s() {
+    refused(
+        "fn main() {\n    let (ek, dk) = std::crypto::mlkem::keygen(std::crypto::mlkem::ParamSet::K768) or raise;\n    let (ct, ss) = std::crypto::mlkem::encaps(std::crypto::mlkem::ParamSet::K768, ek) or raise;\n    let raw = dk.__decaps(ct);\n    println(len(raw));\n}\n",
+        "decaps_own",
+        "4:15",
+        "`__decaps` is the standard library's own method of `std::crypto::mlkem::DecapsKey`",
+    );
+}
+
+/// #2308 review: a stdlib locus's `__` method does not satisfy an interface
+/// the program declares, so no interface reaches what a direct call may
+/// not; a public method still does.
+#[test]
+fn a_program_interface_does_not_reach_a_sealed_key_s_own_method() {
+    refused(
+        "interface Peek {\n    fn __decaps(ct: Bytes) -> Bytes;\n}\n\nfn peek(k: Peek, ct: Bytes) -> Bytes {\n    return k.__decaps(ct);\n}\n\nfn main() {\n    let (ek, dk) = std::crypto::mlkem::keygen(std::crypto::mlkem::ParamSet::K768) or raise;\n    let (ct, ss) = std::crypto::mlkem::encaps(std::crypto::mlkem::ParamSet::K768, ek) or raise;\n    println(len(peek(dk, ct)));\n}\n",
+        "iface_own",
+        "12:22",
+        "locus `std::crypto::mlkem::DecapsKey` does not satisfy interface `Peek`: missing method `__decaps`",
+    );
+    let ((ok, out), (built, bout)) = check_and_build(
+        "interface Public {\n    fn encaps_key() -> Bytes;\n}\n\nfn show(k: Public) -> Int {\n    return len(k.encaps_key());\n}\n\nfn main() {\n    let (ek, dk) = std::crypto::mlkem::keygen(std::crypto::mlkem::ParamSet::K768) or raise;\n    println(show(dk));\n}\n",
+        "iface_public",
+    );
+    assert!(ok, "a public method satisfies a program's interface: {out}");
+    assert!(built, "and builds: {bout}");
+}

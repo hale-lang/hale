@@ -5198,6 +5198,101 @@ check.* It cannot tell a list's `push` from a form's or a locus's.
 retirement, the parameter-place writes, lowering) would need the rule
 twice; writing the call once keeps one.
 
+### F.67 — Post-quantum primitives in `std::crypto`: ML-KEM and ML-DSA
+
+**Status: accepted and implemented (2026-12-05).** RFC #2298, part P1
+(its first half: ML-KEM and ML-DSA; SLH-DSA, the hybrids and LMS
+verification follow).
+
+**Problem.** NIST IR 8547 deprecates every quantum-vulnerable public-key
+algorithm after 2030 and disallows it after 2035, and every key
+`std::crypto` offered was one of them (Ed25519, ECDSA P-256, RSA,
+secp256k1). A program had no way to establish a key or sign that
+survives that schedule, and the only place one could come from, the
+linked OpenSSL, has no ML-KEM before 3.5 and is not the same library on
+every target Hale builds for.
+
+**Decision.** `std::crypto` carries ML-KEM (FIPS 203) at 512, 768 and
+1024 and ML-DSA (FIPS 204) at 44, 65 and 87 itself, in the runtime,
+with no dependence on the host's OpenSSL (spec/crypto.md):
+
+- *Defaults.* NIST's: ML-KEM-768 and ML-DSA-65. `std::crypto::Profile`
+  names the choice as a value, `Nist` (the default,
+  `Profile::default()`) or `Cnsa2` (ML-KEM-1024 and ML-DSA-87, CNSA
+  2.0's), and `mlkem::for_profile` / `mldsa::for_profile` turn it into a
+  parameter set.
+- *The agility rule.* Every algorithm choice is named in data: the
+  parameter set is an argument of every call (`mlkem::ParamSet`,
+  `mldsa::ParamSet`), a sealed key carries its set, and nothing is
+  chosen by a build flag, so moving a program between sets is a value it
+  passes.
+- *Secrets are sealed.* Public values are `Bytes`; a decapsulation key,
+  a signing key and a shared secret are `@sealed` loci
+  (`mlkem::DecapsKey`, `mldsa::SigningKey`, `mlkem::SharedSecret`) whose
+  state only their methods read, made by free functions (a locus method
+  may not return a locus) and used through their methods: constant-time
+  `matches` / `equals`, and HKDF-SHA256 `derive` as the one way key
+  material leaves a shared secret. None has a `reveal`.
+- *Seeded forms.* `keygen_from_seed`, `encaps_from_seed` and
+  `sign_from_seed` are FIPS 203/204's internal functions over given
+  randomness: the known-answer tests' form, a key kept as its seed, and
+  ML-DSA's deterministic variant (`rnd` of 32 zero bytes). The plain
+  forms draw from `std::os::getrandom`; signing is hedged.
+- *Implementation.* PQClean's `clean` C (CC0, portable C99, no
+  assembly), vendored unmodified under `runtime/third_party/pqclean`,
+  behind `runtime/lotus_pqc.c`, which draws no entropy, checks FIPS 203
+  § 7.2 / § 7.3 before use and wipes its secret intermediates. The Hale
+  half is `crypto_pqc.hl`, appended only to a program that names
+  `std::crypto::mlkem`, `std::crypto::mldsa` or `std::crypto::Profile`
+  (every bundled stdlib declaration is lowered into every program, so it
+  would otherwise grow `fn main() { }`). The C is
+  compiled into the runtime object cache and linked only into a program
+  that reaches it, natively and in a cross build. A wasm32 build that
+  reaches it is refused: the units are not built or tested for wasm32
+  yet.
+- *Randomness is not recorded.* `std::os::getrandom`'s bytes are never
+  written to the observation journal, under any policy; the journal
+  keeps the call and its length, and a replay draws live and names the
+  withheld read. Before, a recording held every key its run drew.
+- *Stdlib enums by path.* A variant of an enum the standard library
+  declares is a value and a pattern by its path
+  (`std::crypto::mlkem::ParamSet::K768`), a match naming every variant
+  by path is exhaustive, and a function the library names under an
+  enum's path (`std::crypto::Profile::default()`) is that function.
+
+**Considered and rejected.** *OpenSSL ≥ 3.5 only.* It would leave the
+language without the primitives wherever the host's OpenSSL is older
+(the Linux release images link 3.0) and on targets that link none; TLS
+still uses OpenSSL's groups where present (RFC #2298 P2). *Keys as
+plain `Bytes`, as Ed25519's are.* A post-quantum secret key is the
+thing a harvest-now attacker most wants, and nothing would stop a
+program from logging or publishing it; the sealed shape costs the
+program nothing it needs. *A `reveal` on a shared secret, held to the
+reveal rule.* A revealed secret may reach only a wire write, a
+comparison or a `@secret` parameter, and a shared secret's use is a key
+derivation, which none of those is; `derive` is that use, inside the
+sealed side. *libcrux / formally verified code.* Its portable C is
+generated per release and larger to vendor; PQClean's `clean` sets
+match NIST's ACVP vectors through the glue and namespace each set's
+symbols so all six link side by side. *Profile as a build flag.* That
+is the rebuild the agility rule exists to avoid.
+
+**P2, part 1: the TLS client's groups.** `std::io::tls::Options` names
+the key exchange groups, the minimum version, the trust roots, a client
+certificate and ALPN, and every TLS client context is one per distinct
+options (spec/stdlib.md § "TLS client options"). The groups default to
+`X25519MLKEM768:X25519:P-256`, RFC 10024's hybrid first; a default list
+drops a group the linked OpenSSL lacks (before 3.5, `X25519MLKEM768`),
+and a list a program names is exact, so a group it requires and the
+library lacks refuses the connect (`hale build` refuses it when written
+as a literal, and warns once when the linked OpenSSL is older than
+3.5). An `Options` asks for TLS 1.3 by default; `connect`,
+`connect_within` and `upgrade`, which take none, keep TLS 1.2 as their
+minimum, since `std::http`'s https requests go through them and offer
+no way to ask for less. *Rejected: TLS 1.3 for every caller.* It would
+leave a program reaching a TLS 1.2-only service over `std::http` with
+no way back.
+
 ### F.68 — Authenticated encryption, key derivation and X25519 in `std::crypto`
 
 **Status: accepted and implemented (2026-12-05).** RFC #2298, the
