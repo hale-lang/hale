@@ -140,7 +140,12 @@ jobs:
 
       - name: Build the static OpenSSL (Linux)
         if: runner.os == 'Linux'
-        run: scripts/openssl-static.sh --openssldir /usr/lib/ssl "$HOME/.cache/hale/openssl-static/${{ matrix.target }}"
+        # a cached prefix is reused only when its stamp names this
+        # toolchain (compiler, flags, target, openssldir and the pin)
+        run: |
+          set -eux
+          bash scripts/openssl-static.sh --self-test
+          scripts/openssl-static.sh --openssldir /usr/lib/ssl "$HOME/.cache/hale/openssl-static/${{ matrix.target }}"
 
       - name: Build release binary
         env:
