@@ -236,7 +236,13 @@ admin's does; else built there from the toolchain's commit on
 `hale-lang/hale`, the source a local habitat's compose renders as its
 `build:`, which needs that docker's `buildx` plugin and the commit pushed.
 A build from any other commit shares the version string and never pulls
-the release's image. An image of a platform other than the machine's
+the release's image. A `hale` that carries the release key uses a pulled
+image only when its manifest-list digest, as the pull reported it, is the
+one the release signed (`hale-<tag>-image.digest.sig`), checked by
+`docker image inspect` before anything of the image runs; its `hale
+--version` then runs, and it is tagged, by that digest
+(`<repo>@sha256:<hex>`). Otherwise it builds the image, as when none is
+published. An image of a platform other than the machine's
 docker (`<os>/<arch>`) is never used or sent. Then the same `hale habitat up` runs there in
 that image, as the login's user, on the host's network, with the user's
 data directory (`~/.local/share/hale`: the habitat, its genome, record
@@ -369,7 +375,19 @@ added is kept in its row and shown with its fingerprint (trust on first
 use), every connection trusts that key alone (a known-hosts file written
 from the row, the host's name its alias, `StrictHostKeyChecking=yes`),
 and a host that answers with another key is refused
-(`host_key_changed`). What a host offers is probed over SSH: `compose`
+(`host_key_changed`). **Key exchange is post-quantum only**: every
+connection pins `KexAlgorithms` to `mlkem768x25519-sha256` and
+`sntrup761x25519-sha512@openssh.com`, narrowed to the ones the local
+`ssh` knows (`ssh -Q kex`; an OpenSSH before 9.9 refuses the whole
+option over a name it does not know, and has only the second). A local
+`ssh` that knows neither (OpenSSH before 8.5) runs nothing, and a host
+whose sshd offers neither is refused with a reason saying so, never
+spoken to with a classical exchange. The connections the CLI makes over the
+operator's own SSH login (`organism place`, which delivers the declared
+vault values, and the remote image and toolchain steps) pin the same
+exchanges (`remote::pq_kex`), whatever the login's SSH config allows,
+over a fresh connection (`ControlPath=none`: a shared master connection
+keeps the exchange it negotiated). What a host offers is probed over SSH: `compose`
 when docker compose answers there, `systemd-user` when the user's systemd
 does, `nvidia-gpu` when `nvidia-smi -L` lists a GPU there, and its OS and
 architecture. A host that does not accept the
@@ -1385,7 +1403,7 @@ Every `hale habitat` and `hale dna` verb takes `--habitat <name>` (or
 | `list` | Each habitat of this machine, a line each: `*` for the one a command acts on, its name, `on this machine` or `on <host>` (a pointer), whether its head answers (at the URL it recorded), and its directory. A machine with none says so. |
 | `use <name>` | Makes `<name>` the current habitat, written to `${XDG_DATA_HOME:-~/.local/share}/hale/habitat/current`: every verb acts on it until another `use` (`HALE_HABITAT` or `--habitat` still wins for one command, and `use` says so when the shell names another). Refused, exit 2, for a name the machine holds no habitat of. |
 | `up --host <name> [--user <user>] [--port <n>] [--image <tag>] [--backends own\|operator] [--name <name>] [--attach]` | Runs the habitat on another machine over SSH and keeps a pointer to it here (§ A habitat on another machine). Idempotent. A habitat already running there with no pointer here is refused unless `--attach`. `--host local` is this machine, as it is to `graft`, `place` and the host verbs: the same as `up` without `--host`, a habitat here and no SSH (`--user` and `--port`, another machine's login, are refused with it, exit 2). |
-| `up [--no-body] [--image <tag>] [--profile local] [--backends own\|operator] [--name <name>]` | Births the habitat the first time (named `--name`, `local` by default; above), then brings every recorded allocation up through the `compose` provider (one with no server of its own, every part held by the habitat's servers, is reported `held by the habitat's own servers`), migrating any whose recorded schema version is behind this toolchain's, records its placement (its host, its policy, its head and face; above) and the head's URL (`head.url` and `habitat.profile`), and starts the habitat's `body` and `face` services in its compose project (`docker compose up -d`, its image `--image <tag>` or `HALE_HABITAT_IMAGE` when either names one; else, when this machine has no image of this toolchain, the release's published `ghcr.io/hale-lang/hale:<version>` (a nightly's version with its `+` as `-`, which a docker tag cannot hold) pulled and used when it runs this very toolchain (`hale --version` alike); else built from the embedded `Dockerfile` and `hale.pin`), waiting on their probes: three minutes once the face has what it runs, and while the face's log says it is still building the head's programs (a first start, or one after the toolchain changed) up to twenty minutes; a face or body that does not come up is reported with its last lines of output. `--no-body` births it, brings its backing allocations up and records its placement, and starts no `body` or `face`. Idempotent, and after an `up` that failed as well (§ Long-lived, and only its acts provision). `--profile` takes `local`; any other is refused (exit 2). |
+| `up [--no-body] [--image <tag>] [--profile local] [--backends own\|operator] [--name <name>]` | Births the habitat the first time (named `--name`, `local` by default; above), then brings every recorded allocation up through the `compose` provider (one with no server of its own, every part held by the habitat's servers, is reported `held by the habitat's own servers`), migrating any whose recorded schema version is behind this toolchain's, records its placement (its host, its policy, its head and face; above) and the head's URL (`head.url` and `habitat.profile`), and starts the habitat's `body` and `face` services in its compose project (`docker compose up -d`, its image `--image <tag>` or `HALE_HABITAT_IMAGE` when either names one; else, when this machine has no image of this toolchain, the release's published `ghcr.io/hale-lang/hale:<version>` (a nightly's version with its `+` as `-`, which a docker tag cannot hold) pulled and used when it runs this very toolchain (`hale --version` alike) and, when this `hale` carries the release key, its digest is the one the release signed (checked before anything of the image runs, which then runs and is tagged by that digest); else built from the embedded `Dockerfile` and `hale.pin`), waiting on their probes: three minutes once the face has what it runs, and while the face's log says it is still building the head's programs (a first start, or one after the toolchain changed) up to twenty minutes; a face or body that does not come up is reported with its last lines of output. `--no-body` births it, brings its backing allocations up and records its placement, and starts no `body` or `face`. Idempotent, and after an `up` that failed as well (§ Long-lived, and only its acts provision). `--profile` takes `local`; any other is refused (exit 2). |
 | `image build [<checkout>]` | Builds the habitat toolchain image from `<checkout>` (`.` by default) using its `Dockerfile`, tagged `hale-habitat:<pin>`, and prints the tag on stdout. |
 | `brief` | Prints the habitat's brief (below): the head's `Commands::brief`, asked over the head's surface as the person this account maps to. |
 | `status` | The habitat, its name, its genome, body and face (its address), its head's MCP endpoint while the face runs, the services placed on its hosts under their hosts (each with its readings endpoint), and each allocation: its organism, whether each role's service runs, the schema version memory and the nerves record against this toolchain's, how a heart's declared migration last ran, and whether its body runs (§ A sapling's body). |
@@ -1935,8 +1953,19 @@ grafted organism that came from a sapling the habitat pins, and a
   `0.37.1-nightly.20261121+<commit>`, from its pre-release
   `nightly-2026-11-21`) under the login's
   `~/.local/share/hale/toolchains/<tag>/`, checked against the release's
-  sha256 and moved into place whole, one directory per version, never the
-  person's own `hale`. A command whose first word is `hale` runs with it by
+  signature and moved into place whole, one directory per version, never the
+  person's own `hale`. The archive, its `.sha256` and the `.sha256.sig` are
+  downloaded on the host; the `.sha256.sig` is verified on the admin's
+  machine against the release key built into the admin's `hale`
+  (`release/pubkey`, ML-DSA-65 under `hale release v1`; § Release
+  signatures in `spec/verification.md`), never a key fetched beside the
+  archive; the archive is then held to the digest the signed file names,
+  on the host, and only then unpacked. A signature that does not verify,
+  and a release with none, are refused, nothing left on the host; a
+  release published before releases were signed installs only under
+  `HALE_ALLOW_UNSIGNED_TOOLCHAIN=1`, against its sha256 alone, and says so.
+  A `hale` built before the key existed carries none, checks the sha256
+  alone, and says so. A command whose first word is `hale` runs with it by
   its absolute path.
 - **What it requires**, by platform (`requires = { linux = [...], macos =
   [...] }`; a list is the same on every platform), from a vocabulary the

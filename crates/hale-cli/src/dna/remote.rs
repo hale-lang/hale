@@ -95,6 +95,10 @@ impl Target {
             c.args(["-F", &cfg]);
         }
         c.args(["-o", "BatchMode=yes"]);
+        c.args(["-o", &format!("KexAlgorithms={}", pq_kex())]);
+        // a shared master connection keeps the exchange it negotiated:
+        // a fresh one, so the pin above is the one in force
+        c.args(["-o", "ControlPath=none"]);
         if tty {
             c.arg("-tt");
         }
@@ -133,6 +137,35 @@ pub(super) fn posix(script: &str) -> String {
 /// session has one (sudo asks there), its output shown as it comes and its
 /// outcome line kept back; elsewhere `sudo -n` and the output captured.
 /// The outcome, or why it failed.
+/// The post-quantum key exchanges every SSH connection the habitat makes
+/// admits, in preference order (the `ssh` provider's `PQ_KEX` in
+/// dna/core/ssh_provider.hl): ML-KEM-768 and Streamlined NTRU Prime, each
+/// hybridized with X25519.
+pub(super) const PQ_KEX: [&str; 2] = ["mlkem768x25519-sha256", "sntrup761x25519-sha512@openssh.com"];
+
+/// `PQ_KEX` narrowed to the exchanges this machine's `ssh` knows (`ssh -Q
+/// kex`, read once): an OpenSSH before 9.9 refuses a `KexAlgorithms` naming
+/// `mlkem768x25519-sha256` outright, though it speaks `sntrup761x25519`.
+/// When it knows neither (or cannot say), the whole list is handed over,
+/// and ssh refuses it with its own reason rather than falling back to a
+/// classical exchange.
+pub(super) fn pq_kex() -> String {
+    static KNOWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KNOWN
+        .get_or_init(|| {
+            let known = Command::new("ssh").args(["-Q", "kex"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            pq_kex_of(&known)
+        })
+        .clone()
+}
+
+/// `PQ_KEX` narrowed to those `known` lists one per line; all of it when
+/// none is.
+fn pq_kex_of(known: &str) -> String {
+    let have: Vec<&str> = PQ_KEX.iter().copied().filter(|k| known.lines().any(|l| l.trim() == *k)).collect();
+    if have.is_empty() { PQ_KEX.join(",") } else { have.join(",") }
+}
+
 pub(super) fn login_script(host: &str, user: Option<&str>, port: Option<u16>, script: impl Fn(&str) -> String) -> Result<String, String> {
     use std::io::{Read, Write};
     let t = Target { host: host.to_string(), user: user.map(str::to_string), port };
@@ -636,18 +669,31 @@ fn ensure_image(t: &Target, tag: &str) -> Result<String, String> {
         let published = published_image();
         super::progress(&format!("pulling {published} on {}{mismatch}", t.host));
         let ours = Command::new(std::env::current_exe().map_err(|e| e.to_string())?).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        let theirs = t.run(&format!("docker pull -q --platform {m} {p} >/dev/null 2>&1 && docker run --rm --platform {m} --entrypoint hale {p} --version", p = sq(&published), m = sq(&machine))).map(|s| s.trim().to_string()).unwrap_or_default();
-        if !theirs.is_empty() && theirs == ours {
-            t.run(&format!("docker tag {} {}", sq(&published), sq(tag)))?;
-            return Ok(format!("{:<8}{tag} (pulled there as {published})", "image"));
-        }
-        super::progress(&format!(
-            "{published} {} on {}; building it there instead",
-            if theirs.is_empty() { format!("has no {machine} image") } else { "is another build".to_string() },
-            t.host
-        ));
+        // pulled, its digest held to the release's signature before anything
+        // of it runs there, then run and tagged by that digest alone
+        let key = super::release::built_in_key()?;
+        let release_tag = super::hosted::release_tag(env!("CARGO_PKG_VERSION"));
+        let mut there = |args: &[&str]| t.run(&docker_line(args)).ok();
+        let why = match super::release::adopt_published(&published, &release_tag, tag, &ours, Some(&machine), key.as_ref(), &super::release::curl, &mut there) {
+            Ok(pinned) => return Ok(format!("{:<8}{tag} (pulled there as {published}, {pinned})", "image")),
+            Err(super::release::NotAdopted::NotPulled) => format!("has no {machine} image"),
+            Err(super::release::NotAdopted::AnotherBuild) => "is another build".to_string(),
+            Err(super::release::NotAdopted::Unsigned(why)) => format!("is refused ({why})"),
+        };
+        super::progress(&format!("{published} {why} on {}; building it there instead", t.host));
     }
     build_there(t, tag, &machine, &mismatch)
+}
+
+/// A docker command as a script line for the host: every argument quoted,
+/// its output and nothing else on stdout (`pull -q` prints the reference).
+pub(super) fn docker_line(args: &[&str]) -> String {
+    let mut s = "docker".to_string();
+    for a in args {
+        s.push(' ');
+        s.push_str(&sq(a));
+    }
+    s
 }
 
 /// The toolchain image built on the machine from this toolchain's commit
@@ -1781,6 +1827,25 @@ pub(super) fn refuse_local_up(p: &serde_json::Value) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    /// Every SSH connection the habitat makes pins post-quantum key
+    /// exchange: the exchanges this ssh knows, in order, and the whole
+    /// list (for ssh to refuse) when it knows neither, never a classical one.
+    #[test]
+    fn the_operator_login_pins_post_quantum_key_exchange() {
+        let ml = "mlkem768x25519-sha256";
+        let sn = "sntrup761x25519-sha512@openssh.com";
+        assert_eq!(super::pq_kex_of(&format!("curve25519-sha256\n{sn}\n{ml}\n")), format!("{ml},{sn}"));
+        assert_eq!(super::pq_kex_of(&format!("curve25519-sha256\n{sn}\necdh-sha2-nistp256\n")), sn);
+        assert_eq!(super::pq_kex_of("curve25519-sha256\ndiffie-hellman-group14-sha256\n"), format!("{ml},{sn}"));
+        let t = super::Target { host: "rack-a.lan".into(), user: Some("op".into()), port: None };
+        let args: Vec<String> = t.ssh(false).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let kex = args.iter().find_map(|a| a.strip_prefix("KexAlgorithms=")).expect("a KexAlgorithms option");
+        assert!(!kex.is_empty() && kex.split(',').all(|k| super::PQ_KEX.contains(&k)), "{args:?}");
+        // and never over an existing master connection, which keeps the
+        // exchange it negotiated whatever this one pins
+        assert!(args.iter().any(|a| a == "ControlPath=none"), "{args:?}");
+    }
+
     #[test]
     fn a_host_named_another_way_is_the_machine_the_pointer_records() {
         assert!(same_machine("rack-a.example.net", "rack-a"));

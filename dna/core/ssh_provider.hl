@@ -168,12 +168,44 @@ fn ssh_fingerprint(host_key: String) -> String {
     return if sp2 < 0 { rest } else { rest[0..sp2] };
 }
 
+// The key exchanges the habitat's SSH admits, in preference order: both are
+// post-quantum hybrids (ML-KEM-768 and Streamlined NTRU Prime, each with
+// X25519), so a session recorded today cannot be decrypted by a quantum
+// computer later. A host whose sshd offers neither is refused rather than
+// spoken to classically.
+const PQ_KEX: String = "mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com";
+
+// PQ_KEX narrowed to the exchanges this machine's `ssh` knows (`ssh -Q
+// kex`): an OpenSSH before 9.9 refuses a KexAlgorithms naming
+// mlkem768x25519-sha256 outright, though it speaks sntrup761x25519 (8.5 and
+// later). "" when it knows neither.
+fn pq_kex() -> String {
+    let q = run_tool("ssh\n-Q\nkex");
+    if q.code != 0 { return ""; }
+    let known = "\n" + q.stdout + "\n";
+    let mut out = "";
+    let mut rest = PQ_KEX + ",";
+    while len(rest) > 0 {
+        let comma = std::str::index_of(rest, ",");
+        let alg = rest[0..comma];
+        rest = rest[(comma + 1)..len(rest)];
+        if std::str::contains(known, "\n" + alg + "\n") {
+            out = out + (if len(out) > 0 { "," } else { "" }) + alg;
+        }
+    }
+    return out;
+}
+
+// Why this machine's `ssh` cannot reach any host the habitat pins.
+const NO_PQ_KEX: String = "this machine's ssh offers no post-quantum key exchange (mlkem768x25519-sha256, OpenSSH 9.9 and later, or sntrup761x25519-sha512@openssh.com, OpenSSH 8.5 and later); the habitat's SSH does not fall back to a classical one";
+
 // `ssh`'s arguments for `h`, newline-separated, with the remote command to
-// go after them: the habitat's key alone, strict host-key checking against
-// the one key its row trusts (a known-hosts file written from the row, the
-// host's name its alias whatever its port), no prompt, no user config.
-// "" when the known-hosts file cannot be written.
-fn ssh_argv(root: String, h: Host, key: String) -> String {
+// go after them: the habitat's key alone, the post-quantum key exchanges
+// `kex` (`pq_kex`) and no other, strict host-key checking against the one
+// key its row trusts (a known-hosts file written from the row, the host's
+// name its alias whatever its port), no prompt, no user config. "" when the
+// known-hosts file cannot be written.
+fn ssh_argv(root: String, h: Host, key: String, kex: String) -> String {
     let dir = habitat_ssh_dir(root);
     if run_tool("mkdir\n-p\n-m\n700\n" + dir).code != 0 { return ""; }
     let known = dir + "/known_hosts-" + h.name;
@@ -183,6 +215,7 @@ fn ssh_argv(root: String, h: Host, key: String) -> String {
     return "ssh\n-F\n/dev/null\n-i\n" + key + "\n-o\nIdentitiesOnly=yes\n-o\nBatchMode=yes"
         + "\n-o\nConnectTimeout=10\n-o\nStrictHostKeyChecking=yes\n-o\nUserKnownHostsFile=" + known
         + "\n-o\nGlobalKnownHostsFile=/dev/null\n-o\nHostKeyAlias=" + h.name
+        + "\n-o\nKexAlgorithms=" + kex
         + "\n-o\nLogLevel=ERROR\n-p\n" + to_string(h.port) + "\n" + h.user + "@" + h.address;
 }
 
@@ -203,9 +236,11 @@ fn ssh_failure(r: RunResult) -> String {
 // `command` run on `h` as its user, with the file `stdin_file` on its input
 // when one is named.
 fn ssh_run(root: String, h: Host, command: String, stdin_file: String) -> RunResult {
+    let kex = pq_kex();
+    if len(kex) == 0 { return RunResult { code: -1, stderr: NO_PQ_KEX }; }
     let k = habitat_key_file(root);
     if len(k.why) > 0 { return RunResult { code: -1, stderr: k.why }; }
-    let argv = ssh_argv(root, h, k.path);
+    let argv = ssh_argv(root, h, k.path, kex);
     if len(argv) == 0 {
         key_file_done(k);
         return RunResult { code: -1, stderr: "cannot write the host's known key" };
@@ -250,7 +285,13 @@ fn ssh_probe(root: String, h: Host) -> Host {
     }
     if r.code != 0 {
         p.reachable = false;
-        p.why = "unreachable: " + trim_nl(r.stderr);
+        p.why = if std::str::contains(r.stderr, "no matching key exchange method") {
+            "no post-quantum key exchange: " + h.name
+                + "'s sshd offers neither mlkem768x25519-sha256 nor sntrup761x25519-sha512@openssh.com (OpenSSH 8.5 or later has the second); refused: "
+                + trim_nl(r.stderr)
+        } else {
+            "unreachable: " + trim_nl(r.stderr)
+        };
         return p;
     }
     let mut lines = r.stdout;

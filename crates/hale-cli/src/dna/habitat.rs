@@ -39,6 +39,9 @@ mod reflexes;
 #[path = "hosted.rs"]
 mod hosted;
 
+#[path = "release.rs"]
+mod release;
+
 #[path = "sudo.rs"]
 mod sudo;
 
@@ -3226,25 +3229,44 @@ fn habitat_address() -> String {
 
 /// `ghcr.io/hale-lang/hale:<this version>` pulled and tagged `tag`, when it
 /// runs exactly this toolchain (`hale --version` alike: a build of another
-/// commit under the same version is not this one): the published image's
-/// name, or `None` (none published, unreachable, or another build), when
-/// compose builds the image instead.
+/// commit under the same version is not this one) and, when this toolchain
+/// carries the release key, its digest is the one the release signed —
+/// checked before anything of the image runs (`release::adopt_published`):
+/// the published image's name, or `None` (none published, unreachable,
+/// unsigned, or another build), when compose builds the image instead.
 fn pull_published(tag: &str) -> Option<String> {
     let published = published_image();
     let ours = Command::new(std::env::current_exe().ok()?).arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())?;
     progress(&format!("pulling {published}, this release's image"));
-    if !matches!(docker(&["pull", "-q", &published]), Docker::Answered(_)) {
-        return None;
-    }
-    let theirs = match docker(&["run", "--rm", "--entrypoint", "hale", &published, "--version"]) {
-        Docker::Answered(v) => v.trim().to_string(),
-        _ => return None,
+    let key = match release::built_in_key() {
+        Ok(k) => k,
+        Err(why) => {
+            progress(&format!("{why}; building the image instead"));
+            return None;
+        }
     };
-    if theirs != ours {
-        progress(&format!("{published} is another build of this version; building the image instead"));
-        return None;
+    let release_tag = hosted::release_tag(env!("CARGO_PKG_VERSION"));
+    let mut local = |args: &[&str]| match docker(args) {
+        Docker::Answered(v) => Some(v),
+        _ => None,
+    };
+    match release::adopt_published(&published, &release_tag, tag, &ours, None, key.as_ref(), &release::curl, &mut local) {
+        Ok(pinned) => {
+            if key.is_some() {
+                progress(&format!("{published} is {pinned}, the image {release_tag} signed"));
+            }
+            Some(published)
+        }
+        Err(release::NotAdopted::NotPulled) => None,
+        Err(release::NotAdopted::AnotherBuild) => {
+            progress(&format!("{published} is another build of this version; building the image instead"));
+            None
+        }
+        Err(release::NotAdopted::Unsigned(why)) => {
+            progress(&format!("{why}; building the image instead"));
+            None
+        }
     }
-    matches!(docker(&["tag", &published, tag]), Docker::Answered(_)).then_some(published)
 }
 
 /// The socket address the habitat's listener on `port` is probed at.

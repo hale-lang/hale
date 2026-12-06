@@ -50,3 +50,44 @@ jobs:
         type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
         type=raw,value=${{ inputs.version }},enable=${{ inputs.version != '' }}
         type=raw,value=latest,enable=${{ inputs.version != '' }}
+      # a release's image: its digest signed for the release (the tag, or
+      # v<version> for a re-publish), refused unsigned once release/pubkey
+      # is committed
+      name: ${{ inputs.version != '' && format('v{0}', inputs.version) || (startsWith(github.ref, 'refs/tags/') && github.ref_name || '') }}
+      publish: ${{ startsWith(github.ref, 'refs/tags/') || inputs.version != '' }}
+    secrets:
+      RELEASE_MLDSA65_KEY: ${{ secrets.RELEASE_MLDSA65_KEY }}
+
+  # The image's signed digest onto the release: release.yml creates the
+  # release once every platform's tarball has built (macOS last, often
+  # after this image), so this waits for it, then uploads
+  # hale-<tag>-image.digest and its .sig.
+  attach-signature:
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/') || inputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-image-signature
+          path: image-signature
+
+      - name: Attach the image's signed digest to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version != '' && format('v{0}', inputs.version) || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -l image-signature
+          for _ in $(seq 1 280); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$TAG" image-signature/* --repo "$GITHUB_REPOSITORY" --clobber
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::no release $TAG after 280 minutes; the image's signed digest is this run's artifact release-image-signature"
+          exit 1

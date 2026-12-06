@@ -373,21 +373,87 @@ fn nightly_tag(version: &str) -> Option<String> {
     Some(tag)
 }
 
-/// The toolchain `tag` installed from its release under `$HOME/<TOOLCHAINS>/<tag>`:
-/// downloaded, checked against the release's sha256, unpacked beside, and
-/// moved into place whole, so a failed install leaves nothing half there.
-pub(super) fn toolchain_script(tag: &str, target: &str) -> String {
+/// The first half of installing toolchain `tag` from its release (under
+/// `base`, `release::RELEASES` but in tests) on the host: the archive, its
+/// `.sha256` and the `.sha256.sig` downloaded into a fresh directory, which
+/// is kept for `toolchain_install_script`; printed: that directory, and the
+/// two small files' exact bytes as hex (`od`, POSIX), for this toolchain to
+/// check against its built-in release key. No signature is a missing
+/// `sig` line, never a failure here: whether that is allowed is decided
+/// where the key is.
+pub(super) fn toolchain_fetch_script(tag: &str, target: &str, base: &str) -> String {
     format!(
         r#"set -e; PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"
-t={tag}; a="hale-$t-{target}.tar.gz"; u="https://github.com/hale-lang/hale/releases/download/$t/$a"
-dest="$HOME/{TOOLCHAINS}/$t"; w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
+t={tag}; a="hale-$t-{target}.tar.gz"; u={base}"/$t/$a"
+w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
 curl -fsSL -o "$w/$a" "$u"; curl -fsSL -o "$w/$a.sha256" "$u.sha256"
-if command -v sha256sum >/dev/null 2>&1; then (cd "$w" && sha256sum -c "$a.sha256" >/dev/null); else (cd "$w" && shasum -a 256 -c "$a.sha256" >/dev/null); fi
+curl -fsSL -o "$w/$a.sha256.sig" "$u.sha256.sig" 2>/dev/null || rm -f "$w/$a.sha256.sig"
+echo "staging $w"
+printf 'sums '; od -An -v -tx1 "$w/$a.sha256" | tr -d ' \n'; echo
+if [ -f "$w/$a.sha256.sig" ]; then printf 'sig '; od -An -v -tx1 "$w/$a.sha256.sig" | tr -d ' \n'; echo; fi
+trap - EXIT"#,
+        tag = sq(tag),
+        base = sq(base.trim_end_matches('/')),
+    )
+}
+
+/// The second half: the archive `toolchain_fetch_script` left in `staging`
+/// held to `digest` (the sha256 the release signed, checked here, not
+/// read from the host again), unpacked beside, and moved into place under
+/// `$HOME/<TOOLCHAINS>/<tag>` whole, so a failed install leaves nothing
+/// half there. The staging directory goes however it ends.
+pub(super) fn toolchain_install_script(tag: &str, target: &str, staging: &str, digest: &str) -> String {
+    format!(
+        r#"set -e; PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"
+t={tag}; a="hale-$t-{target}.tar.gz"; w={staging}; trap 'rm -rf "$w"' EXIT
+dest="$HOME/{TOOLCHAINS}/$t"
+if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$w/$a" | awk '{{print $1}}'); else got=$(shasum -a 256 "$w/$a" | awk '{{print $1}}'); fi
+if [ "$got" != {digest} ]; then echo "$a's sha256 is $got, not the release's {digest}" >&2; exit 1; fi
 mkdir -p "$w/bin" "$(dirname "$dest")"; tar -xzf "$w/$a" -C "$w/bin"; chmod +x "$w/bin/hale"
 rm -rf "$dest.new"; mkdir -p "$dest.new"; mv "$w/bin" "$dest.new/bin"; rm -rf "$dest"; mv "$dest.new" "$dest"
 "$dest/bin/hale" --version | head -n 1"#,
         tag = sq(tag),
+        staging = sq(staging),
+        digest = sq(digest),
     )
+}
+
+/// Toolchain `tag` installed on the host `run` runs scripts on, from its
+/// release under `base`: fetched there, its signed `.sha256` checked HERE
+/// against `key` (this toolchain's built-in release key, never one fetched
+/// beside the archive), then the archive held to that digest there and
+/// installed. With no key built in, the sha256 alone, said. The answer is
+/// the installed `hale --version` line and how the archive was checked.
+pub(super) fn install_toolchain(
+    run: &dyn Fn(&str) -> Result<String, String>,
+    tag: &str,
+    target: &str,
+    base: &str,
+    key: Option<&hale_verify::PublicKey>,
+    allow_unsigned: bool,
+) -> Result<(String, super::release::Checked), String> {
+    let asset = format!("hale-{tag}-{target}.tar.gz");
+    let said = run(&toolchain_fetch_script(tag, target, base))?;
+    let field = |name: &str| said.lines().find_map(|l| l.strip_prefix(name).and_then(|r| r.strip_prefix(' '))).map(str::trim);
+    let staging = field("staging").filter(|s| s.starts_with('/')).ok_or_else(|| format!("fetching {asset} left no staging directory"))?.to_string();
+    let checked = (|| {
+        let sums = field("sums").and_then(hale_verify::decode_hex).ok_or_else(|| format!("{asset}.sha256 did not come back"))?;
+        let sig = match field("sig") {
+            Some(h) => Some(hale_verify::decode_hex(h).ok_or_else(|| format!("{asset}.sha256.sig did not come back whole"))?),
+            None => None,
+        };
+        super::release::check_sums(key, allow_unsigned, &asset, &sums, sig.as_deref())
+    })();
+    let (digest, checked) = match checked {
+        Ok(c) => c,
+        Err(why) => {
+            // nothing of a refused release stays on the host
+            let _ = run(&format!("rm -rf {}", sq(&staging)));
+            return Err(why);
+        }
+    };
+    let out = run(&toolchain_install_script(tag, target, &staging, &digest))?;
+    Ok((out.lines().last().unwrap_or("").trim().to_string(), checked))
 }
 
 /// The organism's source at `revision` of `repo` in its tree on the target
@@ -905,6 +971,12 @@ impl Target {
                     c.args(["-F", &cfg]);
                 }
                 c.args(["-o", "BatchMode=yes"]);
+                // the vault values a placement sends travel this connection:
+                // post-quantum key exchange only, as the provider's own
+                c.args(["-o", &format!("KexAlgorithms={}", super::remote::pq_kex())]);
+                // a fresh connection: a shared master keeps the exchange
+                // it negotiated, whatever this one pins
+                c.args(["-o", "ControlPath=none"]);
                 if terminal {
                     c.arg("-tt");
                 }
@@ -1303,7 +1375,7 @@ pub(super) fn place_lines(organism: &str, name: &str, host: &str, id: Option<&st
     if !requires.is_empty() {
         println!("{:<8}{} on {platform}: {shown} has them", "needs", requires.join(", "));
     }
-    println!("{:<8}{tag}, {whose}: {}", "hale", if have_toolchain { format!("in {}/{TOOLCHAINS}/{tag} on {shown}", f.home) } else if plan { format!("would install it in {}/{TOOLCHAINS}/{tag} from its release, checked against its sha256", f.home) } else { format!("installing it in {}/{TOOLCHAINS}/{tag} from its release", f.home) });
+    println!("{:<8}{tag}, {whose}: {}", "hale", if have_toolchain { format!("in {}/{TOOLCHAINS}/{tag} on {shown}", f.home) } else if plan { format!("would install it in {}/{TOOLCHAINS}/{tag} from its release, {}", f.home, match super::release::built_in_key() { Ok(Some(k)) => format!("its signature checked against the release key {}", k.key_id()), Ok(None) => "checked against its sha256 alone (this toolchain was built without a release key)".to_string(), Err(e) => e }) } else { format!("installing it in {}/{TOOLCHAINS}/{tag} from its release", f.home) });
     println!("{:<8}in {dir} on {shown}, with {hale}", "from");
     if !secrets.is_empty() {
         let said = secrets.iter().map(|h| if h.family { format!("{} (a family: {})", h.name, h.labels().join(", ")) } else { h.name.clone() }).collect::<Vec<_>>().join(", ");
@@ -1325,8 +1397,9 @@ pub(super) fn place_lines(organism: &str, name: &str, host: &str, id: Option<&st
     }
     if !have_toolchain {
         super::progress(&format!("installing hale {tag} on {shown}"));
-        let said = at.run(&toolchain_script(&tag, release), None, false)?;
-        println!("{:<8}{tag} installed on {shown} ({})", "hale", said.lines().last().unwrap_or("").trim());
+        let key = super::release::built_in_key()?;
+        let (version, checked) = install_toolchain(&|s| at.run(s, None, false), &tag, release, super::release::RELEASES, key.as_ref(), super::release::unsigned_allowed())?;
+        println!("{:<8}{tag} installed on {shown} ({version}), {}", "hale", checked.said());
     }
     if secrets.iter().any(|h| !h.entries.is_empty()) {
         // each value from the habitat's vault, held here in memory alone,
@@ -1381,6 +1454,82 @@ fn service_state(out: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A toolchain installed from a release on disk (`file://`, a fake
+    /// archive whose `hale` prints a version), through the same two scripts
+    /// and check a host gets, under a scratch `$HOME`, against a throwaway
+    /// release key handed in where the built-in one would be.
+    #[test]
+    fn a_toolchain_installs_only_as_its_signature_says() {
+        use super::super::release::Checked;
+        use hale_verify::sign::SecretKey;
+        use std::process::Command;
+        let root = std::env::temp_dir().join(format!("hale-toolchain-install-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, rel) = (root.join("home"), root.join("releases"));
+        let (tag, target) = ("v9.9.9", "x86_64-unknown-linux-gnu");
+        let asset = format!("hale-{tag}-{target}.tar.gz");
+        let dir = rel.join(tag);
+        std::fs::create_dir_all(root.join("pkg")).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(root.join("pkg/hale"), "#!/bin/sh\necho 'hale 9.9.9'\n").unwrap();
+        assert!(Command::new("tar").args(["-czf"]).arg(dir.join(&asset)).arg("-C").arg(root.join("pkg")).arg("hale").status().unwrap().success());
+        let digest = hale_verify::hex(&hale_verify::sha256(&std::fs::read(dir.join(&asset)).unwrap()));
+        let sums = format!("{digest}  {asset}\n");
+        std::fs::write(dir.join(format!("{asset}.sha256")), &sums).unwrap();
+        let key = SecretKey::from_seed([11; 32]);
+        let pk = key.public_key();
+        let sig_path = dir.join(format!("{asset}.sha256.sig"));
+        std::fs::write(&sig_path, key.sign_release(sums.as_bytes()).unwrap()).unwrap();
+
+        let run = |s: &str| -> Result<String, String> {
+            let o = Command::new("sh").arg("-c").arg(s).env("HOME", &home).env("TMPDIR", &root).output().map_err(|e| e.to_string())?;
+            if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).into_owned()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
+        };
+        let base = format!("file://{}", rel.display());
+        let installed = home.join(format!("{TOOLCHAINS}/{tag}/bin/hale"));
+        let staged = || std::fs::read_dir(&root).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("tmp.")).count();
+        let reset = || {
+            let _ = std::fs::remove_dir_all(home.join(".local"));
+        };
+
+        // signed by the key: installed, and said so
+        let (version, checked) = install_toolchain(&run, tag, target, &base, Some(&pk), false).unwrap();
+        assert_eq!((version.as_str(), checked), ("hale 9.9.9", Checked::Signed(pk.key_id())));
+        assert!(installed.exists());
+        assert_eq!(staged(), 0, "the staging directory goes");
+        reset();
+
+        // signed by another key: refused, nothing installed or left staged
+        let stranger = SecretKey::from_seed([12; 32]).public_key();
+        let why = install_toolchain(&run, tag, target, &base, Some(&stranger), false).unwrap_err();
+        assert!(why.contains("does not verify"), "{why}");
+        assert!(!installed.exists());
+        assert_eq!(staged(), 0);
+
+        // the archive swapped under a signed sha256: refused where it lands
+        let good = std::fs::read(dir.join(&asset)).unwrap();
+        std::fs::write(dir.join(&asset), b"another archive").unwrap();
+        let why = install_toolchain(&run, tag, target, &base, Some(&pk), false).unwrap_err();
+        assert!(why.contains("not the release's"), "{why}");
+        assert!(!installed.exists());
+        assert_eq!(staged(), 0);
+        std::fs::write(dir.join(&asset), &good).unwrap();
+
+        // no signature: refused with the key, unless allowed; without a key, the sha256
+        std::fs::remove_file(&sig_path).unwrap();
+        let why = install_toolchain(&run, tag, target, &base, Some(&pk), false).unwrap_err();
+        assert!(why.contains("has no signature"), "{why}");
+        assert!(!installed.exists());
+        assert_eq!(staged(), 0);
+        assert_eq!(install_toolchain(&run, tag, target, &base, Some(&pk), true).unwrap().1, Checked::UnsignedAllowed);
+        reset();
+        let (version, checked) = install_toolchain(&run, tag, target, &base, None, false).unwrap();
+        assert_eq!((version.as_str(), checked), ("hale 9.9.9", Checked::NoKey));
+        assert!(installed.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_macs_docker_vm_is_held_whole() {
         // a Mac whose docker VM is 12 GiB, its containers' limits 1920 MiB:
@@ -1694,7 +1843,8 @@ readers = ["api"]
             source_script("voice", "https://github.com/hale-lang/voice", "v1.2.0"),
             service_script("voice-node-gpu-1"),
             facts_script(),
-            toolchain_script("v0.30.1", "aarch64-unknown-linux-gnu"),
+            toolchain_fetch_script("v0.30.1", "aarch64-unknown-linux-gnu", super::super::release::RELEASES),
+            toolchain_install_script("v0.30.1", "aarch64-unknown-linux-gnu", "/tmp/tmp.x", "ab"),
             packages_script("apt-get", "/usr/bin/apt-get", &["libssl-dev", "clang"], "sudo"),
             packages_script("brew", "/opt/homebrew/bin/brew", &["openssl@3"], "sudo"),
         ] {
@@ -1728,6 +1878,10 @@ readers = ["api"]
         let args: Vec<_> = ssh.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(ssh.get_program(), "ssh");
         assert!(args.ends_with(&["-p".into(), "2222".into(), "-l".into(), "op".into(), "habitat-box.lan".into(), "exec /bin/sh -c 'true'".into()]), "{args:?}");
+        // the operator's login carries placement's secrets: post-quantum
+        // key exchange only, whatever the login's own SSH config allows
+        assert!(args.contains(&format!("KexAlgorithms={}", super::super::remote::pq_kex())), "{args:?}");
+        assert!(args.contains(&"ControlPath=none".to_string()), "never over a shared master connection: {args:?}");
         let here = Target::Here.command("true", false);
         assert_eq!((here.get_program().to_string_lossy().into_owned(), here.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()), ("sh".to_string(), vec!["-c".to_string(), "true".to_string()]));
     }
