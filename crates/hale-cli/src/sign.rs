@@ -185,6 +185,7 @@ impl Trust {
                     p.display()
                 )
             })?;
+            p256(&ec, &format!("trust key {}", p.display()))?;
             keys.push((key_id(&pkey)?, TrustedKey::Es256(ec)));
         }
         Ok(Trust { keys })
@@ -365,6 +366,7 @@ pub fn sign(bytes: &[u8], sig_path: &Path, key_path: &Path) -> Result<(Alg, Stri
                 key_path.display()
             )
         })?;
+        p256(&ec, &key_path.display().to_string())?;
         let digest = sha256(bytes);
         let esig = EcdsaSig::sign(&digest, &ec).map_err(es)?;
         let mut raw = vec![0u8; 64];
@@ -556,6 +558,21 @@ fn write_private(path: &Path, pem: &[u8]) -> Result<(), String> {
 fn write_private(path: &Path, pem: &[u8]) -> Result<(), String> {
     std::fs::write(path, pem)
         .map_err(|e| format!("write {}: {}", path.display(), e))
+}
+
+/// ES256 is ECDSA over P-256 alone: an EC key on any other curve
+/// (secp256k1, P-384, ...) is refused rather than classified as ES256,
+/// where it would verify under its own curve while the sidecar says
+/// P-256, and where a wider curve's scalars do not fit the 64-byte
+/// `r || s` the format writes.
+fn p256<T: openssl::pkey::HasParams>(ec: &EcKey<T>, what: &str) -> Result<(), String> {
+    match ec.group().curve_name() {
+        Some(Nid::X9_62_PRIME256V1) => Ok(()),
+        other => Err(format!(
+            "{what}: an EC key on {}, not P-256 — ES256 is ECDSA over P-256 alone",
+            other.and_then(|n| n.short_name().ok()).unwrap_or("an unnamed curve")
+        )),
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {

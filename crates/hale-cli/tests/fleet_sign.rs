@@ -270,6 +270,46 @@ fn es256_still_verifies_and_mixed_trust_roots_admit_either() {
     assert_eq!(v["components"][0]["signed_by"].as_str(), Some(ops.as_str()), "{out}");
 }
 
+/// ES256 is P-256 alone: an EC key on another curve is neither a trust
+/// root nor a signing key (#2316 review), where it would otherwise verify
+/// under its own curve while the sidecar says ES256.
+#[test]
+fn an_ec_key_on_another_curve_is_not_es256() {
+    let r = workspace("curves");
+    write(&r, "secp256k1.pem", "-----BEGIN PRIVATE KEY-----
+MIGEAgEAMBAGByqGSM49AgEGBSuBBAAKBG0wawIBAQQgCkub/p4ajLAuAyrVsmyJ
+btZ+ukNxmSl7YrlgsoN5y8ShRANCAAQ6xYJFXrNlMn3LaR+FGMLTGV1msHFmJxan
+JS2L2rRd/3NT6xp8VmxQ0UDjVwZ/tB3IP+KIOZmzj6brMDqxV1Yd
+-----END PRIVATE KEY-----\n");
+    write(&r, "secp256k1.pub.pem", "-----BEGIN PUBLIC KEY-----
+MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEOsWCRV6zZTJ9y2kfhRjC0xldZrBxZicW
+pyUti9q0Xf9zU+safFZsUNFA41cGf7QdyD/iiDmZs4+m6zA6sVdWHQ==
+-----END PUBLIC KEY-----\n");
+    write(&r, "secp384r1.pem", "-----BEGIN PRIVATE KEY-----
+MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDAsErvP3Mf4yMhbnPkv
+AAfKPWyoOyDX7Q3+pKsczrX7kmVXR4UBF6aiMzTDHTPsEPuhZANiAAQCBf+evmB+
+uclXx98g22zKotJSGI+DuzkXOfesBFxS9A5tdaAYBZOFaz2+D+eBKYtswQmJLLRr
+kH9SjNphiaqX5+BZi3pAKWE+385vd4JkhlYAhcvWgfcRyLyGk1XvR1U=
+-----END PRIVATE KEY-----\n");
+    write(&r, "secp384r1.pub.pem", "-----BEGIN PUBLIC KEY-----
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEAgX/nr5gfrnJV8ffINtsyqLSUhiPg7s5
+Fzn3rARcUvQObXWgGAWThWs9vg/ngSmLbMEJiSy0a5B/UozaYYmql+fgWYt6QClh
+Pt/Ob3eCZIZWAIXL1oH3Eci8hpNV70dV
+-----END PUBLIC KEY-----\n");
+    let mut outs = Vec::new();
+    for c in ["secp256k1", "secp384r1"] {
+        let key = format!("{c}.pem");
+        outs.push(hale_in(&r, &["fleet", "sign", "prod", "--key", key.as_str()]));
+        let trust = format!("{c}.pub.pem");
+        outs.push(hale_in(&r, &["fleet", "check", "prod", "--trust", trust.as_str()]));
+    }
+    let _ = std::fs::remove_dir_all(&r);
+    for (out, code) in outs {
+        assert_ne!(code, 0, "{out}");
+        assert!(out.contains("not P-256 — ES256 is ECDSA over P-256 alone"), "{out}");
+    }
+}
+
 #[test]
 fn an_unknown_signature_prefix_is_a_refusal() {
     let r = workspace("prefix");
