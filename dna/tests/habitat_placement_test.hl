@@ -110,14 +110,23 @@ fn sshd_files(dir: String) {
         dir + "/docker.sh",
         "#!/bin/sh\nif [ -z \"$DOCKER_API_VERSION\" ]; then\n  max=\"$(/usr/bin/docker version 2>&1 | sed -n 's/.*Maximum supported API version is \\([0-9.]*\\).*/\\1/p' | head -n 1)\"\n  [ -n \"$max\" ] && export DOCKER_API_VERSION=\"$max\"\nfi\nexec /usr/bin/docker \"$@\"\n",
     ) or discard;
+    // C6: six fixtures built their sshd image under one tag,
+    // hale-dna-test-sshd:1, and compose reuses a tag it finds instead of
+    // building, so the first of them to build on a machine was the
+    // entrypoint all six ran. Five ran a bare `adduser`; on a CI runner where
+    // one of those built first, this fixture's machine died on its restart
+    // ("adduser: user 'hale' in use" under `set -e`), whatever this file
+    // said. Each fixture now builds its own tag, always (`pull_policy:
+    // build`), and the entrypoint adds the user only when /etc/passwd has
+    // none, so it survives a restart; `set -x` puts each step in the logs.
     std::io::fs::write_file(
         dir + "/entry.sh",
-        "set -e\nchmod 666 /var/run/docker.sock 2>/dev/null || true\nDOCKER_GID=\"$(stat -c %g /var/run/docker.sock 2>/dev/null || echo \"${DOCKER_GID:-0}\")\"\naddgroup -g \"$DOCKER_GID\" dockerhost 2>/dev/null || true\ngroup=$(getent group \"$DOCKER_GID\" | cut -d: -f1)\nid hale >/dev/null 2>&1 || adduser -D -H -h \"$HOST_HOME\" -u \"$HOST_UID\" -s /bin/sh hale\naddgroup hale \"$group\" 2>/dev/null || true\nsed -i 's/^hale:!/hale:*/' /etc/shadow\nexec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o PermitRootLogin=no\n",
+        "set -e\nset -x\nchmod 666 /var/run/docker.sock 2>/dev/null || true\nDOCKER_GID=\"$(stat -c %g /var/run/docker.sock 2>/dev/null || echo \"${DOCKER_GID:-0}\")\"\naddgroup -g \"$DOCKER_GID\" dockerhost 2>/dev/null || true\ngroup=$(getent group \"$DOCKER_GID\" | cut -d: -f1)\nif grep -q '^hale:' /etc/passwd; then id hale >/dev/null 2>&1 || echo \"entry: hale is in /etc/passwd, and id hale said: $(id hale 2>&1)\" >&2; else adduser -D -H -h \"$HOST_HOME\" -u \"$HOST_UID\" -s /bin/sh hale; fi\naddgroup hale \"$group\" 2>/dev/null || true\nsed -i 's/^hale:!/hale:*/' /etc/shadow\nexec /usr/sbin/sshd -D -e -o PasswordAuthentication=no -o PermitRootLogin=no\n",
     ) or discard;
 }
 
 fn sshd_compose(port: Int, home: String, socket: String, uid: String, gid: String) -> String {
-    return "services:\n  sshd:\n    build: .\n    image: hale-dna-test-sshd:1\n    environment:\n      HOST_UID: \""
+    return "services:\n  sshd:\n    build: .\n    image: hale-dna-test-sshd-placement:2\n    pull_policy: build\n    environment:\n      HOST_UID: \""
         + uid + "\"\n      HOST_HOME: \"" + home + "\"\n      DOCKER_GID: \"" + gid
         + "\"\n    ports: [\"127.0.0.1:" + to_string(port) + ":22\"]\n    volumes:\n      - \""
         + socket + ":/var/run/docker.sock\"\n      - \"" + home + ":" + home + "\"\n";
@@ -558,6 +567,47 @@ fn main() {
             + dna::run_tool(
                 compose + "\nps\n-a\n--format\n{{.State}} {{.Status}} {{.Ports}}",
             ).stdout
+        // the container's own account when it has stopped: how it
+        // ended, and what sshd and its entrypoint said last
+            + "; its state: "
+            + dna::run_tool(
+                "docker\ninspect\n-f\nexit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} restarts={{.RestartCount}}\n"
+                    + container,
+            ).stdout
+        // when it started and died, each time, since the fixture made
+        // it (compose start, restarts, the exit and its code)
+            + "; its events: "
+            + dna::run_tool(
+                "docker\nevents\n--since\n30m\n--until\n0s\n--filter\ncontainer=" + container
+                    + "\n--filter\nevent=start\n--filter\nevent=die\n--filter\nevent=stop\n--filter\nevent=kill\n--format\n{{.Time}} {{.Action}} {{index .Actor.Attributes \"exitCode\"}}",
+            ).stdout
+        // which image it ran and the entrypoint inside it, and the
+        // account tables the entrypoint left (copied out of the stopped
+        // container; `id hale` in a snapshot of it, removed after)
+            + "; the image it ran (id, tag): "
+            + dna::run_tool(
+                "docker\ninspect\n-f\n{{.Image}} {{.Config.Image}}\n" + container,
+            ).stdout
+            + "; its /entry.sh: "
+            + dna::run_tool(
+                "sh\n-c\ndocker cp \"$1\":/entry.sh - | tar -xO | sha256sum; docker cp \"$1\":/entry.sh - | tar -xO | grep -n adduser\nsh\n"
+                    + container,
+            ).stdout
+            + "; its /etc/passwd: "
+            + dna::run_tool(
+                "sh\n-c\ndocker cp \"$1\":/etc/passwd - | tar -xO | tail -n 5\nsh\n" + container,
+            ).stdout
+            + "; its /etc/group: "
+            + dna::run_tool(
+                "sh\n-c\ndocker cp \"$1\":/etc/group - | tar -xO | tail -n 6\nsh\n" + container,
+            ).stdout
+            + "; id hale in it: "
+            + dna::run_tool(
+                "sh\n-c\nimg=$(docker commit \"$1\") || exit 0; docker run --rm --entrypoint id \"$img\" hale 2>&1; docker rmi \"$img\" >/dev/null 2>&1\nsh\n"
+                    + container,
+            ).stdout
+            + "; its last words: "
+            + dna::run_tool(compose + "\nlogs\n--no-color\n--tail\n40\nsshd").stdout
             + "; port " + to_string(port) + " is held by: "
             + dna::run_tool(
                 "sh\n-c\nss -ltnp 2>/dev/null | grep \":$1 \" || true\nsh\n" + to_string(port),
