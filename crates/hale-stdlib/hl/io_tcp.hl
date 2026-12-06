@@ -42,7 +42,10 @@ type IoError {
 /// `recv_bytes` (all fallible(IoError); EOF and recv-timeout
 /// return empty). Owns its fd by default and closes on dissolve;
 /// borrow with `owns_fd: false`, or take the fd away with
-/// `release_fd()`.
+/// `release_fd()`. With `tls` (a `std::io::tls` handle over the
+/// fd: a TLS server's connection, `std::io::tcp::Accepted.tls`)
+/// every send and recv goes through the TLS session, and the
+/// close is the session's, which closes the fd.
 locus __StdIoTcpStream {
     params {
         conn_fd: Int = -1;
@@ -59,6 +62,11 @@ locus __StdIoTcpStream {
         // elsewhere — the fix for the per-op borrowed-fd double
         // close.
         owns_fd: Bool = true;
+        // A TLS session over `conn_fd` (a `std::io::tls` handle), or -1
+        // for plaintext: the stream reads and writes through it, and an
+        // owning stream closes it (`std::io::tls::close`, which closes the
+        // fd) where a plaintext one closes the fd.
+        tls: Int = -1;
     }
     // #209 (2026-07-15): the send/recv family is `fallible(IoError)`.
     // Previously these returned -1/0 sentinels (send) or empty
@@ -71,6 +79,10 @@ locus __StdIoTcpStream {
     // a 0/-1 status), so fire-and-forget callers write
     // `s.send(x) or discard;` and strict ones `or raise`.
     fn send(msg: String) fallible(IoError) {
+        if self.tls >= 0 {
+            self.__tls_send(std::bytes::from_string(msg)) or raise;
+            return;
+        }
         let n = std::io::tcp::__send(self.conn_fd, msg);
         if n < 0 {
             let e = std::io::tcp::__last_io_status();
@@ -84,6 +96,10 @@ locus __StdIoTcpStream {
     // protocol frames, or anything where embedded NUL bytes
     // would cause `send`'s strlen-based shipping to truncate.
     fn send_bytes(b: Bytes) fallible(IoError) {
+        if self.tls >= 0 {
+            self.__tls_send(b) or raise;
+            return;
+        }
         let n = std::io::tcp::__send_bytes(self.conn_fd, b);
         if n < 0 {
             let e = std::io::tcp::__last_io_status();
@@ -94,6 +110,9 @@ locus __StdIoTcpStream {
         }
     }
     fn recv(max_bytes: Int) -> String fallible(IoError) {
+        if self.tls >= 0 {
+            return std::str::from_bytes(self.__tls_recv(max_bytes) or raise);
+        }
         let s = std::io::tcp::__recv(self.conn_fd, max_bytes);
         let e = std::io::tcp::__last_io_status();
         if e != 0 {
@@ -111,6 +130,9 @@ locus __StdIoTcpStream {
     // file uploads, custom RPC formats) or any read whose payload
     // may contain zero bytes.
     fn recv_bytes(max_bytes: Int) -> Bytes fallible(IoError) {
+        if self.tls >= 0 {
+            return self.__tls_recv(max_bytes) or raise;
+        }
         let b = std::io::tcp::__recv_bytes(self.conn_fd, max_bytes);
         let e = std::io::tcp::__last_io_status();
         if e != 0 {
@@ -121,9 +143,47 @@ locus __StdIoTcpStream {
         }
         return b;
     }
+    // A read through the TLS session, as a plaintext read answers: the
+    // bytes; empty at the peer's close_notify or the recv timeout; an
+    // IoError for a failed read, a corrupt record, or a connection cut
+    // without a close_notify (a truncated transfer is no clean end).
+    fn __tls_recv(max_bytes: Int) -> Bytes fallible(IoError) {
+        let r = std::io::tls::__recv_status(
+            std::u64::to_le_bytes(std::u64::from_bits(self.tls)),
+            std::u64::to_le_bytes(std::u64::from_bits(max_bytes))
+        );
+        let n = len(r);
+        let status = std::bytes::read_u8(r, 0) or 1;
+        if status == 0 {
+            return std::bytes::slice(r, 1, n);
+        }
+        if status == 2 || status == 3 {
+            return b"";
+        }
+        let errno = std::bytes::read_i64_le(r, 1) or 0;
+        let mut kind = "io";
+        let mut detail = "the TLS read failed";
+        if n > 9 {
+            let text = std::str::from_bytes(std::bytes::slice(r, 9, n));
+            let nl = std::str::index_of(text, "\n");
+            if nl >= 0 {
+                kind = text[0..nl];
+                detail = text[(nl + 1)..len(text)];
+            }
+        }
+        fail IoError { kind: kind, errno: errno, path: "", detail: detail };
+    }
+    // A send through the TLS session: its failure (the peer gone, the
+    // send timeout) is an IoError as a plaintext send's is.
+    fn __tls_send(b: Bytes) fallible(IoError) {
+        if std::io::tls::send_bytes(self.tls, b) < 0 {
+            fail IoError { kind: "io", errno: 0, path: "", detail: "the TLS send failed" };
+        }
+    }
     /// Take ownership of the connection fd away from this Stream:
     /// flips `owns_fd` off (dissolve becomes a no-op) and returns
-    /// the fd. The caller is now responsible for closing it —
+    /// the fd (a TLS stream's session goes with it: the caller
+    /// closes `tls`, which closes the fd). The caller is now responsible for closing it —
     /// the primitive behind `std::http` connection takeover
     /// (`Response { takeover: true }`) and any hand-off of a live
     /// connection to a longer-lived owner.
@@ -137,7 +197,11 @@ locus __StdIoTcpStream {
         // — the fd lives on past this
         // wrapper, owned by whoever opened it.
         if self.owns_fd {
-            std::io::tcp::__close_fd(self.conn_fd);
+            if self.tls >= 0 {
+                std::io::tls::close(self.tls);
+            } else {
+                std::io::tcp::__close_fd(self.conn_fd);
+            }
         }
     }
 }

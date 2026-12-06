@@ -12,6 +12,13 @@
 // async_io pool serves every connection on a coroutine of its own, and
 // anywhere else one at a time.
 //
+// TLS is the consumer's option (`tls: std::io::tls::ServerOptions`, empty
+// = plaintext): the listener relays the accepted fd as it always does, and
+// the consumer's child for the connection runs the server handshake before
+// the handler sees it (`__tcp_serve_one`), so a slow or hostile handshake
+// holds one connection's coroutine, never the accept. The handler gets the
+// session in `Accepted.tls`.
+//
 // The fd belongs to whoever takes the handle. A handle no consumer's
 // route matches reaches the listener's own catch-unmatched subscription,
 // which closes it: an accepted connection is served or closed, never
@@ -27,12 +34,17 @@
 /// that serves it. Whoever takes it owns `fd` and closes it (a
 /// `std::io::tcp::Stream { conn_fd: fd }` does at its scope exit).
 /// `listener` is the listener's name, `route` the consumers' key
-/// (`<listener>#<shard>`), `seq` its count from 1.
+/// (`<listener>#<shard>`), `seq` its count from 1. `tls` is the TLS
+/// session over `fd` (a `std::io::tls` handle) when the consumer serves
+/// with `tls` options, else -1: the handler then owns the session and
+/// closes it (`std::io::tls::close`, or a `std::io::tcp::Stream { conn_fd:
+/// c.fd, tls: c.tls }`), which closes the fd.
 type __StdIoTcpAccepted {
     listener: String;
     route: String;
     fd: Int;
     seq: Int;
+    tls: Int = -1;
 }
 
 /// What serves one connection: `fn serve(c: std::io::tcp::Accepted)`, on
@@ -260,6 +272,34 @@ locus __StdIoTcpAcceptor {
     }
 }
 
+// One connection to its handler: plaintext as it came, or, with the
+// consumer's TLS options (`tls_text`), after the server handshake, bounded
+// by `handshake_ns` and parked on an async_io pool, with the session in
+// `tls`. A client whose handshake fails or runs out of time is closed
+// unserved (the runtime's DEBUG record says why).
+fn __tcp_serve_one(
+    c: __StdIoTcpAccepted,
+    h: __StdIoTcpConnHandler,
+    tls_text: String,
+    handshake_ns: Int
+) {
+    if len(tls_text) == 0 {
+        h.serve(c);
+        return;
+    }
+    let handle = __std_io_tls_serve_fd(c.fd, tls_text, handshake_ns) or {
+        std::io::tcp::__close_fd(c.fd);
+        return;
+    };
+    h.serve(__StdIoTcpAccepted {
+        listener: c.listener,
+        route: c.route,
+        fd: c.fd,
+        seq: c.seq,
+        tls: handle
+    });
+}
+
 // One connection served inline, in birth(), on the consumer's thread: the
 // shape where a blocking call holds the thread (main, a pinned thread, a
 // classic pool), so nothing else could run meanwhile anyway. Born per
@@ -270,9 +310,11 @@ locus __StdIoTcpConnInline {
     params {
         c: __StdIoTcpAccepted = __StdIoTcpAccepted { listener: "", route: "", fd: -1, seq: 0 };
         handler: __StdIoTcpConnHandler;
+        tls_text: String = "";
+        handshake_ns: Int = 0;
     }
     birth() {
-        self.handler.serve(self.c);
+        __tcp_serve_one(self.c, self.handler, self.tls_text, self.handshake_ns);
     }
 }
 
@@ -285,9 +327,11 @@ locus __StdIoTcpConnFlow {
     params {
         c: __StdIoTcpAccepted = __StdIoTcpAccepted { listener: "", route: "", fd: -1, seq: 0 };
         handler: __StdIoTcpConnHandler;
+        tls_text: String = "";
+        handshake_ns: Int = 0;
     }
     run() {
-        self.handler.serve(self.c);
+        __tcp_serve_one(self.c, self.handler, self.tls_text, self.handshake_ns);
     }
 }
 
@@ -298,8 +342,8 @@ locus __StdIoTcpFlows {
     params {
         active: Int = 0;
     }
-    fn serve(c: __StdIoTcpAccepted, h: __StdIoTcpConnHandler) {
-        __StdIoTcpConnFlow { c: c, handler: h };
+    fn serve(c: __StdIoTcpAccepted, h: __StdIoTcpConnHandler, tls_text: String, handshake_ns: Int) {
+        __StdIoTcpConnFlow { c: c, handler: h, tls_text: tls_text, handshake_ns: handshake_ns };
     }
     accept(f: __StdIoTcpConnFlow) {
         self.active = self.active + 1;
@@ -316,7 +360,12 @@ locus __StdIoTcpFlows {
 /// (as many again may wait, and past that a connection is closed unserved
 /// and counted in `refused`). Anywhere else it serves one at a time. Calls
 /// to `handler.serve` never run in parallel: they share this consumer's
-/// thread and interleave only where one parks.
+/// thread and interleave only where one parks. With `tls` options set
+/// every connection is a TLS server's: the handshake runs in the
+/// connection's own child before `handler.serve` (bounded by
+/// `tls.handshake_timeout`, a park on an async_io pool), a client that
+/// fails it is closed unserved, and the handler gets the session in
+/// `Accepted.tls`.
 locus __StdIoTcpConnections {
     params {
         listener: String = "";
@@ -324,6 +373,12 @@ locus __StdIoTcpConnections {
         route: String = __tcp_route(self.listener, self.shard);
         handler: __StdIoTcpConnHandler;
         max_connections: Int = 256;
+        // the TLS server options; left empty, plaintext
+        tls: __StdIoTlsServerOptions = __StdIoTlsServerOptions { };
+        // the options as the runtime reads them ("" = plaintext), and the
+        // handshake's deadline: worked out once, not per connection
+        tls_text: String = __std_io_tls_server_text(self.tls);
+        handshake_ns: Int = __std_io_tls_handshake_ns(self.tls);
         taken: Int = 0;
         waiting: Int = 0;
         refused: Int = 0;
@@ -357,9 +412,14 @@ locus __StdIoTcpConnections {
                 }
                 self.waiting = self.waiting - 1;
             }
-            self.flows.serve(a, self.handler);
+            self.flows.serve(a, self.handler, self.tls_text, self.handshake_ns);
         } else {
-            __StdIoTcpConnInline { c: a, handler: self.handler };
+            __StdIoTcpConnInline {
+                c: a,
+                handler: self.handler,
+                tls_text: self.tls_text,
+                handshake_ns: self.handshake_ns
+            };
         }
     }
     /// The connections taken and not yet served to the end.
@@ -607,15 +667,22 @@ fn __http_strip_framing(block: String, body_len: Int) -> String {
 // last chunk, answers 400 (2026-11-06, downstream handoff: the handler
 // saw the raw chunk framing, or an empty body). The handler sees the
 // de-chunked body under its own `Content-Length`, the chunked framing's
-// headers removed (`__http_strip_framing`).
+// headers removed (`__http_strip_framing`). Over TLS (`tls`, the
+// session the consumer's handshake made) every read and write goes
+// through the session and the Stream's close is the session's; the
+// handler's `req.conn_fd` is -1, and a takeover or a streamed body, which
+// would write the raw fd, is answered 500.
 fn __http_handle_one_conn(
     conn_fd: Int,
+    tls: Int,
     h: std::http::Handler,
     max_request_bytes: Int,
     too_large_resp: std::http::Response
 ) {
     let _ = std::io::tcp::__set_recv_timeout_ns(conn_fd, 5000000000);
-    let s = std::io::tcp::Stream { conn_fd: conn_fd };
+    // a TLS connection's reads and writes go through its session (`tls`),
+    // and its close is the session's
+    let s = std::io::tcp::Stream { conn_fd: conn_fd, tls: tls };
     let max_request = min(max_request_bytes, 1073741824);
     // The request's bytes go to a builder, which grows by doubling: what
     // a connection holds is linear in what it sent. (Appending each chunk
@@ -778,8 +845,19 @@ fn __http_handle_one_conn(
         std::str::from_bytes(full)
     };
     let mut req = std::http::parse_request(raw);
-    req.conn_fd = conn_fd;
+    // A TLS connection's fd is no handler's to write: bytes written to it
+    // would bypass the session. Its `conn_fd` is -1, so a takeover or a
+    // streamed body (each writes `req.conn_fd`) reaches nothing.
+    req.conn_fd = if tls >= 0 { -1 } else { conn_fd };
     let resp = h.handle(req);
+    if tls >= 0 && (resp.takeover_raw || resp.takeover || resp.streamed) {
+        std::http::write_response(s, std::http::Response {
+            status: 500,
+            content_type: "text/plain",
+            body: "a connection takeover or a streamed body is not served over TLS",
+        });
+        return;
+    }
     if resp.takeover_raw {
         // Raw takeover: NOTHING is written — the fd leaves this
         // Stream's ownership with the wire untouched, and the
@@ -815,6 +893,26 @@ fn __http_handle_one_conn(
     std::http::write_response(s, resp);
 }
 
+// Why a Server's ALPN list names a protocol its Responder does not speak
+// (`<kind>: <detail>`, as a TLS refusal reads), or "": the Server parses
+// HTTP/1.x, so a client must never be handed `h2` (or anything else) by
+// the handshake and then read as HTTP/1. `http/1.1` and `http/1.0` only.
+fn __http_tls_alpn_refusal(alpn: String) -> String {
+    let n = len(alpn);
+    let mut at = 0;
+    while at < n {
+        let rel = std::str::index_of(alpn[at..n], ",");
+        let end = if rel < 0 { n } else { at + rel };
+        let name = std::str::trim(alpn[at..end]);
+        if name != "http/1.1" && name != "http/1.0" {
+            return "invalid: alpn names `" + name
+                + "`, which std::http::Server does not speak: it serves http/1.1 and http/1.0";
+        }
+        at = end + 1;
+    }
+    return "";
+}
+
 /// The HTTP connection handler: reads one request (reassembled, at most
 /// `max_request_bytes`, 5 s recv timeout), asks `handler`, writes the
 /// response; a request over the cap is answered `too_large`.
@@ -828,7 +926,7 @@ locus __StdHttpResponder {
         };
     }
     fn serve(c: __StdIoTcpAccepted) {
-        __http_handle_one_conn(c.fd, self.handler, self.max_request_bytes, self.too_large);
+        __http_handle_one_conn(c.fd, c.tls, self.handler, self.max_request_bytes, self.too_large);
     }
 }
 
@@ -845,7 +943,13 @@ locus __StdHttpResponder {
 /// afresh; `max_accepts` bounds the loop for tests;
 /// `ready_signal` prints when the socket is up; `shutdown()` / `stop` end
 /// the accept, and run() returns once the connections in flight are
-/// answered (a drain, never a cut).
+/// answered (a drain, never a cut). `tls` (a `std::io::tls::ServerOptions`
+/// with its `cert_file` set) serves HTTPS on the same listener and
+/// consumer: each connection's handshake runs where it is served, and
+/// options that cannot make a server (a file it cannot read, a key that is
+/// not the certificate's, an `alpn` naming anything but `http/1.1` and
+/// `http/1.0`, the protocols it serves) are the `tls_failed` violation at
+/// birth, before anything is bound.
 locus __StdHttpServer {
     params {
         host: String = "127.0.0.1";
@@ -873,6 +977,10 @@ locus __StdHttpServer {
         };
         // "" = the bound address (unique even for `port: 0`)
         name: String = "";
+        // HTTPS: the TLS server options; left empty, plaintext
+        tls: __StdIoTlsServerOptions = __StdIoTlsServerOptions { };
+        // why the TLS options could not make a server, set at birth
+        tls_refused: String = "";
         // the name it goes by, and its socket: both set at birth
         listener: String = "";
         listen_fd: Int = -1;
@@ -904,8 +1012,13 @@ locus __StdHttpServer {
         captures: name;
         epoch inline;
     }
+    // TLS options that cannot make a server: every handshake would fail,
+    // so the Server fails at birth, before it binds, saying why.
+    closure tls_failed {
+        captures: host, port, tls_refused;
+        epoch inline;
+    }
     birth() {
-        self.listen_fd = __tcp_rebind(self.listen_fd, self.host, self.port, "");
         self.relay.armed = false;
         if self.conns.armed {
             // a rebirth: the consumer a previous birth built leaves its
@@ -919,6 +1032,28 @@ locus __StdHttpServer {
                 armed: false
             };
         }
+        // TLS options are made into a server's context before anything
+        // binds: options that cannot make one leave no socket, and an ALPN
+        // list naming a protocol the Responder does not speak is refused
+        // with them
+        self.tls_refused = __http_tls_alpn_refusal(self.tls.alpn);
+        if len(self.tls_refused) == 0 {
+            self.tls_refused = __std_io_tls_server_refusal(self.tls);
+        }
+        if len(self.tls_refused) > 0 {
+            if self.listen_fd >= 0 {
+                std::io::tcp::__close_fd(self.listen_fd);
+                self.listen_fd = -1;
+            }
+            // the violation carries it; said here too, as a supervisor
+            // that absorbs the violation may print nothing
+            __std_log_diag(
+                "std::http::Server " + self.host + ":" + to_string(self.port) + ": TLS refused: "
+                    + self.tls_refused,
+            );
+            violate tls_failed;
+        }
+        self.listen_fd = __tcp_rebind(self.listen_fd, self.host, self.port, "");
         if self.listen_fd < 0 {
             violate listen_failed;
         }
@@ -938,7 +1073,8 @@ locus __StdHttpServer {
                 max_request_bytes: self.max_request_bytes,
                 too_large: self.too_large
             },
-            max_connections: self.max_connections
+            max_connections: self.max_connections,
+            tls: self.tls
         };
         if len(self.ready_signal) > 0 {
             __std_log_out(self.ready_signal);

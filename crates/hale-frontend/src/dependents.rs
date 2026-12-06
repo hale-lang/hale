@@ -335,6 +335,22 @@ impl DependencyIndex {
         if !substrate.is_empty() {
             join(&naming, &substrate);
         }
+        // `io_tls.hl`: appended with the substrate (its consumers take a
+        // `std::io::tls::ServerOptions`), or for a declaration that names
+        // one of its paths; what appends it is what its declarations
+        // depend on.
+        let (mut tls, mut naming_tls): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+        for (i, d) in f.decls.iter().enumerate() {
+            if hale_types::rpc_expand::is_io_tls_pos(d.span.start.0) {
+                tls.push(i);
+            } else if hale_types::rpc_expand::item_names_io_tls(&f.programs[&d.program].items[d.index]) {
+                naming_tls.push(i);
+            }
+        }
+        if !tls.is_empty() {
+            join(&naming, &tls);
+            join(&naming_tls, &tls);
+        }
         // The ownership graph: births, accepts, instantiations.
         for site in &f.ownership.sites {
             join(&named(&loci, &site.enclosing_locus), &named(&loci, &site.child_ty));

@@ -31722,11 +31722,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoX25519PublicKeyRaw
             | Id::CryptoXchacha20poly1305OpenRaw
             | Id::CryptoXchacha20poly1305SealRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
-            // `std::io::tls::Options`'s primitives (io_tls.hl): Bytes in,
+            // `std::io::tls::Options`'s primitives (io_tls.hl) and the
+            // server handshake (`ServerOptions`, io_tcp_serve.hl): Bytes in,
             // Bytes out, through the same table.
-            Id::IoTlsAlpnSelectedRaw
+            Id::IoTlsAcceptOptsRaw
+            | Id::IoTlsAlpnSelectedRaw
             | Id::IoTlsConnectOptsRaw
             | Id::IoTlsPeerCertSha256Raw
+            | Id::IoTlsRecvStatusRaw
             | Id::IoTlsUpgradeOptsRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
             Id::CryptoRsaPssSha256Verify | Id::CryptoSecp256k1Verify => {
                 self.lower_std_crypto_verify(id, args, scope)
@@ -32765,6 +32768,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::IoTcpSendRaw
             | Id::IoTcpSetRecvTimeoutNsRaw
             | Id::IoTcpShutdownListenSocketRaw
+            | Id::IoTlsAcceptOptsRaw
             | Id::IoTlsAlpnSelectedRaw
             | Id::IoTlsClose
             | Id::IoTlsConnectOptsRaw
@@ -32776,6 +32780,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::IoTlsRecvInto
             | Id::IoTlsRecvIntoUntilRaw
             | Id::IoTlsRecvStampedInto
+            | Id::IoTlsRecvStatusRaw
             | Id::IoTlsSendBytes
             | Id::IoTlsSendBytesUntilRaw
             | Id::IoTlsUpgradeOptsRaw

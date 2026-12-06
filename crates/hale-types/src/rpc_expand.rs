@@ -1122,10 +1122,15 @@ pub fn is_tcp_serve_pos(pos: u32) -> bool {
 }
 
 /// The TCP substrate's declarations in the programs, by name: its loci and
-/// its free fns. Appended to the program's own seed, they are stdlib source
-/// the program names by its paths (`std::io::tcp::Listener`,
-/// `std::http::Server`); a judgment that leaves the stdlib out leaves
-/// them out too.
+/// its free fns, and `io_tls.hl`'s, appended with it (its consumers take a
+/// `std::io::tls::ServerOptions`) or for a program that names
+/// `std::io::tls`'s options. Appended to the program's own seed, they are
+/// stdlib source the program names by its paths (`std::io::tcp::Listener`,
+/// `std::http::Server`, `std::io::tls::connect_with`); a judgment that
+/// leaves the stdlib out leaves them out too: what their bodies call is
+/// the program's at the literal or the call that reaches them (#2312: the
+/// TLS primitives `io_tls.hl`'s bodies call were refused under wasm32 as if
+/// the program had written them, at no line of its own).
 #[derive(Debug, Default, Clone)]
 pub struct TcpServeDecls {
     pub loci: BTreeSet<String>,
@@ -1138,10 +1143,10 @@ impl TcpServeDecls {
         for p in programs {
             for item in p.items.iter() {
                 match item {
-                    TopDecl::Locus(l) if is_tcp_serve_pos(l.name.span.start.0) => {
+                    TopDecl::Locus(l) if Self::appended(l.name.span.start.0) => {
                         out.loci.insert(l.name.name.clone());
                     }
-                    TopDecl::Fn(f) if is_tcp_serve_pos(f.name.span.start.0) => {
+                    TopDecl::Fn(f) if Self::appended(f.name.span.start.0) => {
                         out.fns.insert(f.name.name.clone());
                     }
                     _ => {}
@@ -1149,6 +1154,11 @@ impl TcpServeDecls {
             }
         }
         out
+    }
+
+    /// Whether an offset is in the substrate's source or `io_tls.hl`'s.
+    fn appended(pos: u32) -> bool {
+        is_tcp_serve_pos(pos) || is_io_tls_pos(pos)
     }
 
     /// Whether a fn row (`locus` its locus, `None` for a free fn) is one of
@@ -1205,6 +1215,9 @@ fn inject_tcp_serve(programs: &mut [&mut Program]) {
             ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
         ),
     }
+    // the consumers' TLS option (`std::io::tls::ServerOptions`) and its
+    // server handshake are io_tls.hl's
+    inject_io_tls(programs);
 }
 
 /// Whether the programs name `std::http::BodyReader` or `std::http::SseReader`.
@@ -1404,16 +1417,36 @@ fn inject_monocypher(programs: &mut [&mut Program]) {
 }
 
 /// The names under `std::io::tls` that `io_tls.hl` declares.
-const IO_TLS_NAMES: &[&str] =
-    &["Options", "alpn_selected", "connect_with", "connect_within_with", "peer_cert_sha256", "upgrade_with"];
+const IO_TLS_NAMES: &[&str] = &[
+    "Options",
+    "ServerOptions",
+    "alpn_selected",
+    "connect_with",
+    "connect_within_with",
+    "peer_cert_sha256",
+    "upgrade_with",
+];
 
 /// Whether the programs name a path of `io_tls.hl`.
 fn mentions_io_tls(programs: &[&mut Program]) -> bool {
-    spells(programs, &|w| w[0] == "std" && w[1] == "io" && w[2] == "tls" && IO_TLS_NAMES.contains(&w[3]))
+    spells(programs, &names_io_tls)
+}
+
+fn names_io_tls(w: &[&str; 4]) -> bool {
+    w[0] == "std" && w[1] == "io" && w[2] == "tls" && IO_TLS_NAMES.contains(&w[3])
+}
+
+/// Whether a declaration names a path of `io_tls.hl` itself, so the file
+/// is appended because it, or another declaration that names one, is (the
+/// substrate appends it as well: [`item_names_tcp_serve`]).
+pub fn item_names_io_tls(item: &TopDecl) -> bool {
+    item_spells(item, &names_io_tls)
 }
 
 /// `std::io::tls::Options` and the calls that take one, once, for a program
-/// that names one of them (`hale_stdlib::IO_TLS_SOURCE`): a program that
+/// that names one of them (`hale_stdlib::IO_TLS_SOURCE`), or that carries
+/// the TCP connection substrate, whose consumers take a
+/// `std::io::tls::ServerOptions` (`inject_tcp_serve`): a program that
 /// connects with the defaults carries none of it.
 fn inject_io_tls(programs: &mut [&mut Program]) {
     let have = programs

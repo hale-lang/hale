@@ -260,12 +260,12 @@ By default, `hale build` and every other verb compile native binaries at `-O3` t
 An image runs on whatever machine pulls it, so build the binary it holds with `--target-cpu portable`. A host-tuned build inside a container build or on CI prints a `warning:` saying so, because the runner's CPU is rarely the one the image lands on, and a binary that uses an extension that CPU lacks dies with `SIGILL`:
 
 ```dockerfile
-FROM ubuntu:24.04 AS build
+FROM ubuntu:26.04 AS build
 # … install the hale toolchain …
 COPY . /src
 RUN hale build /src -o /out/app --target-cpu portable
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 COPY --from=build /out/app /app
 ENTRYPOINT ["/app"]
 ```
