@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        848,
-        852,
+        849,
+        853,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -353,6 +353,7 @@ fn api() {
         index_answers  does={syscall,block,env}
         index_organisms  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         local_person  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        local_ui  does={syscall,block,alloc}
         main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         observe_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         oidc_ui  does={syscall,block,time,env,alloc,stdio}
@@ -396,8 +397,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        1979,
-        1979,
+        1985,
+        1985,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -811,12 +812,15 @@ fn ui() {
     pinned(
         "ui",
         27,
-        27,
+        30,
         "
         Ui::bearer_subject  does={syscall,block,time,env,alloc}
         Ui::begin_sign_in  does={syscall,block,time,entropy,env,alloc}
+        Ui::clear_cookie  does={alloc}
+        Ui::cookie  does={alloc}
         Ui::discovered  does={syscall,block,time,env,alloc}
         Ui::read_keys  does={syscall,block,time,env,alloc}
+        Ui::set_cookie  does={alloc}
         Ui::token_subject  does={syscall,block,time,env,alloc}
         Ui::verify  does={syscall,block,time,env,alloc}
         ",

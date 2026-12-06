@@ -1213,7 +1213,18 @@ sync.
   URL handed to someone else cannot sign them in); a
   session is a random 256-bit id in an `HttpOnly; SameSite=Lax` cookie
   (`Secure` when the callback is https) and lasts eight hours or until
-  `/auth/logout`. With a session, a verdict acts as the member (`--as`,
+  `/auth/logout`. Every cookie a head sets is named for that head
+  (GH #2295), `dna_<kind>_<scope>`: `dna_session_<scope>` (the session),
+  `dna_signin_<scope>` (the sign-in's binding) and `dna_local_<scope>` (the
+  launch token's, under a trusted-local session), where `<scope>` is the
+  first twelve hex digits of the record the head's root names, or of the
+  digest of its root (a project-service head: its state directory) when it
+  names none. A browser scopes cookies by host and never by port, so two
+  heads on one machine (the habitat's face and a grafted organism's) keep
+  their sessions apart in one browser, and `/auth/logout` clears only its
+  own head's session. The names are the server's: every read and write of
+  one goes through `dna::HeadCookies` (`head_cookie_read`, `_set`,
+  `_clear`), and the face's script never sees one. With a session, a verdict acts as the member (`--as`,
   and `--authority board` when `dna.oidc.board` names them, `reviewer`
   otherwise) and an intent is asked by them (`hale dna task create --as`), the
   row's author too; the form's own `as` field is ignored. The head never
@@ -7505,7 +7516,14 @@ opened on the first read and held for the process's life; a projection
 that has not reached the record's head answers
 `knowledge_projection_unavailable` until the spine's tick applies it,
 and without the DSN Knowledge reads are unsupported
-(`knowledge_unsupported`). It admits Knowledge commands — the
+(`knowledge_unsupported`). A Knowledge page is sized by bytes as well as by
+its `limit` (GH #2296): it holds the items whose rendering fits the 1 MiB
+response, so a page of long nodes answers what fits with `has_more` and a
+cursor at the next item, and only a single item that alone passes the cap is
+refused (`knowledge_read_limit`). Every node carries `summary` (its text's
+first 200 bytes, cut back to a whole character, whitespace collapsed, `...`
+when the text goes on), and `fields=summary` lists nodes without their
+`text`, up to 500 a page. It admits Knowledge commands — the
 `*_knowledge` members of its surface, requiring `position`, reached over
 its HTTP exposure like its other commands — into the
 record in the same process, under the explicit authority policy in the

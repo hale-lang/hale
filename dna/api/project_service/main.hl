@@ -331,7 +331,10 @@ fn main() {
         state_dir: state_dir,
         sources_dir: sources_dir_of(),
     };
-    let mut auth = ui::Ui { };
+    // GH #2295: this head's cookies are named for it, by its state
+    // directory (one per head on a machine, the same across restarts)
+    let cookies = dna::HeadCookies { scope: dna::head_cookie_scope(state_dir) };
+    let mut auth = ui::Ui { cookies: cookies };
     if dna::trusted_local_fixture() {
         let user = std::env::var("USER");
         cfg.principal_mode = "local";
@@ -366,6 +369,7 @@ fn main() {
             redirect_uri: head_origin(cfg) + "/auth/callback",
             members: cfg.member,
             pinned: cfg.pin,
+            cookies: cookies,
         };
         if !auth.discovered() {
             eprintln(

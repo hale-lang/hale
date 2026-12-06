@@ -53,6 +53,19 @@ fn fetch(args: String, url: String) -> dna::RunResult {
 
 fn status_of(r: dna::RunResult) -> String { return dna::last_line(std::str::trim(r.stdout)); }
 
+// The launch token's cookie as the head sets it (`name=value`): opening the
+// URL the head printed sets it, under the head's own name (GH #2295).
+fn local_cookie(face: String, token: String) -> String {
+    let headers = dna::run_tool(
+        "curl\n-s\n-D\n-\n-o\n/dev/null\n" + face + "/?token=" + token,
+    ).stdout;
+    let at = std::str::index_of(std::str::lower(headers), "set-cookie: dna_local_");
+    std::test::assert(at >= 0, "the launch URL sets the head's local cookie: " + headers);
+    let rest = headers[(at + len("set-cookie: "))..len(headers)];
+    let semi = std::str::index_of(rest, ";");
+    return rest[0..semi];
+}
+
 // The habitat's Grafana, behind its face (`up` printed where), and what its
 // senses read of this machine: through the face for the person the head's
 // gate names, and to nothing else. Whether this run installed the machine's
@@ -66,7 +79,7 @@ fn grafana_and_readings(up: String, face: String, linux: Bool) -> Bool {
         "up says where the habitat's Grafana is: " + up,
     );
     let token = dna::trim_nl(text_of(dna::local_habitat_dir() + "/face-state/head.token"));
-    let cookie = "-H\nCookie: dna_local=" + token;
+    let cookie = "-H\nCookie: " + local_cookie(face, token);
     // Grafana makes its database at its first start
     let until = std::time::now() + dna::wait_secs(180);
     let mut health = fetch(cookie, face + "/grafana/api/health");
@@ -469,7 +482,7 @@ fn main() {
     std::test::assert(len(token) > 0, "the head's launch token is in its state");
 
     // ---- a visitor lands on the operator face, the organization shell one link away
-    let cookie = "\n-H\nCookie: dna_local=" + token + "\n";
+    let cookie = "\n-H\nCookie: " + local_cookie(face, token) + "\n";
     let landed = dna::run_tool(
         "curl\n-s\n-o\n/dev/null\n-w\n%{http_code} %{redirect_url}" + cookie + face + "/",
     );

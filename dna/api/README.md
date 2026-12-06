@@ -206,14 +206,20 @@ memory scoped to another record answers `knowledge_scope_mismatch`.
 
 The API derives the reader from its trusted local configuration or existing OIDC
 session before any memory read. Public queries accept only `id`, `target`,
-`limit` (default 25, range 1..100), `cursor` and `snapshot`. Edges, bindings and
+`limit` (default 25, range 1..100), `cursor`, `snapshot` and `fields`.
+`fields=summary` (nodes only) lists each node with its `summary` and without
+its `text`, and takes a `limit` up to 500, so a list of many nodes is one
+small page (GH #2296); an exact node's `text` is read without it. Edges, bindings and
 dependents require an exact node `id`; nodes allow optional exact lookup. Unknown
 or duplicate fields, noncanonical limits and cursor without snapshot fail before
 memory is read. A missing or hidden exact node receives the same 404. A target is a
 native locus-path relevance context, not identity or authority.
 
 Knowledge pages use `returned`, `has_more` and `next_cursor`, with no offset or
-total. Continue with the same kind, id, target, limit and snapshot. The snapshot
+total. A page is sized by bytes as well as by `limit`: it holds the items whose
+rendering fits the response budget, so a page of long nodes may return fewer
+than `limit` with `has_more: true` and a cursor at the next item; follow
+`has_more`, never `returned == limit` (GH #2296). Continue with the same kind, id, target, limit and snapshot. The snapshot
 hash binds the Record, projection watermark and graph generation, routed receipt
 visibility, reader scope and target. All graph collections for that captured view
 share it. A changed view returns 409. The public adapter strictly validates every
@@ -223,7 +229,9 @@ public errors with known codes and generic messages, without the store's
 diagnostic text or credentials.
 
 Node `projection_state` is the native projection lifecycle; `source_provenance`
-remains null. Historical empty names remain unknown; empty `supersedes` can also
+remains null. Every node carries `summary`: its text's first 200 bytes, cut
+back to a whole character, whitespace collapsed, ending `...` when the text
+goes on. Historical empty names remain unknown; empty `supersedes` can also
 mean that the predecessor is protected and unavailable in this view. Its absence
 does not prove there is no predecessor. Edges and bindings
 are actual stored relationships. Coverage is `bindings=complete` and
@@ -236,8 +244,9 @@ the captured Source and authenticated reader. The existing `serve` signature
 constructs `LocalKnowledge` (`dna/api/knowledge_memory.hl`) internally. The
 read keeps its own bounds: a request of at most 16 KiB, a Record of at most
 10,000 rows and 8 MiB, at most 10,000 stored rows scanned per page, a cursor of
-at most 8 KiB and a response of at most 1 MiB; past any of them the read is
-`knowledge_read_limit`. The public API is source-built; the compiler's embedded
+at most 8 KiB and a response of at most 1 MiB (a page ends at the item that
+would pass it; only a single item that alone passes it is refused); past any
+of them the read is `knowledge_read_limit`. The public API is source-built; the compiler's embedded
 DNA inventory does not currently package this API seed. Packaging a
 distributable API belongs to the service deployment work.
 
