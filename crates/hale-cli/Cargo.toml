@@ -153,3 +153,6 @@ path = "tests/xseed.rs"
 [build-dependencies]
 # The identity list and walk (F.40 phase 0 step 0.4); dependency-free.
 hale-graph = { path = "../hale-graph" }
+# Fleet signatures' ML-DSA-65: the vendored PQClean sources the runtime's
+# std::crypto::mldsa links, compiled into the CLI (src/fleet_mldsa65.c).
+cc = "1"
