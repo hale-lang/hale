@@ -16,16 +16,24 @@ fn main() {
         server: std::http::Server {
             host: "127.0.0.1",
             port: port,
-            handler: FileJwks { path: root + "/jwks.json" },
+            handler: FileJwks { path: root + "/jwks.json", hits: root + "/hits" },
         },
     };
 }
 
 // An issuer's JWKS as a file says it at each request, so a test can
-// change what the issuer publishes.
+// change what the issuer publishes; with no file the issuer does not
+// answer (503). Each request appends a line to `hits`.
 locus FileJwks {
-    params { path: String = ""; }
+    params {
+        path: String = "";
+        hits: String = "";
+    }
     fn handle(req: std::http::Request) -> std::http::Response {
+        std::io::fs::write_file_append(self.hits, "jwks\n") or discard;
+        if !std::io::fs::file_exists(self.path) {
+            return std::http::Response { status: 503, body: "unavailable" };
+        }
         return std::http::Response {
             status: 200,
             content_type: "application/json",
@@ -120,8 +128,62 @@ main locus App {
             ec_only,
             "the refreshed JWKS is read through the pins",
         );
+        outage(self.root, self.jwks_uri);
         dna::scratch_done(self.root);
     }
+}
+
+// How many times the issuer's JWKS was asked for.
+fn hits(root: String) -> Int {
+    return dna::count_lines(std::io::fs::read_file(root + "/hits") or "");
+}
+
+// The issuer's JWKS stops answering while a two-key rollout is under way:
+// the head asks once an interval, not at every sign-in, keeps the keys it
+// read, and reads the new key once the issuer answers again.
+fn outage(root: String, jwks_uri: String) {
+    let file = root + "/jwks.json";
+    let issuer = "http://127.0.0.1:9";
+    std::io::fs::write_file(file, oidc::StubIssuer { base: issuer, seed: "" }.jwks()) or discard;
+    let head = ui::Ui {
+        principal: "oidc",
+        jwks_uri: jwks_uri,
+        pinned: oidc::stub_pin(),
+        jwks_refresh: 2,
+    };
+    std::test::assert(head.read_keys(), "the issuer's P-256 key is read");
+    let ec_only = oidc::STUB_KID + "\t" + oidc::STUB_SPKI + "\n";
+    let token = oidc::stub_id_token(issuer, "dna-local", "alice-sub", "", 600);
+    let es = oidc::stub_es256_token(issuer, "dna-local", "alice-sub", "", 600);
+    // the interval passes; the issuer stops answering
+    std::time::sleep(2100ms);
+    std::io::fs::unlink(file) or discard;
+    let before = hits(root);
+    std::test::assert(
+        std::str::starts_with(head.verify(token), "key:"),
+        "an ML-DSA-65 token is refused while the issuer does not answer",
+    );
+    std::test::assert_eq_int(hits(root), before + 1, "the head asks the issuer once");
+    std::test::assert(
+        std::str::starts_with(head.verify(token), "key:"),
+        "and refuses the next sign-in too",
+    );
+    std::test::assert_eq_int(
+        hits(root),
+        before + 1,
+        "without asking again inside the interval: a failed ask counts",
+    );
+    std::test::assert_eq_str(head.jwks, ec_only, "the keys read before stay");
+    std::test::assert_eq_str(head.verify(es), "", "and an ES256 token still verifies");
+    // the issuer answers again, with both keys; the interval passes
+    std::io::fs::write_file(file, oidc::StubIssuer { base: issuer }.jwks()) or discard;
+    std::time::sleep(2100ms);
+    std::test::assert_eq_str(
+        head.verify(token),
+        "",
+        "once the issuer answers, the next ask reads its ML-DSA-65 key",
+    );
+    std::test::assert_eq_int(hits(root), before + 2, "with one more ask");
 }
 
 fn offline() {
