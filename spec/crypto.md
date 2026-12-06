@@ -527,7 +527,11 @@ verify(pk: String, message: Bytes, signature: String) -> Bool
   is `hybrid:<Ed25519 signature>.<ML-DSA-65 signature>`, each half in
   lowercase hex: 7 + 64 + 1 + 3904 characters for a key and
   7 + 128 + 1 + 6618 for a signature. Text, because the
-  rows it signs in a Record are text, as `ed25519:<hex>` rows are.
+  rows it signs in a Record are text: a DNA record signs its own rows,
+  its card and its envelopes with it (spec/dna.md § The record), where
+  an older record's rows were `ed25519:<hex>`, which still verify.
+  `std::secret::Credential.sign_hybrid` signs with a key of this
+  construction held in the vault (spec/stdlib.md § `std::secret`).
   `verify` accepts exactly that form: another prefix, uppercase or
   non-hex digits, a half of another length, or anything after it is
   `false`.
@@ -642,7 +646,10 @@ The hybrids and LMS verification are Hale bodies over primitives
 already in the runtime: `crates/hale-stdlib/hl/crypto_hybrid.hl` over
 `__mlkem_*`, `__mldsa_*`, `__x25519*` and `ed25519_*` (appended, with
 `crypto_pqc.hl` and `crypto_monocypher.hl`, only to a program that
-names `std::crypto::hybrid`), and `crates/hale-stdlib/hl/crypto_lms.hl`
+names `std::crypto::hybrid`; the composite signature's framing, its
+contexts and text form, is the bundled `crypto.hl`'s, since
+`std::secret::Credential.sign_hybrid` signs with it in any program), and
+`crates/hale-stdlib/hl/crypto_lms.hl`
 over `std::crypto::sha256` (appended only to a program that names
 `std::crypto::lms`).
 

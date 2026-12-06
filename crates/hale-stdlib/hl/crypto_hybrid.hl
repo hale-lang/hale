@@ -17,16 +17,14 @@
 // `std::crypto::hybrid` (with `crypto_pqc.hl` and `crypto_monocypher.hl`,
 // whose sealed shared secret its exchange answers). It calls the
 // primitives directly: `__mlkem_*`, `__mldsa_*`, `__x25519*` and
-// `ed25519_*`.
+// `ed25519_*`. The composite's framing (its contexts, the Ed25519 half's
+// message, the text form, ML-DSA-65's set) is the bundled `crypto.hl`'s,
+// because `std::secret::Credential.sign_hybrid` signs with it in any
+// program.
 
 /// ML-KEM-768's parameter set as the primitives take it.
 fn __std_crypto_hybrid_mlkem768() -> Bytes {
     return std::u64::to_le_bytes(std::u64::from_int(768));
-}
-
-/// ML-DSA-65's parameter set as the primitives take it.
-fn __std_crypto_hybrid_mldsa65() -> Bytes {
-    return std::u64::to_le_bytes(std::u64::from_int(65));
 }
 
 /// Equal in time that depends on the lengths alone.
@@ -227,27 +225,6 @@ fn __std_crypto_hybrid_kem_decaps(
 }
 
 // ---- Ed25519 + ML-DSA-65 ----------------------------------------------------
-
-/// The context ML-DSA-65 signs under (FIPS 204 § 5.2).
-fn __std_crypto_hybrid_ctx_mldsa() -> Bytes {
-    return std::bytes::from_string("hale hybrid ed25519-mldsa65 v1: ml-dsa-65");
-}
-
-/// What Ed25519 signs: `0x00 || len(ctx) || ctx || message`, FIPS 204
-/// § 5.2's framing of a context, under a context of its own, so neither
-/// half verifies as the other's or as a plain signature of the message.
-fn __std_crypto_hybrid_ed_message(message: Bytes) -> Bytes {
-    let ctx = std::bytes::from_string("hale hybrid ed25519-mldsa65 v1: ed25519");
-    return std::bytes::concat(
-        std::bytes::concat(std::bytes::from_int(0), std::bytes::from_int(len(ctx))),
-        std::bytes::concat(ctx, message),
-    );
-}
-
-/// `hybrid:<a hex>.<b hex>`.
-fn __std_crypto_hybrid_text(a: Bytes, b: Bytes) -> String {
-    return "hybrid:" + std::hex::encode(a) + "." + std::hex::encode(b);
-}
 
 /// The two halves of `hybrid:<a hex>.<b hex>` when `text` is exactly that,
 /// in lowercase hex, with halves of `na` and `nb` bytes; `(b"", b"")`
