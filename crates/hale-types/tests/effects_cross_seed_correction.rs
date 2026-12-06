@@ -811,8 +811,8 @@ fn organization_source() {
 fn ui() {
     pinned(
         "ui",
-        27,
-        30,
+        28,
+        31,
         "
         Ui::bearer_subject  does={syscall,block,time,env,alloc}
         Ui::begin_sign_in  does={syscall,block,time,entropy,env,alloc}

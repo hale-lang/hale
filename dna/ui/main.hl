@@ -153,6 +153,7 @@ locus Ui {
         jwks: String = ""; // GH #989: the issuer's signing keys (`dna::jwks_keys`), read with discovery
         jwks_uri: String = "";
         jwks_at: Int = 0; // when the keys were last read (unix seconds)
+        jwks_refresh: Int = 60; // seconds before a token under a key not read reads the JWKS again
         pinned: String = ""; // the issuer's keys the record names (`dna.oidc.key`, SubjectPublicKeyInfos, space-separated); required of a loopback issuer
         discovery_refused: String = ""; // why the discovery document's endpoints were not used
         bearer_refused: String = ""; // why the last bearer token was refused
@@ -223,17 +224,33 @@ locus Ui {
     }
     // Why a token's signature is refused ("" when it verifies): a key the
     // issuer rotated in since the keys were read is read once more, at
-    // most once a minute; a pinned key is never re-read.
+    // most once a `jwks_refresh` (a minute) — under pins too, while a key
+    // the record pins is not read yet (an issuer that publishes its
+    // ML-DSA-65 key after the head started), and through the pins, so a
+    // key the record does not pin never enters.
     fn verify(token: String) -> String {
         let why = dna::jws_refusal(token, self.jwks);
         if !std::str::starts_with(why, "key:")
-            || len(self.pinned) > 0
-            || std::time::now() - self.jwks_at < 60
+            || self.pins_read()
+            || std::time::now() - self.jwks_at < self.jwks_refresh
         {
             return why;
         }
         if !self.read_keys() { return why; }
         return dna::jws_refusal(token, self.jwks);
+    }
+    // Whether every key the record pins is read already, so that reading
+    // the JWKS again could add none; false with no pins.
+    fn pins_read() -> Bool {
+        if len(self.pinned) == 0 { return false; }
+        let mut rest = std::str::trim(self.pinned) + " ";
+        while len(rest) > 0 {
+            let sp = std::str::index_of(rest, " ");
+            let pin = rest[0..sp];
+            rest = rest[(sp + 1)..len(rest)];
+            if len(pin) > 0 && !std::str::contains(self.jwks, "\t" + pin + "\n") { return false; }
+        }
+        return true;
     }
     // GH #989: the subject a request's bearer ID token names, verified —
     // its signature under the issuer's keys, the issuer, this client

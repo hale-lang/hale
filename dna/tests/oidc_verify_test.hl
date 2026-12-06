@@ -4,8 +4,127 @@
 
 import "../core" as dna;
 import "../oidc" as oidc;
+import "../ui" as ui;
 
 fn main() {
+    offline();
+    let port = dna::free_port(81);
+    let root = dna::scratch_root("oidc-verify");
+    App {
+        root: root,
+        jwks_uri: "http://127.0.0.1:" + to_string(port) + "/jwks",
+        server: std::http::Server {
+            host: "127.0.0.1",
+            port: port,
+            handler: FileJwks { path: root + "/jwks.json" },
+        },
+    };
+}
+
+// An issuer's JWKS as a file says it at each request, so a test can
+// change what the issuer publishes.
+locus FileJwks {
+    params { path: String = ""; }
+    fn handle(req: std::http::Request) -> std::http::Response {
+        return std::http::Response {
+            status: 200,
+            content_type: "application/json",
+            body: std::io::fs::read_file(self.path) or "{\"keys\":[]}",
+        };
+    }
+}
+
+// A head pinned to both of the stub's keys starts while its issuer
+// publishes only the P-256 one; the issuer then publishes its ML-DSA-65 key
+// too, and signs with it. Once the refresh interval has passed, the head
+// reads the JWKS again for the token whose key it has not read, and keeps
+// only what it pins.
+main locus App {
+    params {
+        root: String = "";
+        jwks_uri: String = "";
+        server: std::http::Server = std::http::Server { port: 1, handler: FileJwks { } };
+    }
+    placement { server: cooperative(pool = io); }
+    run() {
+        let file = self.root + "/jwks.json";
+        let issuer = "http://127.0.0.1:9";
+        std::io::fs::write_file(
+            file,
+            oidc::StubIssuer { base: issuer, seed: "" }.jwks(),
+        ) or discard;
+        let other = oidc::mldsa_spki(
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        );
+        // within the interval / past it (0: always past) / pinning an
+        // ML-DSA-65 key that is not the one the issuer publishes
+        let waiting = ui::Ui {
+            principal: "oidc",
+            jwks_uri: self.jwks_uri,
+            pinned: oidc::stub_pin(),
+            jwks_refresh: 3600,
+        };
+        let due = ui::Ui {
+            principal: "oidc",
+            jwks_uri: self.jwks_uri,
+            pinned: oidc::stub_pin(),
+            jwks_refresh: 0,
+        };
+        let elsewhere = ui::Ui {
+            principal: "oidc",
+            jwks_uri: self.jwks_uri,
+            pinned: oidc::STUB_SPKI + " " + other,
+            jwks_refresh: 0,
+        };
+        let mut tries = 0;
+        while !waiting.read_keys() && tries < 50 {
+            std::time::sleep(100ms);
+            tries = tries + 1;
+        }
+        std::test::assert(due.read_keys() && elsewhere.read_keys(), "the issuer's JWKS is read");
+        let ec_only = oidc::STUB_KID + "\t" + oidc::STUB_SPKI + "\n";
+        std::test::assert_eq_str(
+            waiting.jwks,
+            ec_only,
+            "at start the issuer publishes its P-256 key alone",
+        );
+        let es = oidc::stub_es256_token(issuer, "dna-local", "alice-sub", "", 600);
+        std::test::assert_eq_str(due.verify(es), "", "an ES256 token verifies from the start");
+        // the issuer publishes both keys, and signs ML-DSA-65
+        std::io::fs::write_file(file, oidc::StubIssuer { base: issuer }.jwks()) or discard;
+        let token = oidc::stub_id_token(issuer, "dna-local", "alice-sub", "", 600);
+        std::test::assert(
+            std::str::starts_with(waiting.verify(token), "key:"),
+            "within the refresh interval the JWKS is not read again: " + waiting.verify(token),
+        );
+        std::test::assert_eq_str(waiting.jwks, ec_only, "and the keys are as they were read");
+        std::test::assert_eq_str(
+            due.verify(token),
+            "",
+            "past the interval the head reads the key it pins and the token verifies",
+        );
+        std::test::assert(
+            std::str::contains(
+                due.jwks,
+                oidc::STUB_MLDSA_KID + "\t" + oidc::mldsa_spki(oidc::STUB_SEED) + "\n",
+            ),
+            "the ML-DSA-65 key is read: " + due.jwks,
+        );
+        std::test::assert_eq_str(due.verify(es), "", "and ES256 still verifies");
+        std::test::assert(
+            std::str::starts_with(elsewhere.verify(token), "key:"),
+            "a key the record does not pin never enters: " + elsewhere.verify(token),
+        );
+        std::test::assert_eq_str(
+            elsewhere.jwks,
+            ec_only,
+            "the refreshed JWKS is read through the pins",
+        );
+        dna::scratch_done(self.root);
+    }
+}
+
+fn offline() {
     let jwks = "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"use\":\"sig\",\"alg\":\"ES256\",\"kid\":\""
         + oidc::STUB_KID + "\",\"x\":\"" + oidc::STUB_X + "\",\"y\":\"" + oidc::STUB_Y + "\"}]}";
     let keys = dna::jwks_keys(jwks, "");
