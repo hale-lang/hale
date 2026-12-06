@@ -500,7 +500,7 @@ admitted.
 | `std::io::tls` | the browser does TLS transparently for `wss://` / `https://` |
 | `std::io::fs`, `std::io::file` | `fetch` via an `@ffi("js")` host import, or a bus message |
 | `std::io::h2` | a WebSocket bus adapter (`ws://`), or an `@ffi("js")` host import |
-| `std::crypto::mlkem`, `std::crypto::mldsa` | key establishment and signing on the host, through an `@ffi("js")` host import |
+| `std::crypto::mlkem`, `std::crypto::mldsa`, `std::crypto::hybrid::x25519_mlkem768`, `std::crypto::hybrid::ed25519_mldsa65` | key establishment and signing on the host, through an `@ffi("js")` host import |
 | `std::crypto::slhdsa` | signing and verification on the host, through an `@ffi("js")` host import |
 | `std::io::stdin`, `std::io::stdout` | `println(...)` (the loader routes it to the host console) |
 | `std::term` | (no terminal in the browser) |
