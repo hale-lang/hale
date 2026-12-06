@@ -51,6 +51,11 @@ memory or its nerves.
   - `@bounded_by` in place of `@unbounded` where the bound is named,
     and no `@unbounded` where it silences nothing (`client.hl`,
     `adapter.hl`, `fake.hl`, `log.hl`, `proto.hl`).
+  - a blocking pull with no expiry (`JsPuller.fetch(c, n, 0, false)`) has
+    no local deadline: the server holds it until messages come, so
+    `wants_pull` does not ask for another after 2 s and an idle consumer
+    keeps one outstanding request, not one more every 2 s
+    (`pull.hl` `pull_deadline_ns`).
 
 A refresh keeps these until pond has them: copy the directories' source
 files from pond again, carry the changes above onto them, update the

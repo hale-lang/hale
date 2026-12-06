@@ -13399,6 +13399,11 @@ shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/nats_connect_password_test.hl
 
+== dna/tests/nats_pull_deadline_test.hl
+row	__lib_dna__core__pond__realtime__nats___pull__JsPuller@main1	__lib_dna__core__pond__realtime__nats___pull__JsPuller	main	default
+row	__lib_dna__core__pond__realtime__nats___pull__JsPuller@main2	__lib_dna__core__pond__realtime__nats___pull__JsPuller	main	default
+row	__lib_dna__core__pond__realtime__nats___pull__JsPuller@main3	__lib_dna__core__pond__realtime__nats___pull__JsPuller	main	default
+
 == dna/tests/nerves_compose_test.hl
 root	App
 row	App@literal1	App	main	default

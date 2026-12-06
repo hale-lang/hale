@@ -215,6 +215,17 @@ fn js_term(c: NatsClient, m: NatsMsg) fallible(NatsError) {
 /// Messages on the client that `owns` refuses are the owner's: another
 /// puller's, or another subscription's. A `request` made on the same
 /// client meanwhile sets them aside, and `read_msg` hands them out after.
+/// When a pull opened at `now_ns` is given up on without word from the
+/// server: its expiry and 2 s more; 0 (never) for a blocking pull with no
+/// expiry, which the server holds until messages come, where a pull sent
+/// again would only add another outstanding request (this repository's,
+/// not pond's yet: see the README).
+fn pull_deadline_ns(expires_ms: Int, no_wait: Bool, now_ns: Int) -> Int {
+    if expires_ms <= 0 && !no_wait { return 0; }
+    let wait_ms = if expires_ms > 0 { expires_ms } else { 0 };
+    return now_ns + (wait_ms + 2000) * 1000000;
+}
+
 locus JsPuller {
     params {
         stream: String = "";
@@ -269,15 +280,15 @@ locus JsPuller {
         ) or raise;
         self.pulling = true;
         self.left = n;
-        let wait_ms = if expires_ms > 0 { expires_ms } else { 0 };
-        self.deadline_ns = std::time::monotonic_ns() + (wait_ms + 2000) * 1000000;
+        self.deadline_ns = pull_deadline_ns(expires_ms, no_wait, std::time::monotonic_ns());
     }
 
     /// Whether to fetch again: no pull is open (its batch came, or the
     /// server ended it), or the open one is past its expiry and 2 s more
     /// with no word from the server.
     fn wants_pull() -> Bool {
-        return !self.pulling || std::time::monotonic_ns() > self.deadline_ns;
+        return !self.pulling
+            || (self.deadline_ns > 0 && std::time::monotonic_ns() > self.deadline_ns);
     }
 
     /// Whether `m` arrived on this puller's inbox.
