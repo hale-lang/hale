@@ -71,6 +71,9 @@ export const test = base.extend({
     expect(errors, 'the face raised no unhandled JavaScript errors').toEqual([]);
   },
   recordCount: [3, { option: true }],
+  // Each seeded neighbour's text is 4–8 KB, as a grafted organization's
+  // knowledge is (with `recordCount` up to 400): the saturated case.
+  saturated: [false, { option: true }],
   organization: [false, { option: true }],
   organizationDrafts: [false, { option: true }],
   definitions: [false, { option: true }],
@@ -93,7 +96,7 @@ export const test = base.extend({
   // in place of the plain API, so chart changes reach the record's command
   // service: its authority policy grants the signed-in person the Board.
   composed: [false, { option: true }],
-  service: async ({ recordCount, organization, organizationDrafts, definitions, knowledge, workflows, commandSubject, commandAdapter, seats, vacant, composed, toyOrg, rows }, use, testInfo) => {
+  service: async ({ recordCount, saturated, organization, organizationDrafts, definitions, knowledge, workflows, commandSubject, commandAdapter, seats, vacant, composed, toyOrg, rows }, use, testInfo) => {
     const root = await mkdtemp('/tmp/hale-face-browser.');
     const env = isolatedEnvironment();
     if (organizationDrafts) env.HALE_DNA_ORG_DRAFTS = "1";
@@ -155,7 +158,7 @@ export const test = base.extend({
         ensureHabitat(env.HALE_BIN, birthEnv);
         await executeNative(env.HALE_BIN, graft(root), { env: grafting, timeout: 300_000, maxBuffer: 2_097_152 }, { build: true });
       }
-      await executeNative(native, [root, 'seed', String(recordCount), ...(commandSubject ? ['commands'] : [])], { env: fixtureEnv, timeout: 30_000 });
+      await executeNative(native, [root, 'seed', String(recordCount), ...(commandSubject ? ['commands'] : []), ...(saturated ? ['saturated'] : [])], { env: fixtureEnv, timeout: saturated ? 300_000 : 30_000 });
       seeded = true;
       if (seats.length) seatRecord(root, env, env.USER, seats);
       if (vacant.length) statePositions(root, env, vacant);
