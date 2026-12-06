@@ -31,27 +31,51 @@ struct lotus_wasm_FILE *const stderr = &g_stderr_file;
 struct lotus_wasm_FILE *const stdout = &g_stdout_file;
 struct lotus_wasm_FILE *const stdin = &g_stdin_file;
 
-static size_t wasm_mem_bytes(void) {
-    return (size_t)__builtin_wasm_memory_size(0) * 65536u;
+typedef unsigned long long lotus_u64;
+
+/* BEGIN lotus_wasm_brk_end (tests/wasm_libc_brk.rs compiles this block
+ * natively and checks its boundaries) */
+/* Where an `n`-byte block goes when the break is at `brk`: its start (the
+ * break rounded up to 16, the arena's widest scalar alignment) in
+ * `*start`, and its end returned; 0 when the block would reach wasm32's
+ * 4 GiB (an end of exactly 2^32 too: the break would wrap to 0, which
+ * reads as "not yet placed"). In 64 bits throughout, so neither the
+ * alignment nor the sum can wrap past the 32-bit address space. */
+static lotus_u64 lotus_wasm_brk_end(lotus_u64 brk, lotus_u64 n, lotus_u64 *start) {
+    lotus_u64 s = (brk + 15u) & ~(lotus_u64)15u;
+    lotus_u64 e = s + n;
+    if (e >= 0x100000000ull) return 0;
+    *start = s;
+    return e;
+}
+/* END lotus_wasm_brk_end */
+
+/* The linear memory's size in bytes: a full wasm32 memory (65536 pages)
+ * is 2^32, which a 32-bit size_t cannot hold. */
+static lotus_u64 wasm_mem_bytes(void) {
+    return (lotus_u64)__builtin_wasm_memory_size(0) * 65536u;
 }
 
+/* The break moves only once the block is placed and its memory is had: a
+ * request past the address space, or one memory.grow refuses, is refused
+ * with the break where it was, so the memory a later, smaller request can
+ * have is still there and nothing handed out overlaps. */
 void *malloc(size_t n) {
     if (g_brk == 0) {
         g_brk = (size_t)(&__heap_base);
     }
-    /* 16-byte align (matches the arena's max scalar alignment). */
-    g_brk = (g_brk + 15u) & ~(size_t)15u;
-    size_t p = g_brk;
-    g_brk += n;
-    size_t have = wasm_mem_bytes();
-    if (g_brk > have) {
-        size_t need = g_brk - have;
-        size_t pages = (need + 65535u) / 65536u;
+    lotus_u64 start = 0;
+    lotus_u64 end = lotus_wasm_brk_end((lotus_u64)g_brk, (lotus_u64)n, &start);
+    if (end == 0) return 0;
+    lotus_u64 have = wasm_mem_bytes();
+    if (end > have) {
+        lotus_u64 pages = (end - have + 65535u) / 65536u;
         if (__builtin_wasm_memory_grow(0, (long)pages) == (size_t)-1) {
             return 0; /* OOM */
         }
     }
-    return (void *)p;
+    g_brk = (size_t)end;
+    return (void *)(size_t)start;
 }
 
 void free(void *p) { (void)p; }

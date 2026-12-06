@@ -1,0 +1,201 @@
+// tests/hale/crypto_xchacha20poly1305_test.hl — XChaCha20-Poly1305 in
+// `std::crypto::aead::xchacha20poly1305` (spec/crypto.md § Authenticated
+// encryption) against draft-irtf-cfrg-xchacha-03 § A.3.1's test vector,
+// then the ways `open` fails closed (a flipped bit in the ciphertext or
+// the tag, the wrong additional data, nonce or key, a truncated
+// message), round trips, the refusals, and a key that goes from an X25519
+// agreement to the cipher without the program holding it.
+
+fn hex(s: String) -> Bytes {
+    return std::hex::decode(s) or b"";
+}
+
+/// `b` with bit 0 of byte `i` flipped.
+fn flip(b: Bytes, i: Int) -> Bytes {
+    let x = std::bytes::read_u8(b, i) or 0;
+    return std::bytes::concat(
+        std::bytes::concat(std::bytes::slice(b, 0, i), std::bytes::from_int(x ^ 1)),
+        std::bytes::slice(b, i + 1, len(b)),
+    );
+}
+
+/// The kind of the CryptoError `open` answers, or "" when it opened.
+fn open_kind(
+    key: std::crypto::aead::xchacha20poly1305::Key,
+    nonce: Bytes,
+    sealed: Bytes,
+    ad: Bytes
+) -> String {
+    let mut kind = "";
+    let _ = std::crypto::aead::xchacha20poly1305::open(key, nonce, sealed, ad) or {
+        kind = err.kind;
+        b""
+    };
+    return kind;
+}
+
+fn main() {
+    // draft-irtf-cfrg-xchacha-03 § A.3.1 (AEAD_XCHACHA20_POLY1305).
+    let plaintext = hex(
+        "4c616469657320616e642047656e746c656d656e206f662074686520636c6173"
+            + "73206f66202739393a204966204920636f756c64206f6666657220796f75206f"
+            + "6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73"
+            + "637265656e20776f756c642062652069742e",
+    );
+    let ad = hex("50515253c0c1c2c3c4c5c6c7");
+    let key_bytes = hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+    let nonce = hex("404142434445464748494a4b4c4d4e4f5051525354555657");
+    let ciphertext = "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb"
+        + "731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b452"
+        + "2f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff9"
+        + "21f9664c97637da9768812f615c68b13b52e";
+    let tag = "c0875924c1c7987947deafd8780acf49";
+
+    let key = std::crypto::aead::xchacha20poly1305::Key { key: key_bytes };
+    std::test::assert(key.ready(), "a 32-byte key is ready");
+    std::test::assert(key.matches(key_bytes), "the key is the bytes it was given");
+    let sealed = std::crypto::aead::xchacha20poly1305::seal(key, nonce, plaintext, ad) or b"";
+    std::test::assert_eq_str(
+        std::hex::encode(sealed),
+        ciphertext + tag,
+        "A.3.1: the ciphertext, then the tag",
+    );
+    let opened = std::crypto::aead::xchacha20poly1305::open(key, nonce, sealed, ad) or b"";
+    std::test::assert_eq_str(
+        std::hex::encode(opened),
+        std::hex::encode(plaintext),
+        "A.3.1: it opens to the plaintext",
+    );
+
+    // Fails closed: every change is the one CryptoError, and no plaintext.
+    let refused = "xchacha20poly1305_open";
+    std::test::assert_eq_str(
+        open_kind(key, nonce, flip(sealed, 0), ad),
+        refused,
+        "a flipped ciphertext bit",
+    );
+    std::test::assert_eq_str(
+        open_kind(key, nonce, flip(sealed, len(sealed) - 1), ad),
+        refused,
+        "a flipped tag bit",
+    );
+    std::test::assert_eq_str(
+        open_kind(key, nonce, sealed, flip(ad, 3)),
+        refused,
+        "other additional data",
+    );
+    std::test::assert_eq_str(open_kind(key, nonce, sealed, b""), refused, "no additional data");
+    std::test::assert_eq_str(open_kind(key, flip(nonce, 23), sealed, ad), refused, "another nonce");
+    let other = std::crypto::aead::xchacha20poly1305::Key { key: flip(key_bytes, 0) };
+    std::test::assert_eq_str(open_kind(other, nonce, sealed, ad), refused, "another key");
+    std::test::assert_eq_str(
+        open_kind(key, nonce, std::bytes::slice(sealed, 0, len(sealed) - 1), ad),
+        refused,
+        "a truncated message",
+    );
+    std::test::assert_eq_str(open_kind(key, nonce, b"short", ad), refused, "shorter than a tag");
+    std::test::assert_eq_str(open_kind(key, nonce, sealed, ad), "", "and the original still opens");
+
+    // An empty plaintext seals to a tag alone and opens to empty.
+    let empty = std::crypto::aead::xchacha20poly1305::seal(key, nonce, b"", ad) or b"x";
+    std::test::assert_eq_int(len(empty), 16, "an empty plaintext is a 16-byte tag");
+    let mut ok = true;
+    let none = std::crypto::aead::xchacha20poly1305::open(key, nonce, empty, ad) or {
+        ok = false;
+        b"x"
+    };
+    std::test::assert(ok, "an empty plaintext opens");
+    std::test::assert_eq_int(len(none), 0, "to nothing");
+
+    // Round trips under a fresh key and nonce.
+    let fresh = std::crypto::aead::xchacha20poly1305::keygen() or {
+        std::test::assert(false, "keygen drew no randomness");
+        return;
+    };
+    std::test::assert(fresh.ready(), "a generated key is ready");
+    std::test::assert(!fresh.matches(key_bytes), "and is not the vector's");
+    let n2 = std::os::getrandom(24) or b"";
+    let msg = std::bytes::from_string(std::str::repeat("sealed and opened ", 100));
+    let box = std::crypto::aead::xchacha20poly1305::seal(fresh, n2, msg, b"header") or b"";
+    std::test::assert_eq_int(
+        len(box),
+        len(msg) + 16,
+        "the ciphertext is the plaintext's length plus the tag",
+    );
+    let back = std::crypto::aead::xchacha20poly1305::open(fresh, n2, box, b"header") or b"";
+    std::test::assert_eq_str(std::hex::encode(back), std::hex::encode(msg), "a round trip");
+    std::test::assert_eq_str(
+        open_kind(key, n2, box, b"header"),
+        refused,
+        "another key cannot open it",
+    );
+
+    // The refusals: a key that is not 32 bytes, a nonce that is not 24.
+    let short = std::crypto::aead::xchacha20poly1305::Key { key: b"too short" };
+    std::test::assert(!short.ready(), "a short key is not ready");
+    let mut kind = "";
+    let s1 = std::crypto::aead::xchacha20poly1305::seal(short, nonce, plaintext, ad) or {
+        kind = err.kind;
+        b""
+    };
+    std::test::assert_eq_str(kind, "xchacha20poly1305_seal", "seal refuses a short key");
+    kind = "";
+    let s2 = std::crypto::aead::xchacha20poly1305::seal(key, b"12-byte-nonc", plaintext, ad) or {
+        kind = err.kind;
+        b""
+    };
+    std::test::assert_eq_str(kind, "xchacha20poly1305_seal", "seal refuses a 12-byte nonce");
+    std::test::assert_eq_str(
+        open_kind(short, nonce, sealed, ad),
+        refused,
+        "open refuses a short key",
+    );
+    std::test::assert_eq_str(
+        open_kind(key, b"12-byte-nonc", sealed, ad),
+        refused,
+        "and a 12-byte nonce",
+    );
+    std::test::assert_eq_int(len(s1) + len(s2), 0, "nothing sealed by the refusals");
+
+    // An X25519 agreement to a sealed key on each side, the bytes never in
+    // the program's hands: what one side seals the other opens.
+    let (alice_pub, alice) = std::crypto::x25519::keygen() or {
+        std::test::assert(false, "x25519 keygen drew no randomness");
+        return;
+    };
+    let (bob_pub, bob) = std::crypto::x25519::keygen() or {
+        std::test::assert(false, "x25519 keygen drew no randomness");
+        return;
+    };
+    let ab = std::crypto::x25519::agree(alice, bob_pub) or {
+        std::test::assert(false, "alice could not agree");
+        return;
+    };
+    let ba = std::crypto::x25519::agree(bob, alice_pub) or {
+        std::test::assert(false, "bob could not agree");
+        return;
+    };
+    std::test::assert(ab.equals(ba), "both ends hold one secret");
+    let salt = std::bytes::concat(alice_pub, bob_pub);
+    let ka = std::crypto::aead::xchacha20poly1305::derive_key(ab, salt, b"hale test v1") or {
+        std::test::assert(false, "derive_key refused");
+        return;
+    };
+    let kb = std::crypto::aead::xchacha20poly1305::derive_key(ba, salt, b"hale test v1") or {
+        std::test::assert(false, "derive_key refused");
+        return;
+    };
+    let kx = std::crypto::aead::xchacha20poly1305::derive_key(ab, salt, b"hale test v2") or {
+        std::test::assert(false, "derive_key refused");
+        return;
+    };
+    let n3 = std::os::getrandom(24) or b"";
+    let note = std::crypto::aead::xchacha20poly1305::seal(ka, n3, b"from alice", b"") or b"";
+    let read = std::crypto::aead::xchacha20poly1305::open(kb, n3, note, b"") or b"";
+    std::test::assert_eq_str(
+        std::str::from_bytes(read),
+        "from alice",
+        "bob opens what alice sealed",
+    );
+    std::test::assert_eq_str(open_kind(kx, n3, note, b""), refused, "a key for another use cannot");
+}

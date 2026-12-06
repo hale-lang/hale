@@ -1,6 +1,6 @@
 # Hashing, encoding & randomness
 
-Hale provides cryptographic digests, HMAC authentication, digital signatures (ECDSA P-256, RSA-PSS, Ed25519 and secp256k1), hex and Base64 codecs, and random number generation across `std::crypto`, `std::hex`, `std::text::base64`, `std::os`, and `std::rand`.
+Hale provides cryptographic digests, HMAC authentication, authenticated encryption (XChaCha20-Poly1305), key derivation (HKDF-SHA256, Argon2id), key agreement (X25519), digital signatures (ECDSA P-256, RSA-PSS, Ed25519 and secp256k1), hex and Base64 codecs, and random number generation across `std::crypto`, `std::hex`, `std::text::base64`, `std::os`, and `std::rand`. The contract for the keyed primitives, with the rule that every algorithm choice is named in data, is [spec/crypto.md](https://github.com/hale-lang/hale/blob/main/spec/crypto.md).
 
 ```hale
 fn main() {
@@ -31,6 +31,18 @@ fn main() {
 | `std::crypto::hmac_sha512` | `fn(Bytes, Bytes) -> Bytes` | 64-byte HMAC-SHA512 authentication tag (`(key, data)`) |
 | `std::crypto::keccak256` | `fn(Bytes) -> Bytes` | 32-byte Keccak-256 digest, Ethereum's (Keccak padding, not SHA3-256) |
 | `std::crypto::crc32` | `fn(Bytes) -> Int` | IEEE 802.3 / zlib CRC-32 checksum |
+| `std::crypto::blake2b` | `fn(Bytes) -> Bytes` | 64-byte BLAKE2b-512 digest (RFC 7693) |
+| `std::crypto::blake2b_keyed` | `fn(Bytes, Bytes, Int) -> Bytes fallible(CryptoError)` | `(key, message, size)`: keyed BLAKE2b of 1 to 64 bytes (an empty key is the plain hash) |
+| `std::crypto::constant_time_eq` | `fn(Bytes, Bytes) -> Bool` | Equality whose time depends on the lengths alone (compare tags and MACs with it) |
+| `std::crypto::hkdf_sha256` | `fn(Bytes, Bytes, Bytes, Int) -> Bytes fallible(CryptoError)` | `(salt, ikm, info, length)`: HKDF-SHA256 (RFC 5869); also `hkdf_sha256_extract` / `hkdf_sha256_expand` |
+| `std::crypto::argon2id` | `fn(Bytes, Bytes) -> Bytes fallible(CryptoError)` | `(password, salt)`: 32-byte Argon2id tag at RFC 9106's second recommended option (64 MiB, 3 passes, 4 lanes) |
+| `std::crypto::argon2id_with` | `fn(Bytes, Bytes, Bytes, Bytes, Int, Int, Int, Int) -> Bytes fallible(CryptoError)` | `(password, salt, key, ad, memory_kib, passes, lanes, size)`: Argon2id with every parameter named |
+| `std::crypto::aead::xchacha20poly1305::seal` | `fn(Key, Bytes, Bytes, Bytes) -> Bytes fallible(CryptoError)` | `(key, nonce24, plaintext, ad)` -> ciphertext followed by a 16-byte tag |
+| `std::crypto::aead::xchacha20poly1305::open` | `fn(Key, Bytes, Bytes, Bytes) -> Bytes fallible(CryptoError)` | `(key, nonce24, sealed, ad)` -> plaintext; any tampering is a `CryptoError` |
+| `std::crypto::aead::xchacha20poly1305::keygen` / `derive_key` | `fn() -> Key` / `fn(SharedSecret, Bytes, Bytes) -> Key`, both `fallible(CryptoError)` | A sealed 32-byte key, drawn at random or derived from an agreement |
+| `std::crypto::x25519::keygen` | `fn() -> (Bytes, SecretKey) fallible(CryptoError)` | A fresh X25519 pair: the 32-byte public key and the sealed secret key (also `keygen_from_seed`) |
+| `std::crypto::x25519::agree` | `fn(SecretKey, Bytes) -> SharedSecret fallible(CryptoError)` | The sealed secret shared with a peer's public key (small-order keys refused) |
+| `std::crypto::SharedSecret` | sealed: `derive(salt, info, length) -> Bytes`, `matches`, `equals` | A shared secret that leaves only as HKDF-derived key material |
 | `std::crypto::ecdsa_p256_sign` | `fn(Bytes, Bytes) -> Bytes fallible(CryptoError)` | Signs `(pem_key, message)` using ECDSA P-256 + SHA-256 (`ES256`, 64-byte `r \|\| s`, OpenSSL) |
 | `std::crypto::ecdsa_p256_verify` | `fn(Bytes, Bytes, Bytes) -> Bool` | Verifies `(pem_pubkey, message, sig)` for a 64-byte `ES256` signature |
 | `std::crypto::ed25519_keypair` | `fn(Bytes) -> (Bytes, Bytes) fallible(CryptoError)` | Derives `(public: 32B, secret: 64B)` from a 32-byte seed (Monocypher, `wasm32`-compatible) |
@@ -96,6 +108,63 @@ let on_disk = std::crypto::sha256_file("/models/weights.bin") or raise;
 - In a long-lived locus, each piece can be made in the loop body of `run()` itself: a loop iteration frees what it made when it ends, as long as it keeps nothing in a binding declared before the loop ([Memory & Lifetime](../systems/memory.md#per-iteration-loop-regions)).
 
 On x86-64 CPUs with the SHA extensions, the compression runs on them. On aarch64 Linux and macOS (a Grace CPU, Apple Silicon), it runs on the ARMv8 SHA-256 instructions when the OS reports them. Everywhere else, wasm32 included, it runs the portable C rounds (about 350 MB/s on the x86-64 machine measured above). All four entry points (`sha256`, `hmac_sha256`, `Sha256`, `sha256_file`) share the one implementation.
+
+---
+
+## Encryption, key derivation & key agreement
+
+These primitives come from Monocypher, compiled into the runtime (no system library, and supported on `--target wasm32`). Their code joins only a program that names one of them, so a program that uses none carries none of it. Every algorithm is in the name of the call and every cost is an argument, so changing one is changing a value, never a rebuild.
+
+### Secret keys are sealed
+
+A cipher key, an X25519 secret key and a shared secret are **sealed** values (`@sealed` loci, like `std::secret::Credential`): nothing outside them can read their bytes, and they have no `reveal`. They are made by free functions (`keygen`, `keygen_from_seed`, `agree`, `derive_key`) and used by passing them to `seal` / `open` / `agree` or through their methods. Public values (public keys, nonces, salts, ciphertexts) are plain `Bytes`. A literal such as `std::crypto::aead::xchacha20poly1305::Key { key: k }` imports a key the program already holds.
+
+### Authenticated encryption (`std::crypto::aead::xchacha20poly1305`)
+
+```hale,fragment
+let key   = std::crypto::aead::xchacha20poly1305::keygen() or raise;   // sealed, 32 random bytes
+let nonce = std::os::getrandom(24) or raise;                           // never reuse one under a key
+
+let sealed = std::crypto::aead::xchacha20poly1305::seal(key, nonce, message, b"v1 header") or raise;
+// send nonce + sealed; the additional data is authenticated, not encrypted
+
+let plain = std::crypto::aead::xchacha20poly1305::open(key, nonce, sealed, b"v1 header") or raise;
+```
+
+- `seal` answers the ciphertext followed by its 16-byte tag. A 24-byte nonce drawn at random never repeats in practice.
+- `open` **fails closed**: a changed byte, the wrong key, nonce or additional data, or a truncated message is one `CryptoError { kind: "xchacha20poly1305_open" }`, and no plaintext is released.
+
+### Agreeing on a key (`std::crypto::x25519`)
+
+```hale,fragment
+let (my_public, me) = std::crypto::x25519::keygen() or raise;
+// send my_public; receive their_public
+
+let shared = std::crypto::x25519::agree(me, their_public) or raise;   // sealed SharedSecret
+let salt   = std::bytes::concat(my_public, their_public);              // both ends in one order
+let key    = std::crypto::aead::xchacha20poly1305::derive_key(shared, salt, b"chat v1") or raise;
+```
+
+The raw shared secret is never a key: `derive_key` runs HKDF-SHA256 over it with an `info` naming the use, and seals the result, so the key goes from the agreement to the cipher without the program holding it. A public key of small order (which would make the secret all zeros) is refused. `x25519::public_key(secret)` and `x25519::shared(secret, public)` are the raw `Bytes` forms for keys handed over as bytes and for test vectors.
+
+### Deriving keys (`hkdf_sha256`) and hashing passwords (`argon2id`)
+
+```hale,fragment
+let okm = std::crypto::hkdf_sha256(salt, input_key, b"api signing v2", 32) or raise;
+
+let pw_salt = std::os::getrandom(16) or raise;
+let tag     = std::crypto::argon2id(password, pw_salt) or raise;     // store pw_salt with tag
+let again   = std::crypto::argon2id(attempt, pw_salt) or raise;
+let ok      = std::crypto::constant_time_eq(tag, again);
+```
+
+- `hkdf_sha256(salt, ikm, info, length)` is RFC 5869 (`length` 1 to 8160; an empty salt means 32 zero bytes). Use one `info` per purpose, and derive a key rather than using a secret as one.
+- `argon2id(password, salt)` uses RFC 9106's second recommended option: 64 MiB of memory, 3 passes, 4 lanes and a 32-byte tag. Store the parameters with the tag; `argon2id_with(password, salt, key, ad, memory_kib, passes, lanes, size)` names each one, for a heavier server setting or a lighter host.
+- Compare tags and MACs with `constant_time_eq`, whose time does not depend on where the bytes differ.
+
+### BLAKE2b
+
+`std::crypto::blake2b(b)` is the 64-byte BLAKE2b-512. `blake2b_keyed(key, message, size)` is BLAKE2b of any size from 1 to 64 bytes, keyed with up to 64 bytes (a MAC), or unkeyed with an empty key.
 
 ---
 

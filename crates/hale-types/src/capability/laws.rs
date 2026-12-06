@@ -560,8 +560,9 @@ fn the_tables_have_the_reviewed_shape() {
         .map(|(c, cap, _)| format!("{} × {}", cap.label(), c.name()))
         .collect();
     // GH #2132: the fixed-width integers' six namespaces and their FFI
-    // class's two rows.
-    assert_eq!((m.behaviours.len(), std), (123, 62), "behaviour rows (all, std::)");
+    // class's two rows. #2302: `std::crypto::aead::xchacha20poly1305` and
+    // `std::crypto::x25519`, lowered on every target (Monocypher's).
+    assert_eq!((m.behaviours.len(), std), (125, 64), "behaviour rows (all, std::)");
     assert_eq!(m.invocations.len(), 3);
     assert_eq!(m.obligations.len(), 10);
     // On wasm32: 19 namespaces (the 11 browser-unavailable, `std::net`'s

@@ -114,6 +114,7 @@ pub(crate) trait CryptoStdlib<'ctx> {
         args: &[Expr],
         scope: &Scope<'ctx>,
     ) -> Result<FallibleCallResult<'ctx>, CodegenError>;
+
 }
 
 impl<'ctx, 'p> Cx<'ctx, 'p> {
@@ -790,6 +791,28 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
             IntrinsicId::CryptoSecp256k1SignRaw => {
                 ("__secp256k1_sign", &["secret", "digest"], "lotus_crypto_secp256k1_sign")
             }
+            // spec/crypto.md's Monocypher primitives (`lotus_monocypher.c`):
+            // Bytes in, Bytes out (an integer crosses as 64-bit little-endian
+            // Bytes), a refused input an empty Bytes `crypto_monocypher.hl`'s
+            // bodies never pass and turn into a CryptoError
+            IntrinsicId::CryptoXchacha20poly1305SealRaw => (
+                "__xchacha20poly1305_seal",
+                &["key", "nonce", "plaintext", "ad"],
+                "lotus_aead_xchacha20poly1305_seal",
+            ),
+            IntrinsicId::CryptoXchacha20poly1305OpenRaw => (
+                "__xchacha20poly1305_open",
+                &["key", "nonce", "sealed", "ad"],
+                "lotus_aead_xchacha20poly1305_open",
+            ),
+            IntrinsicId::CryptoBlake2bRaw => ("__blake2b", &["key", "message", "size"], "lotus_blake2b"),
+            IntrinsicId::CryptoArgon2idRaw => {
+                ("__argon2id", &["password", "salt", "key", "ad", "params"], "lotus_argon2id")
+            }
+            IntrinsicId::CryptoX25519PublicKeyRaw => {
+                ("__x25519_public_key", &["secret"], "lotus_x25519_public_key")
+            }
+            IntrinsicId::CryptoX25519Raw => ("__x25519", &["secret", "public"], "lotus_x25519"),
             other => {
                 return Err(CodegenError::Unsupported(format!(
                     "not a Bytes-to-Bytes std::crypto row: {other:?}"

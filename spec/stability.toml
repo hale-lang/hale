@@ -46,7 +46,15 @@ schema = 1
     "secp256k1_sign",
     "secp256k1_verify",
     "secp256k1_recover",
-], why = "the chain-signing primitives are new (#1935)" }
+    "argon2id",
+    "argon2id_with",
+    "blake2b",
+    "blake2b_keyed",
+    "constant_time_eq",
+    "hkdf_sha256",
+    "hkdf_sha256_expand",
+    "hkdf_sha256_extract",
+], why = "the chain-signing primitives are new (#1935), and so are spec/crypto.md's hashes and key derivations" }
 "std::decimal" = { tier = "stable" }
 "std::env" = { tier = "stable" }
 "std::hex" = { tier = "stable" }
@@ -90,6 +98,8 @@ schema = 1
 "std::url" = { tier = "stable" }
 
 "std::api" = { tier = "experimental", why = "the api binding's surface rows are still converging (GH #1417, R-series)" }
+"std::crypto::aead::xchacha20poly1305" = { tier = "experimental", why = "new (spec/crypto.md, RFC #2298): authenticated encryption and its sealed key" }
+"std::crypto::x25519" = { tier = "experimental", why = "new (spec/crypto.md, RFC #2298): X25519 and its sealed secret key, the classical half of a hybrid to come" }
 "std::diag" = { tier = "experimental", why = "counters for tests and leak hunts, not a program's interface" }
 "std::i256" = { tier = "experimental", why = "new (GH #1934)" }
 "std::io::h2" = { tier = "experimental", why = "the HTTP/2 transport is young and its hooks are all internal" }
@@ -202,6 +212,10 @@ why = "a generated index of the compiler's own families; it describes the implem
 [spec."api-description.schema.json"]
 tier = "experimental"
 why = "the api description's schema moves with spec/api.md"
+
+[spec."crypto.md"]
+tier = "experimental"
+why = "new (F.68, RFC #2298): the classical symmetric primitives and X25519; the post-quantum ones join it"
 
 [spec."dna.md"]
 tier = "experimental"
