@@ -11608,7 +11608,7 @@ struct Checker<'a> {
     /// The fn or method whose body is being checked (`check_fn`): a call
     /// of a stdlib locus's `__` method is the stdlib's own only from a
     /// body the stdlib declares.
-    current_fn: Option<*const FnDecl>,
+    current_fn: Option<&'a FnDecl>,
     in_lifecycle: bool,
     in_closure: bool,
     /// GH #1942: the expression being walked is `[]` as the value of a
@@ -16342,7 +16342,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_fn_vectorized(&mut self, decl: &'a FnDecl, locus: Option<&'a LocusInfo>) {
-        let prev_fn = self.current_fn.replace(decl as *const FnDecl);
+        let prev_fn = self.current_fn.replace(decl);
         let prev_body = std::mem::replace(&mut self.body, decl.id);
         let prev_tpl = std::mem::replace(
             &mut self.in_display_template,
@@ -16354,17 +16354,33 @@ impl<'a> Checker<'a> {
         self.current_fn = prev_fn;
     }
 
-    /// Whether the code being checked is the standard library's own: text
-    /// an expansion appended to the program (`rpc_expand`'s windows), a
-    /// stdlib locus's body (`__Std…`), or a fn the program's own files do
-    /// not declare (the bundled stdlib).
-    fn in_stdlib_source(&self, span: Span) -> bool {
-        let pos = span.start.0;
+    /// Whether a parse-space offset is stdlib text an expansion appended
+    /// to the program (`rpc_expand`'s windows).
+    fn appended_stdlib_text(pos: u32) -> bool {
         crate::rpc_expand::runtime_source_at(pos).is_some()
             || crate::rpc_expand::is_appended_stdlib_pos(pos)
             || crate::rpc_expand::is_tcp_serve_appended_pos(pos)
-            || self.current_locus.is_some_and(|l| l.name.starts_with("__Std"))
-            || self.current_fn.is_some_and(|f| !self.user_fns.contains(&f))
+    }
+
+    /// Whether the locus `name` is the standard library's, by where its
+    /// declaration is: one the program's own files do not declare (the
+    /// bundled stdlib), or one an expansion appended. Never by its
+    /// spelling: a program's locus may be named like the stdlib's.
+    fn stdlib_locus(&self, name: &str) -> bool {
+        self.locus_decls.get(name).is_some_and(|d| {
+            !self.user_loci.contains(&(*d as *const LocusDecl)) || Self::appended_stdlib_text(d.name.span.start.0)
+        })
+    }
+
+    /// Whether the code being checked is the standard library's own: text
+    /// an expansion appended, a stdlib locus's body, or a fn the stdlib
+    /// declares, each by its declaration (`stdlib_locus`).
+    fn in_stdlib_source(&self, span: Span) -> bool {
+        Self::appended_stdlib_text(span.start.0)
+            || self.current_locus.is_some_and(|l| self.stdlib_locus(&l.name))
+            || self.current_fn.is_some_and(|f| {
+                !self.user_fns.contains(&(f as *const FnDecl)) || Self::appended_stdlib_text(f.name.span.start.0)
+            })
     }
 
     fn check_fn_at(&mut self, decl: &'a FnDecl, locus: Option<&'a LocusInfo>) {
@@ -27034,7 +27050,7 @@ impl<'a> Checker<'a> {
                 // and may hand back what the value seals, so a program's
                 // own code calls the locus's public methods only.
                 if method.is_some() && name.name.starts_with("__") && !self.in_stdlib_source(*span) {
-                    if let Some(locus) = rt_named(&rt).filter(|n| n.starts_with("__Std")) {
+                    if let Some(locus) = rt_named(&rt).filter(|n| self.stdlib_locus(n)) {
                         self.diags.push(Diag::ty(
                             *span,
                             format!(
