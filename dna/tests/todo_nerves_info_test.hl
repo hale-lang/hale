@@ -10,7 +10,8 @@
 // Here the pieces are fed by hand, then a stand-in server (python3, on a
 // loopback port it binds itself) writes its greeting in two writes half a
 // second apart and only then speaks TLS, with a leaf of a CA of the test's
-// own: the client's publish gets its PONG. Without python3 the stand-in
+// own: the client's publish gets its PONG. Without python3, or with one whose
+// ssl is not OpenSSL with TLS 1.3, the stand-in
 // part is not exercised.
 
 import "../core" as dna;
@@ -24,7 +25,8 @@ fn toolchain() -> String {
 // The stand-in: binds 127.0.0.1:0 and writes the port it got, greets the
 // one client it takes in two writes with a pause between, then serves TLS
 // with the leaf it is given, answers the client's PING with a PONG and
-// keeps what the client sent.
+// keeps what the client sent (written before the PONG: the client reads it
+// as soon as the PONG arrives).
 const STAND_IN: String = "import os, socket, ssl, sys, time\n"
     + "cert, key, out = sys.argv[1], sys.argv[2], sys.argv[3]\n"
     + "s = socket.socket()\n"
@@ -46,8 +48,9 @@ const STAND_IN: String = "import os, socket, ssl, sys, time\n"
     + "    if not d:\n"
     + "        break\n"
     + "    got += d\n"
+    + "with open(out + \".seen\", \"wb\") as f:\n"
+    + "    f.write(got)\n"
     + "t.sendall(b'PONG\\r\\n')\n"
-    + "open(out + \".seen\", \"wb\").write(got)\n"
     + "time.sleep(1)\n"
     + "t.close()\n";
 
@@ -89,6 +92,16 @@ fn main() {
     if dna::run_tool("python3\n--version").code != 0 {
         eprintln(
             "todo_nerves_info_test: the stand-in not exercised (python3 is not on PATH)",
+        );
+        return;
+    }
+    // the stand-in serves TLS 1.3 with a P-256 leaf, which a python3 on
+    // LibreSSL (macOS's Command Line Tools) cannot: an OpenSSL one is asked for
+    if dna::run_tool(
+        "python3\n-c\nimport ssl, sys; sys.exit(0 if ssl.OPENSSL_VERSION.startswith(\"OpenSSL\") and ssl.HAS_TLSv1_3 else 1)",
+    ).code != 0 {
+        eprintln(
+            "todo_nerves_info_test: the stand-in not exercised (python3's ssl is not OpenSSL with TLS 1.3, which serves the P-256 leaf)",
         );
         return;
     }
