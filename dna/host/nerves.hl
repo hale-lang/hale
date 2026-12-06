@@ -400,7 +400,10 @@ fn nerves_urls(root: String, org: String, url: String) -> String {
     // attaches one that holds it
     let app = attached_application(root);
     if len(app) > 0 && len(dna::nerves_app_refusal(app)) == 0 {
-        out = out + dna::NATS_APP_URL_ENV + "=" + url + "\n";
+        // its own client is handed the URL without the habitat's `?ca=`
+        // (only pond's client reads it), the CA beside it in the heart's
+        // handover (`HALE_DNA_TLS_CA`, `SSL_CERT_DIR`)
+        out = out + dna::NATS_APP_URL_ENV + "=" + dna::url_without_query(url) + "\n";
         out = out + dna::NATS_APP_USER_ENV + "=" + dna::nerves_app_user(org, app) + "\n";
         out = out + dna::NATS_APP_NAME_ENV + "=" + dna::nerves_app_name(app) + "\n";
         out = out + dna::NATS_APP_VAULT_ENV + "=" + dna::nerves_app_vault(org, app) + "\n";
