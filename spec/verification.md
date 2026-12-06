@@ -1974,8 +1974,11 @@ signature it certifies **provenance and integrity, never behavior**.
   only in the repository secret `RELEASE_MLDSA65_KEY`. A key id is the
   first 8 bytes of SHA-256 over the SPKI DER, hex.
 - **Signing.** CI signs (`scripts/release-sign.sh`): the release job of
-  `release.yml` and the publish job of `nightly.yml` sign every asset,
-  the image build signs the digest it pushed. Before `release/pubkey`
+  `release.yml` and the publish job of `nightly.yml` sign every asset;
+  the image build stages the manifest list under a tag of its run's own,
+  signs that digest, and only then puts exactly that list under the
+  public tags (`scripts/image-publish.sh`), so a signing failure moves no
+  public tag. Before `release/pubkey`
   exists nothing is signed, with a notice; once it does, a tag or a
   nightly whose run lacks the secret fails before anything is published,
   and a secret that is not `release/pubkey`'s key fails the same way.
@@ -1986,7 +1989,8 @@ signature it certifies **provenance and integrity, never behavior**.
   format's. The toolchain links the same verifier: a `hale` built with
   `release/pubkey` present carries the key, and the hosted toolchain
   download (`spec/habitat.md`, Its toolchain) and the published-image
-  pull check against it, refusing an unverifiable or unsigned release; a
+  pull check against it (the image's digest before any of it runs, then
+  run and tagged by that digest), refusing an unverifiable or unsigned release; a
   `hale` built before the key existed carries none and checks sha256
   alone, saying so. `install.sh` carries the key and the sha256 of each
   target's `hale-verify` from one release it names, holds the downloaded
