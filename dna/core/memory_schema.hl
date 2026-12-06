@@ -150,12 +150,19 @@ fn provision_role(role: String) -> String {
 // 16-byte one is read as it is.
 const RECORD_KEY_BYTES: Int = 32;
 
+// Every secret the habitat and its organisms draw, in random bytes (64 hex
+// characters): passwords, tokens, keys. One drawn at 16 bytes by an earlier
+// toolchain is read as it is.
+const SECRET_BYTES: Int = 32;
+
 // Local mode only (`HALE_VAULT_ADDR` unset): the same directory
 // `std::secret`'s `vault:` source reads, written to directly because
 // its own contract is read-only, mode 600. Refuses (returns "") when a
 // real vault is configured, `name` is not vault-safe, or the directory
 // cannot be prepared. An existing value is kept. 16 random bytes, as hex.
-fn vault_provision_local(name: String) -> String { return vault_provision_local_sized(name, 16); }
+fn vault_provision_local(name: String) -> String {
+    return vault_provision_local_sized(name, SECRET_BYTES);
+}
 
 // `vault_provision_local`, drawing `bytes` random bytes (hex, twice as many
 // characters).
