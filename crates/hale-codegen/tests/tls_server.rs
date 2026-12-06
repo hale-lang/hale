@@ -392,15 +392,59 @@ fn alpn_is_the_servers_choice_in_its_own_order() {
         return;
     }
     let pki = Pki::make();
-    let server = Server::https(&pki, "", "http/1.1,h2", 10_000);
+    let server = Server::https(&pki, "", "http/1.1,http/1.0", 10_000);
     let ca = pki.path("ca.pem");
-    let chose = request(&server, [&ca, "", "", "h2,http/1.1"], "/alpn");
+    let chose = request(&server, [&ca, "", "", "http/1.0,http/1.1"], "/alpn");
     assert_eq!(chose["outcome"], "ok", "{chose:?}");
     assert_eq!(chose["alpn"], "http/1.1", "the server's first that the client offered: {chose:?}");
     assert_eq!(chose["status"], "200", "{chose:?}");
-    let none = request(&server, [&ca, "", "", "spdy/3"], "/none");
-    assert_eq!(none["alpn"], "", "nothing in common, nothing chosen: {none:?}");
-    assert_eq!(none["status"], "200", "and still served: {none:?}");
+    // #2312 review: a client offering only h2 is never handed h2 by a
+    // server that reads HTTP/1
+    let h2 = request(&server, [&ca, "", "", "h2"], "/h2");
+    assert_eq!(h2["outcome"], "ok", "{h2:?}");
+    assert_eq!(h2["alpn"], "", "nothing in common, nothing chosen: {h2:?}");
+    assert_eq!(h2["status"], "200", "and served as HTTP/1.1: {h2:?}");
+}
+
+/// #2312 review: `std::http::Server` speaks HTTP/1.x only, so an `alpn`
+/// naming another protocol is refused at birth rather than negotiated and
+/// then read as HTTP/1.
+#[test]
+fn a_servers_alpn_naming_a_protocol_it_does_not_speak_fails_at_birth() {
+    if !need_openssl() {
+        return;
+    }
+    let pki = Pki::make();
+    let mut c = Command::new(server_bin());
+    c.args([&pki.path("server.pem"), &pki.path("server.key"), "", "http/1.1,h2", "1000"]);
+    let out = harness::output_within(&mut c, Duration::from_secs(60));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("tls_failed"), "{stderr}");
+    assert!(stderr.contains("`h2`") && stderr.contains("http/1.1"), "says which and why: {stderr}");
+}
+
+/// #2312 review: no (slot, generation) pair is given twice. Sessions with
+/// no socket under them are opened and closed one after another, which
+/// gives one slot again and again, across the 2048 generations a slot
+/// has: every handle is distinct, and a long-closed handle closed again
+/// leaves the open session alone (with a generation that wrapped, the
+/// 2049th session in the slot was handle 0 again, and the stale close shut
+/// it down).
+#[test]
+fn a_tls_handle_is_never_given_twice() {
+    let src = "@ffi(\"c\") fn lotus_tls_handle_reuse_test(n: Int) -> Int;\n\
+               fn main() {\n    println(to_string(lotus_tls_handle_reuse_test(2048)));\n    \
+               println(to_string(lotus_tls_handle_reuse_test(5000)));\n}\n";
+    let bin = harness::unique_bin("tls_server_handle_reuse");
+    build_opts::build_source(src, &bin, &build_opts::options()).expect("build");
+    let out = harness::output_within(&mut Command::new(&bin), Duration::from_secs(60));
+    let _ = std::fs::remove_file(&bin);
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{stdout} {}", String::from_utf8_lossy(&out.stderr));
+    // 0: all distinct and the stale close a no-op; -1 a handle given
+    // twice; -2 the stale close reached the open session
+    assert_eq!(stdout.lines().collect::<Vec<_>>(), ["0", "0"], "{stdout}");
 }
 
 #[test]
@@ -477,4 +521,110 @@ fn a_listeners_callback_stream_speaks_tls() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let _ = server.child.try_wait();
+}
+
+/// A `Listener` that reads each TLS connection to its end through its
+/// Stream and says how it ended: `<cert> <key>`, three connections.
+const DRAIN: &str = r#"
+fn drain(s: std::io::tcp::Stream) {
+    let mut total = 0;
+    let mut n = 0;
+    while n < 100000 {
+        let b = s.recv_bytes(4096) or {
+            println(f"failed kind={err.kind} after={total} detail={err.detail}");
+            return;
+        };
+        if len(b) == 0 {
+            println(f"end after={total}");
+            return;
+        }
+        total = total + len(b);
+        n = n + 1;
+    }
+}
+
+main locus App {
+    params {
+        l: std::io::tcp::Listener = std::io::tcp::Listener {
+            port: 0,
+            max_accepts: 3,
+            on_connection: drain,
+            tls: std::io::tls::ServerOptions { cert_file: std::env::arg(1), key_file: std::env::arg(2) }
+        };
+    }
+}
+
+fn main() { App { }; }
+"#;
+
+fn drain_bin() -> &'static Path {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    built("tls_server_drain", DRAIN, &BIN)
+}
+
+/// A TLS client of the test's own (OpenSSL through the `openssl` crate),
+/// trusting nothing: what it sends and how it ends is the test's.
+fn raw_tls_client(port: u16) -> openssl::ssl::SslStream<std::net::TcpStream> {
+    use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
+    let mut b = SslConnector::builder(SslMethod::tls()).expect("connector");
+    b.set_verify(SslVerifyMode::NONE);
+    let tcp = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    b.build().configure().expect("configure").verify_hostname(false).connect("localhost", tcp).expect("handshake")
+}
+
+/// #2312 review: a TLS Stream's read tells a clean end from a cut one. A
+/// close_notify is the empty read it always was; a corrupt record, or a
+/// connection cut with no close_notify, is an IoError, so a callback that
+/// reads `or raise` never takes a truncated transfer for a whole one.
+#[test]
+fn a_tls_streams_read_fails_on_a_cut_and_ends_on_a_close_notify() {
+    use std::io::{BufRead, BufReader, Write};
+    if !need_openssl() {
+        return;
+    }
+    let pki = Pki::make();
+    let mut c = Command::new(drain_bin());
+    c.args([&pki.path("server.pem"), &pki.path("server.key")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = child::Reaped::new(c.spawn().expect("start the listener"));
+    let stdout = child.stdout.take().expect("stdout");
+    let (tx, lines) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for l in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if l.starts_with("end ") || l.starts_with("failed ") {
+                let _ = tx.send(l);
+            }
+        }
+    });
+    let port = child::tcp_port_within(&mut child, Duration::from_secs(30));
+    let next = || lines.recv_timeout(Duration::from_secs(20)).expect("the listener says how the read ended");
+    let payload = vec![b'x'; 10_000];
+
+    // a close_notify: the end
+    let mut clean = raw_tls_client(port);
+    clean.write_all(&payload).unwrap();
+    clean.shutdown().expect("close_notify");
+    assert_eq!(next(), "end after=10000");
+    drop(clean);
+
+    // a record that is no record of this session's: a read error
+    let mut corrupt = raw_tls_client(port);
+    corrupt.write_all(&payload).unwrap();
+    let mut junk = vec![0x17u8, 0x03, 0x03, 0x00, 0x40];
+    junk.extend([0x5au8; 0x40]);
+    corrupt.get_mut().write_all(&junk).unwrap();
+    let got = next();
+    assert!(got.starts_with("failed kind="), "{got}");
+    assert!(got.contains("after=10000"), "what came before is read: {got}");
+    drop(corrupt);
+
+    // the socket's write side shut with no close_notify: a cut, not an end
+    let mut cut = raw_tls_client(port);
+    cut.write_all(&payload).unwrap();
+    cut.get_ref().shutdown(std::net::Shutdown::Write).unwrap();
+    let got = next();
+    assert!(got.starts_with("failed kind="), "{got}");
+    drop(cut);
 }

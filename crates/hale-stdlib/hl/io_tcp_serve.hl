@@ -893,6 +893,26 @@ fn __http_handle_one_conn(
     std::http::write_response(s, resp);
 }
 
+// Why a Server's ALPN list names a protocol its Responder does not speak
+// (`<kind>: <detail>`, as a TLS refusal reads), or "": the Server parses
+// HTTP/1.x, so a client must never be handed `h2` (or anything else) by
+// the handshake and then read as HTTP/1. `http/1.1` and `http/1.0` only.
+fn __http_tls_alpn_refusal(alpn: String) -> String {
+    let n = len(alpn);
+    let mut at = 0;
+    while at < n {
+        let rel = std::str::index_of(alpn[at..n], ",");
+        let end = if rel < 0 { n } else { at + rel };
+        let name = std::str::trim(alpn[at..end]);
+        if name != "http/1.1" && name != "http/1.0" {
+            return "invalid: alpn names `" + name
+                + "`, which std::http::Server does not speak: it serves http/1.1 and http/1.0";
+        }
+        at = end + 1;
+    }
+    return "";
+}
+
 /// The HTTP connection handler: reads one request (reassembled, at most
 /// `max_request_bytes`, 5 s recv timeout), asks `handler`, writes the
 /// response; a request over the cap is answered `too_large`.
@@ -927,8 +947,9 @@ locus __StdHttpResponder {
 /// with its `cert_file` set) serves HTTPS on the same listener and
 /// consumer: each connection's handshake runs where it is served, and
 /// options that cannot make a server (a file it cannot read, a key that is
-/// not the certificate's) are the `tls_failed` violation at birth, before
-/// anything is bound.
+/// not the certificate's, an `alpn` naming anything but `http/1.1` and
+/// `http/1.0`, the protocols it serves) are the `tls_failed` violation at
+/// birth, before anything is bound.
 locus __StdHttpServer {
     params {
         host: String = "127.0.0.1";
@@ -1012,13 +1033,24 @@ locus __StdHttpServer {
             };
         }
         // TLS options are made into a server's context before anything
-        // binds: options that cannot make one leave no socket
-        self.tls_refused = __std_io_tls_server_refusal(self.tls);
+        // binds: options that cannot make one leave no socket, and an ALPN
+        // list naming a protocol the Responder does not speak is refused
+        // with them
+        self.tls_refused = __http_tls_alpn_refusal(self.tls.alpn);
+        if len(self.tls_refused) == 0 {
+            self.tls_refused = __std_io_tls_server_refusal(self.tls);
+        }
         if len(self.tls_refused) > 0 {
             if self.listen_fd >= 0 {
                 std::io::tcp::__close_fd(self.listen_fd);
                 self.listen_fd = -1;
             }
+            // the violation carries it; said here too, as a supervisor
+            // that absorbs the violation may print nothing
+            __std_log_diag(
+                "std::http::Server " + self.host + ":" + to_string(self.port) + ": TLS refused: "
+                    + self.tls_refused,
+            );
             violate tls_failed;
         }
         self.listen_fd = __tcp_rebind(self.listen_fd, self.host, self.port, "");

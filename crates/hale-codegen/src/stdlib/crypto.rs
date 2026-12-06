@@ -841,6 +841,9 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
                 &["fd", "timeout", "options"],
                 "lotus_tls_accept_opts",
             ),
+            // a TLS Stream's read (io_tcp.hl): status 0 and the bytes, 2
+            // the end, 3 the recv timeout, or 1 and the IoError
+            IntrinsicId::IoTlsRecvStatusRaw => ("io::tls::__recv_status", &["handle", "max"], "lotus_tls_recv_status"),
             IntrinsicId::IoTlsPeerCertSha256Raw => {
                 ("io::tls::__peer_cert_sha256", &["handle"], "lotus_tls_peer_cert_sha256")
             }

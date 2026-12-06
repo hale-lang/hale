@@ -1516,7 +1516,11 @@ let tls = std::io::tls::ServerOptions {
   its own that the client offered (`SSL_select_next_proto` with the
   server's list first); a client that offered none of them, or none at
   all, is served with none chosen. `std::io::tls::alpn_selected(c.tls)`
-  reads the choice.
+  reads the choice. A `Connections` or a `Listener` takes any list: what
+  its handler speaks is its own. `std::http::Server` takes only the
+  protocols its Responder serves, `http/1.1` and `http/1.0`: an `alpn`
+  naming any other (`h2`) is its `tls_failed` violation at birth, since a
+  client handed `h2` by the handshake would then be read as HTTP/1.
 - **`handshake_timeout`** — the handshake's deadline, counted from the
   moment the consumer's child starts it; a client that has not
   finished by then is closed unserved. Zero or less is no deadline.
@@ -1546,9 +1550,11 @@ the keys of the other role are refused in each.
 **Failing at birth.** `std::http::Server` makes its context in
 `birth()`, before it binds: options that cannot make a server (a file
 missing, a key that is not the certificate's, a group the linked
-OpenSSL lacks) are the Server's `tls_failed` violation, captured with
+OpenSSL lacks, an `alpn` naming a protocol other than `http/1.1` and
+`http/1.0`) are the Server's `tls_failed` violation, captured with
 `host`, `port` and `tls_refused` (`<kind>: <detail>`, as an `IoError`
-would carry them), and no socket is left open. A `Connections` has no
+would carry them) and written to stderr as `std::http::Server
+<host>:<port>: TLS refused: <tls_refused>`, and no socket is left open. A `Connections` has no
 birth of its own to fail: every handshake fails on the refusal, which
 the runtime records once at ERROR (`the TLS server options were
 refused`).
@@ -1558,7 +1564,16 @@ session's handle, which every `std::io::tls` call takes as it takes a
 client's (`send_bytes`, `recv_bytes`, `recv_into`, `close`, the
 timeouts, `peer_cert_sha256`, `alpn_selected`); a
 `std::io::tcp::Stream { conn_fd: c.fd, tls: c.tls }` reads and writes
-through it and closes it at its scope exit. `std::http::Server`'s
+through it and closes it at its scope exit. A TLS Stream's `recv` and
+`recv_bytes` answer as a plaintext Stream's do: empty at the end (the
+peer's close_notify) and at the recv timeout, and an `IoError` for a read
+that failed — a corrupt record, a socket error, or a connection cut with
+no close_notify, which OpenSSL reports as `unexpected eof while reading`:
+a truncated transfer is never read as a clean end. They read through
+`std::io::tls::__recv_status(handle, max)` (Bytes in and out: status 0
+and the bytes, 2 the end, 3 the timeout, or 1 and the IoError's errno,
+kind and detail as a connect answers), where `recv_bytes` answers empty
+for all three. `std::http::Server`'s
 handler sees a `Request` as over plaintext, except that its `conn_fd`
 is `-1`: a connection takeover (`takeover`, `takeover_raw`) and a
 streamed body (`BodyWriter`, `SseWriter`) write the raw fd, which over
@@ -1568,10 +1583,15 @@ response is `500`).
 **The handle table.** A server makes a session per connection, so a
 closed handle's slot is given again to a later session: the handle
 carries the slot in its low 20 bits and the slot's generation above
-them, and a closed handle (a double close, a stale reference) names no
-session rather than the one given its slot after it: a send or read on
-it fails as on any closed handle, and a second `close` is the no-op
-answering `0` it always was.
+them. No (slot, generation) pair is given twice in the process's life:
+a slot whose 2048th session closes is retired, never given again, and
+the next session takes a fresh slot. So a closed handle (a double close,
+a stale reference) names no session rather than one given its slot
+after it: a send or read on it fails as on any closed handle, and a
+second `close` is the no-op answering `0` it always was. The process has
+2^31 handles in all (2^20 slots open at once, 2048 generations each),
+every non-negative 32-bit value once — the bound the table had when it
+only grew — and a session past them fails as out of memory.
 
 **The primitive.** `std::io::tls::__accept_opts(fd, timeout_ns,
 options)`: Bytes in and Bytes out like the client's (an integer as 8

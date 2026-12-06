@@ -21,6 +21,9 @@
  *       fd on failure — see the fn header for the ownership contract.)
  *   - lotus_tls_send_bytes(handle, bytes) -> int 0/-1
  *   - lotus_tls_recv_bytes(handle, max_bytes) -> Bytes
+ *   - lotus_tls_recv_status(handle, max) -> answer  (a read that says
+ *       how it ended: the bytes, the end, the timeout, or the failure;
+ *       `std::io::tcp::Stream` over a TLS session)
  *   - lotus_tls_close(handle) -> int 0/-1
  *
  * Handle semantics mirror lotus_tcp's raw fd shape: a small
@@ -212,14 +215,21 @@ typedef struct lotus_tls_entry {
 
 /* A handle is its slot and the slot's generation (`gen << 20 | slot`), so
  * a handle closed and then closed or used again is no handle once its slot
- * holds a later connection's session (EBADF), never that connection: a
- * slot is given again (a server makes a session per connection), and a
- * stale handle must not reach the session given after it. 2^20 slots open
- * at once; the generation wraps after 2048 sessions in one slot. A slot's
- * first handle is its index, as handles always were. */
+ * holds a later connection's session, never that connection: a slot is
+ * given again (a server makes a session per connection), and a stale
+ * handle must not reach the session given after it. No (slot, generation)
+ * pair is ever given twice in the process's life: a slot whose 2048th
+ * session closes is retired (its generation set past every handle's, and
+ * never back on the free list), and the next session takes a fresh slot.
+ * So the process has 2^20 slots × 2048 generations = 2^31 handles, every
+ * non-negative `int` once — the same bound a table that only grew had —
+ * and a session past them is refused (ENOMEM). A slot's first handle is
+ * its index, as handles always were. */
 #define LOTUS_TLS_SLOT_BITS 20
 #define LOTUS_TLS_SLOT_MASK ((1 << LOTUS_TLS_SLOT_BITS) - 1)
 #define LOTUS_TLS_GEN_MASK  0x7ff
+/* a retired slot's generation: no handle's (they are at most GEN_MASK) */
+#define LOTUS_TLS_GEN_RETIRED (LOTUS_TLS_GEN_MASK + 1)
 
 static lotus_tls_entry_t *g_tls_entries = NULL;
 static size_t            g_tls_count    = 0;
@@ -1838,8 +1848,37 @@ static int lotus_tls__send_bytes(int handle, const void *bytes_ptr, int64_t unti
  * blocking: a single SSL_read, and -2 when the kernel's SO_RCVTIMEO
  * expired under it. The deadline is computed once, at entry, so a wake
  * that finds no whole record re-parks with the remaining time. */
+/* What the last read on this thread said beyond its count, read right
+ * after it with no park between (`lotus_tls_recv_status`): whether it
+ * failed (a -1, or a 0 that was no close_notify: a connection cut
+ * without one, which OpenSSL 3 reports as `unexpected eof while
+ * reading`), its errno and OpenSSL's reason. The counts the read answers
+ * are unchanged: every other caller reads a cut as the end it always
+ * read it as. */
+static __thread int  g_tls_read_failed = 0;
+static __thread int  g_tls_read_errno  = 0;
+static __thread char g_tls_read_detail[256];
+
+/* Note the read's failure: `err` (SSL_get_error's) and `sys` (errno as
+ * the read left it), with OpenSSL's reason, before anything drains the
+ * error queue. */
+static void lotus_tls__note_read_failure(int err, int sys) {
+    unsigned long e = ERR_peek_last_error();
+    const char *why = e ? ERR_reason_error_string(e) : NULL;
+    g_tls_read_failed = 1;
+    if (err == SSL_ERROR_SYSCALL && sys != 0) {
+        g_tls_read_errno = sys;
+        snprintf(g_tls_read_detail, sizeof g_tls_read_detail, "%s", why ? why : strerror(sys));
+    } else {
+        g_tls_read_errno = EIO;
+        snprintf(g_tls_read_detail, sizeof g_tls_read_detail, "%s",
+                 why ? why : "the TLS connection ended without a close_notify");
+    }
+}
+
 static int lotus_tls__read_until(int handle, SSL *ssl, char *buf, int max,
                                  const char *who, int64_t until) {
+    g_tls_read_failed = 0;
     int async = lotus_io_on_async_io_pool();
     int raw_fd = lotus_tls__handle_fd(handle);
     int64_t deadline = 0;
@@ -1860,9 +1899,21 @@ static int lotus_tls__read_until(int handle, SSL *ssl, char *buf, int max,
          * registered around the read (`lotus_kwait_enter`), so the stop's
          * wake signal interrupts it. */
         if (!async && lotus_kwait_enter(raw_fd)) return 0;
+        errno = 0;
         int n = SSL_read(ssl, buf, max);
+        int sys = errno;
         if (!async) lotus_kwait_leave();
-        if (n >= 0) return n;
+        if (n > 0) return n;
+        if (n == 0) {
+            /* a close_notify is the end; anything else answering 0 is a
+             * cut, noted, and read as the end as it always was */
+            int zerr = SSL_get_error(ssl, 0);
+            if (zerr != SSL_ERROR_ZERO_RETURN) {
+                lotus_tls__note_read_failure(zerr, sys);
+                ERR_clear_error();
+            }
+            return 0;
+        }
         int err = SSL_get_error(ssl, n);
         if (!async && errno == EINTR && lotus_kwait_ended(raw_fd)) return 0;
         /* A `SO_RCVTIMEO` timeout on the underlying blocking fd surfaces as
@@ -1882,6 +1933,7 @@ static int lotus_tls__read_until(int handle, SSL *ssl, char *buf, int max,
             }
             return -2;
         }
+        lotus_tls__note_read_failure(err, sys);
         {
             char f[256];
             f[0] = '\0';
@@ -1948,6 +2000,42 @@ static void *lotus_tls__recv_bytes(int handle, int max_bytes, int64_t until) {
     return blob;
 }
 
+/* `std::io::tls::__recv_status(handle, max)`: one read of up to `max`
+ * bytes, saying how it ended, for `std::io::tcp::Stream` over a TLS
+ * session (`recv_bytes` answers empty for the end, a timeout and a failure
+ * alike). Bytes in, Bytes out (8-byte little-endian integers): status 0
+ * then the bytes read; 2 the peer's close_notify (or a stop); 3 the recv
+ * timeout; 1 a failure, as a connect's (errno, then `kind\ndetail`): a
+ * read error, a corrupt record, or a connection cut without a
+ * close_notify. */
+void *lotus_tls_recv_status(const void *handle_b, const void *max_b) {
+    int64_t h = -1, max = 0;
+    if (!lotus_tls__int8(handle_b, &h) || !lotus_tls__int8(max_b, &max)) {
+        return lotus_tls__fail(EINVAL, "invalid", "the handle or the size is not 8 bytes");
+    }
+    SSL *ssl = (h >= 0 && h <= INT_MAX) ? lotus_tls__handle_ssl((int)h) : NULL;
+    if (!ssl) return lotus_tls__fail_errno(EBADF, "the TLS handle names no open connection");
+    if (max < 0) max = 0;
+    if (max > INT_MAX - 16) max = INT_MAX - 16;
+    void *blob = lotus_caller_or_global_bytes_create(1 + max);
+    if (!blob) return lotus_tls__fail_errno(ENOMEM, NULL);
+    unsigned char *d = (unsigned char *)lotus_bytes_data(blob);
+    d[0] = 0;
+    if (max == 0) {
+        *(int64_t *)blob = 1;
+        return blob;
+    }
+    int n = lotus_tls__read_until((int)h, ssl, (char *)d + 1, (int)max, "lotus_tls_recv_status", 0);
+    if (n > 0) {
+        *(int64_t *)blob = (int64_t)(1 + n);
+        return blob;
+    }
+    if (g_tls_read_failed) return lotus_tls__fail_errno(g_tls_read_errno, g_tls_read_detail);
+    *(int64_t *)blob = 1;
+    d[0] = n == -2 ? 3 : 2;
+    return blob;
+}
+
 /* Phase 1: caller-provided destination for TLS. Mirrors
  * lotus_tcp_recv_into / lotus_udp_recv_into in lotus_arena.c —
  * SSL_read into the builder's tail, bump len, no allocation in
@@ -2009,9 +2097,15 @@ int lotus_tls_close(int handle) {
     int fd   = e->raw_fd;
     e->ssl    = NULL;
     e->raw_fd = -1;
-    /* the slot goes back to be given again, under its next generation */
-    e->gen = (e->gen + 1) & LOTUS_TLS_GEN_MASK;
-    if (g_tls_free_n < g_tls_free_cap) g_tls_free[g_tls_free_n++] = handle & LOTUS_TLS_SLOT_MASK;
+    /* the slot goes back to be given again, under its next generation;
+     * one whose last generation this was is retired instead, so no handle
+     * it gave is ever given again */
+    if (e->gen >= LOTUS_TLS_GEN_MASK) {
+        e->gen = LOTUS_TLS_GEN_RETIRED;
+    } else {
+        e->gen = e->gen + 1;
+        if (g_tls_free_n < g_tls_free_cap) g_tls_free[g_tls_free_n++] = handle & LOTUS_TLS_SLOT_MASK;
+    }
     pthread_mutex_unlock(&g_tls_mutex);
     if (ssl) {
         /* Send close_notify; ignore the return — peer may have
@@ -2022,6 +2116,66 @@ int lotus_tls_close(int handle) {
     }
     if (fd >= 0) close(fd);
     return 0;
+}
+
+/* The handle table's test surface, reachable by `@ffi("c")` (as
+ * `lotus_tls_diag_queue_test` is): `sessions` sessions opened and closed
+ * one after another, no socket under any (an SSL object of a client
+ * context, fd -1), which a slot is given again and again; then one held
+ * open while the first handle, long closed, is closed again. 0 when every
+ * handle given was distinct and the stale close left the open session
+ * alone; -1 a handle given twice; -2 the stale close reached the open
+ * session; -3 a session could not be made. */
+static int lotus_tls__cmp_int(const void *a, const void *b) {
+    int x = *(const int *)a, y = *(const int *)b;
+    return (x > y) - (x < y);
+}
+
+int64_t lotus_tls_handle_reuse_test(int64_t sessions) {
+    if (sessions < 1 || sessions > 1000000) return -3;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    int *given = (int *)malloc((size_t)sessions * sizeof(int));
+    if (!ctx || !given) {
+        free(given);
+        if (ctx) SSL_CTX_free(ctx);
+        return -3;
+    }
+    int64_t out = 0;
+    for (int64_t i = 0; i < sessions; i++) {
+        SSL *ssl = SSL_new(ctx);
+        int h = ssl ? lotus_tls__register(ssl, -1) : -1;
+        if (h < 0) {
+            if (ssl) SSL_free(ssl);
+            out = -3;
+            break;
+        }
+        given[i] = h;
+        (void)lotus_tls_close(h);
+    }
+    if (out == 0) {
+        qsort(given, (size_t)sessions, sizeof(int), lotus_tls__cmp_int);
+        for (int64_t i = 1; i < sessions; i++) {
+            if (given[i] == given[i - 1]) out = -1;
+        }
+    }
+    if (out == 0) {
+        SSL *ssl = SSL_new(ctx);
+        int open = ssl ? lotus_tls__register(ssl, -1) : -1;
+        if (open < 0) {
+            if (ssl) SSL_free(ssl);
+            out = -3;
+        } else {
+            /* every handle the loop gave is closed: closing any of them
+             * again (the smallest, the first slot's first) is a no-op */
+            (void)lotus_tls_close(given[0]);
+            if (!lotus_tls__handle_ssl(open)) out = -2;
+            (void)lotus_tls_close(open);
+        }
+    }
+    ERR_clear_error();
+    free(given);
+    SSL_CTX_free(ctx);
+    return out;
 }
 
 /* SO_RCVTIMEO / SO_SNDTIMEO on a TLS connection's underlying socket fd.

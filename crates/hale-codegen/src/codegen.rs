@@ -31687,6 +31687,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::IoTlsAlpnSelectedRaw
             | Id::IoTlsConnectOptsRaw
             | Id::IoTlsPeerCertSha256Raw
+            | Id::IoTlsRecvStatusRaw
             | Id::IoTlsUpgradeOptsRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
             Id::CryptoRsaPssSha256Verify | Id::CryptoSecp256k1Verify => {
                 self.lower_std_crypto_verify(id, args, scope)
@@ -32734,6 +32735,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::IoTlsRecvInto
             | Id::IoTlsRecvIntoUntilRaw
             | Id::IoTlsRecvStampedInto
+            | Id::IoTlsRecvStatusRaw
             | Id::IoTlsSendBytes
             | Id::IoTlsSendBytesUntilRaw
             | Id::IoTlsUpgradeOptsRaw

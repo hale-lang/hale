@@ -83,7 +83,7 @@ fn main() {
 ```
 
 - **Mutual TLS**: `client_ca_file: "/etc/app/clients-ca.pem"` requires every client to present a certificate that CA issued; any other client is refused at the handshake. `std::io::tls::peer_cert_sha256` reads the certificate a client presented on a connection's session.
-- **The rest of the options** match a client's `std::io::tls::Options`: `groups` (the hybrid post-quantum `X25519MLKEM768` first by default), `min_version` (TLS 1.3 unless `"1.2"`), and `alpn`, the protocols the server speaks in its order of preference (it picks the first the client also offered).
+- **The rest of the options** match a client's `std::io::tls::Options`: `groups` (the hybrid post-quantum `X25519MLKEM768` first by default), `min_version` (TLS 1.3 unless `"1.2"`), and `alpn`, the protocols the server speaks in its order of preference (it picks the first the client also offered). The Server serves HTTP/1.x, so its `alpn` may name only `http/1.1` and `http/1.0`; a list naming `h2` is refused at birth, so a client is never handed a protocol the Server does not speak.
 - **The handshake runs per connection, never in the accept loop**: on an `async_io` pool a client's slow handshake parks only its own coroutine, and `handshake_timeout` (10 s by default) drops a client that never finishes it.
 - **Bad options fail at birth**: a certificate file that is missing, or a key that is not the certificate's, is the Server's `tls_failed` violation before it binds, and the error says which file and why.
 - **Not over TLS**: a connection takeover (`takeover`, `takeover_raw`) and a streamed body (`BodyWriter`, `SseWriter`) write the raw socket, so over TLS the request's `conn_fd` is `-1` and such a response is answered `500`.

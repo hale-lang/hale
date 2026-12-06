@@ -111,7 +111,7 @@ locus __StdIoTcpStream {
     }
     fn recv(max_bytes: Int) -> String fallible(IoError) {
         if self.tls >= 0 {
-            return std::str::from_bytes(std::io::tls::recv_bytes(self.tls, max_bytes));
+            return std::str::from_bytes(self.__tls_recv(max_bytes) or raise);
         }
         let s = std::io::tcp::__recv(self.conn_fd, max_bytes);
         let e = std::io::tcp::__last_io_status();
@@ -131,7 +131,7 @@ locus __StdIoTcpStream {
     // may contain zero bytes.
     fn recv_bytes(max_bytes: Int) -> Bytes fallible(IoError) {
         if self.tls >= 0 {
-            return std::io::tls::recv_bytes(self.tls, max_bytes);
+            return self.__tls_recv(max_bytes) or raise;
         }
         let b = std::io::tcp::__recv_bytes(self.conn_fd, max_bytes);
         let e = std::io::tcp::__last_io_status();
@@ -143,9 +143,38 @@ locus __StdIoTcpStream {
         }
         return b;
     }
+    // A read through the TLS session, as a plaintext read answers: the
+    // bytes; empty at the peer's close_notify or the recv timeout; an
+    // IoError for a failed read, a corrupt record, or a connection cut
+    // without a close_notify (a truncated transfer is no clean end).
+    fn __tls_recv(max_bytes: Int) -> Bytes fallible(IoError) {
+        let r = std::io::tls::__recv_status(
+            std::u64::to_le_bytes(std::u64::from_bits(self.tls)),
+            std::u64::to_le_bytes(std::u64::from_bits(max_bytes))
+        );
+        let n = len(r);
+        let status = std::bytes::read_u8(r, 0) or 1;
+        if status == 0 {
+            return std::bytes::slice(r, 1, n);
+        }
+        if status == 2 || status == 3 {
+            return b"";
+        }
+        let errno = std::bytes::read_i64_le(r, 1) or 0;
+        let mut kind = "io";
+        let mut detail = "the TLS read failed";
+        if n > 9 {
+            let text = std::str::from_bytes(std::bytes::slice(r, 9, n));
+            let nl = std::str::index_of(text, "\n");
+            if nl >= 0 {
+                kind = text[0..nl];
+                detail = text[(nl + 1)..len(text)];
+            }
+        }
+        fail IoError { kind: kind, errno: errno, path: "", detail: detail };
+    }
     // A send through the TLS session: its failure (the peer gone, the
-    // send timeout) is an IoError as a plaintext send's is. A TLS read's
-    // end, its timeout and its failure are all the empty read.
+    // send timeout) is an IoError as a plaintext send's is.
     fn __tls_send(b: Bytes) fallible(IoError) {
         if std::io::tls::send_bytes(self.tls, b) < 0 {
             fail IoError { kind: "io", errno: 0, path: "", detail: "the TLS send failed" };

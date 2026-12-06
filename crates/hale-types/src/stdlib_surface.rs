@@ -1417,6 +1417,11 @@ pub const SURFACES: &[NsSurface] = &[
             row!("__alpn_selected", PURE, [Bytes] -> Bytes, Intrinsic(IoTlsAlpnSelectedRaw)),
             row!("__connect_opts", SYSCALL | BLOCK, [Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(IoTlsConnectOptsRaw)),
             row!("__peer_cert_sha256", PURE, [Bytes] -> Bytes, Intrinsic(IoTlsPeerCertSha256Raw)),
+            // one read that says how it ended (`std::io::tcp::Stream` over
+            // a TLS session, io_tcp.hl): the handle and the size, answered
+            // as status 0 and the bytes, 2 the end, 3 the recv timeout, or
+            // 1 and the IoError
+            row!("__recv_status", SYSCALL | BLOCK, [Bytes, Bytes] -> Bytes, Intrinsic(IoTlsRecvStatusRaw)),
             row!("__upgrade_opts", SYSCALL | BLOCK, [Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(IoTlsUpgradeOptsRaw)),
             row!("alpn_selected", PURE, _, Renamed),
             row!("close", SYSCALL, [Int] -> Int, Intrinsic(IoTlsClose)),
@@ -2390,6 +2395,7 @@ pub enum IntrinsicId {
     IoTlsRecvInto,
     IoTlsRecvIntoUntilRaw,
     IoTlsRecvStampedInto,
+    IoTlsRecvStatusRaw,
     IoTlsSendBytes,
     IoTlsSendBytesUntilRaw,
     IoTlsSetNodelay,
@@ -2980,6 +2986,7 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 /// | `std::io::tls::recv_into`, `__recv_into_until`, `recv_stamped_into`, `recv_bytes`, `__recv_bytes_until` | `lotus_tls__read` (`SSL_read` on the non-blocking socket, each `WANT_READ` / `WANT_WRITE` a park) |
 /// | `std::io::tls::connect`, `connect_within`, `upgrade` | the tcp dial, then `lotus_tls__handshake` (`SSL_connect` on the non-blocking socket, each `WANT_*` a park) |
 /// | `std::io::tls::connect_with`, `connect_within_with`, `upgrade_with`, `__connect_opts`, `__upgrade_opts` | the same dial and handshake, from the options' context (`lotus_tls_connect_opts`, `lotus_tls_upgrade_opts`; the Hale bodies of `io_tls.hl` call nothing else that waits) |
+/// | `std::io::tls::__recv_status` | `lotus_tls__read` (as `recv_bytes`), its answer saying how the read ended |
 /// | `std::io::tls::__accept_opts` | the server's handshake on an accepted fd (`lotus_tls_accept_opts`: `SSL_accept` on the non-blocking socket, each `WANT_*` a park, bounded by `ServerOptions.handshake_timeout`) |
 /// | `std::http::get`, `post`, `request` | Hale bodies (`http_client.hl`) whose every wait is one of the rows above or `tcp::__send_bytes` / `tls::send_bytes` (each a park on EPOLLOUT) |
 ///
@@ -3018,6 +3025,7 @@ pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "io", "tls", "__recv_bytes_until"],
     &["std", "io", "tls", "recv_into"],
     &["std", "io", "tls", "__recv_into_until"],
+    &["std", "io", "tls", "__recv_status"],
     &["std", "io", "tls", "recv_stamped_into"],
     &["std", "io", "tls", "upgrade"],
     &["std", "io", "tls", "upgrade_with"],

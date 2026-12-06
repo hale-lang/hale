@@ -3503,6 +3503,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             ptr_t.fn_type(&[ptr_t.into(), ptr_t.into(), ptr_t.into()], false),
             None,
         );
+        // declare ptr @lotus_tls_recv_status(ptr handle, ptr max): a TLS
+        // Stream's read, saying how it ended
+        self.module.add_function(
+            "lotus_tls_recv_status",
+            ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false),
+            None,
+        );
         // declare ptr @lotus_tls_peer_cert_sha256(ptr handle)
         self.module.add_function("lotus_tls_peer_cert_sha256", ptr_t.fn_type(&[ptr_t.into()], false), None);
         // declare ptr @lotus_tls_alpn_selected(ptr handle)
