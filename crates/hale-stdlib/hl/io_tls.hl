@@ -239,9 +239,9 @@ fn __std_io_tls_server_text(o: __StdIoTlsServerOptions) -> String {
     if !__std_io_tls_server_on(o) {
         return "";
     }
-    return "role=server\ncert_file=" + o.cert_file + "\nkey_file=" + o.key_file + "\nclient_ca_file="
-        + o.client_ca_file + "\ngroups=" + o.groups + "\nmin_version=" + o.min_version + "\nalpn=" + o.alpn
-        + "\n";
+    let files = "role=server\ncert_file=" + o.cert_file + "\nkey_file=" + o.key_file;
+    let peers = "\nclient_ca_file=" + o.client_ca_file + "\ngroups=" + o.groups;
+    return files + peers + "\nmin_version=" + o.min_version + "\nalpn=" + o.alpn + "\n";
 }
 
 // The handshake's deadline in nanoseconds, 0 for none.
@@ -275,7 +275,7 @@ fn __std_io_tls_server_refusal(o: __StdIoTlsServerOptions) -> String {
         return "";
     }
     let r = std::io::tls::__accept_opts(
-        __std_io_tls_int8(- 1),
+        __std_io_tls_int8(-1),
         __std_io_tls_int8(0),
         std::bytes::from_string(text)
     );

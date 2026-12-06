@@ -667,7 +667,11 @@ fn __http_strip_framing(block: String, body_len: Int) -> String {
 // last chunk, answers 400 (2026-11-06, downstream handoff: the handler
 // saw the raw chunk framing, or an empty body). The handler sees the
 // de-chunked body under its own `Content-Length`, the chunked framing's
-// headers removed (`__http_strip_framing`).
+// headers removed (`__http_strip_framing`). Over TLS (`tls`, the
+// session the consumer's handshake made) every read and write goes
+// through the session and the Stream's close is the session's; the
+// handler's `req.conn_fd` is -1, and a takeover or a streamed body, which
+// would write the raw fd, is answered 500.
 fn __http_handle_one_conn(
     conn_fd: Int,
     tls: Int,
@@ -844,7 +848,7 @@ fn __http_handle_one_conn(
     // A TLS connection's fd is no handler's to write: bytes written to it
     // would bypass the session. Its `conn_fd` is -1, so a takeover or a
     // streamed body (each writes `req.conn_fd`) reaches nothing.
-    req.conn_fd = if tls >= 0 { - 1 } else { conn_fd };
+    req.conn_fd = if tls >= 0 { -1 } else { conn_fd };
     let resp = h.handle(req);
     if tls >= 0 && (resp.takeover_raw || resp.takeover || resp.streamed) {
         std::http::write_response(s, std::http::Response {
