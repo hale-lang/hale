@@ -21,9 +21,12 @@ fn main() {
     std::io::tls::__upgrade_opts(b, b, b, b);
     std::io::tls::__peer_cert_sha256(b);
     std::io::tls::__alpn_selected(b);
+    // the server's handshake (`ServerOptions`, io_tcp_serve.hl)
+    std::io::tls::__accept_opts(b, b, b);
+    let accepted = std::io::tls::__accept_opts(b, b, b);
     let dialed = std::io::tls::__connect_opts(b, b, b, b);
     let upgraded = std::io::tls::__upgrade_opts(b, b, b, b);
     let sha = std::io::tls::__peer_cert_sha256(b);
     let alpn = std::io::tls::__alpn_selected(b);
-    println(len(dialed) + len(upgraded) + len(sha) + len(alpn));
+    println(len(dialed) + len(upgraded) + len(sha) + len(alpn) + len(accepted));
 }
