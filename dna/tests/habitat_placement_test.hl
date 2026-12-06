@@ -558,6 +558,15 @@ fn main() {
             + dna::run_tool(
                 compose + "\nps\n-a\n--format\n{{.State}} {{.Status}} {{.Ports}}",
             ).stdout
+        // the container's own account when it has stopped: how it
+        // ended, and what sshd and its entrypoint said last
+            + "; its state: "
+            + dna::run_tool(
+                "docker\ninspect\n-f\nexit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} restarts={{.RestartCount}}\n"
+                    + container,
+            ).stdout
+            + "; its last words: "
+            + dna::run_tool(compose + "\nlogs\n--no-color\n--tail\n40\nsshd").stdout
             + "; port " + to_string(port) + " is held by: "
             + dna::run_tool(
                 "sh\n-c\nss -ltnp 2>/dev/null | grep \":$1 \" || true\nsh\n" + to_string(port),
