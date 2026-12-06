@@ -136,14 +136,17 @@ fn vault_seed_local(name: String, value: String) -> String {
 // The record's receipt key, at migration, in the owner's transaction: the
 // vault's entry stands, or is seeded — from HALE_DNA_RECEIPT_KEY, else from
 // the key an older toolchain kept in memory (`memory_keys`), else drawn —
-// and a HALE_DNA_RECEIPT_KEY that is not the vault's is refused, as a
-// key that would leave sealed bodies dark. Then every body an older
-// toolchain sealed inside memory (pgcrypto under `memory_keys`; `seal` =
-// `pgp`) is opened there one last time and sealed again under the vault's
-// key, and the key memory held is deleted: memory holds no key after it.
-// In one transaction with the rest of the migration, so a migration that
-// stops part way changes nothing and the next one starts over; with no
-// old body and no old key it does nothing. "" when done, else why.
+// and a HALE_DNA_RECEIPT_KEY that is not the vault's is refused, as a key
+// that would leave sealed bodies dark. A vault served over HTTP is
+// provisioned out of band: without the entry, a memory with nothing to
+// seal again migrates, and one with old bodies is refused, naming it. Then
+// every body an older toolchain sealed inside memory (pgcrypto under
+// `memory_keys`; `seal` = `pgp`) is opened there one last time and sealed
+// again under the vault's key, and the key memory held is deleted: memory
+// holds no key after it. In one transaction with the rest of the
+// migration, so a migration that stops part way changes nothing and the
+// next one starts over; with no old body and no old key it does nothing.
+// "" when done, else why.
 fn receipt_key_step(c: pq::PgConn, record_id: String) -> String {
     let org = schema_for(record_id);
     let name = receipt_key_vault(org);
@@ -156,6 +159,11 @@ fn receipt_key_step(c: pq::PgConn, record_id: String) -> String {
         return "receipt key: " + held.err.kind + " " + held.err.detail;
     }
     let old = if held.ok { held.data } else { "" };
+    let pending = c.query_one(
+        "SELECT count(*) FROM protected_receipts WHERE sealed AND seal = 'pgp'",
+    );
+    if !pending.ok { return "receipt key: " + pending.err.kind + " " + pending.err.detail; }
+    let total = std::str::parse_int(trim_nl(pending.data)) or 0;
     if std::secret::Credential { vault: name }.ready() {
         if len(given) > 0
             && !std::secret::Credential { vault: name }.matches(std::bytes::from_string(given))
@@ -170,6 +178,12 @@ fn receipt_key_step(c: pq::PgConn, record_id: String) -> String {
         } else {
             vault_provision_local(name)
         };
+        // a vault served over HTTP is provisioned out of band: a memory with
+        // nothing to seal again migrates without it, and a protected body is
+        // refused, naming the entry, until it is there
+        if len(kept) == 0 && std::env::var_exists("HALE_VAULT_ADDR") && total == 0 && !held.ok {
+            return "";
+        }
         if len(kept) == 0 {
             return "the vault holds no receipt key (`" + name + "`) and "
                 + (if std::env::var_exists("HALE_VAULT_ADDR") {
@@ -179,11 +193,6 @@ fn receipt_key_step(c: pq::PgConn, record_id: String) -> String {
                 });
         }
     }
-    let pending = c.query_one(
-        "SELECT count(*) FROM protected_receipts WHERE sealed AND seal = 'pgp'",
-    );
-    if !pending.ok { return "receipt key: " + pending.err.kind + " " + pending.err.detail; }
-    let total = std::str::parse_int(trim_nl(pending.data)) or 0;
     if total > 0 && !held.ok {
         return "memory holds " + to_string(total)
             + " protected bodies sealed under a key it no longer holds (`memory_keys`); they cannot be sealed again";

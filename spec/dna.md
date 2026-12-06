@@ -481,8 +481,9 @@ sync.
   seeded from the owner's `HALE_DNA_RECEIPT_KEY` (sixteen characters at
   least) when given, else from the key an older toolchain kept in
   memory's `memory_keys`, else drawn; a vault served over HTTP
-  (`HALE_VAULT_ADDR`) is provisioned out of band, and the migration
-  names the entry it lacks. A `HALE_DNA_RECEIPT_KEY` that is not the key
+  (`HALE_VAULT_ADDR`) is provisioned out of band: a migration with an
+  older toolchain's key or bodies to seal again refuses until the entry is
+  there, naming it, and one with neither goes on without it. A `HALE_DNA_RECEIPT_KEY` that is not the key
   the vault holds is refused at migration, because bodies sealed under
   the vault's would no longer open under it; the variable never reaches
   memory. `PqProtected` seals a body with XChaCha20-Poly1305
