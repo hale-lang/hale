@@ -225,6 +225,33 @@ fn main() {
         "neither its own (an organism-plane part is no profile): the sentinel",
     );
     std::test::assert_eq_str(dna::services_profiles(""), "", "no choices kept: none handed");
+    // the habitat's SSH pins its post-quantum key exchanges: the ones this
+    // machine's ssh knows, in PQ_KEX's order, and never a classical one
+    let kex = dna::pq_kex();
+    std::test::assert(len(kex) > 0, "this machine's ssh knows a post-quantum key exchange: " + kex);
+    std::test::assert(
+        kex == dna::PQ_KEX || kex == "mlkem768x25519-sha256"
+            || kex == "sntrup761x25519-sha512@openssh.com",
+        "pq_kex names PQ_KEX's exchanges and no other, in its order: " + kex,
+    );
+    let kex_root = dna::scratch_root("provider-kex");
+    let argv = dna::ssh_argv(
+        kex_root,
+        dna::Host {
+            name: "h1",
+            host_key: "ssh-ed25519 AAAA",
+            port: 22,
+            user: "u",
+            address: "h1.lan",
+        },
+        "/k",
+        kex,
+    );
+    std::test::assert(
+        std::str::contains(argv, "\n-o\nKexAlgorithms=" + kex + "\n"),
+        "ssh is handed exactly those exchanges: " + argv,
+    );
+    dna::scratch_done(kex_root);
     std::test::assert_eq_str(
         dna::ssh_reader_env(dna::Render { project: "p", habitat: "home", profiles: "none" }),
         "COMPOSE_PROFILES='none' HALE_DNA_HABITAT_NAME='home' ",

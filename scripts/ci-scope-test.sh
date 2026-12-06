@@ -52,6 +52,8 @@ case_ dna-cli-test false true true  false crates/hale-cli/tests/dna_orgs.rs
 case_ api-gen     false true  true  false crates/hale-cli/src/api_gen/ts_client.rs
 case_ cli-src     false false true  false crates/hale-cli/src/main.rs
 case_ lsp-src     false false true  false crates/hale-lsp/src/lib.rs
+case_ verify-src  false false true  false crates/hale-verify/src/lib.rs
+case_ release-key false false true  false release/pubkey
 case_ cli-test    false false true  false crates/hale-cli/tests/tooling.rs
 case_ hale-test   false false true  false tests/hale/other_test.hl
 

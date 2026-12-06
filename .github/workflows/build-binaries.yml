@@ -1,7 +1,8 @@
 name: build-binaries
 
 # The release tarballs, built once per platform and uploaded as the run's
-# artifacts `hale-<target>` (the tarball and its .sha256): the build half of
+# artifacts `hale-<target>` (the tarball and its .sha256, and the static
+# `hale-verify-<target>` install.sh runs, with its .sha256): the build half of
 # release.yml (a `v*` tag) and of nightly.yml (main, daily), which each
 # publish them their own way. Moved here from release.yml's `build` job;
 # see release.yml for why these three platforms. The Linux binaries link a
@@ -159,6 +160,31 @@ jobs:
           # built — codegen needs it beside the binary to link programs.
           cargo build --release --workspace
 
+      # The verifier every release ships for install.sh (crates/hale-verify):
+      # static on Linux (glibc's static libc; it reads three files and does
+      # nothing else), and on macOS as static as the platform allows, which is
+      # linking the system's libSystem alone. The signer is never built here.
+      - name: Build hale-verify
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eux
+          if [ "$RUNNER_OS" = Linux ]; then
+            RUSTFLAGS="-C target-feature=+crt-static -C strip=symbols" \
+              cargo build --release -p hale-verify --bin hale-verify --target "$TARGET"
+            file "target/$TARGET/release/hale-verify" | grep -E 'statically linked|static-pie linked'
+          else
+            cargo build --release -p hale-verify --bin hale-verify --target "$TARGET"
+            otool -L "target/$TARGET/release/hale-verify"
+            if otool -L "target/$TARGET/release/hale-verify" | tail -n +2 | grep -vE '^[[:space:]]+/usr/lib/'; then
+              echo "hale-verify links a library outside /usr/lib" >&2
+              exit 1
+            fi
+          fi
+          cp "target/$TARGET/release/hale-verify" "hale-verify-$TARGET"
+          "./hale-verify-$TARGET" --version
+          shasum -a 256 "hale-verify-$TARGET" | tee "hale-verify-$TARGET.sha256"
+
       - name: Vendor libunwind (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -269,4 +295,6 @@ jobs:
           path: |
             ${{ steps.package.outputs.tarball }}
             ${{ steps.package.outputs.tarball }}.sha256
+            hale-verify-${{ matrix.target }}
+            hale-verify-${{ matrix.target }}.sha256
           if-no-files-found: error

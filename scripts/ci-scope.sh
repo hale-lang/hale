@@ -71,9 +71,10 @@ dna_suite='^crates/hale-cli/tests/(dna_native_suite\.rs|support/|fixtures/)'
 # builds and embeds, and stays a DNA path.
 face='^dna/face/(web|tests)/|^dna/face/[^/]*\.md$|^dna/face/package(-lock)?\.json$'
 # Paths that run the cli jobs on a pull request (as does any DNA path):
-# hale-cli and the crates only it builds, the in-language suite the cli
-# jobs run (tests/hale), and the workspace manifests.
-cli='^crates/(hale-cli|hale-lsp|hale-frontend|hale-ts-shim)/|^tests/hale/|^Cargo\.(toml|lock)$'
+# hale-cli and the crates only it builds, the release key it builds in
+# (release/pubkey), the in-language suite the cli jobs run (tests/hale),
+# and the workspace manifests.
+cli='^crates/(hale-cli|hale-lsp|hale-frontend|hale-ts-shim|hale-verify)/|^release/pubkey$|^tests/hale/|^Cargo\.(toml|lock)$'
 
 nonassets=$(printf '%s\n' "$changed" | grep -cvE "$assets" || true)
 nonprose=$(printf '%s\n' "$changed" | grep -cvE "$prose" || true)

@@ -1974,6 +1974,61 @@ names no binaries, so there is no binary attestation: whether a
 running process is the binary its seed builds is runtime territory
 (sent/delivered observation), and the rows never claim otherwise.
 
+## Release signatures
+
+A Hale release is signed — every one made once the release key exists
+(`release/pubkey` committed) — so what installs a toolchain checks it
+came from the release key before anything is unpacked. Like a fleet
+signature it certifies **provenance and integrity, never behavior**.
+
+- **Scheme.** ML-DSA-65 (FIPS 204), pure, hedged, under the context
+  string `hale release v1` — the vendored PQClean implementation the
+  runtime's `std::crypto::mldsa` links, so a Hale program verifies a
+  release signature with `std::crypto::mldsa::verify(std::crypto::mldsa::ParamSet::D65, pk,
+  bytes, std::bytes::from_string("hale release v1"), sig)`.
+- **What is signed.** Every asset's **exact bytes**: each toolchain
+  archive `hale-<tag>-<target>.tar.gz`, each `.sha256` file, each
+  `hale-verify-<target>` and its `.sha256`, and the published image's
+  manifest-list digest as the file `hale-<tag>-image.digest` (the bytes
+  `sha256:<hex>`, no newline, as the registry reports it for the tag).
+  A nightly's assets the same way.
+- **Signature file.** `<asset>.sig` beside the asset, one line,
+  `mldsa65:<6618 hex>` (the 3309-byte signature) and a newline; any other
+  prefix is a refusal.
+- **Keys.** The public key is `release/pubkey` in the repository, an SPKI
+  PEM (`id-ml-dsa-65`, the 1952-byte key), shipped with every release as
+  `hale-release-pubkey.pem` and served at
+  `https://hale-lang.org/release/pubkey`. The private key is a PKCS#8 PEM
+  in RFC 9881's seed form (the format `hale fleet keygen` writes), held
+  only in the repository secret `RELEASE_MLDSA65_KEY`. A key id is the
+  first 8 bytes of SHA-256 over the SPKI DER, hex.
+- **Signing.** CI signs (`scripts/release-sign.sh`): the release job of
+  `release.yml` and the publish job of `nightly.yml` sign every asset;
+  the image build stages the manifest list under a tag of its run's own,
+  signs that digest, and only then puts exactly that list under the
+  public tags (`scripts/image-publish.sh`), so a signing failure moves no
+  public tag. Before `release/pubkey`
+  exists nothing is signed, with a notice; once it does, a tag or a
+  nightly whose run lacks the secret fails before anything is published,
+  and a secret that is not `release/pubkey`'s key fails the same way.
+- **Verifying.** `hale-verify <pubkey> <file> <sig>` (crates/hale-verify,
+  a static binary each release ships per target) exits 0 with one line
+  when the signature holds; 1 when it does not; 2 on usage; 3 when a
+  file cannot be read; 4 when the key or the signature is not the
+  format's. The toolchain links the same verifier: a `hale` built with
+  `release/pubkey` present carries the key, and the hosted toolchain
+  download (`spec/habitat.md`, Its toolchain) and the published-image
+  pull check against it (the image's digest before any of it runs, then
+  run and tagged by that digest), refusing an unverifiable or unsigned release; a
+  `hale` built before the key existed carries none and checks sha256
+  alone, saying so. `install.sh` carries the key and the sha256 of each
+  target's `hale-verify` from one release it names, holds the downloaded
+  verifier to that sha256, and checks the archive's `.sig` with it.
+- **Releases before signing.** They carry no `.sig`. A checker that
+  holds the key refuses them unless `HALE_ALLOW_UNSIGNED_TOOLCHAIN=1`,
+  when it installs against the sha256 alone and says so; a `.sig` that is
+  there and does not verify is refused whatever that says.
+
 ## Secrets — confine, classify, claim (GH #436)
 
 Hale's answer to secrets is not an analysis. It is the ownership

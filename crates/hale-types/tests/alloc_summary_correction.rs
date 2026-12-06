@@ -895,7 +895,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
-            ("once-per-invocation -> per-iteration-reclaim", 293),
+            ("once-per-invocation -> per-iteration-reclaim", 294),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
         ],
         &[
@@ -1173,7 +1173,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 87),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3180),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3185),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1699,6 +1699,10 @@ fn verdict_changes() {
             "__lib_dna__core___ssh_provider__habitat_public_key StringConcat #2 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__habitat_ssh_dir StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__host_facts StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___ssh_provider__pq_kex StringConcat #4 InUnboundedLoop",
+            "__lib_dna__core___ssh_provider__pq_kex StringConcat #5 InUnboundedLoop",
+            "__lib_dna__core___ssh_provider__pq_kex StringConcat #6 InUnboundedLoop",
+            "__lib_dna__core___ssh_provider__pq_kex StringConcat #7 InUnboundedLoop",
             "__lib_dna__core___ssh_provider__ssh_argv StringConcat #7 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__ssh_compose StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___ssh_provider__ssh_compose StringConcat #2 InUnboundedLoop",
@@ -1709,6 +1713,7 @@ fn verdict_changes() {
             "__lib_dna__core___ssh_provider__ssh_render_dir StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__ssh_run StructLit(\"__lib_dna__core___workspace__RunResult\") #1 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__ssh_run StructLit(\"__lib_dna__core___workspace__RunResult\") #2 InvokedUnboundedly",
+            "__lib_dna__core___ssh_provider__ssh_run StructLit(\"__lib_dna__core___workspace__RunResult\") #3 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__ssh_stage_reader_vault StringConcat #11 InUnboundedLoop",
             "__lib_dna__core___ssh_provider__ssh_stage_reader_vault StringConcat #12 InUnboundedLoop",
             "__lib_dna__core___ssh_provider__ssh_stage_reader_vault StringConcat #13 InUnboundedLoop",

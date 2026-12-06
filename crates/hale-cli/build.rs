@@ -344,6 +344,24 @@ fn stale_src_hash(workspace_root: &PathBuf) {
     println!("cargo:rustc-env=HALE_STALE_ROOT={}", workspace_root.display());
 }
 
+/// The release public key the toolchain checks a downloaded release
+/// against (`dna/release.rs`): `release/pubkey` (SPKI PEM) when the
+/// repository holds one, built in whole; `None` before the key exists.
+/// Generates OUT_DIR/release_pubkey.rs. The directory is watched, not the
+/// file, so its absence does not rerun this script on every build.
+fn release_pubkey(root: &Path) {
+    let dir = root.join("release");
+    let key = dir.join("pubkey");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let body = if key.is_file() {
+        format!("Some(include_bytes!({:?}))", key.canonicalize().unwrap().display().to_string())
+    } else {
+        "None".to_string()
+    };
+    let out = format!("/// `release/pubkey` at build time, or `None`.\npub(crate) const RELEASE_PUBKEY: Option<&[u8]> = {body};\n");
+    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("release_pubkey.rs"), out).unwrap();
+}
+
 /// Fleet signatures' ML-DSA-65 (`src/sign.rs`): PQClean's `ml-dsa-65`
 /// `clean` units and its Keccak, vendored for the runtime under
 /// `hale-codegen/runtime/third_party/pqclean`, compiled with the glue
@@ -444,10 +462,12 @@ fn main() {
         println!("cargo:rustc-env=HALE_STALE_ROOT=");
         println!("cargo:rustc-env=HALE_TOOLCHAIN_SHA256=");
         println!("cargo:rustc-env=HALE_HABITAT_PIN=");
+        release_pubkey(Path::new(&manifest_dir));
         return;
     };
     toolchain_digest(root);
     stale_src_hash(root);
+    release_pubkey(root);
     println!("cargo:rerun-if-changed={}", root.join("Dockerfile").display());
     println!("cargo:rerun-if-changed={}", root.join("hale.pin").display());
     // the pin is HEAD's commit: rerun when HEAD moves, or the habitat image
