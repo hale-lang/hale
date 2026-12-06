@@ -332,8 +332,8 @@ fn own_scope_let_block_scope_test() {
             // framing fns in `crypto.hl`)
             changed_lines(&stable_dump(&old.render()), &stable_dump(&now.render())),
             [
-                "- # 555 fns, 32 entry points, 132 invoked-unboundedly",
-                "+ # 555 fns, 32 entry points, 131 invoked-unboundedly",
+                "- # 556 fns, 32 entry points, 133 invoked-unboundedly",
+                "+ # 556 fns, 32 entry points, 132 invoked-unboundedly",
                 "- call  count loop_depth=0 result=local",
                 "+ call  <unresolved: count> loop_depth=0 result=local",
                 "- call  count loop_depth=0 result=local",
@@ -506,7 +506,7 @@ fn pinned_unreached(target: &str, invoked: (usize, usize), own: &[&str], leaks: 
 fn reached_unowned_literal_positions() {
     pinned_unreached(
         "crates/hale-codegen/tests/fixtures/examples/90-unowned-literal-positions",
-        (133, 0),
+        (134, 0),
         &["Provider::submit", "Server::handle"],
         &["Provider::submit CollectionInsert(\"vec\") #1 InvokedUnboundedly"],
         &[
@@ -526,7 +526,7 @@ fn reached_unowned_literal_positions() {
 fn reached_oidc() {
     pinned_unreached(
         "dna/oidc",
-        (161, 13),
+        (162, 13),
         &[
             "b64",
             "decode",
@@ -623,7 +623,7 @@ fn reached_oidc() {
 fn reached_is_route_test() {
     pinned_unreached(
         "tests/hale/is_route_test.hl",
-        (135, 6),
+        (136, 6),
         &["Api::handle", "Api::list", "Api::rename", "Api::show"],
         &["Api::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly"],
         &[
@@ -1484,7 +1484,7 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // could not be written, and replacing itself whole
                 // GH #2274: HostAuthority's one site moved here from
                 // dna/organization_runtime
-                "dna__core: 643",
+                "dna__core: 644",
                 "dna__core__pond__pq: 16",
                 "dna__core__pond__realtime__nats: 2",
                 // GH #2094: 6 fewer in the host, the sites its free fns'
@@ -1506,7 +1506,7 @@ fn startable_only_the_verb_program_runs_to_exit() {
 fn reached_dot_variant_patterns_test() {
     pinned_unreached(
         "tests/hale/dot_variant_patterns_test.hl",
-        (131, 0),
+        (132, 0),
         &[],
         &["__http_fn_unset StructLit(\"std::http::Response\") #1 InvokedUnboundedly"],
         &[],
@@ -1520,7 +1520,7 @@ fn reached_dot_variant_patterns_test() {
 fn reached_codegen_gaps_test() {
     pinned_unreached(
         "tests/hale/codegen_gaps_test.hl",
-        (131, 0),
+        (132, 0),
         &[],
         &["__http_fn_unset StructLit(\"std::http::Response\") #1 InvokedUnboundedly"],
         &[],

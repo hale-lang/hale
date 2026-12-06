@@ -126,6 +126,10 @@ fn host_command(verb: &str, dir: &Path) -> Result<(Command, PathBuf), String> {
         // outside `run`/`dev` (the review's second round, finding 2).
         .env("HALE_DNA_GENOME", &root)
         .env("HALE_DNA_TOOLCHAIN", TOOLCHAIN);
+    // the habitat's forge speaks HTTPS: every git the host runs (a push, a
+    // clone, a leg's) verifies it against the habitat's CA, and reads a
+    // remote recorded before as its https address
+    cmd.envs(habitat::tls::forge_git_env(Path::new(&local_habitat_dir())));
     // GH #1590: the record is memory's; a verb given no role's DSN reads
     // and writes it as the head this clone migrated
     let named = |k: &str| std::env::var(k).map(|v| !v.is_empty()).unwrap_or(false);

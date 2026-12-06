@@ -170,7 +170,9 @@ fn allocation_of_row(entity: String, body: String) -> dna::Allocation {
         host: std::json::find_string_field(body, "host"),
         project: std::json::find_string_field(body, "project"),
         service: std::json::find_string_field(body, "service"),
-        address: std::json::find_string_field(body, "address"),
+        // the habitat's forge as it is reached now (https; a row recorded
+        // before it spoke it is read as such)
+        address: dna::forgejo_address_now(std::json::find_string_field(body, "address")),
         placed: true,
     };
 }

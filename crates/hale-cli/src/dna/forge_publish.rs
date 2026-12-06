@@ -93,7 +93,11 @@ pub(super) fn cmd(args: &[String]) -> ExitCode {
         let vault = crate::dna::vault_local_dir().ok_or("the vault is served over HTTP (HALE_VAULT_ADDR): a publish reads its tokens from the habitat's own vault alone")?;
         let read = |slot: &str| std::fs::read_to_string(vault.join(slot)).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
         let loopback = std::env::var("HALE_DNA_LOOPBACK_HOST").ok();
-        let (internal, github) = ends_from(&rows, &organism, &child[..12], &read, loopback.as_deref())?;
+        // the forge's address as it is reached now (https, a row recorded
+        // before it spoke it read as such)
+        let habitat = PathBuf::from(crate::dna::local_habitat_dir());
+        let now = |a: &str| super::super::tls::forge_address_now(&habitat, a);
+        let (internal, github) = ends_from(&rows, &organism, &child[..12], &read, loopback.as_deref(), &now)?;
         let date = today();
         let branch = branch.unwrap_or_else(|| format!("sync/{date}"));
         publish(&internal, &github, &branch, &date, dry_run)
@@ -134,7 +138,7 @@ struct GitHub {
 /// Forgejo's recorded address is dialled as `dna::reach_url` dials it: its
 /// loopback host at `loopback` when one is named (`HALE_DNA_LOOPBACK_HOST`,
 /// set on a run in the toolchain image on a Mac).
-fn ends_from(rows: &[serde_json::Value], organism: &str, key: &str, token: &dyn Fn(&str) -> Option<String>, loopback: Option<&str>) -> Result<(Internal, GitHub), String> {
+fn ends_from(rows: &[serde_json::Value], organism: &str, key: &str, token: &dyn Fn(&str) -> Option<String>, loopback: Option<&str>, forge_now: &dyn Fn(&str) -> String) -> Result<(Internal, GitHub), String> {
     let forge = latest(rows, "habitat.allocated").remove(&format!("{key}/forge")).unwrap_or_default();
     let field = |b: &serde_json::Value, k: &str| b[k].as_str().unwrap_or("").to_string();
     let (provider, address, repo, slot) = (field(&forge, "provider"), field(&forge, "address"), field(&forge, "repo"), field(&forge, "key_vault"));
@@ -155,7 +159,7 @@ fn ends_from(rows: &[serde_json::Value], organism: &str, key: &str, token: &dyn 
         return Err(format!("the vault holds no token in the slot `{slot}`, {organism}'s own at the habitat's Forgejo: nothing was pushed"));
     };
     let user = repo.split('/').next().unwrap_or("").to_string();
-    let address = reach_url(address.trim_end_matches('/'), loopback);
+    let address = reach_url(forge_now(address.trim_end_matches('/')).as_str(), loopback);
     let address = address.as_str();
     Ok((
         Internal { git_url: format!("{address}/{repo}.git"), api: format!("{address}/api/v1"), repo, user, token: internal_token },
@@ -439,6 +443,11 @@ fn message(body: &str) -> String {
 /// no command line.
 fn api(method: &str, url: &str, auth: &str, body: Option<&str>) -> Result<(u16, String), String> {
     let mut config = format!("header = \"{}\"\n", config_quoted(auth));
+    // the habitat's forge is verified against the habitat's CA, that URL
+    // alone
+    if let Some(ca) = super::super::tls::forge_ca_for(Path::new(&crate::dna::local_habitat_dir()), url) {
+        config.push_str(&format!("cacert = \"{}\"\n", config_quoted(&ca.display().to_string())));
+    }
     if let Some(b) = body {
         config.push_str("header = \"Content-Type: application/json\"\n");
         config.push_str(&format!("data-binary = \"{}\"\n", config_quoted(b)));
@@ -495,6 +504,8 @@ fn git(dir: &Path, auth: Option<(&str, &str)>, args: &[&str]) -> Result<String, 
 fn git_command(dir: &Path, auth: Option<(&str, &str)>, args: &[&str]) -> Command {
     let mut c = Command::new("git");
     c.arg("--git-dir").arg(dir).env("GIT_TERMINAL_PROMPT", "0").env_remove(TOKEN_ENV).stdin(Stdio::null());
+    // the habitat's forge over HTTPS, verified against the habitat's CA
+    c.envs(super::super::tls::forge_git_env(Path::new(&crate::dna::local_habitat_dir())));
     if let Some((user, token)) = auth {
         c.args(["-c", "credential.helper=", "-c", &format!("credential.helper=!f() {{ echo username={user}; echo \"password=${TOKEN_ENV}\"; }}; f")]).env(TOKEN_ENV, token);
     }
@@ -622,7 +633,7 @@ mod tests {
         let all = |slot: &str| Some(format!("token-of-{slot}"));
         let none = |_: &str| None;
         let only_forgejo = |slot: &str| (slot != "forge-token").then(|| "t".to_string());
-        let refused = |rows: &[serde_json::Value], token: &dyn Fn(&str) -> Option<String>| ends_from(rows, "shop", key, token, None).err().unwrap_or_default();
+        let refused = |rows: &[serde_json::Value], token: &dyn Fn(&str) -> Option<String>| ends_from(rows, "shop", key, token, None, &|a| a.to_string()).err().unwrap_or_default();
 
         let github_forge = row("habitat.allocated", &format!("{key}/forge"), serde_json::json!({ "provider": "github", "repo": "acme/shop" }));
         assert!(refused(&[github_forge, target.clone()], &all).contains("`shop` has no Forgejo allocation (its forge is github)"));
@@ -635,12 +646,12 @@ mod tests {
         assert!(e.contains("no GitHub token in the slot `forge-token`") && e.contains("hale dna secret set FORGE_TOKEN"), "{e}");
         assert!(refused(&[forgejo.clone(), target.clone()], &none).contains("GitHub token"), "GitHub's token is asked first");
 
-        let (i, g) = ends_from(&[forgejo.clone(), target.clone()], "shop", key, &all, None).unwrap();
+        let (i, g) = ends_from(&[forgejo.clone(), target.clone()], "shop", key, &all, None, &|a| a.to_string()).unwrap();
         assert_eq!((i.git_url.as_str(), i.api.as_str(), i.user.as_str(), i.token.as_str()), ("http://127.0.0.1:16001/shop-0123456789ab/shop.git", "http://127.0.0.1:16001/api/v1", "shop-0123456789ab", "token-of-forgejo-0123456789ab"));
         assert_eq!((g.git_url.as_str(), g.api.as_str(), g.repo.as_str(), g.token.as_str()), ("https://github.com/acme/shop.git", "https://api.github.com", "acme/shop", "token-of-forge-token"));
         // in the toolchain image on a Mac, the Forgejo on the machine's
         // loopback is dialled where that loopback is
-        let (i, g) = ends_from(&[forgejo, target], "shop", key, &all, Some("host.docker.internal")).unwrap();
+        let (i, g) = ends_from(&[forgejo, target], "shop", key, &all, Some("host.docker.internal"), &|a| a.to_string()).unwrap();
         assert_eq!((i.git_url.as_str(), i.api.as_str()), ("http://host.docker.internal:16001/shop-0123456789ab/shop.git", "http://host.docker.internal:16001/api/v1"));
         assert_eq!(g.git_url, "https://github.com/acme/shop.git", "GitHub is no loopback");
     }
