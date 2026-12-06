@@ -43,6 +43,86 @@ test.describe('knowledge loads beside the other screens', () => {
   });
 });
 
+// Reads held back to land in a chosen order (GH #2305 review).
+function holder(page, pattern, when = () => true) {
+  let release; const held = new Promise(r => { release = r; });
+  const seen = [];
+  page.route(pattern, async route => {
+    if (!when(new URL(route.request().url()))) return route.continue();
+    seen.push(route.request().url());
+    await held;
+    await route.continue();
+  });
+  return { release, seen };
+}
+
+test.describe('late reads on the Knowledge screen', () => {
+  test.use({ knowledge: true, toyOrg: true, composed: true });
+
+  test('an entry opened by link reads its text once, and what is typed outlives the reads after it', async ({ page, service }) => {
+    const text = holder(page, '**/dna/knowledge/nodes?**', u => u.searchParams.has('id'));
+    const practices = holder(page, '**/dna/practices?**');
+    // the head's calls are held until the text read is out
+    const calls = holder(page, '**/commands', () => true);
+    let indexAsked = false;
+    page.on('request', r => { if ((r.postData() || '').includes('"Index"')) indexAsked = true; });
+    await page.goto(service.url('knowledge', { id: service.knowledge }));
+    const node = page.getByRole('region', { name: 'Node' });
+    await expect(node).toContainText('reading the whole text…');
+    await expect.poll(() => text.seen.length).toBe(1);
+    // the calls land while the text is out (the reads after them start): the
+    // screen is drawn again, and asks for the text no second time
+    calls.release();
+    await expect.poll(() => indexAsked, { timeout: 30_000 }).toBe(true);
+    await page.waitForTimeout(300);
+    expect(text.seen.length).toBe(1);
+    text.release();
+    await expect(node).not.toContainText('reading the whole text…');
+    await expect(node.locator('p.text')).toHaveText(service.text);
+    const why = node.getByPlaceholder('why it goes, in a line');
+    await why.fill('kept while the rest lands');
+    practices.release();
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some(r => r.name.includes('/dna/practices?')));
+    await page.waitForTimeout(500);
+    await expect(why).toHaveValue('kept while the rest lands');
+    expect(text.seen.length).toBe(1);
+  });
+
+  test('entered by link, the header gains the organization when the index lands', async ({ page, service }) => {
+    // the index, held back, answers with the organization's name
+    let release; const held = new Promise(r => { release = r; });
+    await page.route('**/commands', async route => {
+      if (!(route.request().postData() || '').includes('"Index"')) return route.continue();
+      await held;
+      const answer = await route.fetch();
+      const body = await answer.json();
+      await route.fulfill({ response: answer, json: { ...body, name: 'Toy Works' } });
+    });
+    const index = { release };
+    await page.goto(service.url('knowledge', { id: service.knowledge }));
+    const node = page.getByRole('region', { name: 'Node' });
+    await expect(node.getByRole('heading', { name: service.name, exact: true })).toBeVisible();
+    await expect(page.locator('#horizon .org')).toContainText('record ');
+    index.release();
+    await expect(page.locator('#horizon .org')).toHaveText('Toy Works', { timeout: 30_000 });
+  });
+
+  test('a knowledge write keeps its receipt on the screen it settles on', async ({ page, service }) => {
+    await page.goto(service.url('knowledge', { id: service.knowledge }));
+    const node = page.getByRole('region', { name: 'Node' });
+    const why = node.getByPlaceholder('why it goes, in a line');
+    await expect(why).toBeVisible({ timeout: 30_000 });
+    await why.fill('superseded by the handbook');
+    await node.getByRole('button', { name: 'Submit removal for approval' }).click();
+    const receipt = page.locator('.receipt').filter({ hasNotText: 'submitting…' });
+    await expect(receipt.first()).toBeVisible({ timeout: 30_000 });
+    // the reload after the write lands, knowledge last: the receipt stays
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(500);
+    await expect(receipt.first()).toBeVisible();
+  });
+});
+
 // The saturated case: ~300 nodes of 4–8 KB text, as a grafted organization
 // holds. Knowledge is the page's first read after its capabilities, and the
 // list is drawn within 2 s of the page asking for it (the head's summary read

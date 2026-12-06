@@ -182,13 +182,18 @@ async function loadAll(first = false) {
   S.reads = caps.data.reads || {};
   // first in line: the head answers one request at a time, and knowledge
   // needs only the application and its reads
-  const knowledge = loadKnowledge();
+  const knowledge = loadKnowledge(first);
   if (first) {
     S.calls = new Set();
     S.reading = true;
     const done = () => {
       S.reading = false;
-      if (S.drawn && S.route && READING_VIEWS.includes(S.route.tab)) render();
+      if (!S.drawn || !S.route) return;
+      // Knowledge, drawn before them, takes the review links and the
+      // organization's name from these reads: it is drawn again unless
+      // something is being typed there, and the shell is current either way
+      if (READING_VIEWS.includes(S.route.tab) || (S.route.tab === "knowledge" && !S.typing)) render();
+      else renderShell();
     };
     readTheRest().then(done, done);
     return;
@@ -199,8 +204,9 @@ async function loadAll(first = false) {
 // The calls the head offers, then every read but knowledge's.
 async function readTheRest() {
   S.calls = await describe(S.app);
-  // Knowledge, drawn before the calls were known, gains its forms
-  if (S.reading && S.drawn && S.route && S.route.tab === "knowledge" && !S.knowledgeLoading) render();
+  // Knowledge, drawn before the calls were known, gains its forms (unless
+  // something is being typed there; it gains them when the rest lands)
+  if (S.reading && S.drawn && S.route && S.route.tab === "knowledge" && !S.knowledgeLoading && !S.typing) render();
   const jobs = [
     command(S.app, "Index", { limit: 200 }).then(x => { S.index = x; }, e => { S.errors.index = e; }),
     // the org chart row; a head without it answers a malformed-call
@@ -227,15 +233,16 @@ const READING_VIEWS = ["org", "board", "hats", "record"];
 // Knowledge is the largest read and on the first load no other screen waits
 // for it: it lands on its own and fills in the Knowledge screen if that is
 // what is shown. A newer load supersedes an older one still in flight.
-function loadKnowledge() {
+function loadKnowledge(first) {
   const mine = S.knowledgeLoad = {};
   S.knowledgeLoading = true;
   const land = () => {
     if (S.knowledgeLoad !== mine) return;
     S.knowledgeLoading = false;
-    // the Knowledge screen draws it; a chart without the head's org read
-    // takes each position's mandate from it
-    if (S.drawn && S.route && (S.route.tab === "knowledge" || (S.route.tab === "org" && !S.org))) render();
+    // on the first load the Knowledge screen draws it (a chart without the
+    // head's org read takes each position's mandate from it); a load after a
+    // write draws once, when it is done, with the write's receipt
+    if (first && S.drawn && S.route && (S.route.tab === "knowledge" || (S.route.tab === "org" && !S.org))) render();
   };
   return readAllKnowledge().then(x => { if (S.knowledgeLoad === mine) { S.knowledge = x; S.errors.knowledge = null; } land(); },
     e => { if (S.knowledgeLoad === mine) S.errors.knowledge = e; land(); });
@@ -296,6 +303,22 @@ async function readKnowledgePages(shape) {
     cursor = r.data.page.next_cursor;
   }
   return items;
+}
+
+// One read of a listed node's whole text, however often it is drawn while
+// the read is out: when it answers, the screen is drawn again if that node,
+// from the list still shown, is the one open. A failed read may be retried.
+const textReads = new WeakMap();
+function nodeText(node) {
+  let pending = textReads.get(node);
+  if (!pending) {
+    pending = readNodeText(node);
+    textReads.set(node, pending);
+    pending.then(() => {
+      if (S.route.tab === "knowledge" && S.route.id === node.id && (S.knowledge || []).includes(node)) render();
+    }, () => { textReads.delete(node); });
+  }
+  return pending;
 }
 
 // One node with its whole text (`nodes?id=`), merged into the listed node.
@@ -1720,8 +1743,7 @@ function renderKnowledge(main) {
   } else if (typeof node.text !== "string") {
     // the list carries a summary: the whole text is read when it is opened
     page.append(nodePage(node), el("p", { class: "note", role: "status" }, "reading the whole text…"));
-    readNodeText(node).then(() => { if (S.route.tab === "knowledge" && S.route.id === node.id) render(); },
-      e => { page.append(stateCard("unavailable", "the text could not be read: " + errorText(e))); });
+    nodeText(node).then(() => {}, e => { page.append(stateCard("unavailable", "the text could not be read: " + errorText(e))); });
   } else {
     page.append(nodePage(node));
     readNodeRelations(node.id).then(rel => page.append(relations(node, rel)));
@@ -1920,6 +1942,7 @@ function renderShell() {
 }
 
 function render() {
+  S.typing = false;
   S.route = readRoute();
   renderShell();
   const main = $("main");
@@ -1953,4 +1976,6 @@ async function boot() {
 }
 
 addEventListener("hashchange", render);
+// something typed on the screen: a late read does not draw over it
+$("main").addEventListener("input", ev => { if (ev.target.type !== "search") S.typing = true; });
 boot();
