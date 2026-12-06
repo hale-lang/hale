@@ -996,7 +996,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5937,
+        5936,
         139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1010,6 +1010,7 @@ fn verdict_changes() {
             "__lib_dna__core___codebases__codebase_names",
             "__lib_dna__core___decision__decision_line",
             "__lib_dna__core___declared_secrets__vault_minted_add",
+            "__lib_dna__core___exchange__admit_line",
             "__lib_dna__core___exchange__envelope_of",
             "__lib_dna__core___exchange__key_answers_pin",
             "__lib_dna__core___exchange__peer_key_after",
@@ -1167,9 +1168,9 @@ fn verdict_changes() {
             "__lib_iris__process_identity___main__Identity::start_ticks",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 80),
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 82),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3158),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3157),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1352,6 +1353,8 @@ fn verdict_changes() {
             "__lib_dna__core___declared_secrets__vault_minted_path StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__vault_minted_write StringConcat #2 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__vault_minted_write StringConcat #6 InvokedUnboundedly",
+            "__lib_dna__core___exchange__admit_line StructLit(\"__lib_dna__core___exchange__Admitted\") #1 InvokedUnboundedly",
+            "__lib_dna__core___exchange__admit_line StructLit(\"__lib_dna__core___exchange__Admitted\") #2 InvokedUnboundedly",
             "__lib_dna__core___exchange__envelope_of StructLit(\"__lib_dna__core___exchange__Envelope\") #1 InvokedUnboundedly",
             "__lib_dna__core___exchange__exchange_key_vault StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___exchange__hex_bytes BytesLit #1 InvokedUnboundedly",
@@ -1765,9 +1768,9 @@ fn verdict_changes() {
             "__lib_dna__core__pond__pq___pq__PgConn::query_one StructLit(\"db::Row\") #3 InvokedUnboundedly",
             "__lib_dna__core__pond__realtime__nats___client__NatsClient::fail_with StructLit(\"__lib_dna__core__pond__realtime__nats___types__NatsError\") #1 InvokedUnboundedly",
             "__lib_dna__core__pond__realtime__nats___jetstream__js_error_of StringConcat #1 InvokedUnboundedly",
-            "__lib_dna__host___connections__admission_refusal StringConcat #1 InvokedUnboundedly",
-            "__lib_dna__host___connections__admission_refusal StringConcat #5 InvokedUnboundedly",
-            "__lib_dna__host___connections__admission_refusal StringConcat #8 InvokedUnboundedly",
+            "__lib_dna__host___connections__admission_refusal_under StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__host___connections__admission_refusal_under StringConcat #5 InvokedUnboundedly",
+            "__lib_dna__host___connections__admission_refusal_under StringConcat #8 InvokedUnboundedly",
             "__lib_dna__host___connections__connection_names StringConcat #1 InUnboundedLoop",
             "__lib_dna__host___connections__connection_names StringConcat #2 InUnboundedLoop",
             "__lib_dna__host___connections__connection_names StringConcat #3 InUnboundedLoop",
@@ -1865,7 +1868,6 @@ fn verdict_changes() {
             "__lib_dna__host___connections__handoff_sync_verb StringConcat #7 InUnboundedLoop",
             "__lib_dna__host___connections__handoff_sync_verb StringConcat #8 InUnboundedLoop",
             "__lib_dna__host___connections__handoff_sync_verb StringConcat #9 InUnboundedLoop",
-            "__lib_dna__host___connections__handoff_sync_verb StructLit(\"__lib_dna__host___connections__Connection\") #1 InUnboundedLoop",
             "__lib_dna__host___connections__handoff_sync_verb StructLit(\"std::json::Builder\") #1 InUnboundedLoop",
             "__lib_dna__host___forge_github__FileForge::name StringConcat #1 InvokedUnboundedly",
             "__lib_dna__host___forge_github__FileForge::open_review StringConcat #10 InvokedUnboundedly",
@@ -2876,7 +2878,7 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5608,
+        5607,
         139,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -2890,6 +2892,7 @@ fn verdict_changes() {
             "__lib_dna__core___codebases__codebase_names",
             "__lib_dna__core___decision__decision_line",
             "__lib_dna__core___declared_secrets__vault_minted_add",
+            "__lib_dna__core___exchange__admit_line",
             "__lib_dna__core___exchange__envelope_of",
             "__lib_dna__core___exchange__key_answers_pin",
             "__lib_dna__core___exchange__peer_key_after",
@@ -3048,7 +3051,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 5),
-            ("once-per-invocation -> per-iteration-reclaim", 175),
+            ("once-per-invocation -> per-iteration-reclaim", 177),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
         &[
