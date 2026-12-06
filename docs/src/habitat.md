@@ -70,7 +70,7 @@ postgres://dna@127.0.0.1:17123/dna?sslmode=verify-full&sslrootcert=~/.local/shar
 tls://127.0.0.1:18456?ca=~/.local/share/hale/habitat/local/tls/ca.pem
 ```
 
-An organism's own services that use the habitat's database or broker get the CA mounted at `/etc/hale/ca.d/ca.pem` (`HALE_DNA_TLS_CA`), and `SSL_CERT_DIR` adds it to their system's trust, so an OpenSSL or Go client of theirs verifies the servers without being changed. A memory allocation made before the habitat had TLS stays on its Postgres 16 (its data cannot cross a major version without a dump): it speaks TLS 1.3 too, but over P-256, since Postgres 16 cannot offer the hybrid group. The forge, the head and the face move to TLS next.
+An organism's own services that use the habitat's database or broker get the CA mounted at `/etc/hale/ca.d/ca.pem` (`HALE_DNA_TLS_CA`), and `SSL_CERT_DIR` adds it to their system's trust, so an OpenSSL or Go client of theirs verifies the servers without being changed. A heart on the habitat's own machine (its migration at graft, `hale dna dev`, or one you start from `hale habitat handover`) is handed the same as that machine sees it: `HALE_DNA_TLS_CA=<habitat>/tls/ca.pem` and `SSL_CERT_DIR=/etc/ssl/certs:<habitat>/tls/ca.d`; pass both on with the `HALE_DNA_*` lines. A memory allocation made before the habitat had TLS stays on its Postgres 16 (its data cannot cross a major version without a dump): it speaks TLS 1.3 too, but over P-256, since Postgres 16 cannot offer the hybrid group. The forge, the head and the face move to TLS next.
 
 ---
 

@@ -2284,8 +2284,18 @@ directory mounted at `/etc/hale/ca.d` and `SSL_CERT_DIR=/etc/ssl/certs:/etc/hale
 which adds the habitat's CA to the system's for OpenSSL and Go without
 replacing the system's bundle, so a client of theirs verifies the servers
 unchanged; the file itself is `HALE_DNA_TLS_CA` (`/etc/hale/ca.d/ca.pem`),
-their DSN's `sslrootcert`. An operator's backends (`--backends operator`)
-are the operator's own, their DSN and URL as given.
+their DSN's `sslrootcert`. A heart that runs on the habitat's machine
+itself (a heart migration the graft runs, a heart `hale dna dev` runs, one
+a person starts from `hale habitat handover`) is handed the same through its
+handover, as this machine sees it: its DSN's `sslrootcert` is
+`<habitat>/tls/ca.pem`, `HALE_DNA_TLS_CA` names that file, and
+`SSL_CERT_DIR` is the directories the environment already names (else
+`/etc/ssl/certs`) followed by `<habitat>/tls/ca.d`. A URL handed to a
+heart's own client never carries the habitat's `?ca=`, which only pond's
+client reads: `HALE_DNA_BROKER_URL`, `HALE_DNA_BROKER_NODE_URL` and the
+attached application's `HALE_DNA_NATS_URL_APP` are `tls://host:port`, the
+CA beside them. An operator's backends (`--backends operator`) are the
+operator's own, their DSN and URL as given.
 
 A person trusts the CA by its file: `psql "…sslmode=verify-full
 sslrootcert=<habitat>/tls/ca.pem"`, or a browser told to trust it as an
@@ -2508,7 +2518,7 @@ same set to the host, which the heart inherits.
 | `HALE_DNA_OIDC_CLIENT_VAULT` | `oidc-service-<client>`, the slot of its secret |
 | `HALE_DNA_DATABASE_DSN` | for an allocated `database`: a DSN naming the role `heart_<id>` and its vault slot, no password, `sslmode=verify-full` against the habitat's CA |
 | `HALE_DNA_BROKER_URL`, `_USER`, `_VAULT`, `_SUBJECTS`, `_NODE_USER`, `_NODE_VAULT` | for an allocated `broker`: the nerves server (no credential; `tls://`), the heart's user and its slot, its subject space `heart.<id>.>`, and the nodes' user and slot |
-| `HALE_DNA_TLS_CA` | for an organism's own services on the roles network: the habitat's CA as they see it (`/etc/hale/ca.d/ca.pem`), beside `SSL_CERT_DIR` naming its directory |
+| `HALE_DNA_TLS_CA`, `SSL_CERT_DIR` | for a heart handed `database` or `broker`: the habitat's CA as the heart sees it (`/etc/hale/ca.d/ca.pem` in an organism's own services on the roles network; `<habitat>/tls/ca.pem` for a heart on the habitat's machine), and a trust directory list that adds the CA's hashed directory to the system's |
 
 **An organism's own services are handed the heart roles the habitat
 provides them.** For each role its graft had the habitat provide (kept
@@ -2531,8 +2541,10 @@ TLS alone, The habitat's TLS) and `HALE_DNA_BROKER_URL` is
 mounted and named (`SSL_CERT_DIR`, `HALE_DNA_TLS_CA`). A node of the
 application is a process of a machine, on no such network, so the broker's
 services are also handed `HALE_DNA_BROKER_NODE_URL`, the server as it is
-published on the habitat's machine (`tls://127.0.0.1:<port>?ca=<habitat>/tls/ca.pem`),
-for a node there to dial. Each role's vault
+published on the habitat's machine (`tls://127.0.0.1:<port>`), for a node
+there to dial, and `HALE_DNA_BROKER_NODE_CA`, the habitat's CA as that
+machine sees it (`<habitat>/tls/ca.pem`), which the node verifies it
+against. Each role's vault
 entries (`postgres-heart_<id>`, and the broker's two) are copied into the
 organism's reader vault beside its declared secrets, and `HALE_VAULT_DIR`
 names it, so a service that mounts it reads the passwords the DSN and the
