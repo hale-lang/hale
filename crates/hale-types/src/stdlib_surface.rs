@@ -351,6 +351,9 @@ pub const LOCUS_PATHS: &[&[&str]] = &[
     &["std", "crypto", "mlkem", "DecapsKey"],
     &["std", "crypto", "mlkem", "ParamSet"],
     &["std", "crypto", "mlkem", "SharedSecret"],
+    // spec/crypto.md's hybrids' sealed keys (crypto_hybrid.hl)
+    &["std", "crypto", "hybrid", "ed25519_mldsa65", "SigningKey"],
+    &["std", "crypto", "hybrid", "x25519_mlkem768", "DecapsKey"],
     // spec/crypto.md's sealed values (crypto_monocypher.hl, appended on
     // demand): a shared secret, an
     // X25519 secret key and an XChaCha20-Poly1305 key

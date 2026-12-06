@@ -1,0 +1,329 @@
+// std::crypto::lms (spec/crypto.md § LMS and HSS, F.67): verification of
+// Leighton-Micali hash-based signatures, RFC 8554 and NIST SP 800-208, for
+// signatures made elsewhere (firmware and release signing, where a
+// stateful signer keeps its state in hardware). Verify only: signing is
+// stateful, and a signer that loses its state forges nothing but reuses
+// a one-time key, so it is not offered.
+//
+// The SHA-256 parameter sets are verified: RFC 8554's (n = m = 32) and
+// SP 800-208's SHA-256/192 (n = m = 24, SHA-256 truncated to 24 bytes),
+// at every height (5 through 25) and Winternitz width (1, 2, 4, 8). The
+// SHAKE256 sets are not: a key or signature naming one verifies nothing.
+//
+// This file is appended only to a program that names `std::crypto::lms`,
+// and is Hale over `std::crypto::sha256`.
+
+/// Equal in time that depends on the lengths alone.
+fn __std_crypto_lms_ct_eq(a: Bytes, b: Bytes) -> Bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    let mut d = 0;
+    let mut i = 0;
+    while i < len(a) {
+        d = d | ((std::bytes::at(a, i) or 0) ^ (std::bytes::at(b, i) or 0));
+        i = i + 1;
+    }
+    return d == 0;
+}
+
+/// `n` as 4 big-endian bytes.
+fn __std_crypto_lms_u32(n: Int) -> Bytes {
+    return std::bytes::concat(
+        std::bytes::concat(
+            std::bytes::from_int((n >> 24) & 255),
+            std::bytes::from_int((n >> 16) & 255),
+        ),
+        std::bytes::concat(std::bytes::from_int((n >> 8) & 255), std::bytes::from_int(n & 255)),
+    );
+}
+
+/// `n` as 2 big-endian bytes.
+fn __std_crypto_lms_u16(n: Int) -> Bytes {
+    return std::bytes::concat(std::bytes::from_int((n >> 8) & 255), std::bytes::from_int(n & 255));
+}
+
+/// SHA-256 of `b`, truncated to `n` bytes (24: SP 800-208's SHA-256/192).
+fn __std_crypto_lms_h(b: Bytes, n: Int) -> Bytes {
+    let d = std::crypto::sha256(b);
+    if n == 32 {
+        return d;
+    }
+    return std::bytes::slice(d, 0, n);
+}
+
+/// The big-endian 32-bit integer at `at`, or -1 past the end.
+fn __std_crypto_lms_read32(b: Bytes, at: Int) -> Int {
+    return std::bytes::read_u32_be(b, at) or - 1;
+}
+
+/// An LM-OTS typecode's `n` (hash size), or 0 for one not verified here.
+fn __std_crypto_lmots_n(t: Int) -> Int {
+    if t >= 1 && t <= 4 {
+        return 32;
+    }
+    if t >= 5 && t <= 8 {
+        return 24;
+    }
+    return 0;
+}
+
+/// An LM-OTS typecode's Winternitz width `w` (1, 2, 4 or 8).
+fn __std_crypto_lmots_w(t: Int) -> Int {
+    let k = if t > 4 { t - 4 } else { t };
+    if k == 1 {
+        return 1;
+    }
+    if k == 2 {
+        return 2;
+    }
+    if k == 3 {
+        return 4;
+    }
+    return 8;
+}
+
+/// An LM-OTS typecode's `p`, the number of `n`-byte chains (RFC 8554
+/// table 1; SP 800-208 table 3 for n = 24).
+fn __std_crypto_lmots_p(t: Int) -> Int {
+    if t == 1 {
+        return 265;
+    }
+    if t == 2 {
+        return 133;
+    }
+    if t == 3 {
+        return 67;
+    }
+    if t == 4 {
+        return 34;
+    }
+    if t == 5 {
+        return 200;
+    }
+    if t == 6 {
+        return 101;
+    }
+    if t == 7 {
+        return 51;
+    }
+    return 26;
+}
+
+/// An LM-OTS typecode's checksum left shift `ls`.
+fn __std_crypto_lmots_ls(t: Int) -> Int {
+    let w = __std_crypto_lmots_w(t);
+    if w == 1 {
+        return if __std_crypto_lmots_n(t) == 32 { 7 } else { 8 };
+    }
+    if w == 2 {
+        return 6;
+    }
+    if w == 4 {
+        return 4;
+    }
+    return 0;
+}
+
+/// An LMS typecode's `m` (hash size), or 0 for one not verified here.
+fn __std_crypto_lms_m(t: Int) -> Int {
+    if t >= 5 && t <= 9 {
+        return 32;
+    }
+    if t >= 10 && t <= 14 {
+        return 24;
+    }
+    return 0;
+}
+
+/// An LMS typecode's tree height `h` (5, 10, 15, 20 or 25).
+fn __std_crypto_lms_height(t: Int) -> Int {
+    let k = if t >= 10 { t - 10 } else { t - 5 };
+    return 5 * (k + 1);
+}
+
+/// The `w`-bit coefficient `i` of `s` (RFC 8554 § 3.1.3).
+fn __std_crypto_lms_coef(s: Bytes, i: Int, w: Int) -> Int {
+    let byte = std::bytes::at(s, (i * w) / 8) or 0;
+    let shift = 8 - (w * (i % (8 / w)) + w);
+    return (byte >> shift) & ((1 << w) - 1);
+}
+
+/// The size of an LM-OTS signature of typecode `t`, or 0.
+fn __std_crypto_lmots_sig_len(t: Int) -> Int {
+    let n = __std_crypto_lmots_n(t);
+    if n == 0 {
+        return 0;
+    }
+    return 4 + n * (__std_crypto_lmots_p(t) + 1);
+}
+
+/// The size of the LMS signature that starts at `at` in `sig`, read from
+/// its typecodes, or 0 when they name nothing verified here.
+fn __std_crypto_lms_sig_len_at(sig: Bytes, at: Int) -> Int {
+    let ots = __std_crypto_lmots_sig_len(__std_crypto_lms_read32(sig, at + 4));
+    if ots == 0 {
+        return 0;
+    }
+    let t = __std_crypto_lms_read32(sig, at + 4 + ots);
+    let m = __std_crypto_lms_m(t);
+    if m == 0 {
+        return 0;
+    }
+    return 4 + ots + 4 + __std_crypto_lms_height(t) * m;
+}
+
+/// The candidate public key `Kc` an LM-OTS signature computes for
+/// `message` under `I` and leaf `q` (RFC 8554 § 4.6, Algorithm 4b), or
+/// `b""` when the signature is not of typecode `t`.
+fn __std_crypto_lmots_candidate(t: Int, id: Bytes, q: Int, sig: Bytes, message: Bytes) -> Bytes {
+    if __std_crypto_lms_read32(sig, 0) != t {
+        return b"";
+    }
+    let n = __std_crypto_lmots_n(t);
+    let w = __std_crypto_lmots_w(t);
+    let p = __std_crypto_lmots_p(t);
+    let ls = __std_crypto_lmots_ls(t);
+    if n == 0 || len(sig) != 4 + n * (p + 1) {
+        return b"";
+    }
+    let prefix = std::bytes::concat(id, __std_crypto_lms_u32(q));
+    let c = std::bytes::slice(sig, 4, 4 + n);
+    let digest = __std_crypto_lms_h(
+        std::bytes::concat(
+            std::bytes::concat(prefix, std::bytes::from_int(129)),
+            std::bytes::concat(std::bytes::concat(std::bytes::from_int(129), c), message),
+        ),
+        n,
+    );
+    // the checksum of the digest's coefficients, shifted left by ls
+    let max = (1 << w) - 1;
+    let mut sum = 0;
+    let mut i = 0;
+    while i < (n * 8) / w {
+        sum = sum + max - __std_crypto_lms_coef(digest, i, w);
+        i = i + 1;
+    }
+    let qc = std::bytes::concat(digest, __std_crypto_lms_u16((sum << ls) & 65535));
+    let b = std::bytes::BytesBuilder { };
+    b.append(prefix);
+    b.append(std::bytes::from_int(128));
+    b.append(std::bytes::from_int(128));
+    i = 0;
+    while i < p {
+        let a = __std_crypto_lms_coef(qc, i, w);
+        let mut tmp = std::bytes::slice(sig, 4 + n + i * n, 4 + n + (i + 1) * n);
+        let chain = std::bytes::concat(prefix, __std_crypto_lms_u16(i));
+        let mut j = a;
+        while j < max {
+            tmp = __std_crypto_lms_h(
+                std::bytes::concat(std::bytes::concat(chain, std::bytes::from_int(j)), tmp),
+                n,
+            );
+            j = j + 1;
+        }
+        b.append(tmp);
+        i = i + 1;
+    }
+    return __std_crypto_lms_h(b.snapshot() or b"", n);
+}
+
+/// Whether `signature` is an LMS signature by the key `pk` over `message`
+/// (RFC 8554 § 5.4.2, Algorithm 6a): `pk` is `type || otstype || I || T[1]`.
+fn __std_crypto_lms_verify(pk: Bytes, message: Bytes, signature: Bytes) -> Bool {
+    let t = __std_crypto_lms_read32(pk, 0);
+    let ots = __std_crypto_lms_read32(pk, 4);
+    let m = __std_crypto_lms_m(t);
+    let n = __std_crypto_lmots_n(ots);
+    if m == 0 || n != m || len(pk) != 24 + m {
+        return false;
+    }
+    let h = __std_crypto_lms_height(t);
+    let ots_len = __std_crypto_lmots_sig_len(ots);
+    if len(signature) != 4 + ots_len + 4 + h * m
+        || __std_crypto_lms_read32(signature, 4 + ots_len) != t
+    {
+        return false;
+    }
+    let q = __std_crypto_lms_read32(signature, 0);
+    if q < 0 || q >= (1 << h) {
+        return false;
+    }
+    let id = std::bytes::slice(pk, 8, 24);
+    let kc = __std_crypto_lmots_candidate(
+        ots,
+        id,
+        q,
+        std::bytes::slice(signature, 4, 4 + ots_len),
+        message,
+    );
+    if len(kc) == 0 {
+        return false;
+    }
+    let path = 4 + ots_len + 4;
+    let mut node = (1 << h) + q;
+    let mut tmp = __std_crypto_lms_h(
+        std::bytes::concat(
+            std::bytes::concat(
+                std::bytes::concat(id, __std_crypto_lms_u32(node)),
+                std::bytes::from_int(130),
+            ),
+            std::bytes::concat(std::bytes::from_int(130), kc),
+        ),
+        m,
+    );
+    let mut i = 0;
+    while node > 1 {
+        let sibling = std::bytes::slice(signature, path + i * m, path + (i + 1) * m);
+        let head = std::bytes::concat(
+            std::bytes::concat(
+                std::bytes::concat(id, __std_crypto_lms_u32(node / 2)),
+                std::bytes::from_int(131),
+            ),
+            std::bytes::from_int(131),
+        );
+        tmp = if node % 2 == 1 {
+            __std_crypto_lms_h(std::bytes::concat(head, std::bytes::concat(sibling, tmp)), m)
+        } else {
+            __std_crypto_lms_h(std::bytes::concat(head, std::bytes::concat(tmp, sibling)), m)
+        };
+        node = node / 2;
+        i = i + 1;
+    }
+    return __std_crypto_lms_ct_eq(tmp, std::bytes::slice(pk, 24, 24 + m));
+}
+
+/// Whether `signature` is an HSS signature by the key `pk` over `message`
+/// (RFC 8554 § 6.3, Algorithm 8): `pk` is `L || pub[0]`, `signature` is
+/// `Nspk || sig[0] || pub[1] || … || sig[Nspk]`, each level's key signed
+/// by the one above it, with `Nspk + 1 = L` (1 through 8 levels).
+fn __std_crypto_lms_hss_verify(pk: Bytes, message: Bytes, signature: Bytes) -> Bool {
+    let levels = __std_crypto_lms_read32(pk, 0);
+    let nspk = __std_crypto_lms_read32(signature, 0);
+    if levels < 1 || levels > 8 || nspk + 1 != levels {
+        return false;
+    }
+    let mut key = std::bytes::slice(pk, 4, len(pk));
+    let mut at = 4;
+    let mut i = 0;
+    while i < nspk {
+        let size = __std_crypto_lms_sig_len_at(signature, at);
+        if size == 0 || at + size + 8 > len(signature) {
+            return false;
+        }
+        let sig = std::bytes::slice(signature, at, at + size);
+        at = at + size;
+        let m = __std_crypto_lms_m(__std_crypto_lms_read32(signature, at));
+        if m == 0 || at + 24 + m > len(signature) {
+            return false;
+        }
+        let next = std::bytes::slice(signature, at, at + 24 + m);
+        at = at + 24 + m;
+        if !__std_crypto_lms_verify(key, next, sig) {
+            return false;
+        }
+        key = next;
+        i = i + 1;
+    }
+    return __std_crypto_lms_verify(key, message, std::bytes::slice(signature, at, len(signature)));
+}

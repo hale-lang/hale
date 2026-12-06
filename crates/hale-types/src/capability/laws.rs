@@ -562,8 +562,11 @@ fn the_tables_have_the_reviewed_shape() {
     // GH #2132: the fixed-width integers' six namespaces and their FFI
     // class's two rows. F.67: `std::crypto::{mlkem, mldsa, Profile}`;
     // #2302: `std::crypto::aead::xchacha20poly1305` and `std::crypto::x25519`,
-    // lowered on every target (Monocypher's).
-    assert_eq!((m.behaviours.len(), std), (128, 67), "behaviour rows (all, std::)");
+    // lowered on every target (Monocypher's); Q1b:
+    // `std::crypto::hybrid::{x25519_mlkem768, ed25519_mldsa65}` (refused on
+    // wasm32 with ML-KEM and ML-DSA) and `std::crypto::lms` (Hale over
+    // SHA-256, every target).
+    assert_eq!((m.behaviours.len(), std), (131, 70), "behaviour rows (all, std::)");
     assert_eq!(m.invocations.len(), 3);
     assert_eq!(m.obligations.len(), 10);
     // On wasm32: 21 namespaces (the 11 browser-unavailable, `std::net`'s
