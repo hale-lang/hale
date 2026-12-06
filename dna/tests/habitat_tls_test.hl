@@ -120,7 +120,6 @@ fn dsn_ca_path_round_trips() {
             ok: true,
             user: "u",
             host: "127.0.0.1",
-            port: 5432,
             database: "d",
             sslmode: "verify-full",
             sslrootcert: ca,
@@ -133,6 +132,20 @@ fn dsn_ca_path_round_trips() {
     let read = dna::parse_dsn(written);
     std::test::assert_eq_str(read.sslrootcert, ca, "and parsed back whole: " + written);
     std::test::assert_eq_str(read.sslmode, "verify-full", "the parameters after it still parse");
+    // a DSN the previous toolchain kept names the CA's path as it is: one
+    // holding `%` reaches the connection as that same file (#2326 review)
+    let old_ca = "/tmp/lab%20one/tls/ca.pem";
+    let legacy = "postgres://u@127.0.0.1:5432/d?sslmode=verify-full&sslrootcert=" + old_ca
+        + "&vault=postgres-x";
+    let kept = dna::parse_dsn(dna::kept_dsn_tls_with(legacy, "", old_ca));
+    std::test::assert_eq_str(kept.sslrootcert, old_ca, "a kept literal path reads as itself");
+    std::test::assert_eq_str(kept.vault, "postgres-x", "and what follows it still parses");
+    let plain = "postgres://u@127.0.0.1:5432/d?sslmode=disable&vault=postgres-x";
+    std::test::assert_eq_str(
+        dna::parse_dsn(dna::kept_dsn_tls_with(plain, "", old_ca)).sslrootcert,
+        old_ca,
+        "an sslmode=disable DSN upgrades to the same file",
+    );
 }
 
 fn main() {
