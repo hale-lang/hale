@@ -123,6 +123,14 @@ pub const SLHDSA_SOURCE: &str = include_str!("../hl/crypto_slhdsa.hl");
 /// carries none of it.
 pub const MONOCYPHER_SOURCE: &str = include_str!("../hl/crypto_monocypher.hl");
 
+/// `std::io::tls::Options` and the calls that take one or read the peer
+/// (`io_tls.hl`): `connect_with`, `connect_within_with`, `upgrade_with`,
+/// `peer_cert_sha256`, `alpn_selected`. Every stdlib declaration is lowered
+/// into every program, so it is appended only to a program that names one
+/// of them (`hale_types::rpc_expand`), and a program that connects with the
+/// defaults carries none of it.
+pub const IO_TLS_SOURCE: &str = include_str!("../hl/io_tls.hl");
+
 /// The observe backends (`observe.hl`, GH #1592),
 /// `std::observe::Scrape` and `std::observe::Otlp`. Every stdlib declaration is lowered
 /// into every program, so it is appended only to a program whose main
@@ -521,6 +529,14 @@ pub const PATH_RENAMES: &[(&[&str], &str)] = &[
     (&["std", "io", "tcp", "Connections"], "__StdIoTcpConnections"),
     (&["std", "http", "Responder"], "__StdHttpResponder"),
     (&["std", "io", "udp", "Reader"], "__StdIoUdpReader"),
+    // std::io::tls (io_tls.hl, appended on demand): the options record and
+    // the calls that take one or read the peer.
+    (&["std", "io", "tls", "Options"], "__StdIoTlsOptions"),
+    (&["std", "io", "tls", "alpn_selected"], "__std_io_tls_alpn_selected"),
+    (&["std", "io", "tls", "connect_with"], "__std_io_tls_connect_with"),
+    (&["std", "io", "tls", "connect_within_with"], "__std_io_tls_connect_within_with"),
+    (&["std", "io", "tls", "peer_cert_sha256"], "__std_io_tls_peer_cert_sha256"),
+    (&["std", "io", "tls", "upgrade_with"], "__std_io_tls_upgrade_with"),
     // std::crypto (crypto.hl): the Ed25519 key pair and secp256k1's key,
     // signature and recovery; the incremental SHA-256 (crypto_sha256.hl,
     // appended to a program that names it).

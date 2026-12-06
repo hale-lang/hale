@@ -1,4 +1,4 @@
-//! The `tooling_build` integration-test binary: 22 test files of this area, kept
+//! The `tooling_build` integration-test binary: 23 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
@@ -9,6 +9,8 @@
 mod bench;
 #[path = "build_output_path.rs"]
 mod build_output_path;
+#[path = "build_tls_openssl.rs"]
+mod build_tls_openssl;
 #[path = "debug_info.rs"]
 mod debug_info;
 #[path = "doc.rs"]

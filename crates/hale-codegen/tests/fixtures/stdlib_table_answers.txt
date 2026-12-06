@@ -505,9 +505,16 @@ ns std::io::sockopt open_prefixes=[]
   SO_SNDTIMEO pure
   TCP_NODELAY pure
 ns std::io::tls open_prefixes=[]
+  __alpn_selected pure
+  __connect_opts syscall|block
+  __peer_cert_sha256 pure
+  __upgrade_opts syscall|block
+  alpn_selected pure
   close syscall
   connect syscall|block
+  connect_with syscall|block
   connect_within syscall|block
+  connect_within_with syscall|block
   last_recv_kernel_ns pure
   last_recv_user_ns pure
   recv_bytes syscall|block
@@ -521,7 +528,9 @@ ns std::io::tls open_prefixes=[]
   set_recv_timeout syscall
   set_rx_timestamps syscall
   set_send_timeout syscall
+  peer_cert_sha256 pure
   upgrade syscall|block
+  upgrade_with syscall|block
 ns std::io::udp open_prefixes=[]
   __bind syscall
   __close syscall
@@ -1280,14 +1289,23 @@ std::io::tcp::set_recv_timeout | lookup=io::tcp@3 | locus=false | effects=syscal
 std::io::tcp::set_rx_timestamps | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Bool) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_rx_timestamps
 std::io::tcp::set_send_timeout | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Duration) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_send_timeout
 std::io::tcp::stop | lookup=io::tcp@3 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=stop
+std::io::tls::Options | lookup=io::tls@3 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::io::tls::Options` | suggest=-
+std::io::tls::__alpn_selected | lookup=io::tls@3 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__alpn_selected
+std::io::tls::__connect_opts | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Bytes, Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__connect_opts
+std::io::tls::__peer_cert_sha256 | lookup=io::tls@3 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__peer_cert_sha256
 std::io::tls::__recv_bytes_until | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Int, Int) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__recv_bytes_until
 std::io::tls::__recv_into_until | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int, Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=__recv_into_until
 std::io::tls::__send_bytes_until | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bytes, Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__send_bytes_until
+std::io::tls::__upgrade_opts | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Bytes, Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__upgrade_opts
+std::io::tls::alpn_selected | lookup=io::tls@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=alpn_selected
 std::io::tls::close | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=close
 std::io::tls::connect | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Str, Int) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=true | unknown=- | suggest=connect
+std::io::tls::connect_with | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=- | parks=true | holds=true | unknown=- | suggest=connect_with
 std::io::tls::connect_within | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Str, Int, Duration) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=true | unknown=- | suggest=connect_within
+std::io::tls::connect_within_with | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=- | parks=true | holds=true | unknown=- | suggest=connect_within_with
 std::io::tls::last_recv_kernel_ns | lookup=io::tls@3 | locus=false | effects=pure | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=last_recv_kernel_ns
 std::io::tls::last_recv_user_ns | lookup=io::tls@3 | locus=false | effects=pure | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=last_recv_user_ns
+std::io::tls::peer_cert_sha256 | lookup=io::tls@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=peer_cert_sha256
 std::io::tls::recv_bytes | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Int) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=recv_bytes
 std::io::tls::recv_into | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=recv_into
 std::io::tls::recv_stamped_into | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=recv_stamped_into
@@ -1297,6 +1315,7 @@ std::io::tls::set_recv_timeout | lookup=io::tls@3 | locus=false | effects=syscal
 std::io::tls::set_rx_timestamps | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bool) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_rx_timestamps
 std::io::tls::set_send_timeout | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Duration) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_send_timeout
 std::io::tls::upgrade | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Str, Bool) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=true | unknown=- | suggest=upgrade
+std::io::tls::upgrade_with | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=- | parks=true | holds=true | unknown=- | suggest=upgrade_with
 std::io::udp::Reader | lookup=io::udp@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
 std::io::udp::__bind | lookup=io::udp@3 | locus=false | effects=syscall | sig=(Str, Int) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=false | holds=false | unknown=- | suggest=__bind
 std::io::udp::__close | lookup=io::udp@3 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__close

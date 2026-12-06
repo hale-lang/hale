@@ -1555,7 +1555,7 @@ fn lld_on_path() -> bool {
 
 /// Where compiled+cached runtime objects live: `BuildOptions::cache_dir`,
 /// which the caller chose.
-fn runtime_cache_dir(options: &BuildOptions) -> PathBuf {
+pub(crate) fn runtime_cache_dir(options: &BuildOptions) -> PathBuf {
     options.cache_dir.clone()
 }
 
@@ -1578,7 +1578,7 @@ fn runtime_cache_dir(options: &BuildOptions) -> PathBuf {
 /// convention), then the standard brew keg locations for Apple Silicon
 /// and Intel. Returns the prefix whose `include/openssl/ssl.h` exists.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn macos_openssl_prefix(options: &BuildOptions) -> Option<PathBuf> {
+pub(crate) fn macos_openssl_prefix(options: &BuildOptions) -> Option<PathBuf> {
     if let Some(p) = &options.openssl_prefix {
         if p.join("include/openssl/ssl.h").exists() {
             return Some(p.clone());
@@ -3663,7 +3663,7 @@ fn cross_cc(
 /// shim, as `scripts/target-sysroot.sh` lays them out. `HALE_TARGET_SYSROOT`
 /// names one explicitly; otherwise `<cache>/hale/sysroot/<triple>`,
 /// beside the runtime object cache.
-fn target_sysroot(
+pub(crate) fn target_sysroot(
     target: &crate::target::TargetSpec,
     options: &BuildOptions,
 ) -> Result<PathBuf, CodegenError> {
@@ -31722,6 +31722,12 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::CryptoX25519PublicKeyRaw
             | Id::CryptoXchacha20poly1305OpenRaw
             | Id::CryptoXchacha20poly1305SealRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
+            // `std::io::tls::Options`'s primitives (io_tls.hl): Bytes in,
+            // Bytes out, through the same table.
+            Id::IoTlsAlpnSelectedRaw
+            | Id::IoTlsConnectOptsRaw
+            | Id::IoTlsPeerCertSha256Raw
+            | Id::IoTlsUpgradeOptsRaw => self.lower_std_crypto_bytes_to_bytes(id, args, scope),
             Id::CryptoRsaPssSha256Verify | Id::CryptoSecp256k1Verify => {
                 self.lower_std_crypto_verify(id, args, scope)
             }
@@ -32759,9 +32765,12 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::IoTcpSendRaw
             | Id::IoTcpSetRecvTimeoutNsRaw
             | Id::IoTcpShutdownListenSocketRaw
+            | Id::IoTlsAlpnSelectedRaw
             | Id::IoTlsClose
+            | Id::IoTlsConnectOptsRaw
             | Id::IoTlsLastRecvKernelNs
             | Id::IoTlsLastRecvUserNs
+            | Id::IoTlsPeerCertSha256Raw
             | Id::IoTlsRecvBytes
             | Id::IoTlsRecvBytesUntilRaw
             | Id::IoTlsRecvInto
@@ -32769,6 +32778,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::IoTlsRecvStampedInto
             | Id::IoTlsSendBytes
             | Id::IoTlsSendBytesUntilRaw
+            | Id::IoTlsUpgradeOptsRaw
             | Id::IoUdpClose
             | Id::IoUdpCloseRaw
             | Id::IoUdpLastSourceHost

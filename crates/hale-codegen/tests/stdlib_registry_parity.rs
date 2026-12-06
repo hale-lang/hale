@@ -319,6 +319,7 @@ fn declared_names() -> BTreeSet<&'static str> {
         .chain(hale_stdlib::LMS_SOURCE.lines())
         .chain(hale_stdlib::SLHDSA_SOURCE.lines())
         .chain(hale_stdlib::MONOCYPHER_SOURCE.lines())
+        .chain(hale_stdlib::IO_TLS_SOURCE.lines())
         .chain(hale_stdlib::API_REST_FALLBACK_SOURCE.lines())
         .filter_map(|l| {
             // GH #436: skip leading decorators. A declaration may be
