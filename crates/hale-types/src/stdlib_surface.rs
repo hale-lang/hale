@@ -1409,6 +1409,11 @@ pub const SURFACES: &[NsSurface] = &[
             // in, Bytes out (an integer as 8 little-endian bytes;
             // `lotus_tls.c`), which answer a status byte then the handle
             // or the IoError's errno, kind and detail.
+            // the server side of an accepted fd (`ServerOptions`: the
+            // consumer's handshake, io_tcp_serve.hl): the fd, the
+            // handshake's timeout and the options' text, answered as a
+            // connect is
+            row!("__accept_opts", SYSCALL | BLOCK, [Bytes, Bytes, Bytes] -> Bytes, Intrinsic(IoTlsAcceptOptsRaw)),
             row!("__alpn_selected", PURE, [Bytes] -> Bytes, Intrinsic(IoTlsAlpnSelectedRaw)),
             row!("__connect_opts", SYSCALL | BLOCK, [Bytes, Bytes, Bytes, Bytes] -> Bytes, Intrinsic(IoTlsConnectOptsRaw)),
             row!("__peer_cert_sha256", PURE, [Bytes] -> Bytes, Intrinsic(IoTlsPeerCertSha256Raw)),
@@ -2371,6 +2376,7 @@ pub enum IntrinsicId {
     IoSockoptSoSndbuf,
     IoSockoptSoSndtimeo,
     IoSockoptTcpNodelay,
+    IoTlsAcceptOptsRaw,
     IoTlsAlpnSelectedRaw,
     IoTlsClose,
     IoTlsConnect,
@@ -2974,6 +2980,7 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 /// | `std::io::tls::recv_into`, `__recv_into_until`, `recv_stamped_into`, `recv_bytes`, `__recv_bytes_until` | `lotus_tls__read` (`SSL_read` on the non-blocking socket, each `WANT_READ` / `WANT_WRITE` a park) |
 /// | `std::io::tls::connect`, `connect_within`, `upgrade` | the tcp dial, then `lotus_tls__handshake` (`SSL_connect` on the non-blocking socket, each `WANT_*` a park) |
 /// | `std::io::tls::connect_with`, `connect_within_with`, `upgrade_with`, `__connect_opts`, `__upgrade_opts` | the same dial and handshake, from the options' context (`lotus_tls_connect_opts`, `lotus_tls_upgrade_opts`; the Hale bodies of `io_tls.hl` call nothing else that waits) |
+/// | `std::io::tls::__accept_opts` | the server's handshake on an accepted fd (`lotus_tls_accept_opts`: `SSL_accept` on the non-blocking socket, each `WANT_*` a park, bounded by `ServerOptions.handshake_timeout`) |
 /// | `std::http::get`, `post`, `request` | Hale bodies (`http_client.hl`) whose every wait is one of the rows above or `tcp::__send_bytes` / `tls::send_bytes` (each a park on EPOLLOUT) |
 ///
 /// The tcp dial resolves a non-numeric host with `getaddrinfo(3)` on the
@@ -3000,6 +3007,7 @@ pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "io", "tcp", "connect_within"],
     &["std", "io", "tcp", "recv_into"],
     &["std", "io", "tcp", "recv_stamped_into"],
+    &["std", "io", "tls", "__accept_opts"],
     &["std", "io", "tls", "__connect_opts"],
     &["std", "io", "tls", "__upgrade_opts"],
     &["std", "io", "tls", "connect"],

@@ -1,12 +1,15 @@
-// Hale stdlib — std::io::tls's options record and the calls that take one
-// (spec/stdlib.md § std::io::tls).
+// Hale stdlib — std::io::tls's options records and the calls that take one
+// (spec/stdlib.md § std::io::tls): a client's `Options`, and a server's
+// `ServerOptions`, whose handshake the TCP connection substrate's consumer
+// runs (io_tcp_serve.hl).
 //
 // Not part of the bundled stdlib (`AP_SOURCE`): every stdlib declaration
 // is lowered into every program, so this is appended only to a program
-// that names one of its paths (`std::io::tls::{Options, connect_with,
-// connect_within_with, upgrade_with, peer_cert_sha256, alpn_selected}`;
-// `hale_types::rpc_expand`, `inject_io_tls`), and a program that uses none
-// of them carries none of it.
+// that names one of its paths (`std::io::tls::{Options, ServerOptions,
+// connect_with, connect_within_with, upgrade_with, peer_cert_sha256,
+// alpn_selected}`), or that carries the TCP connection substrate, which
+// takes a `ServerOptions` (`hale_types::rpc_expand`, `inject_io_tls`); a
+// program that uses none of them carries none of it.
 //
 // The primitives are the runtime's (`lotus_tls.c`), Bytes in and Bytes
 // out: an integer crosses as 8 little-endian bytes, the options as text,
@@ -183,4 +186,101 @@ fn __std_io_tls_peer_cert_sha256(handle: Int) -> Bytes {
 /// offered, or the handle is no open connection.
 fn __std_io_tls_alpn_selected(handle: Int) -> String {
     return std::str::from_bytes(std::io::tls::__alpn_selected(__std_io_tls_int8(handle)));
+}
+
+/// What a TLS server is made with: `std::http::Server { tls }`,
+/// `std::io::tcp::Connections { tls }` and `std::io::tcp::Listener { tls }`
+/// take one, and left as it is (every field its default) the connections
+/// are plaintext. Set any field and every connection is TLS:
+///
+/// - `cert_file`: a PEM file of the server's certificate, its chain after
+///   it. Required once TLS is on.
+/// - `key_file`: a PEM file of its unencrypted private key; `""` reads the
+///   key from `cert_file`.
+/// - `client_ca_file`: when set, a client certificate is required and
+///   verified against this PEM file's certificates; a client without one,
+///   or with one they did not issue, is refused at the handshake. `""`
+///   asks for none.
+/// - `groups`, `min_version`: as `Options`' (the same default groups and
+///   degrade rule; TLS 1.3 at least unless `"1.2"`).
+/// - `alpn`: the application protocols the server speaks, comma-separated,
+///   in its order of preference: it selects the first of its own the
+///   client offered; a client that offered none of them is served with
+///   none chosen. `alpn_selected` reads the choice.
+/// - `handshake_timeout`: how long a client has to finish the handshake
+///   once its connection is taken, past which it is dropped; zero or less
+///   is no limit.
+///
+/// The handshake runs where the connection is served, never in the
+/// listener, so a slow or hostile client never holds the accept.
+type __StdIoTlsServerOptions {
+    cert_file: String = "";
+    key_file: String = "";
+    client_ca_file: String = "";
+    groups: String = "X25519MLKEM768:X25519:P-256";
+    min_version: String = "1.3";
+    alpn: String = "";
+    handshake_timeout: Duration = 10s;
+}
+
+// Whether the server options turn TLS on: any field set off its default.
+// A server given only a `key_file` (or only a minimum version) is a TLS
+// one whose `cert_file` is missing, refused as such, never plaintext.
+fn __std_io_tls_server_on(o: __StdIoTlsServerOptions) -> Bool {
+    return len(o.cert_file) > 0 || len(o.key_file) > 0 || len(o.client_ca_file) > 0
+        || len(o.alpn) > 0 || o.groups != "X25519MLKEM768:X25519:P-256" || o.min_version != "1.3"
+        || o.handshake_timeout / 1ns != 10000000000;
+}
+
+// The server options as the runtime reads them (a `role=server` line
+// first, so a server's context is never a client's), or "" for
+// plaintext. A field with a line break in it is refused by the runtime.
+fn __std_io_tls_server_text(o: __StdIoTlsServerOptions) -> String {
+    if !__std_io_tls_server_on(o) {
+        return "";
+    }
+    return "role=server\ncert_file=" + o.cert_file + "\nkey_file=" + o.key_file + "\nclient_ca_file="
+        + o.client_ca_file + "\ngroups=" + o.groups + "\nmin_version=" + o.min_version + "\nalpn=" + o.alpn
+        + "\n";
+}
+
+// The handshake's deadline in nanoseconds, 0 for none.
+fn __std_io_tls_handshake_ns(o: __StdIoTlsServerOptions) -> Int {
+    let ns = o.handshake_timeout / 1ns;
+    if ns < 0 {
+        return 0;
+    }
+    return ns;
+}
+
+// The server side of the accepted connection `fd` (the caller's on every
+// failure): the handshake from the options' text, bounded by
+// `handshake_ns`, parked on an async_io pool. The session's handle.
+fn __std_io_tls_serve_fd(fd: Int, text: String, handshake_ns: Int) -> Int fallible(IoError) {
+    let r = std::io::tls::__accept_opts(
+        __std_io_tls_int8(fd),
+        __std_io_tls_int8(handshake_ns),
+        std::bytes::from_string(text)
+    );
+    return __std_io_tls_outcome(r, "") or raise;
+}
+
+// Why the server options cannot make a server (a file missing or
+// unreadable, a key that is not the certificate's, a group the linked
+// OpenSSL lacks), `<kind>: <detail>`; "" when they can, or are plaintext.
+// The context is made here, once, and kept for the connections.
+fn __std_io_tls_server_refusal(o: __StdIoTlsServerOptions) -> String {
+    let text = __std_io_tls_server_text(o);
+    if len(text) == 0 {
+        return "";
+    }
+    let r = std::io::tls::__accept_opts(
+        __std_io_tls_int8(- 1),
+        __std_io_tls_int8(0),
+        std::bytes::from_string(text)
+    );
+    let _ = __std_io_tls_outcome(r, "") or {
+        return err.kind + ": " + err.detail;
+    };
+    return "";
 }

@@ -8,7 +8,11 @@
  * compiles both `lotus_arena.c` and `lotus_tls.c` and adds
  * `-lssl -lcrypto`.
  *
- * Client-only scope for v1:
+ * The client calls, and the server's handshake:
+ *   - lotus_tls_accept_opts(fd, timeout, options) -> answer  (the server
+ *       side of an accepted fd, from a `role=server` options' context:
+ *       `std::http::Server { tls }`, `std::io::tcp::Connections { tls }`;
+ *       its handle is a client handle's in every call below)
  *   - lotus_tls_connect(host, port) -> int handle
  *   - lotus_tls_connect_within(host, port, timeout_ns) -> int handle
  *       (the dial and the handshake bounded by one deadline)
@@ -22,9 +26,9 @@
  * Handle semantics mirror lotus_tcp's raw fd shape: a small
  * non-negative integer that the Hale caller threads through
  * each call until close. Internally a process-global table maps
- * handle -> (SSL*, raw_fd). The table only grows; closed slots
- * stay reserved with NULL ssl + raw_fd = -1 (handle exhaustion is
- * unlikely for v1's outbound-only scope).
+ * handle -> (SSL*, raw_fd). A closed slot is given again to a later
+ * session under a new generation, so a stale handle names nothing
+ * (lotus_tls__register, lotus_tls__entry).
  *
  * Verification: SSL_VERIFY_PEER + system default trust store +
  * SNI hostname matching via SSL_set1_host. Any handshake failure is a
@@ -203,7 +207,19 @@ static void *lotus_tls__bytes_empty(void) {
 typedef struct lotus_tls_entry {
     SSL *ssl;
     int  raw_fd;
+    int  gen;    /* the slot's generation: bumped as it closes */
 } lotus_tls_entry_t;
+
+/* A handle is its slot and the slot's generation (`gen << 20 | slot`), so
+ * a handle closed and then closed or used again is no handle once its slot
+ * holds a later connection's session (EBADF), never that connection: a
+ * slot is given again (a server makes a session per connection), and a
+ * stale handle must not reach the session given after it. 2^20 slots open
+ * at once; the generation wraps after 2048 sessions in one slot. A slot's
+ * first handle is its index, as handles always were. */
+#define LOTUS_TLS_SLOT_BITS 20
+#define LOTUS_TLS_SLOT_MASK ((1 << LOTUS_TLS_SLOT_BITS) - 1)
+#define LOTUS_TLS_GEN_MASK  0x7ff
 
 static lotus_tls_entry_t *g_tls_entries = NULL;
 static size_t            g_tls_count    = 0;
@@ -232,12 +248,16 @@ static pthread_mutex_t   g_tls_mutex    = PTHREAD_MUTEX_INITIALIZER;
 #define LOTUS_TLS_DEFAULT_GROUPS "X25519MLKEM768:X25519:P-256"
 
 typedef struct lotus_tls_opts {
+    int   server;        /* `role=server`: a server context */
     char *groups;
     int   min_version;   /* TLS1_2_VERSION or TLS1_3_VERSION */
     char *ca_file;       /* "": the system trust store */
     char *client_cert;   /* "": none */
     char *client_key;    /* "": client_cert's file */
-    char *alpn;          /* "": none offered */
+    char *alpn;          /* "": none offered (a server: none selected) */
+    char *cert_file;     /* a server's certificate chain (PEM) */
+    char *key_file;      /* "": cert_file's file */
+    char *client_ca_file;/* "": no client certificate asked for */
 } lotus_tls_opts_t;
 
 /* Why an options' context could not be made: an IoError's kind, errno
@@ -291,6 +311,9 @@ static void lotus_tls__opts_free(lotus_tls_opts_t *o) {
     free(o->client_cert);
     free(o->client_key);
     free(o->alpn);
+    free(o->cert_file);
+    free(o->key_file);
+    free(o->client_ca_file);
     memset(o, 0, sizeof *o);
 }
 
@@ -304,19 +327,29 @@ static char *lotus_tls__dup(const char *p, size_t n) {
 
 /* Parse the options text (`n` bytes, no NUL needed) into `o`, every
  * field set (a key not given is its default). 0, or -1 with `r` saying
- * why: an unknown key, a NUL, a minimum version other than 1.2 or 1.3. */
+ * why: an unknown key, a key given twice, a line with no `=` (a value
+ * that held a line break), a NUL, a minimum version other than 1.2 or
+ * 1.3, a role other than client or server, or a key of the other role's
+ * set. A `role=server` line makes the options a server's (`cert_file`,
+ * `key_file`, `client_ca_file`; `std::io::tls::ServerOptions`); without
+ * one they are a client's (`ca_file`, `client_cert`, `client_key`).
+ * `groups`, `min_version` and `alpn` are both roles'. */
 static int lotus_tls__opts_parse(const char *text, size_t n, lotus_tls_opts_t *o,
                                  lotus_tls_refusal_t *r) {
     memset(o, 0, sizeof *o);
     /* A minimum not given is TLS 1.2: the empty text `connect`,
      * `connect_within` and `upgrade` (and `std::http` through them) pass,
      * so those keep reaching the TLS 1.2 servers they always reached.
-     * `Options` writes its own, TLS 1.3 unless the program says 1.2. */
+     * `Options` and `ServerOptions` write their own, TLS 1.3 unless the
+     * program says 1.2. */
     o->min_version = TLS1_2_VERSION;
     if (memchr(text, '\0', n)) {
         lotus_tls__refuse(r, "invalid", 0, "the TLS options hold a NUL byte");
         return -1;
     }
+    static const char *const keys[] = {"role", "groups", "min_version", "ca_file", "client_cert",
+                                       "client_key", "alpn", "cert_file", "key_file", "client_ca_file"};
+    unsigned seen = 0;
     size_t at = 0;
     while (at < n) {
         const char *line = text + at;
@@ -326,19 +359,39 @@ static int lotus_tls__opts_parse(const char *text, size_t n, lotus_tls_opts_t *o
         if (len == 0) continue;
         const char *eq = (const char *)memchr(line, '=', len);
         if (!eq) {
-            lotus_tls__refuse(r, "invalid", 0, "a TLS options line has no `=`: `%.*s`", (int)len, line);
+            lotus_tls__refuse(r, "invalid", 0,
+                              "a TLS option holds a line break (`%.*s` is no `key=value` line)", (int)len, line);
             goto bad;
         }
         size_t klen = (size_t)(eq - line);
         const char *v = eq + 1;
         size_t vlen = len - klen - 1;
+        int which = -1;
+        for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++) {
+            if (strlen(keys[i]) == klen && memcmp(line, keys[i], klen) == 0) which = i;
+        }
+        if (which < 0) {
+            lotus_tls__refuse(r, "invalid", 0, "`%.*s` is no TLS option", (int)klen, line);
+            goto bad;
+        }
+        if (seen & (1u << which)) {
+            /* only a value with a line break in it writes a key twice */
+            lotus_tls__refuse(r, "invalid", 0, "a TLS option holds a line break (`%s` is given twice)", keys[which]);
+            goto bad;
+        }
+        seen |= 1u << which;
         char **slot = NULL;
-        if (klen == 6 && memcmp(line, "groups", 6) == 0) slot = &o->groups;
-        else if (klen == 7 && memcmp(line, "ca_file", 7) == 0) slot = &o->ca_file;
-        else if (klen == 11 && memcmp(line, "client_cert", 11) == 0) slot = &o->client_cert;
-        else if (klen == 10 && memcmp(line, "client_key", 10) == 0) slot = &o->client_key;
-        else if (klen == 4 && memcmp(line, "alpn", 4) == 0) slot = &o->alpn;
-        else if (klen == 11 && memcmp(line, "min_version", 11) == 0) {
+        switch (which) {
+        case 0:
+            if (vlen == 6 && memcmp(v, "server", 6) == 0) o->server = 1;
+            else if (vlen == 6 && memcmp(v, "client", 6) == 0) o->server = 0;
+            else {
+                lotus_tls__refuse(r, "invalid", 0, "role `%.*s` is not \"client\" or \"server\"", (int)vlen, v);
+                goto bad;
+            }
+            continue;
+        case 1: slot = &o->groups; break;
+        case 2:
             if (vlen == 3 && memcmp(v, "1.3", 3) == 0) o->min_version = TLS1_3_VERSION;
             else if (vlen == 3 && memcmp(v, "1.2", 3) == 0) o->min_version = TLS1_2_VERSION;
             else {
@@ -347,24 +400,42 @@ static int lotus_tls__opts_parse(const char *text, size_t n, lotus_tls_opts_t *o
                 goto bad;
             }
             continue;
-        } else {
-            lotus_tls__refuse(r, "invalid", 0, "`%.*s` is no TLS option", (int)klen, line);
-            goto bad;
+        case 3: slot = &o->ca_file; break;
+        case 4: slot = &o->client_cert; break;
+        case 5: slot = &o->client_key; break;
+        case 6: slot = &o->alpn; break;
+        case 7: slot = &o->cert_file; break;
+        case 8: slot = &o->key_file; break;
+        default: slot = &o->client_ca_file; break;
         }
-        free(*slot);
         *slot = lotus_tls__dup(v, vlen);
         if (!*slot) {
             lotus_tls__refuse(r, "io", ENOMEM, "the TLS options could not be allocated");
             goto bad;
         }
     }
+    char **fields[] = {&o->ca_file, &o->client_cert, &o->client_key, &o->alpn,
+                       &o->cert_file, &o->key_file, &o->client_ca_file};
     if (!o->groups) o->groups = lotus_tls__dup(LOTUS_TLS_DEFAULT_GROUPS, strlen(LOTUS_TLS_DEFAULT_GROUPS));
-    if (!o->ca_file) o->ca_file = lotus_tls__dup("", 0);
-    if (!o->client_cert) o->client_cert = lotus_tls__dup("", 0);
-    if (!o->client_key) o->client_key = lotus_tls__dup("", 0);
-    if (!o->alpn) o->alpn = lotus_tls__dup("", 0);
-    if (!o->groups || !o->ca_file || !o->client_cert || !o->client_key || !o->alpn) {
+    if (!o->groups) {
         lotus_tls__refuse(r, "io", ENOMEM, "the TLS options could not be allocated");
+        goto bad;
+    }
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++) {
+        if (!*fields[i]) *fields[i] = lotus_tls__dup("", 0);
+        if (!*fields[i]) {
+            lotus_tls__refuse(r, "io", ENOMEM, "the TLS options could not be allocated");
+            goto bad;
+        }
+    }
+    /* each role's own keys: a server's options name no trust store of its
+     * peer's and no client certificate, a client's no server certificate */
+    if (o->server && (o->ca_file[0] || o->client_cert[0] || o->client_key[0])) {
+        lotus_tls__refuse(r, "invalid", 0, "ca_file, client_cert and client_key are a TLS client's options");
+        goto bad;
+    }
+    if (!o->server && (o->cert_file[0] || o->key_file[0] || o->client_ca_file[0])) {
+        lotus_tls__refuse(r, "invalid", 0, "cert_file, key_file and client_ca_file are a TLS server's options");
         goto bad;
     }
     return 0;
@@ -373,16 +444,23 @@ bad:
     return -1;
 }
 
-/* The canonical text of parsed options: the cache key. NULL when it
- * cannot be allocated. */
+/* The canonical text of parsed options: the cache key. A server's
+ * starts `role=server`, so no server's options key a client's context.
+ * NULL when it cannot be allocated. */
 static char *lotus_tls__opts_key(const lotus_tls_opts_t *o) {
     size_t n = strlen(o->groups) + strlen(o->ca_file) + strlen(o->client_cert)
-             + strlen(o->client_key) + strlen(o->alpn) + 96;
+             + strlen(o->client_key) + strlen(o->alpn) + strlen(o->cert_file)
+             + strlen(o->key_file) + strlen(o->client_ca_file) + 128;
     char *k = (char *)malloc(n);
     if (!k) return NULL;
-    snprintf(k, n, "groups=%s\nmin_version=%s\nca_file=%s\nclient_cert=%s\nclient_key=%s\nalpn=%s\n",
-             o->groups, o->min_version == TLS1_2_VERSION ? "1.2" : "1.3", o->ca_file,
-             o->client_cert, o->client_key, o->alpn);
+    const char *min = o->min_version == TLS1_2_VERSION ? "1.2" : "1.3";
+    if (o->server) {
+        snprintf(k, n, "role=server\ngroups=%s\nmin_version=%s\ncert_file=%s\nkey_file=%s\nclient_ca_file=%s\nalpn=%s\n",
+                 o->groups, min, o->cert_file, o->key_file, o->client_ca_file, o->alpn);
+    } else {
+        snprintf(k, n, "groups=%s\nmin_version=%s\nca_file=%s\nclient_cert=%s\nclient_key=%s\nalpn=%s\n",
+                 o->groups, min, o->ca_file, o->client_cert, o->client_key, o->alpn);
+    }
     return k;
 }
 
@@ -487,9 +565,11 @@ static int lotus_tls__groups_apply(SSL_CTX *ctx, const char *groups, lotus_tls_r
 }
 
 /* ALPN's wire form of a comma-separated protocol list (`h2,http/1.1`,
- * spaces around a name ignored): each name prefixed by its length. 1, or
- * 0 with `r` saying why (an empty name, one over 255 bytes). */
-static int lotus_tls__alpn_apply(SSL_CTX *ctx, const char *alpn, lotus_tls_refusal_t *r) {
+ * spaces around a name ignored): each name prefixed by its length, into
+ * `*wire` (malloc'd) and `*wlen`. 1, or 0 with `r` saying why (an empty
+ * name, one over 255 bytes). */
+static int lotus_tls__alpn_wire(const char *alpn, unsigned char **wire_out, size_t *wlen,
+                                lotus_tls_refusal_t *r) {
     size_t n = strlen(alpn);
     unsigned char *wire = (unsigned char *)malloc(n + 1);
     if (!wire) {
@@ -517,6 +597,17 @@ static int lotus_tls__alpn_apply(SSL_CTX *ctx, const char *alpn, lotus_tls_refus
         if (!comma) break;
         p = comma + 1;
     }
+    *wire_out = wire;
+    *wlen = w;
+    return 1;
+}
+
+/* A client's ALPN: the protocols offered, in order. 1, or 0 with `r`
+ * saying why. */
+static int lotus_tls__alpn_apply(SSL_CTX *ctx, const char *alpn, lotus_tls_refusal_t *r) {
+    unsigned char *wire = NULL;
+    size_t w = 0;
+    if (!lotus_tls__alpn_wire(alpn, &wire, &w, r)) return 0;
     /* SSL_CTX_set_alpn_protos answers 0 on success. */
     int bad = SSL_CTX_set_alpn_protos(ctx, wire, (unsigned int)w) != 0;
     free(wire);
@@ -529,9 +620,134 @@ static int lotus_tls__alpn_apply(SSL_CTX *ctx, const char *alpn, lotus_tls_refus
     return 1;
 }
 
+/* A server's ALPN list in wire form, the select callback's argument: it
+ * lives as long as its context, which is the process. */
+typedef struct lotus_tls_alpn_list {
+    unsigned char *wire;
+    unsigned int   len;
+} lotus_tls_alpn_list_t;
+
+/* The server's choice from the protocols the client offered: the first of
+ * the server's list, in the server's order, that the client offered too.
+ * A client that offered none of them is served with no protocol chosen. */
+static int lotus_tls__alpn_select(SSL *ssl, const unsigned char **out, unsigned char *outlen,
+                                  const unsigned char *in, unsigned int inlen, void *arg) {
+    (void)ssl;
+    const lotus_tls_alpn_list_t *mine = (const lotus_tls_alpn_list_t *)arg;
+    unsigned char *chosen = NULL;
+    unsigned char clen = 0;
+    if (SSL_select_next_proto(&chosen, &clen, mine->wire, mine->len, in, inlen) != OPENSSL_NPN_NEGOTIATED) {
+        return SSL_TLSEXT_ERR_NOACK;
+    }
+    *out = chosen;
+    *outlen = clen;
+    return SSL_TLSEXT_ERR_OK;
+}
+
+/* A server context for `o` (`role=server`), or NULL with `r` saying why:
+ * the certificate chain and its key, the groups and minimum version a
+ * client's are, and, when `client_ca_file` is set, a client certificate
+ * required and verified against it. Caller holds g_tls_mutex. */
+static SSL_CTX *lotus_tls__server_ctx_build(const lotus_tls_opts_t *o, lotus_tls_refusal_t *r) {
+    if (!o->cert_file[0]) {
+        lotus_tls__refuse(r, "invalid", 0, "a TLS server needs cert_file, its certificate chain");
+        return NULL;
+    }
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    if (!ctx) {
+        lotus_tls__diag(3, "SSL_CTX_new failed", "");
+        lotus_tls__refuse(r, "io", ENOMEM, "SSL_CTX_new failed");
+        return NULL;
+    }
+    /* Flat memory per idle connection, as the client contexts have it. */
+    SSL_CTX_set_mode(ctx, SSL_MODE_RELEASE_BUFFERS);
+    SSL_CTX_set_default_passwd_cb(ctx, lotus_tls__no_passphrase);
+    if (SSL_CTX_set_min_proto_version(ctx, o->min_version) != 1) {
+        char why[160];
+        lotus_tls__ssl_reason(why, sizeof why);
+        lotus_tls__refuse(r, "unsupported", 0, "this OpenSSL refuses the minimum version: %s", why);
+        goto refused;
+    }
+    int dropped = 0;
+    if (!lotus_tls__groups_apply(ctx, o->groups, r, &dropped)) goto refused;
+    if (dropped && strcmp(o->groups, LOTUS_TLS_DEFAULT_GROUPS) == 0) {
+        char f[256];
+        f[0] = '\0';
+        lotus_diag_field(f, sizeof f, "openssl", OpenSSL_version(OPENSSL_VERSION));
+        lotus_tls__diag(4, "the hybrid post-quantum group X25519MLKEM768 is unavailable: the default groups are X25519 and P-256", f);
+    }
+    const char *key = o->key_file[0] ? o->key_file : o->cert_file;
+    if (!lotus_tls__readable(o->cert_file, "cert_file", r)) goto refused;
+    if (SSL_CTX_use_certificate_chain_file(ctx, o->cert_file) != 1) {
+        char why[160];
+        lotus_tls__ssl_reason(why, sizeof why);
+        lotus_tls__refuse(r, "invalid", 0, "cert_file `%s` holds no PEM certificate OpenSSL reads: %s",
+                          o->cert_file, why);
+        goto refused;
+    }
+    if (!lotus_tls__readable(key, "key_file", r)) goto refused;
+    if (SSL_CTX_use_PrivateKey_file(ctx, key, SSL_FILETYPE_PEM) != 1) {
+        char why[160];
+        lotus_tls__ssl_reason(why, sizeof why);
+        lotus_tls__refuse(r, "invalid", 0,
+                          "key_file `%s` holds no unencrypted PEM private key OpenSSL reads: %s", key, why);
+        goto refused;
+    }
+    if (SSL_CTX_check_private_key(ctx) != 1) {
+        ERR_clear_error();
+        lotus_tls__refuse(r, "invalid", 0, "key_file `%s` is not the key of cert_file `%s`", key, o->cert_file);
+        goto refused;
+    }
+    /* A resumed session is held to the context it was made in; with
+     * client verification on OpenSSL refuses to resume one without it. */
+    (void)SSL_CTX_set_session_id_context(ctx, (const unsigned char *)"lotus-tls", 9);
+    if (o->client_ca_file[0]) {
+        /* A client certificate is asked for, required, and verified
+         * against this file's certificates; the request names them, so a
+         * client holding several picks the one they issued. */
+        if (!lotus_tls__readable(o->client_ca_file, "client_ca_file", r)) goto refused;
+        if (SSL_CTX_load_verify_locations(ctx, o->client_ca_file, NULL) != 1) {
+            char why[160];
+            lotus_tls__ssl_reason(why, sizeof why);
+            lotus_tls__refuse(r, "invalid", 0, "client_ca_file `%s` holds no certificate OpenSSL reads: %s",
+                              o->client_ca_file, why);
+            goto refused;
+        }
+        STACK_OF(X509_NAME) *names = SSL_load_client_CA_file(o->client_ca_file);
+        if (names) SSL_CTX_set_client_CA_list(ctx, names);
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+    } else {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+    }
+    if (o->alpn[0]) {
+        lotus_tls_alpn_list_t *mine = (lotus_tls_alpn_list_t *)calloc(1, sizeof *mine);
+        unsigned char *wire = NULL;
+        size_t w = 0;
+        if (!mine) {
+            lotus_tls__refuse(r, "io", ENOMEM, "the ALPN list could not be allocated");
+            goto refused;
+        }
+        if (!lotus_tls__alpn_wire(o->alpn, &wire, &w, r)) {
+            free(mine);
+            goto refused;
+        }
+        mine->wire = wire;
+        mine->len = (unsigned int)w;
+        /* the list stays with the context, which is never freed */
+        SSL_CTX_set_alpn_select_cb(ctx, lotus_tls__alpn_select, mine);
+    }
+    ERR_clear_error();
+    return ctx;
+refused:
+    ERR_clear_error();
+    SSL_CTX_free(ctx);
+    return NULL;
+}
+
 /* A client context for `o`, or NULL with `r` saying why. Caller holds
  * g_tls_mutex. */
 static SSL_CTX *lotus_tls__ctx_build(const lotus_tls_opts_t *o, lotus_tls_refusal_t *r) {
+    if (o->server) return lotus_tls__server_ctx_build(o, r);
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
     if (!ctx) {
         lotus_tls__diag(3, "SSL_CTX_new failed", "");
@@ -653,6 +869,16 @@ static lotus_tls_ctx_entry_t *lotus_tls__ctx_for(const char *text, size_t n, lot
     }
     e->key = key;
     e->ctx = lotus_tls__ctx_build(&o, &e->refusal);
+    if (!e->ctx && o.server) {
+        /* A server's refusal is no caller's answer to read when a
+         * consumer serves the connections (each handshake ends on it):
+         * said once, as the options are refused once. */
+        char f[768];
+        f[0] = '\0';
+        lotus_diag_field(f, sizeof f, "kind", e->refusal.kind);
+        lotus_diag_field(f, sizeof f, "detail", e->refusal.detail);
+        lotus_tls__diag(3, "the TLS server options were refused", f);
+    }
     lotus_tls__opts_free(&o);
     e->next = g_tls_ctxs;
     g_tls_ctxs = e;
@@ -665,6 +891,73 @@ static SSL_CTX *lotus_tls__ctx_get(void) {
     lotus_tls_refusal_t r;
     lotus_tls_ctx_entry_t *e = lotus_tls__ctx_for("", 0, &r);
     return e ? e->ctx : NULL;
+}
+
+/* The handles closed and free to be given again (`lotus_tls_close`
+ * pushes, `lotus_tls__register` pops): a server makes a session per
+ * connection, so a table that only grew would grow by a slot per
+ * connection for the life of the process. A closed handle is given to a
+ * later connection as a closed fd number is, and no sooner. */
+static int    *g_tls_free     = NULL;
+static size_t  g_tls_free_n   = 0;
+static size_t  g_tls_free_cap = 0;
+
+/* A handle for the session `ssl` over `raw_fd`: a closed one again, or a
+ * new slot (the table grows by doubling). -1 when memory runs out; the
+ * caller still owns both. */
+static int lotus_tls__register(SSL *ssl, int raw_fd) {
+    pthread_mutex_lock(&g_tls_mutex);
+    int slot;
+    if (g_tls_free_n > 0) {
+        slot = g_tls_free[--g_tls_free_n];
+    } else {
+        if (g_tls_count > (size_t)LOTUS_TLS_SLOT_MASK) {
+            pthread_mutex_unlock(&g_tls_mutex);
+            return -1;
+        }
+        if (g_tls_count == g_tls_cap) {
+            size_t new_cap = g_tls_cap == 0 ? 8 : g_tls_cap * 2;
+            lotus_tls_entry_t *grown = (lotus_tls_entry_t *)
+                realloc(g_tls_entries, new_cap * sizeof(*g_tls_entries));
+            if (!grown) {
+                pthread_mutex_unlock(&g_tls_mutex);
+                return -1;
+            }
+            g_tls_entries = grown;
+            g_tls_cap     = new_cap;
+        }
+        /* the free list can always take every slot back: grown with the
+         * table, so a close never fails to record its slot */
+        if (g_tls_free_cap < g_tls_cap) {
+            int *f = (int *)realloc(g_tls_free, g_tls_cap * sizeof(*g_tls_free));
+            if (!f) {
+                pthread_mutex_unlock(&g_tls_mutex);
+                return -1;
+            }
+            g_tls_free = f;
+            g_tls_free_cap = g_tls_cap;
+        }
+        slot = (int)g_tls_count;
+        g_tls_entries[slot].gen = 0;
+        g_tls_count++;
+    }
+    g_tls_entries[slot].ssl    = ssl;
+    g_tls_entries[slot].raw_fd = raw_fd;
+    int handle = (g_tls_entries[slot].gen << LOTUS_TLS_SLOT_BITS) | slot;
+    pthread_mutex_unlock(&g_tls_mutex);
+    return handle;
+}
+
+/* The open entry `handle` names, or NULL (no such slot, a closed one, or
+ * a slot given again since). Caller holds g_tls_mutex. */
+static lotus_tls_entry_t *lotus_tls__entry(int64_t handle) {
+    if (handle < 0 || handle > INT_MAX) return NULL;
+    size_t slot = (size_t)(handle & LOTUS_TLS_SLOT_MASK);
+    int gen = (int)((handle >> LOTUS_TLS_SLOT_BITS) & LOTUS_TLS_GEN_MASK);
+    if (slot >= g_tls_count || (handle >> LOTUS_TLS_SLOT_BITS) > LOTUS_TLS_GEN_MASK) return NULL;
+    lotus_tls_entry_t *e = &g_tls_entries[slot];
+    if (e->gen != gen || !e->ssl) return NULL;
+    return e;
 }
 
 /* Resolve a handle to its SSL object / raw fd UNDER the table lock.
@@ -686,7 +979,8 @@ static SSL_CTX *lotus_tls__ctx_get(void) {
 static SSL *lotus_tls__handle_ssl(int handle) {
     if (handle < 0) return NULL;
     pthread_mutex_lock(&g_tls_mutex);
-    SSL *ssl = ((size_t)handle < g_tls_count) ? g_tls_entries[handle].ssl : NULL;
+    lotus_tls_entry_t *e = lotus_tls__entry(handle);
+    SSL *ssl = e ? e->ssl : NULL;
     pthread_mutex_unlock(&g_tls_mutex);
     return ssl;
 }
@@ -694,7 +988,8 @@ static SSL *lotus_tls__handle_ssl(int handle) {
 static int lotus_tls__handle_fd(int handle) {
     if (handle < 0) return -1;
     pthread_mutex_lock(&g_tls_mutex);
-    int fd = ((size_t)handle < g_tls_count) ? g_tls_entries[handle].raw_fd : -1;
+    lotus_tls_entry_t *e = lotus_tls__entry(handle);
+    int fd = e ? e->raw_fd : -1;
     pthread_mutex_unlock(&g_tls_mutex);
     return fd;
 }
@@ -837,9 +1132,10 @@ static const BIO_METHOD *lotus_tls__recvmsg_bio(void) {
  *                semantics: e.g. AWS RDS, whose CA is not in the system
  *                trust store). SNI is still sent.
  */
-/* The TLS client handshake on `ssl`, bounded by `deadline_ns` (absolute
+/* The TLS handshake on `ssl` (the client's SSL_connect, or with `server`
+ * the server's SSL_accept), bounded by `deadline_ns` (absolute
  * CLOCK_MONOTONIC; 0 = none). Off an async_io pool with no deadline it is
- * the blocking SSL_connect it always was. Otherwise the socket goes
+ * the blocking call it always was. Otherwise the socket goes
  * non-blocking for the handshake and each SSL_ERROR_WANT_READ /
  * WANT_WRITE waits for the socket (lotus_io_wait_fd): on an async_io pool
  * the coroutine parks and the worker keeps serving the pool, elsewhere the
@@ -854,11 +1150,11 @@ static const BIO_METHOD *lotus_tls__recvmsg_bio(void) {
  * ends on a silent peer on an async_io pool as it does on a blocking
  * socket, where the kernel's expiry surfaces as a WANT_* and is the same
  * timeout (PR #1538 review). */
-static int lotus_tls__handshake(SSL *ssl, int raw_fd, int64_t deadline_ns,
+static int lotus_tls__handshake(SSL *ssl, int raw_fd, int64_t deadline_ns, int server,
                                 int *err_out) {
     *err_out = 0;
     if (deadline_ns <= 0 && !lotus_io_on_async_io_pool()) {
-        int r = SSL_connect(ssl);
+        int r = server ? SSL_accept(ssl) : SSL_connect(ssl);
         if (r == 1) return 1;
         int err = SSL_get_error(ssl, r);
         if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE) {
@@ -875,7 +1171,7 @@ static int lotus_tls__handshake(SSL *ssl, int raw_fd, int64_t deadline_ns,
     if (set_nb) (void)fcntl(raw_fd, F_SETFL, flags | O_NONBLOCK);
     int out;
     for (;;) {
-        int r = SSL_connect(ssl);
+        int r = server ? SSL_accept(ssl) : SSL_connect(ssl);
         if (r == 1) {
             out = 1;
             break;
@@ -1011,7 +1307,7 @@ static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, 
     SSL_set_mode(ssl, SSL_MODE_ENABLE_PARTIAL_WRITE);
 
     int err = 0;
-    int hs = lotus_tls__handshake(ssl, raw_fd, deadline_ns, &err);
+    int hs = lotus_tls__handshake(ssl, raw_fd, deadline_ns, 0, &err);
     if (hs == -1) {
         /* The deadline the caller asked for passed mid-handshake: the
          * answer, not a fault — the IoError (kind `timeout`) says it. */
@@ -1038,30 +1334,14 @@ static int lotus_tls__upgrade_until(SSL_CTX *ctx, int raw_fd, const char *host, 
         return -1;
     }
 
-    /* Allocate a handle. The table grows by doubling. Closed slots
-     * are not currently reclaimed; v1 outbound-only TLS isn't
-     * expected to churn enough handles to need a free-list. */
-    pthread_mutex_lock(&g_tls_mutex);
-    if (g_tls_count == g_tls_cap) {
-        size_t new_cap = g_tls_cap == 0 ? 8 : g_tls_cap * 2;
-        lotus_tls_entry_t *grown = (lotus_tls_entry_t *)
-            realloc(g_tls_entries, new_cap * sizeof(*g_tls_entries));
-        if (!grown) {
-            pthread_mutex_unlock(&g_tls_mutex);
-            SSL_shutdown(ssl);
-            SSL_free(ssl);
-            /* Caller owns raw_fd — do NOT close it here. */
-            errno = ENOMEM;
-            return -1;
-        }
-        g_tls_entries = grown;
-        g_tls_cap     = new_cap;
+    int handle = lotus_tls__register(ssl, raw_fd);
+    if (handle < 0) {
+        SSL_shutdown(ssl);
+        SSL_free(ssl);
+        /* Caller owns raw_fd — do NOT close it here. */
+        errno = ENOMEM;
+        return -1;
     }
-    int handle = (int)g_tls_count;
-    g_tls_entries[handle].ssl    = ssl;
-    g_tls_entries[handle].raw_fd = raw_fd;
-    g_tls_count++;
-    pthread_mutex_unlock(&g_tls_mutex);
     return handle;
 }
 
@@ -1272,6 +1552,96 @@ void *lotus_tls_upgrade_opts(const void *fd_b, const void *host_b, const void *v
     return lotus_tls__ok(handle);
 }
 
+/* The server side of the connection `raw_fd` (accepted, the caller's):
+ * the handshake from the server context `ctx`, bounded by `deadline_ns`
+ * (absolute; 0 = none) and parked on an async_io pool as the client's is.
+ * A handle, or -1 with errno (ETIMEDOUT: the deadline; ECONNREFUSED: the
+ * handshake failed, g_tls_fail_detail saying why) and the fd still the
+ * caller's. A failure is the client's doing (a wrong certificate, no
+ * certificate, plaintext, a scanner), so its record is DEBUG. */
+static int lotus_tls__accept_until(SSL_CTX *ctx, int raw_fd, int64_t deadline_ns) {
+    SSL *ssl = SSL_new(ctx);
+    if (!ssl) {
+        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "SSL_new failed");
+        errno = ENOMEM;
+        return -1;
+    }
+    const BIO_METHOD *biom = lotus_tls__recvmsg_bio();
+    BIO *bio = biom ? BIO_new(biom) : NULL;
+    if (bio) {
+        BIO_set_data(bio, (void *)(intptr_t)raw_fd);
+        BIO_set_init(bio, 1);
+        SSL_set_bio(ssl, bio, bio);
+    } else {
+        SSL_set_fd(ssl, raw_fd);
+    }
+    SSL_set_accept_state(ssl);
+    SSL_set_mode(ssl, SSL_MODE_ENABLE_PARTIAL_WRITE);
+    int err = 0;
+    int hs = lotus_tls__handshake(ssl, raw_fd, deadline_ns, 1, &err);
+    if (hs == -1) {
+        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "the client did not finish the TLS handshake in time");
+        SSL_free(ssl);
+        ERR_clear_error();
+        errno = ETIMEDOUT;
+        return -1;
+    }
+    if (hs != 1) {
+        lotus_tls__note_failure(ssl);
+        if (!g_tls_fail_detail[0]) {
+            snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "the client ended the TLS handshake");
+        }
+        char f[512];
+        f[0] = '\0';
+        char e[16];
+        snprintf(e, sizeof e, "%d", err);
+        lotus_diag_field(f, sizeof f, "err", e);
+        lotus_diag_field(f, sizeof f, "detail", g_tls_fail_detail);
+        lotus_tls__diag(4, "server handshake failed", f);
+        SSL_free(ssl);
+        errno = ECONNREFUSED;
+        return -1;
+    }
+    int handle = lotus_tls__register(ssl, raw_fd);
+    if (handle < 0) {
+        SSL_shutdown(ssl);
+        SSL_free(ssl);
+        snprintf(g_tls_fail_detail, sizeof g_tls_fail_detail, "the TLS handle table could not grow");
+        errno = ENOMEM;
+        return -1;
+    }
+    return handle;
+}
+
+/* `std::io::tls::__accept_opts(fd, timeout_ns, options)`: the server side
+ * of the accepted `fd` from the server options' context (`role=server`),
+ * its handshake bounded by `timeout_ns` (0 or less: none). The answer is a
+ * connect's: the handle, or the IoError (`timeout` past the deadline,
+ * `connection_refused` for a failed handshake, the options' refusal before
+ * anything is read). The caller owns `fd` on every failure. An `fd` of -1
+ * only makes (or finds) the context: the handle is -1, or the refusal
+ * (`std::http::Server` checks its options at birth so). */
+void *lotus_tls_accept_opts(const void *fd_b, const void *timeout_b, const void *opts_b) {
+    int64_t fd = -1, timeout_ns = 0;
+    if (!lotus_tls__int8(fd_b, &fd) || !lotus_tls__int8(timeout_b, &timeout_ns)) {
+        return lotus_tls__fail(EINVAL, "invalid", "the fd or the timeout is not 8 bytes");
+    }
+    if (fd < -1 || fd > INT_MAX) return lotus_tls__fail_errno(EBADF, NULL);
+    void *fail = NULL;
+    SSL_CTX *ctx = lotus_tls__ctx_of(opts_b, &fail);
+    if (!ctx) return fail;
+    if (SSL_CTX_get_ssl_method(ctx) != TLS_server_method()) {
+        return lotus_tls__fail(EINVAL, "invalid", "the TLS options are a client's: a server's start `role=server`");
+    }
+    if (fd == -1) return lotus_tls__ok(-1);
+    g_tls_fail_detail[0] = '\0';
+    int64_t deadline = timeout_ns > 0 ? lotus_tls__now_ns() + timeout_ns : 0;
+    int handle = lotus_tls__accept_until(ctx, (int)fd, deadline);
+    int e = errno;
+    if (handle < 0) return lotus_tls__fail_errno(e, g_tls_fail_detail);
+    return lotus_tls__ok(handle);
+}
+
 /* `std::io::tls::__peer_cert_sha256(handle)`: SHA-256 of the DER of the
  * peer's leaf certificate, 32 bytes; empty when the handle is no open
  * connection or the peer sent no certificate. RFC 5929 § 4.1's
@@ -1285,7 +1655,8 @@ void *lotus_tls_peer_cert_sha256(const void *handle_b) {
      * keeps the session from a concurrent close; the digest runs after */
     X509 *cert = NULL;
     pthread_mutex_lock(&g_tls_mutex);
-    SSL *ssl = ((size_t)h < g_tls_count) ? g_tls_entries[h].ssl : NULL;
+    lotus_tls_entry_t *ent = lotus_tls__entry(h);
+    SSL *ssl = ent ? ent->ssl : NULL;
     if (ssl) {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
         cert = SSL_get1_peer_certificate(ssl);
@@ -1318,7 +1689,8 @@ void *lotus_tls_alpn_selected(const void *handle_b) {
     unsigned char name[256];
     unsigned int n = 0;
     pthread_mutex_lock(&g_tls_mutex);
-    SSL *ssl = ((size_t)h < g_tls_count) ? g_tls_entries[h].ssl : NULL;
+    lotus_tls_entry_t *ent = lotus_tls__entry(h);
+    SSL *ssl = ent ? ent->ssl : NULL;
     if (ssl) {
         const unsigned char *p = NULL;
         SSL_get0_alpn_selected(ssl, &p, &n);
@@ -1621,15 +1993,22 @@ int64_t lotus_tls_recv_into_until(int handle, void *builder,
 }
 
 int lotus_tls_close(int handle) {
-    if (handle < 0 || (size_t)handle >= g_tls_count) {
+    pthread_mutex_lock(&g_tls_mutex);
+    lotus_tls_entry_t *e = lotus_tls__entry(handle);
+    if (!e) {
+        /* never opened, closed already, or its slot given again since:
+         * nothing of another connection's is touched */
+        pthread_mutex_unlock(&g_tls_mutex);
         errno = EBADF;
         return -1;
     }
-    pthread_mutex_lock(&g_tls_mutex);
-    SSL *ssl = g_tls_entries[handle].ssl;
-    int fd   = g_tls_entries[handle].raw_fd;
-    g_tls_entries[handle].ssl    = NULL;
-    g_tls_entries[handle].raw_fd = -1;
+    SSL *ssl = e->ssl;
+    int fd   = e->raw_fd;
+    e->ssl    = NULL;
+    e->raw_fd = -1;
+    /* the slot goes back to be given again, under its next generation */
+    e->gen = (e->gen + 1) & LOTUS_TLS_GEN_MASK;
+    if (g_tls_free_n < g_tls_free_cap) g_tls_free[g_tls_free_n++] = handle & LOTUS_TLS_SLOT_MASK;
     pthread_mutex_unlock(&g_tls_mutex);
     if (ssl) {
         /* Send close_notify; ignore the return — peer may have

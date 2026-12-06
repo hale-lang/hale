@@ -19,8 +19,9 @@ use crate::listener_window::{for_each_expression_root, visit_block, visit_expr, 
 pub struct TlsUse {
     /// Its own source names a path under `std::io::tls`.
     pub uses: bool,
-    /// Each ML-KEM group an `Options` literal's string-literal `groups`
-    /// names without the `?` that makes it optional, and the literal.
+    /// Each ML-KEM group an `Options` (or `ServerOptions`) literal's
+    /// string-literal `groups` names without the `?` that makes it
+    /// optional, and the literal.
     pub required_mlkem: Vec<(String, Span)>,
 }
 
@@ -51,7 +52,10 @@ pub fn required_mlkem_groups(groups: &str) -> Vec<String> {
 
 fn is_options_path(segs: &[hale_syntax::ast::Ident]) -> bool {
     let names: Vec<&str> = segs.iter().map(|s| s.name.as_str()).collect();
-    names == ["std", "io", "tls", "Options"] || names == ["__StdIoTlsOptions"]
+    names == ["std", "io", "tls", "Options"]
+        || names == ["__StdIoTlsOptions"]
+        || names == ["std", "io", "tls", "ServerOptions"]
+        || names == ["__StdIoTlsServerOptions"]
 }
 
 /// [`TlsUse`] over the programs' own declarations.
@@ -68,7 +72,11 @@ pub fn tls_use<'a>(programs: impl IntoIterator<Item = &'a Program>) -> TlsUse {
                 if let Spelled::Name(n) = s {
                     window = [window[1], window[2], n];
                     // a path as written, or as a rename already spelled it
-                    if window == ["std", "io", "tls"] || n.starts_with("__std_io_tls_") || n == "__StdIoTlsOptions" {
+                    if window == ["std", "io", "tls"]
+                        || n.starts_with("__std_io_tls_")
+                        || n == "__StdIoTlsOptions"
+                        || n == "__StdIoTlsServerOptions"
+                    {
                         out.uses = true;
                     }
                 }

@@ -781,7 +781,8 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
     /// and `__secp256k1_sign(secret, digest)`, which answer the result or a
     /// one-byte failure code `crypto.hl`'s bodies read, and spec/crypto.md's
     /// Monocypher primitives; `std::io::tls`'s options-taking connects and
-    /// peer readers (`io_tls.hl`).
+    /// peer readers (`io_tls.hl`) and its server handshake
+    /// (`io_tcp_serve.hl`).
     fn lower_std_crypto_bytes_to_bytes(
         &mut self,
         id: IntrinsicId,
@@ -832,6 +833,13 @@ impl<'ctx, 'p> CryptoStdlib<'ctx> for Cx<'ctx, 'p> {
                 "io::tls::__upgrade_opts",
                 &["fd", "host", "verify", "options"],
                 "lotus_tls_upgrade_opts",
+            ),
+            // the server's handshake on an accepted fd (`ServerOptions`,
+            // io_tcp_serve.hl), answered as a connect is
+            IntrinsicId::IoTlsAcceptOptsRaw => (
+                "io::tls::__accept_opts",
+                &["fd", "timeout", "options"],
+                "lotus_tls_accept_opts",
             ),
             IntrinsicId::IoTlsPeerCertSha256Raw => {
                 ("io::tls::__peer_cert_sha256", &["handle"], "lotus_tls_peer_cert_sha256")

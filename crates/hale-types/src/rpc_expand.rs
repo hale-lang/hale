@@ -1169,6 +1169,9 @@ fn inject_tcp_serve(programs: &mut [&mut Program]) {
             ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
         ),
     }
+    // the consumers' TLS option (`std::io::tls::ServerOptions`) and its
+    // server handshake are io_tls.hl's
+    inject_io_tls(programs);
 }
 
 /// Whether the programs name `std::http::BodyReader` or `std::http::SseReader`.
@@ -1295,8 +1298,15 @@ fn inject_monocypher(programs: &mut [&mut Program]) {
 }
 
 /// The names under `std::io::tls` that `io_tls.hl` declares.
-const IO_TLS_NAMES: &[&str] =
-    &["Options", "alpn_selected", "connect_with", "connect_within_with", "peer_cert_sha256", "upgrade_with"];
+const IO_TLS_NAMES: &[&str] = &[
+    "Options",
+    "ServerOptions",
+    "alpn_selected",
+    "connect_with",
+    "connect_within_with",
+    "peer_cert_sha256",
+    "upgrade_with",
+];
 
 /// Whether the programs name a path of `io_tls.hl`.
 fn mentions_io_tls(programs: &[&mut Program]) -> bool {
@@ -1304,7 +1314,9 @@ fn mentions_io_tls(programs: &[&mut Program]) -> bool {
 }
 
 /// `std::io::tls::Options` and the calls that take one, once, for a program
-/// that names one of them (`hale_stdlib::IO_TLS_SOURCE`): a program that
+/// that names one of them (`hale_stdlib::IO_TLS_SOURCE`), or that carries
+/// the TCP connection substrate, whose consumers take a
+/// `std::io::tls::ServerOptions` (`inject_tcp_serve`): a program that
 /// connects with the defaults carries none of it.
 fn inject_io_tls(programs: &mut [&mut Program]) {
     let have = programs
