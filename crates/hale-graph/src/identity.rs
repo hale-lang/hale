@@ -69,6 +69,10 @@ pub const NOT_COVERED: &[(&str, &str)] = &[
         "test programs for the workspace's own tests",
     ),
     (
+        "hale-verify",
+        "checks a release's ML-DSA-65 signature before a toolchain or image is installed; it shapes no compiled program and no recording",
+    ),
+    (
         "hale-ts-shim",
         "its library is hale-codegen/runtime/lotus_treesitter.rs, covered under hale-codegen; what else shapes a std::ts binary is the tree-sitter versions its manifest and the lock file pin, which MANIFEST_FILES carries",
     ),

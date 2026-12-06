@@ -14,6 +14,7 @@ members = [
     "crates/hale-iris",
     "crates/hale-dna",
     "crates/hale-ts-shim",
+    "crates/hale-verify",
 ]
 
 [workspace.package]

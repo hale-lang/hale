@@ -39,6 +39,29 @@ on:
         type: string
         required: false
         default: ""
+      name:
+        description: >-
+          The release the image belongs to (its tag): the merge job writes the
+          manifest list's digest to hale-<name>-image.digest (the bytes
+          `sha256:<hex>`, no newline) and signs it before the public tags
+          name it (scripts/image-publish.sh), as the run's artifact
+          `release-image-signature`, for the caller to attach to the
+          release. Empty signs nothing.
+        type: string
+        required: false
+        default: ""
+      publish:
+        description: >-
+          Whether the image is published as a release's (a tag, a nightly):
+          then, once release/pubkey is committed, a missing signing key fails
+          the run (release-sign.sh --publish).
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      RELEASE_MLDSA65_KEY:
+        description: The release signing key (PKCS#8 PEM, ML-DSA-65 seed form).
+        required: false
 
 permissions:
   contents: read
@@ -183,17 +206,30 @@ jobs:
           tags: ${{ inputs.tags }}
           flavor: ${{ inputs.flavor }}
 
-      # one manifest list per tag, naming both architectures' digests
-      - name: Join the architectures under the tags
-        working-directory: /tmp/digests
-        run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf 'ghcr.io/${{ github.repository }}@sha256:%s ' *)
+      - uses: actions/checkout@v4
 
-      - name: Both architectures are there
+      # The manifest list, staged under this run's own tag, its digest signed
+      # with the release key (what a habitat pulling the image holds it to,
+      # crates/hale-cli/src/dna/release.rs), and only then put under the
+      # public tags: exactly that list, by digest. A signing failure (the key
+      # committed, the secret missing or another key's) stops before any
+      # public tag moves. scripts/image-publish.sh has the order.
+      - name: Stage, sign, promote
+        env:
+          RELEASE_MLDSA65_KEY: ${{ secrets.RELEASE_MLDSA65_KEY }}
+          NAME: ${{ inputs.name }}
+          PUBLISH: ${{ inputs.publish }}
+          REPO: ghcr.io/${{ github.repository }}
         run: |
-          tag="$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
-          docker buildx imagetools inspect "$tag" | tee /tmp/inspect
-          grep -q 'linux/amd64' /tmp/inspect
-          grep -q 'linux/arm64' /tmp/inspect
+          set -euo pipefail
+          bash scripts/image-publish.sh --self-test
+          mapfile -t tags < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          OUT=image-signature scripts/image-publish.sh "$REPO" "$NAME" "$PUBLISH" /tmp/digests "${tags[@]}"
+          if [ -n "$NAME" ]; then ls -l image-signature; fi
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.name != ''
+        with:
+          name: release-image-signature
+          path: image-signature/*
+          if-no-files-found: error

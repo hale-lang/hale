@@ -111,6 +111,7 @@ dependencies = [
  "hale-model",
  "hale-syntax",
  "hale-types",
+ "hale-verify",
  "libc",
  "openssl",
  "serde",
@@ -225,6 +226,13 @@ dependencies = [
  "num-rational",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "hale-verify"
+version = "0.39.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

@@ -79,12 +79,23 @@ jobs:
           path: dist
           merge-multiple: true       # flatten into one dist/ dir
 
+      # Every asset signed with the release key (scripts/release-sign.sh):
+      # `<asset>.sig` beside it, and release/pubkey shipped as
+      # hale-release-pubkey.pem. Until release/pubkey is committed nothing is
+      # signed (a notice says so); once it is, a tag without the secret fails
+      # here, before anything is published.
+      - name: Sign the assets
+        env:
+          RELEASE_MLDSA65_KEY: ${{ secrets.RELEASE_MLDSA65_KEY }}
+        run: scripts/release-sign.sh --publish dist
+
       - name: Create release + upload assets
         uses: softprops/action-gh-release@v2
         with:
+          # the tarballs, the verifiers, their .sha256 files, every .sig and
+          # the public key (image.yml attaches the image's signed digest)
           files: |
-            dist/*.tar.gz
-            dist/*.sha256
+            dist/*
           generate_release_notes: true
           fail_on_unmatched_files: true
           # Mark pre-1.0 tags as pre-releases automatically. Once
