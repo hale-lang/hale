@@ -9,6 +9,12 @@ commit `0586a824fc0d49df0b6b6e9179d8d15d06d0974f` (2026-08-04): the
 `PQCLEAN_randombytes` as a read of the bytes its caller fed it). The
 Makefiles are left out.
 
+`hale-cli` compiles `ml-dsa-65/` and `common/fips202.c` from here too,
+for fleet signatures (`crates/hale-cli/build.rs`, glue
+`crates/hale-cli/src/fleet_mldsa65.c`), with every external symbol
+renamed into `hale_fleet_pqclean_*`, so the CLI's signature is the one
+`std::crypto::mldsa::verify` checks.
+
 ## Licences
 
 - `ml-kem-*/`, `ml-dsa-*/`: each directory's `LICENSE` is Public Domain
