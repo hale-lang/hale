@@ -76,7 +76,7 @@ main locus App {
         );
         std::test::assert(b.verify_chain(), "the chain verifies");
         // the organism's rows carry the record's signature over their digest
-        let key = dna::record_key(org).public();
+        let key = dna::record_key(org).hybrid_public();
         std::test::assert(
             dna::signature_holds(key, dna::SIG_TAG_ROW, e1.digest, b.sig_of(1)),
             "signed with the record's key, as a row: " + b.sig_of(1),
