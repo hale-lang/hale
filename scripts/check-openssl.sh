@@ -3,20 +3,29 @@
 # 3.5 (the first with the hybrid post-quantum group X25519MLKEM768, which
 # std::io::tls offers first), or an image whose OpenSSH is older than 10.
 #
-#   scripts/check-openssl.sh binary <path>   # a Linux release `hale`
+#   scripts/check-openssl.sh binary <path>   # a Linux release `hale`, built here
+#   scripts/check-openssl.sh binary [--libpath DIR | --sysroot DIR]... <path>
 #   scripts/check-openssl.sh image <ref>     # a toolchain image
 #   scripts/check-openssl.sh --self-test     # the checker against canned subjects
 #
-# binary: the file is a readable ELF executable or shared object (of any
-# architecture), its dynamic section, read with `readelf -d`, names no
-# libssl or libcrypto (no dynamic section at all is a static ELF), and the
-# version it carries (OpenSSL's own "OpenSSL X.Y.Z <day> <Mon> <year>" text,
-# linked in with libcrypto as a string of its own) is at least 3.5. The
-# release links OpenSSL statically (scripts/openssl-static.sh); a binary
-# that loads libssl.so.3 gets whatever the machine it lands on has, 3.0 on
-# Ubuntu 24.04 and Debian 12, and is refused whatever this machine's is.
+# binary: the file is a readable ELF executable or shared object; nothing
+# it loads, directly or through another library, is libssl or libcrypto;
+# and the version it carries (OpenSSL's own "OpenSSL X.Y.Z <day> <Mon>
+# <year>" text, linked in with libcrypto as a string of its own) is at
+# least 3.5. The release links OpenSSL statically (scripts/openssl-static.sh);
+# a binary that loads libssl.so.3 gets whatever the machine it lands on
+# has, 3.0 on Ubuntu 24.04 and Debian 12, and is refused whatever this
+# machine's is. What it loads is read three ways:
+#   - a static ELF (no dynamic section) loads nothing;
+#   - with --libpath/--sysroot, its NEEDED libraries (`readelf -d`) are
+#     found in those directories and theirs read in turn, the whole tree;
+#     a library not found there is a refusal;
+#   - otherwise the binary must be this machine's architecture, and `ldd`
+#     (which may run the binary's loader: check only binaries built here)
+#     resolves the tree; ldd failing, or a library it cannot find, is a
+#     refusal. Another architecture with no library path is refused.
 # What the check cannot inspect is refused, never passed on its version
-# text alone. Needs readelf (binutils).
+# text alone. Needs readelf (binutils), and ldd for the native case.
 #
 # image: inside the image, the OpenSSL library (`openssl version`), the
 # headers every `hale build` there compiles the TLS runtime against
@@ -46,30 +55,94 @@ at_least() {
 
 fail() { echo "check-openssl: $*" >&2; exit 1; }
 
-check_binary() {
-  local bin=$1 hdr type machine dyn needed linkage versions v
-  [ -e "$bin" ] || fail "$bin: no such file"
-  { [ -f "$bin" ] && [ -r "$bin" ]; } || fail "$bin: not a readable file"
-  command -v readelf >/dev/null || fail "readelf (binutils) is needed to inspect $bin"
-  hdr=$(LC_ALL=C readelf -h "$bin" 2>&1) || fail "$bin is not an ELF file: $hdr"
+# elf_dynamic <file>: `readelf -d` of an ELF executable or shared object;
+# anything else, or a file readelf cannot read, is a refusal. In a command
+# substitution: callers add `|| exit 1`.
+elf_dynamic() {
+  local f=$1 hdr type dyn
+  [ -e "$f" ] || fail "$f: no such file"
+  { [ -f "$f" ] && [ -r "$f" ]; } || fail "$f: not a readable file"
+  hdr=$(LC_ALL=C readelf -h "$f" 2>&1) || fail "$f is not an ELF file: $hdr"
   type=$(sed -nE 's/^ *Type: *([A-Z]+).*/\1/p' <<<"$hdr")
-  machine=$(sed -nE 's/^ *Machine: *(.*[^ ]) *$/\1/p' <<<"$hdr")
   case "$type" in
     EXEC | DYN) ;;
-    *) fail "$bin is an ELF of type ${type:-unknown}, not an executable or shared object" ;;
+    *) fail "$f is an ELF of type ${type:-unknown}, not an executable or shared object" ;;
   esac
-  dyn=$(LC_ALL=C readelf -d "$bin" 2>&1) || fail "$bin: readelf cannot read its dynamic section: $dyn"
+  dyn=$(LC_ALL=C readelf -d "$f" 2>&1) || fail "$f: readelf cannot read its dynamic section: $dyn"
   if grep -q 'readelf: Error' <<<"$dyn"; then
-    fail "$bin: readelf cannot read its dynamic section: $dyn"
+    fail "$f: readelf cannot read its dynamic section: $dyn"
   fi
+  printf '%s\n' "$dyn"
+}
+
+needed_in() { sed -nE 's/.*\(NEEDED\).*\[([^]]*)\].*/\1/p'; }
+elf_machine() { LC_ALL=C readelf -h "$1" 2>/dev/null | sed -nE 's/^ *Machine: *(.*[^ ]) *$/\1/p'; }
+is_openssl() { grep -Eq '(^|/)lib(ssl|crypto)\.so'; }
+
+# What readelf calls this machine's architecture (empty: one not known here).
+host_machine() {
+  case "$(uname -m)" in
+    x86_64 | amd64) echo "Advanced Micro Devices X86-64" ;;
+    aarch64 | arm64) echo "AArch64" ;;
+  esac
+}
+
+# walk_tree <bin> <machine> <needed...>: every library the tree needs, found
+# in LIBPATH (a file of <machine>), its NEEDED read in turn.
+walk_tree() {
+  local bin=$1 machine=$2 queue=() seen=" " item name via d path found sub
+  shift 2
+  for name in "$@"; do queue+=("$name|$bin"); done
+  while [ ${#queue[@]} -gt 0 ]; do
+    item=${queue[0]}
+    queue=("${queue[@]:1}")
+    name=${item%%|*} via=${item#*|}
+    case "$seen" in *" $name "*) continue ;; esac
+    seen+="$name "
+    if is_openssl <<<"$name"; then
+      fail "$bin loads OpenSSL dynamically through $via (needs $name), so it runs with the machine's: link it statically against scripts/openssl-static.sh's"
+    fi
+    found=
+    for d in "${LIBPATH[@]}"; do
+      path=$d/$name
+      if [ -f "$path" ] && [ "$(elf_machine "$path")" = "$machine" ]; then found=$path; break; fi
+    done
+    [ -n "$found" ] || fail "$bin: $name (needed by $via) is in no --libpath/--sysroot directory for $machine, so what it loads cannot be inspected"
+    sub=$(elf_dynamic "$found" | needed_in) || exit 1
+    while IFS= read -r d; do
+      if [ -n "$d" ]; then queue+=("$d|$found"); fi
+    done <<<"$sub"
+  done
+}
+
+check_binary() {
+  local bin=$1 machine dyn needed linkage versions v out
+  command -v readelf >/dev/null || fail "readelf (binutils) is needed to inspect $bin"
+  dyn=$(elf_dynamic "$bin") || exit 1
+  machine=$(elf_machine "$bin")
   if grep -q 'There is no dynamic section' <<<"$dyn"; then
     linkage="static"
   else
-    needed=$(sed -nE 's/.*\(NEEDED\).*\[([^]]*)\].*/\1/p' <<<"$dyn")
-    if grep -Eq '^lib(ssl|crypto)\.so' <<<"$needed"; then
+    needed=$(needed_in <<<"$dyn")
+    if is_openssl <<<"$needed"; then
       fail "$bin loads OpenSSL dynamically, so it runs with the machine's (3.0 on Ubuntu 24.04): link it statically against scripts/openssl-static.sh's (OPENSSL_STATIC=1 OPENSSL_DIR=<prefix>); it needs: $(tr '\n' ' ' <<<"$needed")"
     fi
-    linkage="needs $(tr '\n' ' ' <<<"$needed" | sed 's/ *$//')"
+    if [ ${#LIBPATH[@]} -gt 0 ]; then
+      # shellcheck disable=SC2046 # one NEEDED name per word
+      walk_tree "$bin" "$machine" $(tr '\n' ' ' <<<"$needed")
+      linkage="needs $(tr '\n' ' ' <<<"$needed" | sed 's/ *$//'), none of them OpenSSL through the library path"
+    elif [ -n "$(host_machine)" ] && [ "$machine" = "$(host_machine)" ]; then
+      out=$(ldd "$bin" 2>&1) || fail "$bin: ldd failed, so what it loads cannot be inspected: $out"
+      if grep -q 'not found' <<<"$out"; then
+        fail "$bin: ldd cannot find a library it needs, so what it loads cannot be inspected: $(grep 'not found' <<<"$out" | tr -s ' \t\n' ' ')"
+      fi
+      if grep -Eq '(^|[[:space:]/])lib(ssl|crypto)\.so' <<<"$out"; then
+        fail "$bin loads OpenSSL dynamically through a library it needs, so it runs with the machine's (ldd): $(grep -E 'lib(ssl|crypto)\.so' <<<"$out" | tr -s ' \t\n' ' ')"
+      fi
+      linkage="needs $(tr '\n' ' ' <<<"$needed" | sed 's/ *$//'), no OpenSSL in what ldd resolves"
+    else
+      fail "$bin is $machine, not this machine's architecture, and no --libpath/--sysroot names where its libraries are: what it loads cannot be inspected"
+    fi
   fi
   # OpenSSL_version()'s text is a C string: a NUL ends it, and what comes
   # before it is the end of something else (a NUL, or another datum's
@@ -153,8 +226,9 @@ mkelf() {
 
 # Canned subjects: those ELF files (and files that are not ELF) with
 # OpenSSL's version text after them, as a C string (after a NUL or other
-# data's bytes) or inside other text; a stand-in `docker` on PATH answers
-# as an image would. Each case must pass or fail as named.
+# data's bytes) or inside other text, some needing libraries from a
+# library path of such files; a stand-in `ldd` and `docker` on PATH answer
+# as a native binary's loader and an image would. Each case must pass or fail as named.
 self_test() {
   local dir rc=0 n=0
   dir=$(mktemp -d "${TMPDIR:-/tmp}/check-openssl-XXXXXX")
@@ -172,7 +246,18 @@ case "$tool" in
   ssh) echo "OpenSSH_${ssh} Ubuntu-1, OpenSSL $lib 1 Jul 2025" >&2 ;;
 esac
 STUB
-  chmod +x "$dir/bin/docker"
+  # ldd as it answers for the native fixtures, by name; anything else is
+  # not a program it can resolve
+  cat > "$dir/bin/ldd" <<'STUB'
+#!/bin/sh
+case "$1" in
+  *native-ldd-clean*) printf '\tlibfoo.so => /usr/lib/libfoo.so (0x0)\n\tlibc.so.6 => /usr/lib/libc.so.6 (0x0)\n' ;;
+  *native-ldd-ssl*) printf '\tlibfoo.so => /usr/lib/libfoo.so (0x0)\n\tlibssl.so.3 => /usr/lib/libssl.so.3 (0x0)\n\tlibc.so.6 => /usr/lib/libc.so.6 (0x0)\n' ;;
+  *native-ldd-notfound*) printf '\tlibfoo.so => not found\n\tlibc.so.6 => /usr/lib/libc.so.6 (0x0)\n' ;;
+  *) echo "	not a dynamic executable" >&2; exit 1 ;;
+esac
+STUB
+  chmod +x "$dir/bin/docker" "$dir/bin/ldd"
   # mk <name> <e_type> <e_machine> <version text, printf escapes> [NEEDED...]
   mk() {
     local name=$1 type=$2 machine=$3 text=$4
@@ -201,32 +286,61 @@ STUB
   printf '\0OpenSSL 3.5.8 1 Jul 2025\0' > "$dir/only-version-3.5.8"
   cp "$dir/static-3.5.8" "$dir/unreadable-3.5.8"
   chmod 000 "$dir/unreadable-3.5.8"
+  # a library path: OpenSSL one library away (libfoo), or not (libbar,
+  # libloop, which needs itself), and a library for another machine
+  mkdir "$dir/lib"
+  mkelf "$dir/lib/libfoo.so" 3 62 libssl.so.3 libc.so.6
+  mkelf "$dir/lib/libbar.so" 3 62 libc.so.6
+  mkelf "$dir/lib/libloop.so" 3 62 libloop.so libbar.so
+  mkelf "$dir/lib/libc.so.6" 3 62
+  mkelf "$dir/lib/libother.so" 3 183
+  mk via-libfoo-3.5.8 2 62 "$v358" libfoo.so libc.so.6
+  mk via-libbar-3.5.8 2 62 "$v358" libbar.so libc.so.6
+  mk via-libloop-3.5.8 3 62 "$v358" libloop.so
+  mk via-missing-3.5.8 2 62 "$v358" libmissing.so
+  mk via-other-machine-3.5.8 2 62 "$v358" libother.so
+  # this machine's architecture, resolved by (the stand-in) ldd, and the
+  # other one, which nothing here resolves
+  local hm=62 om=183
+  case "$(uname -m)" in aarch64 | arm64) hm=183 om=62 ;; esac
+  mk native-ldd-clean-3.5.8 3 "$hm" "$v358" libfoo.so libc.so.6
+  mk native-ldd-ssl-3.5.8 3 "$hm" "$v358" libfoo.so libc.so.6
+  mk native-ldd-notfound-3.5.8 3 "$hm" "$v358" libfoo.so libc.so.6
+  mk native-ldd-fails-3.5.8 3 "$hm" "$v358" libc.so.6
+  mk foreign-no-libpath-3.5.8 2 "$om" "$v358" libc.so.6
 
-  local case want got subject
+  local case want got subject args
   for case in "binary static-3.5.8 pass" "binary static-pie-3.5.8 pass" \
               "binary static-3.6.0 pass" "binary static-3.0.13 fail" \
               "binary static-mixed fail" "binary static-quoted pass" \
               "binary static-quoted-ends pass" "binary static-quoted-line pass" \
               "binary static-after-data pass" \
               "binary static-none fail" "binary aarch64-static-3.5.8 pass" \
-              "binary aarch64-object-3.5.8 fail" "binary needs-libc-3.5.8 pass" \
+              "binary aarch64-object-3.5.8 fail" "binary needs-libc-3.5.8 pass lib" \
+              "binary via-libfoo-3.5.8 fail lib" "binary via-libbar-3.5.8 pass lib" \
+              "binary via-libloop-3.5.8 pass lib" "binary via-missing-3.5.8 fail lib" \
+              "binary via-other-machine-3.5.8 fail lib" "binary via-libbar-3.5.8 fail" \
+              "binary native-ldd-clean-3.5.8 pass" "binary native-ldd-ssl-3.5.8 fail" \
+              "binary native-ldd-notfound-3.5.8 fail" "binary native-ldd-fails-3.5.8 fail" \
+              "binary foreign-no-libpath-3.5.8 fail" \
               "binary needs-libssl-3.5.8 fail" "binary aarch64-needs-libcrypto-3.5.8 fail" \
               "binary not-elf-3.5.8 fail" "binary only-version-3.5.8 fail" \
               "binary unreadable-3.5.8 fail" "binary missing-3.5.8 fail" \
               "image 3.5.5-3.5.5-10.2p1 pass" "image 3.6.0-3.6.0-10.0p1 pass" \
               "image 3.0.13-3.0.13-9.6p1 fail" "image 3.5.5-3.0.13-10.2p1 fail" \
               "image 3.5.5-3.5.5-9.6p1 fail" "image 4.0.0-4.0.0-11.0p1 pass"; do
-    # shellcheck disable=SC2086 # three words: mode, subject, verdict
+    # shellcheck disable=SC2086 # mode, subject, verdict, and `lib` for --libpath
     set -- $case
-    subject=$2 want=$3
+    subject=$2 want=$3 args=()
     [ "$1" = binary ] && subject="$dir/$2"
+    [ "${4:-}" = lib ] && args=(--libpath "$dir/lib")
     # root reads a file whatever its mode
     if [ "$2" = unreadable-3.5.8 ] && [ -r "$subject" ]; then
       echo "self-test: $2 not run (this user reads it anyway)"
       continue
     fi
     n=$((n + 1))
-    if PATH="$dir/bin:$PATH" bash "$0" "$1" "$subject" >/dev/null 2>&1; then got=pass; else got=fail; fi
+    if PATH="$dir/bin:$PATH" bash "$0" "$1" "${args[@]}" "$subject" >/dev/null 2>&1; then got=pass; else got=fail; fi
     if [ "$got" != "$want" ]; then echo "self-test: $1 $2 should $want, did $got"; rc=1; fi
   done
   [ "$rc" -eq 0 ] && echo "check-openssl: self-test passed ($n cases)"
@@ -234,7 +348,23 @@ STUB
 }
 
 case "${1:-}" in
-  binary) check_binary "${2:?usage: $0 binary <path>}" ;;
+  binary)
+    shift
+    LIBPATH=()
+    while [ $# -gt 1 ]; do
+      case "$1" in
+        --libpath) LIBPATH+=("${2:?--libpath needs a directory}"); shift 2 ;;
+        --sysroot)
+          for d in "${2:?--sysroot needs a directory}"/{lib,lib64,usr/lib,usr/lib64} \
+                   "$2"/lib/*-linux-gnu* "$2"/usr/lib/*-linux-gnu*; do
+            if [ -d "$d" ]; then LIBPATH+=("$d"); fi
+          done
+          shift 2 ;;
+        *) break ;;
+      esac
+    done
+    [ $# -eq 1 ] || { echo "usage: $0 binary [--libpath DIR | --sysroot DIR]... <path>" >&2; exit 2; }
+    check_binary "$1" ;;
   image) check_image "${2:?usage: $0 image <ref>}" ;;
   --self-test) self_test ;;
   *) echo "usage: $0 binary <path> | image <ref> | --self-test" >&2; exit 2 ;;
