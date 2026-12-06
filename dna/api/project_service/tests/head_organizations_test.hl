@@ -99,7 +99,7 @@ fn main() {
     let kept = habitat_dir + "/allocations/" + KEY + "/face-state";
     std::test::assert_eq_int(dna::run_tool("mkdir\n-p\n" + kept).code, 0, "the face state");
     std::io::fs::write_file(kept + "/head.token", child.token() + "\n") or discard;
-    std::test::assert_eq_int(len(child.token()), 32, "the organism's head drew its token");
+    std::test::assert_eq_int(len(child.token()), 64, "the organism's head drew its token, 32 bytes");
 
     // ---- the habitat's list: for the proof of a kept face's token alone
     let bare = habitat.http("GET", api::ORGANIZATIONS_PATH, "", "");
