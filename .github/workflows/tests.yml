@@ -1560,6 +1560,12 @@ jobs:
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/typescript" typescript@5
           TSC="$RUNNER_TEMP/typescript/node_modules/.bin/tsc" node crates/hale-cli/tests/fixtures/ts-client/run.mjs
 
+      - name: Cache Playwright's browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('dna/face/package-lock.json') }}
+
       - name: Face browser integration (${{ matrix.shard }})
         working-directory: dna/face
         # The owner's DSN reaches only the fixtures that migrate or drop a
@@ -1597,7 +1603,14 @@ jobs:
             HALE_KNOWLEDGE_SEED_BIN="$GITHUB_WORKSPACE/target/seeds/knowledge/knowledge"
           )
           npm ci
-          npx playwright install --with-deps chromium --only-shell
+          retry() { for attempt in 1 2 3; do "$@" && return 0; [ "$attempt" -lt 3 ] || return 1; echo "retrying in $((attempt * 10)) s: $*"; sleep $((attempt * 10)); done; }
+          # the browser (from the cache when it holds this version), then the
+          # system packages it needs: Playwright's install-deps runs its own
+          # apt-get, which one failed fetch from Ubuntu's archive failed the
+          # whole job with, so the index is read again and the install
+          # tried again
+          retry npx playwright install chromium --only-shell
+          retry bash -c 'sudo apt-get -o Acquire::Retries=5 update && npx playwright install-deps chromium'
           HALE_BIN="$GITHUB_WORKSPACE/target/release/hale" \
             HALE_API_BIN="$GITHUB_WORKSPACE/target/seeds/api/api" \
             HALE_NATIVE_COMMAND_API="$GITHUB_WORKSPACE/target/seeds/practice_review/practice_review" \
