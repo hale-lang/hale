@@ -58,9 +58,10 @@ function holder(page, pattern, when = () => true) {
 
 // The removal the toy org's head does not carry out, accepted: the face's
 // own path after a write (the receipt, the reload) is what is tested.
-async function acceptRemoval(page) {
+async function acceptRemoval(page, held = Promise.resolve()) {
   await page.route('**/commands', async route => {
     if (!(route.request().postData() || '').includes('"KnowledgeNodeRetire"')) return route.fallback();
+    await held;
     await route.fulfill({ json: { ok: true, head: 'f'.repeat(40), revision: 99 } });
   });
 }
@@ -179,6 +180,30 @@ test.describe('late reads on the Knowledge screen', () => {
     await page.waitForTimeout(500);
     await expect(node.getByRole('heading', { name: 'Knowledge 0', exact: true })).toBeVisible();
     await expect(receipt).toHaveCount(0);
+  });
+
+  test('a write answered after another entry is opened leaves its receipt off that entry', async ({ page, service }) => {
+    await page.goto(service.url('knowledge', { id: service.knowledge }));
+    const node = page.getByRole('region', { name: 'Node' });
+    const why = node.getByPlaceholder('why it goes, in a line');
+    await expect(why).toBeVisible({ timeout: 30_000 });
+    let answer; const held = new Promise(r => { answer = r; });
+    await acceptRemoval(page, held);
+    await why.fill('superseded by the handbook');
+    const asked = page.waitForRequest(r => (r.postData() || '').includes('"KnowledgeNodeRetire"'));
+    await node.getByRole('button', { name: 'Submit removal for approval' }).click();
+    await asked;
+    // another entry, its text read, while the head has not answered the write
+    await page.locator('#kn-list').getByRole('link', { name: /^Knowledge 0\b/ }).click();
+    await expect(node.getByRole('heading', { name: 'Knowledge 0', exact: true })).toBeVisible();
+    await expect(node).not.toContainText('reading the whole text…', { timeout: 30_000 });
+    const reloaded = page.waitForResponse(r => /\/dna\/knowledge\/nodes\?/.test(r.url()) && r.url().includes('fields=summary'), { timeout: 30_000 });
+    answer();
+    await reloaded;
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(500);
+    await expect(node.getByRole('heading', { name: 'Knowledge 0', exact: true })).toBeVisible();
+    await expect(page.locator('.receipt').filter({ hasText: 'retirement of' })).toHaveCount(0);
   });
 });
 

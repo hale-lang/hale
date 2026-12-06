@@ -908,10 +908,12 @@ function follow() {
 // Answers the refusal's card for the form to show; a landed write's card
 // rides the re-rendered screen instead, and the form, now detached, gets
 // nothing back.
-async function settled(reply, said) {
+// `where` is the screen the write was made from, taken when it was
+// submitted (another may be open by the time the head answers).
+async function settled(reply, said, where = { tab: S.route.tab, id: S.route.id }) {
   const card = receiptCard(reply, said);
   if (!reply || reply.ok === false) return card;
-  S.receipt = { tab: S.route.tab, id: S.route.id, card };
+  S.receipt = { tab: where.tab, id: where.id, card };
   try { await loadAll(); } catch (e) { card.append(el("div", { class: "note" }, "the record could not be read again: " + errorText(e))); }
   render();
   return null;
@@ -1780,12 +1782,14 @@ function nodeForm(prev) {
   const out = el("div", {});
   return el("form", { class: "act", onsubmit: async ev => {
     ev.preventDefault();
+    // the entry it is written from, before the head answers
+    const where = { tab: S.route.tab, id: S.route.id };
     out.replaceChildren(el("div", { class: "receipt" }, "submitting…"));
     const payload = { request_id: requestId(), record_head: S.record.record_head, kind: prev ? prev.kind : kind.value, name: name.value.trim(), text: text.value, author: (S.principal && S.principal.name) || "", target: target.value.trim() || "org", rationale: rationale.value.trim() };
     if (prev) payload.supersedes = prev.id;
     try {
       const reply = await command(S.app, prev ? "KnowledgeNodeRevise" : "KnowledgeNodePropose", payload);
-      const refusal = await settled(reply, prev ? `revision of ${prev.name} proposed` : `${kind.value} ${name.value.trim()} proposed`);
+      const refusal = await settled(reply, prev ? `revision of ${prev.name} proposed` : `${kind.value} ${name.value.trim()} proposed`, where);
       if (refusal) out.replaceChildren(refusal);
     } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
   } },
@@ -1805,10 +1809,12 @@ function retireForm(node) {
   const out = el("div", {});
   return el("form", { class: "act", onsubmit: async ev => {
     ev.preventDefault();
+    // the entry it is written from, before the head answers
+    const where = { tab: S.route.tab, id: S.route.id };
     out.replaceChildren(el("div", { class: "receipt" }, "submitting…"));
     try {
       const reply = await command(S.app, "KnowledgeNodeRetire", { request_id: requestId(), record_head: S.record.record_head, id: node.id, rationale: rationale.value.trim() });
-      const refusal = await settled(reply, `retirement of ${node.name} proposed`);
+      const refusal = await settled(reply, `retirement of ${node.name} proposed`, where);
       if (refusal) out.replaceChildren(refusal);
     } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
   } },
