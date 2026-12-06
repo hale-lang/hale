@@ -146,6 +146,9 @@ fn token_class(t: &str) -> Option<String> {
     if hex(t) {
         return match t.len() {
             64 => Some("<digest>".into()),
+            // the ML-DSA-65 half of a record's composite key (spec/crypto.md
+            // § Hybrids), drawn with the record's key
+            3904 => Some("<mldsa65>".into()),
             // a record's organization token, its identity cut to fit (GH #1590)
             56 => Some("<id>".into()),
             40 => Some("<sha>".into()),

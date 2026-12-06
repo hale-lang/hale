@@ -397,8 +397,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        1993,
-        1993,
+        1995,
+        1995,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -466,8 +466,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        604,
-        612,
+        606,
+        614,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -627,6 +627,7 @@ fn host() {
         owners_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ownership_graph_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ownership_note  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        peer_exchange_key  does={syscall,block,alloc}
         persona_grant  does={syscall,block,env,alloc,secret_use}
         persona_remove  does={syscall,block,env,alloc}
         postgres_secrets_path  does={syscall,block,env,alloc}
