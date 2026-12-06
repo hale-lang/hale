@@ -4689,6 +4689,13 @@ build.
 | `HALE_TEST_JOBS` | none | How many workers `hale test` runs when `-j` is not given. | one per available core |
 | `HALE_TEST_KEEP_VAULT` | none | `1` keeps each test file's vault directory (mode 0700 under `<tmp>/hale-test-vaults-<uid>`), and the local habitat beside it (GH #1653), after its run and prints where, instead of removing them. | remove |
 | `HALE_WARM_SKIP_IRIS` | none | `scripts/warm-dna-cache.sh` skips building the observer (`1`), for jobs that never run `hale iris`. | off |
+| `HALE_ALLOW_UNSIGNED_TOOLCHAIN` | none | `1` lets a toolchain install (`hale habitat organism place`, `install.sh`) accept a release with no ML-DSA-65 signature, checked against its sha256 alone, and say so; a signature that does not verify is refused regardless (spec/verification.md § Release signatures). | refuse an unsigned release |
+| `HALE_RELEASE_PUBKEY` | none | `scripts/release-sign.sh`: the release public key file signatures are checked against, in place of `release/pubkey` (its self-test's). In `install.sh` and `scripts/release-key.sh site-pins`, the shell variable carrying the key in the installer's key block. | `release/pubkey` |
+| `HALE_RELEASE_SIGN` | none | `scripts/release-sign.sh`: the `hale-release-sign` binary to sign with. | built from `crates/hale-verify` |
+| `HALE_VERIFY` | none | `scripts/release-sign.sh`: the `hale-verify` binary each signature is checked with after signing. | built from `crates/hale-verify` |
+| `HALE_VERIFY_PRINT_INTEROP` | none | *set*: `crates/hale-verify`'s interop unit test prints the key, message, context and signature it pins in `tests/hale/crypto_mldsa_test.hl`, for regenerating that vector. | off |
+| `HALE_VERIFY_TAG` | none | `install.sh`'s key block (printed by `scripts/release-key.sh site-pins <tag>`): the release whose `hale-verify` the installer downloads and holds to its pinned sha256. | empty: no verification |
+| `HALE_VERIFY_SHA256_` | none | `install.sh`'s key block: `HALE_VERIFY_SHA256_<target>` (the target triple with `-` as `_`) is the pinned sha256 of that target's `hale-verify`. | empty |
 
 ## Runtime diagnostics are records
 
