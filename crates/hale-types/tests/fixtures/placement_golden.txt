@@ -5951,6 +5951,26 @@ row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 == crates/hale-codegen/tests/tls_fast_io.rs#532e343c
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
+== crates/hale-codegen/tests/tls_server.rs#d6cf7d26
+root	App
+domain	pool:web	async_io
+row	App@literal1	App	main	default
+-- App@literal1.web	__StdHttpServer
+row	~	__StdHttpServer	pool:web	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:web	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:web	inherited
+row	~.conns.handler	__StdHttpResponder	pool:web	inherited
+row	~.conns.handler.handler	Hello	pool:web	inherited
+row	~.handler	Hello	pool:web	inherited
+row	~.relay	__StdIoTcpRelay	pool:web	inherited
+shared	dynamic	sites in the seed #af37ec58
+
+== crates/hale-codegen/tests/tls_server.rs#4c7e84ce
+root	App
+row	App@literal1	App	main	default
+shared	App@literal1.l	__StdIoTcpListener #0b638db1
+shared	dynamic	sites in the seed #a76c74f1
+
 == crates/hale-codegen/tests/top_level_const.rs#692c7663
 row	L@main1	L	main	default
 

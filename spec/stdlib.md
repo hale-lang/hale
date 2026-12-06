@@ -1569,8 +1569,9 @@ response is `500`).
 closed handle's slot is given again to a later session: the handle
 carries the slot in its low 20 bits and the slot's generation above
 them, and a closed handle (a double close, a stale reference) names no
-session — the call fails `EBADF` — rather than the one given its slot
-after it.
+session rather than the one given its slot after it: a send or read on
+it fails as on any closed handle, and a second `close` is the no-op
+answering `0` it always was.
 
 **The primitive.** `std::io::tls::__accept_opts(fd, timeout_ns,
 options)`: Bytes in and Bytes out like the client's (an integer as 8

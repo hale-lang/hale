@@ -1996,9 +1996,12 @@ int lotus_tls_close(int handle) {
     pthread_mutex_lock(&g_tls_mutex);
     lotus_tls_entry_t *e = lotus_tls__entry(handle);
     if (!e) {
-        /* never opened, closed already, or its slot given again since:
-         * nothing of another connection's is touched */
+        /* closed already (its slot empty, or given again since): a no-op
+         * that touches nothing of another connection's, answering 0 as a
+         * second close always did; a handle never given is EBADF */
+        int stale = handle >= 0 && (size_t)(handle & LOTUS_TLS_SLOT_MASK) < g_tls_count;
         pthread_mutex_unlock(&g_tls_mutex);
+        if (stale) return 0;
         errno = EBADF;
         return -1;
     }
