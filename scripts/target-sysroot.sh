@@ -44,10 +44,9 @@
 # always agree.
 set -euo pipefail
 
-# The pins. Both hashes were taken from the release tarballs on
-# 2026-09-21; bump the version and the hash together.
-OPENSSL_VERSION=3.5.8
-OPENSSL_SHA256=a8f84a39918ec6415ce765d9b429d313ba97b8143169c172e734b9514464f5b2
+# The zlib pin; its hash was taken from the release tarball on
+# 2026-09-21; bump the version and the hash together. OpenSSL's pin is
+# scripts/openssl-static.sh's, shared with the Linux release build.
 ZLIB_VERSION=1.3.2
 ZLIB_SHA256=bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
 
@@ -125,22 +124,10 @@ tar xzf "$zlib_tgz" -C "$work"
 echo "built libz.a (zlib $ZLIB_VERSION)"
 
 # OpenSSL: its Configure takes the target by name and honours CC/AR/
-# RANLIB, so it cross-builds as it is. Libraries only — no apps, tests,
-# docs or engines — which is what the lotus runtime links.
-openssl_tgz=$(fetch "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz" "$OPENSSL_SHA256")
-tar xzf "$openssl_tgz" -C "$work"
-echo "building OpenSSL $OPENSSL_VERSION for $triple (a minute or two)"
-(
-  cd "$work/openssl-$OPENSSL_VERSION"
-  ./Configure "$openssl_target" no-shared no-tests no-apps no-docs no-engine \
-    --prefix="$out" --libdir=lib > "$work/openssl-configure.log" 2>&1 \
-    || { cat "$work/openssl-configure.log" >&2; exit 1; }
-  make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)" build_libs \
-    > "$work/openssl-build.log" 2>&1 || { tail -40 "$work/openssl-build.log" >&2; exit 1; }
-  make install_dev > "$work/openssl-install.log" 2>&1 \
-    || { tail -20 "$work/openssl-install.log" >&2; exit 1; }
-)
-echo "built libssl.a + libcrypto.a (OpenSSL $OPENSSL_VERSION)"
+# RANLIB, so it cross-builds as it is; scripts/openssl-static.sh holds the
+# pin and the recipe (libraries only — what the lotus runtime links).
+"$(dirname "$0")/openssl-static.sh" "$out" "$openssl_target"
+OPENSSL_VERSION=$(sed -n 's/^OPENSSL_VERSION=//p' "$(dirname "$0")/openssl-static.sh")
 
 # The tree-sitter shim, from a checkout that has the target's Rust std.
 repo=$(cd "$(dirname "$0")/.." && pwd)

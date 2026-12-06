@@ -611,8 +611,10 @@ jobs:
         # From the hale this job just built, never compiled again inside
         # docker: the Dockerfile's `artifact` source copies `hale` and
         # `libhale_ts_shim.a` from a context holding only them. This
-        # runner is the image base's release (ubuntu 24.04), so its glibc
-        # runs there; the image's build refuses a binary it cannot load.
+        # runner (ubuntu 24.04, glibc 2.39) is older than the image's base
+        # (ubuntu 26.04, 2.43), so its binary runs there; the image's build
+        # refuses a binary it cannot load. The image's OpenSSL and OpenSSH
+        # are then held to 3.5 and 10, as a published one's are.
         run: |
           set -eux
           ctx="$RUNNER_TEMP/habitat-image"
@@ -623,11 +625,12 @@ jobs:
           # the runner's does (its resolver stopped answering for it, 2026-11-11)
           # the first of the archive's addresses that serves it from here: a
           # public resolver's answer can name one the runners cannot reach (2026-11-16)
-          ip=$(for c in $( { dig +short +time=3 +tries=2 @1.1.1.1 archive.ubuntu.com A; dig +short +time=3 +tries=2 @8.8.8.8 archive.ubuntu.com A; } 2>/dev/null | grep -E '^[0-9.]+$'; echo 185.125.190.81 185.125.190.83 91.189.91.82 91.189.91.83); do if curl -fsS -m 5 -o /dev/null -H 'Host: archive.ubuntu.com' "http://$c/ubuntu/dists/noble/Release"; then echo "$c"; break; fi; done || true)
+          ip=$(for c in $( { dig +short +time=3 +tries=2 @1.1.1.1 archive.ubuntu.com A; dig +short +time=3 +tries=2 @8.8.8.8 archive.ubuntu.com A; } 2>/dev/null | grep -E '^[0-9.]+$'; echo 185.125.190.81 185.125.190.83 91.189.91.82 91.189.91.83); do if curl -fsS -m 5 -o /dev/null -H 'Host: archive.ubuntu.com' "http://$c/ubuntu/dists/resolute/Release"; then echo "$c"; break; fi; done || true)
           ip=${ip:-185.125.190.81}
           DOCKER_BUILDKIT=1 docker build --add-host "archive.ubuntu.com:$ip" --add-host "security.ubuntu.com:$ip" \
             --build-arg HALE_FROM=artifact -t "$tag" -f Dockerfile "$ctx"
           rm -rf "$ctx"
+          bash scripts/check-openssl.sh image "$tag"
           printf '%s\n' "$tag" > target/release/habitat-image.tag
           docker save "$tag" | zstd -T0 -o target/release/habitat-image.tar.zst
           ls -lh target/release/habitat-image.tar.zst
@@ -1846,7 +1849,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/hale/sysroot
-          key: sysroots-gnu+musl-zig${{ env.ZIG_VERSION }}-${{ hashFiles('scripts/target-sysroot.sh', 'crates/hale-ts-shim/Cargo.toml', 'crates/hale-codegen/runtime/lotus_treesitter.rs', 'Cargo.lock') }}
+          key: sysroots-gnu+musl-zig${{ env.ZIG_VERSION }}-${{ hashFiles('scripts/target-sysroot.sh', 'scripts/openssl-static.sh', 'crates/hale-ts-shim/Cargo.toml', 'crates/hale-codegen/runtime/lotus_treesitter.rs', 'Cargo.lock') }}
 
       - name: cargo build --release --workspace
         run: cargo build --release --workspace --features hale-codegen/dynamic-llvm
