@@ -242,6 +242,16 @@ pub enum SelectorForm {
     /// the closing entrypoint's own seed, resolved into `GroupMember`
     /// rows like a named member.
     Program,
+    /// F.69 (GH #2223): a set difference's base when it is a declared
+    /// group (`group g = wide except { … }`); `Program` is the base
+    /// when it is the built-in. The base's members are the group's
+    /// `GroupMember` rows before the exclusions.
+    Base { group: GroupId, display: String },
+    /// F.69 (GH #2223): one exclusion of a set difference, as authored
+    /// (`cli_commands`, `main`, `lib::*`). Its resolution is the group's
+    /// `group_exclusions` rows; the `GroupMember` rows already leave
+    /// them out.
+    Except { display: String },
 }
 
 /// `group_selector(group, ordinal)` — the authored selector list.

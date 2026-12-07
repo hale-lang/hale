@@ -274,7 +274,7 @@ digest.
 | `seeds` | imported seeds |
 | `thread_domains` | where arranged instances run: `main`, a pool, a pinned anchor, a binding's reader |
 | `bindings` | transport bindings, with a `role` |
-| `groups` | resolved claim groups |
+| `groups` | resolved claim groups; `base` is `Some` for a group declared as a difference (`group g = base except { … }`, F.69), whose members are the base's less its `group_exclusions` |
 | `types`, `interfaces` | type and interface declarations |
 | `effect_classes` | declared **or merely referenced** user effect classes — `declared: false` is "referenced, never declared". Built-ins are a separate fixed vocabulary (`BUILTIN_EFFECT_CLASSES`) and have no row |
 | `declarations` | the declaration universe, for coverage laws |
@@ -499,7 +499,8 @@ See below.
 | `placed_in`, `affined_to` | placement: an instance's domain, a domain's CPU set (§ The arrangement) |
 | `binds` | topic ↔ transport, with `role` |
 | `supervises` | supervision edges |
-| `group_members`, `group_selectors` | resolved vs authored |
+| `group_members`, `group_selectors` | resolved vs authored; a difference's selectors are its base (`Program` or `Base`) at ordinal 0 and one `Except` per exclusion |
+| `group_exclusions` | the entities a difference subtracts (F.69): one `GroupMember`-shaped row per excluded entity, never one the group's `group_members` also list |
 | `costs` | **mixed**; per-call `alloc` / `block` / `frame_bytes` |
 
 `costs` needs care, because its two grains have different
@@ -1012,8 +1013,9 @@ Absorption: `StdlibAbsorption`, `AbsorbedNode`, `AbsorbedEvent`,
 `Call`, `DispatchKind`, `DeadInterfaceCall`, `Publish`,
 `Subscribe`, `DeclaresPublish`. Placement: `PlacedIn`, `AffinedTo`,
 `CoreSet`. Wiring: `TopicBinding`. Supervision: `Supervises`,
-`SupervisedRef`, `SupervisionPolicy`. Groups: `GroupMember`,
-`GroupSelector`, `SelectorForm`. Cost: `CostSite`,
+`SupervisedRef`, `SupervisionPolicy`. Groups: `GroupMember` (the
+`group_members` and `group_exclusions` rows), `GroupSelector`,
+`SelectorForm`. Cost: `CostSite`,
 `CostDimension`.
 
 **`keys`** — delivery's typed vocabulary. `KeyDomain`, `KeyValue`,

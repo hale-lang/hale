@@ -54,6 +54,8 @@ shop.lean/
   Certs.lean          def cert_<n> : Cert := …      the compiler's certificate
   Proofs.lean         theorem c_<n> : claim_<n>.holds model :=
                         check_sound claim_<n> model cert_<n> (by decide)
+                      and, when a group is declared `base except { … }`,
+                      theorem groups_defined : groupDefsOk model = true
   Main.lean           what `lake build` builds
   MANIFEST.json       identities, the theorem ↔ claim map, a digest per file
 ```
@@ -157,7 +159,10 @@ destination, `only edges`), the endpoint forms (`require publishes` /
 topic in seed`, `require no_silent_loss` over a topic or a group,
 `require sealed`, `require attributed`, `require separate_domains`,
 `bound C <= N on paths from G`, `@effects(causes: …)` and
-`@effects(depends: …)`. A certified row the projection cannot yet
+`@effects(depends: …)`. From LN3, a group declared as a set difference
+(`group g = program except { … };`) is a `groupDefs` row, and the
+package proves `groups_defined` — the stated members are the base's
+less the exclusions — before any claim over it. A certified row the projection cannot yet
 state — a built-in `@budget` dimension, a group selecting a stdlib
 module, a key filter that is not an integer, an `effects(…)`
 destination whose walk enters a stdlib body or a locus build — is

@@ -1932,6 +1932,10 @@ pub fn derive_application_model_over(
     let imported_decls: BTreeSet<&String> = vmodel.seeds.values().flatten().collect();
     for (gname, g) in &group_rows {
         let gid = group_id[gname];
+        if g.is_difference() {
+            // F.69 (GH #2223): resolved below, once its base has members.
+            continue;
+        }
         if gname.as_str() == hale_syntax::ast::PROGRAM_GROUP && g.members.is_empty() {
             let pid = intern_span(&mut records, g.span);
             group_selectors.push(GroupSelector {
@@ -2089,6 +2093,102 @@ pub fn derive_application_model_over(
                         },
                         provenance: pid,
                     });
+                }
+            }
+        }
+    }
+    // F.69 (GH #2223): `group g = base except { … };` — members are the
+    // base's less every exclusion's; the exclusions are rows of their
+    // own (`group_exclusions`), so the generated Lean package can
+    // re-check the difference. Law selection already refused an
+    // exclusion the base lacks; one is skipped here, never widened.
+    let mut group_exclusions: BTreeSet<(GroupId, EntityRef)> = BTreeSet::new();
+    let mut gx_prov: BTreeMap<(GroupId, EntityRef), ProvenanceId> = BTreeMap::new();
+    {
+        let members_of = |b: GroupId, gm: &BTreeSet<(GroupId, EntityRef)>| -> BTreeSet<EntityRef> {
+            gm.iter().filter(|(g, _)| *g == b).map(|(_, r)| *r).collect()
+        };
+        // A declaration member's entities, resolved as a member of the
+        // base was: an exclusion can only name what the base's rows
+        // already hold, so it is looked up among them, never re-derived
+        // from a name. A named member is the locus and the function of
+        // that name (the both-join rule); an `alias::*` glob is the
+        // seed's enumeration.
+        let entities_of = |m: &hale_syntax::ast::GroupMember, base: &BTreeSet<EntityRef>| -> Vec<EntityRef> {
+            let names: Vec<String> = if m.glob {
+                let alias = m.segments.first().map(|s| s.name.clone()).unwrap_or_default();
+                vmodel.seeds.get(&alias).into_iter().flatten().cloned().collect()
+            } else {
+                vec![m.display()]
+            };
+            base.iter()
+                .copied()
+                .filter(|r| match r {
+                    EntityRef::LocusDecl(l) => names.iter().any(|n| locus_id.get(n) == Some(l)),
+                    EntityRef::Function(f) => names
+                        .iter()
+                        .any(|n| fn_universe.get(f.index()).is_some_and(|(_, k, _)| k.as_str() == n.as_str())),
+                    _ => false,
+                })
+                .collect()
+        };
+        for (gname, g) in &group_rows {
+            if !g.is_difference() {
+                continue;
+            }
+            let gid = group_id[gname];
+            let pid = intern_span(&mut records, g.span);
+            let (base_gid, base_selector) = match &g.base {
+                hale_syntax::ast::GroupBase::Program => (
+                    group_id.get(&hale_syntax::ast::PROGRAM_GROUP.to_string()).copied(),
+                    None,
+                ),
+                hale_syntax::ast::GroupBase::Group(b) => {
+                    (group_id.get(&b.name).copied(), Some(name(&b.name)))
+                }
+                hale_syntax::ast::GroupBase::Members => (None, None),
+            };
+            let Some(base_gid) = base_gid else { continue };
+            let base_members = members_of(base_gid, &group_members);
+            group_selectors.push(GroupSelector {
+                group: gid,
+                ordinal: 0,
+                selector: match base_selector {
+                    None => SelectorForm::Program,
+                    Some(display) => SelectorForm::Base { group: base_gid, display },
+                },
+                provenance: pid,
+            });
+            let mut excluded: BTreeSet<EntityRef> = BTreeSet::new();
+            for (i, m) in g.except.iter().enumerate() {
+                let mpid = intern_span(&mut records, m.span);
+                group_selectors.push(GroupSelector {
+                    group: gid,
+                    ordinal: (i + 1) as u32,
+                    selector: SelectorForm::Except { display: name(&m.display()) },
+                    provenance: mpid,
+                });
+                let single = !m.glob && !m.role && m.segments.len() == 1;
+                let names_group = single
+                    && !locus_id.contains_key(&m.segments[0].name)
+                    && !fn_id.contains_key(&m.segments[0].name);
+                let refs: Vec<EntityRef> = match (names_group, group_id.get(&m.segments[0].name)) {
+                    (true, Some(eg)) => members_of(*eg, &group_members).into_iter().collect(),
+                    _ => entities_of(m, &base_members),
+                };
+                for r in refs {
+                    if base_members.contains(&r) {
+                        excluded.insert(r);
+                        gx_prov.entry((gid, r)).or_insert(mpid);
+                    }
+                }
+            }
+            for r in &base_members {
+                if excluded.contains(r) {
+                    group_exclusions.insert((gid, *r));
+                } else {
+                    group_members.insert((gid, *r));
+                    gm_prov.entry((gid, *r)).or_insert(pid);
                 }
             }
         }
@@ -2377,10 +2477,19 @@ pub fn derive_application_model_over(
             Some(alias) => format!("{alias}::{}", hale_syntax::ast::PROGRAM_GROUP),
             None => name(n),
         };
+        // F.69 (GH #2223): a difference names its base.
+        let base = match &g.base {
+            hale_syntax::ast::GroupBase::Program => {
+                group_id.get(&hale_syntax::ast::PROGRAM_GROUP.to_string()).copied()
+            }
+            hale_syntax::ast::GroupBase::Group(b) => group_id.get(&b.name).copied(),
+            hale_syntax::ast::GroupBase::Members => None,
+        };
         e.groups.push(Group {
             name: n.clone(),
             display,
             may_be_empty: g.may_be_empty,
+            base,
             provenance: pid,
         });
     }
@@ -2507,6 +2616,13 @@ pub fn derive_application_model_over(
         });
     }
     r.group_selectors = group_selectors;
+    for (gid, member) in &group_exclusions {
+        r.group_exclusions.push(GroupMember {
+            group: *gid,
+            member: *member,
+            provenance: gx_prov[&(*gid, *member)],
+        });
+    }
     for (entity, sid) in &declared_in {
         r.declared_in.push(DeclaredIn {
             entity: *entity,
@@ -4181,6 +4297,8 @@ pub fn render_internal(m: &ApplicationModel) -> String {
                 SelectorForm::StdModule { display, .. } =>
                     format!("{} (stdlib module)", display),
                 SelectorForm::Program => "program (built-in)".to_string(),
+                SelectorForm::Base { display, .. } => format!("{} (base)", display),
+                SelectorForm::Except { display } => format!("except {}", display),
             }
         ));
     }

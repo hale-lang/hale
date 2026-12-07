@@ -1,0 +1,29 @@
+namespace HaleCore
+
+/-- The `ANALYSIS_SEMANTICS_VERSION` of the compiler whose results this
+model's denotation describes (`crates/hale-types/src/evidence.rs`). The
+emitter refuses to write a package when the compiler's constant differs:
+a verdict the judgment moved is not one this denotation was written for.
+When `ANALYSIS_SEMANTICS_VERSION` moves, this moves in the same change
+and the denotation is re-read against the new results. -/
+def analysisSemanticsVersion : Nat := 9
+
+/-- The schema of the generated package (`MANIFEST.json` `schema`): the
+module names, the shape of `Model`, `Claim` and `Cert`, the theorem
+naming. A reader of a package compares this before anything else.
+Schema 2 (LN2a): `Model` gains the sealed, phase, label, attribution,
+placement, seed-topic and function-publish tables; `Claim` gains
+`during`, the `effects(…)` destination and the sealed, attributed,
+separate-domains, seed-cover and group no-silent-loss families; the
+`cover keys` certificate is the stated rows, not a recipient list.
+Schema 3 (LN2b): `Model` gains the walked graph, the effects, the locus
+subjects and the upstream rows; `Claim` gains `bound`, `causes` and
+`depends`; each theorem is proved over a slice of the model
+(`HaleCore.Slice`), named `model_<ordinal>`.
+Schema 4 (LN3, F.69 set algebra): `Model` gains `groupDefs`, the groups
+declared as differences (`group g = base except { … }`), and a package
+with any proves `groups_defined : groupDefsOk model = true` before its
+claims: the stated members are the base's less the exclusions. -/
+def packageSchema : Nat := 4
+
+end HaleCore

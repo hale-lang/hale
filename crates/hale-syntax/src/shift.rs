@@ -227,7 +227,7 @@ shift_struct!(RpcRoute { text, status, span });
 shift_struct!(RpcSignature { request, response, wire });
 shift_struct!(UnitDecl { name, equation, span, id });
 shift_struct!(UnitEquation { num, den, target, span, id });
-shift_struct!(GroupDecl { name, members, may_be_empty, span, id, doc });
+shift_struct!(GroupDecl { name, members, base, except, may_be_empty, span, id, doc });
 shift_struct!(ConstitutionDecl { name, extends, entries, span, doc });
 shift_struct!(GroupMember { segments, glob, role, span });
 shift_struct!(ClaimsBlock { entries, adopts, lib_tier, span });
@@ -265,6 +265,15 @@ impl Shift for ClaimSet {
         match self {
             ClaimSet::Group(x) => x.shift(d),
             ClaimSet::Effects { class, name, span } => sh!(d; class, name, span),
+        }
+    }
+}
+
+impl Shift for GroupBase {
+    fn shift(&mut self, d: Move) {
+        match self {
+            GroupBase::Members | GroupBase::Program => {}
+            GroupBase::Group(x) => x.shift(d),
         }
     }
 }

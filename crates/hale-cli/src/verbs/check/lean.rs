@@ -58,7 +58,7 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// Schema 3 (LN2b): the walked graph, effects, locus-subject and upstream
 /// tables; the `bound`, `causes` and `depends` claims; every theorem over
 /// a slice `model_<ordinal>` of the model, the shared tables stated once.
-pub(crate) const PACKAGE_SCHEMA: u32 = 3;
+pub(crate) const PACKAGE_SCHEMA: u32 = 4;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -136,6 +136,11 @@ struct Projection {
     edges: Vec<(EdgeKind, usize, usize, Option<usize>)>,
     /// group index → (fns, loci)
     groups: Vec<(Vec<usize>, Vec<usize>)>,
+    /// F.69 (GH #2223): the groups declared as differences — (group,
+    /// base, excluded fns, excluded loci), the exclusions expanded as
+    /// members are, so `HaleCore.groupDefsOk` can hold the stated members
+    /// to the base less them.
+    group_defs: Vec<(usize, usize, Vec<usize>, Vec<usize>)>,
     /// groups a stdlib-module selector widens past the function table
     std_groups: BTreeSet<usize>,
     publishers_at: Vec<(usize, usize)>,
@@ -249,6 +254,32 @@ impl Projection {
             fns.dedup();
             loci.sort_unstable();
             loci.dedup();
+        }
+        // The differences: each excluded entity expands as a member does.
+        let mut group_defs: Vec<(usize, usize, Vec<usize>, Vec<usize>)> = Vec::new();
+        for (g, grp) in e.groups.iter().enumerate() {
+            let Some(base) = grp.base else { continue };
+            let mut ex_fns: Vec<usize> = Vec::new();
+            let mut ex_loci: Vec<usize> = Vec::new();
+            for gx in r.group_exclusions.iter().filter(|gx| gx.group.index() == g) {
+                match gx.member {
+                    EntityRef::LocusDecl(l) => {
+                        for f in by_locus.get(&l.index()).into_iter().flatten() {
+                            if summarized.contains(f) {
+                                ex_fns.push(*f);
+                            }
+                        }
+                        ex_loci.push(l.index());
+                    }
+                    EntityRef::Function(f) => ex_fns.push(f.index()),
+                    _ => {}
+                }
+            }
+            ex_fns.sort_unstable();
+            ex_fns.dedup();
+            ex_loci.sort_unstable();
+            ex_loci.dedup();
+            group_defs.push((g, base.index(), ex_fns, ex_loci));
         }
         let std_groups: BTreeSet<usize> = r
             .group_selectors
@@ -848,6 +879,7 @@ impl Projection {
         Projection {
             edges: edges.into_iter().collect(),
             groups,
+            group_defs,
             std_groups,
             publishers_at: publishers_at.into_iter().collect(),
             subscribers_at: subscribers_at.into_iter().collect(),
@@ -2010,6 +2042,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     tables.push(("groups", "GroupRow", p.groups.iter().enumerate().map(|(g, (fns, loci))| {
         format!("⟨{}, {}, {}⟩, -- L_group_{} ({})", g, lean_list(fns), lean_list(loci), g, p.group_display[g])
     }).collect()));
+    tables.push(("groupDefs", "GroupDef", p.group_defs.iter().map(|(g, b, fns, loci)| {
+        format!("⟨{}, {}, {}, {}⟩, -- L_group_{} ({}) = L_group_{} ({}) except …", g, b, lean_list(fns), lean_list(loci), g, p.group_display[*g], b, p.group_display[*b])
+    }).collect()));
     tables.push(("publishersAt", "EndpointRow", p.publishers_at.iter().map(|(t, l)| {
         format!("⟨{}, {}⟩, -- L_topic_{} ({}) ← L_locus_{} ({})", t, l, t, p.topic_display[*t], l, p.locus_display[*l])
     }).collect()));
@@ -2139,6 +2174,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
             "    {{\"ordinal\": {}, \"name\": {}, \"theorem\": \"c_{}\", \"line\": {}, \"model\": {}, \"slice\": {}, \"source\": {}, \"start\": {}, \"end\": {}, \"source_line\": {}, \"source_column\": {}}}",
             t.ordinal, json_str(&t.name), t.ordinal, line, json_str(model_of.get(&t.ordinal).map(String::as_str).unwrap_or("model")), slice, src, start, end, l, col
         ));
+    }
+    // F.69 (GH #2223): the differences hold to their definitions before
+    // any claim over them is read; one theorem over the whole model.
+    if !p.group_defs.is_empty() {
+        pr.push_str("\n/-- Every `group g = base except { … }` states the base's members less its exclusions. -/\ntheorem groups_defined : groupDefsOk model = true := by decide +kernel\n");
     }
     let names: Vec<String> = theorems.iter().map(|t| format!("claim_{}", t.ordinal)).collect();
     c.push_str(&format!("/-- Every claim this package proves, in law ordinal order. -/\ndef claims : List Claim := {}\n", lean_list(&names)));

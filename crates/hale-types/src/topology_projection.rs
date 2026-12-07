@@ -292,6 +292,8 @@ pub fn project_model_half<'a>(m: &'a ApplicationModel) -> String {
             SelectorForm::Role { display, .. } => display.clone(),
             SelectorForm::StdModule { display, .. } => display.clone(),
             SelectorForm::Program => hale_syntax::ast::PROGRAM_GROUP.to_string(),
+            SelectorForm::Base { display, .. } => display.clone(),
+            SelectorForm::Except { display } => format!("except {display}"),
         };
         group_rows
             .entry(g.display.clone())

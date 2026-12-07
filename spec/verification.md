@@ -153,6 +153,30 @@ main locus Org {
   rule for bus subjects. Qualified members (`alias::Name`)
   canonicalize at the mangle stage (#334's path), never by
   name-suffix matching.
+- **A group may be a set difference** (F.69, GH #2223): `group g =
+  base except { … };`, where the base is the built-in `program` or a
+  declared group that is itself no difference, and each exclusion is a
+  declaration (any member form but `role`) or a declared group, whose
+  members are all subtracted. The result is a group in every respect:
+  it stands wherever a group operand goes, and it is judged for vacuity
+  as any group is. Every exclusion must name members of the base — an
+  exclusion the base lacks is an error, never a no-op, since an
+  exclusion that removes nothing is a misspelling or a stale law and
+  would silently widen the group the law reads. A difference that
+  leaves nothing is the vacuity error unless `may_be_empty`; a
+  difference of a difference is refused (fold the exclusions into one
+  declaration), as is `{ … } except { … }` (name the base), a stdlib
+  module on either side (its bodies are absorbed interiors, not
+  declarations) and a `role` exclusion (handler methods, not
+  declarations). The model records the authored structure
+  (`Group.base`, `group_exclusions`, the `Base`/`Except` selector rows)
+  beside the resolved members, and the generated Lean package re-checks
+  the subtraction (§ Claims as theorems, `groupDefs`). This is the
+  form for "program minus a few declarations": `forbid reaches(program,
+  effects(stdio)) avoiding cli` is refused as an overlap (a masked
+  source drops roots), where `group server_path = program except {
+  cli, main };` and `forbid reaches(server_path, effects(stdio))` say
+  what is meant.
 - **`forbid reaches(SRC, DST)`** — absence under closure: no path
   from any element of SRC to any element of DST. Evaluation is
   fn-grained: a locus member projects to all of its methods and
@@ -1550,6 +1574,8 @@ evaluating `check` on the stated rows.
   Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert
   Proofs.lean               theorem c_<ordinal> : claim_<ordinal>.holds model :=
                               check_sound claim_<ordinal> model cert_<ordinal> (by decide)
+                            and, when the model has any `groupDefs`,
+                            theorem groups_defined : groupDefsOk model = true
   Main.lean                 imports Proofs; what `lake build` builds
 ```
 
@@ -1605,6 +1631,7 @@ in the manifest's `atoms` table, which lists each spelling once):
 |---|---|---|
 | `edges` | `⟨kind, src fn, dst fn, topic?⟩` | every `calls` row at set grain; a `bus` hop for each publish row and subscribe row whose subjects can overlap, carrying the publish's declared topic; a `bus` hop from a publish (the program's, or an absorbed interior's, from the function that entered it) to the `send` of every adapter a main binds its wire to (GH #2256); for a computed publish inside a stdlib body, bounded by its locus's declared patterns, a `bus` hop from the entering function to every subscription a pattern overlaps and every adapter bound to a subject a pattern admits |
 | `groups` | `⟨group, fns, loci⟩` | `group_members`: a locus member expands to its summarized functions (the reachability engine's set) and stands as a locus (the endpoint engine's) |
+| `groupDefs` | `⟨group, base, exFns, exLoci⟩` | F.69 set algebra: each group declared `base except { … }`, with its `group_exclusions` rows expanded as members are; the package proves `groups_defined : groupDefsOk model = true` — every such group's `fns` and `loci` are its base's less the exclusions — so the difference is the kernel's to re-check, not the compiler's to assert |
 | `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | `declares_publish` rows; `subscribes` rows through the handler's locus (`member_of`) |
 | `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
 | `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |

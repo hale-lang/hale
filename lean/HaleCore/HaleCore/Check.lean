@@ -46,6 +46,33 @@ def closedFrom (m : Model) (v : Via) (avoid : List Fn) (roots S : List Fn) : Boo
   roots.all (fun a => (stepTargets m v avoid a).all (fun b => S.contains b))
   && S.all (fun a => (stepTargets m v avoid a).all (fun b => S.contains b))
 
+/-- F.69 (GH #2223): a difference's stated members are its base's members
+less its exclusions, functions and loci alike. -/
+def defOk (m : Model) (d : GroupDef) : Bool :=
+  m.groupFns d.group == (m.groupFns d.base).filter (fun f => !d.exFns.contains f)
+  && m.groupLoci d.group == (m.groupLoci d.base).filter (fun l => !d.exLoci.contains l)
+
+/-- Every difference the model states holds to its definition. A package
+whose model has any `groupDefs` proves `groupDefsOk model = true`; a group
+row the compiler had computed wrongly would refuse here, before any claim
+over it is read. -/
+def groupDefsOk (m : Model) : Bool :=
+  m.groupDefs.all (defOk m)
+
+theorem defOk_sound {m : Model} {d : GroupDef} (h : defOk m d = true) :
+    m.groupFns d.group = (m.groupFns d.base).filter (fun f => !d.exFns.contains f)
+    ∧ m.groupLoci d.group = (m.groupLoci d.base).filter (fun l => !d.exLoci.contains l) := by
+  simp only [defOk, Bool.and_eq_true, beq_iff_eq] at h
+  exact h
+
+theorem groupDefsOk_sound {m : Model} (h : groupDefsOk m = true) :
+    ∀ d ∈ m.groupDefs,
+      m.groupFns d.group = (m.groupFns d.base).filter (fun f => !d.exFns.contains f)
+      ∧ m.groupLoci d.group = (m.groupLoci d.base).filter (fun l => !d.exLoci.contains l) := by
+  intro d hd
+  simp only [groupDefsOk, List.all_eq_true] at h
+  exact defOk_sound (h d hd)
+
 /-- The checker. -/
 def check (c : Claim) (m : Model) (k : Cert) : Bool :=
   match c, k with
