@@ -194,6 +194,8 @@ struct Projection {
     group_route_subjects: BTreeMap<usize, Vec<Option<usize>>>,
     /// topic → its wire subject
     topic_subject: Vec<usize>,
+    /// topic → its canonical (raw) name, what a selector resolves against
+    topic_name: Vec<String>,
     fn_display: Vec<String>,
     /// display of every walked vertex, by id
     vertex_display: Vec<String>,
@@ -853,6 +855,7 @@ impl Projection {
                 m
             },
             topic_subject: e.topics.iter().map(|t| t.subject.index()).collect(),
+            topic_name: e.topics.iter().map(|t| t.name.clone()).collect(),
             group_route_subjects,
             fn_display: e.functions.iter().map(|f| f.display.clone()).collect(),
             vertex_display,
@@ -1328,23 +1331,26 @@ impl Lowered {
                 form::causes(classes.iter().map(String::as_str), p.fn_display.get(*root)?)
             }
             Lowered::Depends { l, entries, declared, .. } => {
-                spell_depends(entries, declared, &p.topic_subject, &p.topic_display, &p.subject_display, p.locus_display.get(*l)?)?
+                spell_depends(entries, declared, &p.topic_subject, &p.topic_name, &p.subject_display, p.locus_display.get(*l)?)?
             }
         })
     }
 }
 
-/// The Hale law a `depends` row's stated subject ids spell. The stated set
-/// must be exactly the union of the entries' subjects, and each entry's
-/// written name must be what its subjects spell — the topic declaring that
-/// wire, or the wire itself (quoted or bare) — so a stated id that is not
-/// the entry's cannot borrow the entry's name.
+/// The Hale law a `depends` row's stated subject ids spell. Each entry's
+/// written selector is resolved again by the lowering's one rule
+/// (`hale_model::bus_ref_matches`, the one definition `effects::topic_ref_matches` delegates to: exact name first, trailing name second,
+/// over the topics' canonical names and the subjects' wires) and must
+/// yield exactly the ids the entry states; the stated set must be exactly
+/// their union. A stated id that is not what the entry resolves to cannot
+/// borrow the entry's name, and an imported seed's unqualified selector
+/// resolves as it does in the law.
 fn spell_depends(
     entries: &[(String, Vec<usize>)],
     declared: &[usize],
     topic_subject: &[usize],
-    topic_display: &[String],
-    subject_display: &[String],
+    topic_name: &[String],
+    subject_pattern: &[String],
     locus: &str,
 ) -> Option<String> {
     let mut union: Vec<usize> = entries.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
@@ -1357,16 +1363,20 @@ fn spell_depends(
         return None;
     }
     for (name, ids) in entries {
-        if ids.is_empty() {
+        let mut expected: Vec<usize> = topic_name
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| hale_model::bus_ref_matches(name, n))
+            .map(|(t, _)| topic_subject[t])
+            .collect();
+        expected.extend(subject_pattern.iter().enumerate().filter(|(_, w)| hale_model::bus_ref_matches(name, w)).map(|(sb, _)| sb));
+        expected.sort_unstable();
+        expected.dedup();
+        let mut have = ids.clone();
+        have.sort_unstable();
+        have.dedup();
+        if expected.is_empty() || expected != have {
             return None;
-        }
-        for sb in ids {
-            let wire = subject_display.get(*sb)?;
-            let names_topic = topic_subject.iter().enumerate().any(|(t, s)| s == sb && topic_display.get(t).is_some_and(|d| d == name));
-            let names_wire = name == wire || name.trim_matches('"') == wire;
-            if !names_topic && !names_wire {
-                return None;
-            }
         }
     }
     Some(hale_model::claim_form::depends(entries.iter().map(|(n, _)| n.as_str()), locus))
@@ -2463,17 +2473,24 @@ mod tests {
         // Topics `Plan` (subject 0) and `Done` (subject 1). An entry `Plan`
         // resolved to subject 0 spells back; the same entry stated with
         // subject 1 — another valid id — does not borrow the name.
-        let topic_subject = vec![0usize, 1];
-        let topic_display = vec!["Plan".to_string(), "Done".to_string()];
-        let subject_display = vec!["ann.plan".to_string(), "ann.done".to_string()];
-        let ok = super::spell_depends(&[("Plan".to_string(), vec![0])], &[0], &topic_subject, &topic_display, &subject_display, "Archive");
+        // Topics by canonical name: the program's `Plan`, an imported seed's
+        // `relay::SumLookup` (subject 2). A selector resolves as the lowering
+        // resolves it: exactly, or by trailing name.
+        let topic_subject = vec![0usize, 1, 2];
+        let topic_name = vec!["Plan".to_string(), "Done".to_string(), "__lib_relay__SumLookup".to_string()];
+        let subject_pattern = vec!["ann.plan".to_string(), "ann.done".to_string(), "relay.sum".to_string()];
+        let ok = super::spell_depends(&[("Plan".to_string(), vec![0])], &[0], &topic_subject, &topic_name, &subject_pattern, "Archive");
         assert_eq!(ok.as_deref(), Some("depends {Plan} on {Archive}"));
-        let swapped = super::spell_depends(&[("Plan".to_string(), vec![1])], &[1], &topic_subject, &topic_display, &subject_display, "Archive");
+        let swapped = super::spell_depends(&[("Plan".to_string(), vec![1])], &[1], &topic_subject, &topic_name, &subject_pattern, "Archive");
         assert_eq!(swapped, None, "a stated id that is not the entry's must not spell the entry's name");
-        let widened = super::spell_depends(&[("Plan".to_string(), vec![0])], &[0, 1], &topic_subject, &topic_display, &subject_display, "Archive");
+        let widened = super::spell_depends(&[("Plan".to_string(), vec![0])], &[0, 1], &topic_subject, &topic_name, &subject_pattern, "Archive");
         assert_eq!(widened, None, "a stated set wider than the entries' must not spell");
-        let literal = super::spell_depends(&[("\"ann.done\"".to_string(), vec![1])], &[1], &topic_subject, &topic_display, &subject_display, "Archive");
-        assert_eq!(literal.as_deref(), Some("depends {\"ann.done\"} on {Archive}"));
+        let literal = super::spell_depends(&[("ann.done".to_string(), vec![1])], &[1], &topic_subject, &topic_name, &subject_pattern, "Archive");
+        assert_eq!(literal.as_deref(), Some("depends {ann.done} on {Archive}"));
+        let imported = super::spell_depends(&[("SumLookup".to_string(), vec![2])], &[2], &topic_subject, &topic_name, &subject_pattern, "Launderer");
+        assert_eq!(imported.as_deref(), Some("depends {SumLookup} on {Launderer}"), "an unqualified selector resolves by trailing name, as in the law");
+        let misdirected = super::spell_depends(&[("SumLookup".to_string(), vec![0])], &[0], &topic_subject, &topic_name, &subject_pattern, "Launderer");
+        assert_eq!(misdirected, None);
     }
 
     #[test]
