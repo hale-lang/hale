@@ -49,6 +49,10 @@ if [ -z "$hale" ] || [ ! -x "$hale" ]; then
   echo "lean-corpus.sh: no hale binary (build the workspace, or pass --hale)" >&2
   exit 2
 fi
+if ! "$hale" --version >/dev/null 2>&1; then
+  echo "lean-corpus.sh: $hale does not run (\`$hale --version\` failed)" >&2
+  exit 2
+fi
 if [ -z "$out" ]; then
   out="$(mktemp -d "${TMPDIR:-/tmp}/hale-lean-corpus.XXXXXX")"
 fi
@@ -75,9 +79,18 @@ for p in "${programs[@]}"; do
   if ! log=$("$hale" verify "$p" --lean "$dir" 2>&1); then
     if echo "$log" | grep -q 'wrote the Lean package'; then
       : # the law refused a claim, but the package of the certified rows was written
-    else
+    elif echo "$log" | grep -qE '^(verify|check): |refusing to emit a Lean package|type error|parse error|error\[|^[^ ]+\.hl:[0-9]+:[0-9]+: '; then
+      # The compiler ran and refused the program: a source the gate does
+      # not judge, reported and skipped.
       skipped=$((skipped + 1))
       echo "skip  $p: verify did not emit a package: $(echo "$log" | grep -vE '^\s*$' | tail -1 | cut -c1-160)"
+      continue
+    else
+      # No verdict and no package: the compiler invocation itself failed
+      # (a missing binary, a crash, a bad flag). Never a skip.
+      failed=$((failed + 1))
+      echo "FAIL  $p: hale verify produced no verdict and no package:"
+      echo "$log" | grep -vE '^\s*$' | sed 's/^/      /' | head -8
       continue
     fi
   fi
@@ -108,6 +121,10 @@ for p in "${programs[@]}"; do
 done
 echo "lean-corpus: $emitted emitted, $checked checked, $skipped skipped, $refused refused, $exhausted exhausted, $failed failed, in $(( $(date +%s) - started_all )) s (packages under $out)"
 if [ "$refused" -gt 0 ] || [ "$failed" -gt 0 ]; then
+  exit 1
+fi
+if [ "$lake" = 1 ] && [ "$checked" -eq 0 ]; then
+  echo "lean-corpus: nothing was checked; a run that proves nothing is not a passing run" >&2
   exit 1
 fi
 if [ "$exhausted" -gt 0 ] && [ "${LEAN_CORPUS_STRICT:-0}" = 1 ]; then

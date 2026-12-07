@@ -142,6 +142,9 @@ struct Projection {
     /// that is itself an atom maps to itself; an atom no function carries
     /// or performs is not in the table and is dropped)
     class_atoms: BTreeMap<String, Vec<usize>>,
+    /// group → the wire subjects `route_loss::group_routes` collects for it,
+    /// each as its declared topic, or `None` for a literal wire
+    group_route_subjects: BTreeMap<usize, Vec<Option<usize>>>,
     fn_display: Vec<String>,
     locus_display: Vec<String>,
     topic_display: Vec<String>,
@@ -153,7 +156,11 @@ struct Projection {
 }
 
 impl Projection {
-    fn of(model: &ApplicationModel) -> Projection {
+    /// `claim_classes`: every effect class a law row names (`require
+    /// attributed(all C)`, `effects(C)`), so each has an atom id of its own
+    /// whether or not a function carries or performs it; two claims over
+    /// two classes are never one proposition.
+    fn of(model: &ApplicationModel, claim_classes: &[String]) -> Projection {
         let e = &model.entities;
         let r = &model.relations;
         let summarized: BTreeSet<usize> = model.summarized_fns().map(|f| f.index()).collect();
@@ -307,6 +314,12 @@ impl Projection {
                 atom_names.insert(c.clone());
             }
         }
+        for c in claim_classes {
+            atom_names.insert(c.clone());
+            for a in hale_types::model_query::effect_class_atoms(e, c) {
+                atom_names.insert(a);
+            }
+        }
         let atoms: Vec<String> = atom_names.into_iter().collect();
         let atom_id = |name: &str| atoms.binary_search_by(|a| a.as_str().cmp(name)).ok();
         let mut labels_by_fn: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
@@ -385,6 +398,17 @@ impl Projection {
                 }
             }
         }
+        // The routes the judgment collects for each group, by wire subject.
+        let mut group_route_subjects: BTreeMap<usize, Vec<Option<usize>>> = BTreeMap::new();
+        for (g, (fns, loci)) in groups.iter().enumerate() {
+            let loci_set: BTreeSet<u32> = loci.iter().map(|l| *l as u32).collect();
+            let fns_set: BTreeSet<hale_model::FunctionId> = fns.iter().map(|f| hale_model::FunctionId(*f as u32)).collect();
+            let subjects = hale_types::route_loss::group_routes(model, &loci_set, &fns_set);
+            let mut rows: Vec<Option<usize>> = subjects.iter().map(|sid| topic_of_subject.get(&sid.index()).copied()).collect();
+            rows.sort();
+            rows.dedup();
+            group_route_subjects.insert(g, rows);
+        }
         Projection {
             edges: edges.into_iter().collect(),
             groups,
@@ -394,6 +418,7 @@ impl Projection {
             registrations,
             opaque_topics,
             routes,
+            group_route_subjects,
             sealed,
             phase_of,
             atoms,
@@ -426,6 +451,13 @@ impl Projection {
     /// `HaleCore.Model.carriesAny`.
     fn carries_any(&self, f: usize, atoms: &[usize]) -> bool {
         self.labels.iter().any(|(ff, ls)| *ff == f && ls.iter().any(|a| atoms.contains(a)))
+    }
+    /// `route_loss::group_routes`'s wire subjects for a group, each as the
+    /// topic the projection states it under, or `None` for a subject no
+    /// declared topic names (a literal wire a subscription or send spells),
+    /// which the projection's topic-grain route table cannot carry.
+    fn judged_routes_of(&self, g: usize) -> Vec<Option<usize>> {
+        self.group_route_subjects.get(&g).cloned().unwrap_or_default()
     }
     /// `HaleCore.Model.routesOf`, at topic grain.
     fn routes_of(&self, g: usize) -> Vec<usize> {
@@ -534,13 +566,133 @@ fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
     format!("[{}]", xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))
 }
 
-/// Lower one certified law row to a claim and build its certificate,
-/// checking the certificate here as HaleCore's `check` will.
-fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
+/// A lowered claim: the operands the package states, by index. `lean`
+/// renders the `Claim` and `Cert` the package writes; `spelled` renders the
+/// Hale law those same indices name, through the projection's display
+/// tables, for the round-trip against the law row's stated form. An index
+/// no table entry resolves is `None`, and the row is not emitted.
+enum Lowered {
+    ForbidReaches { s: usize, d: usize, via: (bool, bool), avoid: Vec<usize>, avoiding: Option<usize>, during: Option<usize>, closure: Vec<usize> },
+    ForbidReachesEffects { s: usize, class: String, atoms: Vec<usize>, via: (bool, bool), avoid: Vec<usize>, avoiding: Option<usize>, during: Option<usize>, closure: Vec<usize> },
+    OnlyEdges { s: usize, d: usize, grants: Vec<(bool, Option<usize>)> },
+    RequireEndpoint { publishers: bool, g: usize, t: usize, witness: usize },
+    Count { publishers: bool, t: usize, cmp: CountCmpIr, n: u64, rows: Vec<usize> },
+    CoverKeys { t: usize, lo: i64, hi: i64, g: usize },
+    NoSilentLoss { t: usize },
+    NoSilentLossGroup { g: usize },
+    RequireSealed { g: usize },
+    RequireAttributed { class: String, atom: usize },
+    SeparateDomains { a: usize, b: usize },
+    CoverSeed { seed: usize, g: usize, witnesses: Vec<(usize, usize)> },
+}
+
+impl Lowered {
+    /// The `Claim` and `Cert` the package states.
+    fn lean(&self) -> (String, String) {
+        let cmp_text = |c: &CountCmpIr| match c {
+            CountCmpIr::Eq => ".eq",
+            CountCmpIr::Le => ".le",
+            CountCmpIr::Ge => ".ge",
+        };
+        match self {
+            Lowered::ForbidReaches { s, d, via, avoid, during, closure, .. } => (
+                format!(".forbidReaches {} {} ⟨{}, {}⟩ {} {}", s, d, via.0, via.1, lean_list(avoid), opt(*during)),
+                format!(".closure {}", lean_list(closure)),
+            ),
+            Lowered::ForbidReachesEffects { s, atoms, via, avoid, during, closure, .. } => (
+                format!(".forbidReachesEffects {} {} ⟨{}, {}⟩ {} {}", s, lean_list(atoms), via.0, via.1, lean_list(avoid), opt(*during)),
+                format!(".closure {}", lean_list(closure)),
+            ),
+            Lowered::OnlyEdges { s, d, grants } => {
+                let mut ts: Vec<Option<usize>> = grants.iter().map(|(_, t)| *t).collect();
+                ts.sort_unstable();
+                ts.dedup();
+                let rendered: Vec<String> = ts.iter().map(|t| format!("⟨.bus, {}⟩", opt(*t))).collect();
+                (format!(".onlyEdges {} {} {}", s, d, lean_list(&rendered)), ".none".to_string())
+            }
+            Lowered::RequireEndpoint { publishers, g, t, witness } => (format!(".requireEndpoint {} {} {}", publishers, g, t), format!(".witness {}", witness)),
+            Lowered::Count { publishers, t, cmp, n, rows } => (format!(".count {} {} {} {}", publishers, t, cmp_text(cmp), n), format!(".rows {}", lean_list(rows))),
+            Lowered::CoverKeys { t, lo, hi, g } => (format!(".coverKeys {} {} {} {}", t, lo, hi, g), ".none".to_string()),
+            Lowered::NoSilentLoss { t } => (format!(".noSilentLoss {}", t), ".none".to_string()),
+            Lowered::NoSilentLossGroup { g } => (format!(".noSilentLossGroup {}", g), ".none".to_string()),
+            Lowered::RequireSealed { g } => (format!(".requireSealed {}", g), ".none".to_string()),
+            Lowered::RequireAttributed { atom, .. } => (format!(".requireAttributed {}", atom), ".none".to_string()),
+            Lowered::SeparateDomains { a, b } => (format!(".separateDomains {} {}", a, b), ".none".to_string()),
+            Lowered::CoverSeed { seed, g, witnesses } => {
+                let rendered: Vec<String> = witnesses.iter().map(|(t, l)| format!("({}, {})", t, l)).collect();
+                (format!(".coverSeed {} {}", seed, g), format!(".coverWitness {}", lean_list(&rendered)))
+            }
+        }
+    }
+
+    /// The Hale law the stated indices spell, through the display tables.
+    fn spelled(&self, p: &Projection) -> Option<String> {
+        use hale_model::claim_form as form;
+        let group = |g: usize| p.group_display.get(g).map(String::as_str);
+        let topic = |t: usize| p.topic_display.get(t).map(String::as_str);
+        let phase = |ph: Option<usize>| -> Option<Option<&str>> {
+            match ph {
+                None => Some(None),
+                Some(i) => p.phase_display.get(i).map(|s| Some(s.as_str())),
+            }
+        };
+        // `effects(C)`: the stated atoms must be exactly the class's expansion,
+        // every one an entry of the atom table.
+        let class_of = |class: &str, atoms: &[usize]| -> Option<String> {
+            let expansion = p.class_atoms.get(class)?;
+            if expansion != atoms || atoms.iter().any(|a| *a >= p.atoms.len()) {
+                return None;
+            }
+            Some(form::effect_carriers(class))
+        };
+        Some(match self {
+            Lowered::ForbidReaches { s, d, via, avoiding, during, .. } => {
+                let av = match avoiding {
+                    Some(g) => Some(group(*g)?),
+                    None => None,
+                };
+                form::forbid_reaches(group(*s)?, group(*d)?, via.0, via.1, phase(*during)?, av)
+            }
+            Lowered::ForbidReachesEffects { s, class, atoms, via, avoiding, during, .. } => {
+                let av = match avoiding {
+                    Some(g) => Some(group(*g)?),
+                    None => None,
+                };
+                form::forbid_reaches(group(*s)?, &class_of(class, atoms)?, via.0, via.1, phase(*during)?, av)
+            }
+            Lowered::OnlyEdges { s, d, grants } => {
+                let mut gs: Vec<(bool, &str)> = Vec::new();
+                for (publish, t) in grants {
+                    gs.push((*publish, topic((*t)?)?));
+                }
+                form::only_edges(group(*s)?, group(*d)?, gs)
+            }
+            Lowered::RequireEndpoint { publishers, g, t, .. } => form::require_endpoint(*publishers, group(*g)?, topic(*t)?),
+            Lowered::Count { publishers, t, cmp, n, .. } => form::count(*publishers, topic(*t)?, *cmp, *n),
+            Lowered::CoverKeys { t, lo, hi, g } => form::route_coverage(topic(*t)?, Some((*lo, *hi)), group(*g)?),
+            Lowered::NoSilentLoss { t } => form::require_no_silent_loss_topic(topic(*t)?),
+            Lowered::NoSilentLossGroup { g } => form::require_no_silent_loss_group(group(*g)?),
+            Lowered::RequireSealed { g } => form::require_sealed(group(*g)?),
+            Lowered::RequireAttributed { class, atom } => {
+                if p.atoms.get(*atom)? != class {
+                    return None;
+                }
+                form::require_attributed(class)
+            }
+            Lowered::SeparateDomains { a, b } => form::require_separate_domains(group(*a)?, group(*b)?),
+            Lowered::CoverSeed { seed, g, .. } => form::cover(p.seed_display.get(*seed)?, group(*g)?),
+        })
+    }
+}
+
+/// Lower one certified law row to the operands its theorem states and
+/// build its certificate, checking the certificate here as HaleCore's
+/// `check` will.
+fn lower(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
     let group = |g: &hale_model::GroupRef| -> Result<usize, String> {
         let id = g.group.ok_or_else(|| format!("group `{}` is unresolved", g.name.display))?.index();
         if p.std_groups.contains(&id) {
-            return Err(format!("group `{}` selects a stdlib module, which the LN1 projection does not expand", g.name.display));
+            return Err(format!("group `{}` selects a stdlib module, which the projection does not expand", g.name.display));
         }
         Ok(id)
     };
@@ -553,18 +705,17 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
             Some(p) => Ok(Some(p.phase.ok_or_else(|| format!("phase `{}` is unresolved", p.name))?.index())),
         }
     };
-    let lean_opt = |x: Option<usize>| -> String { opt(x) };
     match law {
         ClaimIr::ForbidReaches { src, dst, via_calls, via_bus, during, avoiding } => {
             let SetIr::Group(s) = src else { return Err("the source is not a group".to_string()) };
             let s = group(s)?;
             let during = phase(during)?;
-            let avoid: Vec<usize> = match avoiding {
-                Some(g) => p.group_fns(group(g)?).to_vec(),
-                None => Vec::new(),
+            let avoiding_g = match avoiding {
+                Some(g) => Some(group(g)?),
+                None => None,
             };
+            let avoid: Vec<usize> = avoiding_g.map(|g| p.group_fns(g).to_vec()).unwrap_or_default();
             let roots = p.roots(s, during);
-            // The closure: everything one or more selected steps from a root.
             let closure = p.closure(*via_calls, *via_bus, &avoid, &roots);
             match dst {
                 SetIr::Group(d) => {
@@ -575,10 +726,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                             p.fn_display[*hit], p.group_display[s]
                         ));
                     }
-                    Ok((
-                        format!(".forbidReaches {} {} ⟨{}, {}⟩ {} {}", s, d, via_calls, via_bus, lean_list(&avoid), lean_opt(during)),
-                        format!(".closure {}", lean_list(&closure)),
-                    ))
+                    Ok(Lowered::ForbidReaches { s, d, via: (*via_calls, *via_bus), avoid, avoiding: avoiding_g, during, closure })
                 }
                 SetIr::EffectCarriers(c) => {
                     // The judgment walks into the stdlib bodies and locus
@@ -599,10 +747,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                             p.fn_display[*hit], c.name, p.group_display[s]
                         ));
                     }
-                    Ok((
-                        format!(".forbidReachesEffects {} {} ⟨{}, {}⟩ {} {}", s, lean_list(&atoms), via_calls, via_bus, lean_list(&avoid), lean_opt(during)),
-                        format!(".closure {}", lean_list(&closure)),
-                    ))
+                    Ok(Lowered::ForbidReachesEffects { s, class: c.name.clone(), atoms, via: (*via_calls, *via_bus), avoid, avoiding: avoiding_g, during, closure })
                 }
             }
         }
@@ -611,18 +756,16 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
             if let Some(l) = p.group_loci(g).iter().find(|l| !p.sealed.contains(l)) {
                 return Err(format!("the projection finds `{}` unsealed in `{}`, which the judgment did not", p.locus_display[*l], p.group_display[g]));
             }
-            Ok((format!(".requireSealed {}", g), ".none".to_string()))
+            Ok(Lowered::RequireSealed { g })
         }
         ClaimIr::RequireAttributed { class: c } => {
-            let Some(id) = p.atoms.iter().position(|a| a == &c.name) else {
-                // No function performs or carries the class: the universal
-                // is over an empty set and the judgment held it; state it.
-                return Ok((format!(".requireAttributed {}", p.atoms.len()), ".none".to_string()));
+            let Some(atom) = p.atoms.iter().position(|a| a == &c.name) else {
+                return Err(format!("class `{}` has no entry in the atom table", c.name));
             };
-            if let Some((f, _)) = p.attribution.iter().find(|(f, cs)| cs.contains(&id) && !p.user_classed.contains(f)) {
+            if let Some((f, _)) = p.attribution.iter().find(|(f, cs)| cs.contains(&atom) && !p.user_classed.contains(f)) {
                 return Err(format!("the projection finds `{}` performing `{}` with no user class, which the judgment did not", p.fn_display[*f], c.name));
             }
-            Ok((format!(".requireAttributed {}", id), ".none".to_string()))
+            Ok(Lowered::RequireAttributed { class: c.name.clone(), atom })
         }
         ClaimIr::RequireSeparateDomains { left, right } => {
             let a = group(left)?;
@@ -640,7 +783,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                     p.instance_display[x.0], p.instance_display[y.0], p.domain_display[x.2]
                 ));
             }
-            Ok((format!(".separateDomains {} {}", a, b), ".none".to_string()))
+            Ok(Lowered::SeparateDomains { a, b })
         }
         ClaimIr::Cover { seed, group: g } => {
             let g = group(g)?;
@@ -654,40 +797,59 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                 };
                 witnesses.push((*t, *l));
             }
-            let rendered: Vec<String> = witnesses.iter().map(|(t, l)| format!("({}, {})", t, l)).collect();
-            Ok((format!(".coverSeed {} {}", s, g), format!(".coverWitness {}", lean_list(&rendered))))
+            Ok(Lowered::CoverSeed { seed: s, g, witnesses })
         }
         ClaimIr::RequireNoSilentLossGroup { group: g } => {
             let g = group(g)?;
-            for t in p.routes_of(g) {
-                if let Some((_, swallow, shedding, discarding)) = p.routes.iter().find(|r| r.0 == t) {
-                    if *swallow || !shedding.is_empty() || !discarding.is_empty() {
-                        return Err(format!("the projection finds a lossy boundary on `{}`, a route of `{}`, which the judgment did not", p.topic_display[t], p.group_display[g]));
+            // The routes the judgment judged, by wire subject: every one
+            // must be a topic the projection's route table carries. A
+            // literal wire a subscription or send spells, with no topic
+            // declaring it, has no row here, and a theorem over the rows
+            // that exist would be about fewer routes than the claim.
+            let judged = p.judged_routes_of(g);
+            if judged.is_empty() {
+                return Err(format!("the judgment collected no route for `{}`", p.group_display[g]));
+            }
+            if judged.iter().any(|t| t.is_none()) {
+                return Err(format!(
+                    "a route of `{}` is a literal wire subject no declared topic names; the projection's route table is at topic grain and cannot state it",
+                    p.group_display[g]
+                ));
+            }
+            let stated = p.routes_of(g);
+            for t in judged.iter().flatten() {
+                if !stated.contains(t) {
+                    return Err(format!("the judgment judges route `{}` of `{}`, which the projection's `routesOf` does not reach", p.topic_display[*t], p.group_display[g]));
+                }
+                match p.routes.iter().find(|r| r.0 == *t) {
+                    Some((_, swallow, shedding, discarding)) => {
+                        if *swallow || !shedding.is_empty() || !discarding.is_empty() {
+                            return Err(format!("the projection finds a lossy boundary on `{}`, a route of `{}`, which the judgment did not", p.topic_display[*t], p.group_display[g]));
+                        }
                     }
+                    None => return Err(format!("route `{}` of `{}` has no row in the projection", p.topic_display[*t], p.group_display[g])),
                 }
             }
-            Ok((format!(".noSilentLossGroup {}", g), ".none".to_string()))
+            Ok(Lowered::NoSilentLossGroup { g })
         }
         ClaimIr::OnlyEdges { src, dst, grants } => {
             let s = group(src)?;
             let d = group(dst)?;
-            let mut gs: Vec<Option<usize>> = Vec::new();
+            let mut gs: Vec<(bool, Option<usize>)> = Vec::new();
             for g in grants {
-                gs.push(Some(topic(&g.topic)?));
+                gs.push((g.publish, Some(topic(&g.topic)?)));
             }
-            gs.sort_unstable();
-            gs.dedup();
+            let granted: Vec<Option<usize>> = gs.iter().map(|(_, t)| *t).collect();
             // Every edge from `s` to `d` must be a granted bus hop.
             for (k, a, b, t) in &p.edges {
-                if p.group_fns(s).contains(a) && p.group_fns(d).contains(b) && !(*k == EdgeKind::Bus && gs.contains(t)) {
+                if p.group_fns(s).contains(a) && p.group_fns(d).contains(b) && !(*k == EdgeKind::Bus && granted.contains(t)) {
                     return Err(format!(
                         "the projection has an ungranted edge `{}` → `{}`, which the judgment did not see",
                         p.fn_display[*a], p.fn_display[*b]
                     ));
                 }
             }
-            let rendered: Vec<String> = gs.iter().map(|t| format!("⟨.bus, {}⟩", opt(*t))).collect();
-            Ok((format!(".onlyEdges {} {} {}", s, d, lean_list(&rendered)), ".none".to_string()))
+            Ok(Lowered::OnlyEdges { s, d, grants: gs })
         }
         ClaimIr::RequireEndpoint { publishers, group: g, topic: t } => {
             let g = group(g)?;
@@ -701,7 +863,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                     p.topic_display[t]
                 ));
             };
-            Ok((format!(".requireEndpoint {} {} {}", publishers, g, t), format!(".witness {}", l)))
+            Ok(Lowered::RequireEndpoint { publishers: *publishers, g, t, witness: *l })
         }
         ClaimIr::Count { publishers, topic: t, cmp, n } => {
             let t = topic(t)?;
@@ -715,12 +877,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
             if !ok {
                 return Err(format!("the projection counts {} {} of `{}`, which the judgment did not", actual, if *publishers { "publishers" } else { "subscribers" }, p.topic_display[t]));
             }
-            let c = match cmp {
-                CountCmpIr::Eq => ".eq",
-                CountCmpIr::Le => ".le",
-                CountCmpIr::Ge => ".ge",
-            };
-            Ok((format!(".count {} {} {} {}", publishers, t, c, n), format!(".rows {}", lean_list(&ends))))
+            Ok(Lowered::Count { publishers: *publishers, t, cmp: *cmp, n: *n, rows: ends })
         }
         ClaimIr::RouteCoverage { topic: t, range, group: g } => {
             let g = group(g)?;
@@ -743,67 +900,24 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                     return Err(format!("the projection gives key {} {} recipients in `{}`, which the judgment did not", k, rs.len(), p.group_display[g]));
                 }
             }
-            Ok((format!(".coverKeys {} {} {} {}", t, lo, hi, g), ".none".to_string()))
+            Ok(Lowered::CoverKeys { t, lo: *lo, hi: *hi, g })
         }
         ClaimIr::RequireNoSilentLossTopic { topic: t } => {
             let t = topic(t)?;
-            if let Some((_, swallow, shedding, discarding)) = p.routes.iter().find(|r| r.0 == t) {
-                if *swallow || !shedding.is_empty() || !discarding.is_empty() {
-                    return Err(format!("the projection finds a lossy boundary on `{}`, which the judgment did not", p.topic_display[t]));
+            match p.routes.iter().find(|r| r.0 == t) {
+                Some((_, swallow, shedding, discarding)) => {
+                    if *swallow || !shedding.is_empty() || !discarding.is_empty() {
+                        return Err(format!("the projection finds a lossy boundary on `{}`, which the judgment did not", p.topic_display[t]));
+                    }
                 }
+                None => return Err(format!("route `{}` has no row in the projection", p.topic_display[t])),
             }
-            Ok((format!(".noSilentLoss {}", t), ".none".to_string()))
+            Ok(Lowered::NoSilentLoss { t })
         }
         ClaimIr::Bound { .. } => Err("the `bound` family's site fold is not in the projection yet (RFC #2332 LN2, later PR)".to_string()),
         ClaimIr::EffectCauses { .. } | ClaimIr::DependsSet { .. } => Err("the `causes`/`depends` witness certificates are not in the projection yet (RFC #2332 LN2, later PR)".to_string()),
         _ => Err("this claim family is not in the certified vocabulary".to_string()),
     }
-}
-
-/// The Hale law a lowered claim spells, from the model indices the
-/// package would state and their entities' display names — the other
-/// half of the lowering round-trip. `None` for a law the projection
-/// does not carry (which `lower` has already refused) or an unresolved
-/// operand.
-fn round_trip(p: &Projection, law: &ClaimIr) -> Option<String> {
-    use hale_model::claim_form as form;
-    let group = |g: &hale_model::GroupRef| -> Option<&str> { g.group.map(|id| p.group_display[id.index()].as_str()) };
-    let topic = |t: &hale_model::TopicIrRef| -> Option<&str> { t.topic.map(|id| p.topic_display[id.index()].as_str()) };
-    Some(match law {
-        ClaimIr::ForbidReaches { src, dst, via_calls, via_bus, during, avoiding } => {
-            let SetIr::Group(s) = src else { return None };
-            let d = match dst {
-                SetIr::Group(d) => group(d)?.to_string(),
-                SetIr::EffectCarriers(c) => form::effect_carriers(&c.name),
-            };
-            let during = match during {
-                Some(ph) => Some(p.phase_display[ph.phase?.index()].as_str()),
-                None => None,
-            };
-            let avoiding = match avoiding {
-                Some(g) => Some(group(g)?),
-                None => None,
-            };
-            form::forbid_reaches(group(s)?, &d, *via_calls, *via_bus, during, avoiding)
-        }
-        ClaimIr::OnlyEdges { src, dst, grants } => {
-            let mut gs: Vec<(bool, &str)> = Vec::new();
-            for g in grants {
-                gs.push((g.publish, topic(&g.topic)?));
-            }
-            form::only_edges(group(src)?, group(dst)?, gs)
-        }
-        ClaimIr::RequireEndpoint { publishers, group: g, topic: t } => form::require_endpoint(*publishers, group(g)?, topic(t)?),
-        ClaimIr::Count { publishers, topic: t, cmp, n } => form::count(*publishers, topic(t)?, *cmp, *n),
-        ClaimIr::RouteCoverage { topic: t, range, group: g } => form::route_coverage(topic(t)?, *range, group(g)?),
-        ClaimIr::RequireNoSilentLossTopic { topic: t } => form::require_no_silent_loss_topic(topic(t)?),
-        ClaimIr::RequireNoSilentLossGroup { group: g } => form::require_no_silent_loss_group(group(g)?),
-        ClaimIr::RequireSealed { group: g } => form::require_sealed(group(g)?),
-        ClaimIr::RequireAttributed { class } => form::require_attributed(&class.name),
-        ClaimIr::RequireSeparateDomains { left, right } => form::require_separate_domains(group(left)?, group(right)?),
-        ClaimIr::Cover { seed, group: g } => form::cover(&p.seed_display[seed.seed?.index()], group(g)?),
-        _ => return None,
-    })
 }
 
 /// An `Option Nat` as a Lean argument: parenthesized, so it is one
@@ -958,7 +1072,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let p = Projection::of(model);
+    let mut claim_classes: Vec<String> = Vec::new();
+    for row in &table.rows {
+        match &row.law {
+            ClaimIr::RequireAttributed { class } => claim_classes.push(class.name.clone()),
+            ClaimIr::ForbidReaches { dst: SetIr::EffectCarriers(c), .. } => claim_classes.push(c.name.clone()),
+            ClaimIr::Bound { class, .. } => claim_classes.push(class.name.clone()),
+            _ => {}
+        }
+    }
+    let p = Projection::of(model, &claim_classes);
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     for row in &law_rows {
@@ -982,26 +1105,34 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
             continue;
         };
         match lower(&p, &ir.law) {
-            Ok((claim, cert)) => {
-                // The lowering round-trip (RFC #2332 P6, step 2): the claim
-                // the package states, spelled back as a Hale law from the
-                // indices it names, must be the law row's own stated form.
-                // A disagreement means the lowering picked an operand the
-                // row does not name; the row is not emitted and the
-                // manifest says so, so a run over the corpus surfaces it.
-                let stated = ir.claims_form();
-                let spelled = round_trip(&p, &ir.law);
-                if let (Some(stated), Some(spelled)) = (&stated, &spelled) {
-                    if stated != spelled {
-                        not_emitted.push(NotEmitted {
-                            ordinal: row.ordinal,
-                            name: row.name.clone(),
-                            verdict,
-                            reason: format!("lowering round-trip: the package would state `{}`, the law row states `{}`", spelled, stated),
-                        });
-                        continue;
-                    }
+            Ok(lowered) => {
+                // The lowering round-trip (RFC #2332 P6, step 2): the
+                // operands the package states, spelled back as a Hale law
+                // through the display tables they index, must be the law
+                // row's own stated form. An index no table entry resolves,
+                // or a spelling that differs, means the lowering picked an
+                // operand the row does not name; the row is not emitted and
+                // the manifest says so, so a run over the corpus surfaces it.
+                let stated = ir.claims_form().or_else(|| ir.legacy_form()).unwrap_or_default();
+                let Some(spelled) = lowered.spelled(&p) else {
+                    not_emitted.push(NotEmitted {
+                        ordinal: row.ordinal,
+                        name: row.name.clone(),
+                        verdict,
+                        reason: "lowering round-trip: an operand the package would state has no entry in the table it indexes".to_string(),
+                    });
+                    continue;
+                };
+                if stated != spelled {
+                    not_emitted.push(NotEmitted {
+                        ordinal: row.ordinal,
+                        name: row.name.clone(),
+                        verdict,
+                        reason: format!("lowering round-trip: the package would state `{}`, the law row states `{}`", spelled, stated),
+                    });
+                    continue;
                 }
+                let (claim, cert) = lowered.lean();
                 theorems.push(Theorem {
                     ordinal: row.ordinal,
                     name: row.name.clone(),
