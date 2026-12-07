@@ -214,6 +214,44 @@ main locus App {
             "the node's genome is the forge's",
         );
 
+        // ---- a forge head this clone cannot take: a local change to a
+        // file the new commit also changes refuses the fast-forward. The
+        // node says so once and stays, on the same process; it does not
+        // restart every poll onto the sha it already runs
+        let stuck_from = self.starts();
+        std::io::fs::write_file(
+            self.node + "/hale.toml",
+            (std::io::fs::read_file(self.node + "/hale.toml") or "")
+                + "# a local edit, as a graft makes\n",
+        ) or discard;
+        let unreachable = self.push(
+            dev,
+            "hale.toml",
+            (std::io::fs::read_file(dev + "/hale.toml") or "")
+                + "# a change of the same file upstream\n",
+            "a genome the node cannot fast-forward to",
+        );
+        std::test::assert(
+            self.logged("which this clone cannot take", 120),
+            "the poll says the forge's head cannot be taken: "
+                + (std::io::fs::read_file(self.node + "/.hale/node.log") or ""),
+        );
+        let p1 = self.polls();
+        std::test::assert(
+            self.polled_past(p1 + 2, 120),
+            "the node keeps polling past the head it cannot take",
+        );
+        std::test::assert_eq_int(
+            self.starts(),
+            stuck_from,
+            "and does not restart for it: "
+                + (std::io::fs::read_file(self.node + "/.hale/node.log") or ""),
+        );
+        std::test::assert_eq_str(head_of(self.node, "HEAD"), moved, "its genome is unchanged");
+        // the local change withdrawn, the next head is taken as before
+        let restored = in_dir(self.node, "git\ncheckout\n-q\n--\nhale.toml");
+        std::test::assert_eq_int(restored.code, 0, "the local edit withdrawn: " + restored.stderr);
+
         // ---- a genome that does not build: a failure row, and the old sha served
         let broken = self.push(
             dev,
