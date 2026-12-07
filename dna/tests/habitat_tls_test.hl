@@ -111,7 +111,45 @@ fn without_tls_block(text: String) -> String {
     return text[0..at] + rest[(end + 2)..len(rest)];
 }
 
+// A habitat directory holding `&`, `=` or `%` keeps its CA's path one DSN
+// query value: written percent-encoded, read back whole (#2323 review).
+fn dsn_ca_path_round_trips() {
+    let ca = "/tmp/hale&dev=1%/tls/ca.pem";
+    let written = dna::dsn_text(
+        dna::Dsn {
+            ok: true,
+            user: "u",
+            host: "127.0.0.1",
+            database: "d",
+            sslmode: "verify-full",
+            sslrootcert: ca,
+        },
+    );
+    std::test::assert(
+        !std::str::contains(written, "hale&dev"),
+        "the CA's path is percent-encoded in the DSN: " + written,
+    );
+    let read = dna::parse_dsn(written);
+    std::test::assert_eq_str(read.sslrootcert, ca, "and parsed back whole: " + written);
+    std::test::assert_eq_str(read.sslmode, "verify-full", "the parameters after it still parse");
+    // a DSN the previous toolchain kept names the CA's path as it is: one
+    // holding `%` reaches the connection as that same file (#2326 review)
+    let old_ca = "/tmp/lab%20one/tls/ca.pem";
+    let legacy = "postgres://u@127.0.0.1:5432/d?sslmode=verify-full&sslrootcert=" + old_ca
+        + "&vault=postgres-x";
+    let kept = dna::parse_dsn(dna::kept_dsn_tls_with(legacy, "", old_ca));
+    std::test::assert_eq_str(kept.sslrootcert, old_ca, "a kept literal path reads as itself");
+    std::test::assert_eq_str(kept.vault, "postgres-x", "and what follows it still parses");
+    let plain = "postgres://u@127.0.0.1:5432/d?sslmode=disable&vault=postgres-x";
+    std::test::assert_eq_str(
+        dna::parse_dsn(dna::kept_dsn_tls_with(plain, "", old_ca)).sslrootcert,
+        old_ca,
+        "an sslmode=disable DSN upgrades to the same file",
+    );
+}
+
 fn main() {
+    dsn_ca_path_round_trips();
     if dna::run_tool("docker\ncompose\nversion").code != 0 {
         eprintln("habitat_tls_test: not exercised (docker compose is not on PATH)");
         return;

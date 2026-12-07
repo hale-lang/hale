@@ -1408,7 +1408,8 @@ fn parse_dsn(s: String) -> Dsn {
             d.sslmode = if amp < 0 { v } else { v[0..amp] };
         }
         d.vault = dsn_param(query, "vault");
-        d.sslrootcert = dsn_param(query, "sslrootcert");
+        // written percent-encoded (`habitat_tls_dsn_query`, `dsn_text`)
+        d.sslrootcert = std::url::decode(dsn_param(query, "sslrootcert"));
     }
     let at = std::str::index_of(rest, "@");
     if at >= 0 {
