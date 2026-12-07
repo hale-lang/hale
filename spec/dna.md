@@ -1412,7 +1412,9 @@ sync.
   pressure row from before carries `<what> x<n>` and is read as that.
   **A publish is confirmed by its answer in the record, never by the
   transport** (GH #682): a row still unanswered 30 s after it was
-  relayed is relayed again, whatever the transport said. The organism
+  relayed is relayed again, whatever the transport said; the host keeps
+  one mark per row, the time it last relayed it, so a record of
+  unanswered rows costs it a line each however long they wait. The organism
   admits an intent once by its id — an intent offered again after its
   Task was born answers with that Task and journals nothing — a
   repeated verdict at a settled Review is answered as already settled,

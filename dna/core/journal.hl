@@ -90,6 +90,214 @@ locus EventRows {
 @form(vec)
 locus Authors { capacity { heap rows of String; } }
 
+// ---- the facts of a journal, looked up by kind and entity -----------------
+
+// What a codec reads of a journal when it rebuilds a request from a
+// review: the first row of a kind about an entity, "invalid" when a later
+// such row carries another body, the first row's digest (the application's
+// identity) and the revision. A scan answers each from the rows; an index
+// answers each from one pass over them.
+interface JournalFacts {
+    fn fact(kind: String, entity: String) -> Event;
+    fn genesis_digest() -> String;
+    fn revision() -> Int;
+    // The execution a knowledge proposal is ratified under (the first
+    // `workflow.admitted` of `practice-ratify` naming its digest), "" when none.
+    fn ratification_of(digest: String) -> String;
+    // A row the pass appended at `seq`, so a later lookup in the same pass
+    // sees it (an index is built once per pass; a scan reads it anyway).
+    fn appended(kind: String, entity: String, seq: Int);
+}
+
+// The facts read by scanning the journal, as a one-off read does.
+locus ScannedFacts {
+    params { j: Journal = MemJournal { }; }
+    fn fact(kind: String, entity: String) -> Event {
+        let mut found = Event { }; let mut i = 0;
+        let end = self.j.revision();
+        while i < end {
+            let e = self.j.read(i);
+            if e.kind == kind && e.entity == entity {
+                if len(found.kind) > 0 && found.body != e.body { return Event { kind: "invalid" }; }
+                if len(found.kind) == 0 { found = e; }
+            }
+            i = i + 1;
+        }
+        return found;
+    }
+    fn genesis_digest() -> String {
+        return if self.j.revision() == 0 { "" } else { self.j.read(0).digest };
+    }
+    fn revision() -> Int { return self.j.revision(); }
+    fn appended(kind: String, entity: String, seq: Int) { }
+    fn ratification_of(digest: String) -> String {
+        let n = self.j.revision();
+        let mut i = 0;
+        while i < n {
+            let e = self.j.read(i);
+            if e.kind == "workflow.admitted"
+                && std::json::find_string_field(e.body, "definition") == "practice-ratify"
+                && std::json::find_string_field(
+                    std::json::find_string_field(e.body, "inputs"),
+                    "digest",
+                ) == digest
+            {
+                return e.entity;
+            }
+            i = i + 1;
+        }
+        return "";
+    }
+}
+
+// One key of the index: a fact (`<kind>\t<entity>`, its first row), a
+// review's accepted and settled decision (`decided\t<review_id>`, its last
+// row) or a proposal's ratification (`ratify\t<digest>`, the first
+// `practice-ratify` admission naming it). `next` chains the keys of one
+// bucket.
+type IndexedFact {
+    key: String = "";
+    seq: Int = 0;
+    conflict: Bool = false; // a later row of the fact's kind and entity said otherwise
+    next: Int = -1;
+}
+@form(vec)
+locus IndexedFacts { capacity { heap rows of IndexedFact; } }
+type IndexBucket { first: Int = -1; }
+@form(vec)
+locus IndexBuckets { capacity { heap rows of IndexBucket; } }
+
+// The facts of a journal indexed by one pass over its rows, so a pass that
+// rebuilds many requests reads each row once instead of once per request
+// (a settled review cost about eight scans of the journal, and a pass over
+// twenty thousand rows took thirteen seconds: the organization never came
+// to read its nerves). Built with `over`, read with `fact` and
+// `decision_of`; rows are hashed into buckets by the first two bytes of
+// their key's sha256, each bucket a chain through `next`.
+locus FactIndex {
+    params {
+        j: Journal = MemJournal { };
+        rows: IndexedFacts = IndexedFacts { };
+        buckets: IndexBuckets = IndexBuckets { };
+        width: Int = 0;
+        built_at: Int = -1; // the revision indexed, -1 before any
+    }
+    // Index `j` as it stands now.
+    @bounded_by(j)
+    fn over(j: Journal) {
+        self.j = j;
+        self.rows.clear();
+        self.buckets.clear();
+        let n = j.revision();
+        let mut w = 256;
+        while w < n / 4 && w < 65536 { w = w * 2; }
+        self.width = w;
+        let mut b = 0;
+        while b < w { self.buckets.push(IndexBucket { }); b = b + 1; }
+        let mut i = 0;
+        while i < n {
+            let e = j.read(i);
+            self.add_fact(e.kind + "\t" + e.entity, i, e.body);
+            if e.kind == "review.command_decided"
+                && std::json::find_bool_field(e.body, "accepted")
+                && std::json::find_bool_field(e.body, "settled")
+            {
+                self.put_last("decided\t" + native_json_string(e.body, "review_id"), i);
+            }
+            if e.kind == "workflow.admitted"
+                && std::json::find_string_field(e.body, "definition") == "practice-ratify"
+            {
+                let digest = std::json::find_string_field(
+                    std::json::find_string_field(e.body, "inputs"),
+                    "digest",
+                );
+                if self.find("ratify\t" + digest) < 0 { self.link("ratify\t" + digest, i); }
+            }
+            i = i + 1;
+        }
+        self.built_at = n;
+    }
+    fn bucket_of(key: String) -> Int {
+        let d = std::crypto::sha256(std::bytes::from_string(key));
+        let b0 = std::bytes::at(d, 0) or 0;
+        let b1 = std::bytes::at(d, 1) or 0;
+        return (b0 * 256 + b1) % self.width;
+    }
+    // The row holding `key`, -1 when none.
+    fn find(key: String) -> Int {
+        if self.width == 0 { return -1; }
+        let b = self.buckets.get(self.bucket_of(key)) or IndexBucket { };
+        let mut at = b.first;
+        while at >= 0 {
+            let r = self.rows.get(at) or IndexedFact { };
+            if r.key == key { return at; }
+            at = r.next;
+        }
+        return -1;
+    }
+    @bounded_by(self.j)
+    fn link(key: String, seq: Int) {
+        let bi = self.bucket_of(key);
+        let b = self.buckets.get(bi) or IndexBucket { };
+        self.rows.push(IndexedFact { key: key, seq: seq, next: b.first });
+        self.buckets.set(bi, IndexBucket { first: self.rows.len() - 1 }) or discard;
+    }
+    // A fact's first row stands; a later row of the same kind and entity
+    // with another body makes the fact invalid, as the scan reads it.
+    @bounded_by(self.j)
+    fn add_fact(key: String, seq: Int, body: String) {
+        let at = self.find(key);
+        if at < 0 { self.link(key, seq); return; }
+        let r = self.rows.get(at) or IndexedFact { };
+        if !r.conflict && self.j.read(r.seq).body != body {
+            self.rows.set(
+                at,
+                IndexedFact { key: r.key, seq: r.seq, conflict: true, next: r.next },
+            ) or discard;
+        }
+    }
+    // The last row stands.
+    @bounded_by(self.j)
+    fn put_last(key: String, seq: Int) {
+        let at = self.find(key);
+        if at < 0 { self.link(key, seq); return; }
+        let r = self.rows.get(at) or IndexedFact { };
+        self.rows.set(
+            at,
+            IndexedFact { key: r.key, seq: seq, conflict: r.conflict, next: r.next },
+        ) or discard;
+    }
+    fn fact(kind: String, entity: String) -> Event {
+        let at = self.find(kind + "\t" + entity);
+        if at < 0 { return Event { }; }
+        let r = self.rows.get(at) or IndexedFact { };
+        if r.conflict { return Event { kind: "invalid" }; }
+        return self.j.read(r.seq);
+    }
+    fn genesis_digest() -> String {
+        return if self.j.revision() == 0 { "" } else { self.j.read(0).digest };
+    }
+    fn revision() -> Int { return self.j.revision(); }
+    @bounded_by(self.j)
+    fn appended(kind: String, entity: String, seq: Int) {
+        if self.find(kind + "\t" + entity) < 0 { self.link(kind + "\t" + entity, seq); }
+    }
+    fn ratification_of(digest: String) -> String {
+        let at = self.find("ratify\t" + digest);
+        if at < 0 { return ""; }
+        let r = self.rows.get(at) or IndexedFact { };
+        return self.j.read(r.seq).entity;
+    }
+    // The entity of the last `review.command_decided` row of `review_id`
+    // that was accepted and settled; "" when none.
+    fn decision_of(review_id: String) -> String {
+        let at = self.find("decided\t" + review_id);
+        if at < 0 { return ""; }
+        let r = self.rows.get(at) or IndexedFact { };
+        return self.j.read(r.seq).entity;
+    }
+}
+
 // ---- in-memory journal --------------------------------------------
 
 locus MemJournal {

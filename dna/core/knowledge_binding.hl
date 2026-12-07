@@ -245,12 +245,18 @@ locus KnowledgeBindingCodec {
         return found;
     }
     fn request_of(j: Journal, review_id: String) -> KnowledgeBindingRequest {
-        let review = self.fact(j, "review.requested", "review:" + review_id, j.revision());
+        return self.request_from(ScannedFacts { j: j }, review_id);
+    }
+    // The request a review settles, read from `facts` (a scan of the
+    // journal, or its index over one pass); the empty request unless every
+    // row that led to the review is in place and says the same.
+    fn request_from(facts: JournalFacts, review_id: String) -> KnowledgeBindingRequest {
+        let review = facts.fact("review.requested", "review:" + review_id);
         if review.kind != "review.requested" { return KnowledgeBindingRequest { }; }
         let id = native_json_string(review.body, "binding_request_id");
-        let started = self.fact(j, "knowledge.binding.started", id, j.revision());
+        let started = facts.fact("knowledge.binding.started", id);
         let r = self.decode(started.body);
-        let incoming = self.fact(j, "knowledge.binding.requested", id, j.revision());
+        let incoming = facts.fact("knowledge.binding.requested", id);
         if started.kind != "knowledge.binding.started"
             || started.entity != r.request_id
             || !self.valid(r)
@@ -262,7 +268,7 @@ locus KnowledgeBindingCodec {
             || digest_of(self.document(r)) != r.candidate_digest
             || self.review_id(r.candidate_digest) != review_id
             || review.body != self.review_request(r)
-            || j.revision() == 0 || j.read(0).digest != r.application_id {
+            || facts.revision() == 0 || facts.genesis_digest() != r.application_id {
                 return KnowledgeBindingRequest { };
             }
         return r;
