@@ -8,6 +8,155 @@ behavior.
 
 ## Unreleased
 
+## v0.41.0 — the habitat speaks TLS, and claims become theorems (2026-12-07)
+
+This release puts the habitat's databases, broker, forge, face, head and sign-in on TLS 1.3 under a certificate authority of its own, offering the hybrid post-quantum group first. It also makes a program's claims theorems that Lean 4 checks.
+
+- **The habitat speaks TLS.**
+  - **Its own CA:** `hale habitat up` makes the habitat a certificate authority of its own (`<habitat>/tls/ca.pem`, its key at 0600). It issues a leaf of that CA to each of these servers, renewed within thirty days of its end: memory (Postgres), the nerves (NATS), the forge, and the face, head and sign-in (#2323, #2327, #2329). `hale habitat tls` says where the CA is and how to trust it.
+  - **TLS 1.3 alone:** those servers answer only TLS 1.3, offering the hybrid post-quantum group `X25519MLKEM768` first.
+    - **New memories:** a new memory is Postgres 18 on OpenSSL 3.5, so it negotiates the hybrid group.
+    - **Two exceptions:** an existing memory upgraded in place stays on Postgres 16 with TLS 1.3 over P-256, and Forgejo can't offer the hybrid group, so it negotiates X25519.
+  - **Clients verify:** the DSNs and URLs the habitat hands out for these servers, and the calls the toolchain makes to them, verify against the CA. That covers its own calls of the head, a head's sign-in, a leg's reads, git against the forge, and an organism's services on the roles network. A machine that points at a habitat elsewhere keeps a copy of its CA (#2323, #2326, #2329).
+  - **Not yet covered:** the habitat's metrics are still plain HTTP. That means the node exporter on a host and Prometheus's scrape of it (`/grafana/` itself is served by the face, over HTTPS).
+  - **The standard library follows:** `std::http::ClientRequest` and `std::api`'s `http::Client` take a `ca_file`, and `std::http` serves a connection takeover over TLS (#2327, #2329). `dna/core/pond` is re-vendored with TLS options through every dial and SCRAM-SHA-256-PLUS channel binding (#2328).
+- **SSH is post-quantum only:** the habitat's `ssh` provider pins `mlkem768x25519-sha256` or `sntrup761x25519-sha512@openssh.com`, and never falls back to a classical exchange (#2320).
+- **Secrets and keys:**
+  - Every secret the habitat and its organisms draw is 32 random bytes, up from 16 (#2325).
+  - The receipt key that seals protected evidence moves out of the database it protects and into the vault. Postgres keeps only ciphertext (memory schema 11, #2322).
+- **ML-DSA-65 sign-in tokens:** the identity stub signs ID tokens with ML-DSA-65 under RFC 9964's JOSE names, and the head verifies ML-DSA-65 tokens and bearers beside ES256 (#2317). With v0.40.0's ML-DSA-65 fleet signatures (#2316), the toolchain's sign-in and fleet signing now both speak post-quantum signatures.
+- **Claims become theorems (RFC #2332, F.69):**
+  - **The commands:** `hale verify --lean <dir>` writes a generated Lean 4 package. The program's model is a definition, and each certified claim is a theorem proved from a certificate the compiler emits and HaleCore's verified checker re-checks with `decide`. `--lean-check` refuses a package that isn't a fresh emission, and `--check-lean` runs `lake build`, reporting a refused certificate at the claim's line as a soundness bug (#2333).
+  - **What is covered:** every Tier 1 claim family is a theorem: reachability, `only edges`, publish/subscribe and counts, `cover keys` and `cover topic in seed`, `no_silent_loss`, `sealed`, `attributed`, `separate_domains`, `during` phases and effect destinations, `bound`, and `@effects` `causes:` and `depends:`. Each is proved over a slice of the model, so the DNA tree's sixteen thousand call edges check in seconds (#2334, #2335).
+  - **How it is checked:** a nightly `lean-corpus` job emits and checks every claim-declaring program in the repository.
+- **Fixes:**
+  - A memory DSN's CA path survives a habitat directory holding `&`, `=` or `%` (#2326).
+  - pond's NATS publisher reports an undelivered message on stderr again, so a program bound to it keeps an exact artifact.
+  - A recreated durable consumer is pulled at the refused pull's deadline, so an outage stays visible (#2328).
+
+**This release is not signed.** There is no release key (`release/pubkey`) yet; releases stay unsigned until it is committed. Check this release's downloads against their `.sha256` as before. `hale-verify` ships for every platform, so the first signed release can be checked from day one.
+
+Breaking changes, each with its migration below:
+- `dna::es256_refusal` renamed `dna::jws_refusal`, and the OIDC stub signing ML-DSA-65 by default (#2317);
+- the habitat's `ssh` provider refusing a host whose sshd offers no post-quantum key exchange, and a local OpenSSH older than 8.5 (#2320);
+- memory schema 11: the receipt key moved into the vault, with a one-time migration and its fence; `HALE_DNA_RECEIPT_KEY` only seeding the vault; `receipt_file` taking only sealed bodies (#2322);
+- the habitat's memory and nerves refusing plain connections, and scripts and hearts dialing them with TLS and the habitat's CA (#2323);
+- the habitat's forge answering plain HTTP with `400`, so bookmarks, scripts and clones move to `https://` (#2327);
+- pond's NATS API: `new_inbox_under`, `with_secret`, a fallible `audit()`, reworded dial errors, and `untyped` programs subscribing `NatsInbound` themselves (#2328);
+- the habitat's face, head and sign-in moving to `https://`, hearts getting `https://` URLs, and `std::http::Request` gaining `conn_tls` (#2329).
+
+### Breaking
+
+- `dna::es256_refusal` is renamed `dna::jws_refusal`, which also accepts ML-DSA-65 tokens. A program importing `dna/core` that calls `es256_refusal` stops building: call `jws_refusal`, and if the program must refuse ML-DSA-65, check the header's `alg` first.
+- `oidc::StubIssuer` and `oidc::stub_id_token` now sign ML-DSA-65 by default. A fixture that hosts the stub and checks its tokens with an ES256-only verifier (or a head from before this release), or that pins only `oidc::STUB_SPKI`, refuses them. Pin `oidc::stub_pin()` (both keys), or ask the stub for ES256 with `StubIssuer { alg: "ES256" }` or `oidc::stub_es256_token`.
+- **Post-quantum key exchange only:** the habitat's `ssh` provider now uses only post-quantum key exchange: `mlkem768x25519-sha256` (OpenSSH 9.9 and later) or `sntrup761x25519-sha512@openssh.com` (OpenSSH 8.5 and later), narrowed to what the local `ssh` knows.
+  - **A host whose sshd offers neither** is refused by `hale habitat host probe`, with the reason. Upgrade that host's OpenSSH to 8.5 or later.
+  - **A local OpenSSH older than 8.5** cannot reach any `ssh` host.
+- **Memory schema 11.** Run `hale dna upgrade`, `hale habitat migrate <organism>` or `hale dna memory migrate` once.
+  - **What it does:** it re-seals every protected body under the vault's receipt key in one transaction, and deletes the key from `memory_keys`.
+  - **Your key is kept:** when the vault has no entry yet, the migration seeds it from `HALE_DNA_RECEIPT_KEY` or from the key memory held.
+  - **The fence:** until the migration runs, the new toolchain refuses the memory; afterwards, a toolchain from before this release refuses it the same way.
+- **`HALE_DNA_RECEIPT_KEY`** now only seeds the vault entry when the vault has none, and is never written to Postgres. A value that is not the key the vault holds is refused at migration: unset it, or give the vault's key.
+- **A vault served over HTTP** (`HALE_VAULT_ADDR`): put `dna-receipt-<schema>` in the vault before migrating a memory that an older toolchain sealed. The migration names the entry, and protected evidence is refused until it is there.
+- **`receipt_file`** accepts only a body the organism has already sealed. A direct SQL call with a plaintext body is refused.
+- **A memory that already keeps sealed bodies is never given a new receipt key.** If the vault lacks the entry (a database restored elsewhere, a vault moved or emptied), the migration refuses and names the entry until the original key is back in the vault or given as `HALE_DNA_RECEIPT_KEY`; a key is taken only when a sealed body opens under it.
+- **A class and its seal go together.** The migration adds the check `protected_receipts_class_seal`: a `customer` or `confidential` row must be sealed, a `public` or `internal` one unsealed (an older toolchain's unsealed rows are marked so first). A row edited by hand to break that is refused by the table, and by the reader if it gets past it; an unsealed body whose text is not its digest's is not read.
+- **The habitat's memory and nerves refuse plain connections.** `hale habitat up` (or an upgrade) moves an existing habitat:
+  - it makes the CA;
+  - it recreates both servers with TLS (an existing memory stays on Postgres 16, with TLS 1.3 over P-256);
+  - it adds the TLS block to the nerves' configuration;
+  - the habitat's DSNs, URLs and kept `.hale/dna/memory.env` read as TLS.
+
+  Until that `up`, DNA verbs that open memory or nerves are refused.
+- **Your own scripts:** a script that dials a habitat allocation with `sslmode=disable` must use `sslmode=verify-full&sslrootcert=<habitat>/tls/ca.pem`; one that uses `nats://` must use `tls://host:port` with that CA.
+- **Hearts:** a heart handed `HALE_DNA_DATABASE_DSN` or `HALE_DNA_BROKER_URL` must speak TLS. An OpenSSL or Go client verifies through the `SSL_CERT_DIR` the habitat sets: in its compose services it is set for them; a heart run on the habitat's machine from `hale habitat handover` must be given the handover's `SSL_CERT_DIR` (or read `HALE_DNA_TLS_CA`) along with its `HALE_DNA_*` lines. A heart's node is handed `HALE_DNA_BROKER_NODE_CA` beside its `tls://` URL.
+- **The habitat's forge answers plain HTTP with `400`.** An existing habitat moves at its next `hale habitat up` (or upgrade): the forge is recreated with HTTPS (a Forgejo only a grafted organism uses included), a recorded `http://` forge address is read as `https://`, and the habitat's own git runs are told the CA and the rewrite.
+- **Your bookmarks and scripts:** anything that uses `http://127.0.0.1:<port>` must use `https://`, trusting `<habitat>/tls/ca.pem` (curl `--cacert`, or a browser told to trust it).
+- **Your clones:** a clone with an `http://` remote needs `git remote set-url origin https://127.0.0.1:<port>/<owner>/<repo>.git` and `git config http.https://127.0.0.1:<port>/.sslCAInfo <habitat>/tls/ca.pem`.
+- **Inboxes:** in `dna/core/pond/realtime/nats`, `new_inbox(prefix)` is `new_inbox_under(prefix)`, and `new_inbox()` takes no argument.
+- **Credentials:** `with_password(line, pass)` is gone; use `with_secret(sealed_connect_line(user, name, echo), secret)`.
+- **`audit()`:** `NatsFake.audit()` and `NatsConn.audit()` are `fallible(ClosureViolation)`, so a bare call is refused. Write `or discard` (the owner's `on_failure` still runs), or handle `err`.
+- **Dial messages:** a NATS dial that times out reads `connect: tcp to <host>:<port>: timeout` (it was `… timeout: no connection within <n> ms`), and a failed TLS handshake now says why.
+- **`untyped`:** `NatsConn` no longer subscribes `NatsInbound` itself. A program that sets `untyped` must subscribe it, or pulled messages come again forever.
+- **The habitat's face, head and sign-in move from `http://` to `https://`**, and plain HTTP to them is answered nothing. `hale habitat up` moves an existing habitat: its recorded addresses (the profile, `head.url`, the allocations, the genome's `dna.head.url`) become `https://`, an organism's `dna.head.url` and `dna.oidc.issuer` move at its head's next start, and the toolchain reads an `http://` address recorded before as its `https://` one. A bookmark of the face, the sign-in link, Grafana under `/grafana/` and any script that calls the face, the head or the stub must use `https://` and trust the habitat's CA: import `<habitat>/tls/ca.pem` into the browser as an authority, and give a script `curl --cacert <habitat>/tls/ca.pem` (the machine's trust store is never changed). A machine that points at a habitat on another machine runs `hale habitat up --host <name>` again to fetch the CA and the new addresses.
+- **Hearts:** a heart handed `HALE_DNA_HEAD_URL` and `HALE_DNA_OIDC_ISSUER` now gets `https://` URLs. An OpenSSL or Go client verifies them through the `SSL_CERT_DIR` its handover names; one that verifies against its own CA file reads `HALE_DNA_TLS_CA`.
+- **`std::http::Request` gains a field, `conn_tls`.** A program that builds a `Request` literal naming every field must add it (it defaults to `-1`).
+
+### DNA
+- The identity stub (`dna/oidc`) signs ID tokens with ML-DSA-65, under RFC 9964's JOSE names (`alg` `ML-DSA-65`). Its JWKS publishes an `AKP` key whose `pub` is the FIPS 204 public key, beside its P-256 key. It still signs ES256 when asked (`alg: "ES256"`, `oidc::stub_es256_token`).
+- The provider that `hale dna head` and `dna/face/start.sh` launch still signs ES256, under the key made for the launch.
+- The head verifies ML-DSA-65 ID tokens and bearers as well as ES256:
+  - a token verifies only under a key of its own algorithm, and a `kid` naming a key of the other algorithm is refused;
+  - `none`, RS256 and every other algorithm stay refused;
+  - `dna.oidc.key` may pin several keys, space-separated.
+
+### DNA
+- The habitat's SSH pins post-quantum key exchange on every connection to a host, and never falls back to a classical exchange.
+
+### DNA
+- **Protected evidence** (`customer`, `confidential`) is sealed by the organism, not by memory: XChaCha20-Poly1305 under the record's receipt key in the vault (`dna-receipt-<schema>`), bound to the body's digest and class.
+- **Postgres keeps the ciphertext and no key,** so neither a dump nor a role that can read the sealed table holds anything it can open. Back up the vault entry: without it, protected bodies cannot be read.
+
+### Standard library
+- `std::crypto::aead::xchacha20poly1305::credential_key(credential, salt, info)`: a sealed cipher key derived (HKDF-SHA256) from what a `std::secret::Credential` resolves to. A key kept in the vault reaches the cipher without the program ever holding it.
+
+### The habitat's own TLS
+- **The habitat's own CA:** `hale habitat up` makes the habitat a certificate authority of its own: `<habitat>/tls/ca.pem`, with its key beside it at 0600. `hale habitat tls` says where it is and how to trust it.
+- **TLS 1.3 only:** every memory and nerves server the habitat runs speaks TLS 1.3 alone, with a leaf certificate the habitat issued. A leaf is valid for a year and is renewed by `up`, `apply` or an upgrade within thirty days of its end.
+- **Leaves follow the CA and the host:** a leaf is reused only while the CA and its files are the ones it was issued with, so a CA recovered or replaced gets new leaves, and the habitat's own services (`HALE_DNA_TLS_CA_SHA256`) are recreated to trust it. An allocation moved to another host is shipped with a leaf for that host's address. A nerves configuration that cannot be given its TLS refuses the apply, naming the file, and nothing is recreated.
+- **The post-quantum group:**
+  - A new memory is Postgres 18 on OpenSSL 3.5; with the nerves, it offers the hybrid post-quantum group `X25519MLKEM768` first.
+  - The habitat's body and face run on the toolchain image's OpenSSL 3.5 and negotiate it.
+- **Clients:**
+  - Every DSN and URL the habitat hands out verifies against the CA (`sslmode=verify-full&sslrootcert=…`, `tls://…?ca=…`).
+  - An organism's own services on the roles network get the CA mounted (`HALE_DNA_TLS_CA`, `SSL_CERT_DIR`).
+  - The DNA's pq verifies a DSN's `sslrootcert` through pond's `tls_options.ca_file`, and its NATS client verifies against `tls_options.ca_file` or a URL's `?ca=`.
+
+### DNA
+- **Every secret the habitat and its organisms draw is 32 random bytes** (64 hex), up from 16. That covers:
+  - memory role and broker passwords, declared `drawn` secrets and a rotation;
+  - the habitat's model keys and its Grafana header name;
+  - the API's launch token, the head's child proof, and the sign-in's state, nonce and browser binding.
+- A secret an earlier toolchain drew at 16 bytes is read as it is until `hale dna secret rotate` replaces it.
+
+### The habitat's TLS
+- A memory DSN's `sslrootcert` path is percent-encoded where the habitat writes it and decoded where it is read. A habitat directory holding `&`, `=` or `%` no longer splits the DSN.
+
+### The habitat's forge over HTTPS
+- **The forge:** the habitat's Forgejo speaks HTTPS alone (TLS 1.3, at `https://127.0.0.1:<port>`), with a leaf of the habitat's CA. Its key exchange is X25519, because Forgejo cannot offer the hybrid group.
+- **git:** every git the habitat runs trusts the CA for the forge's address alone, and an older `http://` remote is read as its `https://` address.
+- **`std::http::ClientRequest` takes `ca_file`:** an https request verifies its server against that PEM file in place of the system's trust store. A `Client` never pools a connection made with one.
+
+### DNA
+- `dna/core/pond` is pond at `9566cb8`:
+  - TLS options through every dial (`tls_options: std::io::tls::Options` on `PgConn`, `PgPool`, `NatsClient`, `NatsConn` and `NatsPublisher`);
+  - SCRAM-SHA-256-PLUS channel binding in pq (`channel_binding`);
+  - NATS latest-value delivery;
+  - JetStream pulls, stream state and settings.
+- The habitat's DSN `sslrootcert` and URL `?ca=` reach the new options.
+
+### The habitat's head, face and sign-in over HTTPS
+- **HTTPS alone:** every head the habitat runs (its own face, an organism's face, and `hale dna head` of a project the habitat grafted) serves its face, its head and its OIDC stub over TLS 1.3, with the hybrid post-quantum group first, using the habitat's head certificate (`<habitat>/tls/head/`, issued by `hale habitat up` for the habitat's address and the loopback's names, renewed like every leaf). The head's API child and its commands stay plain HTTP on the loopback, reached only from the head.
+- **Every client verifies the CA:** the toolchain's calls of the head (`--cacert`), a head's sign-in, an organism's head reading the habitat's organizations, a leg's reads and sign-in, and `dna/face/start.sh` verify against the habitat's CA. A pointer to a habitat on another machine keeps a copy of its CA (`remote-ca.pem`), fetched by `up --host`.
+- **`std::http`:** a connection takeover (`takeover`, `takeover_raw`) is served over TLS: the handler writes and closes the session, `Request.conn_tls`. A streamed body is still refused over TLS.
+- **`std::api`:** `http::Client` takes a `ca_file`, the PEM file an https endpoint is verified against in place of the system's trust store.
+- **New knobs:** `HALE_DNA_TLS_CERT` and `HALE_DNA_TLS_KEY` hand a head the certificate it serves HTTPS with; without them a head serves plain HTTP, as a checkout's `dna/face/start.sh` does.
+
+### Added
+- `hale verify --lean <dir>` writes a generated Lean 4 package for a program (#2333, F.69, RFC #2332): its model as a definition, every certified claim as a theorem, and every theorem proved from a certificate the compiler emits and HaleCore's verified checker re-checks (`check_sound … (by decide)`). `--lean-check <dir>` refuses a directory that is not a fresh emission byte for byte; `--check-lean <dir>` refuses an edited file and runs `lake build`, reporting a refused certificate at the claim's line as a soundness bug. The first slice carries `forbid reaches`, `only edges`, `require publishes`/`subscribes`, `count`, `cover keys … in LO..=HI` and `require no_silent_loss(topic T)`; every other certified row is named in `MANIFEST.json` as not emitted, with its reason. `lean/HaleCore` (Lean core only, pinned toolchain) is the trusted base; the pilot is `tests/lean/pilot`. Spec: spec/verification.md § Claims as theorems.
+
+### Changed
+- `hale verify --lean` states seven more claim families as theorems Lean checks: `require sealed`, `require attributed`, `require separate_domains`, `cover topic in seed`, `require no_silent_loss(all G)`, `forbid reaches … during <phase>` and a `forbid reaches` with an `effects(…)` destination (over user functions; a walk that enters a stdlib body or a locus build is named in the manifest as not emitted, with the reason). The package schema is 2: the model gains the sealed, phase, label, attribution, placement, seed-topic and function-publish tables and the manifest an `atoms` table; a package written under schema 1 is refused by `--check-lean` until regenerated.
+- A `cover keys` theorem is checked from the stated registrations with no per-key certificate, so the check is linear in the keys for a bounded registration count (4096 keys build in about a second; the recipient list per key was quadratic and reached the kernel's deterministic timeout there).
+- The package's model tables are chains of definitions of at most 256 rows, so a program with sixteen thousand call edges (a DNA tree) elaborates; the claim each theorem states is spelled back as a Hale law and compared with the law row's own form before it is written, a row whose spellings differ being named in the manifest instead; and `scripts/lean-corpus.sh` (the nightly `lean-corpus` workflow) emits and checks every claim-declaring program in the repository.
+- The round-trip spells the operands the package states, through the tables they index, back to a Hale law and holds it to the law row's own form; an index with no table entry, or a spelling that differs, keeps the row out of the package. Every class a law names has an atom of its own, so two `require attributed` claims over two classes are two propositions; a `no_silent_loss` theorem requires a route row per route, and a group whose route is a literal wire subject no topic declares is named in the manifest instead of proved over no route.
+- A publish on a wire the program binds to an adapter is an edge to the adapter's `send` in the projected graph, as the reachability judgment walks it — the program's publishes, an absorbed stdlib body's literal publishes, and a computed publish the body's locus bounds by its `**` patterns (`std::log::Logger` on `log.**`), which also steps to every subscription its pattern overlaps; a `forbid reaches` over a publisher whose wire is bound was proved over a graph with no path to the adapter.
+- `MANIFEST.json` moves the compiler version, the Lean toolchain and `inputs_digest` into a `toolchain` object: `--check-lean` still binds a package to its program through it, and `--lean-check` compares the manifest less it, so a stdlib edit the program never uses no longer stales a committed package.
+
+### Changed
+- `hale verify --lean` states `bound C <= N on paths from G`, `@effects(causes: …)` and `@effects(depends: …)` as theorems Lean checks: the walked graph the judgment counts over (user functions and the interiors of the stdlib bodies and locus builds they enter, with their carried classes and their call, publish and hole events) is a table of the model, a `bound`'s certificate is the compiler's weight table held to the site-count equations, a `causes:` is checked over the root's reach through calls and deliveries against each handler's known effects, a `depends:` over the locus's upstream loci against the subjects they subscribe. Every theorem is proved over a slice of the model holding the rows its claim can look at (`model_<ordinal>`), and HaleCore proves once that a claim holding on the slice holds on the whole; a reachability certificate over a program with sixteen thousand call edges, which exhausted the kernel, checks in seconds. The package schema is 3.
+- The `lean-corpus` workflow fails on a certificate the kernel ran out of budget on, and runs on a pull request that changes the gate.
+
 ## v0.40.0 — post-quantum cryptography in the language, and a chart changed by amendments (2026-12-06)
 
 This release puts post-quantum cryptography in the language and uses it in the toolchain's own signatures. It also makes an amendment the one way an organization's chart changes.
