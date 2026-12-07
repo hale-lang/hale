@@ -305,6 +305,32 @@ impl Projection {
                 }
             }
         }
+        // A computed publish inside a stdlib body, bounded by the patterns
+        // its locus declares (`std::log::Logger` on `log.**`), composes with
+        // every subscription whose subject overlaps a pattern and with every
+        // adapter bound to a subject a pattern admits, from the function that
+        // entered the body — as the reachability walk fans it out. One with
+        // no pattern is unbounded, and no claim over its reach is certified.
+        for a in &model.analyses.stdlib_absorption {
+            for node in &a.nodes {
+                for ev in &node.events {
+                    if let hale_model::AbsorbedEvent::PublishHole { patterns } = ev {
+                        for pat in patterns {
+                            for s in &r.subscribes {
+                                if hale_model::subjects_can_overlap(pattern(s.subject), pat) {
+                                    edges.insert((EdgeKind::Bus, a.from.index(), s.handler.index(), None));
+                                }
+                            }
+                            for b in &model.analyses.bound_sends {
+                                if b.takes(pat) {
+                                    edges.insert((EdgeKind::Bus, a.from.index(), b.send.index(), None));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Endpoints at locus grain.
         let mut publishers_at: BTreeSet<(usize, usize)> = BTreeSet::new();
         for dp in &r.declares_publish {

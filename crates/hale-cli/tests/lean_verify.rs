@@ -358,6 +358,48 @@ fn a_publish_on_a_bound_wire_steps_to_the_adapter_s_send() {
 }
 
 #[test]
+fn a_stdlib_logger_s_computed_publish_on_a_bound_wire_steps_to_the_adapter() {
+    // `std::log::Logger` publishes to a computed subject bounded by `log.**`;
+    // with `AppLog` (`log.app`) bound to `Out`, the reachability judgment
+    // walks `Logger::emit -(publishes "log.**")-> Out::send`. The projection
+    // carried only the interiors' literal publishes, so the quiet adapter's
+    // claim was proved over a graph with no path to `Out::send`. The bounded
+    // computed publish now steps from the function that entered the body.
+    let dir = scratch("logger");
+    let program_of = |send_body: &str| {
+        format!(
+            "fn forbidden() -> Int {{ return 1; }}\nlocus Out {{\n    params {{ sent: Int = 0; }}\n    fn send(subject: String, bytes: Bytes) {{ {send_body} }}\n}}\ntopic AppLog {{ payload: std::log::LogEvent; subject: \"log.app\"; }}\nlocus Logs {{\n    params {{ n: Int = 0; }}\n    fn log() {{ let l = std::log::Logger {{ name: \"app\" }}; l.info(\"x\"); self.n = 1; }}\n}}\ngroup bad = {{ forbidden }};\ngroup logs = {{ Logs }};\nmain locus Main {{\n    params {{ p: Logs = Logs {{ }}; }}\n    claims {{ c: forbid reaches(logs, bad); }}\n    bindings {{ AppLog: Out {{ }}; }}\n    run() {{ self.p.log(); }}\n}}\nfn main() {{ Main {{ }}; }}\n"
+        )
+    };
+    let quiet = program(&dir, "quiet.hl", &program_of("self.sent = self.sent + 1;"));
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", quiet.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("1 theorem(s)"), "{out}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let send_id = model
+        .lines()
+        .find_map(|l| l.split("→ L_fn_").nth(1).filter(|rest| rest.contains("(Out::send)")).and_then(|rest| rest.split(' ').next()).and_then(|n| n.parse::<usize>().ok()))
+        .expect("an edge into Out::send from the logger's bounded publish");
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    let closure = certs.lines().find(|l| l.contains(".closure [")).expect("the closure certificate");
+    let members: Vec<usize> = closure.split('[').nth(1).unwrap().trim_end_matches(']').split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    assert!(members.contains(&send_id), "the closure must reach the adapter's send (fn {send_id}): {closure}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", quiet.to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "{out}\n{err}");
+    }
+    let loud = program(&dir, "loud.hl", &program_of("self.sent = forbidden();"));
+    let pkg2 = dir.join("pkg2");
+    let (code, _, err) = run(&["verify", loud.to_str().unwrap(), "--lean", pkg2.to_str().unwrap()], &dir);
+    assert_eq!(code, 1, "an adapter that calls the forbidden function violates the claim:\n{err}");
+    let m = manifest(&pkg2);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 0, "{}", m["theorems"]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_package_of_another_program_is_refused() {
     // A package states a judgment of ONE program. Emitted from the pilot,
     // then checked as the broken variant (a different law digest and
