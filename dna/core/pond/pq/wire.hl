@@ -121,9 +121,16 @@ fn build_ssl_request() -> Bytes {
 // are length-prefixed (Int32) and NOT NUL-terminated. `client_first`
 // is the full "n,,n=,r=<nonce>" (gs2 header + client-first-bare).
 fn build_sasl_initial(client_first: String) -> Bytes {
+    return build_sasl_initial_as("SCRAM-SHA-256", client_first);
+}
+
+// build_sasl_initial_as — SASLInitialResponse naming `mechanism`
+// (SCRAM-SHA-256, or SCRAM-SHA-256-PLUS when the exchange binds the TLS
+// channel: scram_binding).
+fn build_sasl_initial_as(mechanism: String, client_first: String) -> Bytes {
     let cf = std::bytes::from_string(client_first);
     let body = std::bytes::BytesBuilder { initial_cap: len(cf) + 32 };
-    __append_cstr(body, "SCRAM-SHA-256");
+    __append_cstr(body, mechanism);
     be32_append(body, len(cf));
     body.append(cf);
     let payload = body.snapshot() or raise;
@@ -172,11 +179,12 @@ fn sasl_r_text(body: Bytes, total: Int) -> String {
 // i.e. after the Int32 sub-code (offset 9) a sequence of NUL-terminated
 // mechanism-name cstrs, terminated by an empty string (a lone NUL). The
 // server advertises which SASL mechanisms it will accept; the client
-// MUST pick one it supports (RFC 4422). pq speaks only plain
-// SCRAM-SHA-256 (no channel binding, so never -PLUS — advertising 'y'
-// against a -PLUS server would be a mandatory reject per RFC 5802 §6),
-// so before starting the exchange pq.hl verifies the server actually
-// offered SCRAM-SHA-256 via sasl_offers_scram_sha256; if not it fails
+// MUST pick one it supports (RFC 4422). pq speaks SCRAM-SHA-256, and
+// SCRAM-SHA-256-PLUS when `channel_binding` asks and the connection is
+// TLS (scram_binding below decides: 'y' is sent only when -PLUS was NOT
+// offered, since 'y' against a -PLUS server is a mandatory reject per
+// RFC 5802 §6). Before starting a plain exchange pq.hl verifies the
+// server offered SCRAM-SHA-256 via sasl_offers_scram_sha256; if not it fails
 // with a clear "no mutually supported SASL mechanism" error naming what
 // the server DID offer (sasl_mechanisms) rather than an opaque
 // auth_failed deep in the handshake.
@@ -222,17 +230,64 @@ fn sasl_mechanisms(body: Bytes, total: Int) -> String {
 // sasl_offers_scram_sha256 — whether the exact mechanism "SCRAM-SHA-256"
 // is among those advertised in an AuthenticationSASL body. A server
 // offering only "SCRAM-SHA-256-PLUS" (channel binding) returns false:
-// -PLUS is a distinct mechanism pq cannot speak.
+// -PLUS is a distinct mechanism, spoken only when scram_binding chose it
+// (sasl_offers).
 fn sasl_offers_scram_sha256(body: Bytes, total: Int) -> Bool {
+    return sasl_offers(body, total, "SCRAM-SHA-256");
+}
+
+// sasl_offers — whether the AuthenticationSASL mechanism list names
+// `mechanism` exactly.
+fn sasl_offers(body: Bytes, total: Int, mechanism: String) -> Bool {
     let mut off = 9;
     while off < total {
         let end = cstr_end(body, off, total);
         if end <= off { return false; } // list terminator, not found
         let name = std::str::from_bytes(std::bytes::slice(body, off, end));
-        if name == "SCRAM-SHA-256" { return true; }
+        if name == mechanism { return true; }
         off = end + 1;
     }
     return false;
+}
+
+// ===== channel_binding / SCRAM-SHA-256-PLUS =====
+//
+// The caller-facing knob (PgConn + PgPool) is `channel_binding`, libpq's:
+//   "disable" (default) — plain SCRAM-SHA-256, gs2 header "n,,", as pq
+//                         always did.
+//   "prefer"            — over TLS, bind the channel when the server offers
+//                         SCRAM-SHA-256-PLUS; else plain SCRAM with "y,,"
+//                         (RFC 5802 §6: the client could bind, the server
+//                         did not offer to, so a stripped -PLUS is caught).
+//   "require"           — bind the channel or fail closed: no TLS, no
+//                         -PLUS offered, or no SCRAM at all is refused.
+// The binding is tls-server-end-point (RFC 5929): the SHA-256 of the
+// server certificate (std::io::tls::peer_cert_sha256). RFC 5929 hashes a
+// certificate with its signature's own hash, SHA-256 for one signed with
+// SHA-256, SHA-1 or MD5; a server certificate signed with SHA-384 or
+// SHA-512 needs that hash, which hale does not expose, and its exchange
+// fails (auth_failed) under prefer or require.
+
+fn is_valid_channel_binding(mode: String) -> Bool {
+    return mode == "disable" || mode == "prefer" || mode == "require";
+}
+
+// scram_binding — what the SCRAM exchange does about the channel, from the
+// knob, whether the connection is TLS, whether the server offered
+// SCRAM-SHA-256-PLUS and whether the certificate's hash is to hand:
+//   "plus"   — SCRAM-SHA-256-PLUS, gs2 "p=tls-server-end-point,,"
+//   "y"      — SCRAM-SHA-256, gs2 "y,," (could bind; server did not offer)
+//   "n"      — SCRAM-SHA-256, gs2 "n,,"
+//   "refuse" — channel_binding=require cannot be met: fail closed.
+fn scram_binding(mode: String, tls: Bool, offers_plus: Bool, have_hash: Bool) -> String {
+    if mode == "disable" { return "n"; }
+    let required = mode == "require";
+    if !tls { return if required { "refuse" } else { "n" }; }
+    if offers_plus {
+        if have_hash { return "plus"; }
+        return if required { "refuse" } else { "n" };
+    }
+    return if required { "refuse" } else { "y" };
 }
 
 // ===== SASL exchange failure classification (retry contract) =====
@@ -279,8 +334,7 @@ fn is_fail_fast_kind(kind: String) -> Bool {
 //                  refuses TLS ('N'). The whole sorcery fleet's posture
 //                  against RDS (whose CA is not in system trust stores).
 //   verify-full  — require + authenticate: hostname + chain verified
-//                  against `sslrootcert` (a PEM file of the CA, as
-//                  libpq's), else the system trust store.
+//                  against the system trust store. Needs the CA present.
 //
 // These pure predicates keep the policy offline-testable and are the
 // single source of truth consumed by pq.hl's __negotiate_tls.

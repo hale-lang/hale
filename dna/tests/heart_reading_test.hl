@@ -295,7 +295,10 @@ main locus App {
         // under another event is a reading of its own
         let c = nats::NatsClient {
             url: app_url,
-            ca_file: dna::habitat_ca_file(),
+            tls_options: std::io::tls::Options {
+                min_version: "1.2",
+                ca_file: dna::habitat_ca_file(),
+            },
             user: app_user,
             credential: std::secret::Credential { vault: app_vault },
             name: "heart-raw",
@@ -339,7 +342,10 @@ main locus App {
         // is refused
         let cc = nats::NatsClient {
             url: app_url,
-            ca_file: dna::habitat_ca_file(),
+            tls_options: std::io::tls::Options {
+                min_version: "1.2",
+                ca_file: dna::habitat_ca_file(),
+            },
             user: app_user,
             credential: std::secret::Credential { vault: app_vault },
             name: "heart-concerns",

@@ -533,7 +533,9 @@ fn host_port(url: &str) -> Option<(String, u16)> {
 /// keeps (`remote-ca.pem`) when `url` is that habitat's head or face (their
 /// host and port as the pointer records them), else the habitat's own CA
 /// when `url`'s host is one of this machine's for the habitat (the
-/// loopback's names, the host gateway's, `address`, where it is recorded).
+/// loopback's names, the host gateway's, `address`) or the host of the head
+/// the habitat recorded (`head.url`: its servers share that address, and
+/// it is the one a process's environment cannot move, #2329 review).
 /// `None` for any other URL, which the system's trust store verifies: a
 /// head elsewhere is never verified against the habitat's CA.
 pub(crate) fn curl_ca_for(habitat: &Path, address: &str, url: &str) -> Option<PathBuf> {
@@ -548,7 +550,10 @@ pub(crate) fn curl_ca_for(habitat: &Path, address: &str, url: &str) -> Option<Pa
         return (ours && remote.is_file()).then_some(remote);
     }
     let address = address.trim().to_ascii_lowercase();
-    let ours = ["127.0.0.1", "localhost", "::1", "host.docker.internal"].contains(&at.0.as_str()) || (!address.is_empty() && at.0 == address);
+    let recorded = std::fs::read_to_string(habitat.join("head.url")).ok().and_then(|u| host_port(u.trim())).map(|(h, _)| h);
+    let ours = ["127.0.0.1", "localhost", "::1", "host.docker.internal"].contains(&at.0.as_str())
+        || (!address.is_empty() && at.0 == address)
+        || recorded.is_some_and(|h| h == at.0);
     let own = ca_path(habitat);
     (ours && own.is_file()).then_some(own)
 }
@@ -866,6 +871,13 @@ mod tests {
         assert_eq!(curl_ca_for(&h, "rack-b.lan", "https://head.example.com/call/x"), None, "an unrelated host gets no --cacert");
         assert_eq!(curl_ca_for(&h, "rack-b.lan", "https://u@127.0.0.1.example.com:8801/"), None);
         assert_eq!(curl_ca_for(&h, "rack-b.lan", "http://127.0.0.1:8801/call/x"), None, "plain http has no CA");
+        // the head the habitat recorded, with no address in the environment
+        // (#2329 review): its host is the habitat's, at any of its ports
+        assert_eq!(curl_ca_for(&h, "", "https://habitat.example.test:8801/call/Commands::nurseries"), None, "not recorded yet");
+        std::fs::write(h.join("head.url"), "https://habitat.example.test:8801\n").unwrap();
+        assert_eq!(curl_ca_for(&h, "", "https://habitat.example.test:8801/call/Commands::nurseries"), Some(own.clone()), "the recorded head");
+        assert_eq!(curl_ca_for(&h, "", "https://HABITAT.example.test:8800/"), Some(own.clone()), "its face, beside it");
+        assert_eq!(curl_ca_for(&h, "", "https://other.example.test:8801/"), None, "another host");
         // a pointer to a habitat on another machine: its head and face, by
         // host and port, are verified against the pointer's copy alone
         let p = scratch("curl-ca-pointer");

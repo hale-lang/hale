@@ -13410,6 +13410,11 @@ shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/nats_connect_password_test.hl
 
+== dna/tests/nats_pull_deadline_test.hl
+row	__lib_dna__core__pond__realtime__nats___pull__JsPuller@main1	__lib_dna__core__pond__realtime__nats___pull__JsPuller	main	default
+row	__lib_dna__core__pond__realtime__nats___pull__JsPuller@main2	__lib_dna__core__pond__realtime__nats___pull__JsPuller	main	default
+row	__lib_dna__core__pond__realtime__nats___pull__JsPuller@main3	__lib_dna__core__pond__realtime__nats___pull__JsPuller	main	default
+
 == dna/tests/nerves_compose_test.hl
 root	App
 row	App@literal1	App	main	default
@@ -16607,7 +16612,7 @@ row	~.work.service	__lib_dna__core___work_system__ServicePerformer	main	inherite
 row	~.work.service_reconciler	__lib_dna__core___performers__NoEvidence	main	inherited
 row	~.work.software	__lib_dna__core___performers__ScriptedPerformer	main	inherited
 row	~.work.software_reconciler	__lib_dna__core___performers__NoEvidence	main	inherited
-shared	Body@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #bc0bc370
+shared	Body@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
 shared	dynamic	sites in core #9b9c92b8
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in core/pond/realtime/nats
@@ -16961,13 +16966,13 @@ row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding9	__lib_
 dynamic	__StdBytesBytesBuilder	on main	in iris/process_identity
 shared	Host@literal1.graph_projection	__lib_dna__operations___memory_tail__MemoryProjection #92e5fe40
 shared	Host@literal1.memory	__lib_dna__core___memory_spine__Memory #3ef638b3
-shared	Host@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #bc0bc370
+shared	Host@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
 shared	Host@literal1.senses	__lib_dna__core___senses__Senses #7cd25e64
 shared	Host@literal1.vault	__lib_dna__core___memory_spine__MemoryVault #98d34710
 shared	Host@literal1.view	Projection #e90a4ca5
 shared	Host@literal2.graph_projection	__lib_dna__operations___memory_tail__MemoryProjection #92e5fe40
 shared	Host@literal2.memory	__lib_dna__core___memory_spine__Memory #3ef638b3
-shared	Host@literal2.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #bc0bc370
+shared	Host@literal2.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
 shared	Host@literal2.senses	__lib_dna__core___senses__Senses #7cd25e64
 shared	Host@literal2.vault	__lib_dna__core___memory_spine__MemoryVault #98d34710
 shared	Host@literal2.view	Projection #e90a4ca5
@@ -17116,7 +17121,7 @@ row	Organism@literal1	Organism	main	default
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	binding
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding2	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding2	binding
 shared	Organism@literal1.dna	__lib_dna__core___assembly__Dna #3fddf039
-shared	Organism@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #bc0bc370
+shared	Organism@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
 shared	Organism@literal1.review	__lib_dna__core___review__Review #94d06a02
 shared	dynamic	sites in core #0caf16f5
 shared	dynamic	sites in core/pond/pq #39e83e0a
@@ -17134,7 +17139,7 @@ domain	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@bindi
 row	Reflexes@literal1	Reflexes	main	default
 row	__StdSecretCredential@main1	__StdSecretCredential	main	default
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	binding
-shared	Reflexes@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #bc0bc370
+shared	Reflexes@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
 -- dynamic	sites in core/pond/realtime/nats
 dynamic	__StdBytesBytesBuilder	on pinned:Reflexes@literal1.nerves
 dynamic	__StdJsonBuilder	on pinned:Reflexes@literal1.nerves|unknown (no caller)
@@ -17390,7 +17395,7 @@ domain	pinned:Heart@literal1.nerves
 domain	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1
 row	Heart@literal1	Heart	main	default
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	binding
-shared	Heart@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #bc0bc370
+shared	Heart@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
 -- dynamic	sites in core/pond/realtime/nats
 dynamic	__StdBytesBytesBuilder	on pinned:Heart@literal1.nerves
 dynamic	__StdJsonBuilder	on pinned:Heart@literal1.nerves|unknown (no caller)
@@ -20305,7 +20310,7 @@ row	~	__lib_dna__core__pond__pq___pool__PgPool	main	default
 row	~.busy	__lib_dna__core__pond__pq___pool__x5f_FdVec	main	inherited
 row	~.fds	__lib_dna__core__pond__pq___pool__x5f_FdVec	main	inherited
 
-== shared __lib_dna__core__pond__realtime__nats___adapter__NatsConn #bc0bc370
+== shared __lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
 row	~	__lib_dna__core__pond__realtime__nats___adapter__NatsConn	pinned:~	entry	off owner
 row	~.acks	__lib_dna__core__pond__realtime__nats___log__NatsInts	pinned:~	inherited
 row	~.client	__lib_dna__core__pond__realtime__nats___client__NatsClient	pinned:~	inherited
@@ -20325,6 +20330,8 @@ row	~.client.stash_meta.starts	__lib_dna__core__pond__realtime__nats___log__Nats
 row	~.client.stash_meta.subj_lens	__lib_dna__core__pond__realtime__nats___log__NatsInts	pinned:~	inherited
 row	~.client.stash_sids	__lib_dna__core__pond__realtime__nats___log__NatsInts	pinned:~	inherited
 row	~.credential	__StdSecretCredential	pinned:~	inherited
+row	~.newest	__lib_dna__core__pond__realtime__nats___adapter__NatsNewest	pinned:~	inherited
+row	~.newest_wait	__lib_dna__core__pond__realtime__nats___log__NatsInts	pinned:~	inherited
 row	~.pending	__lib_dna__core__pond__realtime__nats___log__NatsMsgLog	pinned:~	inherited
 row	~.pending.buf	__StdBytesBytesBuilder	pinned:~	inherited
 row	~.pending.data_lens	__lib_dna__core__pond__realtime__nats___log__NatsInts	pinned:~	inherited

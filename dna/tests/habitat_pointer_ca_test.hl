@@ -1,88 +1,120 @@
 // dna/tests/habitat_pointer_ca_test.hl — a client on a machine that points
 // at a habitat on another one verifies that habitat's head and face against
-// the CA its pointer keeps.
+// the CA its pointer keeps; on the habitat's own machine, the head the
+// habitat recorded is verified against the habitat's CA.
 //
 // `hale habitat up --host` and `--attach` keep the habitat's CA beside the
 // pointer (`remote-ca.pem`, beside `remote.json`), and `hale dna work` hands
-// a leg the pointer's head. `dna::habitat_ca_for` resolves the pointer's head
-// and face, by host and port, to that copy, so the leg's reads verify a
-// habitat on another machine; any other https URL keeps the system's trust
-// store. The pointer is a fake in the file's own habitat directory (`hale
-// test` gives each file one under a scratch XDG_DATA_HOME): no habitat runs,
-// nothing listens, and the developer's data and state are never read.
+// a leg the pointer's head. `dna::habitat_ca_for` is `dna::habitat_ca_in`
+// over the configured habitat; this fixture calls `habitat_ca_in` on
+// habitat directories of its own under a scratch root, so a habitat a
+// caller configured (`HALE_DNA_HABITAT`) is never read or written (#2329
+// review). No habitat runs and nothing listens.
 
 import "../core" as dna;
 
 fn main() {
-    let dir = dna::local_habitat_dir();
-    if !std::env::var_exists("HALE_DNA_HABITAT")
-        || std::str::starts_with(dir, std::env::var("HOME") + "/.local/")
-    {
-        eprintln(
-            "habitat_pointer_ca_test: not exercised (outside `hale test`, the habitat would be the developer's)",
-        );
-        return;
-    }
+    let root = dna::scratch_root("pointer-ca");
     // two ports of the fake habitat's block, and one of another server
     let face_port = dna::free_port(0);
     let head_port = dna::free_port(1);
     let other_port = dna::free_port(2);
+
+    // ---- a machine that points at a habitat on another one
+    let dir = root + "/pointer";
+    std::io::fs::mkdir(dir) or discard;
     let head = "https://rack-a.example.test:" + to_string(head_port);
     let face = "https://rack-a.example.test:" + to_string(face_port);
-    let made = dna::run_tool("mkdir\n-p\n" + dir);
-    std::test::assert_eq_int(made.code, 0, "the file's habitat directory: " + made.stderr);
     std::io::fs::write_file(
         dir + "/remote.json",
         "{\"name\": \"home\", \"host\": \"rack-a.example.test\", \"head\": \"" + head
             + "\", \"face\": \"" + face + "\"}\n",
     ) or discard;
-
-    // ---- a pointer without its copy: the system's trust store
+    let own = dir + "/tls/ca.pem";
     std::test::assert_eq_str(
-        dna::habitat_ca_for(head + "/api/hale/v1/applications"),
+        dna::habitat_ca_in(dir, own, head + "/api/hale/v1/applications"),
         "",
         "no CA kept beside the pointer",
     );
-
-    // ---- with it: the pointer's head and face, and nothing else
     let ca = dir + "/remote-ca.pem";
     std::io::fs::write_file(
         ca,
         "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n",
     ) or discard;
     std::test::assert_eq_str(
-        dna::habitat_ca_for(head + "/api/hale/v1/applications"),
+        dna::habitat_ca_in(dir, own, head + "/api/hale/v1/applications"),
         ca,
         "a leg's read of the pointer's head",
     );
-    std::test::assert_eq_str(dna::habitat_ca_for(face + "/"), ca, "and of its face");
+    std::test::assert_eq_str(dna::habitat_ca_in(dir, own, face + "/"), ca, "and of its face");
     std::test::assert_eq_str(
-        dna::habitat_ca_for("https://RACK-A.example.test:" + to_string(head_port)),
+        dna::habitat_ca_in(dir, own, "https://RACK-A.example.test:" + to_string(head_port)),
         ca,
         "its host in any case",
     );
     std::test::assert_eq_str(
-        dna::habitat_ca_for("https://rack-a.example.test:" + to_string(other_port) + "/"),
+        dna::habitat_ca_in(dir, own, "https://rack-a.example.test:" + to_string(other_port) + "/"),
         "",
         "another port of that host is another server",
     );
     std::test::assert_eq_str(
-        dna::habitat_ca_for("https://head.example.test:" + to_string(head_port) + "/"),
+        dna::habitat_ca_in(dir, own, "https://head.example.test:" + to_string(head_port) + "/"),
         "",
         "an unrelated host keeps the system's trust store",
     );
     std::test::assert_eq_str(
-        dna::habitat_ca_for("http://rack-a.example.test:" + to_string(head_port)),
+        dna::habitat_ca_in(dir, own, "http://rack-a.example.test:" + to_string(head_port)),
         "",
         "plain http has no CA",
     );
     std::test::assert_eq_str(
-        dna::habitat_ca_for("https://127.0.0.1:" + to_string(head_port)),
+        dna::habitat_ca_in(dir, own, "https://127.0.0.1:" + to_string(head_port)),
         "",
         "a machine that points elsewhere holds no habitat of its own",
     );
-    // the same rule, read from a directory named outright
     std::test::assert_eq_str(dna::pointer_ca_in(dir, face), ca, "pointer_ca_in");
+
+    // ---- the habitat's own machine: the head it recorded, whatever the
+    // environment declares of its address
+    let home = root + "/home";
+    std::io::fs::mkdir(home) or discard;
+    std::io::fs::mkdir(home + "/tls") or discard;
+    let home_ca = home + "/tls/ca.pem";
+    let recorded = "https://habitat.example.test:" + to_string(head_port);
+    std::io::fs::write_file(
+        home_ca,
+        "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n",
+    ) or discard;
+    std::test::assert_eq_str(
+        dna::habitat_ca_in(home, home_ca, recorded + "/call/Commands::nurseries"),
+        "",
+        "a head the habitat has not recorded",
+    );
+    std::io::fs::write_file(home + "/head.url", recorded + "\n") or discard;
+    std::test::assert_eq_str(
+        dna::habitat_ca_in(home, home_ca, recorded + "/call/Commands::nurseries"),
+        home_ca,
+        "the recorded head",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_in(
+            home,
+            home_ca,
+            "https://HABITAT.example.test:" + to_string(face_port) + "/",
+        ),
+        home_ca,
+        "its face, beside it",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_in(
+            home,
+            home_ca,
+            "https://other.example.test:" + to_string(head_port) + "/",
+        ),
+        "",
+        "another host",
+    );
+
     std::test::assert_eq_str(
         dna::url_endpoint("https://u@rack-a.example.test/x"),
         "rack-a.example.test:443",
@@ -93,7 +125,5 @@ fn main() {
         "::1:" + to_string(head_port),
         "an IPv6 host",
     );
-
-    std::io::fs::unlink(dir + "/remote.json") or discard;
-    std::io::fs::unlink(ca) or discard;
+    dna::scratch_done(root);
 }

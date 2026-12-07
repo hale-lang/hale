@@ -683,7 +683,7 @@ fn migrate_for(owner: Dsn, record_id: String, owners: String) -> Migrated {
         vault: owner.vault,
         database: owner.database,
         sslmode: owner.sslmode,
-        sslrootcert: owner.sslrootcert,
+        tls_options: pq_tls(owner.sslrootcert),
     };
     let st = c.open();
     if !st.ok { return Migrated { why: "open: " + st.err.kind + " " + st.err.detail }; }
@@ -926,7 +926,7 @@ fn dial_from_env(c: pq::PgConn, env_name: String) -> String {
     c.vault = d.vault;
     c.database = d.database;
     c.sslmode = d.sslmode;
-    c.sslrootcert = d.sslrootcert;
+    c.tls_options = pq_tls(d.sslrootcert);
     return "";
 }
 

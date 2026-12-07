@@ -1428,6 +1428,7 @@ fn dna_fixture_set_is_complete() {
             "mutation_review_test.hl",
             "native_json_test.hl",
             "nats_connect_password_test.hl",
+            "nats_pull_deadline_test.hl",
             "nerves_compose_test.hl",
             "nerves_fake_test.hl",
             "nerves_loss_test.hl",

@@ -3,10 +3,15 @@
 /// A NATS failure, on the value channel. `kind` is stable:
 /// "url", "connect", "handshake", "closed", "io", "timeout",
 /// "server" (a `-ERR` from the server), "protocol" (bytes that
-/// do not frame), "jetstream" (an API error reply), "no_messages".
+/// do not frame), "jetstream" (an API error reply), "no_messages",
+/// "no_responders", "header" (a header `with_header` cannot write).
+/// `code`: for "jetstream", the API's `err_code` when the server gave
+/// one (10077: a subject at its `max_msgs_per_subject` refused the
+/// publish; 10059: no such stream; 10014: no such consumer), else 0.
 type NatsError {
     kind: String = "";
     detail: String = "";
+    code: Int = 0;
 }
 
 /// One protocol frame as the server sent it. `op` is one of
@@ -42,6 +47,36 @@ type PubAck {
     duplicate: Bool = false;
 }
 
+/// A stream's settings, for `js_stream_create_with` and
+/// `js_stream_update`. `subjects` is comma-separated, wildcards
+/// allowed. `retention`: "limits" (kept until a limit removes it),
+/// "workqueue" (removed once a consumer acknowledges it; consumers may
+/// not overlap) or "interest" (removed once every consumer has).
+/// `storage`: "file" or "memory". The limits are off at 0:
+/// `max_age_ms` (how long a message is kept), `max_msgs`, `max_bytes`
+/// and `max_msgs_per_subject`. `discard`, what a full stream does: "old"
+/// removes its oldest message, "new" refuses the publish; with
+/// `discard_new_per_subject` (and `discard` "new") a subject at
+/// `max_msgs_per_subject` refuses its publish while the others take
+/// theirs. `duplicate_window_ms`: how long a `Nats-Msg-Id` is remembered
+/// (0: the server's default, 2 minutes). `allow_msg_ttl`: a publish may
+/// set its own message's age with a `Nats-TTL` header (nats-server
+/// 2.11; it cannot be turned off again).
+type StreamSpec {
+    name: String = "";
+    subjects: String = "";
+    retention: String = "limits";
+    storage: String = "file";
+    max_age_ms: Int = 0;
+    max_msgs: Int = 0;
+    max_bytes: Int = 0;
+    max_msgs_per_subject: Int = 0;
+    discard: String = "old";
+    discard_new_per_subject: Bool = false;
+    duplicate_window_ms: Int = 0;
+    allow_msg_ttl: Bool = false;
+}
+
 /// A durable pull consumer. `deliver` is where a new one starts:
 /// "all" (the stream's first message), "new" (only what arrives after
 /// it is created), "last" (the last message), "by_start_sequence"
@@ -50,7 +85,10 @@ type PubAck {
 /// ("" for the whole stream). An unacknowledged message comes again
 /// after `ack_wait_ms` (0: the server's default, 30 s). With
 /// `max_ack_pending` > 0 the server hands out no more than that many
-/// unacknowledged messages at once.
+/// unacknowledged messages at once (0: the server's default, 1000).
+/// With `max_deliver` > 0 a message is delivered at most that many
+/// times, and one never acknowledged by then is left alone (0: the
+/// server's default, no limit).
 type ConsumerSpec {
     durable: String = "";
     filter: String = "";
@@ -59,16 +97,34 @@ type ConsumerSpec {
     start_time: String = "";
     ack_wait_ms: Int = 0;
     max_ack_pending: Int = 0;
+    max_deliver: Int = 0;
 }
+
+/// How a binding's messages travel, chosen per binding on
+/// `NatsAdapter { delivery: … }`.
+///
+/// - `AtLeastOnce` (the default): every message is kept until the
+///   server has it, written again after a reconnect, and one still
+///   unacknowledged after `ack_window_ms` violates the conn's
+///   `delivery` closure.
+/// - `Latest`: a latest-value signal. Per subject, only the newest
+///   message the server has not confirmed is kept; a newer one replaces
+///   it, and the older one is dropped. Nothing is audited and nothing
+///   collapses the conn. After a reconnect the newest of each subject
+///   is written; one the server confirmed (the PONG of a PING written
+///   after it) is not written again.
+type Delivery = enum { AtLeastOnce, Latest };
 
 /// One outbound publish on its way from a bus adapter's `send` to
 /// the connection that writes it (the internal queue topic below).
-/// `ack`: not a publish but the acknowledgement of a message handed
-/// over untyped (`Inbound.reply`): written once to that subject as it
-/// is, never kept or written again.
+/// `latest`: its binding's delivery is `Delivery::Latest`. `ack`: not a
+/// publish but the acknowledgement of a message handed over untyped
+/// (`Inbound.reply`, see `nats_ack`): written once to that subject as it
+/// is, never kept, audited or written again.
 type Outbound {
     subject: String = "";
     data: Bytes = b"";
+    latest: Bool = false;
     ack: Bool = false;
 }
 
@@ -81,13 +137,14 @@ topic NatsOutbound {
     subject: "pond.nats.outbound";
 }
 
-/// One inbound message a `NatsConn` hands over undecoded (its subject
-/// is under the conn's `untyped` prefix): the subject as it arrived on
-/// the wire, prefix and all, and its bytes. `reply`, for a message
-/// pulled from a durable consumer: the conn has not acknowledged it;
-/// its subscriber does, once it is done with it, by `nats_ack(reply)`,
-/// and a message never acknowledged comes again after the consumer's
-/// ack wait.
+/// One inbound message a `NatsConn` hands over undecoded, because its
+/// subject is under the conn's `untyped` prefix: the subject as it
+/// arrived on the wire (`subject_prefix` and all) and its bytes.
+/// `reply`, for a message pulled from the conn's durable consumer: the
+/// conn has not acknowledged it. Its subscriber does, once it is done
+/// with it, with `NatsOutbound <- nats_ack(m.reply)`; a message never
+/// acknowledged comes again after the consumer's ack wait. "" for a
+/// message from a core subscription, which has nothing to acknowledge.
 type Inbound {
     subject: String = "";
     data: Bytes = b"";
@@ -96,7 +153,8 @@ type Inbound {
 
 /// The acknowledgement of an untyped message, for the conn to write:
 /// `NatsOutbound <- nats_ack(m.reply)` from a locus that publishes
-/// `NatsOutbound`.
+/// `NatsOutbound`. Written once if the conn is connected, and otherwise
+/// dropped: the message then comes again.
 fn nats_ack(reply: String) -> Outbound {
     return Outbound { subject: reply, data: b"+ACK", ack: true };
 }
@@ -108,4 +166,15 @@ fn nats_ack(reply: String) -> Outbound {
 topic NatsInbound {
     payload: Inbound;
     subject: "pond.nats.inbound";
+}
+
+// A program that sets no `untyped` prefix never hears NatsInbound, and
+// that is not a mistake: it may go unsubscribed. Rule 9 warned for it in
+// every program that holds a NatsConn (hale #2207); since hale v0.40.0
+// (#2262) a count claim answers the rule, and stays a claim judged in
+// every program that imports this library. The cost: a program that does
+// set `untyped` and subscribes nothing is told by no gate (adapter.hl,
+// `untyped`).
+claims {
+    untyped_inbound_is_optional: count subscribers(topic NatsInbound) >= 0;
 }

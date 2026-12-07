@@ -1702,13 +1702,25 @@ fn habitat_host(host: String) -> Bool {
 // elsewhere is never verified against the habitat's CA). The toolchain's
 // own calls of a head follow the same rule (`tls::curl_ca_for`).
 fn habitat_ca_for(url: String) -> String {
+    return habitat_ca_in(local_habitat_dir(), habitat_ca_path(), url);
+}
+
+// `habitat_ca_for` over the habitat directory `dir` and its CA file `ca`,
+// named outright: a pointer in `dir` answers for its head and face alone;
+// else `url`'s host is the habitat's when this process reaches the
+// habitat's servers by it (`habitat_host`) or it is the host of the head
+// `dir` recorded (`head.url`: the habitat's servers share that address, and
+// no environment moves it, #2329 review).
+fn habitat_ca_in(dir: String, ca: String, url: String) -> String {
     if !std::str::starts_with(url, "https://") { return ""; }
-    let dir = local_habitat_dir();
     if len(std::io::fs::read_file(dir + "/remote.json") or "") > 0 {
         return pointer_ca_in(dir, url);
     }
-    if !habitat_host(url_host(url)) { return ""; }
-    let ca = habitat_ca_path();
+    let host = std::str::lower(url_host(url));
+    let recorded = std::str::lower(
+        url_host(std::str::trim(std::io::fs::read_file(dir + "/head.url") or "")),
+    );
+    if !habitat_host(host) && (len(recorded) == 0 || host != recorded) { return ""; }
     let held = std::io::fs::read_file(ca) or "";
     return if len(held) > 0 { ca } else { "" };
 }
