@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        849,
-        853,
+        850,
+        854,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

@@ -3874,7 +3874,8 @@ fn status() -> ExitCode {
     let genome = genome_dir();
     println!("habitat local at {}{} (compose project {})", local_habitat_dir(), habitat_dir_named_by(), local_habitat_project());
     // its name, as its record holds it (the `habitat.profile` row)
-    let recorded = rows_of(&genome).iter().rev().find(|r| r["kind"] == "habitat.profile").and_then(|r| r["body"].as_str().and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())).and_then(|b| b["name"].as_str().map(str::to_string));
+    let record = rows_of(&genome);
+    let recorded = record.iter().rev().find(|r| r["kind"] == "habitat.profile").and_then(|r| r["body"].as_str().and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())).and_then(|b| b["name"].as_str().map(str::to_string));
     let kept = std::fs::read_to_string(name_file()).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     println!("{:<8}{}", "name", recorded.or(kept).unwrap_or_else(|| DEFAULT_HABITAT_NAME.to_string()));
     match manifest_pin(&genome.join("hale.toml")).ok().flatten() {
@@ -3928,6 +3929,9 @@ fn status() -> ExitCode {
             }
         }
     }
+    // the habitat's face as status names it above: an organism's face it
+    // keeps is signed in to through this face's hand-in
+    let habitat_face = head_url_at(&genome).as_deref().and_then(loopback_port).map(|port| format!("{}://{}:{port}", head_scheme(), habitat_address()));
     let (rows, from) = match recorded_allocations() {
         Some(rows) => (rows, "the habitat's record"),
         None => (allocations(), "the allocations' cache (the habitat's record is not readable: its memory is not up)"),
@@ -4000,8 +4004,45 @@ fn status() -> ExitCode {
                 None => println!("  {:<7} {service} down: `hale habitat apply` (or `up`) starts it", "body"),
             }
         }
+        // its face and head, which the habitat keeps beside its body
+        if row["roles"]["face"].is_object() {
+            let service = bodies::face_service_of(&key);
+            println!("  {}", organism_face_line(&key, latest_graft(&record, &key).as_ref(), habitat_face.as_deref(), service_status(&service)));
+        }
     }
     ExitCode::SUCCESS
+}
+
+/// The latest `habitat.grafted <key>` row's body in the record `rows`.
+fn latest_graft(rows: &[serde_json::Value], key: &str) -> Option<serde_json::Value> {
+    rows.iter().rev().find(|r| r["kind"] == "habitat.grafted" && r["entity"] == key).and_then(|r| r["body"].as_str().and_then(|b| serde_json::from_str(b).ok()))
+}
+
+/// The path on the habitat's face that hands a person signed in there into
+/// the face of the organism its graft names `name` (the head's
+/// `organism_face`, `GET /organisms/<name>/face`): its launch token is read
+/// where the habitat keeps it, and travels in the redirect alone.
+fn hand_in_path(name: &str) -> String {
+    format!("/organisms/{}/face", crate::api_client::percent_encode(name))
+}
+
+/// `status`'s line for the face the habitat keeps for the organism keyed
+/// `key` (`face-<key>`, its `graft` row's address): up (`state`, its
+/// container's) with the link that signs the person in through the
+/// habitat's own sign-in, the hand-in on `habitat_face`, or down and what
+/// starts it. The organism's launch token is never printed: the hand-in
+/// reads it.
+fn organism_face_line(key: &str, graft: Option<&serde_json::Value>, habitat_face: Option<&str>, state: Option<String>) -> String {
+    let service = bodies::face_service_of(key);
+    let Some(state) = state else {
+        return format!("{:<7} {service} down: `hale habitat apply` (or `up`) starts it", "face");
+    };
+    let name = graft.and_then(|g| g["name"].as_str()).filter(|n| !n.is_empty()).unwrap_or(key);
+    let address = graft.and_then(|g| g["face"].as_str()).filter(|f| !f.is_empty()).map(|f| format!(" at {}/", head_now(f).trim_end_matches('/'))).unwrap_or_default();
+    match habitat_face {
+        Some(face) => format!("{:<7} {service} up ({state}){address}; through the habitat's sign-in: {}{}", "face", face.trim_end_matches('/'), hand_in_path(name)),
+        None => format!("{:<7} {service} up ({state}){address}", "face"),
+    }
 }
 
 /// `status`'s `head` line: the head at `url`, and whether it answered its
@@ -5596,6 +5637,19 @@ mod tests {
         let why = "the habitat's head refused Commands::allocations: the project's API did not answer within the head's deadline";
         let line = super::head_line("http://127.0.0.1:10057/", Err(why), std::time::Duration::from_secs(35));
         assert_eq!(line, format!("http://127.0.0.1:10057/ (did not answer its read of the allocations in 35.0 s: {why})"));
+    }
+
+    #[test]
+    fn status_signs_in_to_a_kept_face_through_the_habitat() {
+        let graft = serde_json::json!({ "name": "sprout", "face": "https://127.0.0.1:10232/" });
+        let up = super::organism_face_line("0a1b2c3d4e5f", Some(&graft), Some("https://127.0.0.1:7452/"), Some("Up 2 minutes".into()));
+        assert_eq!(up, "face    face-0a1b2c3d4e5f up (Up 2 minutes) at https://127.0.0.1:10232/; through the habitat's sign-in: https://127.0.0.1:7452/organisms/sprout/face");
+        assert!(!up.contains("token"), "the organism's launch token is the hand-in's to read, never printed");
+        // a graft that names nothing is handed in by its key, as the head reads it
+        let unnamed = serde_json::json!({ "face": "https://127.0.0.1:10232" });
+        assert!(super::organism_face_line("0a1b2c3d4e5f", Some(&unnamed), Some("https://127.0.0.1:7452"), Some("Up".into())).ends_with("https://127.0.0.1:7452/organisms/0a1b2c3d4e5f/face"));
+        assert_eq!(super::organism_face_line("0a1b2c3d4e5f", Some(&graft), Some("https://127.0.0.1:7452"), None), "face    face-0a1b2c3d4e5f down: `hale habitat apply` (or `up`) starts it");
+        assert_eq!(super::hand_in_path("my org"), "/organisms/my%20org/face");
     }
 
     use super::building;

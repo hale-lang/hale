@@ -7619,9 +7619,13 @@ ran.
 `Commands::uis`, a read the head relays from the face, lists the web UIs
 across the habitat's organisms for the operator face's home screen,
 answering `{ok, why, revision, uis}`: `uis` a JSON array of `{organism,
-kind, name, label, url, loopback_host, login, note}`, per organism the
+kind, name, label, url, loopback_host, login, note, hand_in}`, per organism the
 habitat grafted its face (`kind` `face`, `label` `<organism> face`, `url`
-its graft row's address) and then each UI its manifest declares (`kind`
+its graft row's address, and `hand_in`, for a face the habitat keeps
+(`habitat.allocated <key>/face`), the path on the habitat's face that hands
+a person signed in there into it, `/organisms/<name>/face`, `""`
+otherwise; `spec/habitat.md`, The home screen's UIs) and then each UI its
+manifest declares (`kind`
 `declared`, Declared web UIs above): `url` its address and path when its
 service is linked, else `loopback_host` the host whose loopback alone
 serves it, or a `note` saying why it has none; `login` the declared

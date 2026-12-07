@@ -1,0 +1,263 @@
+// dna/tests/habitat_organism_face_test.hl — a person signed in to the
+// habitat reaches a grafted organism's face signed in, by the link the
+// habitat lists for it (GH #2337).
+//
+// An organism grafted from a sapling has its face and head kept by the
+// habitat (`face-<key>`, beside its body), and that face gates its `/` on
+// its own launch token, which it mints into its state under the habitat's
+// directory (`<habitat>/allocations/<key>/face-state/head.token`). The
+// person never sees that token: the habitat's home screen (`Commands::uis`)
+// lists the face with `hand_in`, the path on the habitat's own face that
+// hands a person signed in there into it (the head's `/organisms/<name>/face`),
+// and `hale habitat status` prints the same link under the organism. This
+// fixture follows it as a browser would: the habitat's own sign-in link,
+// then the organism's listed link, which redirects to the organism's face
+// with its launch token, which sets that face's session; its `/` then
+// answers. The bare address still lands on the gate, nobody not signed in
+// to the habitat is handed in, and a face the habitat does not keep (a
+// directory grafted as a new application, whose head its person runs) is
+// listed with no hand-in. The organism's token is never printed by status.
+// The habitat is this test file's own (`hale test` gives each file one), its
+// head a fixture's trusted-local one. Without docker compose nothing here is
+// exercised.
+
+import "../core" as dna;
+
+fn toolchain() -> String {
+    if std::env::var_exists("HALE_BIN") { return std::env::var("HALE_BIN"); }
+    return "hale";
+}
+
+// `argv` in `dir`, the habitat's memory and nerves its own allocations and
+// the head a fixture's trusted-local one (no provider to sign in through).
+fn in_dir(dir: String, argv: String) -> dna::RunResult {
+    return dna::run_tool_timeout(
+        900,
+        "sh\n-c\ncd \"$1\" && shift && unset HALE_DNA_MEMORY_DSN_OWNER HALE_DNA_NATS_URL_OWNER ANTHROPIC_API_KEY OPENAI_API_KEY && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off HALE_DNA_TRUSTED_LOCAL=1 && exec \"$@\"\nsh\n"
+            + dir + "\n" + argv,
+    );
+}
+
+fn text_of(path: String) -> String { return std::io::fs::read_file(path) or ""; }
+
+// curl, verifying the habitat's faces against its CA (they serve HTTPS with
+// its head leaf).
+fn curl_ca() -> String { return "curl\n--cacert\n" + dna::habitat_ca_file() + "\n"; }
+
+// The address on the `face` line of `status`: `https://127.0.0.1:<port>`.
+fn face_of(status: String) -> String {
+    let at = std::str::index_of(status, "face    https://");
+    if at < 0 { return ""; }
+    let rest = status[(at + 8)..len(status)];
+    let end = std::str::index_of(rest, "/ (");
+    return if end < 0 { "" } else { rest[0..end] };
+}
+
+// The answer's status and its `Location` (`<code> <location>`) of a GET of
+// `url`, carrying `cookie` (`name=value`) when not empty; never followed.
+fn hop(url: String, cookie: String) -> String {
+    return std::str::trim(
+        dna::run_tool(
+            curl_ca() + "-s\n-o\n/dev/null\n-w\n%{http_code} %{redirect_url}\n"
+                + (if len(cookie) > 0 { "-H\nCookie: " + cookie + "\n" } else { "" })
+                + url,
+        ).stdout,
+    );
+}
+
+// The cookie (`name=value`) the head behind `url` sets when it is opened
+// with its launch token in the URL ("" when it sets none).
+fn launch_cookie(url: String) -> String {
+    let headers = dna::run_tool(curl_ca() + "-s\n-D\n-\n-o\n/dev/null\n" + url).stdout;
+    let at = std::str::index_of(std::str::lower(headers), "set-cookie: dna_local_");
+    if at < 0 { return ""; }
+    let rest = headers[(at + len("set-cookie: "))..len(headers)];
+    let semi = std::str::index_of(rest, ";");
+    return if semi < 0 { "" } else { rest[0..semi] };
+}
+
+// The home screen's read of the web UIs, as its client calls it.
+fn uis_of(face: String) -> String {
+    let answer = dna::run_tool(
+        curl_ca()
+            + "-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: fnv1a64:ea742e1b3ee3224e\n--data\n{\"limit\": 200}\n"
+            + face + "/api/hale/v1/head/surface/call/Commands::uis",
+    ).stdout;
+    return std::json::find_string_field(answer, "uis");
+}
+
+// The face entry of `organism` in the UIs `uis` lists ("" when none).
+fn face_entry(uis: String, organism: String) -> String {
+    let mut it = std::json::array_first(uis);
+    while !it.done {
+        if std::json::find_string_field(it.element, "organism") == organism
+            && std::json::find_string_field(it.element, "kind") == "face"
+        {
+            return it.element;
+        }
+        it = std::json::array_next(it);
+    }
+    return "";
+}
+
+fn git(dir: String, args: String) -> dna::RunResult {
+    return dna::run_tool("git\n-C\n" + dir + "\n-c\nuser.name=t\n-c\nuser.email=t@dna\n" + args);
+}
+
+fn main() {
+    if dna::run_tool("docker\ncompose\nversion").code != 0 {
+        eprintln("habitat_organism_face_test: not exercised (docker compose is not on PATH)");
+        return;
+    }
+    if dna::local_habitat_project() == dna::developer_habitat_project() {
+        eprintln(
+            "habitat_organism_face_test: not exercised (outside `hale test`, the habitat would be the developer's)",
+        );
+        return;
+    }
+    let scratch = dna::scratch_root("habitat-organism-face");
+    dna::reap_on_exit(scratch);
+
+    // ---- the habitat, up with its face and a body, so it keeps the faces
+    // of the saplings it grafts
+    let started = in_dir(scratch, toolchain() + "\nhabitat\nup\n--name\norganism-face");
+    std::test::assert(
+        started.code == 0
+            && std::str::contains(started.stdout, "body    up (compose service body)"),
+        "the habitat is born and its body runs: " + started.stdout + started.stderr,
+    );
+    let face = face_of(in_dir(scratch, toolchain() + "\nhabitat\nstatus").stdout);
+    std::test::assert(std::str::starts_with(face, "https://127.0.0.1:"), "the face has an address");
+    let token = dna::trim_nl(text_of(dna::local_habitat_dir() + "/face-state/head.token"));
+    std::test::assert(len(token) > 0, "the habitat's launch token is in its state");
+
+    // ---- a sapling of a local git repository, from a nursery the Board trusts
+    let src = scratch + "/sprout-src";
+    std::io::fs::mkdir(src) or discard;
+    git(src, "init\n-q\n-b\nmain");
+    std::io::fs::write_file(src + "/hale.toml", "[dna]\nneeds = [\"memory\", \"nerves\"]\n")
+    or discard;
+    git(src, "add\n-A");
+    git(src, "commit\n-q\n-m\nsprout v1");
+    git(src, "tag\nv1");
+    let pinned = "sha256:" + dna::trim_nl(
+        dna::run_tool(
+            "sh\n-c\ngit -C \"$1\" ls-tree -r --full-tree v1 | sha256sum | cut -d' ' -f1\nsh\n"
+                + src,
+        ).stdout,
+    );
+    let nursery = scratch + "/nursery";
+    std::io::fs::mkdir(nursery) or discard;
+    std::io::fs::write_file(
+        nursery + "/nursery.toml",
+        "[[sapling]]\nname = \"sprout\"\nsummary = \"a small organism\"\nrepo = \"" + src
+            + "\"\nrevision = \"v1\"\ndigest = \"" + pinned + "\"\n",
+    ) or discard;
+    let added = in_dir(scratch, toolchain() + "\nhabitat\nnursery\nadd\n" + nursery);
+    std::test::assert_eq_int(
+        added.code,
+        0,
+        "the nursery is trusted: " + added.stdout + added.stderr,
+    );
+    let grafted = in_dir(scratch, toolchain() + "\nhabitat\ngraft\nsprout\n--no-library");
+    std::test::assert(
+        grafted.code == 0 && std::str::contains(grafted.stdout, "fetched sprout at v1"),
+        "the sapling is grafted: " + grafted.stdout + grafted.stderr,
+    );
+    let key = dna::allocation_key(dna::local_habitat_dir() + "/saplings/sprout");
+
+    // ---- the home screen lists its face with the habitat's hand-in
+    let entry = face_entry(uis_of(face), "sprout");
+    std::test::assert_eq_str(
+        std::json::find_string_field(entry, "hand_in"),
+        "/organisms/sprout/face",
+        "the face the habitat keeps is listed with the habitat face's hand-in: " + entry,
+    );
+    let own = std::json::find_string_field(entry, "url");
+    std::test::assert(
+        std::str::starts_with(own, "https://127.0.0.1:") && own != face,
+        "and its own address: " + entry,
+    );
+
+    // ---- its face comes up beside its body, its launch token minted under
+    // the habitat's directory
+    let kept = dna::local_habitat_dir() + "/allocations/" + key + "/face-state/head.token";
+    let mut gate = hop(own + "/", "");
+    let until = std::time::now() + dna::wait_secs(600);
+    while std::time::now() <= until
+        && (len(dna::trim_nl(text_of(kept))) == 0 || !std::str::starts_with(gate, "401"))
+    {
+        std::time::sleep(2s);
+        gate = hop(own + "/", "");
+    }
+    std::test::assert(
+        std::str::starts_with(gate, "401") && len(dna::trim_nl(text_of(kept))) > 0,
+        "the organism's face answers, gated on its own launch token, which it keeps under the habitat ("
+            + gate + "); its face's last lines:\n"
+            + dna::run_tool(
+                "sh\n-c\nid=$(docker ps -aq --filter label=com.docker.compose.project=$1 --filter label=com.docker.compose.service=face-$2 | head -n 1); [ -n \"$id\" ] && docker logs --tail 40 \"$id\" 2>&1\nsh\n"
+                    + dna::local_habitat_project() + "\n" + key,
+            ).stdout,
+    );
+
+    // ---- nobody not signed in to the habitat is handed in
+    let hand_in = face + "/organisms/sprout/face";
+    let refused = hop(hand_in, "");
+    std::test::assert(
+        std::str::starts_with(refused, "401"),
+        "the hand-in refuses a visitor with no habitat session (status "
+            + (if len(refused) >= 3 { refused[0..3] } else { refused }) + ")",
+    );
+
+    // ---- the person's way in: the habitat's sign-in link, then the listed link
+    let habitat_cookie = launch_cookie(face + "/?token=" + token);
+    std::test::assert(len(habitat_cookie) > 0, "the habitat's sign-in link sets its session");
+    let handed = hop(hand_in, habitat_cookie);
+    std::test::assert(
+        std::str::starts_with(handed, "302 " + own + "/?token="),
+        "the listed link hands the habitat's session into the organism's face (status "
+            + (if len(handed) >= 3 { handed[0..3] } else { handed }) + ")",
+    );
+    let organism_cookie = launch_cookie(handed[4..len(handed)]);
+    std::test::assert(
+        len(organism_cookie) > 0 && organism_cookie != habitat_cookie,
+        "the organism's face takes its launch token and sets its own session",
+    );
+    let inside = hop(own + "/", organism_cookie);
+    std::test::assert(
+        std::str::starts_with(inside, "200") || std::str::starts_with(inside, "302 " + own + "/"),
+        "and its `/` answers the person signed in: " + inside,
+    );
+    std::test::assert(
+        std::str::starts_with(hop(own + "/", habitat_cookie), "401"),
+        "the habitat's own session is not the organism's: its face takes only its own",
+    );
+
+    // ---- status prints the same link under the organism, never its token
+    let status = in_dir(scratch, toolchain() + "\nhabitat\nstatus").stdout;
+    std::test::assert(
+        std::str::contains(status, "  face    face-" + key + " up (")
+            && std::str::contains(
+                status,
+                " at " + own + "/; through the habitat's sign-in: " + hand_in + "\n",
+            ),
+        "the habitat's status lists the organism's face with the hand-in: " + status,
+    );
+    std::test::assert(
+        !std::str::contains(status, dna::trim_nl(text_of(kept))),
+        "status never prints the organism's launch token",
+    );
+
+    // ---- a face the habitat does not keep: listed with no hand-in
+    let alpha = in_dir(scratch, toolchain() + "\nhabitat\ngraft\nalpha\n--no-library");
+    std::test::assert_eq_int(alpha.code, 0, "alpha is grafted: " + alpha.stdout + alpha.stderr);
+    let unkept = face_entry(uis_of(face), "alpha");
+    std::test::assert(
+        len(unkept) > 0 && std::json::find_string_field(unkept, "hand_in") == "",
+        "a directory grafted as a new application keeps its own face's sign-in: " + unkept,
+    );
+
+    let down = in_dir(scratch, toolchain() + "\nhabitat\ndown");
+    std::test::assert_eq_int(down.code, 0, "down: " + down.stdout + down.stderr);
+    dna::scratch_done(scratch);
+}

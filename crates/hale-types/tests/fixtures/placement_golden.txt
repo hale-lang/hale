@@ -12747,6 +12747,8 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/habitat_operator_test.hl
 
+== dna/tests/habitat_organism_face_test.hl
+
 == dna/tests/habitat_pairing_test.hl
 root	App
 domain	pool:io
