@@ -1141,6 +1141,15 @@ pub(super) fn status(p: &serde_json::Value) -> ExitCode {
                 let by = if f("runs_by").is_empty() || f("runs_by") == f("provider") { f("provider") } else { format!("{} ({})", f("runs_by"), f("provider")) };
                 println!("  {:<24} {:<8} {} on {}{}: {}{}", f("allocation"), f("role"), by, on, if org.is_empty() { String::new() } else { format!(", {org}") }, f("state"), if f("detail").is_empty() { String::new() } else { format!(" ({})", f("detail")) });
             }
+            // the faces it keeps, each with the link that hands the person
+            // signed in to the habitat into it (`Commands::uis`' `hand_in`)
+            if face_up {
+                if let Ok(v) = http_surface_call(head, "Commands::uis", &serde_json::json!({ "limit": 200 })) {
+                    for l in kept_face_lines(p["face"].as_str().unwrap_or(""), &v) {
+                        println!("{l}");
+                    }
+                }
+            }
             ExitCode::SUCCESS
         }
         Ok(v) => {
@@ -1152,6 +1161,29 @@ pub(super) fn status(p: &serde_json::Value) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// `status`' lines for the organisms' faces the habitat keeps, from the
+/// head's `Commands::uis` answer `uis`: each face that carries a hand-in
+/// (`/organisms/<name>/face?key=<key>`), at its own address, with that path
+/// on the pointer's `face` origin, the link that hands a person signed in
+/// to the habitat into it. A face with no hand-in (one the habitat does not
+/// keep) or a path that is not a hand-in is left out; nothing is said when
+/// the head lists none.
+fn kept_face_lines(face: &str, uis: &serde_json::Value) -> Vec<String> {
+    if uis["ok"] != serde_json::json!(true) || face.is_empty() {
+        return Vec::new();
+    }
+    let rows: Vec<serde_json::Value> = uis["uis"].as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+    rows.iter()
+        .filter(|u| u["kind"] == "face")
+        .filter_map(|u| {
+            let hand_in = u["hand_in"].as_str().filter(|h| h.starts_with("/organisms/") && !h.contains("//") && !h.contains(char::is_whitespace))?;
+            let organism = u["organism"].as_str().unwrap_or("");
+            let at = u["url"].as_str().filter(|a| !a.is_empty()).map(|a| format!(" at {}/", a.trim_end_matches('/'))).unwrap_or_default();
+            Some(format!("  {:<7} {organism} face{at}; through the habitat's sign-in: {}{hand_in}", "face", face.trim_end_matches('/')))
+        })
+        .collect()
 }
 
 /// `hale habitat down [--forget [--plan]]` of a habitat on another machine:
@@ -2171,6 +2203,26 @@ mod tests {
         let script = ship_script("/home/it's/habitat", &["nurseries/0123456789abcdef".to_string(), "nurseries/repos/0123456789abcdef".to_string()]);
         assert!(script.contains("h='/home/it'\\''s/habitat'") && script.contains("for r in 'nurseries/0123456789abcdef' 'nurseries/repos/0123456789abcdef'; do"), "{script}");
         assert!(Command::new("sh").arg("-n").arg("-c").arg(&script).status().unwrap().success());
+    }
+
+    #[test]
+    fn status_through_a_pointer_lists_each_kept_face_with_its_hand_in() {
+        let uis = serde_json::json!({
+            "ok": true,
+            "uis": serde_json::json!([
+                { "organism": "sprout", "kind": "face", "label": "sprout face", "url": "https://rack-a.lan:10232", "hand_in": "/organisms/sprout/face?key=0a1b2c3d4e5f" },
+                { "organism": "sprout", "kind": "face", "label": "sprout face", "url": "https://rack-a.lan:10240", "hand_in": "" },
+                { "organism": "sprout", "kind": "declared", "label": "console", "url": "http://rack-a.lan:8080/", "hand_in": "" },
+                { "organism": "odd", "kind": "face", "url": "https://rack-a.lan:10300", "hand_in": "https://elsewhere.example/x" }
+            ]).to_string(),
+        });
+        assert_eq!(
+            super::kept_face_lines("https://rack-a.lan:9024/", &uis),
+            vec!["  face    sprout face at https://rack-a.lan:10232/; through the habitat's sign-in: https://rack-a.lan:9024/organisms/sprout/face?key=0a1b2c3d4e5f".to_string()],
+            "the kept face alone, its hand-in on the pointer's face; a checkout's face, a declared UI and a path that is no hand-in are not listed"
+        );
+        assert!(super::kept_face_lines("https://rack-a.lan:9024", &serde_json::json!({ "ok": false, "why": "forbidden" })).is_empty());
+        assert!(super::kept_face_lines("", &uis).is_empty(), "no face origin, no link");
     }
 
     #[test]

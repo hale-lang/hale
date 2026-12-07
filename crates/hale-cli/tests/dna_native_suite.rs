@@ -1378,6 +1378,7 @@ fn dna_fixture_set_is_complete() {
             "habitat_named_test.hl",
             "habitat_operator_face_test.hl",
             "habitat_operator_test.hl",
+            "habitat_organism_face_test.hl",
             "habitat_pairing_test.hl",
             "habitat_placement_test.hl",
             "habitat_pointer_ca_test.hl",
