@@ -227,6 +227,13 @@ Claim [15..16] claim `iso`: the forbidden destination `A` is declared here
 Claim [278..281] claim `iso` cannot be certified: `A::go` (reachable from `a_side`) calls through a function value, whose target is not knowable statically. An unresolvable edge fails closed
 --- crates/hale-types/tests/claims.rs#20 ---
 Claim [568..569] claim `c` cannot be certified: `Writer::write` (reachable from `writers`) publishes to a computed subject, which could route to any subscriber. An unresolvable edge fails closed
+--- crates/hale-types/tests/claims.rs#24 ---
+Claim [80..92] group member `nothing_here` names no declared locus or fn. Unknown names are errors, never empty sets.
+--- crates/hale-types/tests/claims.rs#25 ---
+Claim [174..181] group `odd`: exclusion `helpers`: its member `other` is not a member of `narrow`. An exclusion that removes nothing is a misspelling or a stale law, never a no-op
+--- crates/hale-types/tests/claims.rs#27 ---
+Claim [131..132] group `b`: its base `a` is itself a difference. A difference starts from `program` or a plain group; fold the two exclusion lists into one declaration
+Claim [169..176] group `c`: its base `helperz` is not a declared group or `program`. Unknown names are errors, never empty sets. Did you mean `helpers`?
 --- crates/hale-types/tests/claims_bound_adapter.rs#2 ---
 Claim [497..498] claim `c` violated: `logs` reaches `bad` — witness: `Logs::log` -> `std::log::Logger::info` -> `std::log::Logger::emit` -(publishes "log.**")-> `Out::send` -> `forbidden`
 Claim [127..138] claim `c`: the boundary into `bad` is crossed by this call

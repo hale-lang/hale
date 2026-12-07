@@ -80,6 +80,9 @@ pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "group", "claims", "forbid", "reaches", "via", "may_be_empty",
     "domain", "edges", "bound", "require", "cover", "count",
     "during", "avoiding", "seed",
+    // F.69 (GH #2223): a group declaration's set difference
+    // (`group g = program except { … };`).
+    "except",
     // GH #409: constitutions — a named claimset shared across
     // entrypoints, composed per environment.
     "constitution", "extends", "adopt",

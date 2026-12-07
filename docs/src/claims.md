@@ -184,6 +184,28 @@ A `group` names a set of declared program elements (loci, free functions, and im
 | `std::m::*` | Every locus and free function in the Hale-source stdlib module `std::m` (e.g., `std::log::*`), including those of a stdlib file appended only to a program that uses it (`std::io::tcp::Listener`, `std::http::BodyReader`). Native-lowered stdlib modules (`std::math`) are rejected. Allowed only as a `forbid reaches` target or `avoiding` gate. |
 | `program` *(built-in)* | Implicitly available in every claim without declaration: includes every locus and free function in the closing entrypoint's own seed (excluding imports). Redeclaring `group program` is an error. |
 
+### Set Differences (`except`)
+
+```hale,fragment
+group cli_commands = { print_token };
+group server_path  = program except { cli_commands, main };
+group listeners    = { Ledger, Audit };
+group auditors     = listeners except { Ledger };
+```
+
+A group may be declared as a **difference**: a base less some exclusions. The base is the built-in `program` or a declared group that is itself no difference; each exclusion is a declaration (any member form above but `role`) or a declared group, whose members are all subtracted. The result is a group like any other: it stands anywhere a group operand goes, and it is judged for vacuity the same way.
+
+The rules keep a difference from silently widening the law that reads it:
+
+- Every exclusion must name members of the base. An exclusion the base lacks is an error, never a no-op (`exclusion `x`: it is not a member of `program``), because an exclusion that removes nothing is a misspelling or a stale law.
+- A difference that leaves nothing is the vacuity error, unless the group says `may_be_empty`.
+- A difference cannot start from another difference (fold the exclusions into one declaration), and `{ … } except { … }` is not a form: declare the member list as a group and name it.
+- A stdlib module (`std::m::*`) has no declarations to subtract from or to subtract, so it is refused on either side; a `role` names handler methods, not declarations, so it is refused as an exclusion.
+
+This is the form GH #2223 asked for. `forbid reaches(program, effects(stdio)) avoiding cli_commands` is refused because the gate overlaps the source (a masked source drops roots), where `forbid reaches(server_path, effects(stdio))` says exactly what was meant and bites when any kept member prints.
+
+In the generated Lean package (see [Claims as Theorems](./claims-as-theorems.md)), a difference is a `groupDefs` row and the package proves `groups_defined` — the stated members are the base's less the exclusions — before any claim over the group is read.
+
 ### Function-Grained Projection and Compile-Time Guards
 
 Claims evaluate at function granularity. Including a locus in a group projects to **all** of its member `fn`s and lifecycle hooks (`birth`, `accept`, `release`, `run`, `drain`, `dissolve`). A free function projects to itself.

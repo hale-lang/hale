@@ -5409,8 +5409,12 @@ destination, `require sealed`, `require attributed`, `require
 separate_domains`, `cover topic in seed`, `no_silent_loss(all G)`,
 `bound`, `causes` and `depends`, makes the `cover keys` certificate the
 stated rows, proves every theorem over a slice of the model, round-trips
-the lowering and checks the corpus nightly. The extended vocabulary and
-the temporal tier are its later phases.
+the lowering and checks the corpus nightly. LN3, the extended
+vocabulary, began with set algebra (2026-12-07): a group declared as a
+difference, `group g = base except { … };` (GH #2223), recorded in the
+model with its base and exclusions and re-checked by the package's
+`groups_defined` theorem. The rest of the vocabulary and the temporal
+tier are its later phases.
 
 **Problem.** Every claim is judged by one evaluator over one model,
 and the artifact replays its rows — but nothing checks the evaluator.

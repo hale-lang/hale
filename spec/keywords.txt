@@ -71,6 +71,7 @@ duration
 during
 edges
 epoch
+except
 explicit
 expose
 extends

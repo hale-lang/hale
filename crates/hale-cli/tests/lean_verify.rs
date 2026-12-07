@@ -120,7 +120,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 3);
+    assert_eq!(m["schema"], 4);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line, and the model it is
     // proved over: a slice for the edge-consuming claims, the shared model
@@ -510,7 +510,7 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 3);
+    assert_eq!(m["schema"], 4);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let rows = m["theorems"].as_array().unwrap();
     let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
@@ -544,6 +544,51 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
         assert_eq!(code, 0, "Lean refused the annotations package:\n{out}\n{err}");
         assert!(out.contains("Lean checked 4 theorem(s)"), "{out}");
         eprintln!("lake build of the annotations pilot took {:.1} s", started.elapsed().as_secs_f64());
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_sets_pilot_proves_its_differences_before_its_claims() {
+    // `sets.hl` (F.69, GH #2223): two groups declared as differences —
+    // `program except { … }` and `listeners except { Ledger }` — each a
+    // `groupDefs` row the package holds to its definition
+    // (`groups_defined`) before the three claims over them are read.
+    let dir = scratch("sets");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "sets.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    assert!(out.contains("3 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    assert_eq!(m["schema"], 4);
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
+    let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for c in ["server_quiet", "audited", "two_readers"] {
+        assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
+    }
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let proofs = std::fs::read_to_string(pkg.join("Proofs.lean")).unwrap();
+    // Two differences stated, with their bases: `server_path` from
+    // `program`, `auditors` from `listeners`.
+    assert!(model.contains("def groupDefs_0 : List GroupDef := ["), "{model}");
+    assert_eq!(model.matches("except …").count(), 2, "{model}");
+    assert!(model.contains("(server_path) = ") && model.contains("(program) except"), "{model}");
+    assert!(model.contains("(auditors) = ") && model.contains("(listeners) except"), "{model}");
+    assert!(proofs.contains("theorem groups_defined : groupDefsOk model = true := by decide +kernel"), "{proofs}");
+    // The committed package is a fresh emission, and the gate agrees.
+    let fresh = files_of(&pkg);
+    let kept = files_of(&pilot().join("sets.lean"));
+    same_emission(&fresh, &kept, "sets");
+    let (code, out, err) = run(&["verify", "sets.hl", "--lean-check", "sets.lean"], &pilot());
+    assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
+    if lake().is_some() {
+        let started = std::time::Instant::now();
+        let (code, out, err) = run(&["verify", "sets.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "Lean refused the sets package:\n{out}\n{err}");
+        assert!(out.contains("Lean checked 3 theorem(s)"), "{out}");
+        eprintln!("lake build of the sets pilot took {:.1} s", started.elapsed().as_secs_f64());
     } else {
         eprintln!("skipped the Lean half: `lake` is not installed");
     }

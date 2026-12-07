@@ -453,6 +453,7 @@ fn looped_stdlib_entry_with_carrier_is_unbounded() {
                 name: "roots".to_string(),
                 display: "roots".to_string(),
                 may_be_empty: false,
+                base: None,
                 provenance: p,
             }],
             effect_classes: vec![EffectClassDecl {
@@ -2667,6 +2668,7 @@ fn mixed_dispatch_alternatives_share_one_group() {
                 name: "roots".to_string(),
                 display: "roots".to_string(),
                 may_be_empty: false,
+                base: None,
                 provenance: p,
             }],
             effect_classes: vec![EffectClassDecl {
