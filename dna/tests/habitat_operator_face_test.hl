@@ -34,9 +34,13 @@ fn in_dir(dir: String, argv: String) -> dna::RunResult {
 
 fn text_of(path: String) -> String { return std::io::fs::read_file(path) or ""; }
 
-// The address on the `face` line of `status`: `http://127.0.0.1:<port>`.
+// curl, verifying the habitat's face and head against its CA (they serve
+// HTTPS with its head leaf).
+fn curl_ca() -> String { return "curl\n--cacert\n" + dna::habitat_ca_file() + "\n"; }
+
+// The address on the `face` line of `status`: `https://127.0.0.1:<port>`.
 fn face_of(status: String) -> String {
-    let at = std::str::index_of(status, "face    http://");
+    let at = std::str::index_of(status, "face    https://");
     if at < 0 { return ""; }
     let rest = status[(at + 8)..len(status)];
     let end = std::str::index_of(rest, "/ (");
@@ -47,7 +51,8 @@ fn face_of(status: String) -> String {
 // its status on a line of its own.
 fn fetch(args: String, url: String) -> dna::RunResult {
     return dna::run_tool(
-        "curl\n-s\n-w\n\\n%{http_code}\n" + args + (if len(args) > 0 { "\n" } else { "" }) + url,
+        curl_ca() + "-s\n-w\n\\n%{http_code}\n" + args + (if len(args) > 0 { "\n" } else { "" })
+            + url,
     );
 }
 
@@ -57,7 +62,7 @@ fn status_of(r: dna::RunResult) -> String { return dna::last_line(std::str::trim
 // URL the head printed sets it, under the head's own name (GH #2295).
 fn local_cookie(face: String, token: String) -> String {
     let headers = dna::run_tool(
-        "curl\n-s\n-D\n-\n-o\n/dev/null\n" + face + "/?token=" + token,
+        curl_ca() + "-s\n-D\n-\n-o\n/dev/null\n" + face + "/?token=" + token,
     ).stdout;
     let at = std::str::index_of(std::str::lower(headers), "set-cookie: dna_local_");
     std::test::assert(at >= 0, "the launch URL sets the head's local cookie: " + headers);
@@ -113,7 +118,7 @@ fn grafana_and_readings(up: String, face: String, linux: Bool) -> Bool {
     // does not know the habitat's header (reachable from here where the
     // face shares the machine's network)
     if linux {
-        let port = std::str::parse_int(face[len("http://127.0.0.1:")..len(face)]) or 0;
+        let port = std::str::parse_int(face[len("https://127.0.0.1:")..len(face)]) or 0;
         let direct = fetch(
             "-H\nX-Hale-Person: mallory\n-H\nAuthorization: Basic YWRtaW46YWRtaW4=",
             "http://127.0.0.1:" + to_string(port + 5) + "/grafana/api/user",
@@ -244,13 +249,14 @@ fn grafana_and_readings(up: String, face: String, linux: Bool) -> Bool {
 }
 
 fn get(url: String) -> dna::RunResult {
-    return dna::run_tool("curl\n-s\n-w\n\\n%{http_code}\n" + url);
+    return dna::run_tool(curl_ca() + "-s\n-w\n\\n%{http_code}\n" + url);
 }
 
 // The row the client calls, as the client calls it.
 fn index_call(face: String) -> String {
     return dna::run_tool(
-        "curl\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: fnv1a64:a03807891b4f4f8c\n--data\n{\"limit\": 200}\n"
+        curl_ca()
+            + "-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: fnv1a64:a03807891b4f4f8c\n--data\n{\"limit\": 200}\n"
             + face + "/api/hale/v1/head/surface/call/Commands::index",
     ).stdout;
 }
@@ -258,7 +264,8 @@ fn index_call(face: String) -> String {
 // The home screen's read of the web UIs, as the client calls it.
 fn uis_call(face: String) -> String {
     return dna::run_tool(
-        "curl\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: fnv1a64:ea742e1b3ee3224e\n--data\n{\"limit\": 200}\n"
+        curl_ca()
+            + "-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: fnv1a64:ea742e1b3ee3224e\n--data\n{\"limit\": 200}\n"
             + face + "/api/hale/v1/head/surface/call/Commands::uis",
     ).stdout;
 }
@@ -271,7 +278,8 @@ fn git(dir: String, args: String) -> dna::RunResult {
 // is not empty, the launch token the trusted-local session asks of a write.
 fn row_call(face: String, member: String, digest: String, body: String, token: String) -> String {
     return dna::run_tool(
-        "curl\n-s\n-w\n\\n%{http_code}\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: "
+        curl_ca()
+            + "-s\n-w\n\\n%{http_code}\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: "
             + digest + (if len(token) > 0 { "\n-H\nX-Hale-Token: " + token } else { "" })
             + "\n--data\n" + body + "\n" + face + "/api/hale/v1/head/surface/call/Commands::"
             + member,
@@ -281,9 +289,10 @@ fn row_call(face: String, member: String, digest: String, body: String, token: S
 // The same row by the head's own route, at the head's port (the face's next).
 fn head_call(face: String, member: String, body: String, token: String) -> String {
     let at = std::str::index_of(face, "127.0.0.1:") + 10;
-    let head = "http://127.0.0.1:" + to_string((std::str::parse_int(face[at..len(face)]) or 0) + 1);
+    let head = "https://127.0.0.1:"
+        + to_string((std::str::parse_int(face[at..len(face)]) or 0) + 1);
     return dna::run_tool(
-        "curl\n-s\n-w\n\\n%{http_code}\n-X\nPOST\n-H\nContent-Type: application/json\n"
+        curl_ca() + "-s\n-w\n\\n%{http_code}\n-X\nPOST\n-H\nContent-Type: application/json\n"
             + (if len(token) > 0 { "-H\nX-Hale-Token: " + token + "\n" } else { "" })
             + "--data\n" + body + "\n" + head + "/api/hale/v1/head/read-call/Commands::" + member,
     ).stdout;
@@ -319,7 +328,7 @@ fn main() {
     );
     let status = in_dir(scratch, toolchain() + "\nhabitat\nstatus").stdout;
     let face = face_of(status);
-    std::test::assert(std::str::starts_with(face, "http://127.0.0.1:"), "the face has an address");
+    std::test::assert(std::str::starts_with(face, "https://127.0.0.1:"), "the face has an address");
     let ours_exporter = grafana_and_readings(started.stdout, face, linux);
     // ---- its name: given at its birth, recorded, shown, and kept
     std::test::assert(
@@ -484,14 +493,14 @@ fn main() {
     // ---- a visitor lands on the operator face, the organization shell one link away
     let cookie = "\n-H\nCookie: " + local_cookie(face, token) + "\n";
     let landed = dna::run_tool(
-        "curl\n-s\n-o\n/dev/null\n-w\n%{http_code} %{redirect_url}" + cookie + face + "/",
+        curl_ca() + "-s\n-o\n/dev/null\n-w\n%{http_code} %{redirect_url}" + cookie + face + "/",
     );
     std::test::assert(
         std::str::trim(landed.stdout) == "302 " + face + "/app/",
         "`/` lands on the operator face: " + landed.stdout,
     );
     let shell_page = dna::run_tool(
-        "curl\n-s\n-w\n\\n%{http_code}" + cookie + face + "/organization",
+        curl_ca() + "-s\n-w\n\\n%{http_code}" + cookie + face + "/organization",
     );
     std::test::assert(
         std::str::contains(shell_page.stdout, "src=\"/app.js\"")
@@ -499,7 +508,7 @@ fn main() {
         "the organization shell answers at /organization: " + shell_page.stdout,
     );
     let bare = dna::run_tool(
-        "curl\n-s\n-o\n/dev/null\n-w\n%{http_code} %{redirect_url}\n" + face + "/app",
+        curl_ca() + "-s\n-o\n/dev/null\n-w\n%{http_code} %{redirect_url}\n" + face + "/app",
     );
     std::test::assert(
         std::str::trim(bare.stdout) == "302 " + face + "/app/",

@@ -33,7 +33,7 @@ fn in_dir(dir: String, argv: String) -> dna::RunResult {
 }
 
 fn face_of(status: String) -> String {
-    let at = std::str::index_of(status, "face    http://");
+    let at = std::str::index_of(status, "face    https://");
     if at < 0 { return ""; }
     let rest = status[(at + 8)..len(status)];
     let end = std::str::index_of(rest, "/ (");
@@ -46,7 +46,8 @@ fn surface_read(face: String, member: String, field: String) -> String {
     let mut tries = 0;
     while tries < 120 {
         let r = dna::run_tool(
-            "curl\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n--data\n{\"limit\": 50}\n"
+            "curl\n--cacert\n" + dna::habitat_ca_file()
+                + "\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n--data\n{\"limit\": 50}\n"
                 + face
                 + "/api/hale/v1/head/surface/call/" + member,
         ).stdout;

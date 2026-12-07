@@ -56,7 +56,13 @@ type __StdHttpRequest {
     /// dispatch probes). Only meaningful together with
     /// `Response { takeover: true }` — stash it (typically
     /// publish to a session locus) and the connection is yours.
+    /// Over TLS it is -1: the fd is the session's.
     conn_fd: Int = -1;
+    /// Over TLS, the connection's session (a `std::io::tls`
+    /// handle), which a takeover writes and closes through
+    /// (`std::io::tcp::Stream { conn_fd: -1, tls: req.conn_tls }`,
+    /// `std::io::tls::close`); -1 over plaintext.
+    conn_tls: Int = -1;
 }
 
 // Response carries the status code (200, 404, etc.) plus a

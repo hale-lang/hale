@@ -148,11 +148,15 @@ locus __StdApiNoClient {
     }
 }
 
-/// HTTP: `base` is `http://host:port` (a path prefix allowed).
+/// HTTP: `base` is `http://host:port` or `https://host:port` (a path
+/// prefix allowed). `ca_file`: for https, a PEM file of the certificates
+/// the endpoint is verified against in place of the system's trust store
+/// (`std::http::ClientRequest.ca_file`); "" is the system's.
 locus __StdApiHttpClient {
     params {
         base: String;
         principals: __StdApiClientPrincipals = __StdApiNoPrincipals { };
+        ca_file: String = "";
     }
     /// The bearer for a row that requires `roles`: the first role's the
     /// principals hold one for, else the one for no role.
@@ -180,9 +184,9 @@ locus __StdApiHttpClient {
     ) -> __StdApiClientRaw {
         let bearer = self.bearer_for(roles);
         if len(wire) == 0 {
-            return __api_client_hale_http(self.base, bearer, member, digest, payload);
+            return __api_client_hale_http(self.base, bearer, member, digest, payload, self.ca_file);
         }
-        return __api_client_operation(self.base, bearer, wire, payload);
+        return __api_client_operation(self.base, bearer, wire, payload, self.ca_file);
     }
 }
 
@@ -225,7 +229,13 @@ locus __StdApiMcpClient {
         if len(digest) > 0 {
             headers = headers + "\r\nHale-Surface-Digest: " + digest;
         }
-        return __api_client_send("POST", self.url, headers, message) or std::http::ClientResponse {
+        return __api_client_send(
+            "POST",
+            self.url,
+            headers,
+            message,
+            "",
+        ) or std::http::ClientResponse {
             status: 0,
             body: std::bytes::from_string(err.kind + " " + err.detail),
         };
@@ -358,7 +368,8 @@ fn __api_client_send(
     method: String,
     url: String,
     headers: String,
-    body: String
+    body: String,
+    ca_file: String
 ) -> std::http::ClientResponse fallible(std::http::HttpError) {
     let u = std::http::parse_url(url) or raise;
     let req = std::http::ClientRequest {
@@ -366,6 +377,7 @@ fn __api_client_send(
         url: u,
         headers: headers,
         body: std::bytes::from_string(body),
+        ca_file: ca_file,
     };
     return std::http::request(req) or raise;
 }
@@ -417,7 +429,8 @@ fn __api_client_hale_http(
     bearer: String,
     member: String,
     digest: String,
-    payload: String
+    payload: String,
+    ca_file: String
 ) -> __StdApiClientRaw {
     let headers = __api_client_auth(bearer)
         + "Content-Type: application/json\r\nAccept: application/json\r\nHale-Surface-Digest: "
@@ -427,6 +440,7 @@ fn __api_client_hale_http(
         __api_client_join(base, "/call/" + member),
         headers,
         payload,
+        ca_file,
     ) or std::http::ClientResponse {
         status: 0,
         body: std::bytes::from_string(err.kind + " " + err.detail),
@@ -522,7 +536,8 @@ fn __api_client_operation(
     base: String,
     bearer: String,
     wire: String,
-    payload: String
+    payload: String,
+    ca_file: String
 ) -> __StdApiClientRaw {
     let sp = std::str::index_of(wire, " ");
     if sp <= 0 {
@@ -537,6 +552,7 @@ fn __api_client_operation(
         __api_client_join(base, t.path),
         headers,
         t.body,
+        ca_file,
     ) or std::http::ClientResponse {
         status: 0,
         body: std::bytes::from_string(err.kind + " " + err.detail),

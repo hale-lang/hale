@@ -5961,7 +5961,7 @@ row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 == crates/hale-codegen/tests/tls_fast_io.rs#532e343c
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
-== crates/hale-codegen/tests/tls_server.rs#d6cf7d26
+== crates/hale-codegen/tests/tls_server.rs#1ab19b4d
 root	App
 domain	pool:web	async_io
 row	App@literal1	App	main	default
@@ -9790,6 +9790,15 @@ shared	dynamic	sites in core #dade456d
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in the stdlib #c3a51769
 
+== dna/api/project_service/tests/head_tls_test.hl
+row	TlsStream@main2	TlsStream	main	default
+dynamic	__StdIoTcpStream	on main|unknown (no caller)	in api/project_service/tests
+shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
+shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
+shared	dynamic	sites in core #dade456d
+shared	dynamic	sites in core/pond/pq #39e83e0a
+shared	dynamic	sites in the stdlib #c3a51769
+
 == dna/api/project_service/tests/journal_test.hl
 row	JournalCases@main1	JournalCases	main	default
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)	in dna/core
@@ -12763,6 +12772,8 @@ dynamic	__lib_dna__operations___graph__GraphEdge	on main
 shared	dynamic	sites in the stdlib #a037c975
 
 == dna/tests/habitat_placement_test.hl
+
+== dna/tests/habitat_pointer_ca_test.hl
 
 == dna/tests/habitat_recovery_test.hl
 

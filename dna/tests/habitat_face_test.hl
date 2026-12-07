@@ -33,13 +33,24 @@ fn in_dir(dir: String, argv: String) -> dna::RunResult {
 
 fn text_of(path: String) -> String { return std::io::fs::read_file(path) or ""; }
 
-// The address on the `face` line of `status`: `http://127.0.0.1:<port>`.
+// The address on the `face` line of `status`: `https://127.0.0.1:<port>`.
 fn face_of(status: String) -> String {
-    let at = std::str::index_of(status, "face    http://");
+    let at = std::str::index_of(status, "face    https://");
     if at < 0 { return ""; }
     let rest = status[(at + 8)..len(status)];
     let end = std::str::index_of(rest, "/ (");
     return if end < 0 { "" } else { rest[0..end] };
+}
+
+// curl, verifying the habitat's face and head against its CA (they serve
+// HTTPS with its head leaf).
+fn curl_ca() -> String { return "curl\n--cacert\n" + dna::habitat_ca_file() + "\n"; }
+
+// The port of `url` (`https://127.0.0.1:<port>`).
+fn port_of(url: String) -> Int {
+    let mut at = len(url) - 1;
+    while at > 0 && url[at..(at + 1)] != ":" { at = at - 1; }
+    return std::str::parse_int(std::str::trim(url[(at + 1)..len(url)])) or 0;
 }
 
 // The address `hale habitat graft` kept in the organism's own config.
@@ -52,7 +63,7 @@ fn index_with(face: String, needle: String, secs: Int) -> String {
     let mut page = "";
     let deadline = std::time::now() + dna::wait_secs(secs);
     while std::time::now() <= deadline && !std::str::contains(page, needle) {
-        page = dna::run_tool("curl\n-s\n" + face + "/index").stdout;
+        page = dna::run_tool(curl_ca() + "-s\n" + face + "/index").stdout;
         if !std::str::contains(page, needle) { std::time::sleep(500ms); }
     }
     return page;
@@ -63,7 +74,8 @@ fn index_with(face: String, needle: String, secs: Int) -> String {
 // surface's reads to its API child).
 fn surface_read(face: String, member: String, field: String) -> String {
     let r = dna::run_tool(
-        "curl\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n--data\n{\"limit\": 50}\n" + face
+        curl_ca() + "-s\n-X\nPOST\n-H\nContent-Type: application/json\n--data\n{\"limit\": 50}\n"
+            + face
             + "/api/hale/v1/head/surface/call/" + member,
     ).stdout;
     return std::json::find_string_field(r, field);
@@ -109,19 +121,18 @@ fn main() {
         "the habitat is born and its body runs: " + started.stdout + started.stderr,
     );
     std::test::assert(
-        std::str::contains(started.stdout, "face    up (compose service face, http://127.0.0.1:"),
+        std::str::contains(started.stdout, "face    up (compose service face, https://127.0.0.1:"),
         "up starts the habitat's face: " + started.stdout + started.stderr,
     );
     let status = in_dir(scratch, toolchain() + "\nhabitat\nstatus").stdout;
     let face = face_of(status);
     std::test::assert(
-        std::str::starts_with(face, "http://127.0.0.1:")
+        std::str::starts_with(face, "https://127.0.0.1:")
             && std::str::contains(status, "/ (up, compose service face,"),
         "status prints the face's address: " + status,
     );
 
-    let near = (std::str::parse_int(face[17..len(face)]) or 0)
-        - (std::str::parse_int(gamma[17..len(gamma)]) or 0);
+    let near = port_of(face) - port_of(gamma);
     std::test::assert(
         near >= 8 || near <= -8,
         "the habitat's block and gamma's do not overlap: " + face + " " + gamma,
@@ -137,8 +148,8 @@ fn main() {
     let alpha = head_url(scratch + "/alpha");
     let beta = head_url(scratch + "/beta");
     std::test::assert(
-        std::str::starts_with(alpha, "http://127.0.0.1:")
-            && std::str::starts_with(beta, "http://127.0.0.1:")
+        std::str::starts_with(alpha, "https://127.0.0.1:")
+            && std::str::starts_with(beta, "https://127.0.0.1:")
             && alpha != beta
             && alpha != face
             && beta != face,
@@ -158,10 +169,8 @@ fn main() {
             && std::str::contains(page, "<a href=\"" + beta + "/\""),
         "with the address of each face: " + page,
     );
-    let alpha_head = "http://127.0.0.1:"
-        + to_string((std::str::parse_int(alpha[17..len(alpha)]) or 0) + 1);
-    let beta_head = "http://127.0.0.1:"
-        + to_string((std::str::parse_int(beta[17..len(beta)]) or 0) + 1);
+    let alpha_head = "https://127.0.0.1:" + to_string(port_of(alpha) + 1);
+    let beta_head = "https://127.0.0.1:" + to_string(port_of(beta) + 1);
     std::test::assert(
         std::str::contains(page, "<code>" + alpha_head + "</code>")
             && std::str::contains(page, "<code>" + beta_head + "</code>"),
@@ -287,7 +296,7 @@ fn main() {
         "down stops the face: " + down.stdout + down.stderr,
     );
     std::test::assert(
-        dna::run_tool("curl\n-s\n-o\n/dev/null\n" + face + "/index").code != 0,
+        dna::run_tool(curl_ca() + "-s\n-o\n/dev/null\n" + face + "/index").code != 0,
         "nothing answers at the face's address",
     );
     dna::scratch_done(scratch);

@@ -35,9 +35,27 @@ const PUSH_BEAT_SECS: Int = 15;
 // reach (compose's may not be up yet).
 const NERVES_RETRY_SECS: Int = 5;
 
-// A stream's socket, or -1 when the slot is free; `ready` once the head
-// wrote its response head, so no event is written ahead of it.
-type PushSlot { key: String = ""; fd: Int = -1; ready: Bool = false; }
+// A stream's socket, or its TLS session (`tls`) when the head serves TLS;
+// both -1 when the slot is free. `ready` once the head wrote its response
+// head, so no event is written ahead of it.
+type PushSlot { key: String = ""; fd: Int = -1; tls: Int = -1; ready: Bool = false; }
+
+// Whether `e` holds a stream.
+fn push_held(e: PushSlot) -> Bool { return e.fd >= 0 || e.tls >= 0; }
+
+// The stream `e` holds, as the head writes it.
+fn push_stream(e: PushSlot) -> std::io::tcp::Stream {
+    return std::io::tcp::Stream { conn_fd: e.fd, tls: e.tls, owns_fd: false };
+}
+
+// The stream `e` holds closed: its session, or its socket.
+fn push_close(e: PushSlot) {
+    if e.tls >= 0 {
+        std::io::tls::close(e.tls);
+    } else if e.fd >= 0 {
+        std::io::tcp::close_fd(e.fd);
+    }
+}
 type Followed { root: String = ""; org: String = ""; }
 
 // The streams, shared by the server (which hands a stream over) and the
@@ -45,14 +63,14 @@ type Followed { root: String = ""; org: String = ""; }
 @form(hashmap, sync = serialized)
 locus PushSlots { capacity { pool entries of PushSlot indexed_by key; } }
 
-// A free slot held for a stream's socket, not ready yet; -1 when all are
-// held.
-fn claim_push_slot(slots: PushSlots, fd: Int) -> Int {
+// A free slot held for a stream's socket (`fd`, or its TLS session
+// `tls`), not ready yet; -1 when all are held.
+fn claim_push_slot(slots: PushSlots, fd: Int, tls: Int) -> Int {
     let mut slot = 0;
     while slot < PUSH_SLOTS {
-        let e = slots.get(to_string(slot)) or PushSlot { key: to_string(slot), fd: -1 };
-        if e.fd < 0 {
-            slots.set(PushSlot { key: to_string(slot), fd: fd });
+        let e = slots.get(to_string(slot)) or PushSlot { key: to_string(slot) };
+        if !push_held(e) {
+            slots.set(PushSlot { key: to_string(slot), fd: fd, tls: tls });
             return slot;
         }
         slot = slot + 1;
@@ -60,14 +78,20 @@ fn claim_push_slot(slots: PushSlots, fd: Int) -> Int {
     return -1;
 }
 
-// Opens the stream on `fd`, in the slot held for it: the response head,
-// then the slot is ready for events. A browser that stops reading makes
-// a write fail within a second rather than hold the watcher. A stream
-// whose head could not be written frees its slot.
-fn open_push_stream(slots: PushSlots, slot: Int, fd: Int) {
-    std::io::tcp::set_recv_timeout(fd, 0ms) or discard;
-    std::io::tcp::set_send_timeout(fd, 1s) or discard;
-    let st = std::io::tcp::Stream { conn_fd: fd, owns_fd: false };
+// Opens the stream on `fd` (or its TLS session `tls`), in the slot held
+// for it: the response head, then the slot is ready for events. A browser
+// that stops reading makes a write fail within a second rather than hold
+// the watcher. A stream whose head could not be written frees its slot.
+fn open_push_stream(slots: PushSlots, slot: Int, fd: Int, tls: Int) {
+    let e = PushSlot { key: to_string(slot), fd: fd, tls: tls };
+    if tls >= 0 {
+        std::io::tls::set_recv_timeout(tls, 0ms) or discard;
+        std::io::tls::set_send_timeout(tls, 1s) or discard;
+    } else {
+        std::io::tcp::set_recv_timeout(fd, 0ms) or discard;
+        std::io::tcp::set_send_timeout(fd, 1s) or discard;
+    }
+    let st = push_stream(e);
     let mut sent = true;
     st.send(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n",
@@ -75,11 +99,11 @@ fn open_push_stream(slots: PushSlots, slot: Int, fd: Int) {
         sent = false;
     };
     if !sent {
-        slots.set(PushSlot { key: to_string(slot), fd: -1 });
-        std::io::tcp::close_fd(fd);
+        slots.set(PushSlot { key: to_string(slot) });
+        push_close(e);
         return;
     }
-    slots.set(PushSlot { key: to_string(slot), fd: fd, ready: true });
+    slots.set(PushSlot { key: to_string(slot), fd: fd, tls: tls, ready: true });
 }
 
 // The watcher: follows the active project, holds the subscription to its
@@ -117,17 +141,17 @@ locus NervesWatch {
     fn send_all(frame: String) {
         let mut i = 0;
         while i < PUSH_SLOTS {
-            let e = self.slots.get(to_string(i)) or PushSlot { key: to_string(i), fd: -1 };
-            if e.fd >= 0 && e.ready {
-                let st = std::io::tcp::Stream { conn_fd: e.fd, owns_fd: false };
-                st.send(frame) or self.drop_slot(i, e.fd);
+            let e = self.slots.get(to_string(i)) or PushSlot { key: to_string(i) };
+            if push_held(e) && e.ready {
+                let st = push_stream(e);
+                st.send(frame) or self.drop_slot(i, e);
             }
             i = i + 1;
         }
     }
-    fn drop_slot(slot: Int, fd: Int) {
-        self.slots.set(PushSlot { key: to_string(slot), fd: -1 });
-        std::io::tcp::close_fd(fd);
+    fn drop_slot(slot: Int, e: PushSlot) {
+        self.slots.set(PushSlot { key: to_string(slot) });
+        push_close(e);
     }
     // The active project: its root and its organization's token, as the
     // nerves name it (both "" when no project is active).

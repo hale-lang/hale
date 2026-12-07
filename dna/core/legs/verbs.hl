@@ -193,18 +193,22 @@ fn error_json(verb: String, error: String) -> String {
         return std::secret::Credential { vault: self.vault_of(client) }.ready();
     }
     // The issuer's answer to the stub grant for `subject` (`id_token`, `expires_in`), or "".
+    // The habitat's stub over https is verified against the habitat's CA.
     fn mint(issuer: String, client: String, subject: String) -> String {
-        let resp = std::http::post(
-            issuer + "/token",
-            std::bytes::from_string(
+        let u = std::http::parse_url(issuer + "/token") or { return ""; };
+        let resp = std::http::request(std::http::ClientRequest {
+            method: "POST",
+            url: u,
+            headers: "Content-Type: application/x-www-form-urlencoded",
+            body: std::bytes::from_string(
                 "grant_type=urn:hale:dna:stub&sub=" + dna::url_encode(subject) + "&client_id="
                     + dna::url_encode(client)
                     + "&client_secret="
                     + dna::url_encode(
                         std::secret::Credential { vault: self.vault_of(client) }.reveal_text(),
                     )),
-            "application/x-www-form-urlencoded"
-        ) or stub_failed(err);
+            ca_file: dna::habitat_ca_for(issuer),
+        }) or stub_failed(err);
         if resp.status != 200 { return ""; }
         return std::str::from_bytes(resp.body);
     }
@@ -216,13 +220,16 @@ fn stub_failed(e: std::http::HttpError) -> std::http::ClientResponse {
     };
 }
 
-// The issuer the local sign-in is served by: a stub on this machine, the
-// `dna-local` client `dna/face/start.sh` configures.
+// The issuer the local sign-in is served by: a stub on this machine (over
+// plain http, or the habitat's TLS), the `dna-local` client
+// `dna/face/start.sh` configures.
 fn stub_issuer(issuer: String, client: String) -> Bool {
     return client == "dna-local"
         && (
             std::str::starts_with(issuer, "http://127.0.0.1:")
                 || std::str::starts_with(issuer, "http://localhost:")
+                || std::str::starts_with(issuer, "https://127.0.0.1:")
+                || std::str::starts_with(issuer, "https://localhost:")
         );
 }
 

@@ -379,24 +379,85 @@ fn refusal(status: Int, code: String, message: String) -> std::http::Response {
     };
 }
 
+// A connection the face holds: the TLS session over it (`tls` >= 0) when
+// the other end speaks TLS, else its socket (`fd`); both -1 for none.
+type Conn { fd: Int = -1; tls: Int = -1; }
+
+fn conn_open(c: Conn) -> Bool { return c.fd >= 0 || c.tls >= 0; }
+
+// The server at `host:port` dialled, its reads bounded by RELAY_RECV_NS:
+// over TLS, verified against the habitat's CA, when `tls` (the head, whose
+// leaf this face's launch was handed too); plain otherwise (Grafana, on the
+// face's loopback). None (`conn_open` false) when it does not answer.
+fn dial(host: String, port: Int, tls: Bool) -> Conn {
+    if tls {
+        let h = std::io::tls::connect_with(
+            host,
+            port,
+            std::io::tls::Options { ca_file: dna::habitat_ca_path() },
+        ) or - 1;
+        if h < 0 { return Conn { }; }
+        std::io::tls::set_recv_timeout(h, RELAY_RECV_NS * 1ns) or discard;
+        return Conn { tls: h };
+    }
+    let fd = std::io::tcp::connect(host, port) or - 1;
+    if fd < 0 { return Conn { }; }
+    let armed = std::io::tcp::__set_recv_timeout_ns(fd, RELAY_RECV_NS);
+    return Conn { fd: fd };
+}
+
+// One read from `c` into `buf`, as `recv_into` answers: the bytes read, 0
+// at the close, below 0 for a failure or the read's deadline.
+fn conn_read(c: Conn, buf: std::bytes::BytesBuilder) -> Int {
+    if c.tls >= 0 { return std::io::tls::recv_into(c.tls, buf, 65536); }
+    return std::io::tcp::recv_into(c.fd, buf, 65536);
+}
+
+// `c` closed: its session, which closes its socket, or its socket.
+fn conn_close(c: Conn) {
+    if c.tls >= 0 {
+        std::io::tls::close(c.tls);
+    } else if c.fd >= 0 {
+        std::io::tcp::close_fd(c.fd);
+    }
+}
+
+// The browser's connection a request came in on: its TLS session when the
+// face serves TLS, its socket otherwise.
+fn browser(req: std::http::Request) -> Conn {
+    return Conn { fd: req.conn_fd, tls: req.conn_tls };
+}
+
+// Whether the face has the browser's connection to write: a request a
+// Server handed it, over TLS or not.
+fn has_browser(req: std::http::Request) -> Bool { return conn_open(browser(req)); }
+
+// `b` written to `c`; false when it could not be.
+fn conn_write(c: Conn, b: Bytes) -> Bool {
+    let mut ok = true;
+    std::io::tcp::Stream { conn_fd: c.fd, tls: c.tls, owns_fd: false }.send_bytes(b) or {
+        ok = false;
+    };
+    return ok;
+}
+
 // One whole exchange with the head: `text` sent, the answer read to the
 // close and parsed to its status, head lines and body.
 fn buffered(head_port: Int, text: String) -> Answer {
-    let fd = std::io::tcp::connect(dna::listen_dial_host(), head_port) or - 1;
-    if fd < 0 { return Answer { }; }
-    let armed = std::io::tcp::__set_recv_timeout_ns(fd, RELAY_RECV_NS);
-    let up = std::io::tcp::Stream { conn_fd: fd };
-    up.send(text) or discard;
+    let c = dial(dna::listen_dial_host(), head_port, dna::head_serves_tls());
+    if !conn_open(c) { return Answer { }; }
+    conn_write(c, std::bytes::from_string(text));
     let got = std::bytes::BytesBuilder { };
     let mut total = 0;
     let mut reading = true;
     while reading {
-        let n = std::io::tcp::recv_into(fd, got, 65536);
+        let n = conn_read(c, got);
         if n <= 0 { reading = false; } else {
             total = total + n;
             if total > BUFFER_LIMIT { reading = false; }
         }
     }
+    conn_close(c);
     let raw = got.finish() or b"";
     let all = std::str::from_bytes(raw);
     let split = std::str::index_of(all, "\r\n\r\n");
@@ -414,14 +475,12 @@ fn buffered(head_port: Int, text: String) -> Answer {
 // One read from the head, written to the browser: the bytes moved, 0 at
 // the head's close, a deadline or a browser that went away. A fn of its
 // own, so a long stream's scratch is released with every chunk.
-fn pump(from: Int, to: Int, buf: std::bytes::BytesBuilder) -> Int {
+fn pump(from: Conn, to: Conn, buf: std::bytes::BytesBuilder) -> Int {
     buf.clear();
-    let n = std::io::tcp::recv_into(from, buf, 65536);
+    let n = conn_read(from, buf);
     if n <= 0 { return 0; }
     let chunk = buf.snapshot() or b"";
-    let mut ok = true;
-    std::io::tcp::send_fd(to, chunk) or { ok = false; };
-    if !ok { return 0; }
+    if !conn_write(to, chunk) { return 0; }
     return n;
 }
 
@@ -434,15 +493,16 @@ locus Face {
     // `raw` written to the browser's connection as it is, and the
     // connection closed.
     fn hand_over(req: std::http::Request, raw: Bytes) -> std::http::Response {
-        if req.conn_fd < 0 {
+        if !has_browser(req) {
             return refusal(
                 500,
                 "internal",
                 "an answer is written to its connection, and this request has none",
             );
         }
-        std::io::tcp::send_fd(req.conn_fd, raw) or discard;
-        std::io::tcp::close_fd(req.conn_fd);
+        let to = browser(req);
+        conn_write(to, raw);
+        conn_close(to);
         return std::http::Response { status: 200, body: "", takeover_raw: true };
     }
 
@@ -453,47 +513,54 @@ locus Face {
             req,
             dna::listen_dial_host(),
             self.head_port,
+            dna::head_serves_tls(),
             head_request(req, self.head_port),
             "the head",
         );
     }
 
-    // `text` sent to `host:port` for `req`, and its answer relayed to the
-    // browser chunk by chunk until either closes. `who` names the server
-    // in a refusal.
+    // `text` sent to `host:port` (over TLS when `tls`) for `req`, and its
+    // answer relayed to the browser chunk by chunk until either closes.
+    // `who` names the server in a refusal.
     fn relay_to(
         req: std::http::Request,
         host: String,
         port: Int,
+        tls: Bool,
         text: String,
         who: String
     ) -> std::http::Response {
-        if req.conn_fd < 0 {
+        if !has_browser(req) {
             return refusal(
                 500,
                 "internal",
                 "an answer is written to its connection, and this request has none",
             );
         }
-        let fd = std::io::tcp::connect(host, port) or - 1;
-        if fd < 0 {
+        let up = dial(host, port, tls);
+        if !conn_open(up) {
             return refusal(502, "head_unreachable", who + " does not answer on the loopback");
         }
-        let armed = std::io::tcp::__set_recv_timeout_ns(fd, RELAY_RECV_NS);
-        std::io::tcp::set_send_timeout(req.conn_fd, 10s) or discard;
-        let up = std::io::tcp::Stream { conn_fd: fd };
-        let mut sent = true;
-        up.send(text) or { sent = false; };
-        if !sent { return refusal(502, "head_unreachable", who + " did not take the request"); }
+        let to = browser(req);
+        if to.tls >= 0 {
+            std::io::tls::set_send_timeout(to.tls, 10s) or discard;
+        } else {
+            std::io::tcp::set_send_timeout(to.fd, 10s) or discard;
+        }
+        if !conn_write(up, std::bytes::from_string(text)) {
+            conn_close(up);
+            return refusal(502, "head_unreachable", who + " did not take the request");
+        }
         let buf = std::bytes::BytesBuilder { };
         let mut wrote = false;
         let mut live = true;
         while live {
-            let moved = pump(fd, req.conn_fd, buf);
+            let moved = pump(up, to, buf);
             if moved > 0 { wrote = true; } else { live = false; }
         }
+        conn_close(up);
         if !wrote { return refusal(502, "head_unreachable", who + " closed without an answer"); }
-        std::io::tcp::close_fd(req.conn_fd);
+        conn_close(to);
         return std::http::Response { status: 200, body: "", takeover_raw: true };
     }
 
@@ -593,6 +660,7 @@ locus Face {
             req,
             "127.0.0.1",
             port,
+            false,
             grafana_request(req, header, person),
             "Grafana",
         );
@@ -642,13 +710,16 @@ locus Face {
 
 // The F.3 rule: the loaded assets reach the server literal through a
 // parameter, never from a `let` in the same scope.
-fn serve_face(port: Int, web: assets::WebAssets, head_port: Int) {
+// `tls` is the head's leaf (`dna::head_tls_options`), or none: plaintext.
+fn serve_face(port: Int, web: assets::WebAssets, head_port: Int, tls: std::io::tls::ServerOptions) {
     FaceMain {
         srv: std::http::Server {
             host: dna::listen_host(),
             port: port,
-            ready_signal: "hale dna face: http://127.0.0.1:" + to_string(port) + "/",
+            ready_signal: "hale dna face: " + dna::head_scheme() + "://127.0.0.1:" + to_string(port)
+                + "/",
             handler: Face { web: web, head_port: head_port },
+            tls: tls,
         },
     };
 }
@@ -695,5 +766,5 @@ fn main() {
         eprintln("hale dna face: " + web.error + "; refusing to start");
         std::process::exit(2);
     }
-    serve_face(port, web, head_port);
+    serve_face(port, web, head_port, dna::head_tls_options());
 }
