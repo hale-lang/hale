@@ -1633,8 +1633,8 @@ says `during`:
 | `requireEndpoint p g t` | a locus of `g` is at that end of `t` | `witness l` | `l ∈ g ∧ l` at that end |
 | `count p t ⋈ n` | the distinct loci at that end of `t`, compared | `rows loci` | the enumeration equals the model's and compares |
 | `coverKeys t lo hi g` | every key in `lo..=hi` has exactly one recipient instance in `g` (`key_routing::recipients`'s rule: unfiltered, then listed, then fallback when no filter of any registration takes the key) | — | each key's recipients, computed from the registrations, number one |
-| `noSilentLoss t` | `t`'s route neither swallows, sheds nor discards | — | the route's row |
-| `noSilentLossGroup g` | the same over every route of `g`: a topic a locus of `g` publishes or subscribes, or a function of `g` publishes (`routesOf`) | — | the routes' rows |
+| `noSilentLoss t` | `t`'s route is stated and neither swallows, sheds nor discards | — | the route's row exists and is lossless |
+| `noSilentLossGroup g` | `g` has a route, and every route of `g` (a topic a locus of `g` publishes or subscribes, or a function of `g` publishes: `routesOf`) is stated and lossless | — | the routes' rows exist and are lossless. The emitter compares `route_loss::group_routes`'s wire subjects with the stated routes first: a route that is a literal wire subject no topic declares has no row at topic grain, and the row is `not_emitted` rather than proved over the routes that exist |
 | `requireSealed g` | every locus of `g` is in `sealed` | — | the group's loci |
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
@@ -1733,13 +1733,17 @@ as its hypothesis.
 
 ### The lowering round-trip
 
-The claim a package states is spelled back as a Hale law from the model
-indices it names and their entities' display names
-(`hale_model::claim_form`, the one spelling of every form), and compared
-with the law row's own stated form (`ClaimRow::claims_form`). A row
-whose two spellings differ is `not_emitted` with both, under the reason
-`lowering round-trip`: the lowering picked an operand the row does not
-name, and no theorem is written about it. This is the first step of
+The operands a package states — the indices the lowering serializes into
+`Claims.lean`, never the law row read again — are spelled back as a Hale
+law through the display tables they index (`hale_model::claim_form`, the
+one spelling of every form) and compared with the law row's own stated
+form (`ClaimRow::claims_form`). An index no table entry resolves (an
+atom past the atom table, a group the model lacks), or a spelling that
+differs, is `not_emitted` under the reason `lowering round-trip`: the
+lowering picked an operand the row does not name, and no theorem is
+written about it. Every class a law names (`require attributed(all C)`,
+`effects(C)`) has an atom of its own in the table, so two claims over two
+classes are never one proposition. This is the first step of
 proving the pipeline (RFC #2332 P6): it takes the emitter's operand
 resolution out of what is trusted, leaving the derivation and the
 projection of its rows.

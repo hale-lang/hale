@@ -72,11 +72,11 @@ inductive Claim where
   /-- `cover keys(topic T in LO..=HI): delivered_to(exactly_one G)`: every
   key of the interval reaches exactly one registration of `group`. -/
   | coverKeys (topic : Topic) (lo hi : Nat) (group : Group)
-  /-- `require no_silent_loss(topic T)`: no boundary on the topic's route
-  loses a message without telling someone. -/
+  /-- `require no_silent_loss(topic T)`: the topic's route is stated and
+  no boundary on it loses a message without telling someone. -/
   | noSilentLoss (topic : Topic)
-  /-- `require no_silent_loss(all G)`: the same over every route a member
-  of the group publishes or subscribes. -/
+  /-- `require no_silent_loss(all G)`: the group has a route, and every
+  route a member publishes or subscribes is stated and lossless. -/
   | noSilentLossGroup (group : Group)
   /-- `require sealed(all G)`: every locus of the group is declared
   `@sealed`. -/
@@ -235,9 +235,9 @@ def Claim.holds (m : Model) : Claim → Prop
   | .coverKeys t lo hi g =>
       ∀ k ∈ keysIn lo hi, (m.recipients t g k).length = 1
   | .noSilentLoss t =>
-      ∀ r ∈ m.routes, r.topic = t → r.lossless = true
+      ∃ r ∈ m.routes, r.topic = t ∧ r.lossless = true
   | .noSilentLossGroup g =>
-      ∀ t ∈ m.routesOf g, ∀ r ∈ m.routes, r.topic = t → r.lossless = true
+      m.routesOf g ≠ [] ∧ ∀ t ∈ m.routesOf g, ∃ r ∈ m.routes, r.topic = t ∧ r.lossless = true
   | .requireSealed g =>
       ∀ l ∈ m.groupLoci g, l ∈ m.sealed
   | .requireAttributed c =>

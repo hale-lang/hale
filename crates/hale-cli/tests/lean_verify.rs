@@ -238,6 +238,80 @@ fn a_toolchain_change_leaves_the_emission_fresh_and_only_the_program_binding_mov
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A program written for one test, beside the pilot so it imports nothing.
+fn program(dir: &Path, name: &str, text: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, text).expect("write the program");
+    path
+}
+
+#[test]
+fn two_attribution_claims_over_two_classes_are_two_propositions() {
+    // `require attributed(all time)` and `require attributed(all entropy)`
+    // over a program that performs neither: both hold, and each theorem
+    // must name its own class. An unused class once got the id past the
+    // atom table's end — the same id for both — and Lean checked one
+    // proposition twice. The classes a law names enter the atom table.
+    let dir = scratch("attributed");
+    let prog = program(
+        &dir,
+        "two.hl",
+        "locus L {\n    params { n: Int = 0; }\n    fn f() -> Int { return 1; }\n}\nmain locus App {\n    params { l: L = L { }; }\n    claims {\n        t: require attributed(all time);\n        e: require attributed(all entropy);\n    }\n    run() { self.l.f(); }\n}\nfn main() { App { }; }\n",
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("2 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    let atoms: Vec<&str> = m["atoms"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    assert!(atoms.contains(&"time") && atoms.contains(&"entropy"), "the law's classes are in the atom table: {atoms:?}");
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    let time = atoms.iter().position(|a| *a == "time").unwrap();
+    let entropy = atoms.iter().position(|a| *a == "entropy").unwrap();
+    assert!(claims.contains(&format!(".requireAttributed {}\n", time)), "{claims}");
+    assert!(claims.contains(&format!(".requireAttributed {}\n", entropy)), "{claims}");
+    assert_ne!(time, entropy);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_literal_wire_route_is_not_emitted_rather_than_proved_over_no_route() {
+    // `require no_silent_loss(all readers)` where the reader subscribes a
+    // literal wire subject no topic declares: the judgment judges that
+    // route; the projection's route table is at topic grain and has no row
+    // for it. The row is not emitted, with the reason — a theorem over the
+    // routes that exist would be about fewer routes than the claim. The
+    // same wire as a declared topic is a theorem.
+    let dir = scratch("literal");
+    let literal = program(
+        &dir,
+        "literal.hl",
+        "type Mail { n: Int = 0; }\nlocus Mailbox {\n    params { got: Int = 0; }\n    bus { subscribe \"demo.mail\" as on_mail of type Mail; }\n    fn on_mail(m: Mail) { self.got = m.n; }\n}\nlocus Sender {\n    params { sent: Int = 0; }\n    bus { publish \"demo.mail\"; }\n    fn send() { \"demo.mail\" <- Mail { n: 1 }; self.sent = 1; }\n}\ngroup readers = { Mailbox };\nmain locus App {\n    params { m: Mailbox = Mailbox { }; s: Sender = Sender { }; }\n    claims { heard: require no_silent_loss(all readers); }\n    run() { self.s.send(); }\n}\nfn main() { App { }; }\n",
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", literal.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let m = manifest(&pkg);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 0, "a literal-wire route must not become a theorem: {}", m["theorems"]);
+    let not = m["not_emitted"].as_array().unwrap();
+    assert_eq!(not.len(), 1, "{not:?}");
+    assert_eq!(not[0]["name"], "heard");
+    assert!(not[0]["reason"].as_str().unwrap().contains("literal wire subject"), "{}", not[0]["reason"]);
+    // The named-route control.
+    let named = program(
+        &dir,
+        "named.hl",
+        "type Mail { n: Int = 0; }\ntopic Post { payload: Mail; subject: \"demo.mail\"; }\nlocus Mailbox {\n    params { got: Int = 0; }\n    bus { subscribe Post as on_mail; }\n    fn on_mail(m: Mail) { self.got = m.n; }\n}\nlocus Sender {\n    params { sent: Int = 0; }\n    bus { publish Post; }\n    fn send() { Post <- Mail { n: 1 }; self.sent = 1; }\n}\ngroup readers = { Mailbox };\nmain locus App {\n    params { m: Mailbox = Mailbox { }; s: Sender = Sender { }; }\n    claims { heard: require no_silent_loss(all readers); }\n    run() { self.s.send(); }\n}\nfn main() { App { }; }\n",
+    );
+    let pkg2 = dir.join("pkg2");
+    let (code, out, err) = run(&["verify", named.to_str().unwrap(), "--lean", pkg2.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("1 theorem(s)"), "{out}");
+    let model = std::fs::read_to_string(pkg2.join("Model.lean")).unwrap();
+    assert!(model.contains("routes_0"), "the named route has a row:\n{model}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_package_of_another_program_is_refused() {
     // A package states a judgment of ONE program. Emitted from the pilot,

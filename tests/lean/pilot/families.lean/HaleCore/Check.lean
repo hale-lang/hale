@@ -66,9 +66,9 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
   | .coverKeys t lo hi g, .none =>
       (keysIn lo hi).all (fun k => (m.recipients t g k).length == 1)
   | .noSilentLoss t, .none =>
-      m.routes.all (fun r => r.topic != t || r.lossless)
+      m.routes.any (fun r => r.topic == t && r.lossless)
   | .noSilentLossGroup g, .none =>
-      (m.routesOf g).all (fun t => m.routes.all (fun r => r.topic != t || r.lossless))
+      !(m.routesOf g).isEmpty && (m.routesOf g).all (fun t => m.routes.any (fun r => r.topic == t && r.lossless))
   | .requireSealed g, .none =>
       (m.groupLoci g).all (fun l => m.sealed.contains l)
   | .requireAttributed c, .none =>
@@ -202,20 +202,21 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
   | noSilentLoss t =>
     cases k with
     | none =>
-      simp only [check, List.all_eq_true] at h
-      intro r hr ht
-      have hh := h r hr
-      simp [ht] at hh
-      exact hh
+      simp only [check, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨r, hr, ht, hl⟩ := h
+      exact ⟨r, hr, ht, hl⟩
     | _ => simp [check] at h
   | noSilentLossGroup g =>
     cases k with
     | none =>
-      simp only [check, List.all_eq_true] at h
-      intro t ht r hr hrt
-      have hh := h t ht r hr
-      simp [hrt] at hh
-      exact hh
+      simp only [check, Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq] at h
+      obtain ⟨hne, hall⟩ := h
+      refine ⟨?_, ?_⟩
+      · intro hempty
+        simp [hempty] at hne
+      · intro t ht
+        obtain ⟨r, hr, hrt, hl⟩ := hall t ht
+        exact ⟨r, hr, hrt, hl⟩
     | _ => simp [check] at h
   | requireSealed g =>
     cases k with
