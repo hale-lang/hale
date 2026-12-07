@@ -3629,6 +3629,27 @@ fn main() { App { }; }
     std::fs::create_dir_all(&named_dir).unwrap();
     let artifact = dump_artifact(&named_dir, &named_src);
     assert_eq!(highlighted(&artifact, "quiet"), ["n_App_3a_3arun", "n_Producer_3a_3aemit"]);
+
+    // A group named like a topic: the claim names the GROUP `Unused`, so
+    // the topic `Unused` (no publisher, no subscriber) stays dark. A law
+    // that names a topic as its operand still highlights it.
+    let topic_src = dir.join("topic.hl");
+    let topic = std::fs::read_to_string(&src)
+        .unwrap()
+        .replace("topic Changed { payload: Change; }", "topic Changed { payload: Change; }\ntopic Unused { payload: Change; }")
+        .replace("group guarded = mixed except { readers };", "group Unused = mixed except { readers };")
+        .replace("forbid reaches(guarded, effects(stdio))", "forbid reaches(Unused, effects(stdio))")
+        .replace(
+            "outside_quiet: forbid reaches(outside, effects(stdio));",
+            "outside_quiet: forbid reaches(outside, effects(stdio));\n        published: require publishes(some producers, topic Changed);",
+        )
+        .replace("group mixed = { Inbox, Producer };", "group mixed = { Inbox, Producer };\ngroup producers = { Producer };");
+    std::fs::write(&topic_src, topic).unwrap();
+    let topic_dir = dir.join("topic");
+    std::fs::create_dir_all(&topic_dir).unwrap();
+    let artifact = dump_artifact(&topic_dir, &topic_src);
+    assert_eq!(highlighted(&artifact, "quiet"), ["n_Producer_3a_3aemit"], "the topic `Unused` is no operand");
+    assert_eq!(highlighted(&artifact, "published"), ["n_Producer_3a_3aemit", "t_Changed"], "a topic operand highlights");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
