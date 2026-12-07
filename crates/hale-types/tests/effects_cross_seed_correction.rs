@@ -398,8 +398,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        2048,
-        2048,
+        2062,
+        2062,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -467,8 +467,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        607,
-        615,
+        608,
+        616,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
