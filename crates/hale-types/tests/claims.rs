@@ -1517,3 +1517,48 @@ fn a_role_excluded_through_a_group_stays_out_beside_its_kept_locus() {
         "{ds:?}"
     );
 }
+
+/// Round 4: `only edges` reads a difference's destination after its
+/// exclusions. The reader's `Inbox::receive` is subtracted through
+/// `readers`; `Inbox` stays a member (its `peek` is still executable),
+/// but the subtracted handler is no edge into `guarded`. The same law
+/// into `mixed`, which keeps it, bites.
+const ONLY_EDGES_DIFFERENCE: &str = r#"
+role reader;
+type Change { what: String; }
+type Query { n: Int; }
+topic Changed { payload: Change; }
+locus Producer {
+    bus { publish Changed; }
+    fn emit() { Changed <- Change { what: "x" }; }
+}
+locus Inbox {
+    bus { subscribe Changed as receive; }
+    params { n: Int = 0; }
+    fn receive(c: Change) { self.n = self.n + 1; }
+    fn peek(q: Query) -> Int { return self.n; }
+}
+api Reads { rpc Inbox::receive requires: [reader]; }
+group producers = { Producer };
+group mixed = { Inbox, role reader };
+group readers = { role reader };
+group guarded = mixed except { readers };
+main locus App {
+    params { p: Producer = Producer { }; i: Inbox = Inbox { }; }
+    claims { c: only edges producers -> guarded { }; }
+    run() { self.p.emit(); }
+}
+fn main() { App { }; }
+"#;
+
+#[test]
+fn only_edges_reads_a_difference_s_destination_after_its_exclusions() {
+    let ds = diags(ONLY_EDGES_DIFFERENCE);
+    assert!(ds.is_empty(), "`Inbox::receive` is excluded from `guarded`: {ds:?}");
+    let ds = diags(&ONLY_EDGES_DIFFERENCE.replace("producers -> guarded", "producers -> mixed"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `c` violated: un-granted edge `Producer::emit`")
+            && m.contains("`Inbox::receive`")),
+        "{ds:?}"
+    );
+}

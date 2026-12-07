@@ -1120,6 +1120,40 @@ pub fn project_law_rows(
                     .collect()
             })
             .unwrap_or_default();
+        // A law over a group law selection refused (a member that did
+        // not resolve, a duplicate name, a vacuous group, a difference
+        // over a refused base or exclusion) is `invalid` with no
+        // judgment of its own: the judgment emits nothing at the
+        // refusal, since selection owns the message. The row retains
+        // the refusal as its explanation, so the artifact never asserts
+        // a bare `invalid`.
+        let mut row_evidence = row_evidence;
+        if verdict == crate::verdict::Verdict::Invalid && row_evidence.is_empty() {
+            for g in row.law.group_refs() {
+                let Some(status) = table.group_selection.get(&g.name.raw) else { continue };
+                if status.is_judgable() {
+                    continue;
+                }
+                let at = match table.provenance.records.get(g.provenance.index()) {
+                    Some(hale_model::Provenance::Source { source, span }) => table
+                        .provenance
+                        .sources
+                        .get(source.index())
+                        .map(|su| (su.path.clone(), span.0, span.1)),
+                    _ => None,
+                };
+                row_evidence.push((
+                    format!(
+                        "claim `{}`: group `{}` was refused by law selection ({}); its \
+                         declaration's diagnostic says why, and no verdict is reached over it",
+                        row.name,
+                        g.name.display,
+                        status.as_str()
+                    ),
+                    at,
+                ));
+            }
+        }
         law.push(ProjectedLawRow {
             ordinal: row.ordinal,
             name: row.name.clone(),

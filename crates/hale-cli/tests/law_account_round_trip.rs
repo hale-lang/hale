@@ -55,10 +55,6 @@ use hale_model::VerdictIr;
 /// Each is a disagreement between the two that predates this test,
 /// and each cell is asserted to FAIL so a fix has to remove it:
 ///
-/// * law selection refuses a group (an unknown member, an unannounced
-///   empty group, …): the row judges `invalid` and its explanation is
-///   the table's selection issue in `law.issues`, which admission does
-///   not accept as the row's — it wants the row to retain it;
 /// * a certificate row whose subject is analyzed but which the
 ///   engines produced no certificate for (an undeclared `@budget`
 ///   class): the judgment writes it with no certificates, and
@@ -66,12 +62,6 @@ use hale_model::VerdictIr;
 ///   function inside a `module { }` nothing called was the second such
 ///   program until F.57 removed the declaration.)
 const KNOWN_OPEN: &[(&str, &str, usize)] = &[
-    (
-        "crates/hale-cli/tests/law_selection_reaches_the_artifact.rs",
-        "asserts `invalid` with neither a decodable invalidity nor its \
-         judgment's explanation",
-        6,
-    ),
     (
         "crates/hale-types/tests/judgment_certificates.rs",
         "carries 0 certificates, its law generates 1",

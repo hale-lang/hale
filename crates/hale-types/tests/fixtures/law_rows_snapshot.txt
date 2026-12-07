@@ -121,6 +121,7 @@ crates/hale-types/tests/claims.rs#3	read_only	forbid reaches(quote_api, effects(
 crates/hale-types/tests/claims.rs#33	over_b	forbid reaches(b, effects(stdio))	Invalid	None
 crates/hale-types/tests/claims.rs#33	over_c	forbid reaches(c, effects(stdio))	Invalid	None
 crates/hale-types/tests/claims.rs#35	guarded_clean	forbid reaches(guarded, sinks)	Invalid	None
+crates/hale-types/tests/claims.rs#36	c	only edges producers -> guarded {  }	Holds	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
 crates/hale-types/tests/claims_bound_adapter.rs#0	c0	forbid reaches(ponger, bad)	Holds	None

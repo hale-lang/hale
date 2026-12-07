@@ -2194,6 +2194,10 @@ pub fn judge_only_edges(
         let dst_fn_set: BTreeSet<FunctionId> =
             dst_fns_v.iter().copied().collect();
         let dst_loci = group_loci(dst_gid);
+        // F.69: a difference's excluded functions are out of the
+        // destination though their locus stays a member (the locus
+        // grain still reads it).
+        let dst_excluded = model.group_excluded_fns(dst_gid);
         // The grant set: first-segment topic spellings as written.
         let granted: BTreeSet<&str> = grants
             .iter()
@@ -2457,8 +2461,9 @@ pub fn judge_only_edges(
                     let Some(hl) = locus_of.get(&handler) else {
                         continue;
                     };
-                    if !dst_loci.contains(hl)
-                        && !dst_fn_set.contains(&handler)
+                    if (!dst_loci.contains(hl)
+                        && !dst_fn_set.contains(&handler))
+                        || dst_excluded.contains(&handler)
                     {
                         continue;
                     }
@@ -2525,8 +2530,9 @@ pub fn judge_only_edges(
                 // at its `send` (GH #2256): an edge into the destination
                 // when the adapter is one of its loci.
                 for send in model.analyses.bound_sends_for(pwire, main) {
-                    let in_dst = locus_of.get(&send).is_some_and(|l| dst_loci.contains(l))
-                        || dst_fn_set.contains(&send);
+                    let in_dst = (locus_of.get(&send).is_some_and(|l| dst_loci.contains(l))
+                        || dst_fn_set.contains(&send))
+                        && !dst_excluded.contains(&send);
                     if !in_dst || granted.contains(written.as_str()) {
                         continue;
                     }

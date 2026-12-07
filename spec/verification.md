@@ -172,7 +172,8 @@ main locus Org {
   also holds their locus, leave the difference's function set while the
   locus stays a member at the locus grain: every expansion of a group
   to its functions takes a difference's excluded functions out again,
-  so a kept locus never puts them back. An
+  so a kept locus never puts them back (an `only edges` destination
+  included). An
   exclusion group whose own selection is refused (a member that does
   not resolve, a duplicate, an empty group) leaves the difference
   undefined, so the difference is refused and no law over it is
@@ -949,7 +950,12 @@ fingerprint covers `{issues, rows}`) and in the document verdict
 (a non-empty account is `law_failed`), admission validates each
 entry like any diagnostic, and the duplicate-name case is
 recomputed from the rows themselves — no claim error disappears
-between checking and artifact projection. The evidence engine's
+between checking and artifact projection. A row judged `invalid`
+because law selection refused one of its groups (a member that did
+not resolve, a duplicate or vacuous group, a set difference over a
+refused base or exclusion) retains the refusal as its row evidence —
+the group, its selection status and the operand's location — so
+admission never meets a bare `invalid`. The evidence engine's
 `ANALYSIS_SEMANTICS_VERSION` is 8. It moves whenever the
 producer's RESULTS move, because `validate` compares digests and
 never the implementation: v3 was round 8's synthetic

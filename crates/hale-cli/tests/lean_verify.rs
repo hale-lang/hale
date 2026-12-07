@@ -665,6 +665,28 @@ fn a_role_excluded_through_a_group_beside_its_kept_locus_is_proved() {
 }
 
 #[test]
+fn only_edges_into_a_difference_is_proved_over_its_kept_members() {
+    // F.69 review: `only edges producers -> guarded { }` where `guarded`
+    // subtracts the reader's `Inbox::receive` through `readers`, keeping
+    // the `Inbox` locus. The excluded subscriber is no edge into the
+    // destination: the claim holds, and Lean proves it.
+    let dir = scratch("only_edges_difference");
+    let prog = program(&dir, "oe.hl", "role reader;\ntype Change { what: String; }\ntype Query { n: Int; }\ntopic Changed { payload: Change; }\nlocus Producer {\n    bus { publish Changed; }\n    fn emit() { Changed <- Change { what: \"x\" }; }\n}\nlocus Inbox {\n    bus { subscribe Changed as receive; }\n    params { n: Int = 0; }\n    fn receive(c: Change) { self.n = self.n + 1; }\n    fn peek(q: Query) -> Int { return self.n; }\n}\napi Reads { rpc Inbox::receive requires: [reader]; }\ngroup producers = { Producer };\ngroup mixed = { Inbox, role reader };\ngroup readers = { role reader };\ngroup guarded = mixed except { readers };\nmain locus App {\n    params { p: Producer = Producer { }; i: Inbox = Inbox { }; }\n    claims { c: only edges producers -> guarded { }; }\n    run() { self.p.emit(); }\n}\nfn main() { App { }; }\n");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    assert!(claims.contains(".onlyEdges"), "{claims}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "Lean refused the package:\n{out}\n{err}");
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_families_pilot_emits_a_theorem_per_claim_and_lean_checks_them() {
     // `families.hl`: `require sealed`, `require attributed`, `require
     // separate_domains`, `cover topic in seed`, `forbid reaches … during`,
