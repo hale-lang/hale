@@ -1144,3 +1144,60 @@ fn a_member_list_is_not_a_difference_s_base() {
         "the refusal says what to write instead: {err:?}"
     );
 }
+
+// ===================== inline differences (F.69, GH #2223) =========
+
+/// The difference written where the operand goes: the parser declares
+/// the group and the operand names it, so the law reads the same as the
+/// declared form — and bites the same way.
+const INLINE: &str = r#"
+    fn print_token() { println("token"); }
+    fn serve() { SERVE }
+    group cli_commands = { print_token };
+    main locus App {
+        claims {
+            quiet: forbid reaches(program except { cli_commands, main }, effects(stdio));
+        }
+    }
+    fn main() { App { }; serve(); print_token(); }
+"#;
+
+#[test]
+fn an_inline_difference_reads_as_the_declared_one() {
+    let ds = diags(&INLINE.replace("SERVE", "let n = 1;"));
+    assert!(
+        !ds.iter().any(|m| m.contains("violated") || m.contains("overlaps") || m.contains("except@")),
+        "an inline `program except {{ … }}` holds and never leaks its name: {:?}",
+        ds
+    );
+    let ds = diags(&INLINE.replace("SERVE", "println(\"serving\");"));
+    let hit = ds
+        .iter()
+        .find(|m| m.contains("claim `quiet` violated"))
+        .unwrap_or_else(|| panic!("a kept member's print must violate: {:?}", ds));
+    assert!(hit.contains("serve"), "the witness names the kept member: {hit}");
+}
+
+/// An inline exclusion the base lacks is refused at the operand, with the
+/// set spelled as written.
+#[test]
+fn an_inline_exclusion_the_base_lacks_is_refused_as_written() {
+    let src = r#"
+        fn serve() { let n = 1; }
+        fn other() { let n = 2; }
+        group narrow = { serve };
+        main locus App {
+            claims {
+                odd: require sealed(all narrow except { other });
+            }
+        }
+        fn main() { App { }; serve(); other(); }
+    "#;
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|m| m.contains("narrow except { other }") && m.contains("never a no-op")),
+        "the refusal spells the inline set as written: {:?}",
+        ds
+    );
+    assert!(!ds.iter().any(|m| m.contains("except@")), "the synthesized name never shows: {:?}", ds);
+}

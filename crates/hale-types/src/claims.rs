@@ -582,6 +582,15 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
     fn take<'p>(entries: &'p [ClaimDecl], out: &mut BTreeSet<&'p str>) {
         for c in entries {
             for g in c.form.group_operands() {
+                // An inline difference (`program except { … }` in operand
+                // position) is a declaration the parser already appended
+                // to the program; only the base it names is implicit.
+                if hale_syntax::ast::is_inline_difference_name(&g.name) {
+                    if hale_syntax::ast::inline_difference_display(&g.name).starts_with(PROGRAM_GROUP) {
+                        out.insert(PROGRAM_GROUP);
+                    }
+                    continue;
+                }
                 if is_implicit_group_name(&g.name) {
                     out.insert(g.name.as_str());
                 }
@@ -1445,7 +1454,9 @@ fn claims_report_inner(
     // The result is judged for vacuity like any group.
     for g in differences {
         use hale_syntax::ast::GroupBase;
-        let gname = &g.name.name;
+        // An inline difference's row is named by the parser; its
+        // diagnostics spell the set as the author wrote it.
+        let gname = &hale_syntax::ast::inline_difference_display(&g.name.name).to_string();
         let mut failed = false;
         let refuse = |span: hale_syntax::Span, msg: String, failed: &mut bool, diags: &mut Vec<Diag>| {
             diags.push(Diag::ty(span, msg));
@@ -1517,9 +1528,9 @@ fn claims_report_inner(
             }
         };
         let Some((base_name, mut loci, mut free_fns)) = base else {
-            group_selection.insert(gname.clone(), GroupSelection::SelectorFailed);
+            group_selection.insert(g.name.name.clone(), GroupSelection::SelectorFailed);
             groups.insert(
-                gname.clone(),
+                g.name.name.clone(),
                 ResolvedGroup {
                     decl_count: 0,
                     may_be_empty: g.may_be_empty,
@@ -1675,8 +1686,8 @@ fn claims_report_inner(
         } else {
             GroupSelection::Resolved
         };
-        group_selection.insert(gname.clone(), status);
-        groups.insert(gname.clone(), rg);
+        group_selection.insert(g.name.name.clone(), status);
+        groups.insert(g.name.name.clone(), rg);
     }
 
     // Each operand naming a stdlib module: the module must exist, and

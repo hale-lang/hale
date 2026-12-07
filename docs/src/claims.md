@@ -204,6 +204,15 @@ The rules keep a difference from silently widening the law that reads it:
 
 This is the form GH #2223 asked for. `forbid reaches(program, effects(stdio)) avoiding cli_commands` is refused because the gate overlaps the source (a masked source drops roots), where `forbid reaches(server_path, effects(stdio))` says exactly what was meant and bites when any kept member prints.
 
+A difference may also be written inline, wherever a claim form takes a group:
+
+```hale,fragment
+quiet:      forbid reaches(program except { cli_commands, main }, effects(stdio));
+books_kept: require subscribes(some listeners except { Audit }, topic Orders);
+```
+
+The parser declares the inline set as a group of the program (one per distinct spelling) and the operand names it, so it behaves exactly as the declared form — the same rules, the same rows in the model, the same `groupDefs` theorem — and its diagnostics spell the set as written.
+
 In the generated Lean package (see [Claims as Theorems](./claims-as-theorems.md)), a difference is a `groupDefs` row and the package proves `groups_defined` — the stated members are the base's less the exclusions — before any claim over the group is read.
 
 ### Function-Grained Projection and Compile-Time Guards

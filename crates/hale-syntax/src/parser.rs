@@ -190,6 +190,11 @@ struct Parser {
     /// `fail` lexes and parses as an ordinary identifier (so
     /// `let fail = 0;` outside a fallible body stays admissible).
     in_fallible_body: bool,
+    /// F.69 (GH #2223): the group declarations this parse synthesized
+    /// for differences written inline in claim operands
+    /// (`forbid reaches(program except { cli }, …)`), appended to the
+    /// program's items when the parse ends. One per distinct spelling.
+    synth_groups: Vec<GroupDecl>,
     /// GH #725: reserved words this parse has already reported as a
     /// name. A word written where a name belongs is ONE authoring
     /// mistake, but it is read back at every use site (`self.epoch`,
@@ -221,6 +226,7 @@ impl Parser {
             effect_defs: Vec::new(),
             domains: Vec::new(),
             in_fallible_body: false,
+            synth_groups: Vec::new(),
             reserved_as_name: Vec::new(),
             builtin_named_as_fn: Vec::new(),
         }
@@ -736,6 +742,13 @@ impl Parser {
                     self.recover_to_top_level();
                 }
             }
+        }
+
+        // F.69 (GH #2223): the differences claim operands wrote inline
+        // become group declarations of this program, after the authored
+        // items so their spans never reorder anything an author wrote.
+        for g in std::mem::take(&mut self.synth_groups) {
+            items.push(TopDecl::Group(g));
         }
 
         let end = self.peek_token().span.end;
@@ -2200,6 +2213,59 @@ impl Parser {
         })
     }
 
+    /// A group operand of a claim form (`what`, for the diagnostic): a
+    /// group name, or — F.69 (GH #2223) — a difference written inline,
+    /// `program except { … }` / `NAME except { … }`. An inline difference
+    /// is declared as a group of this program (`synth_groups`, one per
+    /// distinct spelling) and the operand names it, so every later stage
+    /// reads one group kind; the name is unspeakable in source and
+    /// carries the spelling for diagnostics
+    /// (`ast::inline_difference_name`).
+    fn parse_group_operand(&mut self, what: &str) -> Result<Ident, Diag> {
+        let head = self.expect_ident(what)?;
+        if !matches!(self.peek(), TokenKind::Ident(s) if s == "except") {
+            return Ok(head);
+        }
+        let except_tok = self.peek_token().clone();
+        self.bump(); // `except`
+        if !matches!(self.peek(), TokenKind::LBrace) {
+            return Err(Diag::parse(
+                self.peek_token().span,
+                "expected `{` after `except`: the exclusions are a member \
+                 list (`program except { cli, main }`)",
+            ));
+        }
+        let except = self.parse_group_member_list()?;
+        if except.is_empty() {
+            return Err(Diag::parse(
+                except_tok.span,
+                "`except { }` excludes nothing; drop it or name what the \
+                 set leaves out",
+            ));
+        }
+        let end = except.last().map(|m| m.span).unwrap_or(except_tok.span);
+        let span = head.span.merge(end);
+        let name = inline_difference_name(&head.name, &except);
+        if !self.synth_groups.iter().any(|g| g.name.name == name) {
+            let base = if head.name == PROGRAM_GROUP {
+                GroupBase::Program
+            } else {
+                GroupBase::Group(head.clone())
+            };
+            self.synth_groups.push(GroupDecl {
+                name: Ident::new(name.clone(), span),
+                members: Vec::new(),
+                base,
+                except,
+                may_be_empty: false,
+                span,
+                id: NodeId::NONE,
+                doc: Doc::NONE,
+            });
+        }
+        Ok(Ident::new(name, span))
+    }
+
     /// `{ member, … }` of a group declaration or its `except`.
     fn parse_group_member_list(&mut self) -> Result<Vec<GroupMember>, Diag> {
         self.expect(TokenKind::LBrace, "{")?;
@@ -2524,7 +2590,7 @@ impl Parser {
                         avoiding = Some(Ident::new(m.display(), m.span));
                     } else {
                         avoiding = Some(
-                            self.expect_ident("group name after `avoiding`")?,
+                            self.parse_group_operand("group name after `avoiding`")?,
                         );
                     }
                 }
@@ -2556,9 +2622,9 @@ impl Parser {
                 ));
             }
         }
-        let src = self.expect_ident("source group name")?;
+        let src = self.parse_group_operand("source group name")?;
         self.expect(TokenKind::Arrow, "->")?;
-        let dst = self.expect_ident("target group name")?;
+        let dst = self.parse_group_operand("target group name")?;
         self.expect(TokenKind::LBrace, "{")?;
         let mut grants = Vec::new();
         while !matches!(self.peek(), TokenKind::RBrace) {
@@ -2657,7 +2723,7 @@ impl Parser {
                 ));
             }
         }
-        let from = self.expect_ident("group name after `from`")?;
+        let from = self.parse_group_operand("group name after `from`")?;
         Ok(ClaimForm::Bound {
             class,
             class_name,
@@ -2686,7 +2752,7 @@ impl Parser {
                     ));
                 }
                 parser.bump();
-                parser.expect_ident("group name")
+                parser.parse_group_operand("group name")
             };
             let left = group(self)?;
             self.expect(TokenKind::Comma, ",")?;
@@ -2719,7 +2785,7 @@ impl Parser {
                     ));
                 }
             }
-            let group = self.expect_ident("group name")?;
+            let group = self.parse_group_operand("group name")?;
             self.expect(TokenKind::RParen, ")")?;
             return Ok(ClaimForm::RequireSealed { group });
         }
@@ -2762,7 +2828,7 @@ impl Parser {
             match &q.kind {
                 TokenKind::Ident(s) if s == "all" => {
                     self.bump();
-                    let group = self.expect_ident("group name")?;
+                    let group = self.parse_group_operand("group name")?;
                     self.expect(TokenKind::RParen, ")")?;
                     return Ok(ClaimForm::RequireNoSilentLossGroup { group });
                 }
@@ -2816,7 +2882,7 @@ impl Parser {
                 ));
             }
         }
-        let group = self.expect_ident("group name")?;
+        let group = self.parse_group_operand("group name")?;
         self.expect(TokenKind::Comma, ",")?;
         self.expect_contextual("topic")?;
         let topic = self.parse_topic_ref()?;
@@ -2855,7 +2921,7 @@ impl Parser {
                 ));
             }
         }
-        let group = self.expect_ident("group name")?;
+        let group = self.parse_group_operand("group name")?;
         self.expect(TokenKind::RParen, ")")?;
         Ok(ClaimForm::Cover { alias, group })
     }
@@ -2891,7 +2957,7 @@ impl Parser {
         self.expect_contextual("delivered_to")?;
         self.expect(TokenKind::LParen, "(")?;
         self.expect_contextual("exactly_one")?;
-        let group = self.expect_ident("group name")?;
+        let group = self.parse_group_operand("group name")?;
         self.expect(TokenKind::RParen, ")")?;
         Ok(ClaimForm::RouteCoverage { topic, range, group })
     }
@@ -3027,7 +3093,7 @@ impl Parser {
                 span: kw_tok.span.merge(close.span),
             });
         }
-        let name = self.expect_ident(
+        let name = self.parse_group_operand(
             "group name or `effects(<class>)` in claim position",
         )?;
         Ok(ClaimSet::Group(name))

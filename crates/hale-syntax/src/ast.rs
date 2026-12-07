@@ -4210,7 +4210,33 @@ pub const PROGRAM_GROUP: &str = "program";
 /// member. Neither is a name the rename table or the unbound sentinel
 /// may touch.
 pub fn is_implicit_group_name(name: &str) -> bool {
-    name == PROGRAM_GROUP || name.starts_with("std::") || imported_program_alias(name).is_some()
+    name == PROGRAM_GROUP
+        || name.starts_with("std::")
+        || imported_program_alias(name).is_some()
+        || is_inline_difference_name(name)
+}
+
+/// F.69 (GH #2223): the name the parser gives a difference written
+/// inline in a claim operand, `forbid reaches(program except { cli },
+/// …)`. The parser declares the group (a `GroupDecl` it appends to the
+/// program's items, told from an authored one by this name) and the
+/// operand names it; the name is the set's spelling under a prefix
+/// no identifier can carry (`@`), so two operands spelling one set name
+/// one group, the rename table leaves it alone, and a diagnostic can
+/// still show what was written ([`inline_difference_display`]).
+pub fn inline_difference_name(base: &str, except: &[GroupMember]) -> String {
+    let ex: Vec<String> = except.iter().map(GroupMember::display).collect();
+    format!("except@{base} except {{ {} }}", ex.join(", "))
+}
+
+/// Whether `name` is one [`inline_difference_name`] made.
+pub fn is_inline_difference_name(name: &str) -> bool {
+    name.starts_with("except@")
+}
+
+/// The author's spelling of an inline difference, from its name.
+pub fn inline_difference_display(name: &str) -> &str {
+    name.strip_prefix("except@").unwrap_or(name)
 }
 
 /// [`PROGRAM_GROUP`] as an imported application's law means it (GH
