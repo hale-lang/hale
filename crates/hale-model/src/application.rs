@@ -841,6 +841,40 @@ impl ApplicationModel {
             .collect()
     }
 
+    /// A group's function-grain membership, as the reachability
+    /// judgment reads it: a locus member stands for its summarized
+    /// functions, a function member for itself, and a set difference's
+    /// excluded functions ([`Self::group_excluded_fns`]) stay out. What
+    /// the topology artifact carries per group (`law.groups[*].fns`), so
+    /// a reader shows the members a law was judged over without
+    /// re-resolving selectors it cannot (a role's handlers, `program`).
+    pub fn group_fns(
+        &self,
+        group: crate::ids::GroupId,
+    ) -> std::collections::BTreeSet<FunctionId> {
+        let summarized: std::collections::BTreeSet<FunctionId> = self.summarized_fns().collect();
+        let mut out = std::collections::BTreeSet::new();
+        for gm in self.relations.group_members.iter().filter(|gm| gm.group == group) {
+            match gm.member {
+                EntityRef::LocusDecl(l) => out.extend(
+                    self.relations
+                        .member_of
+                        .iter()
+                        .filter(|mo| mo.locus == l && summarized.contains(&mo.function))
+                        .map(|mo| mo.function),
+                ),
+                EntityRef::Function(f) => {
+                    out.insert(f);
+                }
+                _ => {}
+            }
+        }
+        for f in self.group_excluded_fns(group) {
+            out.remove(&f);
+        }
+        out
+    }
+
     /// The model's analysis-coverage identity (round 10): fnv1a64
     /// over every locus's `analyzable` bit and every function's
     /// `analyzed` bit, in canonical entity order. Evidence

@@ -792,7 +792,7 @@ Available `--view` modes:
 - `system`: Loci, functions (with phase and effect badges), topics, and call/publish/subscribe edges.
 - `code`: Functions and call-graph edges only.
 - `bus`: Bus topics, publishers, and subscribers only.
-- `claim`: Highlights the groups and verdict of the claim specified by `--claim <name>`. A set-difference group highlights what it keeps: its base's members less its exclusions.
+- `claim`: Highlights the groups and verdict of the claim specified by `--claim <name>`. A group highlights exactly the functions the claim was judged over; a set difference highlights what it keeps, its base's functions less its exclusions.
 - `residue`: Highlights unresolved analysis holes as first-class nodes.
 
 ### Semantic Model Diffing (`hale model diff`)

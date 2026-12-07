@@ -67,6 +67,7 @@ crates/hale-cli/tests/topology_graph_cli.rs#23	iso	forbid reaches(b_side, a_side
 crates/hale-cli/tests/topology_graph_cli.rs#37	one	count publishers(topic T) == 1	Holds	None
 crates/hale-cli/tests/topology_graph_cli.rs#39	outside_quiet	forbid reaches(outside, effects(stdio))	Holds	None
 crates/hale-cli/tests/topology_graph_cli.rs#39	quiet	forbid reaches(guarded, effects(stdio))	Holds	None
+crates/hale-cli/tests/topology_graph_cli.rs#40	c	only edges producers -> guarded {  }	Holds	None
 crates/hale-cli/tests/topology_v2.rs#0	iso	forbid reaches(a_side, b_side)	Violated	None
 crates/hale-codegen/tests/fixtures/examples/claim-forms.hl	boundary	only edges planners -> workers { publish Plan }	Holds	None
 crates/hale-codegen/tests/fixtures/examples/claim-forms.hl	isolated	forbid reaches(workers, audit) via { calls }	Holds	None
@@ -123,7 +124,6 @@ crates/hale-types/tests/claims.rs#3	read_only	forbid reaches(quote_api, effects(
 crates/hale-types/tests/claims.rs#33	over_b	forbid reaches(b, effects(stdio))	Invalid	None
 crates/hale-types/tests/claims.rs#33	over_c	forbid reaches(c, effects(stdio))	Invalid	None
 crates/hale-types/tests/claims.rs#35	guarded_clean	forbid reaches(guarded, sinks)	Invalid	None
-crates/hale-types/tests/claims.rs#36	c	only edges producers -> guarded {  }	Holds	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
 crates/hale-types/tests/claims_bound_adapter.rs#0	c0	forbid reaches(ponger, bad)	Holds	None

@@ -237,6 +237,7 @@ crates/hale-cli/tests/topology_graph_cli.rs#37 f611d881f17d257f
 crates/hale-cli/tests/topology_graph_cli.rs#38 06981d85ae9f7132
 crates/hale-cli/tests/topology_graph_cli.rs#39 c28182a11a56be01
 crates/hale-cli/tests/topology_graph_cli.rs#4 4de89c1d8997d172
+crates/hale-cli/tests/topology_graph_cli.rs#40 abba2c825780cbd9
 crates/hale-cli/tests/topology_graph_cli.rs#5 63ae9d2630f9df9d
 crates/hale-cli/tests/topology_graph_cli.rs#6 0f032add7bda09ad
 crates/hale-cli/tests/topology_graph_cli.rs#8 ec7a0060679ef5e8
@@ -1935,7 +1936,6 @@ crates/hale-types/tests/claims.rs#17 ac1a2e4bca7cbb9f
 crates/hale-types/tests/claims.rs#22 3e0f4c07ceeba1da
 crates/hale-types/tests/claims.rs#3 f4ba76eddb2d96a0
 crates/hale-types/tests/claims.rs#30 b69dc791251c6c39
-crates/hale-types/tests/claims.rs#36 abba2c825780cbd9
 crates/hale-types/tests/claims.rs#7 4a1a06feb78b1e1b
 crates/hale-types/tests/claims_bound_adapter.rs#0 9e8642f1abfb9685
 crates/hale-types/tests/claims_bound_adapter.rs#3 b86228676f94143a

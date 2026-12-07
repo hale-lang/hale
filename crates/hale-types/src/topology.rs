@@ -1192,15 +1192,38 @@ pub fn dump_topology_over(
                 rows.join(", ")
             ));
         }
-        out.push_str(&pair_catalog(
-            "groups",
-            vmodel
+        // Groups carry their function-grain membership as the
+        // judgment reads it (`ApplicationModel::group_fns`, by
+        // display): the `groups` section is the AUTHORED selector list,
+        // which a reader cannot always resolve (a role's handlers,
+        // `program`, a set difference's function-level exclusions), so
+        // the claim view shows these instead.
+        {
+            let mut rows: Vec<String> = vmodel
                 .entities
                 .groups
                 .iter()
-                .map(|g| (g.name.clone(), g.display.clone()))
-                .collect(),
-        ));
+                .enumerate()
+                .map(|(i, g)| {
+                    let mut fns: Vec<String> = vmodel
+                        .group_fns(hale_model::GroupId(i as u32))
+                        .into_iter()
+                        .map(|f| quote(&vmodel.entities.functions[f.index()].display))
+                        .collect();
+                    fns.sort();
+                    fns.dedup();
+                    format!(
+                        "{{\"name\": {}, \"display\": {}, \"fns\": [{}]}}",
+                        quote(&g.name),
+                        quote(&g.display),
+                        fns.join(", ")
+                    )
+                })
+                .collect();
+            rows.sort();
+            rows.dedup();
+            out.push_str(&format!("    \"groups\": [{}],\n", rows.join(", ")));
+        }
         // Topics carry their wire subject too — the selector
         // binding recomputes candidate sets from these rows with
         // the SAME matching rule the lowering used

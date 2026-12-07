@@ -408,7 +408,39 @@ impl RefContext {
             })
             .collect::<Result<_, _>>()?;
         let cx = RefContext {
-            groups: pairs(&v["law"]["groups"], "law.groups")?,
+            groups: {
+                // A group row may carry its function-grain membership
+                // (`fns`, by display): every entry a function of the
+                // universe. An artifact from before it was written has
+                // none.
+                let rows = v["law"]["groups"].as_array().ok_or("law.groups must be an array")?;
+                let universe: std::collections::BTreeSet<&str> = v["law"]["fn_universe"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e["display"].as_str())
+                    .collect();
+                let mut bare = Vec::with_capacity(rows.len());
+                for e in rows {
+                    only_keys(e, "law.groups", &["name", "display"], &["fns"])?;
+                    if let Some(fns) = e.get("fns") {
+                        for f in fns.as_array().ok_or("law.groups: fns must be an array")? {
+                            let f = f.as_str().ok_or("law.groups: fns entries must be strings")?;
+                            if !universe.contains(f) {
+                                return Err(format!(
+                                    "law.groups: `{f}` is no function of law.fn_universe"
+                                ));
+                            }
+                        }
+                    }
+                    let mut b = e.clone();
+                    if let Some(o) = b.as_object_mut() {
+                        o.remove("fns");
+                    }
+                    bare.push(b);
+                }
+                pairs(&Value::Array(bare), "law.groups")?
+            },
             topics,
             subjects,
             fn_universe: {

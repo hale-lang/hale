@@ -1288,10 +1288,31 @@ fn build_graph(
                 named.iter().any(|n| n == name)
             };
             let mut hl: Vec<String> = Vec::new();
+            // A group highlights the functions the law was judged over:
+            // the artifact's `law.groups[*].fns`, the model's resolved
+            // membership (a role's handlers, `program`, a difference's
+            // function-level exclusions included). An artifact written
+            // before that field falls back to resolving the authored
+            // selectors as far as they name boxes.
+            let resolved: std::collections::BTreeMap<String, Vec<String>> = art.v["law"]["groups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|g| {
+                    let fns = g["fns"].as_array()?;
+                    Some((
+                        g["display"].as_str()?.to_string(),
+                        fns.iter().filter_map(|f| f.as_str().map(str::to_string)).collect(),
+                    ))
+                })
+                .collect();
             let groups = art.groups();
             for (gname, _) in &groups {
                 if mentions(gname) {
-                    hl.extend(resolved_group(&groups, gname, 0));
+                    match resolved.get(gname) {
+                        Some(fns) => hl.extend(fns.iter().cloned()),
+                        None => hl.extend(resolved_group(&groups, gname, 0)),
+                    }
                 }
             }
             for l in &loci {

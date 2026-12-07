@@ -764,7 +764,11 @@ struct field literally named `opaque` keeps its structural shape.
 The `law` section also carries the CANONICAL catalogs:
 **`fn_universe`**, **`loci`**, **`groups`**, and **`topics`** as
 `{name: <raw canonical identity>, display}` pairs (topics add
-their wire `subject`), **`subjects`** (the wire-subject pattern
+their wire `subject`; groups add `fns`, the function-grain
+membership the judgment reads — a locus member's summarized
+functions and the function members, less a set difference's excluded
+functions — each a `fn_universe` display; an artifact from before the
+field has none), **`subjects`** (the wire-subject pattern
 universe), and **`effect_classes`** (each class with its
 `declared` / `cyclic` status). `fn_universe` covers every
 function the model knows — wider than the legacy `sorts.fns`, which
@@ -777,8 +781,9 @@ cross-row-consistent — and the catalogs are cross-tied to the
 `GroupSelector`, spec/model.md): a named locus or fn, `program`,
 `alias::*`, `std::m::*`, `role R`, and for a set difference its base
 (`program` or another group of the artifact) followed by one
-`except X` per exclusion; `hale topology graph` admits each form and
-its claim view highlights what a difference keeps. Bus
+`except X` per exclusion; `hale topology graph` admits each form, and
+its claim view highlights a group's `law.groups` `fns`, exactly the
+functions the law was judged over. Bus
 selectors keep their candidate sets, and admission RECOMPUTES
 each set from the catalogs with the compiler's own matching rule
 (`bus_ref_matches`) — a candidate swap under an unchanged

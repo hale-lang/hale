@@ -1374,6 +1374,12 @@ row	App@literal1	App	main	default
 row	App@literal1.i	Inbox	main	default
 row	App@literal1.p	Producer	main	default
 
+== crates/hale-cli/tests/topology_graph_cli.rs#49113c92
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.i	Inbox	main	default
+row	App@literal1.p	Producer	main	default
+
 == crates/hale-cli/tests/topology_v2.rs#da88d059
 row	Gate@main3	Gate	main	default
 row	Hello@main2	Hello	main	default
@@ -6775,12 +6781,6 @@ dynamic	__StdBytesBytesBuilder	on main	in the stdlib
 == crates/hale-types/tests/claims.rs#09534908
 root	App
 row	App@literal1	App	main	default
-
-== crates/hale-types/tests/claims.rs#49113c92
-root	App
-row	App@literal1	App	main	default
-row	App@literal1.i	Inbox	main	default
-row	App@literal1.p	Producer	main	default
 
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main

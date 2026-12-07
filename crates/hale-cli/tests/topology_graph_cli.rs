@@ -3526,7 +3526,10 @@ fn main() { App { }; }
 /// selectors — the base (`program`, or another group of the artifact)
 /// and `except X` per exclusion. The artifact `hale check` writes for
 /// one must admit in `hale topology graph`, and the claim view
-/// highlights what the difference keeps, never what it subtracts.
+/// highlights exactly the functions the law was judged over: the base
+/// expanded (`program` as the program's own functions) less the
+/// exclusions at the function grain, a role's handlers subtracted beside
+/// their kept locus included.
 #[test]
 fn a_set_difference_group_admits_and_highlights_what_it_keeps() {
     let dir = workdir("difference");
@@ -3565,14 +3568,64 @@ fn main() { App { }; }
     let raw = std::fs::read_to_string(&artifact).unwrap();
     assert!(raw.contains("\"except readers\""), "the difference's selectors are in the artifact");
     render(&artifact, &["--format", "mermaid"]);
-    let mmd = render(&artifact, &["--view", "claim", "--claim", "quiet", "--format", "mermaid"]);
-    let hl = mmd
-        .lines()
-        .find(|l| l.trim_start().starts_with("class ") && l.trim_end().ends_with(" hl"))
-        .unwrap_or_else(|| panic!("the claim view highlights the kept members:\n{mmd}"));
-    assert!(hl.contains("n_Producer_3a_3aemit"), "the kept `Producer` is highlighted: {hl}");
-    assert!(!hl.contains("Inbox"), "the subtracted `Inbox` is not: {hl}");
-    assert!(mmd.contains("claim quiet — holds"), "{mmd}");
-    render(&artifact, &["--view", "claim", "--claim", "outside_quiet", "--format", "mermaid"]);
+    assert_eq!(highlighted(&artifact, "quiet"), ["n_Producer_3a_3aemit"], "`mixed except {{ readers }}`");
+    assert_eq!(
+        highlighted(&artifact, "outside_quiet"),
+        ["n_App_3a_3arun", "n_Producer_3a_3aemit"],
+        "`program except {{ Inbox, main }}`"
+    );
+
+    // A role's handler subtracted through a group, beside its kept locus:
+    // `Inbox` stays a member, `Inbox::receive` does not.
+    let role_src = dir.join("role.hl");
+    std::fs::write(
+        &role_src,
+        r#"
+role reader;
+type Change { what: String; }
+type Query { n: Int; }
+topic Changed { payload: Change; }
+locus Producer {
+    bus { publish Changed; }
+    fn emit() { Changed <- Change { what: "x" }; }
+}
+locus Inbox {
+    bus { subscribe Changed as receive; }
+    params { n: Int = 0; }
+    fn receive(c: Change) { self.n = self.n + 1; }
+    fn peek(q: Query) -> Int { return self.n; }
+}
+api Reads { rpc Inbox::receive requires: [reader]; }
+group producers = { Producer };
+group mixed = { Inbox, role reader };
+group readers = { role reader };
+group guarded = mixed except { readers };
+main locus App {
+    params { p: Producer = Producer { }; i: Inbox = Inbox { }; }
+    claims { c: only edges producers -> guarded { }; }
+    run() { self.p.emit(); }
+}
+fn main() { App { }; }
+"#,
+    )
+    .unwrap();
+    let role_dir = dir.join("role");
+    std::fs::create_dir_all(&role_dir).unwrap();
+    let artifact = dump_artifact(&role_dir, &role_src);
+    assert_eq!(highlighted(&artifact, "c"), ["n_Inbox_3a_3apeek", "n_Producer_3a_3aemit"]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The function nodes the claim view of `claim` highlights, sorted.
+fn highlighted(artifact: &Path, claim: &str) -> Vec<String> {
+    let mmd = render(artifact, &["--view", "claim", "--claim", claim, "--format", "mermaid"]);
+    assert!(mmd.contains(&format!("claim {claim} — holds")), "{mmd}");
+    let mut out: Vec<String> = mmd
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("class ")?.strip_suffix(" hl").map(str::to_string))
+        .flat_map(|l| l.split(',').map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
