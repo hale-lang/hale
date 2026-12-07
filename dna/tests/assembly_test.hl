@@ -71,6 +71,40 @@ locus ReadCountingJournal {
     fn verify_chain() -> Bool { return self.rows.verify_chain(); }
 }
 
+// The rows a governance pass reads, on its second pass, over a record of
+// `n` knowledge proposals already approved and settled by command: the
+// steady state every tick replays.
+fn settled_pass_reads(n: Int) -> Int {
+    let j = ReadCountingJournal { };
+    let d = dna::Dna { journal: j };
+    let mut i = 0;
+    while i < n {
+        let k = to_string(i);
+        let a = j.append(
+            j.revision(),
+            "review.requested",
+            "review:k-" + k,
+            "{\"review_id\": \"k-" + k + "\", \"knowledge_digest\": \"sha256:d" + k
+                + "\", \"subject_digest\": \"sha256:d" + k
+                + "\", \"required_authority\": \"board\"}",
+        );
+        let b = j.append(
+            j.revision(),
+            "review.command_decided",
+            "cmd-" + k,
+            "{\"review_id\": \"k-" + k
+                + "\", \"accepted\": true, \"settled\": true, \"verdict\": \"approve\", \"outcome\": \"approve\", \"reviewer\": \"board\", \"subject_digest\": \"sha256:d"
+                + k + "\", \"comment\": \"\"}",
+        );
+        let c = j.append(j.revision(), "review.settled", "k-" + k, "approve by board");
+        i = i + 1;
+    }
+    d.reconcile_governance();
+    j.reads = 0;
+    d.reconcile_governance();
+    return j.reads;
+}
+
 // The rows a governance pass reads over a record of `n` declined command
 // decisions (each one the pass looks at and skips).
 fn governance_pass_reads(n: Int) -> Int {
@@ -247,6 +281,17 @@ main locus App {
             r200 <= r100 * 5 / 2,
             "the pass is linear in the decided commands: " + to_string(r100) + " reads at 100, "
                 + to_string(r200) + " at 200",
+        );
+        // and in the proposals it has settled: the second pass over a record
+        // of approved, settled proposals reads each row a bounded number of
+        // times (it read 17,650 rows at 25 proposals and 265,600 at 100)
+        let s50 = settled_pass_reads(50);
+        let s100 = settled_pass_reads(100);
+        std::test::assert(
+            s100 <= s50 * 5 / 2,
+            "the second pass is linear in the settled proposals: " + to_string(s50)
+                + " reads at 50, "
+                + to_string(s100) + " at 100",
         );
     }
 }

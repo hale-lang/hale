@@ -725,7 +725,8 @@ locus Dna {
             {
                 return;
             }
-            if !self.reviews.decided(
+            if !self.review_decided_from(
+                facts,
                 review_id,
                 outcome,
                 reviewer,
@@ -745,7 +746,8 @@ locus Dna {
             {
                 return;
             }
-            if !self.reviews.decided(
+            if !self.review_decided_from(
+                facts,
                 review_id,
                 outcome,
                 reviewer,
@@ -775,7 +777,8 @@ locus Dna {
         {
             return;
         }
-        if !self.reviews.decided(
+        if !self.review_decided_from(
+            facts,
             review_id,
             outcome,
             reviewer,
@@ -785,9 +788,33 @@ locus Dna {
         }
         // GH #995: a decision by command is ratified as every decision is,
         // by the practice-ratify execution it admits
-        self.brief_verdict(review_id, outcome, reviewer);
-        self.ratify_through(review_id);
+        self.brief_verdict_from(req, review_id, outcome, reviewer, facts);
+        self.ratify_through_request(review_id, req, facts);
         self.revisit_steps(false);
+    }
+    // `reviews.decided`, with the settlement the record already holds read
+    // from `facts` first: a decision replayed over a settled review (every
+    // pass replays every decision) costs no search for its rows, and a
+    // settlement that disagrees refuses as `append_once` would.
+    fn review_decided_from(
+        facts: JournalFacts,
+        review_id: String,
+        outcome: String,
+        reviewer: String,
+        comment: String
+    ) -> Bool {
+        let settled = facts.fact("review.settled", review_id);
+        if settled.kind == "review.settled" {
+            if !rows_agree("review.settled", settled.body, outcome + " by " + reviewer) {
+                return false;
+            }
+            if len(comment) == 0 { return true; }
+            let reasoned = facts.fact("review.reasoned", review_id);
+            if reasoned.kind == "review.reasoned" {
+                return rows_agree("review.reasoned", reasoned.body, comment);
+            }
+        }
+        return self.reviews.decided(review_id, outcome, reviewer, comment);
     }
     // The Review decided; the Journal records it (the file
     // `hale dna status` and `history` read). One codec per settlement,
@@ -3752,16 +3779,23 @@ locus Dna {
     // birth — the Board's decision is admitted as one execution, once,
     // whose steps write the ratification and what the hat reads.
     fn ratify_through(review_id: String) {
+        if self.practices.ratified(review_id) { return; }
+        self.ratify_through_request(
+            review_id,
+            self.knowledge_record.request_of(review_id),
+            ScannedFacts { j: self.journal },
+        );
+    }
+    // The same with the knowledge proposal's request body in hand and its
+    // ratification, when the record holds one, read from `facts`.
+    fn ratify_through_request(review_id: String, req: String, facts: JournalFacts) {
         // each Review once per incarnation, once its execution exists: a
         // reconciliation walks every settled one at every tick, and the
         // scans below are the record's
         if self.practices.ratified(review_id) { return; }
-        let digest = native_json_string(
-            self.knowledge_record.request_of(review_id),
-            "knowledge_digest",
-        );
+        let digest = native_json_string(req, "knowledge_digest");
         if len(digest) == 0 { return; }
-        if len(self.practices.ratification_of(digest)) > 0 {
+        if len(facts.ratification_of(digest)) > 0 {
             self.practices.ratified_now(review_id);
             return;
         }
@@ -4094,6 +4128,17 @@ locus Dna {
     // (approved is delivered, anything else refused).
     fn brief_verdict(review_id: String, outcome: String, by: String) {
         let req = self.knowledge_record.request_of(review_id);
+        self.brief_verdict_from(req, review_id, outcome, by, ScannedFacts { j: self.journal });
+    }
+    // The same with the knowledge proposal's request body in hand and the
+    // task's verdict rows read from `facts`.
+    fn brief_verdict_from(
+        req: String,
+        review_id: String,
+        outcome: String,
+        by: String,
+        facts: JournalFacts
+    ) {
         if len(req) == 0 { return; }
         let doc = self.verification.receipts.read(
             std::json::find_string_field(
@@ -4105,7 +4150,12 @@ locus Dna {
         if !std::str::starts_with(said, "brief of task ") { return; }
         let rest = said[14..len(said)];
         let task = rest[0..std::str::index_of(rest, " ")];
-        if len(task) == 0 || codebase_review_decided(self.journal, task) { return; }
+        if len(task) == 0
+            || facts.fact("task.delivered", task).kind == "task.delivered"
+            || facts.fact("task.refused", task).kind == "task.refused"
+        {
+            return;
+        }
         let b = std::json::Builder { };
         b.begin_object();
         b.string_field("task", task);
