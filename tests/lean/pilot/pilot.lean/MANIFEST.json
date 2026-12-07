@@ -30,7 +30,7 @@
     "HaleCore/Version.lean": "37f89f16130018f259afe3e98cca840bc28d05be70853fd349ad4faf029ac888",
     "Main.lean": "a2f243886118fc80707ab17e6fb4e6e9ef2a70bb968ede89f0c7cc6f79a33092",
     "Model.lean": "7f402635f51b0d747f4f59e9cda7b7b158d604a137f3052c5fdd92adf9a27274",
-    "Proofs.lean": "ffe502328717d9d00e0b87e2590ff01511cf1b3c9d778c2050c890eeb8498501",
+    "Proofs.lean": "a980b7d40fb1f5db3f20bc6ceadd6fb2a1eff7c53f0a6de7c6a31d5f94a4d865",
     "lakefile.toml": "ca4fe02cd734822e330683da6fd4c5767b19e5bb655e743a0267cfe6a01d218e",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
   }

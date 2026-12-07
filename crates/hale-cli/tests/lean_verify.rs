@@ -126,6 +126,40 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
 }
 
 #[test]
+fn the_gates_locate_claims_from_any_working_directory() {
+    // The manifest's source lines come from the snapshot's text, not from
+    // a path opened against the working directory, so the committed
+    // package is a fresh emission from the repository root as well.
+    let (code, out, err) = run(&["verify", "tests/lean/pilot/pilot.hl", "--lean-check", "tests/lean/pilot/pilot.lean"], &repo());
+    assert_eq!(code, 0, "--lean-check from the repository root:\n{out}\n{err}");
+    let dir = scratch("cwd");
+    let pkg = dir.join("pkg");
+    let (code, _, err) = run(&["verify", "tests/lean/pilot/pilot.hl", "--lean", pkg.to_str().unwrap()], &repo());
+    assert_eq!(code, 0, "{err}");
+    let m = manifest(&pkg);
+    for t in m["theorems"].as_array().unwrap() {
+        assert!(t["source_line"].as_u64().unwrap() > 0, "a claim located at 0:0 from the repository root: {t}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_package_of_another_program_is_refused() {
+    // A package states a judgment of ONE program. Emitted from the pilot,
+    // then checked as the broken variant (a different law digest and
+    // model), it proves nothing about that program and says so.
+    let dir = scratch("stale");
+    let pkg = dir.join("pkg");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = run(&["verify", "broken.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 1, "a package of another program must be refused:\n{out}\n{err}");
+    assert!(err.contains("was not emitted from `broken.hl` as it is now"), "{err}");
+    assert!(!out.contains("Lean checked"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_hand_edit_is_refused_by_both_gates() {
     let dir = scratch("edit");
     let pkg = dir.join("pkg");
@@ -171,6 +205,28 @@ fn the_broken_variant_is_refused_at_its_claim_and_gets_no_theorem() {
     assert_eq!(not.len(), 1, "{not:?}");
     assert_eq!(not[0]["name"], "isolated");
     assert_eq!(not[0]["verdict"], "violated");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lean_checks_a_five_hundred_key_certificate() {
+    let Some(_) = lake() else {
+        eprintln!("skipped: `lake` is not installed");
+        return;
+    };
+    // `decide +kernel`: the kernel evaluates the checker; an elaborator
+    // `decide` of this size reached its recursion limit, which is not a
+    // verdict and must never be reported as one.
+    let dir = scratch("wide");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "wide.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("1 theorem(s)"), "{out}");
+    let started = std::time::Instant::now();
+    let (code, out, err) = run(&["verify", "wide.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "Lean did not check the 512-key certificate:\n{out}\n{err}");
+    assert!(out.contains("Lean checked 1 theorem(s)"), "{out}");
+    eprintln!("lake build of the 512-key package took {:.1} s", started.elapsed().as_secs_f64());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

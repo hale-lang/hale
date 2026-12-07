@@ -25,10 +25,15 @@ hale verify shop.hl --check-lean shop.lean    # lake build, every theorem
 <dir>` regenerates it in memory and refuses a directory that differs by a
 byte, or that holds a file the emission does not write — the same
 contract as `hale fmt --check`, so a committed package is kept current by
-CI. `--check-lean <dir>` first refuses any file whose digest is not the
-one `MANIFEST.json` states, then runs `lake build` under the pinned
-toolchain and reports each refused theorem **at the claim's line in the
-Hale source**.
+CI. `--check-lean <dir>` first checks that the package was emitted from the
+program it is given (its `shape_hash`, `law_digest` and `inputs_digest`
+are the program's now — a package of another program, or of this one
+before its claims changed, proves nothing about it), refuses any file
+whose digest is not the one `MANIFEST.json` states, then runs `lake
+build` under the pinned toolchain and reports each refused theorem **at
+the claim's line in the Hale source**. A theorem Lean ran out of budget
+on (a recursion or heartbeat limit) is reported separately: nothing was
+refused and nothing was proved.
 
 Both `--lean` and `--lean-check` need a program that typechecks; a
 program with a violated claim still gets a package, in which that claim

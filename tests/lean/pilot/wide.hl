@@ -1,0 +1,51 @@
+// `pilot.hl`'s shop with one unfiltered shard covering five hundred and
+// twelve keys: the certificate of `sharded` lists every key's one
+// recipient. `crates/hale-cli/tests/lean_verify.rs` holds its package to
+// a `lake build` under the kernel's own evaluation (`decide +kernel`); the
+// elaborator's recursion limit, which a `decide` of this size reached, is
+// not a verdict and never reported as one.
+type Order { shard: Int = 0; amount: Int = 0; }
+type Note { amount: Int = 0; }
+
+topic Orders { payload: Order; subject: "shop.orders"; keyed_by shard; on_unmatched: fail; }
+topic Audit { payload: Note; subject: "shop.audit"; }
+
+locus Gateway {
+    params { placed: Int = 0; }
+    bus { publish Orders; }
+    fn place(shard: Int, amount: Int) {
+        Orders <- Order { shard: shard, amount: amount } or raise;
+        self.placed = self.placed + 1;
+    }
+}
+
+locus Shard {
+    params { handled: Int = 0; }
+    bus { subscribe Orders as on_order; publish Audit; }
+    fn on_order(o: Order) {
+        self.handled = self.handled + o.amount;
+        Audit <- Note { amount: o.amount };
+    }
+}
+
+locus Ledger {
+    params { total: Int = 0; }
+    bus { subscribe Audit as on_note; }
+    fn on_note(n: Note) { self.total = self.total + n.amount; }
+}
+
+group shards = { Shard };
+
+main locus Shop {
+    params {
+        gw: Gateway = Gateway { };
+        shard: Shard = Shard { };
+        ledger: Ledger = Ledger { };
+    }
+    claims {
+        sharded: cover keys(topic Orders in 0..=511): delivered_to(exactly_one shards);
+    }
+    run() { self.gw.place(2, 5); }
+}
+
+fn main() { Shop { }; }

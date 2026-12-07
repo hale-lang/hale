@@ -489,18 +489,41 @@ fn opt(t: Option<usize>) -> String {
 
 // ------------------------------------------------------------------ emission
 
+/// The identities a package is bound to: the program's model, law and
+/// analysis inputs at emission. `--check-lean` compares them with the
+/// program it is given, so a package is never attributed to a program
+/// it was not emitted from.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Identities {
+    pub shape_hash: String,
+    pub law_digest: String,
+    pub inputs_digest: String,
+}
+
 /// A generated package, as the files it consists of.
 pub(crate) struct Emission {
     pub files: BTreeMap<String, String>,
+    pub identities: Identities,
     /// How many certified rows became theorems.
     pub theorems: usize,
     /// How many law rows did not: not certified, or outside the projection.
     pub not_emitted: usize,
 }
 
-/// Compute `(line, column)` of a byte offset in a file, 1-based, or 0s.
-fn locate(path: &str, start: u32) -> (u32, u32) {
-    let Ok(text) = std::fs::read(path) else { return (0, 0) };
+/// `(line, column)` of a byte offset in a source file, 1-based, from the
+/// text the snapshot loaded: the artifact names a file relative to the
+/// checked target's root, so the file is the loaded path with that
+/// suffix, never a path opened against the working directory (which
+/// made the same program locate at `0:0` from another directory and
+/// fail its own `--lean-check`). `(0, 0)` only when the snapshot holds
+/// no such file.
+fn locate(snap: &Snapshot, rel: &str, start: u32) -> (u32, u32) {
+    let wanted = rel.replace('\\', "/");
+    let text = snap.sources().iter().find_map(|(path, text)| {
+        let p = path.to_string_lossy().replace('\\', "/");
+        (p == wanted || p.ends_with(&format!("/{}", wanted))).then_some(text.as_bytes())
+    });
+    let Some(text) = text else { return (0, 0) };
     let upto = &text[..(start as usize).min(text.len())];
     let line = upto.iter().filter(|b| **b == b'\n').count() as u32 + 1;
     let col = upto.iter().rposition(|b| *b == b'\n').map(|i| upto.len() - i).unwrap_or(upto.len() + 1) as u32;
@@ -681,11 +704,15 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     for (i, t) in theorems.iter().enumerate() {
         c.push_str(&format!("/-- `{}` (law ordinal {}) -/\ndef claim_{} : Claim := {}\n\n", t.name, t.ordinal, t.ordinal, t.claim));
         k.push_str(&format!("def cert_{} : Cert := {}\n", t.ordinal, t.cert));
-        pr.push_str(&format!("theorem c_{} : claim_{}.holds model := check_sound claim_{} model cert_{} (by decide)\n", t.ordinal, t.ordinal, t.ordinal, t.ordinal));
+        // `decide +kernel`: the kernel evaluates `check` on the stated rows
+        // and the elaborator builds no `Decidable` term of its own, whose
+        // depth grew with every key and edge and reached the elaborator's
+        // recursion limit at a few hundred.
+        pr.push_str(&format!("theorem c_{} : claim_{}.holds model := check_sound claim_{} model cert_{} (by decide +kernel)\n", t.ordinal, t.ordinal, t.ordinal, t.ordinal));
         let line = proofs_header_lines + 1 + i;
         let (src, start, end, l, col) = match &t.provenance {
             Some((path, s, e)) => {
-                let (l, col) = locate(path, *s);
+                let (l, col) = locate(snap, path, *s);
                 (json_str(path), *s, *e, l, col)
             }
             None => ("null".to_string(), 0, 0, 0, 0),
@@ -731,7 +758,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         digests.join(",\n"),
     );
     files.insert("MANIFEST.json".to_string(), manifest);
-    Ok(Emission { files, theorems: theorems.len(), not_emitted: not_emitted.len() })
+    Ok(Emission {
+        files,
+        identities: Identities { shape_hash, law_digest, inputs_digest },
+        theorems: theorems.len(),
+        not_emitted: not_emitted.len(),
+    })
 }
 
 /// Write an emission to `dir`, replacing the generated files; `.lake/` (the
@@ -818,6 +850,19 @@ struct LeanMessage {
     message: String,
 }
 
+/// Whether a Lean message reports the prover running out of a resource —
+/// the elaborator's recursion depth, the kernel's deterministic timeout,
+/// heartbeats — rather than a checker that evaluated to `false`. A
+/// certificate the kernel never finished evaluating was not refused.
+fn is_resource_limit(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("maximum recursion depth")
+        || m.contains("deterministic timeout")
+        || m.contains("heartbeats")
+        || m.contains("maxrecdepth")
+        || m.contains("stack overflow")
+}
+
 fn parse_lake(output: &str) -> Vec<LeanMessage> {
     let mut out = Vec::new();
     for raw in output.lines() {
@@ -837,9 +882,11 @@ fn parse_lake(output: &str) -> Vec<LeanMessage> {
     out
 }
 
-/// `--check-lean <dir>`: the files carry the manifest's digests, `lake build`
-/// accepts every theorem, and a refusal is reported at the claim's line.
-pub(crate) fn check_lean(dir: &Path) -> u8 {
+/// `--check-lean <dir>`: the package was emitted from this program (its
+/// identities match the program's), the files carry the manifest's
+/// digests, `lake build` accepts every theorem, and a refusal is reported
+/// at the claim's line.
+pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 {
     let manifest_path = dir.join("MANIFEST.json");
     let manifest: serde_json::Value = match std::fs::read_to_string(&manifest_path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
         Ok(v) => v,
@@ -851,6 +898,28 @@ pub(crate) fn check_lean(dir: &Path) -> u8 {
     if manifest.get("schema").and_then(|v| v.as_u64()) != Some(u64::from(PACKAGE_SCHEMA)) {
         eprintln!("--check-lean: {} was generated under another package schema; regenerate it with `hale verify --lean`", dir.display());
         return 2;
+    }
+    // The package states a judgment of ONE program: the one whose model,
+    // law and inputs it was emitted from. A package of another program —
+    // or of this program before its claims changed — proves nothing about
+    // the program given here, however green its build.
+    let stated = |key: &str| manifest.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let stated = Identities { shape_hash: stated("shape_hash"), law_digest: stated("law_digest"), inputs_digest: stated("inputs_digest") };
+    if stated != *program {
+        eprintln!(
+            "--check-lean: refusing {}: it was not emitted from `{}` as it is now (package shape_hash {} law_digest {} inputs_digest {}; the program's are {} {} {}). Its theorems are about another program. Regenerate it with `hale verify {} --lean {}`.",
+            dir.display(),
+            target.display(),
+            stated.shape_hash,
+            stated.law_digest,
+            stated.inputs_digest,
+            program.shape_hash,
+            program.law_digest,
+            program.inputs_digest,
+            target.display(),
+            dir.display()
+        );
+        return 1;
     }
     // Every file the manifest names carries its digest, and nothing else is there.
     let disk = on_disk(dir);
@@ -904,10 +973,31 @@ pub(crate) fn check_lean(dir: &Path) -> u8 {
     // Map each Lean error back to the claim it refused.
     let theorems = manifest.get("theorems").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let mut soundness = 0;
+    let mut exhausted = 0;
     for msg in parse_lake(&text) {
         let in_proofs = Path::new(&msg.file).file_name().is_some_and(|f| f == "Proofs.lean");
         let hit = theorems.iter().find(|t| in_proofs && t.get("line").and_then(|v| v.as_u64()) == Some(u64::from(msg.line)));
         match hit {
+            Some(t) if is_resource_limit(&msg.message) => {
+                // The kernel did not finish: nothing was refused, and
+                // nothing was proved. The remedy is a smaller certificate
+                // (a model slice, a reshaped family), named as its own
+                // outcome so it is never read as a false verdict.
+                exhausted += 1;
+                let src = t.get("source").and_then(|v| v.as_str()).unwrap_or("<unknown>");
+                let line = t.get("source_line").and_then(|v| v.as_u64()).unwrap_or(0);
+                let col = t.get("source_column").and_then(|v| v.as_u64()).unwrap_or(0);
+                eprintln!(
+                    "{}:{}:{}: claim `{}` (law ordinal {}): Lean ran out of a resource before it finished checking certificate {} — not a refusal and not a proof. The certificate is too large for the kernel's evaluation budget; this is a limit of the current projection, not a bug in the program or the judgment. Lean: {}",
+                    src,
+                    line,
+                    col,
+                    t.get("name").and_then(|v| v.as_str()).unwrap_or("?"),
+                    t.get("ordinal").and_then(|v| v.as_u64()).unwrap_or(0),
+                    t.get("ordinal").and_then(|v| v.as_u64()).unwrap_or(0),
+                    msg.message
+                );
+            }
             Some(t) => {
                 soundness += 1;
                 let src = t.get("source").and_then(|v| v.as_str()).unwrap_or("<unknown>");
@@ -930,6 +1020,9 @@ pub(crate) fn check_lean(dir: &Path) -> u8 {
     if soundness > 0 {
         eprintln!("--check-lean: {} certified claim(s) refused by Lean. Report this as a soundness bug with the package.", soundness);
     }
+    if exhausted > 0 {
+        eprintln!("--check-lean: {} certificate(s) exceeded Lean's evaluation budget; nothing was proved about them.", exhausted);
+    }
     1
 }
 
@@ -947,6 +1040,14 @@ mod tests {
     #[test]
     fn the_toolchain_is_pinned() {
         assert!(super::toolchain().starts_with("leanprover/lean4:v"), "{}", super::toolchain());
+    }
+
+    #[test]
+    fn a_resource_limit_is_not_a_refusal() {
+        assert!(super::is_resource_limit("maximum recursion depth has been reached"));
+        assert!(super::is_resource_limit("(kernel) deterministic timeout"));
+        assert!(super::is_resource_limit("(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been reached"));
+        assert!(!super::is_resource_limit("decide failed: check claim_0 model cert_0 evaluated to false"));
     }
 
     #[test]

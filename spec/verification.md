@@ -1620,9 +1620,23 @@ other than a soundness bug.
 |---|---|---|
 | certified | proved | `ok: <dir> — Lean checked N theorem(s)` |
 | certified | refused | `<src>:<line>:<col>: claim `name` (law ordinal n): the compiler certified it and Lean refused certificate n — a soundness bug …`, exit 1 |
+| certified | out of budget | `<src>:<line>:<col>: claim `name` …: Lean ran out of a resource before it finished checking certificate n — not a refusal and not a proof`, exit 1. The elaborator's recursion depth, the kernel's deterministic timeout and heartbeats are resource limits: nothing was evaluated to `false`, so this is never reported as a soundness bug, and the remedy is a smaller certificate (a model slice, a reshaped family), never a raised limit in the package |
 | not certified | — | the ordinary refusal at the claim's line; `not_emitted` in the manifest; no theorem |
 | any | the package does not build for another reason | `--check-lean: the generated package did not build: …`, exit 1 |
 | any | `lake` missing | named, exit 2 |
+
+Before any of these, `--check-lean` binds the package to the program it
+is given: the manifest's `shape_hash`, `law_digest` and `inputs_digest`
+must be the program's now, or the package was emitted from another
+program (or this one before its claims changed) and is refused with
+both sets of identities, exit 1 — a green build of someone else's
+theorems is attributed to no one. The proof term is `check_sound …
+(by decide +kernel)`: the kernel evaluates `check` on the stated rows,
+and the elaborator builds no decision term of its own (which grew with
+every key and edge and reached its recursion limit at a few hundred).
+A `cover keys` certificate over 512 keys checks in about 13 s; the
+quadratic `recipients`-per-key shape is the first thing a later phase
+reshapes.
 
 ### The pilot
 

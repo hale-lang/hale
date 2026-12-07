@@ -720,7 +720,7 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
         Ok(v) => v,
         Err(code) => return code,
     };
-    if lean_dir.is_some() || lean_check_dir.is_some() {
+    if lean_dir.is_some() || lean_check_dir.is_some() || check_lean_dir.is_some() {
         // As the topology artifact: a program that does not typecheck has
         // no model to state, and a theorem about one would be a theorem
         // about nothing.
@@ -771,11 +771,13 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                 }
             }
         }
-    }
-    if let Some(dir) = &check_lean_dir {
-        let code = super::lean::check_lean(Path::new(dir));
-        if code != 0 {
-            return code;
+        // The package is checked AS THIS PROGRAM'S: its identities must be
+        // the program's now, or its proofs are about something else.
+        if let Some(dir) = &check_lean_dir {
+            let code = super::lean::check_lean(Path::new(dir), &em.identities, target);
+            if code != 0 {
+                return code;
+            }
         }
     }
     // GH #1835 (slice 1): the requirements artifact, beside the topology
