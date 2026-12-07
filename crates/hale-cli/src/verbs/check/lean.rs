@@ -1150,7 +1150,8 @@ enum Lowered {
     CoverSeed { seed: usize, g: usize, witnesses: Vec<(usize, usize)>, whole: Slice },
     Bound { g: usize, class: String, atoms: Vec<usize>, limit: u64, table: Vec<(usize, u64)>, slice: Slice },
     Causes { root: usize, classes: Vec<String>, allowed: Vec<usize>, closure: Vec<usize>, slice: Slice },
-    Depends { l: usize, entries: Vec<String>, declared: Vec<usize>, reached: Vec<usize>, slice: Slice },
+    /// `entries`: each selector as written, with the subject ids it resolved to.
+    Depends { l: usize, entries: Vec<(String, Vec<usize>)>, declared: Vec<usize>, reached: Vec<usize>, slice: Slice },
 }
 
 impl Lowered {
@@ -1300,13 +1301,48 @@ impl Lowered {
                 form::causes(classes.iter().map(String::as_str), p.fn_display.get(*root)?)
             }
             Lowered::Depends { l, entries, declared, .. } => {
-                if declared.iter().any(|sb| *sb >= p.subject_display.len()) {
-                    return None;
-                }
-                form::depends(entries.iter().map(String::as_str), p.locus_display.get(*l)?)
+                spell_depends(entries, declared, &p.topic_subject, &p.topic_display, &p.subject_display, p.locus_display.get(*l)?)?
             }
         })
     }
+}
+
+/// The Hale law a `depends` row's stated subject ids spell. The stated set
+/// must be exactly the union of the entries' subjects, and each entry's
+/// written name must be what its subjects spell — the topic declaring that
+/// wire, or the wire itself (quoted or bare) — so a stated id that is not
+/// the entry's cannot borrow the entry's name.
+fn spell_depends(
+    entries: &[(String, Vec<usize>)],
+    declared: &[usize],
+    topic_subject: &[usize],
+    topic_display: &[String],
+    subject_display: &[String],
+    locus: &str,
+) -> Option<String> {
+    let mut union: Vec<usize> = entries.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
+    union.sort_unstable();
+    union.dedup();
+    let mut stated: Vec<usize> = declared.to_vec();
+    stated.sort_unstable();
+    stated.dedup();
+    if union != stated {
+        return None;
+    }
+    for (name, ids) in entries {
+        if ids.is_empty() {
+            return None;
+        }
+        for sb in ids {
+            let wire = subject_display.get(*sb)?;
+            let names_topic = topic_subject.iter().enumerate().any(|(t, s)| s == sb && topic_display.get(t).is_some_and(|d| d == name));
+            let names_wire = name == wire || name.trim_matches('"') == wire;
+            if !names_topic && !names_wire {
+                return None;
+            }
+        }
+    }
+    Some(hale_model::claim_form::depends(entries.iter().map(|(n, _)| n.as_str()), locus))
 }
 
 const KEEP_REACH: &str = "edges whose source is a root or in the closure";
@@ -1616,12 +1652,17 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
         ClaimIr::DependsSet { locus, entries } => {
             let Some(l) = locus.0.map(|l| l.index()) else { return Err(format!("locus `{}` is unresolved", locus.1.display)) };
             let mut declared: Vec<usize> = Vec::new();
+            let mut resolved: Vec<(String, Vec<usize>)> = Vec::new();
             for sel in entries {
                 if sel.subjects.is_empty() && sel.topics.is_empty() {
                     return Err(format!("entry `{}` names no subject", sel.name));
                 }
-                declared.extend(sel.subjects.iter().map(|s| s.index()));
-                declared.extend(sel.topics.iter().map(|t| p.topic_subject[t.index()]));
+                let mut ids: Vec<usize> = sel.subjects.iter().map(|s| s.index()).collect();
+                ids.extend(sel.topics.iter().map(|t| p.topic_subject[t.index()]));
+                ids.sort_unstable();
+                ids.dedup();
+                declared.extend(ids.iter().copied());
+                resolved.push((sel.name.clone(), ids));
             }
             declared.sort_unstable();
             declared.dedup();
@@ -1636,7 +1677,7 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
                 }
             }
             let rows: Vec<(usize, usize)> = p.upstream.iter().filter(|(x, _)| reached.contains(x)).cloned().collect();
-            Ok(Lowered::Depends { l, entries: entries.iter().map(|b| b.name.clone()).collect(), declared, reached, slice: Slice::Up(rows, KEEP_UP) })
+            Ok(Lowered::Depends { l, entries: resolved, declared, reached, slice: Slice::Up(rows, KEEP_UP) })
         }
         _ => Err("this claim family is not in the certified vocabulary".to_string()),
     }
@@ -2388,6 +2429,24 @@ mod tests {
         let c = br#"{"schema": 3, "shape_hash": "t", "toolchain": {"lean": "x", "compiler": "0.1.0", "inputs_digest": "1"}}"#;
         assert_eq!(super::manifest_sans_toolchain(a), super::manifest_sans_toolchain(b));
         assert_ne!(super::manifest_sans_toolchain(a), super::manifest_sans_toolchain(c));
+    }
+
+    #[test]
+    fn a_depends_row_spells_only_the_subjects_it_states() {
+        // Topics `Plan` (subject 0) and `Done` (subject 1). An entry `Plan`
+        // resolved to subject 0 spells back; the same entry stated with
+        // subject 1 — another valid id — does not borrow the name.
+        let topic_subject = vec![0usize, 1];
+        let topic_display = vec!["Plan".to_string(), "Done".to_string()];
+        let subject_display = vec!["ann.plan".to_string(), "ann.done".to_string()];
+        let ok = super::spell_depends(&[("Plan".to_string(), vec![0])], &[0], &topic_subject, &topic_display, &subject_display, "Archive");
+        assert_eq!(ok.as_deref(), Some("depends {Plan} on {Archive}"));
+        let swapped = super::spell_depends(&[("Plan".to_string(), vec![1])], &[1], &topic_subject, &topic_display, &subject_display, "Archive");
+        assert_eq!(swapped, None, "a stated id that is not the entry's must not spell the entry's name");
+        let widened = super::spell_depends(&[("Plan".to_string(), vec![0])], &[0, 1], &topic_subject, &topic_display, &subject_display, "Archive");
+        assert_eq!(widened, None, "a stated set wider than the entries' must not spell");
+        let literal = super::spell_depends(&[("\"ann.done\"".to_string(), vec![1])], &[1], &topic_subject, &topic_display, &subject_display, "Archive");
+        assert_eq!(literal.as_deref(), Some("depends {\"ann.done\"} on {Archive}"));
     }
 
     #[test]
