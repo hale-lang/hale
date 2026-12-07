@@ -2,3 +2,5 @@
 # too (crates/hale-cli/src/verbs/check/lean.rs, `on_disk`).
 pilot/pilot.lean/.lake/
 pilot/pilot.lean/lake-manifest.json
+pilot/families.lean/.lake/
+pilot/families.lean/lake-manifest.json

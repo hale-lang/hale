@@ -1,9 +1,12 @@
-// `pilot.hl`'s shop with one unfiltered shard covering five hundred and
-// twelve keys: the certificate of `sharded` lists every key's one
-// recipient. `crates/hale-cli/tests/lean_verify.rs` holds its package to
-// a `lake build` under the kernel's own evaluation (`decide +kernel`); the
-// elaborator's recursion limit, which a `decide` of this size reached, is
-// not a verdict and never reported as one.
+// `pilot.hl`'s shop with one unfiltered shard covering four thousand and
+// ninety-six keys: the kernel computes every key's recipients from the
+// stated registrations (`cover keys`' certificate is the rows themselves;
+// a recipient list per key made the check quadratic in the keys and
+// reached the kernel's deterministic timeout here).
+// `crates/hale-cli/tests/lean_verify.rs` holds its package to a `lake
+// build` under the kernel's own evaluation (`decide +kernel`) inside a
+// pinned budget; the elaborator's recursion limit, which a `decide` of
+// this size reached, is not a verdict and never reported as one.
 type Order { shard: Int = 0; amount: Int = 0; }
 type Note { amount: Int = 0; }
 
@@ -43,7 +46,7 @@ main locus Shop {
         ledger: Ledger = Ledger { };
     }
     claims {
-        sharded: cover keys(topic Orders in 0..=511): delivered_to(exactly_one shards);
+        sharded: cover keys(topic Orders in 0..=4095): delivered_to(exactly_one shards);
     }
     run() { self.gw.place(2, 5); }
 }

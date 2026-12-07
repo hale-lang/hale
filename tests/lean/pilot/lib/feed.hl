@@ -1,0 +1,6 @@
+// The imported half of ../families.hl: the topics a seed declares, which
+// `cover topic in seed(feed)` ranges over.
+type TickMsg { n: Int = 0; }
+type BeatMsg { n: Int = 0; }
+topic Tick { payload: TickMsg; subject: "feed.tick"; }
+topic Beat { payload: BeatMsg; subject: "feed.beat"; }

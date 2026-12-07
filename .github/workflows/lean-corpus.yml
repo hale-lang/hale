@@ -1,0 +1,88 @@
+name: lean-corpus
+
+# Every program in the corpus that declares a claim, as a generated Lean
+# package the kernel checks (spec/verification.md § Claims as theorems,
+# F.69): scripts/lean-corpus.sh emits each package with `hale verify
+# --lean` and builds it with `--check-lean`. A certified claim Lean refuses
+# is a soundness bug in the judgment or the projection, and fails this run
+# naming the claim and its line.
+#
+# Nightly, not on every pull request: the pull-request `lean` job of
+# tests.yml checks HaleCore and the pilots in a minute; this run builds the
+# whole compiler and walks the corpus, and is meant to stay inside twenty
+# minutes. Until every theorem is proved over a slice of the model (RFC
+# #2332 LN2b), a DNA tree's package states some sixteen thousand call
+# edges and one of its reachability certificates exhausts the kernel's
+# budget — and the hosted runner's memory with it — so the run is not a
+# pull-request check yet; LN2b makes it one for a change to the gate.
+
+on:
+  schedule:
+    # 10:41 UTC, after the nightly has built main
+    - cron: "41 10 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: lean-corpus-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  LLVM_SYS_180_PREFIX: /usr/lib/llvm-18
+
+jobs:
+  corpus:
+    name: lean-corpus (every claim-declaring program's package, checked)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lean-corpus-x86_64-linux-llvm18
+
+      - name: Install LLVM 18 + clang
+        run: |
+          set -eux
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          for attempt in 1 2; do
+            if sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y \
+                llvm-18-dev libpolly-18-dev libzstd-dev \
+                clang-18 libclang-18-dev zlib1g-dev; then
+              break
+            fi
+            [ "$attempt" = 2 ] && exit 1
+            sleep 15
+          done
+
+      - name: Cache the Lean toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('lean/HaleCore/lean-toolchain') }}
+
+      - name: Install the pinned Lean toolchain
+        run: |
+          set -eux
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean/HaleCore/lean-toolchain)"
+          "$HOME/.elan/bin/elan" default "$(cat lean/HaleCore/lean-toolchain)"
+          "$HOME/.elan/bin/lean" --version
+
+      - name: Build hale
+        run: cargo build --release --features hale-codegen/dynamic-llvm
+
+      - name: Emit and check every package
+        run: scripts/lean-corpus.sh --hale target/release/hale --out "$RUNNER_TEMP/lean-corpus"

@@ -1,11 +1,12 @@
-//! `hale verify --lean`, `--lean-check` and `--check-lean` on the pilot of
+//! `hale verify --lean`, `--lean-check` and `--check-lean` on the pilots of
 //! RFC #2332 (F.69): the generated Lean package is a fresh emission byte for
-//! byte, its committed copy under `tests/lean/pilot/pilot.lean/` is current,
-//! a hand edit is refused, the broken variant is refused at its claim's
-//! line and gets no theorem, and — where `lake` is installed — Lean
-//! checks every theorem and refuses a forged certificate as a soundness
-//! bug named at the claim. Without `lake` the Lean half says so and is
-//! skipped; the rest still holds.
+//! byte, the committed copies under `tests/lean/pilot/{pilot,families}.lean/`
+//! are current, a hand edit is refused, the broken variant is refused at
+//! its claim's line and gets no theorem, and — where `lake` is installed —
+//! Lean checks every theorem of both pilots inside a pinned budget and
+//! refuses a forged certificate as a soundness bug named at the claim.
+//! Without `lake` the Lean half says so and is skipped; the rest still
+//! holds.
 //!
 //! Its own binary (`Cargo.toml`): CI's `lean` job names it.
 
@@ -76,6 +77,30 @@ fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+/// Two packages are one emission when every file is byte-identical and
+/// `MANIFEST.json` is identical less its `toolchain` object (the compiler
+/// that wrote it and the digest of everything its analysis took in, which
+/// move with every toolchain change whether or not the program's model does).
+fn same_emission(fresh: &[(String, Vec<u8>)], kept: &[(String, Vec<u8>)], what: &str) {
+    assert_eq!(
+        fresh.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        kept.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        "the committed package's file set differs; regenerate it with `hale verify tests/lean/pilot/{what}.hl --lean tests/lean/pilot/{what}.lean`"
+    );
+    for ((p, a), (_, b)) in fresh.iter().zip(kept.iter()) {
+        if p == "MANIFEST.json" {
+            let strip = |t: &[u8]| -> serde_json::Value {
+                let mut v: serde_json::Value = serde_json::from_slice(t).expect("manifest parses");
+                v.as_object_mut().unwrap().remove("toolchain");
+                v
+            };
+            assert!(strip(a) == strip(b), "MANIFEST.json differs from the committed emission outside its toolchain object; regenerate tests/lean/pilot/{what}.lean");
+        } else {
+            assert!(a == b, "{p} differs from the committed emission; regenerate tests/lean/pilot/{what}.lean");
+        }
+    }
+}
+
 fn manifest(dir: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(dir.join("MANIFEST.json")).expect("MANIFEST.json")).expect("manifest parses")
 }
@@ -95,25 +120,19 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 1);
+    assert_eq!(m["schema"], 2);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line.
     for t in m["theorems"].as_array().unwrap() {
         assert_eq!(t["source"].as_str().unwrap(), "pilot.hl", "{t}");
         assert!(t["source_line"].as_u64().unwrap() > 0, "{t}");
     }
-    // Byte-identical with the committed emission, and the gate agrees.
+    // Identical with the committed emission (less the manifest's toolchain
+    // object), and the gate agrees.
     let committed = pilot().join("pilot.lean");
     let fresh = files_of(&pkg);
     let kept = files_of(&committed);
-    assert_eq!(
-        fresh.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        kept.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        "the committed package's file set differs; regenerate it with `hale verify tests/lean/pilot/pilot.hl --lean tests/lean/pilot/pilot.lean`"
-    );
-    for ((p, a), (_, b)) in fresh.iter().zip(kept.iter()) {
-        assert!(a == b, "{p} differs from the committed emission; regenerate tests/lean/pilot/pilot.lean");
-    }
+    same_emission(&fresh, &kept, "pilot");
     let (code, out, err) = run(&["verify", "pilot.hl", "--lean-check", "pilot.lean"], &pilot());
     assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
     assert!(out.contains("fresh emission"), "{out}");
@@ -163,6 +182,215 @@ fn claims_are_located_in_their_own_file_when_an_import_shares_its_name() {
         assert_eq!(t["source"].as_str().unwrap(), "shop.hl", "{t}");
         assert_eq!(t["source_line"].as_u64().unwrap(), expected as u64, "`{name}` is located on the wrong line: {t}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_toolchain_change_leaves_the_emission_fresh_and_only_the_program_binding_moves() {
+    // The manifest's `toolchain` object is the one thing a toolchain change
+    // moves: the compiler that wrote the package and the digest of
+    // everything its analysis took in (the whole bundled stdlib among it).
+    // A PR touching a stdlib file the pilot never uses must not stale the
+    // committed emission, so the fresh-emission gate reads the manifest
+    // less that object — while `--check-lean`, which binds a package to the
+    // program as this compiler sees it, still refuses one another compiler
+    // wrote. Every other top-level field is a function of the program's own
+    // inputs (its sources, the model, the law, HaleCore) and is compared.
+    let dir = scratch("toolchain");
+    let pkg = dir.join("pkg");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{err}");
+    let manifest_path = pkg.join("MANIFEST.json");
+    let m = manifest(&pkg);
+    let keys: Vec<&str> = m.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        ["analysis_semantics_version", "atoms", "core_version", "files", "law_digest", "not_emitted", "program", "schema", "shape_hash", "theorems", "toolchain"],
+        "a new manifest field must be classified: the program's (compared by the fresh-emission gate) or the toolchain's (inside `toolchain`)"
+    );
+    for key in ["lean", "compiler", "inputs_digest"] {
+        assert!(m["toolchain"][key].is_string(), "toolchain.{key}: {}", m["toolchain"]);
+    }
+    // Another compiler's toolchain object: a fresh emission still, as the
+    // gate reads it.
+    let mut edited = m.clone();
+    edited["toolchain"]["compiler"] = serde_json::Value::String("0.0.0-other".to_string());
+    edited["toolchain"]["inputs_digest"] = serde_json::Value::String("0000000000000000".to_string());
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&edited).unwrap()).unwrap();
+    let (code, out, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "a toolchain-only difference must leave the package a fresh emission:\n{out}\n{err}");
+    // …but not a package this compiler would attribute to the program.
+    let (code, _, err) = run(&["verify", "pilot.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("was not emitted from `pilot.hl` as it is now"), "{err}");
+    // A program field moved: not a fresh emission.
+    let mut edited = m.clone();
+    edited["law_digest"] = serde_json::Value::String("0000000000000000".to_string());
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&edited).unwrap()).unwrap();
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("differs from a fresh emission: MANIFEST.json"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A program written for one test, beside the pilot so it imports nothing.
+fn program(dir: &Path, name: &str, text: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, text).expect("write the program");
+    path
+}
+
+#[test]
+fn two_attribution_claims_over_two_classes_are_two_propositions() {
+    // `require attributed(all time)` and `require attributed(all entropy)`
+    // over a program that performs neither: both hold, and each theorem
+    // must name its own class. An unused class once got the id past the
+    // atom table's end — the same id for both — and Lean checked one
+    // proposition twice. The classes a law names enter the atom table.
+    let dir = scratch("attributed");
+    let prog = program(
+        &dir,
+        "two.hl",
+        "locus L {\n    params { n: Int = 0; }\n    fn f() -> Int { return 1; }\n}\nmain locus App {\n    params { l: L = L { }; }\n    claims {\n        t: require attributed(all time);\n        e: require attributed(all entropy);\n    }\n    run() { self.l.f(); }\n}\nfn main() { App { }; }\n",
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("2 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    let atoms: Vec<&str> = m["atoms"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    assert!(atoms.contains(&"time") && atoms.contains(&"entropy"), "the law's classes are in the atom table: {atoms:?}");
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    let time = atoms.iter().position(|a| *a == "time").unwrap();
+    let entropy = atoms.iter().position(|a| *a == "entropy").unwrap();
+    assert!(claims.contains(&format!(".requireAttributed {}\n", time)), "{claims}");
+    assert!(claims.contains(&format!(".requireAttributed {}\n", entropy)), "{claims}");
+    assert_ne!(time, entropy);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_literal_wire_route_is_not_emitted_rather_than_proved_over_no_route() {
+    // `require no_silent_loss(all readers)` where the reader subscribes a
+    // literal wire subject no topic declares: the judgment judges that
+    // route; the projection's route table is at topic grain and has no row
+    // for it. The row is not emitted, with the reason — a theorem over the
+    // routes that exist would be about fewer routes than the claim. The
+    // same wire as a declared topic is a theorem.
+    let dir = scratch("literal");
+    let literal = program(
+        &dir,
+        "literal.hl",
+        "type Mail { n: Int = 0; }\nlocus Mailbox {\n    params { got: Int = 0; }\n    bus { subscribe \"demo.mail\" as on_mail of type Mail; }\n    fn on_mail(m: Mail) { self.got = m.n; }\n}\nlocus Sender {\n    params { sent: Int = 0; }\n    bus { publish \"demo.mail\"; }\n    fn send() { \"demo.mail\" <- Mail { n: 1 }; self.sent = 1; }\n}\ngroup readers = { Mailbox };\nmain locus App {\n    params { m: Mailbox = Mailbox { }; s: Sender = Sender { }; }\n    claims { heard: require no_silent_loss(all readers); }\n    run() { self.s.send(); }\n}\nfn main() { App { }; }\n",
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", literal.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let m = manifest(&pkg);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 0, "a literal-wire route must not become a theorem: {}", m["theorems"]);
+    let not = m["not_emitted"].as_array().unwrap();
+    assert_eq!(not.len(), 1, "{not:?}");
+    assert_eq!(not[0]["name"], "heard");
+    assert!(not[0]["reason"].as_str().unwrap().contains("literal wire subject"), "{}", not[0]["reason"]);
+    // The named-route control.
+    let named = program(
+        &dir,
+        "named.hl",
+        "type Mail { n: Int = 0; }\ntopic Post { payload: Mail; subject: \"demo.mail\"; }\nlocus Mailbox {\n    params { got: Int = 0; }\n    bus { subscribe Post as on_mail; }\n    fn on_mail(m: Mail) { self.got = m.n; }\n}\nlocus Sender {\n    params { sent: Int = 0; }\n    bus { publish Post; }\n    fn send() { Post <- Mail { n: 1 }; self.sent = 1; }\n}\ngroup readers = { Mailbox };\nmain locus App {\n    params { m: Mailbox = Mailbox { }; s: Sender = Sender { }; }\n    claims { heard: require no_silent_loss(all readers); }\n    run() { self.s.send(); }\n}\nfn main() { App { }; }\n",
+    );
+    let pkg2 = dir.join("pkg2");
+    let (code, out, err) = run(&["verify", named.to_str().unwrap(), "--lean", pkg2.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("1 theorem(s)"), "{out}");
+    let model = std::fs::read_to_string(pkg2.join("Model.lean")).unwrap();
+    assert!(model.contains("routes_0"), "the named route has a row:\n{model}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_publish_on_a_bound_wire_steps_to_the_adapter_s_send() {
+    // `bindings { Charged: Out { }; }`: a publish on `Charged` is a step to
+    // `Out::send` (GH #2256), as the reachability judgment walks it. The
+    // projection's bus edges came from subscriptions alone, so a claim over
+    // what the payer reaches was proved over a graph with no path to the
+    // adapter, and a `send` that charged would not have been seen. With an
+    // effect-free `send` the claim holds and its closure names `Out::send`;
+    // with a charging `send` the judgment refuses the claim.
+    let dir = scratch("adapter");
+    let program_of = |send_body: &str| {
+        format!(
+            "effect money;\n@effects(is: {{ money }})\nfn charge(n: Int) -> Int {{ return n; }}\nlocus Out {{\n    params {{ sent: Int = 0; }}\n    fn send(subject: String, bytes: Bytes) {{ {send_body} }}\n}}\ntype Ping {{ n: Int = 0; }}\ntopic Charged {{ payload: Ping; }}\nlocus Payer {{\n    params {{ n: Int = 0; }}\n    bus {{ publish Charged; }}\n    fn pay() {{ Charged <- Ping {{ n: 1 }}; self.n = 1; }}\n}}\ngroup payers = {{ Payer }};\nmain locus App {{\n    params {{ p: Payer = Payer {{ }}; }}\n    claims {{ no_spend: forbid reaches(payers, effects(money)); }}\n    bindings {{ Charged: Out {{ }}; }}\n    run() {{ self.p.pay(); }}\n}}\nfn main() {{ App {{ }}; }}\n"
+        )
+    };
+    let quiet = program(&dir, "quiet.hl", &program_of("self.sent = self.sent + 1;"));
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", quiet.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("1 theorem(s)"), "{out}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let send_id = model
+        .lines()
+        .find_map(|l| l.split("→ L_fn_").nth(1).filter(|rest| rest.contains("(Out::send)")).and_then(|rest| rest.split(' ').next()).and_then(|n| n.parse::<usize>().ok()))
+        .expect("an edge into Out::send");
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    let closure = certs.lines().find(|l| l.contains(".closure [")).expect("the closure certificate");
+    let members: Vec<usize> = closure.split('[').nth(1).unwrap().trim_end_matches(']').split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    assert!(members.contains(&send_id), "the closure must reach the adapter's send (fn {send_id}): {closure}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", quiet.to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "{out}\n{err}");
+    }
+    // The charging adapter: the judgment refuses the claim, so no theorem.
+    let loud = program(&dir, "loud.hl", &program_of("self.sent = charge(1);"));
+    let pkg2 = dir.join("pkg2");
+    let (code, _, err) = run(&["verify", loud.to_str().unwrap(), "--lean", pkg2.to_str().unwrap()], &dir);
+    assert_eq!(code, 1, "a charging adapter violates the claim:\n{err}");
+    assert!(err.contains("no_spend"), "{err}");
+    let m = manifest(&pkg2);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 0, "{}", m["theorems"]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_stdlib_logger_s_computed_publish_on_a_bound_wire_steps_to_the_adapter() {
+    // `std::log::Logger` publishes to a computed subject bounded by `log.**`;
+    // with `AppLog` (`log.app`) bound to `Out`, the reachability judgment
+    // walks `Logger::emit -(publishes "log.**")-> Out::send`. The projection
+    // carried only the interiors' literal publishes, so the quiet adapter's
+    // claim was proved over a graph with no path to `Out::send`. The bounded
+    // computed publish now steps from the function that entered the body.
+    let dir = scratch("logger");
+    let program_of = |send_body: &str| {
+        format!(
+            "fn forbidden() -> Int {{ return 1; }}\nlocus Out {{\n    params {{ sent: Int = 0; }}\n    fn send(subject: String, bytes: Bytes) {{ {send_body} }}\n}}\ntopic AppLog {{ payload: std::log::LogEvent; subject: \"log.app\"; }}\nlocus Logs {{\n    params {{ n: Int = 0; }}\n    fn log() {{ let l = std::log::Logger {{ name: \"app\" }}; l.info(\"x\"); self.n = 1; }}\n}}\ngroup bad = {{ forbidden }};\ngroup logs = {{ Logs }};\nmain locus Main {{\n    params {{ p: Logs = Logs {{ }}; }}\n    claims {{ c: forbid reaches(logs, bad); }}\n    bindings {{ AppLog: Out {{ }}; }}\n    run() {{ self.p.log(); }}\n}}\nfn main() {{ Main {{ }}; }}\n"
+        )
+    };
+    let quiet = program(&dir, "quiet.hl", &program_of("self.sent = self.sent + 1;"));
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", quiet.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("1 theorem(s)"), "{out}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let send_id = model
+        .lines()
+        .find_map(|l| l.split("→ L_fn_").nth(1).filter(|rest| rest.contains("(Out::send)")).and_then(|rest| rest.split(' ').next()).and_then(|n| n.parse::<usize>().ok()))
+        .expect("an edge into Out::send from the logger's bounded publish");
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    let closure = certs.lines().find(|l| l.contains(".closure [")).expect("the closure certificate");
+    let members: Vec<usize> = closure.split('[').nth(1).unwrap().trim_end_matches(']').split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    assert!(members.contains(&send_id), "the closure must reach the adapter's send (fn {send_id}): {closure}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", quiet.to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "{out}\n{err}");
+    }
+    let loud = program(&dir, "loud.hl", &program_of("self.sent = forbidden();"));
+    let pkg2 = dir.join("pkg2");
+    let (code, _, err) = run(&["verify", loud.to_str().unwrap(), "--lean", pkg2.to_str().unwrap()], &dir);
+    assert_eq!(code, 1, "an adapter that calls the forbidden function violates the claim:\n{err}");
+    let m = manifest(&pkg2);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 0, "{}", m["theorems"]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -232,24 +460,83 @@ fn the_broken_variant_is_refused_at_its_claim_and_gets_no_theorem() {
 }
 
 #[test]
-fn lean_checks_a_five_hundred_key_certificate() {
+fn lean_checks_a_four_thousand_key_cover_inside_its_budget() {
     let Some(_) = lake() else {
         eprintln!("skipped: `lake` is not installed");
         return;
     };
     // `decide +kernel`: the kernel evaluates the checker; an elaborator
     // `decide` of this size reached its recursion limit, which is not a
-    // verdict and must never be reported as one.
+    // verdict and must never be reported as one. The `cover keys`
+    // certificate is the stated rows: the kernel computes each key's
+    // recipients from the registrations, linear in the keys for a
+    // bounded registration count. The recipient list per key it replaced
+    // made the check quadratic — 13 s at 512 keys, the kernel's
+    // deterministic timeout at 4096 — so this pins the shape with a
+    // budget: the whole `lake build` (HaleCore included) under 20 s.
     let dir = scratch("wide");
     let pkg = dir.join("pkg");
     let (code, out, err) = run(&["verify", "wide.hl", "--lean", pkg.to_str().unwrap()], &pilot());
     assert_eq!(code, 0, "{out}\n{err}");
     assert!(out.contains("1 theorem(s)"), "{out}");
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    assert!(certs.contains("def cert_0 : Cert := .none"), "the cover certificate is the stated rows:\n{certs}");
     let started = std::time::Instant::now();
     let (code, out, err) = run(&["verify", "wide.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
-    assert_eq!(code, 0, "Lean did not check the 512-key certificate:\n{out}\n{err}");
+    let took = started.elapsed();
+    assert_eq!(code, 0, "Lean did not check the 4096-key cover:\n{out}\n{err}");
     assert!(out.contains("Lean checked 1 theorem(s)"), "{out}");
-    eprintln!("lake build of the 512-key package took {:.1} s", started.elapsed().as_secs_f64());
+    eprintln!("lake build of the 4096-key package took {:.1} s", took.as_secs_f64());
+    assert!(took.as_secs_f64() < 20.0, "the 4096-key cover took {:.1} s; the check's shape has regressed toward quadratic", took.as_secs_f64());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const FAMILY_CLAIMS: [&str; 7] = ["confined", "purposeful", "apart", "covered", "quiet_birth", "no_secrets", "heard"];
+
+#[test]
+fn the_families_pilot_emits_a_theorem_per_claim_and_lean_checks_them() {
+    // `families.hl`: `require sealed`, `require attributed`, `require
+    // separate_domains`, `cover topic in seed`, `forbid reaches … during`,
+    // an `effects(…)` destination and `require no_silent_loss(all G)` —
+    // the LN2 families, each certified and stated as a theorem.
+    let dir = scratch("families");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "families.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    assert!(out.contains("7 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for c in FAMILY_CLAIMS {
+        assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
+    }
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
+    assert!(m["atoms"].as_array().unwrap().iter().any(|a| a == "secret_use"), "the atom table names the classes the model labels: {}", m["atoms"]);
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    for form in [".requireSealed", ".requireAttributed", ".separateDomains", ".coverSeed", ".forbidReachesEffects", ".noSilentLossGroup", "(some "] {
+        assert!(claims.contains(form), "Claims.lean lacks `{form}`:\n{claims}");
+    }
+    // Every theorem names its claim's line in the root file, not the seed's.
+    for t in m["theorems"].as_array().unwrap() {
+        assert_eq!(t["source"].as_str().unwrap(), "families.hl", "{t}");
+        assert!(t["source_line"].as_u64().unwrap() > 0, "{t}");
+    }
+    // The committed package is a fresh emission (less the manifest's
+    // toolchain object), and the gate agrees.
+    let committed = pilot().join("families.lean");
+    let fresh = files_of(&pkg);
+    let kept = files_of(&committed);
+    same_emission(&fresh, &kept, "families");
+    let (code, out, err) = run(&["verify", "families.hl", "--lean-check", "families.lean"], &pilot());
+    assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
+    if lake().is_some() {
+        let started = std::time::Instant::now();
+        let (code, out, err) = run(&["verify", "families.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "Lean refused the families package:\n{out}\n{err}");
+        assert!(out.contains("Lean checked 7 theorem(s)"), "{out}");
+        eprintln!("lake build of the families pilot took {:.1} s", started.elapsed().as_secs_f64());
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

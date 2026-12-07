@@ -11,7 +11,7 @@ def claim_0 : Claim := .coverKeys 1 0 3 2
 def claim_1 : Claim := .noSilentLoss 1
 
 /-- `isolated` (law ordinal 2) -/
-def claim_2 : Claim := .forbidReaches 0 3 ⟨true, true⟩ []
+def claim_2 : Claim := .forbidReaches 0 3 ⟨true, true⟩ [] none
 
 /-- `wired` (law ordinal 3) -/
 def claim_3 : Claim := .requireEndpoint false 2 1
@@ -26,7 +26,7 @@ def claim_5 : Claim := .count true 1 .eq 1
 def claim_6 : Claim := .count false 0 .le 1
 
 /-- `boundary` (law ordinal 7) -/
-def claim_7 : Claim := .onlyEdges 2 1 [⟨.bus, some 0⟩]
+def claim_7 : Claim := .onlyEdges 2 1 [⟨.bus, (some 0)⟩]
 
 /-- Every claim this package proves, in law ordinal order. -/
 def claims : List Claim := [claim_0, claim_1, claim_2, claim_3, claim_4, claim_5, claim_6, claim_7]

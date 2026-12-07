@@ -98,20 +98,53 @@ one_ledger:  count subscribers(topic Audit) <= 1;
 boundary:    only edges shards -> ledger { publish Audit; };
 ```
 
-Its package is committed beside it and `lake build`s in about two
+Its package is committed beside it and `lake build`s in about three
 seconds. `broken.hl` gives the gateway a hand in the treasury; `hale
 verify` refuses it at the `isolated` line, and its package names that
 claim as not emitted, verdict `violated`.
 
+`families.hl`, beside it, declares the forms the shop does not — a
+sealed vault, a publisher that names its purpose, two pools kept apart,
+a seed whose every topic has a listener, a quiet birth, a secret nothing
+reaches, a group whose routes lose nothing — and its seven theorems are
+checked the same way:
+
+```hale,fragment
+confined:    require sealed(all vaults);
+purposeful:  require attributed(all publish);
+apart:       require separate_domains(all clocks, all pulses);
+covered:     cover topic in seed(feed): subscribed_by(some listeners);
+quiet_birth: forbid reaches(clocks, vaults) during birth;
+no_secrets:  forbid reaches(clocks, effects(secret_use));
+heard:       require no_silent_loss(all listeners);
+```
+
+`wide.hl` covers 4096 keys with one claim; the kernel checks it in
+about a second, and the test suite holds that build under a budget so
+the check's cost stays linear in the keys.
+
+Two more gates stand behind every emission. The claim a package states
+is spelled back as a Hale law from the indices it names and compared
+with the law row's own form; a row whose two spellings differ gets no
+theorem and is named in the manifest under `lowering round-trip`. And
+`scripts/lean-corpus.sh`, nightly as the `lean-corpus` workflow, emits
+and checks the package of every program in the repository that declares
+a claim — the fixtures, the pilots, DNA's law fixtures and the DNA trees
+— so a certificate Lean refuses anywhere in the corpus is seen the next
+morning.
+
 ## What is covered today
 
-The first slice (RFC #2332, LN1) carries the reachability forms
-(`forbid reaches`, `only edges`), the endpoint forms (`require
-publishes` / `subscribes`, `count`), `cover keys` with a stated
-interval, and `require no_silent_loss(topic T)`. A certified row the
-projection cannot yet state — a `during` phase, an `effects(…)`
-destination, a `bound`, a group selecting a stdlib module, a key filter
-that is not an integer — is listed in `MANIFEST.json` under
-`not_emitted` with its reason, and is never a theorem the kernel did not
-check. The remaining families, the extended vocabulary and the temporal
-tier follow the RFC's phases.
+The projection (RFC #2332, LN1 and LN2) carries the reachability forms
+(`forbid reaches` with `via`, `avoiding`, `during` and an `effects(…)`
+destination, `only edges`), the endpoint forms (`require publishes` /
+`subscribes`, `count`), `cover keys` with a stated interval, `cover
+topic in seed`, `require no_silent_loss` over a topic or a group,
+`require sealed`, `require attributed` and `require separate_domains`.
+A certified row the projection cannot yet state — a `bound`, a
+`causes:` or `depends:` certificate, a group selecting a stdlib module,
+a key filter that is not an integer, an `effects(…)` destination whose
+walk enters a stdlib body or a locus build — is listed in
+`MANIFEST.json` under `not_emitted` with its reason, and is never a
+theorem the kernel did not check. The remaining families, the extended
+vocabulary and the temporal tier follow the RFC's phases.
