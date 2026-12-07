@@ -1555,6 +1555,201 @@ fn habitat_nerves_url(hp: String) -> String {
     return "tls://" + hp + "?ca=" + habitat_ca_file();
 }
 
+// ---- the head, the face and the identity over TLS -------------------------
+//
+// A head the habitat runs (its own face, an organism's) serves its face, its
+// head and its identity's stub over HTTPS with the habitat's head leaf
+// (`<habitat>/tls/head/`, which `hale habitat up` issues for the habitat's
+// address and the loopback's names), handed to the head's launch as
+// HALE_DNA_TLS_CERT and HALE_DNA_TLS_KEY. Its API child and the child's
+// commands stay plain HTTP on the loopback, reached only from the head. A
+// head launched without the leaf (a checkout's `dna/face/start.sh`) serves
+// plain HTTP, as it always did.
+const HEAD_TLS_CERT_ENV: String = "HALE_DNA_TLS_CERT";
+const HEAD_TLS_KEY_ENV: String = "HALE_DNA_TLS_KEY";
+
+// Whether the head this process belongs to serves TLS: its launch was
+// handed the leaf.
+fn head_serves_tls() -> Bool {
+    return len(std::str::trim(env_or_empty(HEAD_TLS_CERT_ENV))) > 0
+        && len(std::str::trim(env_or_empty(HEAD_TLS_KEY_ENV))) > 0;
+}
+
+// The scheme of this head's person-facing URLs: its face, its head, its
+// identity's issuer.
+fn head_scheme() -> String { return if head_serves_tls() { "https" } else { "http" }; }
+
+// The TLS a person-facing server of this head serves: the leaf its launch
+// was handed (TLS 1.3, the hybrid group first: the options' defaults), or
+// none at all, which is plaintext (every field its default).
+fn head_tls_options() -> std::io::tls::ServerOptions {
+    if !head_serves_tls() { return std::io::tls::ServerOptions { }; }
+    return std::io::tls::ServerOptions {
+        cert_file: std::str::trim(env_or_empty(HEAD_TLS_CERT_ENV)),
+        key_file: std::str::trim(env_or_empty(HEAD_TLS_KEY_ENV)),
+    };
+}
+
+// A face's or a head's URL as this head's habitat reaches it now: one a row
+// recorded before the habitat's heads spoke TLS (`http://` to one of the
+// habitat's hosts, `habitat_host`) is its `https://` URL while this head
+// serves TLS, as every head the habitat runs does; any other is as given.
+fn head_url_now(url: String) -> String {
+    if !head_serves_tls()
+        || !std::str::starts_with(url, "http://")
+        || !habitat_host(url_host(url))
+    {
+        return url;
+    }
+    return "https://" + url[7..len(url)];
+}
+
+// The CA file this process verifies the habitat's servers against: the one
+// its launch names (HALE_DNA_TLS_CA, where a heart's container mounts it),
+// else the habitat's own.
+fn habitat_ca_path() -> String {
+    let named = std::str::trim(env_or_empty("HALE_DNA_TLS_CA"));
+    return if len(named) > 0 { named } else { habitat_ca_file() };
+}
+
+// The host of `url` (`scheme://[user@]host[:port][/path]`), an IPv6
+// literal without its brackets; "" when it names none.
+fn url_host(url: String) -> String {
+    let authority = url_hostport_text(url);
+    if std::str::starts_with(authority, "[") {
+        let close = std::str::index_of(authority, "]");
+        return if close < 0 { "" } else { authority[1..close] };
+    }
+    let colon = std::str::index_of(authority, ":");
+    return if colon < 0 { authority } else { authority[0..colon] };
+}
+
+// The `host[:port]` of `url` (`scheme://[user@]host[:port][/path]`), as it
+// is written; "" when it names none.
+fn url_hostport_text(url: String) -> String {
+    let sep = std::str::index_of(url, "://");
+    if sep < 0 { return ""; }
+    let rest = url[(sep + 3)..len(url)];
+    let mut end = len(rest);
+    let slash = std::str::index_of(rest, "/");
+    if slash >= 0 { end = slash; }
+    let q = std::str::index_of(rest[0..end], "?");
+    if q >= 0 { end = q; }
+    let authority = rest[0..end];
+    let at = std::str::index_of(authority, "@");
+    return if at >= 0 { authority[(at + 1)..len(authority)] } else { authority };
+}
+
+// `url`'s host (lowercase) and port, `host:port`, the port the scheme's
+// when none is written; "" when it names no host. Two URLs of one server
+// answer the same.
+fn url_endpoint(url: String) -> String {
+    let host = std::str::lower(url_host(url));
+    if len(host) == 0 { return ""; }
+    let authority = url_hostport_text(url);
+    let after = if std::str::starts_with(authority, "[") {
+        authority[(std::str::index_of(authority, "]") + 1)..len(authority)]
+    } else {
+        let colon = std::str::index_of(authority, ":");
+        if colon < 0 { "" } else { authority[colon..len(authority)] }
+    };
+    let port = if len(after) > 1 {
+        after[1..len(after)]
+    } else if std::str::starts_with(url, "https://") {
+        "443"
+    } else {
+        "80"
+    };
+    return host + ":" + port;
+}
+
+// The CA a pointer in the habitat directory `dir` keeps of a habitat on
+// another machine (`remote-ca.pem`, beside `remote.json`, which `hale
+// habitat up --host` and `--attach` fetch), when `url` is that habitat's
+// head or face (their host and port as the pointer records them) and the
+// copy is there to read; "" for any other URL.
+fn pointer_ca_in(dir: String, url: String) -> String {
+    let pointer = std::io::fs::read_file(dir + "/remote.json") or "";
+    let at = url_endpoint(url);
+    if len(pointer) == 0 || len(at) == 0 { return ""; }
+    let head = url_endpoint(std::json::find_string_field(pointer, "head"));
+    let face = url_endpoint(std::json::find_string_field(pointer, "face"));
+    if at != head && at != face { return ""; }
+    let ca = dir + "/remote-ca.pem";
+    let held = std::io::fs::read_file(ca) or "";
+    return if len(held) > 0 { ca } else { "" };
+}
+
+// Whether `host` is a name of this machine's loopback as this process
+// reaches it: the loopback's names, the host gateway's, the host it
+// reaches the loopback through (a container's). Any port of them.
+fn loopback_name(host: String) -> Bool {
+    if len(host) == 0 { return false; }
+    return host == "127.0.0.1" || host == "localhost" || host == "::1"
+        || host == "host.docker.internal"
+        || host == reach_host("127.0.0.1");
+}
+
+// Whether `host` is a name this process reaches a server of the habitat's
+// on this machine by: the loopback's names, the host gateway's, the host
+// it reaches the loopback through, or the address the habitat declares.
+fn habitat_host(host: String) -> Bool {
+    if len(host) == 0 { return false; }
+    let declared = std::str::trim(env_or_empty("HALE_DNA_HABITAT_ADDRESS"));
+    return host == "127.0.0.1" || host == "localhost" || host == "::1"
+        || host == "host.docker.internal"
+        || host == reach_host("127.0.0.1")
+        || (len(declared) > 0 && host == declared);
+}
+
+// The CA a client of `url` verifies it against, for https alone: on a
+// machine that points at a habitat on another (`remote.json`), the copy its
+// pointer keeps when `url` is that habitat's head or face
+// (`pointer_ca_in`: what `hale dna work` hands a leg, the pointer's head);
+// else the habitat's, when `url` is to a server of the habitat's
+// (`habitat_host`) and the CA is there to read; "" for any other URL,
+// which the system's trust store verifies (an issuer, a model or a forge
+// elsewhere is never verified against the habitat's CA). The toolchain's
+// own calls of a head follow the same rule (`tls::curl_ca_for`).
+fn habitat_ca_for(url: String) -> String {
+    return habitat_ca_in(local_habitat_dir(), habitat_ca_path(), url);
+}
+
+// Whether `url` is one of the habitat's HTTPS servers at the head `dir`
+// recorded (`head.url`, which no environment moves): that head, the face
+// one port below it or the sign-in two above, by host and port
+// (spec/habitat.md: face base, head base + 1, stub base + 3), and no other
+// server of that host (#2329 review).
+fn recorded_server(dir: String, url: String) -> Bool {
+    let recorded = std::str::trim(std::io::fs::read_file(dir + "/head.url") or "");
+    let head = url_endpoint(recorded);
+    let at = url_endpoint(url);
+    if len(head) == 0 || len(at) == 0 { return false; }
+    let host = std::str::lower(url_host(recorded));
+    let port = std::str::parse_int(head[(len(host) + 1)..len(head)]) or 0;
+    if port <= 0 { return false; }
+    return at == host + ":" + to_string(port - 1) || at == head
+        || at == host + ":" + to_string(port + 2);
+}
+
+// `habitat_ca_for` over the habitat directory `dir` and its CA file `ca`,
+// named outright: a pointer in `dir` answers for its head and face alone;
+// else `url` is the habitat's when its host is the loopback's
+// (`loopback_name`: where every head and the forge are recorded), or when
+// it is one of the habitat's HTTPS servers at the head `dir` recorded
+// (`recorded_server`). The habitat's address counts by those servers'
+// ports alone, never by its host: another server of that machine keeps the
+// system's trust store (#2329 review).
+fn habitat_ca_in(dir: String, ca: String, url: String) -> String {
+    if !std::str::starts_with(url, "https://") { return ""; }
+    if len(std::io::fs::read_file(dir + "/remote.json") or "") > 0 {
+        return pointer_ca_in(dir, url);
+    }
+    if !loopback_name(std::str::lower(url_host(url))) && !recorded_server(dir, url) { return ""; }
+    let held = std::io::fs::read_file(ca) or "";
+    return if len(held) > 0 { ca } else { "" };
+}
+
 // The key exchange groups the habitat's servers offer, the hybrid
 // post-quantum one first (an OpenSSL from 3.5, Go from 1.24).
 const TLS_GROUPS_PG: String = "X25519MLKEM768:X25519:prime256v1";

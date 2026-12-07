@@ -566,7 +566,7 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        4865,
+        4871,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -594,6 +594,18 @@ fn verdict_changes() {
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_keys",
             "__lib_dna__core___memory_record__row_signer",
+            "__lib_dna__core___memory_spine__habitat_ca_for",
+            "__lib_dna__core___memory_spine__habitat_ca_in",
+            "__lib_dna__core___memory_spine__habitat_ca_path",
+            "__lib_dna__core___memory_spine__habitat_host",
+            "__lib_dna__core___memory_spine__head_serves_tls",
+            "__lib_dna__core___memory_spine__head_url_now",
+            "__lib_dna__core___memory_spine__loopback_name",
+            "__lib_dna__core___memory_spine__pointer_ca_in",
+            "__lib_dna__core___memory_spine__recorded_server",
+            "__lib_dna__core___memory_spine__url_endpoint",
+            "__lib_dna__core___memory_spine__url_host",
+            "__lib_dna__core___memory_spine__url_hostport_text",
             "__lib_dna__core___memory_store__knowledge_summary",
             "__lib_dna__core___ownership__approver_owner",
             "__lib_dna__core___placement__habitat_latest",
@@ -656,6 +668,7 @@ fn verdict_changes() {
             "__lib_dna__operations___usage__usage_lines_json",
             "__lib_dna__ui___main__clean",
             "__lib_dna__ui___main__hale_bin",
+            "__lib_dna__ui___main__issuer_get",
             "__lib_dna__ui___main__page",
             "__lib_dna__ui___main__redirect",
             "__lib_dna__ui___main__run_dna",
@@ -897,7 +910,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
-            ("once-per-invocation -> per-iteration-reclaim", 297),
+            ("once-per-invocation -> per-iteration-reclaim", 299),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
         ],
         &[
@@ -3276,10 +3289,19 @@ fn verdict_changes() {
     // loci; 139 more call lines name what they call, 137 inserts are listed.
     pinned_with_inserts(
         "dna/ui",
-        2215,
+        2216,
         139,
         &[
             "__lib_dna__core___knowledge__url_encode",
+            "__lib_dna__core___memory_spine__habitat_ca_for",
+            "__lib_dna__core___memory_spine__habitat_ca_in",
+            "__lib_dna__core___memory_spine__habitat_ca_path",
+            "__lib_dna__core___memory_spine__loopback_name",
+            "__lib_dna__core___memory_spine__pointer_ca_in",
+            "__lib_dna__core___memory_spine__recorded_server",
+            "__lib_dna__core___memory_spine__url_endpoint",
+            "__lib_dna__core___memory_spine__url_host",
+            "__lib_dna__core___memory_spine__url_hostport_text",
             "__lib_dna__core___principal__audience_names",
             "__lib_dna__core___principal__b64url_text",
             "__lib_dna__core___principal__bearer_refusal",
@@ -3300,6 +3322,7 @@ fn verdict_changes() {
             "__lib_dna__core___principal__url_parts",
             "clean",
             "hale_bin",
+            "issuer_get",
             "page",
             "redirect",
             "run_dna",
@@ -3323,7 +3346,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 7),
-            ("once-per-invocation -> per-iteration-reclaim", 34),
+            ("once-per-invocation -> per-iteration-reclaim", 35),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 28),
         ],
         &[

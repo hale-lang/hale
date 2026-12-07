@@ -440,8 +440,12 @@ fn main() {
         line_value(handed, "HALE_DNA_APPLICATION_ID") == dna::record_scope(scratch + "/keeper")
             && line_value(handed, "HALE_DNA_OIDC_CLIENT") == "keeper"
             && line_value(handed, "HALE_DNA_OIDC_CLIENT_VAULT") == "oidc-service-keeper"
-            && len(line_value(handed, "HALE_DNA_HEAD_URL")) > 0
-            && len(line_value(handed, "HALE_DNA_OIDC_ISSUER")) > 0
+        // over the habitat's TLS: its heads serve HTTPS with its head leaf
+            && std::str::starts_with(line_value(handed, "HALE_DNA_HEAD_URL"), "https://127.0.0.1:")
+            && std::str::starts_with(
+                line_value(handed, "HALE_DNA_OIDC_ISSUER"),
+                "https://127.0.0.1:",
+            )
             && std::str::starts_with(
                 line_value(handed, "HALE_DNA_DATABASE_DSN"),
                 "postgres://heart_",

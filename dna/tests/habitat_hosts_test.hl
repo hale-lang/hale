@@ -51,9 +51,9 @@ fn at_terminal(dir: String, typed: String, line: String) -> dna::RunResult {
     );
 }
 
-// The address on the `face` line of `status`: `http://127.0.0.1:<port>`.
+// The address on the `face` line of `status`: `https://127.0.0.1:<port>`.
 fn face_of(status: String) -> String {
-    let at = std::str::index_of(status, "face    http://");
+    let at = std::str::index_of(status, "face    https://");
     if at < 0 { return ""; }
     let rest = status[(at + 8)..len(status)];
     let end = std::str::index_of(rest, "/ (");
@@ -64,7 +64,8 @@ fn face_of(status: String) -> String {
 // through the face.
 fn surface_read(face: String, member: String, field: String) -> String {
     let r = dna::run_tool(
-        "curl\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n--data\n{\"limit\": 50}\n" + face
+        "curl\n--cacert\n" + dna::habitat_ca_file()
+            + "\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n--data\n{\"limit\": 50}\n" + face
             + "/api/hale/v1/head/surface/call/" + member,
     ).stdout;
     return std::json::find_string_field(r, field);
@@ -77,7 +78,8 @@ fn surface_call(face: String, member: String, payload: String) -> String {
         std::io::fs::read_file(dna::local_habitat_dir() + "/face-state/head.token") or "",
     );
     return dna::run_tool(
-        "curl\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nX-Hale-Token: " + token
+        "curl\n--cacert\n" + dna::habitat_ca_file()
+            + "\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nX-Hale-Token: " + token
             + "\n--data\n" + payload + "\n" + face + "/api/hale/v1/head/surface/call/" + member,
     ).stdout;
 }

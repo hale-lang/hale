@@ -10,8 +10,9 @@ usage() {
   cat <<'USAGE'
 Usage: dna/face/start.sh [PROJECT] [--port PORT] [--head-port PORT] [--api-port PORT] [--oidc-port PORT] [--commands-port PORT] [--api BINARY] [--head BINARY] [--source-drafts]
 
-Starts the standard face at http://127.0.0.1:8792 (or the chosen port), the
-head behind it on the loopback. PROJECT is optional:
+Starts the standard face at http://127.0.0.1:8792 (or the chosen port; https
+when it is handed a leaf, HALE_DNA_TLS_CERT and HALE_DNA_TLS_KEY), the head
+behind it on the loopback. PROJECT is optional:
 given, it is attached at startup; without it the head starts detached and the
 browser's Projects workspace creates, initializes or attaches one.
 Without --head/HALE_HEAD_BIN, --face/HALE_FACE_BIN and --api/HALE_API_BIN, builds the checkout's
@@ -54,6 +55,13 @@ Existing service configuration is inherited:
                                `hale dna nerves urls` prints it; wins over both.
   HALE_DNA_HEAD_STATE          The head's state directory
                                (default: ${XDG_STATE_HOME:-~/.local/state}/hale/dna/head).
+  HALE_DNA_TLS_CERT, HALE_DNA_TLS_KEY
+                               The leaf the face, the head and the stub provider
+                               serve HTTPS with (`hale habitat up` hands the
+                               habitat's head leaf); their URLs are then https,
+                               verified against the habitat's CA
+                               (HALE_DNA_TLS_CA, else <habitat>/tls/ca.pem).
+                               Without them they serve plain HTTP.
 The head serves under OIDC (GH #989): this starts the stub OpenID provider
 (dna/oidc) on the loopback, and you sign in through it as yourself — the
 subject local-sub, mapped to $USER. An attached project is configured for that
@@ -252,6 +260,19 @@ oidc_local=0
 # published one signs in through it and starts no provider of its own.
 habitat_dir=${HALE_DNA_HABITAT:-${XDG_DATA_HOME:-$HOME/.local/share}/hale/habitat/local}
 identity_env=$habitat_dir/identity.env
+# The face, the head and the stub provider serve HTTPS with the leaf the
+# launch is handed (HALE_DNA_TLS_CERT, HALE_DNA_TLS_KEY: the habitat's head
+# leaf), their URLs then https and every probe here verified against the
+# habitat's CA; without it, plain HTTP on the loopback.
+scheme=http
+ca_args=()
+if [[ -n "${HALE_DNA_TLS_CERT:-}" || -n "${HALE_DNA_TLS_KEY:-}" ]]; then
+  [[ -r "${HALE_DNA_TLS_CERT:-}" && -r "${HALE_DNA_TLS_KEY:-}" ]] || fail 'HALE_DNA_TLS_CERT and HALE_DNA_TLS_KEY name the leaf the head serves HTTPS with: both, readable'
+  tls_ca=${HALE_DNA_TLS_CA:-$habitat_dir/tls/ca.pem}
+  [[ -r "$tls_ca" ]] || fail "the habitat's CA is not there to verify the head's leaf against ($tls_ca)"
+  scheme=https
+  ca_args=(--cacert "$tls_ca")
+fi
 shared_identity=0
 if ((oidc_local)) && [[ "${HALE_DNA_IDENTITY:-}" != publish && -f "$identity_env" ]]; then
   shared_identity=1
@@ -299,6 +320,11 @@ if ((shared_identity)); then
   . "$identity_env"
   set +a
   [[ -n "${HALE_DNA_OIDC_ISSUER:-}" && -n "${HALE_DNA_OIDC_KEY:-}" && -n "${HALE_DNA_OIDC_DIAL:-}" ]] || fail "$identity_env does not name the habitat's provider"
+  # published before the habitat's heads spoke TLS: its provider serves
+  # https now, as this head does, with the same leaf
+  if [[ "$scheme" == https && "$HALE_DNA_OIDC_DIAL" == http://* ]]; then
+    export HALE_DNA_OIDC_DIAL="https://${HALE_DNA_OIDC_DIAL#http://}" HALE_DNA_OIDC_ISSUER="https://${HALE_DNA_OIDC_ISSUER#http://}"
+  fi
   # an organism's face the habitat runs on a project network (macOS) dials
   # the provider where this machine's loopback is from there, as every
   # service of the habitat's reaches a port published on it
@@ -307,7 +333,10 @@ if ((shared_identity)); then
     HALE_DNA_OIDC_DIAL=${HALE_DNA_OIDC_DIAL/\/\/localhost:/\/\/$HALE_DNA_LOOPBACK_HOST:}
     export HALE_DNA_OIDC_DIAL
   fi
-  curl -sf "$HALE_DNA_OIDC_DIAL/.well-known/openid-configuration" >/dev/null 2>&1 || fail "the habitat's identity does not answer at $HALE_DNA_OIDC_ISSUER: its face serves it (\`hale habitat up\`)"
+  # the habitat's provider over its TLS is verified against the habitat's CA
+  dial_ca=()
+  if [[ "$HALE_DNA_OIDC_DIAL" == https://* ]]; then dial_ca=(--cacert "${HALE_DNA_TLS_CA:-$habitat_dir/tls/ca.pem}"); fi
+  curl -sf ${dial_ca[@]+"${dial_ca[@]}"} "$HALE_DNA_OIDC_DIAL/.well-known/openid-configuration" >/dev/null 2>&1 || fail "the habitat's identity does not answer at $HALE_DNA_OIDC_ISSUER: its face serves it (\`hale habitat up\`)"
   export HALE_DNA_OIDC_MEMBER="local-sub=${USER:?USER must name you}"
   printf 'face: signing in through the habitat'\''s identity, %s, as local-sub (%s)\n' "$HALE_DNA_OIDC_ISSUER" "$USER"
 elif ((oidc_local)); then
@@ -341,18 +370,18 @@ elif ((oidc_local)); then
   env -u LOTUS_OBS HALE_DNA_OIDC_KEY_FILE="$key_file" HALE_DNA_OIDC_KEY_X="$key_x" HALE_DNA_OIDC_KEY_Y="$key_y" HALE_DNA_OIDC_SERVICES_FILE="$services_file" "$oidc" "$oidc_port" dna-local >&2 &
   provider=$!
   for _ in $(seq 1 100); do
-    curl -sf "http://$oidc_dial:$oidc_port/.well-known/openid-configuration" >/dev/null 2>&1 && break
+    curl -sf ${ca_args[@]+"${ca_args[@]}"} "$scheme://$oidc_dial:$oidc_port/.well-known/openid-configuration" >/dev/null 2>&1 && break
     kill -0 "$provider" 2>/dev/null || fail 'the OpenID provider exited before it listened (its client secret, oidc-client-dna-local, is provisioned by `hale habitat graft` or `hale dna upgrade` in a project)'
     sleep 0.1
   done
   # the provider answering is ours: it publishes the key made above
-  curl -sf "http://$oidc_dial:$oidc_port/jwks" | grep -q "\"x\":\"$key_x\"" || fail "port $oidc_port answers, but not as this launch's provider"
-  export HALE_DNA_OIDC_ISSUER="http://${HALE_DNA_HABITAT_ADDRESS:-127.0.0.1}:$oidc_port" HALE_DNA_OIDC_CLIENT=dna-local HALE_DNA_OIDC_KEY=$spki HALE_DNA_OIDC_MEMBER="local-sub=${USER:?USER must name you}"
+  curl -sf ${ca_args[@]+"${ca_args[@]}"} "$scheme://$oidc_dial:$oidc_port/jwks" | grep -q "\"x\":\"$key_x\"" || fail "port $oidc_port answers, but not as this launch's provider"
+  export HALE_DNA_OIDC_ISSUER="$scheme://${HALE_DNA_HABITAT_ADDRESS:-127.0.0.1}:$oidc_port" HALE_DNA_OIDC_CLIENT=dna-local HALE_DNA_OIDC_KEY=$spki HALE_DNA_OIDC_MEMBER="local-sub=${USER:?USER must name you}"
   printf 'face: signing in through %s as local-sub (%s)\n' "$HALE_DNA_OIDC_ISSUER" "$USER"
   # the habitat's provider, published for the organisms it grafts
   if [[ "${HALE_DNA_IDENTITY:-}" == publish ]]; then
     mkdir -p "$habitat_dir"
-    printf 'HALE_DNA_OIDC_ISSUER=%s\nHALE_DNA_OIDC_CLIENT=dna-local\nHALE_DNA_OIDC_KEY=%s\nHALE_DNA_OIDC_DIAL=http://%s:%s\n' "$HALE_DNA_OIDC_ISSUER" "$spki" "$oidc_dial" "$oidc_port" >"$identity_env.$$" && mv "$identity_env.$$" "$identity_env" || fail "cannot publish the habitat's identity at $identity_env"
+    printf 'HALE_DNA_OIDC_ISSUER=%s\nHALE_DNA_OIDC_CLIENT=dna-local\nHALE_DNA_OIDC_KEY=%s\nHALE_DNA_OIDC_DIAL=%s://%s:%s\n' "$HALE_DNA_OIDC_ISSUER" "$spki" "$scheme" "$oidc_dial" "$oidc_port" >"$identity_env.$$" && mv "$identity_env.$$" "$identity_env" || fail "cannot publish the habitat's identity at $identity_env"
   fi
 fi
 
@@ -378,7 +407,7 @@ if ((oidc_local)) && [[ -n "$project" ]]; then
   fi
 fi
 
-printf 'face: starting http://127.0.0.1:%s/\n' "$port"
+printf 'face: starting %s://127.0.0.1:%s/\n' "$scheme" "$port"
 if [[ -n "$project" ]]; then printf 'face: project %s\n' "$project"; else printf 'face: no project attached; open the Projects workspace\n'; fi
 if [[ -n "${HALE_DNA_MEMORY_DSN_HEAD:-}" ]]; then printf 'face: Knowledge reads memory as the head (the DSN stays on the server)\n'; fi
 printf 'face: stop with Ctrl-C; the API child, a local body and running commands keep running and are re-adopted by the next head\n'

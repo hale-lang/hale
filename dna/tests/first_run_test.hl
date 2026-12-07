@@ -301,7 +301,8 @@ fn main() {
     clock.step("graft voice");
 
     // ---- 5. the handover: everything the heart needs, no secret in it
-    // where its head will listen, and its sign-in, set on the organism
+    // where its head will listen, and its sign-in (https: a head the
+    // habitat grafted serves with its head leaf), set on the organism
     // before the handover names them
     let head_port = dna::free_port(0);
     let api_port = dna::free_port(1);
@@ -311,7 +312,7 @@ fn main() {
     let node_port = dna::free_port(5);
     let probe_port = dna::free_port(6);
     let configured = dna::run_tool(
-        "sh\n-c\ncd \"$1\" && git config dna.head.url \"http://127.0.0.1:$2\" && git config dna.oidc.issuer \"http://127.0.0.1:$3\" && git add -A && git commit -qm organism\nsh\n"
+        "sh\n-c\ncd \"$1\" && git config dna.head.url \"https://127.0.0.1:$2\" && git config dna.oidc.issuer \"https://127.0.0.1:$3\" && git add -A && git commit -qm organism\nsh\n"
             + voice + "\n" + to_string(head_port) + "\n" + to_string(oidc_port),
     );
     std::test::assert_eq_int(
@@ -375,7 +376,7 @@ fn main() {
         len(head) > 0
             && logged(
                 head_log,
-                "hale dna head: http://127.0.0.1:" + to_string(head_port) + "/",
+                "hale dna head: https://127.0.0.1:" + to_string(head_port) + "/",
                 300,
             ),
         "the head runs for voice's organization: " + text_of(head_log),

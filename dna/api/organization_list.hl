@@ -201,11 +201,18 @@ fn with_organizations(body: String, organizations: String) -> String {
     return "{" + inner + (if len(inner) > 0 { "," } else { "" }) + field + "}";
 }
 
-// The habitat origin `face` (`http://<host>:<port>`) as `<host>\t<port>`,
-// "" for anything else (a path, another scheme, no port).
+// The habitat origin `face` (`http://<host>:<port>`, or `https://` when the
+// habitat's face serves TLS) as `<host>\t<port>`, "" for anything else (a
+// path, another scheme, no port).
 fn organizations_origin(face: String) -> String {
-    if !std::str::starts_with(face, "http://") { return ""; }
-    let rest = face[7..len(face)];
+    let rest = if std::str::starts_with(face, "https://") {
+        face[8..len(face)]
+    } else if std::str::starts_with(face, "http://") {
+        face[7..len(face)]
+    } else {
+        ""
+    };
+    if len(rest) == 0 { return ""; }
     if std::str::contains(rest, "/") || std::str::contains(rest, "@") { return ""; }
     let colon = std::str::index_of(rest, ":");
     if colon < 1 || colon == len(rest) - 1 { return ""; }
@@ -225,9 +232,18 @@ fn fetch_organizations(habitat: OrganizationHabitat, token: String) -> String {
     if len(proof) == 0 || len(origin) == 0 { return "[]"; }
     let tab = std::str::index_of(origin, "\t");
     let port = std::str::parse_int(origin[(tab + 1)..len(origin)]) or 0;
+    // over the habitat's TLS when its face speaks it, verified against its CA
+    let host = dna::reach_host(origin[0..tab]);
+    let ca = if std::str::starts_with(habitat.face, "https://") {
+        dna::habitat_ca_for("https://" + host + ":" + to_string(port))
+    } else {
+        ""
+    };
+    if std::str::starts_with(habitat.face, "https://") && len(ca) == 0 { return "[]"; }
     let up = exchange_at(
-        dna::reach_host(origin[0..tab]),
+        host,
         port,
+        ca,
         "GET",
         ORGANIZATIONS_PATH,
         "Authorization: Bearer " + proof + "\r\nAccept: application/json\r\n",

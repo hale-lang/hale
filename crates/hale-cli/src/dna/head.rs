@@ -42,6 +42,12 @@ pub(crate) fn usage_text() -> &'static str {
      initialized or attached. --source-drafts enables Organization source\n\
      preparation.\n\
      \n\
+     A project the habitat grafted is served over HTTPS (the face, the project\n\
+     service and the stub provider) with the habitat's head leaf, verified\n\
+     against the habitat's CA (`hale habitat tls` names it); HALE_DNA_TLS_CERT\n\
+     and HALE_DNA_TLS_KEY hand any head a leaf of its own. The API child and\n\
+     its commands stay plain HTTP on the loopback.\n\
+     \n\
      Needs no checkout: the head's sources, the face's assets and its launcher\n\
      are part of the toolchain, built once into the toolchain cache\n\
      (`hale iris --where` names it) and reused until the toolchain changes.\n\
@@ -239,11 +245,35 @@ fn launch(project: Option<&str>, passed: &[String]) -> Result<Never, String> {
             cmd.env(var, value);
         }
     }
+    // an organism the habitat grafted (its block of ports on record) is
+    // served over HTTPS with the habitat's head leaf, as the habitat's own
+    // face is, and its record names its head at https from then on
+    if !set("HALE_DNA_TLS_CERT") && !set("HALE_DNA_TLS_KEY") {
+        for (var, value) in grafted_head_tls(project) {
+            cmd.env(var, value);
+        }
+    }
     // exec in place: the pid that ran `hale dna head` is the launcher, so
     // a Ctrl-C or a signal to it runs the launcher's cleanup
     use std::os::unix::process::CommandExt;
     let e = cmd.exec();
     Err(format!("cannot run {}: {e}", cache.join(hale_dna::HEAD_LAUNCHER).display()))
+}
+
+/// The head leaf a head of `project` serves with (`HALE_DNA_TLS_CERT`,
+/// `HALE_DNA_TLS_KEY`), when `project` holds a head block of this machine's
+/// habitat (`dna.head.url`) and the habitat its head leaf; its
+/// `dna.head.url` recorded as https when it was recorded before. Nothing
+/// otherwise: a head no habitat grafted serves plain HTTP.
+fn grafted_head_tls(project: Option<&str>) -> Vec<(String, String)> {
+    let Some(root) = project.map(Path::new) else { return Vec::new() };
+    let Some(recorded) = super::habitat::head_url_at(root) else { return Vec::new() };
+    let Some(port) = super::habitat::loopback_port(&recorded) else { return Vec::new() };
+    let env = super::habitat::tls::head_tls_env(Path::new(&crate::dna::local_habitat_dir()));
+    if !env.is_empty() && recorded.starts_with("http://") {
+        let _ = Command::new("git").arg("-C").arg(root).args(["config", "--local", "dna.head.url", &format!("https://127.0.0.1:{port}")]).status();
+    }
+    env
 }
 
 /// The head's memory DSN for `project`, derived from the organism's

@@ -1575,10 +1575,16 @@ and the bytes, 2 the end, 3 the timeout, or 1 and the IoError's errno,
 kind and detail as a connect answers), where `recv_bytes` answers empty
 for all three. `std::http::Server`'s
 handler sees a `Request` as over plaintext, except that its `conn_fd`
-is `-1`: a connection takeover (`takeover`, `takeover_raw`) and a
-streamed body (`BodyWriter`, `SseWriter`) write the raw fd, which over
-TLS would bypass the session, so they are not served over TLS (the
-response is `500`).
+is `-1` (bytes written to the fd would bypass the session) and its
+`conn_tls` is the session's handle (`-1` over plaintext). A connection
+takeover (`takeover`, `takeover_raw`) hands the handler the session as
+it hands a plaintext one the fd: the Server writes `takeover`'s status
+line through the session (`takeover_raw`'s nothing) and leaves it open,
+and the handler writes through it (`std::io::tcp::Stream { conn_fd: -1,
+tls: req.conn_tls }`, `std::io::tls::send_bytes`) and ends it
+(`std::io::tls::close`, which closes the fd). A streamed body
+(`BodyWriter`, `SseWriter`) writes the raw fd, so it is not served over
+TLS (the response is `500`).
 
 **The handle table.** A server makes a session per connection, so a
 closed handle's slot is given again to a later session: the handle

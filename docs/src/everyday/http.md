@@ -36,7 +36,7 @@ Compile and run the server with `hale build`, then query `curl localhost:8080/he
 
 | Type / Interface | Key Fields & Methods | Description |
 |---|---|---|
-| `std::http::Request` | `method`, `path`, `version`, `body`, `conn_fd` | Parsed inbound HTTP request. Headers are queried case-insensitively. (`std::http::parse_request` parses raw requests into this type.) |
+| `std::http::Request` | `method`, `path`, `version`, `body`, `conn_fd`, `conn_tls` | Parsed inbound HTTP request. Headers are queried case-insensitively. (`std::http::parse_request` parses raw requests into this type.) |
 | `std::http::Response` | `status`, `body`, `content_type`, `headers`, `takeover`, `takeover_raw` | Outbound HTTP response. Requires `status` and `body`; `content_type` defaults to `"text/plain"`. |
 | `std::http::Server` | `port`, `handler`, `name`, `max_accepts`, `max_connections`, `max_request_bytes`, `too_large`, `tls` | Owns the listen-accept-parse-dispatch loop. Reassembles `POST` bodies by `Content-Length` across TCP segments, and de-chunks a `Transfer-Encoding: chunked` body before the handler sees it. |
 | `std::http::Handler` | `fn handle(req: Request) -> Response;` | Structural interface satisfied automatically by any locus declaring a matching `handle` method. |
@@ -86,7 +86,7 @@ fn main() {
 - **The rest of the options** match a client's `std::io::tls::Options`: `groups` (the hybrid post-quantum `X25519MLKEM768` first by default), `min_version` (TLS 1.3 unless `"1.2"`), and `alpn`, the protocols the server speaks in its order of preference (it picks the first the client also offered). The Server serves HTTP/1.x, so its `alpn` may name only `http/1.1` and `http/1.0`; a list naming `h2` is refused at birth, so a client is never handed a protocol the Server does not speak.
 - **The handshake runs per connection, never in the accept loop**: on an `async_io` pool a client's slow handshake parks only its own coroutine, and `handshake_timeout` (10 s by default) drops a client that never finishes it.
 - **Bad options fail at birth**: a certificate file that is missing, or a key that is not the certificate's, is the Server's `tls_failed` violation before it binds, and the error says which file and why.
-- **Not over TLS**: a connection takeover (`takeover`, `takeover_raw`) and a streamed body (`BodyWriter`, `SseWriter`) write the raw socket, so over TLS the request's `conn_fd` is `-1` and such a response is answered `500`.
+- **Over TLS**: the request's `conn_fd` is `-1` (bytes written to the socket would bypass the session), and `conn_tls` is the session's handle. A connection takeover (`takeover`, `takeover_raw`) writes and closes the session: `std::io::tcp::Stream { conn_fd: -1, tls: req.conn_tls }` writes through it, `std::io::tls::close(req.conn_tls)` ends it. A streamed body (`BodyWriter`, `SseWriter`) writes the raw socket, so over TLS it is answered `500`.
 
 Leave `tls` out (or every field at its default) and the Server is plaintext, as before.
 

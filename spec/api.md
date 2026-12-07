@@ -3662,8 +3662,11 @@ and another program serves; a surface an imported seed declares is named
 by its path under the alias (`lib::Svc`), as at a serve site. The
 **transport** is a literal of one of two loci of `std::api`:
 
-- `http::Client { base, principals }`: `base` is `http://host:port` (a
-  path prefix allowed; `https://` as `std::http` speaks it). A row of a
+- `http::Client { base, principals, ca_file }`: `base` is
+  `http://host:port` (a path prefix allowed; `https://` as `std::http`
+  speaks it, verified against the PEM file `ca_file` names in place of the
+  system's trust store when it names one, as `std::http::ClientRequest`'s
+  `ca_file` is: a server whose leaf a private CA issued). A row of a
   Hale surface is `POST <base>/call/<member>` under the row's member
   digest in `Hale-Surface-Digest`, as the generated clients call it (§ The
   clients). A row of an imported OpenAPI surface is its operation, `wire:

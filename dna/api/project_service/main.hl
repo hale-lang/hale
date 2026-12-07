@@ -251,8 +251,9 @@ main locus HeadMain {
 
 // The F.3 rule: the loaded assets reach the server literal through a
 // parameter, never from a `let` in the same scope. The banner is the
-// server's ready signal, printed once the listener is bound.
-fn serve(cfg: HeadConfig, banner: String, auth: ui::Ui) {
+// server's ready signal, printed once the listener is bound. `tls` is the
+// head's leaf (`dna::head_tls_options`), or none: plaintext.
+fn serve(cfg: HeadConfig, banner: String, auth: ui::Ui, tls: std::io::tls::ServerOptions) {
     let slots = PushSlots { };
     HeadMain {
         slots: slots,
@@ -261,6 +262,7 @@ fn serve(cfg: HeadConfig, banner: String, auth: ui::Ui) {
             port: cfg.port,
             ready_signal: banner,
             handler: Head { cfg: cfg, slots: slots, auth: auth },
+            tls: tls,
         },
         watch: NervesWatch { cfg: cfg, slots: slots }
     };
@@ -394,7 +396,7 @@ fn main() {
         release_head_pid(state_dir);
         std::process::exit(2);
     }
-    serve(cfg, boot.banner(), auth);
+    serve(cfg, boot.banner(), auth, dna::head_tls_options());
     // drained (SIGTERM): the next head over this state finds no claim
     release_head_pid(state_dir);
 }
