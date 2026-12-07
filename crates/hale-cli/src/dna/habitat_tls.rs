@@ -600,6 +600,18 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    /// A leaf's subject alternative names as text: a DNS name as written,
+    /// an IP SAN as its address (`127.0.0.1`, `::1`).
+    fn san_texts(leaf: &X509) -> Vec<String> {
+        leaf.subject_alt_names().unwrap().iter().map(|n| n.dnsname().map(str::to_string).unwrap_or_else(|| {
+            let ip = n.ipaddress().unwrap();
+            match ip.len() {
+                4 => std::net::Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3]).to_string(),
+                _ => std::net::Ipv6Addr::from(<[u8; 16]>::try_from(ip).unwrap()).to_string(),
+            }
+        })).collect()
+    }
+
     /// Whether `leaf` chains to `ca` for `host` at `at` (unix seconds).
     fn verifies(ca: &X509, leaf: &X509, host: &str, at: i64) -> Result<(), X509VerifyResult> {
         let mut store = X509StoreBuilder::new().unwrap();
@@ -691,13 +703,7 @@ mod tests {
         let leaf = X509::from_pem(&std::fs::read(out.join("cert.pem")).unwrap()).unwrap();
         let ca = X509::from_pem(&std::fs::read(h.join("tls/ca.pem")).unwrap()).unwrap();
         assert_eq!(std::fs::read(out.join("ca.pem")).unwrap(), ca.to_pem().unwrap(), "the CA travels with the leaf");
-        let names: Vec<String> = leaf.subject_alt_names().unwrap().iter().map(|n| n.dnsname().map(str::to_string).unwrap_or_else(|| {
-            let ip = n.ipaddress().unwrap();
-            match ip.len() {
-                4 => std::net::Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3]).to_string(),
-                _ => std::net::Ipv6Addr::from(<[u8; 16]>::try_from(ip).unwrap()).to_string(),
-            }
-        })).collect();
+        let names = san_texts(&leaf);
         assert_eq!(names, sans(&["127.0.0.1", "::1", "hale-database", "localhost", "memory-0123456789ab"]), "each name once, an address an IP SAN");
         for host in ["127.0.0.1", "::1", "localhost", "memory-0123456789ab", "hale-database"] {
             assert_eq!(verifies(&ca, &leaf, host, now), Ok(()), "verifies for {host}");
@@ -787,8 +793,10 @@ mod tests {
         let leaf = X509::from_pem(&std::fs::read(head_dir(&h).join("cert.pem")).unwrap()).unwrap();
         let ca = X509::from_pem(&std::fs::read(ca_path(&h)).unwrap()).unwrap();
         assert!(leaf.verify(&ca.public_key().unwrap()).unwrap(), "a leaf of the habitat's CA");
-        let names: Vec<String> = leaf.subject_alt_names().unwrap().iter().map(|n| n.dnsname().map(str::to_string).unwrap_or_else(|| format!("{:?}", n.ipaddress().unwrap()))).collect();
-        assert!(names.contains(&"rack-b.lan".to_string()) && names.contains(&"host.docker.internal".to_string()) && names.contains(&"localhost".to_string()), "{names:?}");
+        let names = san_texts(&leaf);
+        for name in ["rack-b.lan", "192.0.2.7", "localhost", "127.0.0.1", "::1", "host.docker.internal"] {
+            assert!(names.iter().any(|n| n == name), "{name} is one of the leaf's names: {names:?}");
+        }
         assert_eq!(mode(&head_dir(&h).join("key.pem")), 0o600);
         let env = head_tls_env(&h);
         assert_eq!(env, vec![("HALE_DNA_TLS_CERT".to_string(), head_dir(&h).join("cert.pem").display().to_string()), ("HALE_DNA_TLS_KEY".to_string(), head_dir(&h).join("key.pem").display().to_string())]);
