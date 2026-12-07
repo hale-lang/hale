@@ -310,8 +310,11 @@ fn organism_face_by_key(j: dna::Journal, name: String, key: String) -> String {
 // The organism a hand-in path names, its `<name>` segment as the link
 // wrote it (`std::url::encode`, as `Commands::uis` and `hale habitat status`
 // spell it) decoded once: `shop%2Bfloor` is `shop+floor`, and `50%2525` is
-// `50%25`. "" for a name no graft can carry: empty, `.` or `..`, or one
-// holding a `/`, a `\` or a control byte once decoded, so an escape never
+// `50%25`. The name is only compared with the names graft rows record, so
+// it is held to what a sapling's name can be (the nursery's rule: one word,
+// no `/`) and no further: a leading `-` (`-demo`) is a name like any other.
+// "" for a name no graft can carry: empty, `.` or `..`, or one holding a
+// space, a control byte, a `/` or a `\` once decoded, so an escape never
 // reaches outside the route.
 fn hand_in_name(segment: String) -> String {
     let name = std::url::decode(segment);
@@ -319,10 +322,46 @@ fn hand_in_name(segment: String) -> String {
     let mut i = 0;
     while i < len(name) {
         let c = std::str::byte_at_unchecked(name, i);
-        if c < 32 || c == 127 || c == 47 || c == 92 { return ""; }
+        if c <= 32 || c == 127 || c == 47 || c == 92 { return ""; }
         i = i + 1;
     }
     return name;
+}
+
+// What a hand-in request names, as the head's `organism_face` reads it:
+// the organism (`name`, its key and its face's address) or, in `why`, the
+// reason it answers 404 `organism_unknown`.
+type HandIn {
+    why: String = "";
+    name: String = "";
+    key: String = "";
+    face: String = "";
+}
+
+// The organism the hand-in path segment `segment` and its query `query`
+// name among the habitat's grafts in `j`: the whole chain the route runs
+// before it reads the face's token. The segment decoded once and held to
+// `hand_in_name`; a `key=<key>` query resolves that graft by its key
+// (`organism_face_by_key`), a `key=` naming no key is refused, and any
+// other query is ignored (by name alone, `organism_face_of`).
+@bounded_by(j)
+fn hand_in_target(j: dna::Journal, segment: String, query: String) -> HandIn {
+    let name = hand_in_name(segment);
+    if len(name) == 0 { return HandIn { why: "no organism is named so" }; }
+    let key = hand_in_key(query);
+    if std::str::starts_with(query, "key=") && len(key) == 0 {
+        return HandIn { name: name, why: "a hand-in names its organism by `key=<key>` alone" };
+    }
+    let found = if len(key) > 0 {
+        organism_face_by_key(j, name, key)
+    } else {
+        organism_face_of(j, name)
+    };
+    if len(found) == 0 {
+        return HandIn { name: name, why: "the habitat holds no organism `" + name + "`" };
+    }
+    let tab = std::str::index_of(found, "\t");
+    return HandIn { name: name, key: found[0..tab], face: found[(tab + 1)..len(found)] };
 }
 
 // The key a hand-in link names (`key=<key>`, its whole query): a graft's

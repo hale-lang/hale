@@ -1563,9 +1563,10 @@ would; nobody not signed in to the habitat is handed in (401), an organism
 the habitat does not hold is unknown (404), and a token the head cannot
 read (a face on another machine) is a 404 naming the face's own URL. The
 `<name>` segment is percent-decoded once (`shop%2Bfloor` is `shop+floor`,
-as `Commands::uis` and `status` write it with `std::url::encode`), and a
-name that is empty, `.` or `..`, or holds a `/`, a `\` or a control byte
-once decoded is unknown (404). With
+as `Commands::uis` and `status` write it with `std::url::encode`) and
+held to what a sapling's name can be: a name that is empty, `.` or `..`,
+or holds a space, a control byte, a `/` or a `\` once decoded is unknown
+(404); any other, a leading `-` included (`-demo`), is looked up. With
 `?key=<key>` the organism is the graft keyed so, and only while its graft
 names it `<name>`, and a `key=` naming no key is unknown (404). The name alone
 answers the first graft so named, so two grafts under one name (a

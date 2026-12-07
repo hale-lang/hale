@@ -780,44 +780,26 @@ locus Head {
                 false,
             );
         }
-        // the segment as the link wrote it (`std::url::encode`), decoded
-        // once: `shop%2Bfloor` is the organism `shop+floor`
-        let name = api::hand_in_name(path[11..(len(path) - 5)]);
-        if len(name) == 0 || ui::clean(name) != name {
-            return self.error(404, "organism_unknown", "no organism is named so", false);
-        }
         let ctx = context_of(self.cfg);
         if len(ctx.active_root) == 0 {
             return self.error(404, "organism_unknown", "this head serves no habitat", false);
         }
+        // the segment as the link wrote it (`std::url::encode`), decoded
+        // once and resolved, by its key when the link names one
+        // (`api::hand_in_target`: `shop%2Bfloor` is `shop+floor`, and
+        // `-demo` a name like any other)
         let cut = std::str::index_of(req.path, "?");
-        let query = if cut < 0 { "" } else { req.path[(cut + 1)..len(req.path)] };
-        let key = api::hand_in_key(query);
-        if std::str::starts_with(query, "key=") && len(key) == 0 {
-            return self.error(
-                404,
-                "organism_unknown",
-                "a hand-in names its organism by `key=<key>` alone",
-                false,
-            );
+        let target = api::hand_in_target(
+            api::habitat_journal(ctx.active_root),
+            path[11..(len(path) - 5)],
+            if cut < 0 { "" } else { req.path[(cut + 1)..len(req.path)] },
+        );
+        if len(target.why) > 0 {
+            return self.error(404, "organism_unknown", target.why, false);
         }
-        let journal = api::habitat_journal(ctx.active_root);
-        let found = if len(key) > 0 {
-            api::organism_face_by_key(journal, name, key)
-        } else {
-            api::organism_face_of(journal, name)
-        };
-        if len(found) == 0 {
-            return self.error(
-                404,
-                "organism_unknown",
-                "the habitat holds no organism `" + name + "`",
-                false,
-            );
-        }
-        let tab = std::str::index_of(found, "\t");
-        let key = found[0..tab];
-        let mut face = found[(tab + 1)..len(found)];
+        let name = target.name;
+        let key = target.key;
+        let mut face = target.face;
         while len(face) > 1 && std::str::ends_with(face, "/") { face = face[0..(len(face) - 1)]; }
         let token = dna::trim_nl(
             std::io::fs::read_file(

@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        851,
-        855,
+        852,
+        856,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -350,6 +350,7 @@ fn api() {
         habitat_probe_model  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         habitat_sapling_ratify  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_saplings  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        hand_in_target  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         host_removal_refusal  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         index_answers  does={syscall,block,env}
         index_organisms  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

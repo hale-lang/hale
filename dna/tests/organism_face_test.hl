@@ -22,6 +22,15 @@ fn graft(j: dna::MemJournal, key: String, name: String, face: String) {
     let r = j.append(j.revision(), "habitat.grafted", key, b.result());
 }
 
+// The route refuses `segment` as no name a graft can carry.
+fn refused(j: dna::MemJournal, segment: String) {
+    std::test::assert_eq_str(
+        api::hand_in_target(j, segment, "").why,
+        "no organism is named so",
+        "a segment no graft's name can be: " + segment,
+    );
+}
+
 fn main() {
     let j = dna::MemJournal { };
     graft(j, "0a1b2c3d4e5f", "voice", "http://habitat.example:10232");
@@ -121,6 +130,52 @@ fn main() {
     std::test::assert_eq_str(api::hand_in_name("a%5Cb"), "", "an escaped `\\`");
     std::test::assert_eq_str(api::hand_in_name("a%0Ab"), "", "an escaped newline");
     std::test::assert_eq_str(api::hand_in_name(""), "", "no name");
+
+    // ---- the route's whole chain (`api::hand_in_target`), from the path
+    // segment and query the listed link carries
+    graft(plus, "9999eeee0000", "-demo", "http://habitat.example:10700");
+    let demo = api::hand_in_target(plus, std::url::encode("-demo"), "key=9999eeee0000");
+    std::test::assert(
+        len(demo.why) == 0 && demo.name == "-demo" && demo.key == "9999eeee0000"
+            && demo.face == "http://habitat.example:10700",
+        "a name with a leading `-` is handed in like any other: " + demo.why,
+    );
+    let shop = api::hand_in_target(plus, "shop%2Bfloor", "key=7777dddd8888");
+    std::test::assert(
+        len(shop.why) == 0 && shop.name == "shop+floor" && shop.key == "7777dddd8888",
+        "the escaped `+` the link writes: " + shop.why,
+    );
+    std::test::assert(
+        len(api::hand_in_target(plus, "shop%2Bfloor", "").why) == 0,
+        "by the name alone, with no query",
+    );
+    std::test::assert(
+        len(api::hand_in_target(plus, "shop%2Bfloor", "other=1").why) == 0,
+        "another query is ignored",
+    );
+    std::test::assert_eq_str(
+        api::hand_in_target(plus, "shop%2Bfloor", "key=ZZ").why,
+        "a hand-in names its organism by `key=<key>` alone",
+        "a `key=` naming no key",
+    );
+    std::test::assert_eq_str(
+        api::hand_in_target(plus, "-demo", "key=7777dddd8888").why,
+        "the habitat holds no organism `-demo`",
+        "another graft's key",
+    );
+    std::test::assert_eq_str(
+        api::hand_in_target(plus, "nowhere", "").why,
+        "the habitat holds no organism `nowhere`",
+        "a name no graft carries",
+    );
+    refused(plus, "a%2Fb");
+    refused(plus, "%2E%2E");
+    refused(plus, ".");
+    refused(plus, "a%5Cb");
+    refused(plus, "a%0Ab");
+    refused(plus, "a%20b");
+    refused(plus, "a%7Fb");
+    refused(plus, "");
 
     // ---- the key a hand-in link names
     std::test::assert_eq_str(api::hand_in_key("key=3333bbbb4444"), "3333bbbb4444", "a key");
