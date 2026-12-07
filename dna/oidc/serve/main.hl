@@ -7,7 +7,8 @@
 // this only consumes it, and refuses to start without it), and the key
 // made for the launch — a PEM file (0600) named by
 // HALE_DNA_OIDC_KEY_FILE, its coordinates in HALE_DNA_OIDC_KEY_X and _Y
-// — never on argv. HALE_DNA_OIDC_SERVICES names the service clients
+// — never on argv. It signs ES256 under that key and publishes no
+// ML-DSA-65 key (the launch pins the one P-256 key it made). HALE_DNA_OIDC_SERVICES names the service clients
 // (space-separated ids) it answers the `client_credentials` grant for,
 // each secret the vault's `oidc-service-<id>`. A fixture hosts
 // `oidc::StubIssuer` in its own process, or runs this one where the
@@ -91,6 +92,9 @@ fn main() {
             kid: "launch",
             x: x,
             y: y,
+            // the launch's own key alone: never the published ML-DSA-65 test key
+            seed: "",
+            alg: "ES256",
             services: std::env::var("HALE_DNA_OIDC_SERVICES"),
             services_file: std::env::var("HALE_DNA_OIDC_SERVICES_FILE"),
         },

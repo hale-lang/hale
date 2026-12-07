@@ -704,7 +704,7 @@ pub fn runtime_source_at(pos: u32) -> Option<(&'static str, &'static str, usize)
 /// none of them; a stdlib module's declarations
 /// ([`crate::stdlib_modules`]) read them here, so `std::io::tcp::*`
 /// holds `std::io::tcp::Listener` (GH #2218).
-pub const RUNTIME_FILES: [(u32, &str, &str); 17] = [
+pub const RUNTIME_FILES: [(u32, &str, &str); 18] = [
     (RUNTIME_BASE, "api_rpc.hl", hale_stdlib::API_RUNTIME_SOURCE),
     (REST_FALLBACK_BASE, "api_rest_fallback.hl", hale_stdlib::API_REST_FALLBACK_SOURCE),
     (crate::client_expand::CLIENT_RUNTIME_BASE, "api_client.hl", hale_stdlib::API_CLIENT_SOURCE),
@@ -721,6 +721,7 @@ pub const RUNTIME_FILES: [(u32, &str, &str); 17] = [
     (SLHDSA_BASE, "crypto_slhdsa.hl", hale_stdlib::SLHDSA_SOURCE),
     (HYBRID_BASE, "crypto_hybrid.hl", hale_stdlib::HYBRID_SOURCE),
     (LMS_BASE, "crypto_lms.hl", hale_stdlib::LMS_SOURCE),
+    (CREDENTIAL_KEY_BASE, "crypto_credential_key.hl", hale_stdlib::CREDENTIAL_KEY_SOURCE),
     (IO_TLS_BASE, "io_tls.hl", hale_stdlib::IO_TLS_SOURCE),
 ];
 
@@ -1023,6 +1024,16 @@ pub const HYBRID_BASE: u32 = CRYPTO_BASE + 0x0008_0000;
 /// Where `crypto_lms.hl` parses: the crypto region's fourth window.
 pub const LMS_BASE: u32 = CRYPTO_BASE + 0x000C_0000;
 
+/// Where `crypto_credential_key.hl` parses: the crypto region's fifth
+/// window.
+pub const CREDENTIAL_KEY_BASE: u32 = CRYPTO_BASE + 0x0010_0000;
+
+/// Whether an offset is in the appended source of
+/// `xchacha20poly1305::credential_key`.
+pub fn is_credential_key_pos(pos: u32) -> bool {
+    (CREDENTIAL_KEY_BASE..CREDENTIAL_KEY_BASE + hale_stdlib::CREDENTIAL_KEY_SOURCE.len() as u32).contains(&pos)
+}
+
 /// Whether an offset is in the appended source of spec/crypto.md's
 /// hybrids.
 pub fn is_hybrid_pos(pos: u32) -> bool {
@@ -1092,6 +1103,7 @@ pub fn is_appended_stdlib_pos(pos: u32) -> bool {
         || is_slhdsa_pos(pos)
         || is_hybrid_pos(pos)
         || is_lms_pos(pos)
+        || is_credential_key_pos(pos)
         || is_io_tls_pos(pos)
 }
 
@@ -1416,6 +1428,33 @@ fn inject_monocypher(programs: &mut [&mut Program]) {
     }
 }
 
+/// Whether the programs name `std::crypto::aead::xchacha20poly1305::
+/// credential_key`, the one path of `crypto_credential_key.hl`.
+fn mentions_credential_key(programs: &[&mut Program]) -> bool {
+    spells(programs, &|w| w[0] == "crypto" && w[1] == "aead" && w[2] == "xchacha20poly1305" && w[3] == "credential_key")
+}
+
+/// `xchacha20poly1305::credential_key`, once, for a program that names it
+/// (`hale_stdlib::CREDENTIAL_KEY_SOURCE`); it stands on
+/// `crypto_monocypher.hl`, appended with it.
+fn inject_credential_key(programs: &mut [&mut Program]) {
+    let have = programs.iter().any(|p| {
+        p.items
+            .iter()
+            .any(|d| matches!(d, TopDecl::Fn(f) if f.name.name == "__std_crypto_xchacha20poly1305_credential_key"))
+    });
+    if have || programs.is_empty() {
+        return;
+    }
+    match parse_source_at(hale_stdlib::CREDENTIAL_KEY_SOURCE, CREDENTIAL_KEY_BASE) {
+        Ok(rt) => programs[0].items.extend(rt.items),
+        Err(ds) => eprintln!(
+            "rpc_expand: std::crypto's credential_key did not parse: {}",
+            ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("; ")
+        ),
+    }
+}
+
 /// The names under `std::io::tls` that `io_tls.hl` declares.
 const IO_TLS_NAMES: &[&str] = &[
     "Options",
@@ -1607,6 +1646,10 @@ pub fn expand(
     }
     if mentions_monocypher(programs) {
         inject_monocypher(programs);
+    }
+    if mentions_credential_key(programs) {
+        inject_monocypher(programs);
+        inject_credential_key(programs);
     }
     if mentions_slhdsa(programs) {
         inject_slhdsa(programs);

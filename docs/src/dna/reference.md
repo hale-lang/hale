@@ -342,7 +342,7 @@ The table below lists environment variables set by operators; internal child-pro
 | `HALE_DNA_MEMORY_DSN_SPINE` | Postgres spine role DSN required by `hale dna run` (printed by `hale dna memory migrate`). |
 | `HALE_DNA_NATS_URL_SPINE`, `HALE_DNA_NATS_ORG` | Spine NATS URL and organization stream token required by `hale dna run` (printed by `hale dna nerves migrate`). |
 | `HALE_DNA_MEMORY_DSN_HEAD` | Postgres head role DSN used exclusively by the head API server (printed by `hale dna memory migrate`). |
-| `HALE_DNA_RECEIPT_KEY` | Encryption key (16+ characters) used to seal `customer` and `confidential` evidence in Postgres memory; passed once to `hale dna memory migrate`. |
+| `HALE_DNA_RECEIPT_KEY` | Optional (16+ characters): seeds the record's receipt key in the vault (`dna-receipt-<schema>`) at `hale dna memory migrate` when the vault holds none. The key seals `customer` and `confidential` evidence in the organism's process; it is never written to Postgres, and one that is not the vault's is refused. |
 | `HALE_DNA_OWNER_KEYS` | Space-separated `<owner>=<key>` pairs defining organization owners on a shared record during `hale dna memory migrate`. |
 | `HALE_DNA_API`, `HALE_DNA_ID_TOKEN` | Default head HTTP URL and OIDC bearer token used by `hale dna work` when `--api` is omitted. |
 | `HALE_DNA_GENOME_POLL` | Interval in seconds (default `300`) between polls of the remote Git repository for genome updates. |
@@ -364,7 +364,7 @@ The table below lists environment variables set by operators; internal child-pro
 | `dna.oidc.member` | `<subject>=<name>` mapping from OIDC `sub` claim to a person in the record (multi-valued). |
 | `dna.oidc.service` | `<subject>=<service>` mapping from OIDC `sub` claim to a read-only service principal (multi-valued). |
 | `dna.oidc.board` | Comma-separated member names authorized to act with `board` authority. |
-| `dna.oidc.key` | Base64 `SubjectPublicKeyInfo` pinned signing key required for loopback OIDC issuers. |
+| `dna.oidc.key` | Pinned signing keys required for loopback OIDC issuers: base64 `SubjectPublicKeyInfo`s (P-256 or ML-DSA-65), space-separated. |
 | `dna.github.board` | Comma-separated logins whose reviews at the forge carry `board` authority (the repository is the forge allocation's, `hale habitat forge`). |
 
 ---

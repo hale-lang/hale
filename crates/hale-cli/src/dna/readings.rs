@@ -751,11 +751,13 @@ pub(super) fn grafana_header(hab_dir: &Path) -> Result<String, String> {
     let path = hab_dir.join("grafana.secrets");
     if let Ok(t) = std::fs::read_to_string(&path) {
         let t = t.trim();
-        if t.starts_with("X-Hale-Grafana-") && t.len() == "X-Hale-Grafana-".len() + 32 {
+        // 32 bytes (64 hex) now; one an earlier toolchain drew at 16 is kept
+        let drawn = t.strip_prefix("X-Hale-Grafana-").unwrap_or("");
+        if (drawn.len() == 64 || drawn.len() == 32) && drawn.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Ok(t.to_string());
         }
     }
-    let mut bytes = [0u8; 16];
+    let mut bytes = [0u8; 32];
     getrandom(&mut bytes)?;
     let name = format!("X-Hale-Grafana-{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).map_err(|e| format!("write {}: {e}", path.display()))?;
@@ -950,6 +952,26 @@ mod tests {
         assert!(install_line("box", "theirs", "again").contains("scraped as it is"));
         assert!(install_line("box", "skip sudo needs a terminal", "again").ends_with("no exporter: sudo needs a terminal"));
         assert_eq!(last_words("\nfirst\nlast\n", ""), "last");
+    }
+
+    /// The header's name is drawn once, 32 bytes (64 hex); one an earlier
+    /// toolchain drew at 16 bytes is kept, and anything else is drawn anew.
+    #[test]
+    fn the_grafana_header_is_drawn_at_32_bytes_and_an_older_one_kept() {
+        let dir = std::env::temp_dir().join(format!("hale-grafana-header-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let drawn = grafana_header(&dir).expect("urandom");
+        let hex = drawn.strip_prefix("X-Hale-Grafana-").expect("the prefix");
+        assert!(hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()), "{drawn}");
+        assert_eq!(grafana_header(&dir).unwrap(), drawn, "drawn once, then read back");
+        let older = format!("X-Hale-Grafana-{}", "ab".repeat(16));
+        std::fs::write(dir.join("grafana.secrets"), format!("{older}\n")).unwrap();
+        assert_eq!(grafana_header(&dir).unwrap(), older, "an earlier toolchain's 16-byte name is kept");
+        std::fs::write(dir.join("grafana.secrets"), "X-Hale-Grafana-short\n").unwrap();
+        let again = grafana_header(&dir).unwrap();
+        assert!(again.len() == "X-Hale-Grafana-".len() + 64, "a name that is neither is drawn anew: {again}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -530,25 +530,71 @@ sync.
   memory alone, sealed there — by the organism through
   `Dna.file_evidence(text, class, by)`, by a head through `hale dna
   receipt file --class`, both through `MemoryVault` — and the record
-  gets `receipt.classified <digest> {class, by, store}`. **Memory seals
-  it, and no process holds the key (GH #985).** The receipt key lives
-  in memory, in `memory_keys`, written once at migration from the
-  owner's `HALE_DNA_RECEIPT_KEY` (sixteen characters at least); a
-  different key at a later migration is refused, because bodies sealed
-  under the first would no longer open. Three `SECURITY DEFINER`
-  functions, run as the schema's owner, are the whole surface of the
-  sealed table `protected_receipts`: `receipt_file(digest, class, body,
-  at)` seals a body with pgcrypto (OpenPGP, AES-256) under the key, and
-  refuses a class that is not protected, a digest that is not the
-  body's, and a digest memory erased under a redaction, whoever files
-  it; `receipt_read(digest)` opens one; `receipt_erase(digest, at)`
-  deletes the body and keeps its digest in `protected_redactions`.
-  Heads and the spine may execute `receipt_file` and `receipt_read`;
-  only the spine may execute `receipt_erase`. Memory with no receipt
-  key keeps no protected evidence and says so. **A dump of the database
-  carries the key (`memory_keys`) and the ciphertext together, so a
-  dump is as sensitive as the evidence itself**; #989 revisits where
-  the key is held. A query that fails drops the connection, dials
+  gets `receipt.classified <digest> {class, by, store}`. **The organism
+  seals it, under a key the vault holds and memory never does.** The
+  receipt key is the record's vault entry `dna-receipt-<schema>`
+  (`dna::receipt_key_vault`), one of the organism's secrets (`hale dna
+  secrets` lists it; a forget and a tenant's removal take it with the
+  rest). Memory's migration provisions it where the vault has none:
+  seeded from the owner's `HALE_DNA_RECEIPT_KEY` (sixteen characters at
+  least) when given, else from the key an older toolchain kept in
+  memory's `memory_keys`, else drawn (32 random bytes); a vault served over HTTP
+  (`HALE_VAULT_ADDR`) is provisioned out of band: a migration with an
+  older toolchain's key or bodies to seal again refuses until the entry is
+  there, naming it, and one with neither goes on without it. A memory
+  that already keeps bodies sealed under the vault's key (a restore, a
+  vault moved or emptied) is never given a new key: with the entry gone
+  the migration draws none and refuses, naming the entry and how to
+  restore it, until the original is in the vault or given as
+  `HALE_DNA_RECEIPT_KEY`; a key given, or one the vault holds, is taken
+  only when one of the latest sealed bodies opens under it. A `HALE_DNA_RECEIPT_KEY` that is not the key
+  the vault holds is refused at migration, because bodies sealed under
+  the vault's would no longer open under it; the variable never reaches
+  memory. `PqProtected` seals a body with XChaCha20-Poly1305
+  (`std::crypto::aead::xchacha20poly1305`) under the key
+  `credential_key` derives from the vault entry (HKDF-SHA256, `info`
+  `hale-dna receipt key v1`), so the process never holds the vault's
+  bytes: a fresh 24-byte nonce per body, and the additional data
+  `hale-dna-receipt`, NUL, the digest, NUL, the class, so a sealed body
+  moved under another digest or class does not open. Memory keeps the
+  base64 of the nonce, the ciphertext and its tag, with `seal =
+  'xchacha20poly1305'`. The digest is the SHA-256 of the plaintext:
+  the filer checks it before sealing and the reader after opening,
+  since memory sees only ciphertext. Four `SECURITY DEFINER` functions,
+  run as the schema's owner, are the whole surface of the sealed table
+  `protected_receipts`, and none holds a key: `receipt_file(digest,
+  class, sealed, at)` keeps a sealed body, and refuses a class that is
+  not protected, a digest that is not a `sha256:` one, a digest memory
+  erased under a redaction, and a body that is not sealed (not base64,
+  or shorter than a nonce and a tag), whoever files it;
+  `receipt_read(digest)` answers the body as kept, its class, when it
+  was kept and how it is sealed (`seal`: `xchacha20poly1305`, `none` for
+  an unsealed body); `receipt_keep` keeps a public or internal one. A
+  class and its seal go together, in memory and in the reader: the
+  table's check `protected_receipts_class_seal` (added by the migration
+  to 11) admits a `customer` or `confidential` row only sealed and a
+  `public` or `internal` one only unsealed, and `PqProtected` reads a
+  protected body only by opening it, and an unsealed one only when its
+  text is its digest's;
+  `receipt_erase(digest, at)` deletes the body and keeps its digest in
+  `protected_redactions`. Heads and the spine may execute
+  `receipt_file` and `receipt_read`; only the spine may execute
+  `receipt_erase`. A process whose vault holds no receipt key files and
+  reads no protected body, and says which entry is missing. A dump of
+  the database, or a role that reads the sealed table, holds ciphertext
+  and no key. **A memory an older toolchain sealed** (memory schema 10
+  and before: pgcrypto's OpenPGP, AES-256, inside memory under
+  `memory_keys`, `seal = 'pgp'`) is converted by the migration to 11 (`hale
+  dna memory migrate`, `hale habitat migrate`, `hale dna upgrade`), in
+  the owner's transaction: the vault's entry stands or is seeded as
+  above, every `pgp` body is opened inside memory under its old key one
+  last time and sealed again by the migrating process under the vault's
+  key, and the `memory_keys` row is deleted. A migration that stops part
+  way commits nothing and the next starts over; one with no old body and
+  no old key changes nothing. A body still sealed the old way is refused
+  on reading, naming `hale dna memory migrate`; a toolchain from before
+  the change refuses a memory at 11 (the schema fence) rather than reading
+  ciphertext it cannot open. A query that fails drops the connection, dials
   again and tries once more, so a database restart does not leave
   every protected read and erase failing (#637). Without memory, the
   body is withheld: `receipt.withheld <digest> {class, by, why}`, and
@@ -1183,8 +1229,12 @@ sync.
   `hale dna head` (or, from a checkout, `dna/face/start.sh`) starts the **stub provider** (`dna/oidc`: the
   discovery document, a JWKS, an authorization endpoint that signs in
   `local-sub`, and a token endpoint that exchanges a code or mints for a
-  subject, every ID token ES256 under its published test key) and signs
-  the person running it in as `local-sub`, mapped to `$USER`. Under
+  subject; its JWKS publishes a P-256 key and an ML-DSA-65 key, and a
+  fixture's stub signs every ID token ML-DSA-65 under its published test
+  key unless asked for ES256, while the provider a launch starts signs
+  ES256 under the key made for the launch and publishes no ML-DSA-65
+  key) and signs the person running it in as `local-sub`, mapped to
+  `$USER`. Under
   `oidc` a head serves nothing without a verified token: `/api/*`
   answers 401, `/` redirects to `/auth/login`. A session comes from OpenID Connect's
   authorization-code flow against `dna.oidc.issuer` (https, or plain
@@ -1202,12 +1252,21 @@ sync.
   (`dna.oidc.client`, its secret the vault's `oidc-client-<client>`,
   revealed on the one line that builds the token request,
   `dna.oidc.redirect` as the callback, else the head's own
-  `/auth/callback`). **Every ID token is verified**: its ES256
-  signature under a key of the issuer's JWKS — the head reads the
-  discovery document and its `jwks_uri` once, at start, and does not
-  start without them; an RS256 token is refused, the standard library
-  verifying ES256 only (`es256_refusal`) — then `claims_refusal` checks
-  the issuer, the client among the audience, the expiry and the nonce.
+  `/auth/callback`). **Every ID token is verified**: its signature
+  under a key of the issuer's JWKS — the head reads the discovery
+  document and its `jwks_uri` once, at start, and does not start
+  without them or without a signing key it can use (`jwks_keys`: a
+  `kty` EC, `crv` P-256 key, or a `kty` AKP, `alg` ML-DSA-65 key whose
+  `pub` is the 1952-byte FIPS 204 public key, each with no `use` or
+  `use` `sig`). The token's `alg` is `ES256` (the 64-byte r‖s) or
+  `ML-DSA-65` (RFC 9964's JOSE name: pure ML-DSA.Sign over the JWS
+  signing input under the empty context, the 3309-byte signature
+  base64url), and it verifies only under a key of that algorithm: the
+  one its `kid` names, or, with no `kid`, the issuer's one key of that
+  algorithm; a `kid` naming a key of the other algorithm is refused,
+  never tried, and `none`, RS256 and every other `alg` are refused
+  (`jws_refusal`) — then `claims_refusal` checks the issuer, the client
+  among the audience, the expiry and the nonce.
   A caller that is not a browser presents its ID token as
   `Authorization: Bearer`, checked the same way without a nonce
   (`bearer_refusal`). A command reaches the head's surface (`HeadCommands`) over its
@@ -1245,7 +1304,9 @@ sync.
   the habitat's declared address) is anyone's who can bind its port**, so
   its key is pinned: a head under
   a loopback issuer does not start without `dna.oidc.key` (the issuer's
-  SubjectPublicKeyInfo) and trusts that key alone. In local mode the stub
+  SubjectPublicKeyInfo, base64 — RFC 5480's for a P-256 key, RFC 9881's
+  `id-ml-dsa-65` for an ML-DSA-65 key; several, space-separated, pin
+  each) and trusts those keys alone. In local mode the stub
   signs under a key made for the launch, its client secret is the
   vault's `oidc-client-<client>`, which the stub and the head each read
   there (never the environment or argv), the face pins the key into a project it
@@ -1263,11 +1324,11 @@ sync.
   secret the vault's entry `oidc-service-<id>` (`std::secret`'s
   `vault:` source; the entry is the secret's exact bytes, no trailing
   newline), read at every ask and refused when there is none — with an
-  ES256 token whose subject is the client id and whose audience is the
-  issuer's relying party. A token verifies only in that shape (ES256,
-  `aud` the head's client): an identity provider whose
-  `client_credentials` tokens are RS256, or name another audience, is
-  not supported. The record maps it by `git config --local --add
+  ID token, signed as its others are, whose subject is the client id and
+  whose audience is the issuer's relying party. A token verifies only in
+  that shape (ES256 or ML-DSA-65, `aud` the head's client): an identity
+  provider whose `client_credentials` tokens are RS256, or name another
+  audience, is not supported. The record maps it by `git config --local --add
   dna.oidc.service "<subject>=<service>"`. A subject is a person or a
   service, never both: the face refuses a bearer whose subject the
   record maps as a member (a person signs in, and a service's token
@@ -6488,8 +6549,9 @@ secret, by its vault name, and never creates one.
 | `secret-<org>-<name>--<organism>`, per tenant of a models provider | drawn (a family) | a tenant's key at the habitat's models, the provider's `key` family (**The habitat's models**) |
 
 - **Drawn or a slot.** A secret the organism owns the value of is drawn
-  from urandom (32 hex characters; the record's key 64, the 32 bytes its
-  composite key is made from) into the vault when the vault lacks
+  from urandom (32 bytes, 64 hex characters, like every secret the
+  habitat and its organisms draw; one an earlier toolchain drew at 16 bytes
+  is read as it is) into the vault when the vault lacks
   it; the nerves' are drawn anew on every graft and `upgrade`, since
   the server's include is written from the same draw. The habitat's
   allocations read theirs from files written from the same draw as the
@@ -6573,7 +6635,7 @@ readers = ["worker"]
   the record's schema (`dna_<identity>`), as the nerves' entries are
   named; a family's member is `secret-<org>-<name>--<label>`, the double
   dash keeping a member from any other secret's entry. A drawn secret is
-  drawn (32 hex characters) when the vault lacks it, by a graft and every
+  drawn (32 bytes, 64 hex characters) when the vault lacks it, by a graft and every
   `hale dna upgrade`, and never drawn again by them: it changes only by
   `hale dna secret rotate <name>`. A slot is an empty entry until `hale
   dna secret set <name>` fills it, and listed MISSING until then. A
@@ -7683,7 +7745,7 @@ otherwise.
 | `HALE_DNA_DATABASE_DSN=<dsn>` | set for a heart whose genome declares `database` | The heart's own database, a tenant of the organism's memory server provisioned at graft (GH #1653): a DSN naming the role `heart_<id>` and its vault slot `postgres-heart_<id>`, never a password. `hale dna dev` hands it to the host, and the heart inherits it. An organism's own compose services on the habitat's machine are handed it naming `hale-database:5432`, the server on their roles network, the slot's entry in their reader vault (spec/habitat.md, The handover). |
 | `HALE_DNA_MEMORY_FROM=owner\|habitat <project>/memory-<id>` | written by every migration | Not set by hand: the line beside the head's DSN in a clone's `.hale/dna/memory.env` that says where the DSN was derived, an operator's own Postgres (`owner`) or the organism's memory allocation in the local habitat. A kept DSN whose origin is anything else (another habitat's allocation, an older toolchain's database, or no origin) is removed and refused, naming `hale habitat migrate` (GH #1653). |
 | `HALE_DNA_OWNER_KEYS=<keys>` | one owner | `<owner>=<key> …`, space-separated: the owners `memory migrate` writes for a shared record. The keys stay the record's; memory never holds signature bytes. |
-| `HALE_DNA_RECEIPT_KEY=<key>` | unset | Sixteen characters or more: the key evidence bodies are sealed under. The first key given is written; a different one later is refused, because bodies sealed under the first would no longer open. |
+| `HALE_DNA_RECEIPT_KEY=<key>` | unset | Sixteen characters or more: seeds the record's receipt key in the vault (`dna-receipt-<schema>`) at memory's migration when the vault holds none; one that is not the key the vault holds is refused, because bodies sealed under the vault's would no longer open. Never written to memory. |
 | `HALE_DNA_NATS_URL_OWNER=<url>` | the nerves allocation | The owner user's URL: it creates the organization's stream (`hale habitat migrate`, `nerves migrate`); `dev` and `nerves urls` derive the roles' URLs on it. |
 | `HALE_DNA_NATS_URL_SPINE=<url>` | unset | The spine user's URL, handed to the process that is the spine as recorded. `dna::nerves_spine_url()` answers it as that process dials it (`dna::reach_url`), so the organization's program, which connects to what it answers, reaches the habitat's nerves at `HALE_DNA_LOOPBACK_HOST` in a macOS body. |
 | `HALE_DNA_NATS_URL_HEAD=<url>` | unset | The head user's URL: subscribes, publishes nothing. |
@@ -7731,7 +7793,7 @@ otherwise.
 | `HALE_DNA_IDENTITY=publish` | unset | The face's launch whose sign-in provider is the habitat's, shared with every organism it grafts (`dna/face/start.sh`): its key is kept in the face's state (`HALE_DNA_HEAD_STATE/oidc.key`, made once) and the provider is published at `<habitat>/identity.env` (issuer, the key's public half, the client, where it answers). A launch under a habitat that published one starts no provider and signs in through it. Not set by hand: the habitat's compose render sets it on its `face` service. |
 | `HALE_DNA_GRAFANA=off` | on demand | `hale habitat up` runs no Grafana behind the habitat's face (and removes one an earlier `up` started); `status` names none. `on` runs it from `up` to `down`; unset (or anything else), `up` creates it without starting it and the face starts it at its first use and stops it after 15 minutes unused (`spec/habitat.md`, Readings). The DNA suite sets `off` for every fixture; `habitat_operator_face_test` opts in with `on` on its own `up`. |
 | `HALE_DNA_GRAFANA_PORT=<port>` | unset | The loopback port of the habitat's Grafana, which the standard face serves under `/grafana/` behind the head's gate. Not set by hand: the habitat's compose render sets it on its `face` service (the head block's sixth port). Unset, `/grafana/` is a 404. |
-| `HALE_DNA_GRAFANA_HEADER=<name>` | unset | The header the habitat's Grafana trusts for the signed-in person's name, drawn once per habitat (`X-Hale-Grafana-<32 hex>`, `<habitat>/grafana.secrets`, 0600): the face sets it on what it relays to Grafana, and nothing else on the machine knows it. Not set by hand. |
+| `HALE_DNA_GRAFANA_HEADER=<name>` | unset | The header the habitat's Grafana trusts for the signed-in person's name, drawn once per habitat (`X-Hale-Grafana-<64 hex>`, 32 drawn bytes; one of 32 hex an earlier toolchain drew is kept; `<habitat>/grafana.secrets`, 0600): the face sets it on what it relays to Grafana, and nothing else on the machine knows it. Not set by hand. |
 | `HALE_DNA_GRAFANA_ON_DEMAND=<dir>` | unset | The directory of the habitat's compose files (its allocation's), set on the `face` service when Grafana runs on demand: the standard face starts the `grafana` service there (`docker compose start`) for a signed-in use while Grafana does not answer, and stops it once unused for 15 minutes. Unset, the face never starts or stops it. Not set by hand. |
 | `HALE_DNA_FACE_HOME=<path>` | unset | The path the standard face lands a signed-in visitor on in place of the organization shell at `/` (`dna::face_home`); the shell is then at `/organization`. Not set by hand: the habitat's compose render sets it on its `face` service to `/app/`, the operator face. A value that is not a path of the face is ignored. |
 | `HALE_DNA_LISTEN_HOST=<addr>` | `127.0.0.1` | The address the face, the head and the OIDC stub bind (`dna::listen_host`). Not set by hand: the habitat's compose render sets it on its `face` service from the address the habitat declares (`127.0.0.1` for a local habitat); on macOS, where `face` runs on the project's network, it is `0.0.0.0` inside the container and compose publishes the ports on the declared address alone. |

@@ -175,7 +175,9 @@ locus Ui {
         jwks: String = ""; // GH #989: the issuer's signing keys (`dna::jwks_keys`), read with discovery
         jwks_uri: String = "";
         jwks_at: Int = 0; // when the keys were last read (unix seconds)
-        pinned: String = ""; // the issuer's key the record names (`dna.oidc.key`, a SubjectPublicKeyInfo); required of a loopback issuer
+        jwks_tried: Int = 0; // when the JWKS was last asked for, answered or not (unix seconds)
+        jwks_refresh: Int = 60; // seconds before a token under a key not read reads the JWKS again
+        pinned: String = ""; // the issuer's keys the record names (`dna.oidc.key`, SubjectPublicKeyInfos, space-separated); required of a loopback issuer
         discovery_refused: String = ""; // why the discovery document's endpoints were not used
         bearer_refused: String = ""; // why the last bearer token was refused
         exchange: CodeExchange = CodeExchange { };
@@ -202,11 +204,12 @@ locus Ui {
         // the ID token it returns
         self.discovery_refused = dna::discovery_refusal(self.issuer, authorize, token);
         if len(self.discovery_refused) > 0 { return false; }
-        // every ID token is verified: ES256, under a key the issuer publishes
+        // every ID token is verified: ES256 or ML-DSA-65, under a key of
+        // that algorithm the issuer publishes
         // — and, for an issuer on this machine, which anyone on it can
-        // answer as, only under the key the record pins
+        // answer as, only under the keys the record pins
         if dna::issuer_loopback(self.issuer) && len(self.pinned) == 0 {
-            self.discovery_refused = "a loopback issuer is anyone's on this machine: the record pins its key (`git config dna.oidc.key <SubjectPublicKeyInfo, base64>`)";
+            self.discovery_refused = "a loopback issuer is anyone's on this machine: the record pins its keys (`git config dna.oidc.key <SubjectPublicKeyInfo, base64>`, several space-separated)";
             return false;
         }
         let jwks_uri = std::json::find_string_field(doc, "jwks_uri");
@@ -222,8 +225,12 @@ locus Ui {
         return true;
     }
     // The issuer's signing keys, read now: those its JWKS publishes, or
-    // the one the record pins. False (and why) when there are none.
+    // those of them the record pins. False (and why) when there are none,
+    // and the keys read before stay. Every ask counts toward the refresh
+    // interval (`jwks_tried`), so an issuer that does not answer is asked
+    // once an interval, not at every sign-in.
     fn read_keys() -> Bool {
+        self.jwks_tried = std::time::now();
         let keys = issuer_get(self.jwks_uri) or token_failed(err);
         if keys.status != 200 {
             self.discovery_refused = "jwks_uri: the issuer's JWKS did not answer";
@@ -232,9 +239,9 @@ locus Ui {
         let read = dna::jwks_keys(std::str::from_bytes(keys.body), self.pinned);
         if len(read) == 0 {
             self.discovery_refused = if len(self.pinned) > 0 {
-                "jwks_uri: the issuer does not publish the key the record pins (dna.oidc.key)"
+                "jwks_uri: the issuer does not publish a key the record pins (dna.oidc.key)"
             } else {
-                "jwks_uri: the issuer publishes no ES256 signing key (RS256 is not verified)"
+                "jwks_uri: the issuer publishes no ES256 or ML-DSA-65 signing key (RS256 is not verified)"
             };
             return false;
         }
@@ -244,17 +251,34 @@ locus Ui {
     }
     // Why a token's signature is refused ("" when it verifies): a key the
     // issuer rotated in since the keys were read is read once more, at
-    // most once a minute; a pinned key is never re-read.
+    // most once a `jwks_refresh` (a minute), counted from the last ask,
+    // answered or not — under pins too, while a key
+    // the record pins is not read yet (an issuer that publishes its
+    // ML-DSA-65 key after the head started), and through the pins, so a
+    // key the record does not pin never enters.
     fn verify(token: String) -> String {
-        let why = dna::es256_refusal(token, self.jwks);
+        let why = dna::jws_refusal(token, self.jwks);
         if !std::str::starts_with(why, "key:")
-            || len(self.pinned) > 0
-            || std::time::now() - self.jwks_at < 60
+            || self.pins_read()
+            || std::time::now() - self.jwks_tried < self.jwks_refresh
         {
             return why;
         }
         if !self.read_keys() { return why; }
-        return dna::es256_refusal(token, self.jwks);
+        return dna::jws_refusal(token, self.jwks);
+    }
+    // Whether every key the record pins is read already, so that reading
+    // the JWKS again could add none; false with no pins.
+    fn pins_read() -> Bool {
+        if len(self.pinned) == 0 { return false; }
+        let mut rest = std::str::trim(self.pinned) + " ";
+        while len(rest) > 0 {
+            let sp = std::str::index_of(rest, " ");
+            let pin = rest[0..sp];
+            rest = rest[(sp + 1)..len(rest)];
+            if len(pin) > 0 && !std::str::contains(self.jwks, "\t" + pin + "\n") { return false; }
+        }
+        return true;
     }
     // GH #989: the subject a request's bearer ID token names, verified —
     // its signature under the issuer's keys, the issuer, this client
@@ -323,14 +347,14 @@ locus Ui {
                     ),
             );
         }
-        let state = dna::hex(std::os::getrandom(16) or b"");
-        let nonce = dna::hex(std::os::getrandom(16) or b"");
+        let state = dna::hex(std::os::getrandom(32) or b"");
+        let nonce = dna::hex(std::os::getrandom(32) or b"");
         // the sign-in is bound to the browser that starts it: a callback
         // carrying this state from any other browser is refused, so a
         // callback URL handed to someone else cannot sign them in as its
         // starter (login CSRF)
-        let binding = dna::hex(std::os::getrandom(16) or b"");
-        if len(state) < 32 || len(nonce) < 32 || len(binding) < 32 {
+        let binding = dna::hex(std::os::getrandom(32) or b"");
+        if len(state) < 64 || len(nonce) < 64 || len(binding) < 64 {
             return page(503, "no randomness for a sign-in");
         }
         let now = std::time::now();

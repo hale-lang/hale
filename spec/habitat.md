@@ -598,7 +598,11 @@ into the vault the first time (`forgejo-admin`); the server reads it from
 the file compose mounts, inside the container, never from a command line,
 and the habitat's forge row names the slot, never the value. On an
 operator's backends the policy's forge is `none` until the Board allocates
-one. A graft gives the organism a Forgejo user of its own, named for it and
+one. A Forgejo the habitat once provisioned (its compose file,
+`<habitat>/forge/compose.yaml`, is written the first time it comes up) is
+brought up at every `up` whatever the habitat's own forge is, so one only
+a grafted organism uses is rewritten to what the toolchain writes, its HTTPS
+included; a habitat that never provisioned one starts none. A graft gives the organism a Forgejo user of its own, named for it and
 its key (`<name>-<id>`, so two organisms never share an account however
 alike their names), its token drawn into the vault slot `forgejo-<id>`,
 and a repository for its codebase (`<name>-<id>/<name>`); its forge row names the provider
@@ -1780,7 +1784,8 @@ Grafana signs in no one itself: its login form, basic authentication and
 anonymous access are off, and its admin password is drawn at each `up`.
 It trusts the person's name on one header (Grafana's proxy
 authentication), whose name is drawn once per habitat (`X-Hale-Grafana-`
-and 32 hex digits, in `<habitat>/grafana.secrets`, 0600) and known only to
+and 64 hex digits, 32 drawn bytes (one of 32 an earlier toolchain drew is
+kept), in `<habitat>/grafana.secrets`, 0600) and known only to
 the face and Grafana. For every request under `/grafana/` but Grafana's
 public build (`/grafana/public/`, the same for everyone), the face asks
 the head's gate at `/` as the browser's session, exactly as for the

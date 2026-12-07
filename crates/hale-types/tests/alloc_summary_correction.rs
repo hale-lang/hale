@@ -288,7 +288,7 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
     // sealed loci's methods (`crypto_monocypher.hl`), which only the
     // renames name
     ("tests/hale/crypto_x25519_test.hl", 11),
-    ("tests/hale/crypto_xchacha20poly1305_test.hl", 3),
+    ("tests/hale/crypto_xchacha20poly1305_test.hl", 5),
     // std::secret::Credential's composite signature, checked through
     // `std::crypto::hybrid` (the appended `crypto_hybrid.hl`)
     ("tests/hale/secret_hybrid_test.hl", 5),
@@ -566,8 +566,8 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        4857,
-        140,
+        4868,
+        142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -611,7 +611,6 @@ fn verdict_changes() {
             "__lib_dna__core___principal__cookie_value",
             "__lib_dna__core___principal__discovery_refusal",
             "__lib_dna__core___principal__endpoint_allowed",
-            "__lib_dna__core___principal__es256_refusal",
             "__lib_dna__core___principal__head_cookie_clear",
             "__lib_dna__core___principal__head_cookie_name",
             "__lib_dna__core___principal__head_cookie_read",
@@ -619,6 +618,7 @@ fn verdict_changes() {
             "__lib_dna__core___principal__id_token_claims",
             "__lib_dna__core___principal__issuer_loopback",
             "__lib_dna__core___principal__jwks_keys",
+            "__lib_dna__core___principal__jws_refusal",
             "__lib_dna__core___principal__spki_pem",
             "__lib_dna__core___principal__url_parts",
             "__lib_dna__core___record__count_lines",
@@ -892,6 +892,7 @@ fn verdict_changes() {
             "__lib_dna__ui___main__Ui::end_session",
             "__lib_dna__ui___main__Ui::finish_sign_in",
             "__lib_dna__ui___main__Ui::handle",
+            "__lib_dna__ui___main__Ui::pins_read",
             "__lib_dna__ui___main__Ui::read_keys",
             "__lib_dna__ui___main__Ui::session_name",
             "__lib_dna__ui___main__Ui::session_subject",
@@ -902,14 +903,15 @@ fn verdict_changes() {
             "__lib_dna__ui___main__Ui::verify",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 10),
-            ("once-per-invocation -> per-iteration-reclaim", 296),
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
+            ("once-per-invocation -> per-iteration-reclaim", 298),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
         ],
         &[
             "__lib_dna__core___journal__hex StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___journal__hex StringConcat #2 InUnboundedLoop",
-            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #5 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #5 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #9 InvokedUnboundedly",
@@ -1004,8 +1006,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5943,
-        139,
+        5958,
+        141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -1179,9 +1181,9 @@ fn verdict_changes() {
             "__lib_iris__process_identity___main__Identity::start_ticks",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 87),
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 88),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3203),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3221),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1500,7 +1502,25 @@ fn verdict_changes() {
             "__lib_dna__core___journal__hex StringConcat #2 InUnboundedLoop",
             "__lib_dna__core___knowledge__knowledge_review_id StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___memory_ledger__PqLedger::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
-            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #5 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StringConcat #2 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StringConcat #7 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #2 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #3 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #4 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__open_receipt_under StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #5 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__receipt_ad BytesLit #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__receipt_key_step StructLit(\"db::Args\") #1 InUnboundedLoop",
+            "__lib_dna__core___memory_protected__receipt_key_vault StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__receipt_no_key StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__seal_receipt StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__seal_receipt StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__seal_receipt StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #2 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__seal_receipt StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #3 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__seal_receipt StructLit(\"__lib_dna__core___memory_protected__ReceiptSealed\") #4 InvokedUnboundedly",
             "__lib_dna__core___memory_record__MemoryRecord::append StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___memory_record__MemoryRecord::append StringConcat #3 InvokedUnboundedly",
             "__lib_dna__core___memory_record__MemoryRecord::append StringConcat #4 InvokedUnboundedly",
@@ -2185,8 +2205,7 @@ fn verdict_changes() {
             "__lib_dna__host___secrets__organism_secrets StringConcat #11 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #12 InvokedUnboundedly",
             "__lib_dna__host___secrets__organism_secrets StringConcat #16 InvokedUnboundedly",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #18 InUnboundedLoop",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #19 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #18 InvokedUnboundedly",
             "__lib_dna__host___secrets__organism_secrets StringConcat #20 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #21 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #22 InUnboundedLoop",
@@ -2209,22 +2228,22 @@ fn verdict_changes() {
             "__lib_dna__host___secrets__organism_secrets StringConcat #38 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #39 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #40 InUnboundedLoop",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #41 InvokedUnboundedly",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #49 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #41 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #42 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #43 InvokedUnboundedly",
             "__lib_dna__host___secrets__organism_secrets StringConcat #5 InvokedUnboundedly",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #50 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #51 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #52 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #53 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #54 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #55 InUnboundedLoop",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #56 InvokedUnboundedly",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #59 InUnboundedLoop",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #60 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #56 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #57 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #58 InvokedUnboundedly",
             "__lib_dna__host___secrets__organism_secrets StringConcat #61 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #62 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #63 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #64 InUnboundedLoop",
-            "__lib_dna__host___secrets__organism_secrets StringConcat #65 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #66 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #67 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #68 InUnboundedLoop",
@@ -2236,6 +2255,8 @@ fn verdict_changes() {
             "__lib_dna__host___secrets__organism_secrets StringConcat #74 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #75 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #76 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #77 InUnboundedLoop",
+            "__lib_dna__host___secrets__organism_secrets StringConcat #78 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #8 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #9 InUnboundedLoop",
             "__lib_dna__host___secrets__postgres_owner_vault StringConcat #1 InvokedUnboundedly",
@@ -2940,8 +2961,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5614,
-        139,
+        5629,
+        141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -3115,12 +3136,13 @@ fn verdict_changes() {
             "__lib_iris__process_identity___main__Identity::start_ticks",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 5),
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 6),
             ("once-per-invocation -> per-iteration-reclaim", 182),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
         &[
-            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #5 InvokedUnboundedly",
             "__lib_dna__core___memory_record__RecordJournal::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #5 InvokedUnboundedly",
@@ -3140,8 +3162,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/operations",
-        3401,
-        138,
+        3412,
+        140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -3180,10 +3202,10 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
-            ("once-per-invocation -> per-iteration-reclaim", 32),
+            ("once-per-invocation -> per-iteration-reclaim", 33),
         ],
         &[
-            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #5 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #5 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #9 InvokedUnboundedly",
         ],
@@ -3199,8 +3221,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/organization_runtime",
-        3445,
-        138,
+        3456,
+        140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
             "__lib_dna__core___amendment__amendment_need",
@@ -3239,10 +3261,10 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
-            ("once-per-invocation -> per-iteration-reclaim", 32),
+            ("once-per-invocation -> per-iteration-reclaim", 33),
         ],
         &[
-            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #4 InvokedUnboundedly",
+            "__lib_dna__core___memory_protected__PqProtected::put StringConcat #5 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #5 InvokedUnboundedly",
             "__lib_dna__core___memory_spine__MemoryVault::keep StringConcat #9 InvokedUnboundedly",
         ],
@@ -3254,8 +3276,8 @@ fn verdict_changes() {
     // loci; 139 more call lines name what they call, 137 inserts are listed.
     pinned_with_inserts(
         "dna/ui",
-        2202,
-        137,
+        2213,
+        139,
         &[
             "__lib_dna__core___knowledge__url_encode",
             "__lib_dna__core___memory_spine__habitat_ca_for",
@@ -3269,7 +3291,6 @@ fn verdict_changes() {
             "__lib_dna__core___principal__cookie_value",
             "__lib_dna__core___principal__discovery_refusal",
             "__lib_dna__core___principal__endpoint_allowed",
-            "__lib_dna__core___principal__es256_refusal",
             "__lib_dna__core___principal__head_cookie_clear",
             "__lib_dna__core___principal__head_cookie_name",
             "__lib_dna__core___principal__head_cookie_read",
@@ -3277,6 +3298,7 @@ fn verdict_changes() {
             "__lib_dna__core___principal__id_token_claims",
             "__lib_dna__core___principal__issuer_loopback",
             "__lib_dna__core___principal__jwks_keys",
+            "__lib_dna__core___principal__jws_refusal",
             "__lib_dna__core___principal__member_of",
             "__lib_dna__core___principal__spki_pem",
             "__lib_dna__core___principal__url_parts",
@@ -3297,6 +3319,7 @@ fn verdict_changes() {
             "Ui::end_session",
             "Ui::finish_sign_in",
             "Ui::handle",
+            "Ui::pins_read",
             "Ui::read_keys",
             "Ui::session_name",
             "Ui::take_pending",
@@ -3305,7 +3328,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 7),
-            ("once-per-invocation -> per-iteration-reclaim", 32),
+            ("once-per-invocation -> per-iteration-reclaim", 34),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 28),
         ],
         &[
@@ -3522,8 +3545,8 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/core",
-        2160,
-        137,
+        2171,
+        139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
         ],
@@ -3541,8 +3564,8 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
-        2227,
-        137,
+        2238,
+        139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
         ],
@@ -3560,8 +3583,8 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organization_source",
-        2233,
-        137,
+        2244,
+        139,
         &[
             "__lib_dna__core___memory_record__MemoryRecord::identity",
             "__lib_dna__core__pond__db___args__Args::add",
