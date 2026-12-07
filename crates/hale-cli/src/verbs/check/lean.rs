@@ -45,15 +45,6 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// `MANIFEST.json` `schema`: the layout and naming of the generated package.
 pub(crate) const PACKAGE_SCHEMA: u32 = 1;
 
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in bytes {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
-}
-
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
     let mut bytes = Vec::new();
@@ -63,7 +54,9 @@ pub(crate) fn core_version() -> u64 {
         bytes.extend_from_slice(text.as_bytes());
         bytes.push(0);
     }
-    fnv1a64(&bytes)
+    // The one FNV fold (hale_graph::identity): a digest here is an identity
+    // the package states, so it is the registry's fold, not a local one.
+    hale_graph::identity::fnv64(&bytes)
 }
 
 /// The `ANALYSIS_SEMANTICS_VERSION` HaleCore's denotation was written
@@ -568,27 +561,48 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     let shape_hash = format!("{:016x}", hale_types::topology_projection::project_shape_hash(model));
     let law_digest = identity("law_digest");
     let inputs_digest = identity("inputs_digest");
-    // The same lowering and judgment the artifact's law rows come from.
+    // The judged law rows, as the artifact states them: `dump_topology_over`
+    // lowered, judged and rendered them once, and this package states that
+    // judgment, never a second one. The lowered table is read again only
+    // for the typed operands the rows render as text.
     let table = hale_types::claim_lowering::lower_claims_over(&bundle, model, laws);
-    let evidence = hale_types::evidence::derive_certificate_evidence_over(&bundle, &table, model, effects, summary);
-    let source_bases: Vec<u32> = bundle.sources.iter().map(|f| f.base).collect();
-    let (_, _, law_rows, _) = hale_types::topology_projection::project_law_rows(
-        &bundle,
-        model,
-        &table,
-        &evidence,
-        &source_bases,
-        &BTreeMap::new(),
-    );
+    struct LawRow {
+        ordinal: u32,
+        name: String,
+        verdict: String,
+        provenance: Option<(String, u32, u32)>,
+    }
+    let law_rows: Vec<LawRow> = doc
+        .get("law")
+        .and_then(|l| l.get("rows"))
+        .and_then(|r| r.as_array())
+        .map(|rows| {
+            rows.iter()
+                .map(|r| LawRow {
+                    ordinal: r.get("ordinal").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                    name: r.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    verdict: r.get("verdict").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    provenance: match (r.get("file").and_then(|v| v.as_str()), r.get("span").and_then(|v| v.as_array())) {
+                        (Some(f), Some(sp)) if sp.len() == 2 => Some((
+                            f.to_string(),
+                            sp[0].as_u64().unwrap_or(0) as u32,
+                            sp[1].as_u64().unwrap_or(0) as u32,
+                        )),
+                        _ => None,
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let p = Projection::of(model);
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     for row in &law_rows {
-        let verdict = match row.verdict {
-            hale_types::verdict::Verdict::Holds => "holds",
-            hale_types::verdict::Verdict::Violated => "violated",
-            hale_types::verdict::Verdict::Uncertified => "uncertified",
-            hale_types::verdict::Verdict::Invalid => "invalid",
+        let verdict: &'static str = match row.verdict.as_str() {
+            "holds" => "holds",
+            "violated" => "violated",
+            "uncertified" => "uncertified",
+            _ => "invalid",
         };
         if verdict != "holds" {
             not_emitted.push(NotEmitted {
