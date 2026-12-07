@@ -227,8 +227,25 @@ fn relayed_at(list: String, key: String) -> Int {
     }
     return at;
 }
+// `list` without the lines that start with `prefix`.
+fn keys_drop_prefix(list: String, prefix: String) -> String {
+    let mut out = "\n";
+    let mut rest = if std::str::starts_with(list, "\n") { list[1..len(list)] } else { list };
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = if nl < 0 { rest } else { rest[0..nl] };
+        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+        if len(line) > 0 && !std::str::starts_with(line, prefix) { out = out + line + "\n"; }
+    }
+    return out;
+}
+// The key's mark is the one line `<key>@<now>`: a row relayed again
+// replaces its earlier mark, so a record of unanswered rows costs the
+// host one line each, however long they go unanswered (a host whose
+// organization never answered grew by a line per row per relay, about
+// two gigabytes an hour, and read the whole list per row per pass).
 fn relay_mark(list: String, key: String, now: Int) -> String {
-    return keys_add(list, key + "@" + to_string(now));
+    return keys_add(keys_drop_prefix(list, key + "@"), key + "@" + to_string(now));
 }
 // A publish is confirmed by its answer in the record, never by the
 // transport: after this long unanswered, the row is relayed again

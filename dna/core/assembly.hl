@@ -392,6 +392,7 @@ locus Dna {
         submissions_settled: Int = 0;
         claimed: Lease = Lease { }; // the claim this node took last
         pending_asks: PendingAsks = PendingAsks { }; // card 18: intents awaiting the leader's word before their admission
+        facts: FactIndex = FactIndex { }; // the journal's facts, indexed once per reconcile pass
         memory_ready: Bool = false; // GH #995: memory's projection had caught up with the record's knowledge when last asked
         optimize_asked: String = "\n"; // GH #995: the optimize-walk Tasks whose walk this incarnation asked of the leader
         mutation_refusals: Int = 0; // the Mutations' writes the record refused: nothing proceeded past them; status sums them with every family's
@@ -1184,6 +1185,10 @@ locus Dna {
             self.reroute_reviews();
             self.announce_gate_runs();
             let reopened = self.reopen_expired_claims();
+            // the five seconds are idle time between passes: a pass that
+            // outlasts them must not make the next one due at once, or
+            // the thread never gets to its pull
+            self.last_refresh = std::time::now();
         }
         // GH #667: a transfer another owner's member accepted for this
         // owner becomes this owner's handed Task
@@ -3057,6 +3062,9 @@ locus Dna {
     @bounded_by(self.journal)
     fn reconcile_governance() {
         let n = self.journal.revision();
+        // every request a settled review rebuilds is read from one index
+        // over the rows, not from a scan of them per request
+        self.facts.over(self.journal);
         let mut i = 0;
         while i < n {
             let e = self.journal.read(i);
@@ -3107,7 +3115,7 @@ locus Dna {
             if e.kind == "review.command_decided" { self.resume_review_command(e.entity); }
             if e.kind == "review.settled" {
                 let codec = KnowledgeBindingCodec { };
-                let request = codec.request_of(self.journal, e.entity);
+                let request = codec.request_from(self.facts, e.entity);
                 if codec.valid(request) {
                     let outcome = if std::str::starts_with(e.body, "approve by ") {
                         "approve"
@@ -3121,18 +3129,7 @@ locus Dna {
                     if len(outcome) > 0 {
                         // A command-specific decision is resumed by its own row.
                         // Legacy native settlement has no command identity.
-                        let mut decision = ""; let mut k = 0;
-                        while k < self.journal.revision() {
-                            let d = self.journal.read(k);
-                            if d.kind == "review.command_decided"
-                                && native_json_string(d.body, "review_id") == e.entity
-                                && std::json::find_bool_field(d.body, "accepted")
-                                && std::json::find_bool_field(d.body, "settled")
-                            {
-                                decision = d.entity;
-                            }
-                            k = k + 1;
-                        }
+                        let decision = self.facts.decision_of(e.entity);
                         let resumed = self.resume_binding_result(
                             e.entity,
                             outcome,
@@ -3144,7 +3141,7 @@ locus Dna {
             }
             if e.kind == "review.settled" {
                 let codec = KnowledgeEdgeCodec { };
-                let request = codec.request_of(self.journal, e.entity);
+                let request = codec.request_from(self.facts, e.entity);
                 if codec.valid(request) {
                     let outcome = if std::str::starts_with(e.body, "approve by ") {
                         "approve"
@@ -3158,18 +3155,7 @@ locus Dna {
                     if len(outcome) > 0 {
                         // A command-specific decision is resumed by its own row.
                         // Legacy native settlement has no command identity.
-                        let mut decision = ""; let mut k = 0;
-                        while k < self.journal.revision() {
-                            let d = self.journal.read(k);
-                            if d.kind == "review.command_decided"
-                                && native_json_string(d.body, "review_id") == e.entity
-                                && std::json::find_bool_field(d.body, "accepted")
-                                && std::json::find_bool_field(d.body, "settled")
-                            {
-                                decision = d.entity;
-                            }
-                            k = k + 1;
-                        }
+                        let decision = self.facts.decision_of(e.entity);
                         let resumed = self.resume_edge_result(
                             e.entity,
                             outcome,

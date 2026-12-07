@@ -59,6 +59,32 @@ fn check() {
         host::fact_key(p, born),
         std::time::now() - host::RELAY_AGAIN_AFTER - 1,
     );
+    // one mark per row: a mark made again replaces the row's earlier one,
+    // and the time read is the newer (a host whose organization never
+    // answered kept every mark, a line per row per relay)
+    let marked_again = host::relay_mark(
+        host::relay_mark(expired, "other|x|d#0", 5),
+        host::fact_key(p, born),
+        std::time::now(),
+    );
+    let first_mark = std::str::index_of(marked_again, host::fact_key(p, born) + "@");
+    std::test::assert(
+        first_mark >= 0
+            && std::str::index_of(
+                marked_again[(first_mark + 1)..len(marked_again)],
+                host::fact_key(p, born) + "@",
+            ) < 0,
+        "the row has one mark, not one per relay: " + marked_again,
+    );
+    std::test::assert(
+        host::relayed_at(marked_again, host::fact_key(p, born)) >= std::time::now() - 1,
+        "the row's mark is its latest: " + marked_again,
+    );
+    std::test::assert_eq_int(
+        host::relayed_at(marked_again, "other|x|d#0"),
+        5,
+        "the other row's mark stands",
+    );
     std::test::assert_eq_int(
         relay_once(root, expired),
         0,

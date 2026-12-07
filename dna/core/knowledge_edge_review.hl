@@ -230,12 +230,18 @@ locus KnowledgeEdgeCodec {
         return found;
     }
     fn request_of(j: Journal, review_id: String) -> KnowledgeEdgeRequest {
-        let review = self.fact(j, "review.requested", "review:" + review_id, j.revision());
+        return self.request_from(ScannedFacts { j: j }, review_id);
+    }
+    // The request a review settles, read from `facts` (a scan of the
+    // journal, or its index over one pass); the empty request unless every
+    // row that led to the review is in place and says the same.
+    fn request_from(facts: JournalFacts, review_id: String) -> KnowledgeEdgeRequest {
+        let review = facts.fact("review.requested", "review:" + review_id);
         if review.kind != "review.requested" { return KnowledgeEdgeRequest { }; }
         let id = native_json_string(review.body, "edge_request_id");
-        let started = self.fact(j, "knowledge.edge.started", id, j.revision());
+        let started = facts.fact("knowledge.edge.started", id);
         let r = self.decode(started.body);
-        let incoming = self.fact(j, "knowledge.edge.requested", id, j.revision());
+        let incoming = facts.fact("knowledge.edge.requested", id);
         if started.kind != "knowledge.edge.started"
             || started.entity != r.request_id
             || !self.valid(r)
@@ -247,7 +253,7 @@ locus KnowledgeEdgeCodec {
             || digest_of(self.document(r)) != r.candidate_digest
             || self.review_id(r.candidate_digest) != review_id
             || review.body != self.review_request(r)
-            || j.revision() == 0 || j.read(0).digest != r.application_id {
+            || facts.revision() == 0 || facts.genesis_digest() != r.application_id {
                 return KnowledgeEdgeRequest { };
             }
         return r;
