@@ -1,0 +1,61 @@
+// The third pilot of `hale verify --lean` (RFC #2332, LN2b): the claims
+// an annotation declares — a `@budget`-style `bound` over the walked
+// graph, a `causes:` set over what a publish can reach, a `depends:` set
+// over what can reach a subscription — each certified by the compiler
+// and re-checked by Lean over a slice of the model.
+// `crates/hale-cli/tests/lean_verify.rs` holds every claim below to a
+// theorem.
+effect money;
+
+type Cmd { n: Int = 0; }
+topic Plan { payload: Cmd; subject: "ann.plan"; }
+topic Done { payload: Cmd; subject: "ann.done"; }
+
+// The one classified operation.
+@effects(is: { money })
+fn charge(n: Int) -> Int { return n; }
+
+locus Planner {
+    params { n: Int = 0; }
+    bus { publish Plan; }
+    // What a plan can cause through the bus: a charge, a publish, an allocation.
+    @effects(causes: { money, publish, alloc })
+    fn kick(n: Int) { Plan <- Cmd { n: n }; }
+}
+
+locus Worker {
+    params { done: Int = 0; }
+    bus { subscribe Plan as on_plan; publish Done; }
+    fn on_plan(c: Cmd) {
+        self.done = charge(c.n);
+        Done <- Cmd { n: c.n };
+    }
+}
+
+// Everything that can reach the archive: a `Done`, and the `Plan` behind it.
+@effects(depends: { Plan, Done })
+locus Archive {
+    params { seen: Int = 0; }
+    bus { subscribe Done as on_done; }
+    fn on_done(c: Cmd) { self.seen = c.n; }
+}
+
+group planners = { Planner };
+group workers = { Worker };
+
+main locus Annotations {
+    params {
+        planner: Planner = Planner { };
+        worker: Worker = Worker { };
+        archive: Archive = Archive { };
+    }
+    claims {
+        // A plan charges at most once on any path.
+        one_charge: bound money <= 1 on paths from planners;
+        // A worker charges at most once per message.
+        worker_charge: bound money <= 1 on paths from workers;
+    }
+    run() { self.planner.kick(3); }
+}
+
+fn main() { Annotations { }; }

@@ -11,11 +11,15 @@ def analysisSemanticsVersion : Nat := 9
 /-- The schema of the generated package (`MANIFEST.json` `schema`): the
 module names, the shape of `Model`, `Claim` and `Cert`, the theorem
 naming. A reader of a package compares this before anything else.
-Schema 2 (LN2): `Model` gains the sealed, phase, label, attribution,
+Schema 2 (LN2a): `Model` gains the sealed, phase, label, attribution,
 placement, seed-topic and function-publish tables; `Claim` gains
 `during`, the `effects(…)` destination and the sealed, attributed,
 separate-domains, seed-cover and group no-silent-loss families; the
-`cover keys` certificate is the stated rows, not a recipient list. -/
-def packageSchema : Nat := 2
+`cover keys` certificate is the stated rows, not a recipient list.
+Schema 3 (LN2b): `Model` gains the walked graph, the effects, the locus
+subjects and the upstream rows; `Claim` gains `bound`, `causes` and
+`depends`; each theorem is proved over a slice of the model
+(`HaleCore.Slice`), named `model_<ordinal>`. -/
+def packageSchema : Nat := 3
 
 end HaleCore

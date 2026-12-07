@@ -36,6 +36,12 @@ abbrev Seed := Nat
 abbrev Domain := Nat
 /-- An effect-class atom, by its index in the package's atom table. -/
 abbrev Atom := Nat
+/-- A wire subject, by its `subjects` index. -/
+abbrev Subject := Nat
+/-- A vertex of the walked graph: a function by its index, or an interior
+vertex (a node of an absorbed stdlib body or a locus build the judgment
+walks) by `functions.length + its offset`. -/
+abbrev Vertex := Nat
 
 /-- The relation an edge of the reachability graph comes from: a `calls`
 row, or a bus hop a publish row and a subscribe row of one wire subject
@@ -143,6 +149,40 @@ structure FnPublish where
   topic : Topic
 deriving DecidableEq, Repr
 
+/-- One successor event of a walked vertex, as `bound` counts it: a call
+(loop-nested or not; alternatives of one dispatch site share a group and
+count by their maximum, an ungrouped call by its sum), a publish to the
+handlers and bound adapter sends that take it, or a hole — an
+unfollowable call, a computed subject, a truncated interior — past which
+nothing is counted. -/
+inductive WalkEvent where
+  | call (to : Vertex) (inLoop : Bool) (group : Option Nat)
+  | publish (takers : List Vertex) (inLoop : Bool)
+  | hole
+deriving DecidableEq, Repr
+
+/-- A vertex of the walked graph: the atoms its body carries and its
+successor events. -/
+structure WalkVertex where
+  v : Vertex
+  atoms : List Atom
+  events : List WalkEvent
+deriving DecidableEq, Repr
+
+/-- A locus and a wire subject one of its subscriptions names. -/
+structure LocusSubject where
+  locus : Locus
+  subject : Subject
+deriving DecidableEq, Repr
+
+/-- `locus` has an upstream `src`: a publish that can deliver into one of
+`locus`'s subscriptions is made by a function `src` owns, or by one such
+a function transitively calls. -/
+structure Upstream where
+  locus : Locus
+  src : Locus
+deriving DecidableEq, Repr
+
 /-- The model a package states. -/
 structure Model where
   edges : List Edge := []
@@ -162,6 +202,12 @@ structure Model where
   placements : List Placement := []
   seedTopics : List SeedTopic := []
   fnPublishes : List FnPublish := []
+  /-- The walked graph `bound` counts over. -/
+  walk : List WalkVertex := []
+  /-- The derived effect atoms of a function (its known lower bound). -/
+  effects : List LabelRow := []
+  locusSubjects : List LocusSubject := []
+  upstream : List Upstream := []
 deriving Repr
 
 namespace Model
@@ -215,6 +261,20 @@ def routesOf (m : Model) (g : Group) : List Topic :=
   let atLoci := (m.publishersAt ++ m.subscribersAt).filter (fun r => loci.contains r.locus)
   let byFn := m.fnPublishes.filter (fun r => fns.contains r.fn)
   (atLoci.map (·.topic) ++ byFn.map (·.topic)).eraseDups
+
+/-- The known effect atoms of a function. -/
+def effectsOf (m : Model) (f : Fn) : List Atom :=
+  match m.effects.find? (fun r => r.fn == f) with
+  | some r => r.atoms
+  | none => []
+
+/-- The loci upstream of one locus. -/
+def upstreamOf (m : Model) (l : Locus) : List Locus :=
+  (m.upstream.filter (fun u => u.locus == l)).map (·.src)
+
+/-- The subjects a locus subscribes. -/
+def subjectsOf (m : Model) (l : Locus) : List Subject :=
+  (m.locusSubjects.filter (fun r => r.locus == l)).map (·.subject)
 
 /-- The placed instances of a group's loci. -/
 def placedOf (m : Model) (g : Group) : List Placement :=

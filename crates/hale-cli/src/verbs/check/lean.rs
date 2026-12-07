@@ -46,6 +46,7 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
     ("HaleCore/Model.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Model.lean"))),
     ("HaleCore/Claim.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Claim.lean"))),
     ("HaleCore/Check.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Check.lean"))),
+    ("HaleCore/Slice.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Slice.lean"))),
 ];
 
 /// `MANIFEST.json` `schema`: the layout and naming of the generated package.
@@ -54,7 +55,10 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// `effects(…)` destination and the sealed, attributed, separate-domains,
 /// seed-cover and group no-silent-loss claims; the `cover keys`
 /// certificate is the stated rows; the manifest's `atoms` table.
-pub(crate) const PACKAGE_SCHEMA: u32 = 2;
+/// Schema 3 (LN2b): the walked graph, effects, locus-subject and upstream
+/// tables; the `bound`, `causes` and `depends` claims; every theorem over
+/// a slice `model_<ordinal>` of the model, the shared tables stated once.
+pub(crate) const PACKAGE_SCHEMA: u32 = 3;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -98,8 +102,35 @@ enum Filter {
     Fallback,
 }
 
-/// A HaleCore `Model`: the relations the LN1 families read, every row a
-/// row of the canonical model by index.
+/// One successor event of a walked vertex (`HaleCore.WalkEvent`).
+#[derive(Clone, PartialEq, Eq)]
+enum WalkEv {
+    Call { to: usize, in_loop: bool, group: Option<usize> },
+    Publish { takers: Vec<usize>, in_loop: bool },
+    Hole,
+}
+
+/// A walked vertex (`HaleCore.WalkVertex`).
+#[derive(Clone, PartialEq, Eq)]
+struct WalkVertexR {
+    v: usize,
+    atoms: Vec<usize>,
+    events: Vec<WalkEv>,
+}
+
+/// The rows a theorem's slice of the model states, beside the shared tables.
+enum Slice {
+    Whole,
+    /// Edges, with the rule rows were kept by.
+    Edges(Vec<(EdgeKind, usize, usize, Option<usize>)>, &'static str),
+    /// Walked vertices, by id.
+    Walk(Vec<usize>, &'static str),
+    /// Upstream rows.
+    Up(Vec<(usize, usize)>, &'static str),
+}
+
+/// A HaleCore `Model`: the relations the certified families read, every
+/// row a row of the canonical model by index.
 struct Projection {
     /// (kind, src fn, dst fn, topic)
     edges: Vec<(EdgeKind, usize, usize, Option<usize>)>,
@@ -142,7 +173,28 @@ struct Projection {
     /// that is itself an atom maps to itself; an atom no function carries
     /// or performs is not in the table and is dropped)
     class_atoms: BTreeMap<String, Vec<usize>>,
+    /// fn → the atoms of its known effect lower bound (`effects_of`)
+    effects: Vec<(usize, Vec<usize>)>,
+    /// (publisher fn, handler fn) for every publish row (the program's
+    /// and the absorbed interiors') that `may_deliver` to a subscription
+    deliveries: Vec<(usize, usize)>,
+    /// the walked graph `bound` counts over, by vertex id: a function by
+    /// its index, an interior node by `functions.len() + its offset`
+    walk: Vec<WalkVertexR>,
+    /// (locus, subject) for every subscription a locus holds
+    locus_subjects: Vec<(usize, usize)>,
+    /// (locus, upstream locus): a publish that can deliver into the
+    /// locus's subscription is made by a function the upstream locus
+    /// owns, or one such a function transitively calls
+    upstream: Vec<(usize, usize)>,
+    /// effect class name → the atom names `effect_class_atoms` folds it to
+    class_atom_names: BTreeMap<String, Vec<String>>,
+    /// topic → its wire subject
+    topic_subject: Vec<usize>,
     fn_display: Vec<String>,
+    /// display of every walked vertex, by id
+    vertex_display: Vec<String>,
+    subject_display: Vec<String>,
     locus_display: Vec<String>,
     topic_display: Vec<String>,
     group_display: Vec<String>,
@@ -306,6 +358,16 @@ impl Projection {
             for c in &f.attribution {
                 atom_names.insert(c.clone());
             }
+            for c in &f.effect_lower_bound {
+                atom_names.extend(hale_types::model_query::effect_class_atoms(e, c));
+            }
+        }
+        let absorption: Vec<&hale_model::StdlibAbsorption> =
+            model.analyses.stdlib_absorption.iter().chain(&model.analyses.constructions).collect();
+        for a in &absorption {
+            for n in &a.nodes {
+                atom_names.extend(n.carries.iter().cloned());
+            }
         }
         let atoms: Vec<String> = atom_names.into_iter().collect();
         let atom_id = |name: &str| atoms.binary_search_by(|a| a.as_str().cmp(name)).ok();
@@ -385,6 +447,323 @@ impl Projection {
                 }
             }
         }
+        // The known effect lower bound of each function (`effects_of`).
+        let effects: Vec<(usize, Vec<usize>)> = e
+            .functions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let mut ids: Vec<usize> = f
+                    .effect_lower_bound
+                    .iter()
+                    .flat_map(|c| hale_types::model_query::effect_class_atoms(e, c))
+                    .filter_map(|n| atom_id(&n))
+                    .collect();
+                ids.sort_unstable();
+                ids.dedup();
+                (!ids.is_empty()).then_some((i, ids))
+            })
+            .collect();
+        // Interior publishes, attributed to the user function they are
+        // reached from, as publish rows with no key domain (as the
+        // `causes` and `depends` walks read them).
+        let subject_by_pattern = |pat: &str| e.subjects.iter().position(|s| s.pattern == pat).map(|i| hale_model::SubjectId(i as u32));
+        let mut interior_publishes: Vec<hale_model::Publish> = Vec::new();
+        for a in &model.analyses.stdlib_absorption {
+            for node in &a.nodes {
+                for ev in &node.events {
+                    if let hale_model::AbsorbedEvent::Publish { subject, declared_topic, .. } = ev {
+                        let sid = declared_topic.map(|t| e.topics[t.index()].subject).or_else(|| subject_by_pattern(subject));
+                        if let Some(sid) = sid {
+                            interior_publishes.push(hale_model::Publish {
+                                function: a.from,
+                                subject: sid,
+                                declared_topic: None,
+                                payload: hale_model::PayloadContractId(0),
+                                site: 0,
+                                in_loop: false,
+                                key_domain: None,
+                                disposition: PublishDisposition::Default,
+                                provenance: hale_model::ProvenanceId(0),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let all_publishes: Vec<&hale_model::Publish> = r.publishes.iter().chain(interior_publishes.iter()).collect();
+        // Deliveries: every publish row that may deliver into a subscription.
+        let mut deliveries: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for pb in &all_publishes {
+            for su in &r.subscribes {
+                if hale_types::model_query::may_deliver(e, pb, su) {
+                    deliveries.insert((pb.function.index(), su.handler.index()));
+                }
+            }
+        }
+        // The walked graph, as `judge_bound` walks it: user functions and
+        // the interior nodes of absorbed stdlib bodies and locus builds.
+        let n_fns = e.functions.len();
+        let builds_from = model.analyses.stdlib_absorption.len();
+        let mut offsets: Vec<usize> = Vec::with_capacity(absorption.len());
+        let mut next = n_fns;
+        for a in &absorption {
+            offsets.push(next);
+            next += a.nodes.len();
+        }
+        let vid = |ai: usize, ni: usize| offsets[ai] + ni;
+        let mut vertex_display: Vec<String> = e.functions.iter().map(|f| f.display.clone()).collect();
+        for a in &absorption {
+            for n in &a.nodes {
+                vertex_display.push(n.display.clone());
+            }
+        }
+        let mut subs_by_key: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for su in &r.subscribes {
+            let key = match su.declared_topic {
+                Some(t) => e.topics[t.index()].name.as_str(),
+                None => e.subjects[su.subject.index()].pattern.as_str(),
+            };
+            subs_by_key.entry(key).or_default().push(su.handler.index());
+        }
+        let bound_here: Vec<&hale_model::BoundSend> = model.analyses.bound_sends.iter().filter(|b| b.main.is_none()).collect();
+        let takers_of = |written: &str, wire: &str| -> Vec<usize> {
+            let mut out: Vec<usize> = Vec::new();
+            for (key, subs) in &subs_by_key {
+                if *key == written || (key.contains("**") && hale_types::wildcard_match(key, written)) {
+                    out.extend(subs.iter().copied());
+                }
+            }
+            out.extend(bound_here.iter().filter(|b| b.takes(wire)).map(|b| b.send.index()));
+            out.sort_unstable();
+            out.dedup();
+            out
+        };
+        let wire_of_topic_or = |t: Option<hale_model::TopicId>, text: &str| -> String {
+            match t {
+                Some(t) => e.subjects[e.topics[t.index()].subject.index()].pattern.clone(),
+                None => text.to_string(),
+            }
+        };
+        #[derive(Clone, Copy)]
+        enum FnHoleR {
+            Unfollowable(Option<u32>),
+            Computed(Option<u32>),
+        }
+        let mut holes_of: BTreeMap<usize, Vec<FnHoleR>> = BTreeMap::new();
+        for h in &model.holes {
+            if let EntityRef::Function(f) = h.at {
+                let families = hale_model::RelationSet::CALLS.union(hale_model::RelationSet::PUBLISHES);
+                if !h.hides.intersects(families) {
+                    continue;
+                }
+                let hole = match &h.kind {
+                    hale_model::HoleKind::ComputedSubject => FnHoleR::Computed(h.authored_site),
+                    _ => FnHoleR::Unfollowable(h.authored_site),
+                };
+                holes_of.entry(f.index()).or_default().push(hole);
+            }
+        }
+        let mut absorb_of: BTreeMap<usize, Vec<(u32, usize)>> = BTreeMap::new();
+        let mut deliveries_of: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+        for (ai, a) in absorption.iter().enumerate() {
+            if a.entry_bus.is_some() {
+                deliveries_of.entry((a.from.index(), a.site)).or_default().push(ai);
+            } else {
+                absorb_of.entry(a.from.index()).or_default().push((a.site, ai));
+            }
+        }
+        let atoms_of_names = |names: &[String]| -> Vec<usize> {
+            let mut ids: Vec<usize> = names.iter().filter_map(|n| atom_id(n)).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        };
+        let label_atoms = |f: usize| -> Vec<usize> { labels.iter().find(|(ff, _)| *ff == f).map(|(_, a)| a.clone()).unwrap_or_default() };
+        let mut walk: Vec<WalkVertexR> = Vec::new();
+        for (fi, _) in e.functions.iter().enumerate() {
+            let mut events: Vec<WalkEv> = Vec::new();
+            // (site, kind, index): direct calls, absorbed entries, call holes.
+            let mut items: Vec<(u32, u8, usize)> = Vec::new();
+            let direct: Vec<&hale_model::Call> = r
+                .calls
+                .iter()
+                .filter(|c| c.from.index() == fi && !matches!(c.dispatch, hale_model::DispatchKind::ViaStdlib))
+                .collect();
+            for (i, c) in direct.iter().enumerate() {
+                items.push((c.site, 0, i));
+            }
+            let absorbed = absorb_of.get(&fi).cloned().unwrap_or_default();
+            for (i, (site, _)) in absorbed.iter().enumerate() {
+                items.push((*site, 1, i));
+            }
+            let holes = holes_of.get(&fi).cloned().unwrap_or_default();
+            for (i, h) in holes.iter().enumerate() {
+                if let FnHoleR::Unfollowable(site) = h {
+                    items.push((site.unwrap_or(u32::MAX), 2, i));
+                }
+            }
+            items.sort();
+            for (site, kind, i) in items {
+                match kind {
+                    0 => events.push(WalkEv::Call { to: direct[i].to.index(), in_loop: direct[i].in_loop, group: Some(site as usize) }),
+                    1 => {
+                        let (_, ai) = absorbed[i];
+                        events.push(WalkEv::Call {
+                            to: vid(ai, 0),
+                            in_loop: absorption[ai].entry_in_loop,
+                            group: (ai < builds_from).then_some(site as usize),
+                        });
+                    }
+                    _ => events.push(WalkEv::Hole),
+                }
+            }
+            let mut pitems: Vec<(u32, u8, usize)> = Vec::new();
+            let pubs: Vec<&hale_model::Publish> = r.publishes.iter().filter(|pb| pb.function.index() == fi).collect();
+            for (i, pb) in pubs.iter().enumerate() {
+                pitems.push((pb.site, 0, i));
+            }
+            for (i, h) in holes.iter().enumerate() {
+                if let FnHoleR::Computed(site) = h {
+                    pitems.push((site.unwrap_or(u32::MAX), 1, i));
+                }
+            }
+            pitems.sort();
+            for (_, kind, i) in pitems {
+                if kind == 1 {
+                    events.push(WalkEv::Hole);
+                    continue;
+                }
+                let pb = pubs[i];
+                let written = match pb.declared_topic {
+                    Some(t) => e.topics[t.index()].name.clone(),
+                    None => e.subjects[pb.subject.index()].pattern.clone(),
+                };
+                let wire = e.subjects[pb.subject.index()].pattern.clone();
+                events.push(WalkEv::Publish { takers: takers_of(&written, &wire), in_loop: pb.in_loop });
+                for ai in deliveries_of.get(&(fi, pb.site)).into_iter().flatten() {
+                    events.push(WalkEv::Call { to: vid(*ai, 0), in_loop: pb.in_loop, group: None });
+                }
+            }
+            walk.push(WalkVertexR { v: fi, atoms: label_atoms(fi), events });
+        }
+        for (ai, a) in absorption.iter().enumerate() {
+            for (ni, node) in a.nodes.iter().enumerate() {
+                let mut events: Vec<WalkEv> = Vec::new();
+                for ev in &node.events {
+                    match ev {
+                        hale_model::AbsorbedEvent::Call { target, in_loop, group, .. } => {
+                            let to = match target {
+                                hale_model::AbsorbedTarget::Interior(n2) => vid(ai, *n2 as usize),
+                                hale_model::AbsorbedTarget::User(f2) => f2.index(),
+                            };
+                            events.push(WalkEv::Call { to, in_loop: *in_loop, group: group.map(|g| g as usize) });
+                        }
+                        hale_model::AbsorbedEvent::CallHole(_) => events.push(WalkEv::Hole),
+                        hale_model::AbsorbedEvent::Publish { subject, in_loop, declared_topic } => {
+                            let wire = wire_of_topic_or(*declared_topic, subject);
+                            events.push(WalkEv::Publish { takers: takers_of(subject, &wire), in_loop: *in_loop });
+                        }
+                        hale_model::AbsorbedEvent::PublishHole { .. } => events.push(WalkEv::Hole),
+                        hale_model::AbsorbedEvent::Deliver { target, in_loop, .. } => {
+                            events.push(WalkEv::Call { to: vid(ai, *target as usize), in_loop: *in_loop, group: None });
+                        }
+                        hale_model::AbsorbedEvent::Truncated => events.push(WalkEv::Hole),
+                    }
+                }
+                walk.push(WalkVertexR { v: vid(ai, ni), atoms: atoms_of_names(&node.carries), events });
+            }
+        }
+        // Loci, their subscriptions' subjects, and their upstreams, as the
+        // `depends` walk reads them.
+        let mut fns_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut owner_of: BTreeMap<usize, usize> = BTreeMap::new();
+        for mo in &r.member_of {
+            fns_of.entry(mo.locus.index()).or_default().push(mo.function.index());
+            owner_of.insert(mo.function.index(), mo.locus.index());
+        }
+        let mut callers_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for c in &r.calls {
+            callers_of.entry(c.to.index()).or_default().push(c.from.index());
+        }
+        for a in &model.analyses.stdlib_absorption {
+            for node in &a.nodes {
+                for ev in &node.events {
+                    if let hale_model::AbsorbedEvent::Call { target: hale_model::AbsorbedTarget::User(u), .. } = ev {
+                        callers_of.entry(u.index()).or_default().push(a.from.index());
+                    }
+                }
+            }
+        }
+        let owning_loci = |f: usize| -> BTreeSet<usize> {
+            let mut seen: BTreeSet<usize> = BTreeSet::new();
+            let mut frontier = vec![f];
+            let mut owners: BTreeSet<usize> = BTreeSet::new();
+            while let Some(g) = frontier.pop() {
+                if !seen.insert(g) {
+                    continue;
+                }
+                if let Some(l) = owner_of.get(&g) {
+                    owners.insert(*l);
+                }
+                frontier.extend(callers_of.get(&g).into_iter().flatten().copied());
+            }
+            owners
+        };
+        // A bound adapter's `send` takes the publishes on its bound subject
+        // as a subscription of the adapter's locus.
+        struct SubR<'a> {
+            sub: hale_model::Subscribe,
+            bound: Option<&'a hale_model::BoundSend>,
+        }
+        let subs_of = |l: usize| -> Vec<SubR> {
+            let owned = fns_of.get(&l).cloned().unwrap_or_default();
+            let mut out: Vec<SubR> = r
+                .subscribes
+                .iter()
+                .filter(|su| owned.contains(&su.handler.index()))
+                .map(|su| SubR { sub: su.clone(), bound: None })
+                .collect();
+            for (i, b) in bound_here.iter().enumerate() {
+                if owner_of.get(&b.send.index()) != Some(&l) {
+                    continue;
+                }
+                let Some(sid) = subject_by_pattern(&b.subject) else { continue };
+                out.push(SubR {
+                    sub: hale_model::Subscribe {
+                        subject: sid,
+                        declared_topic: None,
+                        payload: hale_model::PayloadContractId(0),
+                        handler: b.send,
+                        site: u32::MAX - i as u32,
+                        key_predicate: KeyPredicate::Any,
+                        capacity: hale_model::Capacity::Unbounded,
+                        shed: ShedPolicy::None,
+                        provenance: hale_model::ProvenanceId(0),
+                    },
+                    bound: Some(b),
+                });
+            }
+            out
+        };
+        let mut locus_subjects: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut upstream: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for li in 0..e.loci.len() {
+            for sr in subs_of(li) {
+                locus_subjects.insert((li, sr.sub.subject.index()));
+                for pb in &all_publishes {
+                    let delivers = match sr.bound {
+                        Some(b) => b.takes(&e.subjects[pb.subject.index()].pattern),
+                        None => hale_types::model_query::may_deliver(e, pb, &sr.sub),
+                    };
+                    if delivers {
+                        for owner in owning_loci(pb.function.index()) {
+                            upstream.insert((li, owner));
+                        }
+                    }
+                }
+            }
+        }
         Projection {
             edges: edges.into_iter().collect(),
             groups,
@@ -405,7 +784,25 @@ impl Projection {
             fn_publishes,
             enters_interior,
             class_atoms,
+            effects,
+            deliveries: deliveries.into_iter().collect(),
+            walk,
+            locus_subjects: locus_subjects.into_iter().collect(),
+            upstream: upstream.into_iter().collect(),
+            class_atom_names: {
+                let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for c in &e.effect_classes {
+                    m.insert(c.name.clone(), hale_types::model_query::effect_class_atoms(e, &c.name).into_iter().collect());
+                }
+                for b in ["syscall", "ffi", "block", "publish", "time", "entropy", "env", "alloc", "secret_use", "stdio"] {
+                    m.entry(b.to_string()).or_insert_with(|| hale_types::model_query::effect_class_atoms(e, b).into_iter().collect());
+                }
+                m
+            },
+            topic_subject: e.topics.iter().map(|t| t.subject.index()).collect(),
             fn_display: e.functions.iter().map(|f| f.display.clone()).collect(),
+            vertex_display,
+            subject_display: e.subjects.iter().map(|s| s.pattern.clone()).collect(),
             locus_display: e.loci.iter().map(|l| l.display.clone()).collect(),
             topic_display: e.topics.iter().map(|t| t.display.clone()).collect(),
             group_display: e.groups.iter().map(|g| g.display.clone()).collect(),
@@ -416,6 +813,11 @@ impl Projection {
         }
     }
 
+    /// `model_query::effect_class_atoms`'s folding by name, for the classes
+    /// a `causes:` declaration admits.
+    fn class_atoms_full(&self, name: &str) -> Vec<String> {
+        self.class_atom_names.get(name).cloned().unwrap_or_else(|| vec![name.to_string()])
+    }
     /// `HaleCore.Model.roots`.
     fn roots(&self, g: usize, during: Option<usize>) -> Vec<usize> {
         match during {
@@ -443,6 +845,164 @@ impl Projection {
             }
         }
         out
+    }
+    /// The edges a reachability slice keeps: every edge whose source is a
+    /// root or in the closure (`HaleCore.EdgeSlice` with that `keep`).
+    fn edge_slice(&self, keep: &[usize]) -> Vec<(EdgeKind, usize, usize, Option<usize>)> {
+        self.edges.iter().filter(|(_, a, _, _)| keep.contains(a)).cloned().collect()
+    }
+    /// The closure of one or more steps from the roots over an adjacency.
+    fn closure_over(roots: &[usize], succ: &dyn Fn(usize) -> Vec<usize>) -> Vec<usize> {
+        let mut closure: BTreeSet<usize> = BTreeSet::new();
+        let mut queue: VecDeque<usize> = VecDeque::new();
+        for a in roots {
+            for b in succ(*a) {
+                if closure.insert(b) {
+                    queue.push_back(b);
+                }
+            }
+        }
+        while let Some(a) = queue.pop_front() {
+            for b in succ(a) {
+                if closure.insert(b) {
+                    queue.push_back(b);
+                }
+            }
+        }
+        closure.into_iter().collect()
+    }
+    /// `HaleCore.wOf`, `contrib`, `ownOf`: the site-count equations, as the
+    /// kernel evaluates them, so the fold is checked here as Lean will.
+    fn contrib(w: &BTreeMap<usize, u64>, events: &[WalkEv]) -> u64 {
+        let w_of = |t: usize| w.get(&t).copied().unwrap_or(0);
+        let mut total: u64 = 0;
+        let mut groups: Vec<usize> = Vec::new();
+        for ev in events {
+            match ev {
+                WalkEv::Call { to, group: None, .. } => total += w_of(*to),
+                WalkEv::Publish { takers, .. } => total += takers.iter().map(|t| w_of(*t)).sum::<u64>(),
+                WalkEv::Call { group: Some(g), .. } => {
+                    if !groups.contains(g) {
+                        groups.push(*g);
+                    }
+                }
+                WalkEv::Hole => {}
+            }
+        }
+        for g in groups {
+            let best = events
+                .iter()
+                .filter_map(|ev| match ev {
+                    WalkEv::Call { to, group: Some(gg), .. } if *gg == g => Some(w_of(*to)),
+                    _ => None,
+                })
+                .fold(0, u64::max);
+            total += best;
+        }
+        total
+    }
+    fn own_of(atoms: &[usize], row: &WalkVertexR) -> u64 {
+        if row.atoms.iter().any(|a| atoms.contains(a)) { 1 } else { 0 }
+    }
+    fn vertex(&self, v: usize) -> Option<&WalkVertexR> {
+        self.walk.iter().find(|r| r.v == v)
+    }
+    /// The weight table of a `bound` claim: `judge_bound`'s `site_count`
+    /// over the walked graph (a back edge counts nothing; a head that then
+    /// carries a site is unbounded), then held to `HaleCore.foldOk`.
+    fn fold(&self, atoms: &[usize], roots: &[usize]) -> Result<Vec<(usize, u64)>, String> {
+        fn count(
+            p: &Projection,
+            atoms: &[usize],
+            v: usize,
+            stack: &mut Vec<usize>,
+            recursed: &mut BTreeSet<usize>,
+            memo: &mut BTreeMap<usize, u64>,
+        ) -> Result<u64, String> {
+            if let Some(w) = memo.get(&v) {
+                return Ok(*w);
+            }
+            if stack.contains(&v) {
+                recursed.insert(v);
+                return Ok(0);
+            }
+            let Some(row) = p.vertex(v) else { return Err(format!("vertex {} has no row in the walked graph", v)) };
+            let own = Projection::own_of(atoms, row);
+            stack.push(v);
+            let mut total: u64 = 0;
+            let mut group_best: BTreeMap<usize, u64> = BTreeMap::new();
+            for ev in &row.events {
+                match ev {
+                    WalkEv::Hole => {
+                        stack.pop();
+                        return Err(format!("`{}` has a call or publish the walk cannot follow; the judgment counts it unbounded", p.vertex_display[v]));
+                    }
+                    WalkEv::Call { to, in_loop, group } => {
+                        let w = count(p, atoms, *to, stack, recursed, memo)?;
+                        if *in_loop && w > 0 {
+                            stack.pop();
+                            return Err(format!("a carrier is reached from inside a loop in `{}`", p.vertex_display[v]));
+                        }
+                        match group {
+                            Some(g) => {
+                                let eb = group_best.entry(*g).or_insert(0);
+                                *eb = (*eb).max(w);
+                            }
+                            None => total = total.saturating_add(w),
+                        }
+                    }
+                    WalkEv::Publish { takers, in_loop } => {
+                        for t in takers {
+                            let w = count(p, atoms, *t, stack, recursed, memo)?;
+                            if *in_loop && w > 0 {
+                                stack.pop();
+                                return Err(format!("a carrier is reached from inside a loop in `{}`", p.vertex_display[v]));
+                            }
+                            total = total.saturating_add(w);
+                        }
+                    }
+                }
+            }
+            for w in group_best.into_values() {
+                total = total.saturating_add(w);
+            }
+            stack.pop();
+            let was_recursed = recursed.remove(&v);
+            if was_recursed && own.saturating_add(total) > 0 {
+                return Err(format!("`{}` is reachable from itself carrying a site", p.vertex_display[v]));
+            }
+            memo.insert(v, own + total);
+            Ok(own + total)
+        }
+        let mut memo: BTreeMap<usize, u64> = BTreeMap::new();
+        for root in roots {
+            let mut stack = Vec::new();
+            let mut recursed = BTreeSet::new();
+            count(self, atoms, *root, &mut stack, &mut recursed, &mut memo)?;
+        }
+        // Held to the equations as `foldOk` states them.
+        for (v, w) in &memo {
+            let Some(row) = self.vertex(*v) else { return Err(format!("vertex {} has no row", v)) };
+            for ev in &row.events {
+                let (targets, in_loop): (Vec<usize>, bool) = match ev {
+                    WalkEv::Hole => return Err(format!("`{}` holds a hole", self.vertex_display[*v])),
+                    WalkEv::Call { to, in_loop, .. } => (vec![*to], *in_loop),
+                    WalkEv::Publish { takers, in_loop } => (takers.clone(), *in_loop),
+                };
+                for t in &targets {
+                    if !memo.contains_key(t) {
+                        return Err(format!("the table lacks `{}`", self.vertex_display[*t]));
+                    }
+                    if in_loop && memo[t] > 0 {
+                        return Err(format!("a loop-nested successor of `{}` weighs more than nothing", self.vertex_display[*v]));
+                    }
+                }
+            }
+            if *w != Projection::own_of(atoms, row) + Projection::contrib(&memo, &row.events) {
+                return Err(format!("the weight of `{}` does not solve its equation", self.vertex_display[*v]));
+            }
+        }
+        Ok(memo.into_iter().collect())
     }
     /// The closure of one or more selected steps from the roots, or the
     /// first destination it reaches: `HaleCore.closedFrom`'s `S`.
@@ -518,6 +1078,7 @@ struct Theorem {
     name: String,
     claim: String,
     cert: String,
+    slice: Slice,
     /// (source path, byte start, byte end) of the law row
     provenance: Option<(String, u32, u32)>,
 }
@@ -534,9 +1095,20 @@ fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
     format!("[{}]", xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))
 }
 
-/// Lower one certified law row to a claim and build its certificate,
-/// checking the certificate here as HaleCore's `check` will.
-fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
+/// Lower one certified law row to a claim, its certificate and the slice
+/// of the model its theorem is proved over, checking the certificate here
+/// as HaleCore's `check` will.
+fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String, Slice), String> {
+    let (claim, cert, slice) = lower_inner(p, law)?;
+    Ok((claim, cert, slice))
+}
+
+const KEEP_REACH: &str = "edges whose source is a root or in the closure";
+const KEEP_SRC: &str = "edges whose source is in the source group";
+const KEEP_WALK: &str = "walked vertices the weight table names";
+const KEEP_UP: &str = "upstream rows of the loci the closure names";
+
+fn lower_inner(p: &Projection, law: &ClaimIr) -> Result<(String, String, Slice), String> {
     let group = |g: &hale_model::GroupRef| -> Result<usize, String> {
         let id = g.group.ok_or_else(|| format!("group `{}` is unresolved", g.name.display))?.index();
         if p.std_groups.contains(&id) {
@@ -575,9 +1147,12 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                             p.fn_display[*hit], p.group_display[s]
                         ));
                     }
+                    let mut keep: Vec<usize> = roots.clone();
+                    keep.extend(closure.iter().copied());
                     Ok((
                         format!(".forbidReaches {} {} ⟨{}, {}⟩ {} {}", s, d, via_calls, via_bus, lean_list(&avoid), lean_opt(during)),
                         format!(".closure {}", lean_list(&closure)),
+                        Slice::Edges(p.edge_slice(&keep), KEEP_REACH),
                     ))
                 }
                 SetIr::EffectCarriers(c) => {
@@ -599,9 +1174,12 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                             p.fn_display[*hit], c.name, p.group_display[s]
                         ));
                     }
+                    let mut keep: Vec<usize> = roots.clone();
+                    keep.extend(closure.iter().copied());
                     Ok((
                         format!(".forbidReachesEffects {} {} ⟨{}, {}⟩ {} {}", s, lean_list(&atoms), via_calls, via_bus, lean_list(&avoid), lean_opt(during)),
                         format!(".closure {}", lean_list(&closure)),
+                        Slice::Edges(p.edge_slice(&keep), KEEP_REACH),
                     ))
                 }
             }
@@ -611,18 +1189,18 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
             if let Some(l) = p.group_loci(g).iter().find(|l| !p.sealed.contains(l)) {
                 return Err(format!("the projection finds `{}` unsealed in `{}`, which the judgment did not", p.locus_display[*l], p.group_display[g]));
             }
-            Ok((format!(".requireSealed {}", g), ".none".to_string()))
+            Ok((format!(".requireSealed {}", g), ".none".to_string(), Slice::Whole))
         }
         ClaimIr::RequireAttributed { class: c } => {
             let Some(id) = p.atoms.iter().position(|a| a == &c.name) else {
                 // No function performs or carries the class: the universal
                 // is over an empty set and the judgment held it; state it.
-                return Ok((format!(".requireAttributed {}", p.atoms.len()), ".none".to_string()));
+                return Ok((format!(".requireAttributed {}", p.atoms.len()), ".none".to_string(), Slice::Whole));
             };
             if let Some((f, _)) = p.attribution.iter().find(|(f, cs)| cs.contains(&id) && !p.user_classed.contains(f)) {
                 return Err(format!("the projection finds `{}` performing `{}` with no user class, which the judgment did not", p.fn_display[*f], c.name));
             }
-            Ok((format!(".requireAttributed {}", id), ".none".to_string()))
+            Ok((format!(".requireAttributed {}", id), ".none".to_string(), Slice::Whole))
         }
         ClaimIr::RequireSeparateDomains { left, right } => {
             let a = group(left)?;
@@ -640,7 +1218,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                     p.instance_display[x.0], p.instance_display[y.0], p.domain_display[x.2]
                 ));
             }
-            Ok((format!(".separateDomains {} {}", a, b), ".none".to_string()))
+            Ok((format!(".separateDomains {} {}", a, b), ".none".to_string(), Slice::Whole))
         }
         ClaimIr::Cover { seed, group: g } => {
             let g = group(g)?;
@@ -655,7 +1233,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                 witnesses.push((*t, *l));
             }
             let rendered: Vec<String> = witnesses.iter().map(|(t, l)| format!("({}, {})", t, l)).collect();
-            Ok((format!(".coverSeed {} {}", s, g), format!(".coverWitness {}", lean_list(&rendered))))
+            Ok((format!(".coverSeed {} {}", s, g), format!(".coverWitness {}", lean_list(&rendered)), Slice::Whole))
         }
         ClaimIr::RequireNoSilentLossGroup { group: g } => {
             let g = group(g)?;
@@ -666,7 +1244,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                     }
                 }
             }
-            Ok((format!(".noSilentLossGroup {}", g), ".none".to_string()))
+            Ok((format!(".noSilentLossGroup {}", g), ".none".to_string(), Slice::Whole))
         }
         ClaimIr::OnlyEdges { src, dst, grants } => {
             let s = group(src)?;
@@ -687,7 +1265,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                 }
             }
             let rendered: Vec<String> = gs.iter().map(|t| format!("⟨.bus, {}⟩", opt(*t))).collect();
-            Ok((format!(".onlyEdges {} {} {}", s, d, lean_list(&rendered)), ".none".to_string()))
+            Ok((format!(".onlyEdges {} {} {}", s, d, lean_list(&rendered)), ".none".to_string(), Slice::Edges(p.edge_slice(p.group_fns(s)), KEEP_SRC)))
         }
         ClaimIr::RequireEndpoint { publishers, group: g, topic: t } => {
             let g = group(g)?;
@@ -701,7 +1279,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                     p.topic_display[t]
                 ));
             };
-            Ok((format!(".requireEndpoint {} {} {}", publishers, g, t), format!(".witness {}", l)))
+            Ok((format!(".requireEndpoint {} {} {}", publishers, g, t), format!(".witness {}", l), Slice::Whole))
         }
         ClaimIr::Count { publishers, topic: t, cmp, n } => {
             let t = topic(t)?;
@@ -720,7 +1298,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                 CountCmpIr::Le => ".le",
                 CountCmpIr::Ge => ".ge",
             };
-            Ok((format!(".count {} {} {} {}", publishers, t, c, n), format!(".rows {}", lean_list(&ends))))
+            Ok((format!(".count {} {} {} {}", publishers, t, c, n), format!(".rows {}", lean_list(&ends)), Slice::Whole))
         }
         ClaimIr::RouteCoverage { topic: t, range, group: g } => {
             let g = group(g)?;
@@ -743,7 +1321,7 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                     return Err(format!("the projection gives key {} {} recipients in `{}`, which the judgment did not", k, rs.len(), p.group_display[g]));
                 }
             }
-            Ok((format!(".coverKeys {} {} {} {}", t, lo, hi, g), ".none".to_string()))
+            Ok((format!(".coverKeys {} {} {} {}", t, lo, hi, g), ".none".to_string(), Slice::Whole))
         }
         ClaimIr::RequireNoSilentLossTopic { topic: t } => {
             let t = topic(t)?;
@@ -752,10 +1330,81 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
                     return Err(format!("the projection finds a lossy boundary on `{}`, which the judgment did not", p.topic_display[t]));
                 }
             }
-            Ok((format!(".noSilentLoss {}", t), ".none".to_string()))
+            Ok((format!(".noSilentLoss {}", t), ".none".to_string(), Slice::Whole))
         }
-        ClaimIr::Bound { .. } => Err("the `bound` family's site fold is not in the projection yet (RFC #2332 LN2, later PR)".to_string()),
-        ClaimIr::EffectCauses { .. } | ClaimIr::DependsSet { .. } => Err("the `causes`/`depends` witness certificates are not in the projection yet (RFC #2332 LN2, later PR)".to_string()),
+        ClaimIr::Bound { class: c, limit, from } => {
+            let g = group(from)?;
+            let atoms: Vec<usize> = p.class_atoms.get(&c.name).cloned().unwrap_or_default();
+            let roots = p.group_fns(g).to_vec();
+            let table = p.fold(&atoms, &roots).map_err(|why| format!("the projection's count of `{}` from `{}` is unbounded, which the judgment's was not: {}", c.name, p.group_display[g], why))?;
+            if let Some((r, w)) = roots.iter().filter_map(|r| table.iter().find(|(v, _)| v == r)).find(|(_, w)| *w > *limit) {
+                return Err(format!("the projection counts {} `{}` sites from `{}` (limit {}), which the judgment did not", w, c.name, p.vertex_display[*r], limit));
+            }
+            let keep: Vec<usize> = table.iter().map(|(v, _)| *v).collect();
+            let rendered: Vec<String> = table.iter().map(|(v, w)| format!("({}, {})", v, w)).collect();
+            Ok((format!(".bound {} {} {}", g, lean_list(&atoms), limit), format!(".fold {}", lean_list(&rendered)), Slice::Walk(keep, KEEP_WALK)))
+        }
+        ClaimIr::EffectCauses { at, classes } => {
+            let Some(root) = at.0.map(|f| f.index()) else { return Err(format!("`{}` is outside the analyzable universe", at.1.display)) };
+            // The allowed atoms, as `judge_causes` folds them: a declared
+            // `syscall` admits `stdio`.
+            let mut allowed_names: BTreeSet<String> = BTreeSet::new();
+            for c in classes {
+                allowed_names.extend(p.class_atoms_full(&c.name));
+            }
+            if allowed_names.contains("syscall") {
+                allowed_names.insert("stdio".to_string());
+            }
+            let allowed: Vec<usize> = allowed_names.iter().filter_map(|n| p.atoms.iter().position(|a| a == n)).collect();
+            let succ = |a: usize| -> Vec<usize> {
+                let mut out: Vec<usize> = p.edges.iter().filter(|(k, s, _, _)| *k == EdgeKind::Calls && *s == a).map(|(_, _, d, _)| *d).collect();
+                out.extend(p.deliveries.iter().filter(|(s, _)| *s == a).map(|(_, d)| *d));
+                out
+            };
+            let closure = Projection::closure_over(&[root], &succ);
+            let mut keep: Vec<usize> = vec![root];
+            keep.extend(closure.iter().copied());
+            for (s, h) in &p.deliveries {
+                if !keep.contains(s) {
+                    continue;
+                }
+                let eff = p.effects.iter().find(|(f, _)| f == h).map(|(_, a)| a.clone()).unwrap_or_default();
+                if let Some(a) = eff.iter().find(|a| !allowed.contains(a)) {
+                    return Err(format!("the projection reaches handler `{}`, which carries `{}` outside the declared set, from `{}`; the judgment did not", p.fn_display[*h], p.atoms[*a], p.fn_display[root]));
+                }
+            }
+            let mut edges: Vec<(EdgeKind, usize, usize, Option<usize>)> =
+                p.edges.iter().filter(|(k, s, _, _)| *k == EdgeKind::Calls && keep.contains(s)).cloned().collect();
+            edges.extend(p.deliveries.iter().filter(|(s, _)| keep.contains(s)).map(|(s, d)| (EdgeKind::Bus, *s, *d, None)));
+            edges.sort();
+            edges.dedup();
+            Ok((format!(".causes {} {}", root, lean_list(&allowed)), format!(".closure {}", lean_list(&closure)), Slice::Edges(edges, KEEP_REACH)))
+        }
+        ClaimIr::DependsSet { locus, entries } => {
+            let Some(l) = locus.0.map(|l| l.index()) else { return Err(format!("locus `{}` is unresolved", locus.1.display)) };
+            let mut declared: Vec<usize> = Vec::new();
+            for sel in entries {
+                if sel.subjects.is_empty() && sel.topics.is_empty() {
+                    return Err(format!("entry `{}` names no subject", sel.name));
+                }
+                declared.extend(sel.subjects.iter().map(|s| s.index()));
+                declared.extend(sel.topics.iter().map(|t| p.topic_subject[t.index()]));
+            }
+            declared.sort_unstable();
+            declared.dedup();
+            let succ = |a: usize| -> Vec<usize> { p.upstream.iter().filter(|(x, _)| *x == a).map(|(_, y)| *y).collect() };
+            let mut reached: Vec<usize> = vec![l];
+            reached.extend(Projection::closure_over(&[l], &succ));
+            reached.sort_unstable();
+            reached.dedup();
+            for x in &reached {
+                if let Some((_, sb)) = p.locus_subjects.iter().find(|(ll, sb)| ll == x && !declared.contains(sb)) {
+                    return Err(format!("the projection finds `{}` upstream of `{}` subscribing `{}`, which the declaration does not name; the judgment did not", p.locus_display[*x], p.locus_display[l], p.subject_display[*sb]));
+                }
+            }
+            let rows: Vec<(usize, usize)> = p.upstream.iter().filter(|(x, _)| reached.contains(x)).cloned().collect();
+            Ok((format!(".depends {} {}", l, lean_list(&declared)), format!(".loci {}", lean_list(&reached)), Slice::Up(rows, KEEP_UP)))
+        }
         _ => Err("this claim family is not in the certified vocabulary".to_string()),
     }
 }
@@ -802,6 +1451,9 @@ fn round_trip(p: &Projection, law: &ClaimIr) -> Option<String> {
         ClaimIr::RequireAttributed { class } => form::require_attributed(&class.name),
         ClaimIr::RequireSeparateDomains { left, right } => form::require_separate_domains(group(left)?, group(right)?),
         ClaimIr::Cover { seed, group: g } => form::cover(&p.seed_display[seed.seed?.index()], group(g)?),
+        ClaimIr::Bound { class, limit, from } => form::bound(&class.name, *limit, group(from)?),
+        ClaimIr::EffectCauses { at, classes } => form::causes(classes.iter().map(|c| c.name.as_str()), &p.fn_display[at.0?.index()]),
+        ClaimIr::DependsSet { locus, entries } => form::depends(entries.iter().map(|b| b.name.as_str()), &p.locus_display[locus.0?.index()]),
         _ => return None,
     })
 }
@@ -982,14 +1634,14 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
             continue;
         };
         match lower(&p, &ir.law) {
-            Ok((claim, cert)) => {
+            Ok((claim, cert, slice)) => {
                 // The lowering round-trip (RFC #2332 P6, step 2): the claim
                 // the package states, spelled back as a Hale law from the
                 // indices it names, must be the law row's own stated form.
                 // A disagreement means the lowering picked an operand the
                 // row does not name; the row is not emitted and the
                 // manifest says so, so a run over the corpus surfaces it.
-                let stated = ir.claims_form();
+                let stated = ir.claims_form().or_else(|| ir.legacy_form());
                 let spelled = round_trip(&p, &ir.law);
                 if let (Some(stated), Some(spelled)) = (&stated, &spelled) {
                     if stated != spelled {
@@ -1007,6 +1659,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
                     name: row.name.clone(),
                     claim,
                     cert,
+                    slice,
                     provenance: row.provenance.clone(),
                 });
             }
@@ -1027,11 +1680,26 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     // literal elaborates recursively, and one of sixteen thousand rows (a
     // DNA tree's call edges) reached the elaborator's recursion limit
     // before the kernel saw anything.
+    let edge_rows = |edges: &[(EdgeKind, usize, usize, Option<usize>)]| -> Vec<String> {
+        edges.iter().map(|(k, a, b, t)| {
+            let kind = match k { EdgeKind::Calls => ".calls", EdgeKind::Bus => ".bus" };
+            format!("⟨{}, {}, {}, {}⟩, -- L_fn_{} ({}) → L_fn_{} ({})", kind, a, b, opt(*t), a, p.fn_display[*a], b, p.fn_display[*b])
+        }).collect()
+    };
+    let walk_rows = |keep: &[usize]| -> Vec<String> {
+        p.walk.iter().filter(|r| keep.contains(&r.v)).map(|r| {
+            let evs: Vec<String> = r.events.iter().map(|ev| match ev {
+                WalkEv::Call { to, in_loop, group } => format!(".call {} {} {}", to, in_loop, opt(*group)),
+                WalkEv::Publish { takers, in_loop } => format!(".publish {} {}", lean_list(takers), in_loop),
+                WalkEv::Hole => ".hole".to_string(),
+            }).collect();
+            format!("⟨{}, {}, {}⟩, -- L_vertex_{} ({})", r.v, lean_list(&r.atoms), lean_list(&evs), r.v, p.vertex_display[r.v])
+        }).collect()
+    };
+    let up_rows = |rows: &[(usize, usize)]| -> Vec<String> {
+        rows.iter().map(|(l, u)| format!("⟨{}, {}⟩, -- L_locus_{} ({}) ← L_locus_{} ({})", l, u, l, p.locus_display[*l], u, p.locus_display[*u])).collect()
+    };
     let mut tables: Vec<(&str, &str, Vec<String>)> = Vec::new();
-    tables.push(("edges", "Edge", p.edges.iter().map(|(k, a, b, t)| {
-        let kind = match k { EdgeKind::Calls => ".calls", EdgeKind::Bus => ".bus" };
-        format!("⟨{}, {}, {}, {}⟩, -- L_fn_{} ({}) → L_fn_{} ({})", kind, a, b, opt(*t), a, p.fn_display[*a], b, p.fn_display[*b])
-    }).collect()));
     tables.push(("groups", "GroupRow", p.groups.iter().enumerate().map(|(g, (fns, loci))| {
         format!("⟨{}, {}, {}⟩, -- L_group_{} ({})", g, lean_list(fns), lean_list(loci), g, p.group_display[g])
     }).collect()));
@@ -1074,14 +1742,20 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     tables.push(("fnPublishes", "FnPublish", p.fn_publishes.iter().map(|(f, t)| {
         format!("⟨{}, {}⟩, -- L_fn_{} ({}) publishes L_topic_{} ({})", f, t, f, p.fn_display[*f], t, p.topic_display[*t])
     }).collect()));
+    tables.push(("effects", "LabelRow", p.effects.iter().map(|(f, atoms)| {
+        let names: Vec<&str> = atoms.iter().map(|a| p.atoms[*a].as_str()).collect();
+        format!("⟨{}, {}⟩, -- L_fn_{} ({}) has effects {}", f, lean_list(atoms), f, p.fn_display[*f], names.join(", "))
+    }).collect()));
+    tables.push(("locusSubjects", "LocusSubject", p.locus_subjects.iter().map(|(l, sb)| {
+        format!("⟨{}, {}⟩, -- L_locus_{} ({}) subscribes L_subject_{} ({})", l, sb, l, p.locus_display[*l], sb, p.subject_display[*sb])
+    }).collect()));
     const CHUNK: usize = 256;
     let mut m = String::new();
-    m.push_str("-- Generated by `hale verify --lean`: the program's model, every row a row of\n-- the canonical model by index (spec/model.md). Display spellings are comments.\n-- A table is a chain of definitions of at most 256 rows each, which keeps a\n-- large list inside the elaborator's recursion limit.\nimport HaleCore\nopen HaleCore\n\n");
-    let mut fields: Vec<String> = Vec::new();
-    for (name, ty, rows) in &tables {
+    m.push_str("-- Generated by `hale verify --lean`: the program's model, every row a row of\n-- the canonical model by index (spec/model.md). Display spellings are comments.\n-- A table is a chain of definitions of at most 256 rows each, which keeps a\n-- large list inside the elaborator's recursion limit. The shared tables are\n-- stated once in `model`; each theorem's slice `model_<ordinal>` adds the\n-- edges, walked vertices or upstream rows its claim can look at\n-- (HaleCore.Slice).\nimport HaleCore\nopen HaleCore\n\n");
+    // A table as a chain of chunk definitions; the expression that names it.
+    fn chunked(m: &mut String, name: &str, ty: &str, rows: &[String]) -> String {
         if rows.is_empty() {
-            fields.push(format!("  {} := []", name));
-            continue;
+            return "[]".to_string();
         }
         let mut parts: Vec<String> = Vec::new();
         for (i, chunk) in rows.chunks(CHUNK).enumerate() {
@@ -1095,11 +1769,37 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
             m.push_str("]\n\n");
             parts.push(def);
         }
-        fields.push(format!("  {} := {}", name, parts.join(" ++ ")));
+        parts.join(" ++ ")
     }
+    let mut fields: Vec<String> = Vec::new();
+    for (name, ty, rows) in &tables {
+        let expr = chunked(&mut m, name, ty, rows);
+        fields.push(format!("  {} := {}", name, expr));
+    }
+    fields.push("  edges := []".to_string());
+    fields.push("  walk := []".to_string());
+    fields.push("  upstream := []".to_string());
     m.push_str("def model : Model := {\n");
     m.push_str(&fields.join(",\n"));
-    m.push_str("\n}\n");
+    m.push_str("\n}\n\n");
+    // Each theorem's slice.
+    let mut model_of: BTreeMap<u32, String> = BTreeMap::new();
+    let mut slice_rule: BTreeMap<u32, &'static str> = BTreeMap::new();
+    for t in &theorems {
+        let (field, ty, rows, rule) = match &t.slice {
+            Slice::Whole => {
+                model_of.insert(t.ordinal, "model".to_string());
+                continue;
+            }
+            Slice::Edges(edges, rule) => ("edges", "Edge", edge_rows(edges), *rule),
+            Slice::Walk(keep, rule) => ("walk", "WalkVertex", walk_rows(keep), *rule),
+            Slice::Up(rows, rule) => ("upstream", "Upstream", up_rows(rows), *rule),
+        };
+        let expr = chunked(&mut m, &format!("{}_{}", field, t.ordinal), ty, &rows);
+        m.push_str(&format!("/-- The slice `{}` (law ordinal {}) is proved over: {}. -/\ndef model_{} : Model := {{ model with {} := {} }}\n\n", t.name, t.ordinal, rule, t.ordinal, field, expr));
+        model_of.insert(t.ordinal, format!("model_{}", t.ordinal));
+        slice_rule.insert(t.ordinal, rule);
+    }
     files.insert("Model.lean".to_string(), m);
     // Claims.lean, Certs.lean, Proofs.lean: one definition per certified row.
     let mut c = String::from("-- Generated by `hale verify --lean`: the certified law rows as claims, in law\n-- ordinal order. A row the judgment did not certify, or the projection does\n-- not carry, is named in MANIFEST.json and has no claim here.\nimport HaleCore\nopen HaleCore\n\n");
@@ -1114,7 +1814,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         // and the elaborator builds no `Decidable` term of its own, whose
         // depth grew with every key and edge and reached the elaborator's
         // recursion limit at a few hundred.
-        pr.push_str(&format!("theorem c_{} : claim_{}.holds model := check_sound claim_{} model cert_{} (by decide +kernel)\n", t.ordinal, t.ordinal, t.ordinal, t.ordinal));
+        let md = model_of.get(&t.ordinal).cloned().unwrap_or_else(|| "model".to_string());
+        pr.push_str(&format!("theorem c_{} : claim_{}.holds {} := check_sound claim_{} {} cert_{} (by decide +kernel)\n", t.ordinal, t.ordinal, md, t.ordinal, md, t.ordinal));
         let line = proofs_header_lines + 1 + i;
         let (src, start, end, l, col) = match &t.provenance {
             Some((path, s, e)) => {
@@ -1123,9 +1824,13 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
             }
             None => ("null".to_string(), 0, 0, 0, 0),
         };
+        let slice = match slice_rule.get(&t.ordinal) {
+            Some(rule) => json_str(rule),
+            None => "null".to_string(),
+        };
         manifest_theorems.push(format!(
-            "    {{\"ordinal\": {}, \"name\": {}, \"theorem\": \"c_{}\", \"line\": {}, \"source\": {}, \"start\": {}, \"end\": {}, \"source_line\": {}, \"source_column\": {}}}",
-            t.ordinal, json_str(&t.name), t.ordinal, line, src, start, end, l, col
+            "    {{\"ordinal\": {}, \"name\": {}, \"theorem\": \"c_{}\", \"line\": {}, \"model\": {}, \"slice\": {}, \"source\": {}, \"start\": {}, \"end\": {}, \"source_line\": {}, \"source_column\": {}}}",
+            t.ordinal, json_str(&t.name), t.ordinal, line, json_str(model_of.get(&t.ordinal).map(String::as_str).unwrap_or("model")), slice, src, start, end, l, col
         ));
     }
     let names: Vec<String> = theorems.iter().map(|t| format!("claim_{}", t.ordinal)).collect();

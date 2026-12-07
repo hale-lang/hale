@@ -4,3 +4,5 @@ pilot/pilot.lean/.lake/
 pilot/pilot.lean/lake-manifest.json
 pilot/families.lean/.lake/
 pilot/families.lean/lake-manifest.json
+pilot/annotations.lean/.lake/
+pilot/annotations.lean/lake-manifest.json

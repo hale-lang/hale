@@ -1616,6 +1616,10 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `placements` | `⟨instance, locus, domain⟩` | `realizes` joined with `placed_in`: every placed instance and its execution domain |
 | `seedTopics` | `⟨seed, topic⟩` | `declared_in`: the topics an imported seed declares |
 | `fnPublishes` | `⟨fn, topic⟩` | `publishes` rows with a resolvable topic, at function grain |
+| `effects` | `⟨fn, atoms⟩` | `effects_of`: the known lower bound of a function's derived effect classes, as atoms |
+| `walk` | `⟨vertex, atoms, events⟩` | the graph `judge_bound` walks: every user function, and every interior node of an absorbed stdlib body or a locus build, by `functions.length + its offset`; its carried atoms; its successor events — `call to inLoop group?` (a direct call by its site, an absorbed entry, a delivery to a stdlib subscriber), `publish takers inLoop` (the handlers and bound adapter sends that take it), or `hole` (an unfollowable call, a computed subject, a truncated interior) |
+| `locusSubjects` | `⟨locus, subject⟩` | the wire subject of every subscription a locus's functions hold (a bound adapter's `send` as a subscription of its locus) |
+| `upstream` | `⟨locus, src⟩` | a publish (the program's, or an absorbed interior's) that `may_deliver` into one of `locus`'s subscriptions is made by a function `src` owns, or by one such a function transitively calls |
 
 The claims and their denotations (HaleCore/Claim.lean); `roots s during`
 is the source group's functions, narrowed by `phaseOf` when the claim
@@ -1635,15 +1639,31 @@ says `during`:
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
 | `coverSeed s g` | every topic of seed `s` (`seedTopicsOf`) has a subscriber among `g`'s loci | `coverWitness [(topic, locus)]` | each topic's witness is in `g` and subscribes it |
+| `bound g atoms limit` | there is a weight table over the vertices the walk reaches from `g`'s functions that solves the site-count equations — a vertex weighs what it carries (one if an atom of the class) plus its successors' weights, summed, except that the alternatives of one dispatch site contribute their maximum; no reachable vertex has a hole; a successor reached inside a loop weighs nothing — under which every root weighs at most `limit` (`foldOk`) | `fold [(vertex, weight)]` | the table is such a solution and bounds the roots |
+| `causes root allowed` | every handler a publish reachable from `root` (zero or more calls and deliveries) delivers to has `effectsOf` inside `allowed` | `closure S` | `S` is closed from `root`; every delivery from `root` or `S` lands on a handler whose effects are allowed |
+| `depends l declared` | every subject a locus upstream of `l` subscribes (`Up`, `l` itself included) is declared | `loci S` | `S` holds `l`, is closed under `upstream`, and its loci subscribe only declared subjects |
+
+**What `bound`'s denotation says.** The site-count equations have a
+least solution over the naturals extended with infinity, and it is the
+number of carrier sites one invocation can run through: infinite when a
+carrier repeats (a recursion or a loop that carries a site), a hole
+(the walk cannot follow), or a dispatch alternative the walk never
+settles. Any finite solution is at least that least one, so a root
+weighing at most `N` under some solution runs through at most `N`
+sites. The theorem states the existence of the solution the compiler
+found; that the least solution is what an execution runs through is
+the operational statement the pipeline's last phase makes.
 
 A certified row outside this projection — a group with a stdlib-module
 selector, a `cover keys` without `in LO..=HI` or over non-integer keys, a
 subscription with a filter the model does not resolve, an `effects(…)`
 destination whose walk enters a stdlib interior or a locus build (the
-judgment tests those interior vertices for the class; the projection
-states user functions only, so such a walk is not stated whole), and the
-families the projection does not carry yet (`bound`, `@budget`,
-`causes`/`depends`) — is `not_emitted` with its reason. The emitter
+judgment tests those interior vertices for the class; the reachability
+projection states user functions only, so such a walk is not stated
+whole — restating `forbid reaches` over the walked graph is the next
+step), the built-in `@budget` dimensions (`alloc_per_call`,
+`block_points`, `publish`, `stack_bytes`), and a `bound` whose group
+spans more than one main's world — is `not_emitted` with its reason. The emitter
 checks every certificate it writes as `check` will; a certified row the
 projection cannot certify (its edge set is wider than the judgment's)
 is likewise not emitted and names why, so a theorem is never written
@@ -1688,6 +1708,29 @@ shape to reshape, and `crates/hale-cli/tests/lean_verify.rs` pins the
 4096-key build under a budget so a regression toward quadratic is
 caught.
 
+### Slices
+
+Each theorem is proved over a slice of the model, `model_<ordinal>`: the
+shared tables stated once in `model`, and the rows its claim can look at
+added — for `forbid reaches` and `causes` every edge whose source is a
+root or in the certificate's closure, for `only edges` every edge whose
+source is in the source group, for `bound` every walked vertex the
+weight table names, for `depends` every upstream row of a locus the
+closure names; a claim that reads no such table is proved over `model`.
+`HaleCore.Slice` proves once, for each family, that a claim holding on
+such a slice holds on the whole (`holds_of_slice_forbidReaches`,
+`…_forbidReachesEffects`, `…_onlyEdges`, `…_causes`, `…_bound`,
+`…_depends`), given that the slice keeps every row its rule names
+(`EdgeSlice`, `WalkSlice`, `UpSlice`). The kernel then evaluates a
+reachability certificate against the edges of the roots' reach instead
+of the whole program's — a DNA tree's package states some sixteen
+thousand call edges, and a closure of a few hundred vertices over them
+exhausted the kernel's budget; over its slice it checks in seconds. The
+manifest names each theorem's model and the rule its slice kept rows
+by. That the emitted slice keeps what the rule names is a fact about the
+projection, which the trusted base already carries; the lemma takes it
+as its hypothesis.
+
 ### The lowering round-trip
 
 The claim a package states is spelled back as a Hale law from the model
@@ -1709,20 +1752,19 @@ Hale-language tests with a `claims { }` block, the pilots, DNA's law
 fixtures that pass, and the DNA trees `hale verify` holds clean
 (`dna/host`, `dna/operations`, `dna/api`; `dna/core` carries a deferred
 advisory the verify gate refuses). It runs nightly as the `lean-corpus`
-workflow, and on a pull request that changes the gate itself (the
-script, the workflow, HaleCore, the emitter). Its outcomes per program:
-`ok`, `REFUSED` (a certified claim Lean refused — a soundness bug; the
-run fails), `EXHAUSTED` (a certificate the kernel ran out of budget on —
-neither a refusal nor a proof; counted, and fatal only under
-`LEAN_CORPUS_STRICT=1`), `FAIL` (the package did not build for another
-reason) and `skip` (the program's own law refused a claim and no package
-was written). Measured at the first run: fifteen programs emit, a DNA
-tree's package checks in 14–20 s (its model states some sixteen thousand
-call edges), the whole corpus in about five minutes, and one certificate
-exhausts the kernel — a reachability closure over the DNA tree
-(`editor_confined_pass`'s `editors_never_learn`). A smaller certificate
-for that shape, the model slice the RFC names, is the next item, not a
-raised limit.
+workflow, under `LEAN_CORPUS_STRICT=1`, and on a pull request that
+changes the gate itself (the script, the workflow, HaleCore, the
+emitter). Its outcomes per program: `ok`, `REFUSED` (a certified claim
+Lean refused — a soundness bug; the run fails), `EXHAUSTED` (a
+certificate the kernel ran out of budget on — neither a refusal nor a
+proof; fatal under `LEAN_CORPUS_STRICT=1`, counted otherwise), `FAIL`
+(the package did not build for another reason) and `skip` (the
+program's own law refused a claim and no package was written). Measured
+with every theorem over its slice: fifteen programs emit and check, a
+DNA tree's in 8–18 s, the whole corpus in about two and a half minutes,
+nothing exhausted (the unsliced reachability certificate of
+`editor_confined_pass`'s `editors_never_learn`, over sixteen thousand
+edges, did).
 
 ### The pilots
 
@@ -1732,7 +1774,9 @@ gateway reaching the treasury; `families.hl` (seven claims: `require
 sealed`, `require attributed`, `require separate_domains`, `cover topic
 in seed`, `forbid reaches … during birth`, an `effects(…)` destination,
 `require no_silent_loss(all G)`) with its committed `families.lean/`;
-`wide.hl`, a 4096-key `cover keys`. `crates/hale-cli/tests/lean_verify.rs`
+`wide.hl`, a 4096-key `cover keys`; `annotations.hl` (two `bound` claims
+over the walked graph, an `@effects(causes: …)` and an `@effects(depends:
+…)`) with its committed `annotations.lean/`. `crates/hale-cli/tests/lean_verify.rs`
 emits the packages, holds the committed ones to a fresh emission,
 refuses a hand edit through both gates, holds the broken variant to its
 refusal at the `isolated` claim's line with no theorem for it, and —
