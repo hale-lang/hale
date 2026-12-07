@@ -1250,6 +1250,7 @@ main locus Host {
         genome_poll: Int = 300;
         genome_polled: Int = 0;
         genome_failed: String = "";
+        genome_refused: String = ""; // a forge head this clone could not fast-forward to, said once; tried again each poll
         genome_said: String = ""; // the failed sha the poll has said it stays off
         genome_polls: Int = 0; // polls this node has made since it started
         org_ready: String = ""; // the organization's binary, built for `genome_sha`
@@ -1915,6 +1916,7 @@ main locus Host {
         b.begin_object();
         b.string_field("sha", self.genome_sha);
         b.string_field("failed", self.genome_failed);
+        b.string_field("refused", self.genome_refused);
         b.int_field("polls", self.genome_polls);
         b.end_object();
         let tmp = self.dna_dir + "/genome.json.tmp";
@@ -1956,6 +1958,24 @@ main locus Host {
             );
         }
         if len(target) == 0 || target == self.genome_sha || target == self.genome_failed { return; }
+        // the genome moves forward here first: a restart that cannot take
+        // the forge's head (a local change in the way of the fast-forward)
+        // would come back on the same sha and be asked again every poll.
+        // A head refused is tried again at the next poll — the way may
+        // clear (a lock released, an edit withdrawn) — and said once.
+        let why = genome_fast_forward(self.root, target);
+        if len(why) > 0 {
+            if self.genome_refused != target {
+                self.genome_refused = target;
+                self.write_genome();
+                self.say(
+                    "genome: the forge's default branch is at " + short(target)
+                        + ", which this clone cannot take (" + why + "); staying on "
+                        + short(self.genome_sha) + " and trying again each poll",
+                );
+            }
+            return;
+        }
         self.say(
             "genome: the forge's default branch is at " + short(target) + " and this node runs "
                 + short(self.genome_sha) + "; restarting to take it",
