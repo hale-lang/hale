@@ -1063,7 +1063,18 @@ removed with the body (`docker compose up -d --no-deps body-<key>
 face-<key>`; a removal takes every `role: "body"` service of the organism),
 so the `face` and `head` the habitat's index lists for the organism answer.
 A shape kept by an `up` from before faces were kept carries no face
-environment, and its organisms get a face at the next `up`.
+environment, and its organisms get a face at the next `up`. Its head mints
+its launch token into its state there (`allocations/<key>/face-state/head.token`),
+which the person never reads: they reach the face through the habitat's
+own sign-in, by the habitat head's hand-in (`<face>/organisms/<name>/face?key=<key>`,
+The home screen's UIs), which reads the token there. `status` shows the
+face under the organism's allocation with that link, `face    face-<key> up
+(…) at <its face>/; through the habitat's sign-in:
+<habitat face>/organisms/<name>/face?key=<key>` (or `down`, and what starts it), and
+never prints the organism's token. Through a pointer (`up --host`) it lists
+the same link for each face the habitat keeps, from the head's
+`Commands::uis`, on the pointer's face: `face    <organism> face at <its
+face>/; through the habitat's sign-in: <face>/organisms/<name>/face?key=<key>`.
 
 **Both know the habitat they live in.** The body and the face are handed
 the habitat's name, `HALE_DNA_HABITAT_NAME` (as the organism's services
@@ -1551,9 +1562,30 @@ directory), which opens its `/` and sets its session as `hale habitat open`
 would; nobody not signed in to the habitat is handed in (401), an organism
 the habitat does not hold is unknown (404), and a token the head cannot
 read (a face on another machine) is a 404 naming the face's own URL. The
+`<name>` segment is percent-decoded once (`shop%2Bfloor` is `shop+floor`,
+as `Commands::uis` and `status` write it with `std::url::encode`) and
+held to what a sapling's name can be: a name that is empty, `.` or `..`,
+or holds a space, a control byte, a `/` or a `\` once decoded is unknown
+(404); any other, a leading `-` included (`-demo`), is looked up. With
+`?key=<key>` the organism is the graft keyed so, and only while its graft
+names it `<name>`, and a `key=` naming no key is unknown (404). The name alone
+answers the first graft so named, so two grafts under one name (a
+checkout and a sapling of the same basename, which both stay live) are
+told apart only by the key. The
 token is in the redirect and nowhere else. The habitat's org chart links
 each child organization through it. Each organism's face is one, `<organism> face`, at the address its
-graft row holds, signed in through the habitat's sign-in. Each UI the
+graft row holds. A face the habitat keeps (a live `habitat.allocated
+<key>/face`, Its face and head run beside it) carries `hand_in`, the path
+of that hand-in on the habitat's face (`/organisms/<name>/face?key=<key>`,
+by its key, so another graft of the same name is never the one it hands
+into), and the
+screen links it there, on the origin the person reached the habitat's face
+at, so following it from a browser signed in to the habitat lands on the
+organism's face signed in; its sign-in reads `the habitat's sign-in`. A
+face the habitat does not keep (a directory grafted from a person's
+checkout, whose `hale dna head` they run, its token in that head's own
+state) has no `hand_in`, is linked at its address, and its sign-in reads
+`the URL its own hale dna head prints`. Each UI the
 organism's manifest declares (`[dna.ui.<name>]`: `label`, `service`,
 `path`, `login`; `spec/dna.md` § Declared web UIs) is another, read from
 the organism's directory as the screen asks, so an upgrade's declaration

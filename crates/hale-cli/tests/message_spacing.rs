@@ -45,6 +45,19 @@ const ALIGNED: &[(&str, &str, &str)] = &[
          `note    …`), the same column as the init report's other lines",
     ),
     (
+        "crates/hale-cli/src/dna/habitat.rs",
+        "status_signs_in_to_a_kept_face_through_the_habitat",
+        "the expected `hale habitat status` line of an organism's face: the \
+         status label column (`face    …`) every status line aligns to",
+    ),
+    (
+        "crates/hale-cli/src/dna/remote.rs",
+        "status_through_a_pointer_lists_each_kept_face_with_its_hand_in",
+        "the expected `hale habitat status` line of a kept face through a \
+         pointer: the status label column (`face    …`) every status line \
+         aligns to",
+    ),
+    (
         "crates/hale-types/src/rpc_expand.rs",
         "surface_src",
         "generated Hale source keeps its indentation so the expanded \
