@@ -19,7 +19,11 @@ separate-domains, seed-cover and group no-silent-loss families; the
 Schema 3 (LN2b): `Model` gains the walked graph, the effects, the locus
 subjects and the upstream rows; `Claim` gains `bound`, `causes` and
 `depends`; each theorem is proved over a slice of the model
-(`HaleCore.Slice`), named `model_<ordinal>`. -/
-def packageSchema : Nat := 3
+(`HaleCore.Slice`), named `model_<ordinal>`.
+Schema 4 (LN3, F.69 set algebra): `Model` gains `groupDefs`, the groups
+declared as differences (`group g = base except { … }`), and a package
+with any proves `groups_defined : groupDefsOk model = true` before its
+claims: the stated members are the base's less the exclusions. -/
+def packageSchema : Nat := 4
 
 end HaleCore

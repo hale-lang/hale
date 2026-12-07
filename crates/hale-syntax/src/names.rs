@@ -142,9 +142,12 @@ fn top_decl<'a>(d: &'a TopDecl, f: &mut Visit<'_, 'a>) {
             }
         }
         TopDecl::Group(g) => {
-            let GroupDecl { name: n, members, may_be_empty: _, span: _, id: _, doc: _ } = g;
+            let GroupDecl { name: n, members, base, except, may_be_empty: _, span: _, id: _, doc: _ } = g;
             name(n, f);
-            for m in members {
+            if let GroupBase::Group(b) = base {
+                name(b, f);
+            }
+            for m in members.iter().chain(except.iter()) {
                 let GroupMember { segments, glob: _, role: _, span: _ } = m;
                 names(segments, f);
             }

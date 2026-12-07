@@ -1,0 +1,64 @@
+// The fourth pilot of `hale verify --lean` (RFC #2332, LN3): groups
+// declared as set differences (F.69, GH #2223). The compiler states each
+// difference's members and what it subtracted them from; Lean re-checks
+// the subtraction (`groups_defined`) before any claim over the group is
+// read. `crates/hale-cli/tests/lean_verify.rs` emits this program's
+// package and holds every claim below to a theorem.
+
+type Order { id: Int = 0; }
+topic Orders { payload: Order; subject: "sets.orders"; }
+
+// The one command whose output is the product.
+fn print_token() { println("token"); }
+
+// The server path: logs nothing to the terminal.
+fn serve() -> Int { return 1; }
+
+locus Intake {
+    params { seen: Int = 0; }
+    bus { publish Orders; }
+    fn take(n: Int) {
+        Orders <- Order { id: n };
+        self.seen = self.seen + 1;
+    }
+}
+
+locus Ledger {
+    params { total: Int = 0; }
+    bus { subscribe Orders as on_order; }
+    fn on_order(o: Order) { self.total = self.total + o.id; }
+}
+
+locus Audit {
+    params { rows: Int = 0; }
+    bus { subscribe Orders as on_order; }
+    fn on_order(o: Order) { self.rows = self.rows + 1; }
+}
+
+group cli_commands = { print_token };
+// Everything but the command and the entrypoint that runs it.
+group server_path = program except { cli_commands, main };
+// The subscribers, less the one that keeps the books.
+group listeners = { Ledger, Audit };
+group auditors = listeners except { Ledger };
+
+main locus Sets {
+    params {
+        intake: Intake = Intake { };
+        ledger: Ledger = Ledger { };
+        audit: Audit = Audit { };
+    }
+    claims {
+        // GH #2223's law: the server path writes nothing to the terminal.
+        server_quiet: forbid reaches(server_path, effects(stdio));
+        // The difference over a named base is a group like any other.
+        audited: require subscribes(some auditors, topic Orders);
+        two_readers: count subscribers(topic Orders) == 2;
+    }
+}
+
+fn main() {
+    Sets { };
+    serve();
+    print_token();
+}

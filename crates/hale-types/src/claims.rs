@@ -593,6 +593,12 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
             match item {
                 TopDecl::Claims(cb) => take(&cb.entries, out),
                 TopDecl::Constitution(cd) => take(&cd.entries, out),
+                // F.69 (GH #2223): `group g = program except { … };` names
+                // the built-in as a base, so its row exists for the
+                // difference to start from.
+                TopDecl::Group(g) if matches!(g.base, hale_syntax::ast::GroupBase::Program) => {
+                    out.insert(PROGRAM_GROUP);
+                }
                 TopDecl::Locus(l) => {
                     for m in &l.members {
                         if let LocusMember::Claims(cb) = m {
@@ -647,6 +653,8 @@ pub(crate) fn implicit_group_decls(programs: &[&Program]) -> Vec<&'static GroupD
                 Box::leak(Box::new(GroupDecl {
                     name: Ident::new(name.to_string(), at),
                     members,
+                    base: hale_syntax::ast::GroupBase::Members,
+                    except: Vec::new(),
                     may_be_empty: false,
                     span: at,
                     id: NodeId::NONE,
@@ -1300,11 +1308,15 @@ fn claims_report_inner(
     // `program`: the closing entrypoint's own fn-bearing declarations,
     // which are the bundle's less every imported seed's.
     let imported: BTreeSet<&str> = import_renames.iter().map(|(_, m)| m.as_str()).collect();
-    let own_decls = locus_names
-        .iter()
-        .chain(free_fn_names.iter())
-        .filter(|n| !imported.contains(n.as_str()))
-        .count();
+    let own_loci: BTreeSet<String> =
+        locus_names.iter().filter(|n| !imported.contains(n.as_str())).cloned().collect();
+    let own_fns: BTreeSet<String> =
+        free_fn_names.iter().filter(|n| !imported.contains(n.as_str())).cloned().collect();
+    let own_decls = own_loci.len() + own_fns.len();
+    // F.69 (GH #2223): set differences resolve after every plain group,
+    // since a base may be one.
+    let mut differences: Vec<&GroupDecl> = Vec::new();
+    let mut difference_names: BTreeSet<String> = BTreeSet::new();
     for g in &group_decls {
         let implicit = is_implicit_decl(g);
         if g.name.name == PROGRAM_GROUP && !implicit {
@@ -1360,6 +1372,11 @@ fn claims_report_inner(
             // stage happens to keep.
             group_selection
                 .insert(g.name.name.clone(), GroupSelection::Refused);
+            continue;
+        }
+        if g.is_difference() {
+            difference_names.insert(g.name.name.clone());
+            differences.push(*g);
             continue;
         }
         let mut rg = ResolvedGroup {
@@ -1418,6 +1435,248 @@ fn claims_report_inner(
         };
         group_selection.insert(g.name.name.clone(), status);
         groups.insert(g.name.name.clone(), rg);
+    }
+    // F.69 (GH #2223): `group g = base except { … };`. The base is the
+    // built-in `program` or a declared group that is itself no
+    // difference; every exclusion must name members of the base — a
+    // declaration, or a declared group whose members all are — because
+    // an exclusion that removes nothing is a misspelling or a stale law,
+    // and silently removing nothing would widen the group the law reads.
+    // The result is judged for vacuity like any group.
+    for g in differences {
+        use hale_syntax::ast::GroupBase;
+        let gname = &g.name.name;
+        let mut failed = false;
+        let refuse = |span: hale_syntax::Span, msg: String, failed: &mut bool, diags: &mut Vec<Diag>| {
+            diags.push(Diag::ty(span, msg));
+            *failed = true;
+        };
+        let base: Option<(String, BTreeSet<String>, BTreeSet<String>)> = match &g.base {
+            GroupBase::Program => Some((PROGRAM_GROUP.to_string(), own_loci.clone(), own_fns.clone())),
+            GroupBase::Group(b) => match groups.get(&b.name) {
+                Some(_) if difference_names.contains(&b.name) => {
+                    refuse(
+                        b.span,
+                        format!(
+                            "group `{gname}`: its base `{}` is itself a difference. A difference \
+                             starts from `program` or a plain group; fold the two exclusion \
+                             lists into one declaration",
+                            b.name
+                        ),
+                        &mut failed,
+                        &mut diags,
+                    );
+                    None
+                }
+                Some(rg) if !rg.std_modules.is_empty() => {
+                    refuse(
+                        b.span,
+                        format!(
+                            "group `{gname}`: its base `{}` holds a stdlib module, whose bodies \
+                             are no declarations to subtract from",
+                            b.name
+                        ),
+                        &mut failed,
+                        &mut diags,
+                    );
+                    None
+                }
+                Some(rg) => Some((b.name.clone(), rg.loci.clone(), rg.free_fns.clone())),
+                None => {
+                    let near = groups.keys().find(|n| close(n, &b.name));
+                    let hint = match near {
+                        Some(n) => format!(" Did you mean `{n}`?"),
+                        None => String::new(),
+                    };
+                    refuse(
+                        b.span,
+                        format!(
+                            "group `{gname}`: its base `{}` is not a declared group or \
+                             `{PROGRAM_GROUP}`. Unknown names are errors, never empty sets.{hint}",
+                            b.name
+                        ),
+                        &mut failed,
+                        &mut diags,
+                    );
+                    None
+                }
+            },
+            // The parser refuses `{ … } except { … }` (the base of a
+            // difference is named); kept refused here too.
+            GroupBase::Members => {
+                refuse(
+                    g.span,
+                    format!(
+                        "group `{gname}`: a difference's base is `{PROGRAM_GROUP}` or a declared \
+                         group; declare the member list as a group and name it"
+                    ),
+                    &mut failed,
+                    &mut diags,
+                );
+                None
+            }
+        };
+        let Some((base_name, mut loci, mut free_fns)) = base else {
+            group_selection.insert(gname.clone(), GroupSelection::SelectorFailed);
+            groups.insert(
+                gname.clone(),
+                ResolvedGroup {
+                    decl_count: 0,
+                    may_be_empty: g.may_be_empty,
+                    loci: BTreeSet::new(),
+                    free_fns: BTreeSet::new(),
+                    std_modules: BTreeSet::new(),
+                },
+            );
+            continue;
+        };
+        for m in &g.except {
+            let written = m.display();
+            let single = !m.glob && !m.role && m.segments.len() == 1;
+            let as_group = single
+                && groups.contains_key(&m.segments[0].name)
+                && !is_implicit_group_name(&m.segments[0].name);
+            let as_decl = single
+                && (locus_names.contains(&m.segments[0].name)
+                    || free_fn_names.contains(&m.segments[0].name));
+            if as_group && as_decl {
+                refuse(
+                    m.span,
+                    format!(
+                        "group `{gname}`: exclusion `{written}` names both a declared group and a \
+                         declaration; rename one so the exclusion reads one way"
+                    ),
+                    &mut failed,
+                    &mut diags,
+                );
+                continue;
+            }
+            if m.role {
+                refuse(
+                    m.span,
+                    format!(
+                        "group `{gname}`: exclusion `{written}`: a role names handler methods, \
+                         not declarations; exclude the handlers' loci or functions by name"
+                    ),
+                    &mut failed,
+                    &mut diags,
+                );
+                continue;
+            }
+            if m.glob && m.segments.len() >= 2 && m.segments[0].name == "std" {
+                refuse(
+                    m.span,
+                    format!(
+                        "group `{gname}`: exclusion `{written}`: a stdlib module's bodies are \
+                         absorbed interiors, never members of `{base_name}`, so there is nothing \
+                         to subtract"
+                    ),
+                    &mut failed,
+                    &mut diags,
+                );
+                continue;
+            }
+            // What the exclusion names: a group's members, or a member's.
+            let (ex_loci, ex_fns): (BTreeSet<String>, BTreeSet<String>) = if as_group {
+                let b = &m.segments[0].name;
+                if difference_names.contains(b) {
+                    refuse(
+                        m.span,
+                        format!(
+                            "group `{gname}`: exclusion `{written}` is itself a difference; name \
+                             a plain group or its members"
+                        ),
+                        &mut failed,
+                        &mut diags,
+                    );
+                    continue;
+                }
+                let rg = &groups[b];
+                if !rg.std_modules.is_empty() {
+                    refuse(
+                        m.span,
+                        format!(
+                            "group `{gname}`: exclusion `{written}` holds a stdlib module, whose \
+                             bodies are no members of `{base_name}`"
+                        ),
+                        &mut failed,
+                        &mut diags,
+                    );
+                    continue;
+                }
+                (rg.loci.clone(), rg.free_fns.clone())
+            } else {
+                let mut tmp = ResolvedGroup {
+                    decl_count: 0,
+                    may_be_empty: false,
+                    loci: BTreeSet::new(),
+                    free_fns: BTreeSet::new(),
+                    std_modules: BTreeSet::new(),
+                };
+                let before = diags.len();
+                resolve_member(m, programs, false, &locus_names, &free_fn_names, import_renames, &mut tmp, &mut diags);
+                if diags.len() > before {
+                    failed = true;
+                    continue;
+                }
+                (tmp.loci, tmp.free_fns)
+            };
+            // Every excluded declaration is one the base has.
+            let stray = ex_loci
+                .iter()
+                .find(|l| !loci.contains(*l))
+                .or_else(|| ex_fns.iter().find(|f| !free_fns.contains(*f)));
+            if let Some(stray) = stray {
+                let what = if as_group { format!("its member `{stray}` is") } else { "it is".to_string() };
+                refuse(
+                    m.span,
+                    format!(
+                        "group `{gname}`: exclusion `{written}`: {what} not a member of \
+                         `{base_name}`. An exclusion that removes nothing is a misspelling or a \
+                         stale law, never a no-op"
+                    ),
+                    &mut failed,
+                    &mut diags,
+                );
+                continue;
+            }
+            for l in &ex_loci {
+                loci.remove(l);
+            }
+            for f in &ex_fns {
+                free_fns.remove(f);
+            }
+        }
+        let rg = ResolvedGroup {
+            decl_count: loci.len() + free_fns.len(),
+            may_be_empty: g.may_be_empty,
+            loci,
+            free_fns,
+            std_modules: BTreeSet::new(),
+        };
+        if !failed && rg.decl_count == 0 && !rg.may_be_empty {
+            diags.push(Diag::ty(
+                g.span,
+                format!(
+                    "group `{gname}` resolves to no declarations: the exclusions leave nothing \
+                     of `{base_name}`. A claim quantifying over an empty group holds vacuously — \
+                     if the group may legitimately be empty, say `may_be_empty`"
+                ),
+            ));
+        }
+        let status = if failed {
+            GroupSelection::SelectorFailed
+        } else if rg.decl_count == 0 {
+            if rg.may_be_empty {
+                GroupSelection::IntentionallyEmpty
+            } else {
+                GroupSelection::Refused
+            }
+        } else {
+            GroupSelection::Resolved
+        };
+        group_selection.insert(gname.clone(), status);
+        groups.insert(gname.clone(), rg);
     }
 
     // Each operand naming a stdlib module: the module must exist, and

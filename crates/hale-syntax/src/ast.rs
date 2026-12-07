@@ -488,7 +488,18 @@ pub struct UnitEquation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupDecl {
     pub name: Ident,
+    /// The members between the braces (`{ a, b::* }`); empty when the
+    /// base is `program` or a named group.
     pub members: Vec<GroupMember>,
+    /// F.69 (GH #2223): what the group starts from. `Members` is the
+    /// braces list; `Program` and `Group` are a set difference's base,
+    /// written `group g = program except { … };`.
+    pub base: GroupBase,
+    /// F.69 (GH #2223): the exclusions after `except`. Each must name a
+    /// member of the base (a declaration, or a declared group whose
+    /// members are all in the base); an exclusion that removes nothing
+    /// is an error, never a no-op. Empty when no `except` is written.
+    pub except: Vec<GroupMember>,
     /// `may_be_empty` suffix — the explicit opt-out from the
     /// vacuity guard, for groups that are legitimately empty in
     /// some configurations.
@@ -498,6 +509,47 @@ pub struct GroupDecl {
     pub id: NodeId,
     /// GH #2231: the `///` doc comment before it.
     pub doc: Doc,
+}
+
+/// F.69 (GH #2223): the base of a group declaration — the set its
+/// members are taken from before any `except`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GroupBase {
+    /// `group g = { … }`: the braces list is the set.
+    Members,
+    /// `group g = program except { … }`: the built-in group.
+    Program,
+    /// `group g = other except { … }`: a declared group, by name.
+    Group(Ident),
+}
+
+impl GroupDecl {
+    /// Whether the declaration is a set difference (`except` written).
+    pub fn is_difference(&self) -> bool {
+        !self.except.is_empty()
+    }
+
+    /// The right-hand side as written, for diagnostics and the model's
+    /// authored spelling: `{ a, b }`, `program except { c }`,
+    /// `g except { c, d }`.
+    pub fn set_display(&self) -> String {
+        let list = |ms: &[GroupMember]| -> String {
+            format!(
+                "{{ {} }}",
+                ms.iter().map(GroupMember::display).collect::<Vec<_>>().join(", ")
+            )
+        };
+        let base = match &self.base {
+            GroupBase::Members => list(&self.members),
+            GroupBase::Program => PROGRAM_GROUP.to_string(),
+            GroupBase::Group(g) => g.name.clone(),
+        };
+        if self.except.is_empty() {
+            base
+        } else {
+            format!("{base} except {}", list(&self.except))
+        }
+    }
 }
 
 /// GH #409: a named, composable claimset.

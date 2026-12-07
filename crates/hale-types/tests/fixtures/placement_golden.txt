@@ -6766,6 +6766,10 @@ row	App@entry	App	main	default
 row	App@entry.sink	__StdLogStdoutSink	main	default
 dynamic	__StdBytesBytesBuilder	on main	in the stdlib
 
+== crates/hale-types/tests/claims.rs#09534908
+root	App
+row	App@literal1	App	main	default
+
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
 domain	pinned:Out@binding1

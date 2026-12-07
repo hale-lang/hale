@@ -264,6 +264,11 @@ pub struct Group {
     /// checker error (vacuity fail-closed), so the declared intent
     /// is a semantic fact selectors need.
     pub may_be_empty: bool,
+    /// F.69 (GH #2223): `Some(base)` when the group is a set difference,
+    /// `group g = base except { … }` — its members are the base's less
+    /// the `group_exclusions` rows. The base is `program` or a declared
+    /// group that is itself no difference. `None` for a member list.
+    pub base: Option<crate::ids::GroupId>,
     /// The `group` declaration.
     pub provenance: ProvenanceId,
 }

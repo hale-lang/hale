@@ -1003,3 +1003,144 @@ fn a_gate_over_the_target_s_stdlib_module_is_refused() {
 
     assert!(diags(&logging_program("let _ = n;", LOGS_STRUCTURED)).is_empty());
 }
+
+// ===================== set difference (F.69, GH #2223) ============
+
+/// The shape GH #2223 asked for: "program minus the command reaches no
+/// stdio". `avoiding cli_commands` was refused as an overlap (masking an
+/// endpoint weakens the claim silently); a difference states it.
+const DIFFERENCE: &str = r#"
+    fn print_token() { println("token"); }
+    fn serve() { SERVE }
+    group cli_commands = { print_token };
+    group server_path = program except { cli_commands, main };
+    main locus App {
+        claims {
+            server_logs_structured: forbid reaches(server_path, effects(stdio));
+        }
+    }
+    fn main() { App { }; serve(); print_token(); }
+"#;
+
+#[test]
+fn a_program_difference_states_what_an_overlapping_gate_could_not() {
+    let ds = diags(&DIFFERENCE.replace("SERVE", "let n = 1;"));
+    assert!(
+        !ds.iter().any(|m| m.contains("overlaps") || m.contains("server_path") || m.contains("violated")),
+        "`program except {{ … }}` holds without an overlap refusal: {:?}",
+        ds
+    );
+}
+
+/// The canary: a kept member that prints violates the law, and the
+/// witness names it — the difference removed the command, not the law.
+#[test]
+fn a_difference_bites_when_a_kept_member_prints() {
+    let ds = diags(&DIFFERENCE.replace("SERVE", "println(\"serving\");"));
+    let hit = ds
+        .iter()
+        .find(|m| m.contains("claim `server_logs_structured` violated"))
+        .unwrap_or_else(|| panic!("a kept member's print must violate: {:?}", ds));
+    assert!(hit.contains("serve"), "the witness names the kept member: {hit}");
+}
+
+/// An exclusion the base lacks is a misspelling or a stale law, never a
+/// no-op: the group would silently keep what the author meant to drop.
+#[test]
+fn an_exclusion_the_base_lacks_is_refused() {
+    let src = r#"
+        fn serve() { let n = 1; }
+        group server_path = program except { nothing_here };
+        main locus App { claims { } }
+        fn main() { App { }; serve(); }
+    "#;
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|m| m.contains("names no declared locus or fn")),
+        "an unknown exclusion is the unknown-member error: {:?}",
+        ds
+    );
+    let src2 = r#"
+        fn serve() { let n = 1; }
+        fn other() { let n = 2; }
+        group helpers = { other };
+        group narrow = { serve };
+        group odd = narrow except { helpers };
+        main locus App { claims { } }
+        fn main() { App { }; serve(); other(); }
+    "#;
+    let ds = diags(src2);
+    assert!(
+        ds.iter().any(|m| m.contains("not a member of `narrow`") && m.contains("never a no-op")),
+        "an exclusion outside the base is refused: {:?}",
+        ds
+    );
+}
+
+/// Subtracting everything is the vacuity error, unless the group says
+/// it may be empty.
+#[test]
+fn a_difference_leaving_nothing_is_vacuous_unless_may_be_empty() {
+    let src = r#"
+        fn serve() { let n = 1; }
+        group everything = { serve, App, main };
+        group nothing = program except { everything }SUFFIX;
+        main locus App { claims { } }
+        fn main() { App { }; serve(); }
+    "#;
+    let ds = diags(&src.replace("SUFFIX", ""));
+    assert!(
+        ds.iter().any(|m| m.contains("resolves to no declarations") && m.contains("leave nothing")),
+        "a difference that leaves nothing is vacuous: {:?}",
+        ds
+    );
+    let ds = diags(&src.replace("SUFFIX", " may_be_empty"));
+    assert!(
+        !ds.iter().any(|m| m.contains("resolves to no declarations")),
+        "may_be_empty silences it: {:?}",
+        ds
+    );
+}
+
+/// A difference starts from `program` or a plain group, never from another
+/// difference, and its base must exist.
+#[test]
+fn a_difference_s_base_is_program_or_a_declared_plain_group() {
+    let src = r#"
+        fn serve() { let n = 1; }
+        fn other() { let n = 2; }
+        group a = program except { other };
+        group b = a except { serve };
+        group c = helperz except { serve };
+        group helpers = { other };
+        main locus App { claims { } }
+        fn main() { App { }; serve(); other(); }
+    "#;
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|m| m.contains("group `b`") && m.contains("is itself a difference")),
+        "a difference of a difference is refused: {:?}",
+        ds
+    );
+    assert!(
+        ds.iter().any(|m| m.contains("group `c`") && m.contains("not a declared group") && m.contains("Did you mean `helpers`")),
+        "an unknown base is refused with a hint: {:?}",
+        ds
+    );
+}
+
+/// `{ … } except { … }` is not a form: the base of a difference is named.
+#[test]
+fn a_member_list_is_not_a_difference_s_base() {
+    let src = r#"
+        fn serve() { let n = 1; }
+        group odd = { serve, main } except { main };
+        main locus App { claims { } }
+        fn main() { App { }; serve(); }
+    "#;
+    let err = parse_source(src).err().expect("a member-list base is a parse error");
+    assert!(
+        format!("{err:?}").contains("declare the member list as a group"),
+        "the refusal says what to write instead: {err:?}"
+    );
+}

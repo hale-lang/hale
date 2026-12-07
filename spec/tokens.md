@@ -1241,7 +1241,10 @@ Effect annotations stack with each other and with `@hot` /
 means and where its truth comes from.
 
 `group NAME = { … } [may_be_empty];` is a top-level **declaration**
-of claim vocabulary, `domain NAME = { … };` declares a closed index
+of claim vocabulary — or, as a set difference, `group NAME = program
+except { … };` / `group NAME = OTHER except { … };` (F.69, GH #2223:
+the base's members less the exclusions, every exclusion a member of
+the base) — `domain NAME = { … };` declares a closed index
 domain for effect families (`effect knowledge(wing);`), and
 `claims { … }` is a main-locus member holding named bundle-level
 claims (GH #382). The claim verbs are `forbid reaches` (with `via`
@@ -1254,7 +1257,7 @@ universals over the closed world rather than over a path), `cover`,
 and `count`. All introducers — `group`, `claims`,
 `domain`, `forbid`, `reaches`, `via`, `may_be_empty`, `edges`,
 `bound`, `require`, `sealed`, `attributed`, `all`, `cover`, `count`,
-`during`, `avoiding`, `seed`
+`during`, `avoiding`, `seed`, `except`
 — are **contextual keywords**, recognized in their positions only,
 so existing identifiers with those names are unaffected.
 `@budget(<user class> = N)` bounds calls to declared carriers of

@@ -787,12 +787,14 @@ fn groups_are_typed_model_rows() {
             name: "probes".to_string(),
             display: "probes".to_string(),
             may_be_empty: true,
+            base: None,
             provenance: p,
         },
         Group {
             name: "workers".to_string(),
             display: "workers".to_string(),
             may_be_empty: false,
+            base: None,
             provenance: p,
         },
     ];
@@ -1007,6 +1009,7 @@ fn declared_in_covers_the_full_declaration_universe() {
         name: "workers".to_string(),
         display: "workers".to_string(),
         may_be_empty: false,
+        base: None,
         provenance: p,
     }];
     m.relations.declared_in = vec![
@@ -1079,6 +1082,7 @@ fn the_nameable_declaration_universe_is_complete() {
         name: "workers".to_string(),
         display: "workers".to_string(),
         may_be_empty: false,
+        base: None,
         provenance: p,
     }];
     m.entities.declarations = vec![
@@ -1239,6 +1243,7 @@ fn authored_selectors_are_kept_alongside_resolved_members() {
         name: "workers".to_string(),
         display: "workers".to_string(),
         may_be_empty: false,
+        base: None,
         provenance: p,
     }];
     // Resolved membership: one locus (as if lib::* enumerated it).
@@ -1508,6 +1513,7 @@ fn claim_ref_name_disagreement_is_rejected() {
         name: "gates".to_string(),
         display: "gates".to_string(),
         may_be_empty: false,
+        base: None,
         provenance: ProvenanceId(0),
     }];
     let mut t = ClaimIrTable::default();
@@ -1551,6 +1557,7 @@ fn separation_law_validates_both_groups_and_serializes_its_operands() {
             name: name.to_string(),
             display: format!("lib::{name}"),
             may_be_empty: false,
+            base: None,
             provenance: ProvenanceId(0),
         });
     }
