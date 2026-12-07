@@ -106,12 +106,13 @@ export function ensureHabitat(hale, env) {
 
 // The owner's DSN the Knowledge fixtures migrate a record with, from the
 // runner's own environment; "" when memory is not configured.
-// The multiplier every quiet-machine wait takes on a loaded runner, read
-// exactly as `dna::wait_scale()` reads HALE_DNA_WAIT_SCALE: trailing
+// The multiplier every quiet-machine wait takes on a loaded runner, from
+// `raw` (the caller passes HALE_DNA_WAIT_SCALE; this reads no environment
+// itself), parsed exactly as `dna::wait_scale()` parses it: trailing
 // newlines and spaces dropped, then the whole value a decimal integer
 // (Hale's `std::str::parse_int`: an optional sign, leading spaces, digits,
 // nothing after them), else 1; never below 1 (GH #2330). `3s` is 1, not 3.
-export function waitScale(raw = process.env.HALE_DNA_WAIT_SCALE) {
+export function waitScale(raw) {
   const given = String(raw ?? '').replace(/[\n\r ]+$/, '');
   if (!/^ *[+-]?\d+$/.test(given)) return 1;
   const s = Number.parseInt(given, 10);

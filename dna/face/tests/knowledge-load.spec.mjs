@@ -239,7 +239,7 @@ test.describe('a saturated organization\'s knowledge', () => {
   // 2 s on a quiet machine, widened by the wait scale the DNA fixtures use
   // (`dna::wait_scale()`, HALE_DNA_WAIT_SCALE): a shared CI runner answered
   // the same read in 3-4 s (GH #2330)
-  const scale = waitScale();
+  const scale = waitScale(process.env.HALE_DNA_WAIT_SCALE);
   const budget = 2_000 * scale;
 
   test('lists its knowledge within 2 s of asking, before any other read', async ({ page, service }) => {
@@ -267,6 +267,7 @@ test.describe('a saturated organization\'s knowledge', () => {
 // does, so a malformed value cannot widen it (GH #2330): `3s` is 1, as
 // Hale's parse_int refuses it, not the 3 a prefix parse would take.
 test('the wait scale reads like dna::wait_scale', () => {
-  const cases = [[undefined, 1], ['', 1], ['3', 3], ['3\n', 3], [' 3', 3], ['+3', 3], ['03', 3], ['3s', 1], ['x', 1], ['0', 1], ['-2', 1], ['1.5', 1]];
+  // explicit inputs only: CI sets HALE_DNA_WAIT_SCALE=3, which none of these read
+  const cases = [['3', 3], ['3s', 1], ['', 1], ['0', 1], ['-1', 1], [undefined, 1], ['3\n', 3], [' 3', 3], ['+3', 3], ['03', 3], ['x', 1], ['1.5', 1]];
   for (const [raw, want] of cases) expect(waitScale(raw), JSON.stringify(raw)).toBe(want);
 });
