@@ -24,6 +24,13 @@ inductive Cert where
   /-- `coverSeed`: for each topic of the seed, the locus of the group
   that subscribes it. -/
   | coverWitness (xs : List (Topic × Locus))
+  /-- `bound`: the weight table, a solution of the site-count equations
+  over the vertices the walk reaches. -/
+  | fold (W : List (Vertex × Nat))
+  /-- `causes`: the functions reachable from the root (`closure` names
+  the reachability certificate); `depends`: the loci upstream of the
+  locus, itself included. -/
+  | loci (s : List Locus)
   /-- `onlyEdges`, `coverKeys`, `noSilentLoss`, `noSilentLossGroup`,
   `requireSealed`, `requireAttributed`, `separateDomains`: the stated
   rows are the certificate; the checker evaluates the claim on them. -/
@@ -72,6 +79,17 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
       (m.seedTopicsOf s).all (fun t => match xs.find? (fun x => x.1 == t) with
         | some x => (m.groupLoci g).contains x.2 && (m.endpointLoci false t).contains x.2
         | Option.none => false)
+  | .bound g atoms limit, .fold W =>
+      foldOk m atoms (m.groupFns g) W && (m.groupFns g).all (fun r => wOf W r ≤ limit)
+  | .causes root allowed, .closure S =>
+      closedFrom m ⟨true, true⟩ [] [root] S
+      && m.edges.all (fun e =>
+        !(e.kind == .bus && (e.src == root || S.contains e.src))
+        || (m.effectsOf e.dst).all (fun a => allowed.contains a))
+  | .depends l declared, .loci S =>
+      S.contains l
+      && S.all (fun a => (m.upstreamOf a).all (fun b => S.contains b))
+      && S.all (fun a => (m.subjectsOf a).all (fun x => declared.contains x))
   | _, _ => false
 
 /-! ## Soundness -/
@@ -106,6 +124,27 @@ theorem closedFrom_sound {m : Model} {v : Via} {avoid : List Fn} {roots S : List
 
 theorem Cmp.decide_sound {c : Cmp} {a b : Nat} (h : c.decide a b = true) : c.holds a b := by
   cases c <;> simp [Cmp.decide, Cmp.holds] at h ⊢ <;> omega
+
+/-- Zero or more steps is no step, or one or more. -/
+theorem reach_cases {m : Model} {v : Via} {avoid : List Fn} {a b : Fn}
+    (h : Reach m v avoid a b) : a = b ∨ ReachPos m v avoid a b := by
+  induction h with
+  | refl => exact Or.inl rfl
+  | step hab hbc ih =>
+    cases ih with
+    | inl heq => subst heq; exact Or.inr ⟨_, hbc, Reach.refl _⟩
+    | inr hpos =>
+      obtain ⟨d, had, hdb⟩ := hpos
+      exact Or.inr ⟨d, had, Reach.step hdb hbc⟩
+
+/-- A set of loci closed under upstream steps holds everything upstream of its members. -/
+theorem up_in_closure {m : Model} {S : List Locus}
+    (closed : ∀ a ∈ S, ∀ b, (⟨a, b⟩ : Upstream) ∈ m.upstream → b ∈ S) :
+    ∀ {l l' : Locus}, Up m l l' → l ∈ S → l' ∈ S := by
+  intro l l' h
+  induction h with
+  | refl => exact id
+  | step _ hstep ih => intro hl; exact closed _ (ih hl) _ hstep
 
 /-- The theorem a generated package stands on. -/
 theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) : c.holds m := by
@@ -214,6 +253,49 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
       | some x =>
         simp only [hfind, Bool.and_eq_true] at hh
         exact ⟨x.2, by simpa using hh.1, by simpa using hh.2⟩
+    | _ => simp [check] at h
+  | bound g atoms limit =>
+    cases k with
+    | fold W =>
+      simp only [check, Bool.and_eq_true, List.all_eq_true] at h
+      obtain ⟨hfold, hroots⟩ := h
+      refine ⟨W, hfold, ?_⟩
+      intro r hr
+      have := hroots r hr
+      simpa using this
+    | _ => simp [check] at h
+  | causes root allowed =>
+    cases k with
+    | closure S =>
+      simp only [check, Bool.and_eq_true, List.all_eq_true] at h
+      obtain ⟨hclosed, hedges⟩ := h
+      intro hd ⟨p, hreach, e, he, hkind, hsrc, hdst⟩ a ha
+      have hp : p = root ∨ p ∈ S := by
+        cases reach_cases hreach with
+        | inl heq => exact Or.inl heq.symm
+        | inr hpos => exact Or.inr (closedFrom_sound hclosed root (by simp) p hpos)
+      have hh := hedges e he
+      subst hsrc hdst
+      cases hp with
+      | inl heq => subst heq; simp [hkind] at hh; exact hh a ha
+      | inr hS => simp [hkind, hS] at hh; exact hh a ha
+    | _ => simp [check] at h
+  | depends l declared =>
+    cases k with
+    | loci S =>
+      simp only [check, Bool.and_eq_true, List.all_eq_true] at h
+      obtain ⟨⟨hl, hclosed⟩, hsubj⟩ := h
+      have closed : ∀ a ∈ S, ∀ b, (⟨a, b⟩ : Upstream) ∈ m.upstream → b ∈ S := by
+        intro a ha b hb
+        have hmem : b ∈ m.upstreamOf a := by
+          simp only [Model.upstreamOf, List.mem_map, List.mem_filter]
+          exact ⟨⟨a, b⟩, ⟨hb, by simp⟩, rfl⟩
+        have := hclosed a ha b hmem
+        simpa using this
+      intro l' hup x hx
+      have hl' : l' ∈ S := up_in_closure closed hup (by simpa using hl)
+      have := hsubj l' hl' x hx
+      simpa using this
     | _ => simp [check] at h
 
 end HaleCore

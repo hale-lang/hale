@@ -91,6 +91,20 @@ inductive Claim where
   /-- `cover topic in seed(a): subscribed_by(some G)`: every topic the
   seed declares has a subscriber among the group's loci. -/
   | coverSeed (seed : Seed) (group : Group)
+  /-- `bound C <= N on paths from G` (and `@budget(C = N)`): there is a
+  consistent accounting of the walked graph from the group's functions —
+  one weight per reachable vertex, each its own carried sites plus the
+  sum of its ungrouped successors' and the maximum of each dispatch
+  group's, no hole and no loop-nested successor carrying a site — under
+  which every root weighs at most `limit`. -/
+  | bound (group : Group) (atoms : List Atom) (limit : Nat)
+  /-- `@effects(causes: {…})` on a function: every handler a publish
+  reachable from the function (through calls and bus deliveries) can
+  deliver to has known effects inside `allowed`. -/
+  | causes (root : Fn) (allowed : List Atom)
+  /-- `@effects(depends: {…})` on a locus: every subject a locus upstream
+  of it (reflexively, through `upstream`) subscribes is declared. -/
+  | depends (locus : Locus) (declared : List Subject)
 deriving DecidableEq, Repr
 
 /-- One step of the reachability graph: a selected edge from `a` to `b`
@@ -134,6 +148,77 @@ def Model.recipients (m : Model) (t : Topic) (g : Group) (k : Nat) : List Regist
 /-- The keys `lo..=hi`. -/
 def keysIn (lo hi : Nat) : List Nat := List.range' lo (hi + 1 - lo)
 
+/-- Zero or more upstream steps between loci. -/
+inductive Up (m : Model) : Locus → Locus → Prop where
+  | refl (l : Locus) : Up m l l
+  | step {a b c : Locus} : Up m a b → (⟨b, c⟩ : Upstream) ∈ m.upstream → Up m a c
+
+/-! ## The site-count accounting
+
+`bound`'s denotation is the existence of a weight table `W` over the
+vertices the walk reaches that solves the site-count equations: a vertex
+weighs what it carries plus what its successors weigh (summed, except
+that the alternatives of one dispatch site contribute their maximum), no
+reachable vertex has a hole, and a successor reached inside a loop
+weighs nothing. Any such solution is at least the least one, which is
+the number of carrier sites one invocation can run through, so a root
+weighing at most `N` in some solution runs through at most `N` sites. -/
+
+/-- The weight of a vertex under a table, zero when the table lacks it. -/
+def wOf (W : List (Vertex × Nat)) (v : Vertex) : Nat :=
+  match W.find? (fun p => p.1 == v) with
+  | some p => p.2
+  | none => 0
+
+def WalkEvent.targets : WalkEvent → List Vertex
+  | .call t _ _ => [t]
+  | .publish ts _ => ts
+  | .hole => []
+
+def WalkEvent.inLoop : WalkEvent → Bool
+  | .call _ l _ => l
+  | .publish _ l => l
+  | .hole => false
+
+def WalkEvent.isHole : WalkEvent → Bool
+  | .hole => true
+  | _ => false
+
+/-- The dispatch groups a vertex's events name, each once. -/
+def groupsOf (evs : List WalkEvent) : List Nat :=
+  (evs.filterMap (fun | .call _ _ (some g) => some g | _ => none)).eraseDups
+
+/-- What a vertex's successors contribute: ungrouped calls and publishes
+by their sum, each dispatch group by its maximum. -/
+def contrib (W : List (Vertex × Nat)) (evs : List WalkEvent) : Nat :=
+  (evs.map (fun
+    | .call t _ none => wOf W t
+    | .publish ts _ => (ts.map (wOf W)).sum
+    | _ => 0)).sum
+  + ((groupsOf evs).map (fun g =>
+      (evs.filterMap (fun
+        | .call t _ (some g') => if g' == g then some (wOf W t) else none
+        | _ => none)).foldl max 0)).sum
+
+/-- One if the vertex carries one of the atoms. -/
+def ownOf (atoms : List Atom) (row : WalkVertex) : Nat :=
+  if row.atoms.any (fun a => atoms.contains a) then 1 else 0
+
+/-- A vertex's row satisfies the equations at weight `w`. -/
+def rowOk (W : List (Vertex × Nat)) (atoms : List Atom) (row : WalkVertex) (w : Nat) : Bool :=
+  row.events.all (fun ev =>
+    !ev.isHole
+    && ev.targets.all (fun t => W.any (fun p => p.1 == t))
+    && (!ev.inLoop || ev.targets.all (fun t => wOf W t == 0)))
+  && w == ownOf atoms row + contrib W row.events
+
+/-- `W` is a solution over the walked graph with every root in it. -/
+def foldOk (m : Model) (atoms : List Atom) (roots : List Fn) (W : List (Vertex × Nat)) : Bool :=
+  roots.all (fun r => W.any (fun p => p.1 == r))
+  && W.all (fun p =>
+      m.walk.any (fun row => row.v == p.1)
+      && (m.walk.filter (fun row => row.v == p.1)).all (fun row => rowOk W atoms row p.2))
+
 /-- What a claim says about a model. -/
 def Claim.holds (m : Model) : Claim → Prop
   | .forbidReaches s d v av during =>
@@ -161,5 +246,12 @@ def Claim.holds (m : Model) : Claim → Prop
       ∀ p ∈ m.placedOf a, ∀ q ∈ m.placedOf b, p.domain ≠ q.domain
   | .coverSeed s g =>
       ∀ t ∈ m.seedTopicsOf s, ∃ l ∈ m.groupLoci g, l ∈ m.endpointLoci false t
+  | .bound g atoms limit =>
+      ∃ W, foldOk m atoms (m.groupFns g) W = true ∧ ∀ r ∈ m.groupFns g, wOf W r ≤ limit
+  | .causes root allowed =>
+      ∀ h, (∃ p, Reach m ⟨true, true⟩ [] root p ∧ ∃ e ∈ m.edges, e.kind = .bus ∧ e.src = p ∧ e.dst = h) →
+        ∀ a ∈ m.effectsOf h, a ∈ allowed
+  | .depends l declared =>
+      ∀ l', Up m l l' → ∀ s ∈ m.subjectsOf l', s ∈ declared
 
 end HaleCore

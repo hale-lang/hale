@@ -133,6 +133,21 @@ a claim — the fixtures, the pilots, DNA's law fixtures and the DNA trees
 — so a certificate Lean refuses anywhere in the corpus is seen the next
 morning.
 
+`annotations.hl` declares what an annotation does: two `bound` claims
+over the walked graph (every user function and every interior of a
+stdlib body or locus build the judgment walks, with its carried classes
+and its calls, publishes and holes), an `@effects(causes: …)` on a
+publishing function and an `@effects(depends: …)` on a subscribing
+locus. Its four theorems are proved the same way; a `bound`'s
+certificate is the weight table the compiler computed, which the kernel
+holds to the site-count equations.
+
+Each theorem is proved over a slice of the model — the rows its claim
+can look at, the shared tables stated once — and HaleCore proves once
+that a claim holding on such a slice holds on the whole. That is what
+lets a kernel check a reachability claim over a program with sixteen
+thousand call edges in seconds.
+
 ## What is covered today
 
 The projection (RFC #2332, LN1 and LN2) carries the reachability forms
@@ -140,11 +155,12 @@ The projection (RFC #2332, LN1 and LN2) carries the reachability forms
 destination, `only edges`), the endpoint forms (`require publishes` /
 `subscribes`, `count`), `cover keys` with a stated interval, `cover
 topic in seed`, `require no_silent_loss` over a topic or a group,
-`require sealed`, `require attributed` and `require separate_domains`.
-A certified row the projection cannot yet state — a `bound`, a
-`causes:` or `depends:` certificate, a group selecting a stdlib module,
-a key filter that is not an integer, an `effects(…)` destination whose
-walk enters a stdlib body or a locus build — is listed in
-`MANIFEST.json` under `not_emitted` with its reason, and is never a
-theorem the kernel did not check. The remaining families, the extended
-vocabulary and the temporal tier follow the RFC's phases.
+`require sealed`, `require attributed`, `require separate_domains`,
+`bound C <= N on paths from G`, `@effects(causes: …)` and
+`@effects(depends: …)`. A certified row the projection cannot yet
+state — a built-in `@budget` dimension, a group selecting a stdlib
+module, a key filter that is not an integer, an `effects(…)`
+destination whose walk enters a stdlib body or a locus build — is
+listed in `MANIFEST.json` under `not_emitted` with its reason, and is
+never a theorem the kernel did not check. The extended vocabulary and
+the temporal tier follow the RFC's phases.

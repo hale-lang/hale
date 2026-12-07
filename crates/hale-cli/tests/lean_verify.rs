@@ -120,12 +120,17 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 2);
+    assert_eq!(m["schema"], 3);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
-    // Every theorem names its claim's source line.
+    // Every theorem names its claim's source line, and the model it is
+    // proved over: a slice for the edge-consuming claims, the shared model
+    // for the rest.
     for t in m["theorems"].as_array().unwrap() {
         assert_eq!(t["source"].as_str().unwrap(), "pilot.hl", "{t}");
         assert!(t["source_line"].as_u64().unwrap() > 0, "{t}");
+        let sliced = t["name"] == "isolated" || t["name"] == "boundary";
+        assert_eq!(t["slice"].is_string(), sliced, "{t}");
+        assert_eq!(t["model"] == "model", !sliced, "{t}");
     }
     // Identical with the committed emission (less the manifest's toolchain
     // object), and the gate agrees.
@@ -492,6 +497,58 @@ fn lean_checks_a_four_thousand_key_cover_inside_its_budget() {
 }
 
 const FAMILY_CLAIMS: [&str; 7] = ["confined", "purposeful", "apart", "covered", "quiet_birth", "no_secrets", "heard"];
+
+#[test]
+fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
+    // `annotations.hl`: two `bound` claims over the walked graph, a
+    // `causes:` set and a `depends:` set — the LN2b families — each proved
+    // over a slice of the model (`model_<ordinal>`), the shared tables
+    // stated once.
+    let dir = scratch("annotations");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "annotations.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    assert!(out.contains("4 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    assert_eq!(m["schema"], 3);
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
+    let rows = m["theorems"].as_array().unwrap();
+    let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
+    assert_eq!(by_name("one_charge")["slice"], "walked vertices the weight table names");
+    assert_eq!(by_name("Planner::kick")["slice"], "edges whose source is a root or in the closure");
+    assert_eq!(by_name("Archive")["slice"], "upstream rows of the loci the closure names");
+    for t in rows {
+        assert_eq!(t["model"], format!("model_{}", t["ordinal"]), "{t}");
+    }
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    for (form, cert) in [(".bound ", ".fold "), (".causes ", ".closure "), (".depends ", ".loci ")] {
+        assert!(claims.contains(form), "Claims.lean lacks `{form}`:\n{claims}");
+        assert!(certs.contains(cert), "Certs.lean lacks `{cert}`:\n{certs}");
+    }
+    // The shared model states no edges, walk or upstream rows; the slices do.
+    assert!(model.contains("  edges := []"), "{model}");
+    assert!(model.contains("  walk := []"), "{model}");
+    assert!(model.contains("def model_0 : Model := { model with walk := walk_0_0 }"), "{model}");
+    assert!(model.contains("with upstream := upstream_3_0"), "{model}");
+    // The committed package is a fresh emission, and the gate agrees.
+    let fresh = files_of(&pkg);
+    let kept = files_of(&pilot().join("annotations.lean"));
+    same_emission(&fresh, &kept, "annotations");
+    let (code, out, err) = run(&["verify", "annotations.hl", "--lean-check", "annotations.lean"], &pilot());
+    assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
+    if lake().is_some() {
+        let started = std::time::Instant::now();
+        let (code, out, err) = run(&["verify", "annotations.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "Lean refused the annotations package:\n{out}\n{err}");
+        assert!(out.contains("Lean checked 4 theorem(s)"), "{out}");
+        eprintln!("lake build of the annotations pilot took {:.1} s", started.elapsed().as_secs_f64());
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn the_families_pilot_emits_a_theorem_per_claim_and_lean_checks_them() {

@@ -1,6 +1,6 @@
 {
-  "schema": 2,
-  "core_version": "f2a41856b9900bf4",
+  "schema": 3,
+  "core_version": "c321fcd8c83fd15d",
   "analysis_semantics_version": 9,
   "shape_hash": "23605dd015df995e",
   "law_digest": "7a71cc98141f6854",
@@ -8,13 +8,13 @@
   "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.40.0", "inputs_digest": "12b4a74631e1b252"},
   "atoms": ["alloc", "audit", "publish", "secret_use"],
   "theorems": [
-    {"ordinal": 0, "name": "confined", "theorem": "c_0", "line": 9, "source": "families.hl", "start": 2143, "end": 2151, "source_line": 70, "source_column": 9},
-    {"ordinal": 1, "name": "purposeful", "theorem": "c_1", "line": 10, "source": "families.hl", "start": 2247, "end": 2257, "source_line": 72, "source_column": 9},
-    {"ordinal": 2, "name": "apart", "theorem": "c_2", "line": 11, "source": "families.hl", "start": 2370, "end": 2375, "source_line": 74, "source_column": 9},
-    {"ordinal": 3, "name": "covered", "theorem": "c_3", "line": 12, "source": "families.hl", "start": 2492, "end": 2499, "source_line": 76, "source_column": 9},
-    {"ordinal": 4, "name": "quiet_birth", "theorem": "c_4", "line": 13, "source": "families.hl", "start": 2635, "end": 2646, "source_line": 78, "source_column": 9},
-    {"ordinal": 5, "name": "no_secrets", "theorem": "c_5", "line": 14, "source": "families.hl", "start": 2764, "end": 2774, "source_line": 80, "source_column": 9},
-    {"ordinal": 6, "name": "heard", "theorem": "c_6", "line": 15, "source": "families.hl", "start": 2892, "end": 2897, "source_line": 82, "source_column": 9}
+    {"ordinal": 0, "name": "confined", "theorem": "c_0", "line": 9, "model": "model", "slice": null, "source": "families.hl", "start": 2143, "end": 2151, "source_line": 70, "source_column": 9},
+    {"ordinal": 1, "name": "purposeful", "theorem": "c_1", "line": 10, "model": "model", "slice": null, "source": "families.hl", "start": 2247, "end": 2257, "source_line": 72, "source_column": 9},
+    {"ordinal": 2, "name": "apart", "theorem": "c_2", "line": 11, "model": "model", "slice": null, "source": "families.hl", "start": 2370, "end": 2375, "source_line": 74, "source_column": 9},
+    {"ordinal": 3, "name": "covered", "theorem": "c_3", "line": 12, "model": "model", "slice": null, "source": "families.hl", "start": 2492, "end": 2499, "source_line": 76, "source_column": 9},
+    {"ordinal": 4, "name": "quiet_birth", "theorem": "c_4", "line": 13, "model": "model_4", "slice": "edges whose source is a root or in the closure", "source": "families.hl", "start": 2635, "end": 2646, "source_line": 78, "source_column": 9},
+    {"ordinal": 5, "name": "no_secrets", "theorem": "c_5", "line": 14, "model": "model_5", "slice": "edges whose source is a root or in the closure", "source": "families.hl", "start": 2764, "end": 2774, "source_line": 80, "source_column": 9},
+    {"ordinal": 6, "name": "heard", "theorem": "c_6", "line": 15, "model": "model", "slice": null, "source": "families.hl", "start": 2892, "end": 2897, "source_line": 82, "source_column": 9}
   ],
   "not_emitted": [
 
@@ -22,14 +22,15 @@
   "files": {
     "Certs.lean": "53232df6644c0a86b6a8c85391967a1fe27ed2934f94421f2daf716b310f94ea",
     "Claims.lean": "0f6d098a184f2c983f62c2bfdef6a0337302461d927b0d229b2b217e06c58b5f",
-    "HaleCore.lean": "20f0039564a3e128b786ef4dbe22e87ae26006216672c76bd015650c5593885b",
-    "HaleCore/Check.lean": "b98f85a46e7210c0a57fe1f76f0c18807d4e5e3a30725317e8fdcf9e5530281e",
-    "HaleCore/Claim.lean": "7d448b1cf49847ec24b27f04aba2b4809c563e0b7cd90149f8c9594dcc9c31c2",
-    "HaleCore/Model.lean": "00cb6a5f53ae41f7e55032541f7a32f8987be01e15520d8470e8520b2c803a8e",
-    "HaleCore/Version.lean": "b743f4bd5479b5979a82364d5807ad972c03134e1c6b409a0057c9455d7990f0",
+    "HaleCore.lean": "197869c6407c64f41b3217527ab77019b42f357fce9008741b8a3261f9b1f210",
+    "HaleCore/Check.lean": "53428bbffc0b2aef74dde16a07ee914f609288709a21e6c79a78a7915412e230",
+    "HaleCore/Claim.lean": "4dacb8d28114fa35485e1490ad484e900e7ce50c43fb0e813ef01dd4f4059ab7",
+    "HaleCore/Model.lean": "0cffb16a57d3250dbbbad52a2a48a07bff2116bf330f237a7dbe4c0fc4626fc3",
+    "HaleCore/Slice.lean": "e5b3b391e9cea58d6d8f79c425f44f8aa72968d8d3010b9764891f296b60b856",
+    "HaleCore/Version.lean": "5beda711c1359ad03b7f8c74c9d8d164f14154e278b6eb1ee844c1e4144f4c74",
     "Main.lean": "a2f243886118fc80707ab17e6fb4e6e9ef2a70bb968ede89f0c7cc6f79a33092",
-    "Model.lean": "230fdf9d4ed8fdef816e8d662def7864f8605a7063b457c4af7f590a14fbf48c",
-    "Proofs.lean": "5f6861f528910d5e5f569566c95948b5fa0b0cc8eff620b8fe380f159fd66815",
+    "Model.lean": "e3a6bc50df0022c76f9132e48605f76097117bd21fa46e65c83a0eff9e344fb1",
+    "Proofs.lean": "1b0929a6999f104daa738baedb6902d41b7ff652cc284d4fef8f253b078abfa9",
     "lakefile.toml": "ca4fe02cd734822e330683da6fd4c5767b19e5bb655e743a0267cfe6a01d218e",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
   }

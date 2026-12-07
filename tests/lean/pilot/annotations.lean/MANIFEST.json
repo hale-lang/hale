@@ -1,0 +1,34 @@
+{
+  "schema": 3,
+  "core_version": "c321fcd8c83fd15d",
+  "analysis_semantics_version": 9,
+  "shape_hash": "71511b9b8f12a689",
+  "law_digest": "edb4631f5c6934d1",
+  "program": "annotations.hl",
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.40.0", "inputs_digest": "12b4a74631e1b252"},
+  "atoms": ["alloc", "money", "publish"],
+  "theorems": [
+    {"ordinal": 0, "name": "one_charge", "theorem": "c_0", "line": 9, "model": "model_0", "slice": "walked vertices the weight table names", "source": "annotations.hl", "start": 1648, "end": 1658, "source_line": 54, "source_column": 9},
+    {"ordinal": 1, "name": "worker_charge", "theorem": "c_1", "line": 10, "model": "model_1", "slice": "walked vertices the weight table names", "source": "annotations.hl", "start": 1763, "end": 1776, "source_line": 56, "source_column": 9},
+    {"ordinal": 2, "name": "Planner::kick", "theorem": "c_2", "line": 11, "model": "model_2", "slice": "edges whose source is a root or in the closure", "source": "annotations.hl", "start": 872, "end": 876, "source_line": 23, "source_column": 8},
+    {"ordinal": 3, "name": "Archive", "theorem": "c_3", "line": 12, "model": "model_3", "slice": "upstream rows of the loci the closure names", "source": "annotations.hl", "start": 1198, "end": 1205, "source_line": 36, "source_column": 10}
+  ],
+  "not_emitted": [
+
+  ],
+  "files": {
+    "Certs.lean": "6cb5c4612c6f57642fab7d4e7f20aa74907340c042b3a015dd93a3a57cb1d70e",
+    "Claims.lean": "7c8277f6e43d8282ff4b0f5a16e1cb615d344281f58cdaf15c60c81b80c4a0f0",
+    "HaleCore.lean": "197869c6407c64f41b3217527ab77019b42f357fce9008741b8a3261f9b1f210",
+    "HaleCore/Check.lean": "53428bbffc0b2aef74dde16a07ee914f609288709a21e6c79a78a7915412e230",
+    "HaleCore/Claim.lean": "4dacb8d28114fa35485e1490ad484e900e7ce50c43fb0e813ef01dd4f4059ab7",
+    "HaleCore/Model.lean": "0cffb16a57d3250dbbbad52a2a48a07bff2116bf330f237a7dbe4c0fc4626fc3",
+    "HaleCore/Slice.lean": "e5b3b391e9cea58d6d8f79c425f44f8aa72968d8d3010b9764891f296b60b856",
+    "HaleCore/Version.lean": "5beda711c1359ad03b7f8c74c9d8d164f14154e278b6eb1ee844c1e4144f4c74",
+    "Main.lean": "a2f243886118fc80707ab17e6fb4e6e9ef2a70bb968ede89f0c7cc6f79a33092",
+    "Model.lean": "fdf8f0a2693cd849d8abc40bbbc4e583ea60e06764044c81f31f208e8ac3530f",
+    "Proofs.lean": "5731bbf9dbbed3cbf311cec13611c4c6a0c7a1cf6054367c95a2a94ed24eaca0",
+    "lakefile.toml": "ca4fe02cd734822e330683da6fd4c5767b19e5bb655e743a0267cfe6a01d218e",
+    "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
+  }
+}
