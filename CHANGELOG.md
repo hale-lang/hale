@@ -10,12 +10,15 @@ behavior.
 
 ## v0.41.0 — the habitat speaks TLS, and claims become theorems (2026-12-07)
 
-This release puts the habitat's own traffic on TLS 1.3 under a certificate authority of its own, offering the hybrid post-quantum group first. It also makes a program's claims theorems that Lean 4 checks.
+This release puts the habitat's databases, broker, forge, face, head and sign-in on TLS 1.3 under a certificate authority of its own, offering the hybrid post-quantum group first. It also makes a program's claims theorems that Lean 4 checks.
 
 - **The habitat speaks TLS.**
-  - **Its own CA:** `hale habitat up` makes the habitat a certificate authority of its own (`<habitat>/tls/ca.pem`, its key at 0600). Every server it runs gets a leaf of that CA, renewed within thirty days of its end (#2323). `hale habitat tls` says where the CA is and how to trust it.
-  - **TLS 1.3 alone, `X25519MLKEM768` first:** Postgres (a new memory is Postgres 18 on OpenSSL 3.5), NATS, the forge (#2327), and the face, head and sign-in (#2329) answer only TLS 1.3, offering the hybrid post-quantum group first. Forgejo is the exception: it can't offer the hybrid group and negotiates X25519.
-  - **Clients verify:** every DSN, URL and call the habitat hands out or makes verifies against the CA. That covers the toolchain's own calls, a head's sign-in, a leg's reads, git against the forge, and an organism's services. A machine that points at a habitat elsewhere keeps a copy of its CA (#2323, #2326, #2329).
+  - **Its own CA:** `hale habitat up` makes the habitat a certificate authority of its own (`<habitat>/tls/ca.pem`, its key at 0600). It issues a leaf of that CA to each of these servers, renewed within thirty days of its end: memory (Postgres), the nerves (NATS), the forge, and the face, head and sign-in (#2323, #2327, #2329). `hale habitat tls` says where the CA is and how to trust it.
+  - **TLS 1.3 alone:** those servers answer only TLS 1.3, offering the hybrid post-quantum group `X25519MLKEM768` first.
+    - **New memories:** a new memory is Postgres 18 on OpenSSL 3.5, so it negotiates the hybrid group.
+    - **Two exceptions:** an existing memory upgraded in place stays on Postgres 16 with TLS 1.3 over P-256, and Forgejo can't offer the hybrid group, so it negotiates X25519.
+  - **Clients verify:** the DSNs and URLs the habitat hands out for these servers, and the calls the toolchain makes to them, verify against the CA. That covers its own calls of the head, a head's sign-in, a leg's reads, git against the forge, and an organism's services on the roles network. A machine that points at a habitat elsewhere keeps a copy of its CA (#2323, #2326, #2329).
+  - **Not yet covered:** the habitat's metrics are still plain HTTP. That means the node exporter on a host and Prometheus's scrape of it (`/grafana/` itself is served by the face, over HTTPS).
   - **The standard library follows:** `std::http::ClientRequest` and `std::api`'s `http::Client` take a `ca_file`, and `std::http` serves a connection takeover over TLS (#2327, #2329). `dna/core/pond` is re-vendored with TLS options through every dial and SCRAM-SHA-256-PLUS channel binding (#2328).
 - **SSH is post-quantum only:** the habitat's `ssh` provider pins `mlkem768x25519-sha256` or `sntrup761x25519-sha512@openssh.com`, and never falls back to a classical exchange (#2320).
 - **Secrets and keys:**
