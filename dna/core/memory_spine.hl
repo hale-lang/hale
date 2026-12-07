@@ -1705,22 +1705,34 @@ fn habitat_ca_for(url: String) -> String {
     return habitat_ca_in(local_habitat_dir(), habitat_ca_path(), url);
 }
 
+// Whether `url` is one of the habitat's HTTPS servers at the head `dir`
+// recorded (`head.url`, which no environment moves): that head, the face
+// one port below it or the sign-in two above, by host and port
+// (spec/habitat.md: face base, head base + 1, stub base + 3), and no other
+// server of that host (#2329 review).
+fn recorded_server(dir: String, url: String) -> Bool {
+    let recorded = std::str::trim(std::io::fs::read_file(dir + "/head.url") or "");
+    let head = url_endpoint(recorded);
+    let at = url_endpoint(url);
+    if len(head) == 0 || len(at) == 0 { return false; }
+    let host = std::str::lower(url_host(recorded));
+    let port = std::str::parse_int(head[(len(host) + 1)..len(head)]) or 0;
+    if port <= 0 { return false; }
+    return at == host + ":" + to_string(port - 1) || at == head
+        || at == host + ":" + to_string(port + 2);
+}
+
 // `habitat_ca_for` over the habitat directory `dir` and its CA file `ca`,
 // named outright: a pointer in `dir` answers for its head and face alone;
-// else `url`'s host is the habitat's when this process reaches the
-// habitat's servers by it (`habitat_host`) or it is the host of the head
-// `dir` recorded (`head.url`: the habitat's servers share that address, and
-// no environment moves it, #2329 review).
+// else `url` is the habitat's when this process reaches the habitat's
+// servers by its host (`habitat_host`), or when it is one of the habitat's
+// HTTPS servers at the head `dir` recorded (`recorded_server`).
 fn habitat_ca_in(dir: String, ca: String, url: String) -> String {
     if !std::str::starts_with(url, "https://") { return ""; }
     if len(std::io::fs::read_file(dir + "/remote.json") or "") > 0 {
         return pointer_ca_in(dir, url);
     }
-    let host = std::str::lower(url_host(url));
-    let recorded = std::str::lower(
-        url_host(std::str::trim(std::io::fs::read_file(dir + "/head.url") or "")),
-    );
-    if !habitat_host(host) && (len(recorded) == 0 || host != recorded) { return ""; }
+    if !habitat_host(std::str::lower(url_host(url))) && !recorded_server(dir, url) { return ""; }
     let held = std::io::fs::read_file(ca) or "";
     return if len(held) > 0 { ca } else { "" };
 }

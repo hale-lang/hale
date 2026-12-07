@@ -1,7 +1,8 @@
 // dna/tests/habitat_pointer_ca_test.hl — a client on a machine that points
 // at a habitat on another one verifies that habitat's head and face against
 // the CA its pointer keeps; on the habitat's own machine, the head the
-// habitat recorded is verified against the habitat's CA.
+// habitat recorded, its face and its sign-in are verified against the
+// habitat's CA, and no other server of that host.
 //
 // `hale habitat up --host` and `--attach` keep the habitat's CA beside the
 // pointer (`remote-ca.pem`, beside `remote.json`), and `hale dna work` hands
@@ -100,10 +101,37 @@ fn main() {
         dna::habitat_ca_in(
             home,
             home_ca,
-            "https://HABITAT.example.test:" + to_string(face_port) + "/",
+            "https://HABITAT.example.test:" + to_string(head_port - 1) + "/",
         ),
         home_ca,
-        "its face, beside it",
+        "its face, below it",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_in(
+            home,
+            home_ca,
+            "https://habitat.example.test:" + to_string(head_port + 2) + "/authorize",
+        ),
+        home_ca,
+        "its sign-in",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_in(
+            home,
+            home_ca,
+            "https://habitat.example.test:" + to_string(other_port) + "/",
+        ),
+        "",
+        "another server of that host",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_in(
+            home,
+            home_ca,
+            "https://habitat.example.test:" + to_string(head_port + 1) + "/",
+        ),
+        "",
+        "its API child is not a TLS server",
     );
     std::test::assert_eq_str(
         dna::habitat_ca_in(

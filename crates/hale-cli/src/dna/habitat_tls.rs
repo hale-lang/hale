@@ -533,9 +533,11 @@ fn host_port(url: &str) -> Option<(String, u16)> {
 /// keeps (`remote-ca.pem`) when `url` is that habitat's head or face (their
 /// host and port as the pointer records them), else the habitat's own CA
 /// when `url`'s host is one of this machine's for the habitat (the
-/// loopback's names, the host gateway's, `address`) or the host of the head
-/// the habitat recorded (`head.url`: its servers share that address, and
-/// it is the one a process's environment cannot move, #2329 review).
+/// loopback's names, the host gateway's, `address`), or when `url` is one
+/// of the habitat's HTTPS servers at the head it recorded (`head.url`, which
+/// no environment moves): that head, the face below it and the sign-in two
+/// above, by host and port (spec/habitat.md: face base, head base + 1, stub
+/// base + 3), and no other server of that host (#2329 review).
 /// `None` for any other URL, which the system's trust store verifies: a
 /// head elsewhere is never verified against the habitat's CA.
 pub(crate) fn curl_ca_for(habitat: &Path, address: &str, url: &str) -> Option<PathBuf> {
@@ -550,10 +552,11 @@ pub(crate) fn curl_ca_for(habitat: &Path, address: &str, url: &str) -> Option<Pa
         return (ours && remote.is_file()).then_some(remote);
     }
     let address = address.trim().to_ascii_lowercase();
-    let recorded = std::fs::read_to_string(habitat.join("head.url")).ok().and_then(|u| host_port(u.trim())).map(|(h, _)| h);
+    let recorded = std::fs::read_to_string(habitat.join("head.url")).ok().and_then(|u| host_port(u.trim()));
+    let served = recorded.is_some_and(|(h, head)| h == at.0 && [head.checked_sub(1), Some(head), head.checked_add(2)].contains(&Some(at.1)));
     let ours = ["127.0.0.1", "localhost", "::1", "host.docker.internal"].contains(&at.0.as_str())
         || (!address.is_empty() && at.0 == address)
-        || recorded.is_some_and(|h| h == at.0);
+        || served;
     let own = ca_path(habitat);
     (ours && own.is_file()).then_some(own)
 }
@@ -872,11 +875,14 @@ mod tests {
         assert_eq!(curl_ca_for(&h, "rack-b.lan", "https://u@127.0.0.1.example.com:8801/"), None);
         assert_eq!(curl_ca_for(&h, "rack-b.lan", "http://127.0.0.1:8801/call/x"), None, "plain http has no CA");
         // the head the habitat recorded, with no address in the environment
-        // (#2329 review): its host is the habitat's, at any of its ports
+        // (#2329 review): it, the face below it and the sign-in two above
         assert_eq!(curl_ca_for(&h, "", "https://habitat.example.test:8801/call/Commands::nurseries"), None, "not recorded yet");
         std::fs::write(h.join("head.url"), "https://habitat.example.test:8801\n").unwrap();
         assert_eq!(curl_ca_for(&h, "", "https://habitat.example.test:8801/call/Commands::nurseries"), Some(own.clone()), "the recorded head");
-        assert_eq!(curl_ca_for(&h, "", "https://HABITAT.example.test:8800/"), Some(own.clone()), "its face, beside it");
+        assert_eq!(curl_ca_for(&h, "", "https://HABITAT.example.test:8800/"), Some(own.clone()), "its face, below it");
+        assert_eq!(curl_ca_for(&h, "", "https://habitat.example.test:8803/authorize"), Some(own.clone()), "its sign-in");
+        assert_eq!(curl_ca_for(&h, "", "https://habitat.example.test:9443/"), None, "another server of that host");
+        assert_eq!(curl_ca_for(&h, "", "https://habitat.example.test:8802/"), None, "its API child is not a TLS server");
         assert_eq!(curl_ca_for(&h, "", "https://other.example.test:8801/"), None, "another host");
         // a pointer to a habitat on another machine: its head and face, by
         // host and port, are verified against the pointer's copy alone
