@@ -248,9 +248,26 @@ main locus App {
                 + (std::io::fs::read_file(self.node + "/.hale/node.log") or ""),
         );
         std::test::assert_eq_str(head_of(self.node, "HEAD"), moved, "its genome is unchanged");
-        // the local change withdrawn, the next head is taken as before
+        // the way cleared — the local edit withdrawn, no new commit on the
+        // forge — the next poll takes the head it refused and restarts once
         let restored = in_dir(self.node, "git\ncheckout\n-q\n--\nhale.toml");
         std::test::assert_eq_int(restored.code, 0, "the local edit withdrawn: " + restored.stderr);
+        std::test::assert(
+            self.recorded("node.started", unreachable, 300),
+            "a refused head is tried again at the next poll, and taken once the way is clear: "
+                + (std::io::fs::read_file(self.node + "/.hale/node.log") or ""),
+        );
+        std::test::assert_eq_int(
+            self.starts(),
+            stuck_from + 1,
+            "one restart, onto the head it had refused",
+        );
+        let taken = unreachable;
+        std::test::assert_eq_str(
+            head_of(self.node, "HEAD"),
+            taken,
+            "the node's genome is the forge's again",
+        );
 
         // ---- a genome that does not build: a failure row, and the old sha served
         let broken = self.push(
@@ -265,7 +282,7 @@ main locus App {
                 + (std::io::fs::read_file(self.node + "/.hale/node.log") or ""),
         );
         std::test::assert(
-            self.fell_back(300) && head_of(self.node, "HEAD") == moved,
+            self.fell_back(300) && head_of(self.node, "HEAD") == taken,
             "it started again after the failure, on the genome that built: "
                 + (std::io::fs::read_file(self.node + "/.hale/node.log") or ""),
         );
@@ -274,7 +291,7 @@ main locus App {
         let n = self.starts();
         let org = std::io::fs::read_file(self.node + "/.hale/dna/org.pid") or "";
         std::test::assert(
-            self.logged("which did not build here; staying on " + moved[0..12], 120),
+            self.logged("which did not build here; staying on " + taken[0..12], 120),
             "the next poll sees the broken head and stays: "
                 + (std::io::fs::read_file(self.node + "/.hale/node.log") or ""),
         );
@@ -298,7 +315,7 @@ main locus App {
         let status = in_dir(self.node, toolchain() + "\ndna\nstatus");
         std::test::assert(
             std::str::contains(status.stdout, "genome:")
-                && std::str::contains(status.stdout, moved[0..12])
+                && std::str::contains(status.stdout, taken[0..12])
                 && std::str::contains(status.stdout, broken[0..12] + " did not build"),
             "status names the genome the node runs and the one that did not build: "
                 + status.stdout,
