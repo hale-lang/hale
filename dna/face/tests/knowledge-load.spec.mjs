@@ -235,6 +235,12 @@ test.describe('a saturated organization\'s knowledge', () => {
   // seeding 300 entries of 4–8 KB, and the head's first reads on them
   test.setTimeout(120_000);
 
+  // 2 s on a quiet machine, widened by the wait scale the DNA fixtures use
+  // (`dna::wait_scale()`, HALE_DNA_WAIT_SCALE, default 1, never below 1): a
+  // shared CI runner answered the same read in 3-4 s (GH #2330)
+  const scale = Math.max(1, Number.parseInt(process.env.HALE_DNA_WAIT_SCALE ?? '1', 10) || 1);
+  const budget = 2_000 * scale;
+
   test('lists its knowledge within 2 s of asking, before any other read', async ({ page, service }) => {
     await page.goto(service.url('knowledge'));
     const list = page.locator('#kn-list');
@@ -251,7 +257,7 @@ test.describe('a saturated organization\'s knowledge', () => {
     expect(order.slice(0, 2), 'knowledge is asked for right after the capabilities').toEqual(['capabilities', 'dna/knowledge/nodes']);
     const [, asked, answered] = reads.find(([name]) => name.startsWith('dna/knowledge/nodes'));
     const took = Math.round(now - asked);
-    expect(took, `the Knowledge screen drew ${took} ms after asking (the head answered in ${Math.round(answered - asked)} ms)`).toBeLessThan(2_000);
+    expect(took, `the Knowledge screen drew ${took} ms after asking (the head answered in ${Math.round(answered - asked)} ms; budget ${budget} ms, wait scale ${scale})`).toBeLessThan(budget);
     await expect(list.getByRole('link', { name: /^Knowledge 299\b/ })).toBeVisible();
   });
 });
