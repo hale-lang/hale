@@ -241,6 +241,7 @@ fn constitution_digest(
 /// to all of its methods and lifecycle hooks (everything the
 /// summary holds under its name), which only ever ADDS sources and
 /// sinks: the conservative direction.
+#[derive(Default)]
 struct ResolvedGroup {
     /// Number of decls (not fns) the group resolved to — vacuity is
     /// judged at the decl grain. A group naming one fn-less locus is
@@ -254,6 +255,10 @@ struct ResolvedGroup {
     /// Stdlib modules in the group (`std::log`): their bodies are
     /// absorbed stdlib interiors, never entities of the model.
     std_modules: BTreeSet<String>,
+    /// The handlers a `role R` member names, `(locus, method)` (the
+    /// locus empty for a free fn): a difference whose base holds a role
+    /// keeps them (F.69, GH #2223).
+    handlers: BTreeSet<(String, String)>,
 }
 
 impl ResolvedGroup {
@@ -709,6 +714,27 @@ fn in_imported_world(
     }
 }
 
+/// F.69 (GH #2223): the group a difference written `program except { … }`
+/// starts from. A difference an imported application declares (its name
+/// is one the import renamed, under the alias `A`) reads `program` as
+/// that application's own declarations, the implicit `program@A` row,
+/// exactly as its clauses do (GH #2217); every other difference reads the
+/// closing entrypoint's [`PROGRAM_GROUP`]. `declared` answers whether a
+/// group row of the name exists, so a library seed's difference (no
+/// imported main, no row) keeps the built-in.
+pub(crate) fn difference_program_base(
+    group: &str,
+    import_renames: &[(Vec<String>, String)],
+    declared: impl Fn(&str) -> bool,
+) -> String {
+    import_renames
+        .iter()
+        .filter(|(segs, mangled)| segs.len() == 2 && mangled == group)
+        .map(|(segs, _)| hale_syntax::ast::imported_program_group(&segs[0]))
+        .find(|n| declared(n))
+        .unwrap_or_else(|| PROGRAM_GROUP.to_string())
+}
+
 /// Whether `g` is one of [`implicit_group_decls`]' rows rather than a
 /// group a program declared.
 fn is_implicit_decl(g: &GroupDecl) -> bool {
@@ -1089,6 +1115,7 @@ fn resolve_member(
             ));
         } else {
             rg.decl_count += sel.handlers.len();
+            rg.handlers.extend(sel.handlers.iter().cloned());
         }
         return;
     }
@@ -1317,6 +1344,10 @@ fn claims_report_inner(
     // since a base may be one.
     let mut differences: Vec<&GroupDecl> = Vec::new();
     let mut difference_names: BTreeSet<String> = BTreeSet::new();
+    // Every name declared more than once, a difference's among them: a
+    // difference's name is reserved here, before it resolves, so a
+    // second declaration of it is the duplicate it is.
+    let mut duplicated: BTreeSet<String> = BTreeSet::new();
     for g in &group_decls {
         let implicit = is_implicit_decl(g);
         if g.name.name == PROGRAM_GROUP && !implicit {
@@ -1335,13 +1366,7 @@ fn claims_report_inner(
             // Built in, or a stdlib module written inline: nothing to
             // misspell in a declaration, and an unknown module is
             // refused at the operand that names it (below).
-            let mut rg = ResolvedGroup {
-                decl_count: 0,
-                may_be_empty: false,
-                loci: BTreeSet::new(),
-                free_fns: BTreeSet::new(),
-                std_modules: BTreeSet::new(),
-            };
+            let mut rg = ResolvedGroup::default();
             if g.name.name == PROGRAM_GROUP {
                 rg.decl_count = own_decls;
             }
@@ -1360,7 +1385,8 @@ fn claims_report_inner(
             groups.insert(g.name.name.clone(), rg);
             continue;
         }
-        if groups.contains_key(&g.name.name) {
+        if groups.contains_key(&g.name.name) || difference_names.contains(&g.name.name) {
+            duplicated.insert(g.name.name.clone());
             diags.push(Diag::ty(
                 g.name.span,
                 format!(
@@ -1379,13 +1405,7 @@ fn claims_report_inner(
             differences.push(*g);
             continue;
         }
-        let mut rg = ResolvedGroup {
-            decl_count: 0,
-            may_be_empty: g.may_be_empty,
-            loci: BTreeSet::new(),
-            free_fns: BTreeSet::new(),
-            std_modules: BTreeSet::new(),
-        };
+        let mut rg = ResolvedGroup { may_be_empty: g.may_be_empty, ..Default::default() };
         let mut selector_failed = false;
         for m in &g.members {
             let before = diags.len();
@@ -1442,7 +1462,9 @@ fn claims_report_inner(
     // declaration, or a declared group whose members all are — because
     // an exclusion that removes nothing is a misspelling or a stale law,
     // and silently removing nothing would widen the group the law reads.
-    // The result is judged for vacuity like any group.
+    // Membership is judged against the base as declared, so two
+    // exclusions may share a member; the result is the base less their
+    // union, judged for vacuity like any group.
     for g in differences {
         use hale_syntax::ast::GroupBase;
         let gname = &g.name.name;
@@ -1451,56 +1473,88 @@ fn claims_report_inner(
             diags.push(Diag::ty(span, msg));
             *failed = true;
         };
-        let base: Option<(String, BTreeSet<String>, BTreeSet<String>)> = match &g.base {
-            GroupBase::Program => Some((PROGRAM_GROUP.to_string(), own_loci.clone(), own_fns.clone())),
-            GroupBase::Group(b) => match groups.get(&b.name) {
-                Some(_) if difference_names.contains(&b.name) => {
-                    refuse(
-                        b.span,
-                        format!(
-                            "group `{gname}`: its base `{}` is itself a difference. A difference \
-                             starts from `program` or a plain group; fold the two exclusion \
-                             lists into one declaration",
-                            b.name
-                        ),
-                        &mut failed,
-                        &mut diags,
-                    );
-                    None
+        let base: Option<(String, ResolvedGroup)> = match &g.base {
+            GroupBase::Program => {
+                // An imported application's difference reads `program`
+                // as its own seed's declarations (GH #2217), never the
+                // importer's.
+                let program = difference_program_base(gname, import_renames, |n| groups.contains_key(n));
+                match groups.get(&program).filter(|_| program != PROGRAM_GROUP) {
+                    Some(rg) => Some((
+                        PROGRAM_GROUP.to_string(),
+                        ResolvedGroup { loci: rg.loci.clone(), free_fns: rg.free_fns.clone(), ..Default::default() },
+                    )),
+                    None => Some((
+                        PROGRAM_GROUP.to_string(),
+                        ResolvedGroup { loci: own_loci.clone(), free_fns: own_fns.clone(), ..Default::default() },
+                    )),
                 }
-                Some(rg) if !rg.std_modules.is_empty() => {
-                    refuse(
-                        b.span,
-                        format!(
-                            "group `{gname}`: its base `{}` holds a stdlib module, whose bodies \
-                             are no declarations to subtract from",
-                            b.name
-                        ),
-                        &mut failed,
-                        &mut diags,
-                    );
-                    None
+            }
+            GroupBase::Group(b) => {
+                let shown = hale_syntax::ast::unbound_group_name(&b.name).unwrap_or(&b.name);
+                match groups.get(&b.name) {
+                    _ if difference_names.contains(&b.name) => {
+                        refuse(
+                            b.span,
+                            format!(
+                                "group `{gname}`: its base `{shown}` is itself a difference. A \
+                                 difference starts from `program` or a plain group; fold the two \
+                                 exclusion lists into one declaration"
+                            ),
+                            &mut failed,
+                            &mut diags,
+                        );
+                        None
+                    }
+                    Some(rg) if !rg.std_modules.is_empty() => {
+                        refuse(
+                            b.span,
+                            format!(
+                                "group `{gname}`: its base `{shown}` holds a stdlib module, whose \
+                                 bodies are no declarations to subtract from"
+                            ),
+                            &mut failed,
+                            &mut diags,
+                        );
+                        None
+                    }
+                    Some(rg) => {
+                        // A base selection refused (declared twice, vacuous,
+                        // a member that did not resolve) has its own error;
+                        // a difference of it is no better defined, so the
+                        // laws over it are refused too.
+                        if !group_selection.get(&b.name).is_some_and(|s| s.is_judgable()) {
+                            failed = true;
+                        }
+                        Some((
+                            shown.to_string(),
+                            ResolvedGroup {
+                                loci: rg.loci.clone(),
+                                free_fns: rg.free_fns.clone(),
+                                handlers: rg.handlers.clone(),
+                                ..Default::default()
+                            },
+                        ))
+                    }
+                    None => {
+                        let near = groups.keys().find(|n| close(n, shown));
+                        let hint = match near {
+                            Some(n) => format!(" Did you mean `{n}`?"),
+                            None => String::new(),
+                        };
+                        refuse(
+                            b.span,
+                            format!(
+                                "group `{gname}`: its base `{shown}` is not a declared group or \
+                                 `{PROGRAM_GROUP}`. Unknown names are errors, never empty sets.{hint}"
+                            ),
+                            &mut failed,
+                            &mut diags,
+                        );
+                        None
+                    }
                 }
-                Some(rg) => Some((b.name.clone(), rg.loci.clone(), rg.free_fns.clone())),
-                None => {
-                    let near = groups.keys().find(|n| close(n, &b.name));
-                    let hint = match near {
-                        Some(n) => format!(" Did you mean `{n}`?"),
-                        None => String::new(),
-                    };
-                    refuse(
-                        b.span,
-                        format!(
-                            "group `{gname}`: its base `{}` is not a declared group or \
-                             `{PROGRAM_GROUP}`. Unknown names are errors, never empty sets.{hint}",
-                            b.name
-                        ),
-                        &mut failed,
-                        &mut diags,
-                    );
-                    None
-                }
-            },
+            }
             // The parser refuses `{ … } except { … }` (the base of a
             // difference is named); kept refused here too.
             GroupBase::Members => {
@@ -1516,23 +1570,32 @@ fn claims_report_inner(
                 None
             }
         };
-        let Some((base_name, mut loci, mut free_fns)) = base else {
+        let Some((base_name, base)) = base else {
             group_selection.insert(gname.clone(), GroupSelection::SelectorFailed);
-            groups.insert(
-                gname.clone(),
-                ResolvedGroup {
-                    decl_count: 0,
-                    may_be_empty: g.may_be_empty,
-                    loci: BTreeSet::new(),
-                    free_fns: BTreeSet::new(),
-                    std_modules: BTreeSet::new(),
-                },
-            );
+            groups.entry(gname.clone()).or_insert(ResolvedGroup { may_be_empty: g.may_be_empty, ..Default::default() });
             continue;
         };
+        // What the exclusions remove, all of it a member of the base.
+        let mut removed = ResolvedGroup::default();
         for m in &g.except {
             let written = m.display();
             let single = !m.glob && !m.role && m.segments.len() == 1;
+            // An exclusion its own (imported) seed could not answer was
+            // bound to that seed at the import (`mangle`), so no importer's
+            // declaration of the name stands in for it: it is the unknown
+            // member it is where it was written.
+            if let Some(author) = m.segments.first().and_then(|s| hale_syntax::ast::unbound_group_name(&s.name)) {
+                refuse(
+                    m.span,
+                    format!(
+                        "group member `{author}` names no declared locus or fn. Unknown names \
+                         are errors, never empty sets."
+                    ),
+                    &mut failed,
+                    &mut diags,
+                );
+                continue;
+            }
             let as_group = single
                 && groups.contains_key(&m.segments[0].name)
                 && !is_implicit_group_name(&m.segments[0].name);
@@ -1577,7 +1640,7 @@ fn claims_report_inner(
                 continue;
             }
             // What the exclusion names: a group's members, or a member's.
-            let (ex_loci, ex_fns): (BTreeSet<String>, BTreeSet<String>) = if as_group {
+            let ex: ResolvedGroup = if as_group {
                 let b = &m.segments[0].name;
                 if difference_names.contains(b) {
                     refuse(
@@ -1589,6 +1652,15 @@ fn claims_report_inner(
                         &mut failed,
                         &mut diags,
                     );
+                    continue;
+                }
+                // An exclusion group whose own selection was refused (a
+                // member that did not resolve, declared twice, vacuous)
+                // has its error; what it removes is undefined, so the
+                // difference is no better defined and no law over it is
+                // judged.
+                if !group_selection.get(b).is_some_and(|s| s.is_judgable()) {
+                    failed = true;
                     continue;
                 }
                 let rg = &groups[b];
@@ -1604,28 +1676,37 @@ fn claims_report_inner(
                     );
                     continue;
                 }
-                (rg.loci.clone(), rg.free_fns.clone())
+                ResolvedGroup {
+                    loci: rg.loci.clone(),
+                    free_fns: rg.free_fns.clone(),
+                    handlers: rg.handlers.clone(),
+                    ..Default::default()
+                }
             } else {
-                let mut tmp = ResolvedGroup {
-                    decl_count: 0,
-                    may_be_empty: false,
-                    loci: BTreeSet::new(),
-                    free_fns: BTreeSet::new(),
-                    std_modules: BTreeSet::new(),
-                };
+                let mut tmp = ResolvedGroup::default();
                 let before = diags.len();
                 resolve_member(m, programs, false, &locus_names, &free_fn_names, import_renames, &mut tmp, &mut diags);
                 if diags.len() > before {
                     failed = true;
                     continue;
                 }
-                (tmp.loci, tmp.free_fns)
+                tmp
             };
-            // Every excluded declaration is one the base has.
-            let stray = ex_loci
+            // Every excluded declaration is one the base has, as declared:
+            // a member an earlier exclusion also removed still counts.
+            let stray = ex
+                .loci
                 .iter()
-                .find(|l| !loci.contains(*l))
-                .or_else(|| ex_fns.iter().find(|f| !free_fns.contains(*f)));
+                .find(|l| !base.loci.contains(*l) && !base.handlers.iter().any(|(hl, _)| hl == *l))
+                .or_else(|| {
+                    ex.free_fns
+                        .iter()
+                        .find(|f| !base.free_fns.contains(*f) && !base.handlers.contains(&(String::new(), (*f).clone())))
+                })
+                .map(String::as_str)
+                .or_else(|| {
+                    ex.handlers.iter().find(|h| !base.handlers.contains(*h)).map(|(_, m)| m.as_str())
+                });
             if let Some(stray) = stray {
                 let what = if as_group { format!("its member `{stray}` is") } else { "it is".to_string() };
                 refuse(
@@ -1640,20 +1721,26 @@ fn claims_report_inner(
                 );
                 continue;
             }
-            for l in &ex_loci {
-                loci.remove(l);
-            }
-            for f in &ex_fns {
-                free_fns.remove(f);
-            }
+            removed.loci.extend(ex.loci);
+            removed.free_fns.extend(ex.free_fns);
+            removed.handlers.extend(ex.handlers);
         }
-        let rg = ResolvedGroup {
-            decl_count: loci.len() + free_fns.len(),
-            may_be_empty: g.may_be_empty,
-            loci,
-            free_fns,
-            std_modules: BTreeSet::new(),
-        };
+        // The base less the union of the exclusions. A locus excluded
+        // takes its methods with it, a role's handlers among them, as the
+        // model's exclusion rows do; a free fn excluded is its handler
+        // row too.
+        let mut rg = base;
+        rg.loci.retain(|l| !removed.loci.contains(l));
+        rg.free_fns.retain(|f| !removed.free_fns.contains(f));
+        rg.handlers.retain(|h| {
+            !removed.handlers.contains(h)
+                && !removed.loci.contains(&h.0)
+                && !(h.0.is_empty() && removed.free_fns.contains(&h.1))
+        });
+        rg.decl_count = rg.loci.len()
+            + rg.free_fns.len()
+            + rg.handlers.iter().filter(|(l, m)| !(l.is_empty() && rg.free_fns.contains(m))).count();
+        rg.may_be_empty = g.may_be_empty;
         if !failed && rg.decl_count == 0 && !rg.may_be_empty {
             diags.push(Diag::ty(
                 g.span,
@@ -1664,7 +1751,11 @@ fn claims_report_inner(
                 ),
             ));
         }
-        let status = if failed {
+        let status = if duplicated.contains(gname) {
+            // Declared twice: the NAME is refused, whichever declaration
+            // resolved.
+            GroupSelection::Refused
+        } else if failed {
             GroupSelection::SelectorFailed
         } else if rg.decl_count == 0 {
             if rg.may_be_empty {
@@ -1676,7 +1767,7 @@ fn claims_report_inner(
             GroupSelection::Resolved
         };
         group_selection.insert(gname.clone(), status);
-        groups.insert(gname.clone(), rg);
+        groups.entry(gname.clone()).or_insert(rg);
     }
 
     // Each operand naming a stdlib module: the module must exist, and

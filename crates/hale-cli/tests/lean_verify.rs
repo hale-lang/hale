@@ -602,6 +602,97 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
 }
 
 #[test]
+fn an_imported_difference_is_stated_over_its_own_seed_s_base() {
+    // F.69 review: an importer that declares a `base` of its own must not
+    // become the base of the application's `guarded`, and the
+    // application's `program except { … }` is its own declarations, never
+    // the importer's (GH #2217). Each `groupDefs` row names the base the
+    // difference was written against.
+    let dir = scratch("imported_difference");
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::create_dir_all(dir.join("importer")).unwrap();
+    program(
+        &dir.join("app"),
+        "app.hl",
+        "fn forbidden() { println(\"x\"); }\nfn noisy() { forbidden(); }\nfn quiet() { let n = 1; }\ngroup base = { noisy, quiet };\ngroup guarded = base except { noisy };\ngroup outside = program except { forbidden, noisy, main };\ngroup sinks = { forbidden };\nmain locus App {\n    claims {\n        guarded_clean: forbid reaches(guarded, sinks);\n        outside_clean: forbid reaches(outside, sinks);\n    }\n}\nfn main() { App { }; noisy(); quiet(); }\n",
+    );
+    program(
+        &dir.join("importer"),
+        "main.hl",
+        "import \"../app\" as app;\nfn benign() { let n = 1; }\nfn quiet() { let n = 2; }\ngroup base = { benign, quiet };\nfn main() { benign(); quiet(); }\n",
+    );
+    let pkg = dir.join("pkg");
+    let importer = dir.join("importer");
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", pkg.to_str().unwrap()], &importer);
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let row = |group: &str| {
+        model
+            .lines()
+            .find(|l| l.contains(&format!("({group}) = ")))
+            .unwrap_or_else(|| panic!("no `groupDefs` row for `{group}`:\n{model}"))
+    };
+    assert!(row("app::guarded").contains("(app::base) except"), "{model}");
+    assert!(row("app::outside").contains("(app::program) except"), "{model}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", pkg.to_str().unwrap()], &importer);
+        assert_eq!(code, 0, "Lean refused the importer's package:\n{out}\n{err}");
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_role_excluded_through_a_group_beside_its_kept_locus_is_proved() {
+    // F.69 review: `mixed = { Todos, role reader }` less `readers` keeps the
+    // `Todos` locus and drops the reader's handlers. The difference's
+    // function set must leave them out though the kept locus expands to
+    // them, or `groups_defined` fails in Lean (and the claim reads a
+    // handler the author excluded).
+    let dir = scratch("kept_locus");
+    let prog = program(
+        &dir,
+        "kept.hl",
+        "role reader;\ntype Change { what: String; }\ntype Query { n: Int; }\ntopic Changed { payload: Change; }\nlocus Todos {\n    bus { publish Changed; }\n    params { n: Int = 0; }\n    fn add(q: Query) -> Int { self.n = self.n + q.n; return self.n; }\n    fn list(q: Query) -> Int { return self.n; }\n    fn stats(q: Query) -> Int { Changed <- Change { what: \"peeked\" }; return self.n; }\n}\nlocus Sink {\n    bus { subscribe Changed as on_change; }\n    params { seen: Int = 0; }\n    fn on_change(c: Change) { self.seen = self.seen + 1; }\n}\napi Todo {\n    rpc Todos::list requires: [reader];\n    rpc Todos::stats requires: [reader];\n}\ngroup mixed = { Todos, role reader };\ngroup readers = { role reader };\ngroup guarded = mixed except { readers };\ngroup writes = { Sink };\nmain locus App {\n    params { t: Todos = Todos { }; s: Sink = Sink { }; }\n    claims { c: forbid reaches(guarded, writes); }\n}\nfn main() { App { }; }\n",
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    assert!(model.contains("(guarded) = ") && model.contains("(mixed) except"), "{model}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "Lean refused the package:\n{out}\n{err}");
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn only_edges_into_a_difference_is_proved_over_its_kept_members() {
+    // F.69 review: `only edges producers -> guarded { }` where `guarded`
+    // subtracts the reader's `Inbox::receive` through `readers`, keeping
+    // the `Inbox` locus. The excluded subscriber is no edge into the
+    // destination: the claim holds, and Lean proves it.
+    let dir = scratch("only_edges_difference");
+    let prog = program(&dir, "oe.hl", "role reader;\ntype Change { what: String; }\ntype Query { n: Int; }\ntopic Changed { payload: Change; }\nlocus Producer {\n    bus { publish Changed; }\n    fn emit() { Changed <- Change { what: \"x\" }; }\n}\nlocus Inbox {\n    bus { subscribe Changed as receive; }\n    params { n: Int = 0; }\n    fn receive(c: Change) { self.n = self.n + 1; }\n    fn peek(q: Query) -> Int { return self.n; }\n}\napi Reads { rpc Inbox::receive requires: [reader]; }\ngroup producers = { Producer };\ngroup mixed = { Inbox, role reader };\ngroup readers = { role reader };\ngroup guarded = mixed except { readers };\nmain locus App {\n    params { p: Producer = Producer { }; i: Inbox = Inbox { }; }\n    claims { c: only edges producers -> guarded { }; }\n    run() { self.p.emit(); }\n}\nfn main() { App { }; }\n");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    assert!(claims.contains(".onlyEdges"), "{claims}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "Lean refused the package:\n{out}\n{err}");
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_families_pilot_emits_a_theorem_per_claim_and_lean_checks_them() {
     // `families.hl`: `require sealed`, `require attributed`, `require
     // separate_domains`, `cover topic in seed`, `forbid reaches … during`,

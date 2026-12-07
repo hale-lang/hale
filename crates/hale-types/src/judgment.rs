@@ -247,6 +247,97 @@ pub(crate) fn domain_is_judgable(
     }
 }
 
+/// A group's function-grain membership and the stdlib declarations its
+/// `std::…::*` members name, as the reachability judgment reads them.
+pub(crate) struct GroupFnSets {
+    pub(crate) fns: BTreeMap<GroupId, BTreeSet<FunctionId>>,
+    pub(crate) std: BTreeMap<GroupId, BTreeSet<&'static str>>,
+}
+
+/// Every group's function set, the one expansion the reachability
+/// judgment walks from and to and the topology artifact states
+/// (`law.groups[*].fns`): a locus member's summarized functions, every
+/// function member, less a set difference's excluded functions (F.69),
+/// plus the declarations of a stdlib module appended on demand that a
+/// `std::…::*` member names (GH #2218).
+pub(crate) fn group_fn_sets(model: &ApplicationModel) -> GroupFnSets {
+    let e = &model.entities;
+    let r = &model.relations;
+    let v1: BTreeSet<FunctionId> = model.summarized_fns().collect();
+    // Group → fn-grain projection (the evaluator's `fn_set`):
+    // member loci project through the SUMMARY universe (v1), but a
+    // member FREE fn enters unconditionally — an empty free fn with
+    // no summary row still exists as a source/sink decl (the
+    // evaluator inserts every named free fn after the summary
+    // loop; review: declaration-only free functions).
+    let mut group_fns: BTreeMap<GroupId, BTreeSet<FunctionId>> =
+        BTreeMap::new();
+    {
+        let mut by_locus: BTreeMap<u32, Vec<FunctionId>> =
+            BTreeMap::new();
+        for mo in &r.member_of {
+            by_locus.entry(mo.locus.0).or_default().push(mo.function);
+        }
+        for gm in &r.group_members {
+            let set = group_fns.entry(gm.group).or_default();
+            match gm.member {
+                EntityRef::LocusDecl(l) => {
+                    for f in by_locus.get(&l.0).into_iter().flatten() {
+                        if v1.contains(f) {
+                            set.insert(*f);
+                        }
+                    }
+                }
+                EntityRef::Function(f) => {
+                    set.insert(f);
+                }
+                _ => {}
+            }
+        }
+        for (gi, _) in e.groups.iter().enumerate() {
+            let gid = GroupId(gi as u32);
+            let set = group_fns.entry(gid).or_default();
+            // F.69: a difference's excluded functions stay out, though a
+            // kept locus member would expand to them.
+            for f in model.group_excluded_fns(gid) {
+                set.remove(&f);
+            }
+        }
+    }
+    // Group → the stdlib declarations its `std::…::*` members name:
+    // absorbed interiors, which a walk masks or stops at by
+    // `AbsorbedNode::decl`.
+    let mut group_std: BTreeMap<GroupId, BTreeSet<&'static str>> = BTreeMap::new();
+    for gs in &r.group_selectors {
+        if let hale_model::SelectorForm::StdModule { module, .. } = &gs.selector {
+            if let Some(decls) = crate::stdlib_modules::module_decls(module) {
+                let held = group_std.entry(gs.group).or_default();
+                held.extend(decls.iter().map(String::as_str));
+                // The module's own path, for the path calls into it
+                // (`crate::stdlib_modules::holds`, GH #2219).
+                held.extend(crate::stdlib_modules::module_path(module));
+            }
+        }
+    }
+    // A stdlib file appended on demand (`io_tcp_listener.hl`) is merged
+    // into the program, so its declarations are walk vertices, not
+    // absorbed interiors: a module naming them holds them as functions
+    // too, or a walk entering `std::io::tcp::Listener::accept_direct`
+    // never hits `std::io::tcp::*`, and a gate naming it never masks it
+    // (GH #2218).
+    for (gid, decls) in &group_std {
+        let set = group_fns.entry(*gid).or_default();
+        for f in &v1 {
+            let raw = &e.functions[f.index()].name;
+            let decl = raw.split_once("::").map_or(raw.as_str(), |(l, _)| l);
+            if decls.contains(decl) && crate::stdlib_modules::appended_decl(decl) {
+                set.insert(*f);
+            }
+        }
+    }
+    GroupFnSets { fns: group_fns, std: group_std }
+}
+
 pub fn judge_forbid_reaches(
     table: &ClaimIrTable,
     model: &ApplicationModel,
@@ -281,77 +372,12 @@ pub fn judge_forbid_reaches(
         }
     };
 
-    // The summary universe: only these functions are walk vertices.
-    let v1: BTreeSet<FunctionId> =
-        model.summarized_fns().collect();
-
-    // Group → fn-grain projection (the evaluator's `fn_set`):
-    // member loci project through the SUMMARY universe (v1), but a
-    // member FREE fn enters unconditionally — an empty free fn with
-    // no summary row still exists as a source/sink decl (the
-    // evaluator inserts every named free fn after the summary
-    // loop; review: declaration-only free functions).
-    let mut group_fns: BTreeMap<GroupId, BTreeSet<FunctionId>> =
-        BTreeMap::new();
-    {
-        let mut by_locus: BTreeMap<u32, Vec<FunctionId>> =
-            BTreeMap::new();
-        for mo in &r.member_of {
-            by_locus.entry(mo.locus.0).or_default().push(mo.function);
-        }
-        for gm in &r.group_members {
-            let set = group_fns.entry(gm.group).or_default();
-            match gm.member {
-                EntityRef::LocusDecl(l) => {
-                    for f in by_locus.get(&l.0).into_iter().flatten() {
-                        if v1.contains(f) {
-                            set.insert(*f);
-                        }
-                    }
-                }
-                EntityRef::Function(f) => {
-                    set.insert(f);
-                }
-                _ => {}
-            }
-        }
-        for (gi, _) in e.groups.iter().enumerate() {
-            group_fns.entry(GroupId(gi as u32)).or_default();
-        }
-    }
-    // Group → the stdlib declarations its `std::…::*` members name:
-    // absorbed interiors, which a walk masks or stops at by
-    // `AbsorbedNode::decl`.
-    let mut group_std: BTreeMap<GroupId, BTreeSet<&'static str>> = BTreeMap::new();
-    for gs in &r.group_selectors {
-        if let hale_model::SelectorForm::StdModule { module, .. } = &gs.selector {
-            if let Some(decls) = crate::stdlib_modules::module_decls(module) {
-                let held = group_std.entry(gs.group).or_default();
-                held.extend(decls.iter().map(String::as_str));
-                // The module's own path, for the path calls into it
-                // (`crate::stdlib_modules::holds`, GH #2219).
-                held.extend(crate::stdlib_modules::module_path(module));
-            }
-        }
-    }
+    // Group → fn-grain projection and the stdlib declarations each
+    // group's `std::…::*` members name: one expansion, shared with the
+    // topology artifact's `law.groups[*].fns` ([`group_fn_sets`]).
+    let GroupFnSets { fns: group_fns, std: group_std } = group_fn_sets(model);
     let no_std: BTreeSet<&'static str> = BTreeSet::new();
     let std_of = |g: GroupId| group_std.get(&g).unwrap_or(&no_std);
-    // A stdlib file appended on demand (`io_tcp_listener.hl`) is merged
-    // into the program, so its declarations are walk vertices, not
-    // absorbed interiors: a module naming them holds them as functions
-    // too, or a walk entering `std::io::tcp::Listener::accept_direct`
-    // never hits `std::io::tcp::*`, and a gate naming it never masks it
-    // (GH #2218).
-    for (gid, decls) in &group_std {
-        let set = group_fns.entry(*gid).or_default();
-        for f in &v1 {
-            let raw = &e.functions[f.index()].name;
-            let decl = raw.split_once("::").map_or(raw.as_str(), |(l, _)| l);
-            if decls.contains(decl) && crate::stdlib_modules::appended_decl(decl) {
-                set.insert(*f);
-            }
-        }
-    }
     // The evaluator iterates fn sets in FnKey order — free fns
     // (locus: None) BEFORE methods — and search halts at the first
     // hole, so seeding order is verdict-relevant.
@@ -1907,6 +1933,10 @@ pub fn judge_only_edges(
                 _ => {}
             }
         }
+        // F.69: a difference's excluded functions stay out.
+        for f in model.group_excluded_fns(g) {
+            set.remove(&f);
+        }
         let mut v: Vec<FunctionId> = set.into_iter().collect();
         v.sort_by_key(|f| fnkey_order(&e.functions[f.index()].name));
         v
@@ -2184,6 +2214,10 @@ pub fn judge_only_edges(
         let dst_fn_set: BTreeSet<FunctionId> =
             dst_fns_v.iter().copied().collect();
         let dst_loci = group_loci(dst_gid);
+        // F.69: a difference's excluded functions are out of the
+        // destination though their locus stays a member (the locus
+        // grain still reads it).
+        let dst_excluded = model.group_excluded_fns(dst_gid);
         // The grant set: first-segment topic spellings as written.
         let granted: BTreeSet<&str> = grants
             .iter()
@@ -2447,8 +2481,9 @@ pub fn judge_only_edges(
                     let Some(hl) = locus_of.get(&handler) else {
                         continue;
                     };
-                    if !dst_loci.contains(hl)
-                        && !dst_fn_set.contains(&handler)
+                    if (!dst_loci.contains(hl)
+                        && !dst_fn_set.contains(&handler))
+                        || dst_excluded.contains(&handler)
                     {
                         continue;
                     }
@@ -2515,8 +2550,9 @@ pub fn judge_only_edges(
                 // at its `send` (GH #2256): an edge into the destination
                 // when the adapter is one of its loci.
                 for send in model.analyses.bound_sends_for(pwire, main) {
-                    let in_dst = locus_of.get(&send).is_some_and(|l| dst_loci.contains(l))
-                        || dst_fn_set.contains(&send);
+                    let in_dst = (locus_of.get(&send).is_some_and(|l| dst_loci.contains(l))
+                        || dst_fn_set.contains(&send))
+                        && !dst_excluded.contains(&send);
                     if !in_dst || granted.contains(written.as_str()) {
                         continue;
                     }
@@ -3700,6 +3736,10 @@ pub fn judge_bound(
                 }
                 _ => {}
             }
+        }
+        // F.69: a difference's excluded functions stay out.
+        for f in model.group_excluded_fns(g) {
+            set.remove(&f);
         }
         set
     };

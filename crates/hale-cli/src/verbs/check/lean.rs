@@ -249,6 +249,13 @@ impl Projection {
                 _ => {}
             }
         }
+        // F.69: a difference's excluded functions stay out of its function
+        // set, though a kept locus member expands to them (`groupDefsOk`
+        // holds the set to the base's less exactly these).
+        for (g, (fns, _)) in groups.iter_mut().enumerate() {
+            let out = model.group_excluded_fns(hale_model::GroupId(g as u32));
+            fns.retain(|f| !out.contains(&hale_model::FunctionId(*f as u32)));
+        }
         for (fns, loci) in &mut groups {
             fns.sort_unstable();
             fns.dedup();

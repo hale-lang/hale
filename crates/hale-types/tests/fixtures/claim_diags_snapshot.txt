@@ -234,6 +234,15 @@ Claim [174..181] group `odd`: exclusion `helpers`: its member `other` is not a m
 --- crates/hale-types/tests/claims.rs#27 ---
 Claim [131..132] group `b`: its base `a` is itself a difference. A difference starts from `program` or a plain group; fold the two exclusion lists into one declaration
 Claim [169..176] group `c`: its base `helperz` is not a declared group or `program`. Unknown names are errors, never empty sets. Did you mean `helpers`?
+--- crates/hale-types/tests/claims.rs#29 ---
+Claim [217..230] claim `guarded_clean` violated: `guarded` reaches `sinks` — witness: `noisy` -> `forbidden`
+Claim [47..58] claim `guarded_clean`: the boundary into `sinks` is crossed by this call
+Claim [4..13] claim `guarded_clean`: the forbidden destination `forbidden` is declared here
+--- crates/hale-types/tests/claims.rs#33 ---
+Claim [122..123] group `b`: its base `a` is itself a difference. A difference starts from `program` or a plain group; fold the two exclusion lists into one declaration
+Claim [156..157] group `c`: its base `c` is itself a difference. A difference starts from `program` or a plain group; fold the two exclusion lists into one declaration
+--- crates/hale-types/tests/claims.rs#35 ---
+Claim [181..188] group member `unknown` names no declared locus or fn. Unknown names are errors, never empty sets.
 --- crates/hale-types/tests/claims_bound_adapter.rs#2 ---
 Claim [497..498] claim `c` violated: `logs` reaches `bad` — witness: `Logs::log` -> `std::log::Logger::info` -> `std::log::Logger::emit` -(publishes "log.**")-> `Out::send` -> `forbidden`
 Claim [127..138] claim `c`: the boundary into `bad` is crossed by this call

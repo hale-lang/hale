@@ -60,6 +60,17 @@ fn restamp_law(v: &mut Value) {
     ));
 }
 
+/// `v` relabelled to an older schema: a schema before 1.22 has no
+/// `fns` on a `law.groups` row, so the row layout goes back with it.
+fn as_schema(v: &Value, schema: &str) -> Value {
+    let mut old = v.clone();
+    old["schema"] = json!(schema);
+    for g in old["law"]["groups"].as_array_mut().unwrap() {
+        g.as_object_mut().unwrap().remove("fns");
+    }
+    old
+}
+
 fn refused(mut v: Value, message: &str) {
     // Exercise the deep law binding, not merely its integrity digest.
     restamp_law(&mut v);
@@ -70,7 +81,7 @@ fn refused(mut v: Value, message: &str) {
 #[test]
 fn placement_artifact_round_trips_with_both_groups() {
     let (path, v) = artifact("round_trip", SEPARATE);
-    assert_eq!(v["schema"], "1.21");
+    assert_eq!(v["schema"], "1.22");
     assert_eq!(v["adequacy"].as_object().unwrap().len(), 9);
     assert!(v["adequacy"].get("placement").is_some());
     let row = &v["law"]["rows"][0];
@@ -176,8 +187,7 @@ fn placement_requires_the_exact_schema_adequacy_account() {
     };
     refused(wrong, "adequacy.placement disagrees");
     for schema in ["1.14", "1.15", "1.16", "1.17", "1.18", "1.19"] {
-        let mut old = v.clone();
-        old["schema"] = json!(schema);
+        let mut old = as_schema(&v, schema);
         old["adequacy"].as_object_mut().unwrap().remove("placement");
         refused(old, "requires schema 1.20");
     }
@@ -200,8 +210,7 @@ fn historical_schemas_keep_their_existing_family_accounts() {
         ("1.18", &["placement"][..]),
         ("1.19", &["placement"][..]),
     ] {
-        let mut old = v.clone();
-        old["schema"] = json!(schema);
+        let mut old = as_schema(&v, schema);
         for family in removed {
             old["adequacy"].as_object_mut().unwrap().remove(*family);
         }

@@ -182,7 +182,12 @@ use crate::symbol::Bundle;
 // the main locus holds as params (`std::observe::Scrape`), each with its
 // param and a scrape's host, port and path, or an OTLP backend's
 // endpoint. Absent when the program holds none; shapes are unchanged.
-pub const TOPOLOGY_SCHEMA: &str = "1.21";
+// 1.22 (F.69, GH #2223): every `law.groups` row carries `fns`, the
+// group's function-grain membership as the reachability judgment reads
+// it (`judgment::group_fn_sets`). A 1.21 decoder refuses the row's new
+// key, and a 1.22 one requires it, so the row layout is a version
+// transition, not an additive field.
+pub const TOPOLOGY_SCHEMA: &str = "1.22";
 
 /// GH #408 Phase 0: what the rows MEAN, as distinct from their shape.
 ///
@@ -1091,25 +1096,6 @@ pub fn dump_topology_over(
     // exact pair (cross-row consistency alone cannot anchor a
     // singleton reference).
     {
-        let pair_catalog = |label: &str,
-                            mut pairs: Vec<(String, String)>|
-         -> String {
-            pairs.sort();
-            pairs.dedup();
-            format!(
-                "    \"{}\": [{}],\n",
-                label,
-                pairs
-                    .iter()
-                    .map(|(n, d)| format!(
-                        "{{\"name\": {}, \"display\": {}}}",
-                        quote(n),
-                        quote(d)
-                    ))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
         // Round 10: function-grain ANALYSIS COVERAGE — the model's
         // `analyzed` bit per function (false for `on_failure`
         // handlers). The analyzed subset
@@ -1192,15 +1178,41 @@ pub fn dump_topology_over(
                 rows.join(", ")
             ));
         }
-        out.push_str(&pair_catalog(
-            "groups",
-            vmodel
+        // Groups carry their function-grain membership as the
+        // judgment reads it (`judgment::group_fn_sets`, the judgment's own
+        // expansion, by display): the `groups` section is the AUTHORED selector list,
+        // which a reader cannot always resolve (a role's handlers,
+        // `program`, a set difference's function-level exclusions), so
+        // the claim view shows these instead.
+        {
+            let sets = crate::judgment::group_fn_sets(vmodel).fns;
+            let mut rows: Vec<String> = vmodel
                 .entities
                 .groups
                 .iter()
-                .map(|g| (g.name.clone(), g.display.clone()))
-                .collect(),
-        ));
+                .enumerate()
+                .map(|(i, g)| {
+                    let mut fns: Vec<String> = sets
+                        .get(&hale_model::GroupId(i as u32))
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .map(|f| quote(&vmodel.entities.functions[f.index()].display))
+                        .collect();
+                    fns.sort();
+                    fns.dedup();
+                    format!(
+                        "{{\"name\": {}, \"display\": {}, \"fns\": [{}]}}",
+                        quote(&g.name),
+                        quote(&g.display),
+                        fns.join(", ")
+                    )
+                })
+                .collect();
+            rows.sort();
+            rows.dedup();
+            out.push_str(&format!("    \"groups\": [{}],\n", rows.join(", ")));
+        }
         // Topics carry their wire subject too — the selector
         // binding recomputes candidate sets from these rows with
         // the SAME matching rule the lowering used

@@ -779,6 +779,34 @@ fn json_str(s: &str) -> String {
     out
 }
 
+impl ClaimIr {
+    /// Every group operand of the law, in operand order: what law
+    /// selection may have refused, so a row judged `invalid` over a
+    /// refused group can name the refusal as its explanation.
+    pub fn group_refs(&self) -> Vec<&GroupRef> {
+        fn set(s: &SetIr) -> Option<&GroupRef> {
+            match s {
+                SetIr::Group(g) => Some(g),
+                SetIr::EffectCarriers(_) => None,
+            }
+        }
+        match self {
+            ClaimIr::ForbidReaches { src, dst, avoiding, .. } => {
+                set(src).into_iter().chain(set(dst)).chain(avoiding.iter()).collect()
+            }
+            ClaimIr::OnlyEdges { src, dst, .. } => vec![src, dst],
+            ClaimIr::Bound { from, .. } => vec![from],
+            ClaimIr::RequireEndpoint { group, .. }
+            | ClaimIr::RequireSealed { group }
+            | ClaimIr::RequireNoSilentLossGroup { group }
+            | ClaimIr::Cover { group, .. }
+            | ClaimIr::RouteCoverage { group, .. } => vec![group],
+            ClaimIr::RequireSeparateDomains { left, right } => vec![left, right],
+            _ => Vec::new(),
+        }
+    }
+}
+
 impl ClaimRow {
     /// The TYPED law payload (GH #476 Change 6): one tagged JSON
     /// object per `ClaimIr` variant carrying the law's operands —
