@@ -1577,10 +1577,11 @@ at the claim. `files` carries a SHA-256 per emitted file but itself.
   `lean/HaleCore`; the package copies it, and `--check-lean` runs
   `lake` from `PATH` or `~/.elan/bin`.
 
-### The projection (LN1)
+### The projection
 
-HaleCore's `Model` states what the LN1 families read, every row a row
-of the canonical model by index:
+HaleCore's `Model` states what the certified families read, every row
+a row of the canonical model by index (an effect-class atom by its index
+in the manifest's `atoms` table, which lists each spelling once):
 
 | table | rows | from |
 |---|---|---|
@@ -1589,30 +1590,54 @@ of the canonical model by index:
 | `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | `declares_publish` rows; `subscribes` rows through the handler's locus (`member_of`) |
 | `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
 | `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |
+| `sealed` | `locus` | the loci declared `@sealed` |
+| `phaseOf` | `⟨fn, phase⟩` | `phase_of`: the hook or method phase a function's body belongs to |
+| `labels` | `⟨fn, atoms⟩` | the `labels` rows at a function: the expanded atoms it carries |
+| `attribution` | `⟨fn, classes⟩` | `Function.attribution`: the built-in classes a function directly performs an operation of |
+| `userClassed` | `fn` | `Function.carries_user_class`: an author-written user class on the function |
+| `placements` | `⟨instance, locus, domain⟩` | `realizes` joined with `placed_in`: every placed instance and its execution domain |
+| `seedTopics` | `⟨seed, topic⟩` | `declared_in`: the topics an imported seed declares |
+| `fnPublishes` | `⟨fn, topic⟩` | `publishes` rows with a resolvable topic, at function grain |
 
-The claims and their denotations (HaleCore/Claim.lean):
+The claims and their denotations (HaleCore/Claim.lean); `roots s during`
+is the source group's functions, narrowed by `phaseOf` when the claim
+says `during`:
 
 | claim | `holds` | certificate | `check` |
 |---|---|---|---|
-| `forbidReaches s d via avoid` | no function of `s` reaches a function of `d` by one or more selected steps that never enter `avoid` (`ReachPos`, an inductive path) | `closure S` | `S` holds every one-step target of `s`, is closed under steps, and misses `d` |
+| `forbidReaches s d via avoid during` | no root of `s` reaches a function of `d` by one or more selected steps that never enter `avoid` (`ReachPos`, an inductive path) | `closure S` | `S` holds every one-step target of a root, is closed under steps, and misses `d` |
+| `forbidReachesEffects s atoms via avoid during` | no root of `s` reaches a function carrying one of the atoms (`labels`) | `closure S` | as above, and no function of `S` carries an atom |
 | `onlyEdges s d grants` | every edge from `s` to `d` is a granted bus hop | — | the edges, checked |
 | `requireEndpoint p g t` | a locus of `g` is at that end of `t` | `witness l` | `l ∈ g ∧ l` at that end |
 | `count p t ⋈ n` | the distinct loci at that end of `t`, compared | `rows loci` | the enumeration equals the model's and compares |
-| `coverKeys t lo hi g` | every key in `lo..=hi` has exactly one recipient instance in `g` (`key_routing::recipients`'s rule: unfiltered, then listed, then fallback when no filter of any registration takes the key) | `recipients [(k, instance)]` | each key's one recipient is the listed one |
+| `coverKeys t lo hi g` | every key in `lo..=hi` has exactly one recipient instance in `g` (`key_routing::recipients`'s rule: unfiltered, then listed, then fallback when no filter of any registration takes the key) | — | each key's recipients, computed from the registrations, number one |
 | `noSilentLoss t` | `t`'s route neither swallows, sheds nor discards | — | the route's row |
+| `noSilentLossGroup g` | the same over every route of `g`: a topic a locus of `g` publishes or subscribes, or a function of `g` publishes (`routesOf`) | — | the routes' rows |
+| `requireSealed g` | every locus of `g` is in `sealed` | — | the group's loci |
+| `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
+| `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
+| `coverSeed s g` | every topic of seed `s` (`seedTopicsOf`) has a subscriber among `g`'s loci | `coverWitness [(topic, locus)]` | each topic's witness is in `g` and subscribes it |
 
-A certified row outside this projection — an `effects(…)`
-destination, a `during` phase, a group with a stdlib-module selector, a
-`cover keys` without `in LO..=HI` or over non-integer keys, a
-subscription with a filter the model does not resolve, and every family
-LN1 does not carry (`bound`, `@budget`, `causes`/`depends`,
-`separate_domains`, `attributed`, `sealed`, `cover topic in seed`,
-`no_silent_loss(all G)`) — is `not_emitted` with its reason. The
-emitter checks every certificate it writes as `check` will; a
-certified row the projection cannot certify (its edge set is wider
-than the judgment's) is likewise not emitted and names why, so a
-theorem is never written that the kernel would refuse for a reason
-other than a soundness bug.
+A certified row outside this projection — a group with a stdlib-module
+selector, a `cover keys` without `in LO..=HI` or over non-integer keys, a
+subscription with a filter the model does not resolve, an `effects(…)`
+destination whose walk enters a stdlib interior or a locus build (the
+judgment tests those interior vertices for the class; the projection
+states user functions only, so such a walk is not stated whole), and the
+families the projection does not carry yet (`bound`, `@budget`,
+`causes`/`depends`) — is `not_emitted` with its reason. The emitter
+checks every certificate it writes as `check` will; a certified row the
+projection cannot certify (its edge set is wider than the judgment's)
+is likewise not emitted and names why, so a theorem is never written
+that the kernel would refuse for a reason other than a soundness bug.
+
+What the denotations do not say, and the judgment does: the judgment
+walks the stdlib bodies and locus builds a function enters and judges
+them as vertices; a `forbidReaches` theorem is about the projection's
+edges, every `calls` row and every overlapping publish–subscribe pair
+of the program's own functions. The projection's fidelity to the
+derivation is what the later translation-validation phase checks; until
+then it is part of the trusted base, as the list above says.
 
 ### Outcomes
 
@@ -1634,21 +1659,33 @@ theorems is attributed to no one. The proof term is `check_sound …
 (by decide +kernel)`: the kernel evaluates `check` on the stated rows,
 and the elaborator builds no decision term of its own (which grew with
 every key and edge and reached its recursion limit at a few hundred).
-A `cover keys` certificate over 512 keys checks in about 13 s; the
-quadratic `recipients`-per-key shape is the first thing a later phase
-reshapes.
+A `cover keys` claim's certificate is the stated rows: the kernel
+computes each key's recipients from the registrations, linear in the
+keys for a bounded registration count (4096 keys over one registration
+check in about a second; the per-key recipient list the first slice
+emitted made the check quadratic, 13 s at 512 keys and the kernel's
+deterministic timeout at 4096). The cost is still the keys times the
+registrations of the topic; a topic with thousands of both is the next
+shape to reshape, and `crates/hale-cli/tests/lean_verify.rs` pins the
+4096-key build under a budget so a regression toward quadratic is
+caught.
 
-### The pilot
+### The pilots
 
 `tests/lean/pilot/pilot.hl` (eight claims over a sharded shop) and its
 committed package `pilot.lean/`; `broken.hl`, the same program with the
-gateway reaching the treasury. `crates/hale-cli/tests/lean_verify.rs`
-emits the package, holds the committed one to a fresh emission, refuses
-a hand edit through both gates, holds the broken variant to its
+gateway reaching the treasury; `families.hl` (seven claims: `require
+sealed`, `require attributed`, `require separate_domains`, `cover topic
+in seed`, `forbid reaches … during birth`, an `effects(…)` destination,
+`require no_silent_loss(all G)`) with its committed `families.lean/`;
+`wide.hl`, a 4096-key `cover keys`. `crates/hale-cli/tests/lean_verify.rs`
+emits the packages, holds the committed ones to a fresh emission,
+refuses a hand edit through both gates, holds the broken variant to its
 refusal at the `isolated` claim's line with no theorem for it, and —
-where `lake` is installed — builds the package (about two seconds) and
-refuses a forged certificate as a soundness bug at the claim. CI's
-`lean` job builds HaleCore and runs the test with the toolchain.
+where `lake` is installed — builds each package (about three seconds),
+holds the 4096-key build under its budget, and refuses a forged
+certificate as a soundness bug at the claim. CI's `lean` job builds
+HaleCore and runs the test with the toolchain.
 
 ## Fleet composition (GH #408 Phase 1)
 

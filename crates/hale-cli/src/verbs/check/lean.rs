@@ -13,12 +13,18 @@
 //! the judgment certified (`holds`), and a certificate Lean then refuses
 //! is a soundness bug this verb fails the build over.
 //!
-//! LN1 (RFC #2332) covers the reachability, endpoint, cover and
-//! `no_silent_loss` families over the projection HaleCore's `Model`
-//! states. A certified row the projection cannot carry (an effect-class
-//! destination, a `during` phase, a stdlib-module group, a non-integer
-//! key) is not emitted and is named in the manifest with its reason: it
-//! is never a theorem the kernel did not check.
+//! The projection HaleCore's `Model` states carries the reachability
+//! family (`forbid reaches` with `via`, `avoiding`, `during` and an
+//! `effects(…)` destination over user functions, `only edges`), the
+//! endpoint family (`require publishes|subscribes`, `count`), `cover
+//! keys` and `cover topic in seed`, `no_silent_loss` over a topic or a
+//! group, `require sealed`, `require attributed` and `require
+//! separate_domains` (RFC #2332, LN1 and LN2). A certified row the
+//! projection cannot carry (a stdlib-module group, a non-integer key, a
+//! `cover keys` without an interval, an `effects(…)` destination whose
+//! walk enters a stdlib interior, the `bound` and certificate families
+//! LN2 has not reached) is not emitted and is named in the manifest with
+//! its reason: it is never a theorem the kernel did not check.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -43,7 +49,12 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 ];
 
 /// `MANIFEST.json` `schema`: the layout and naming of the generated package.
-pub(crate) const PACKAGE_SCHEMA: u32 = 1;
+/// Schema 2 (LN2): the model's sealed, phase, label, attribution,
+/// placement, seed-topic and function-publish tables; `during`, the
+/// `effects(…)` destination and the sealed, attributed, separate-domains,
+/// seed-cover and group no-silent-loss claims; the `cover keys`
+/// certificate is the stated rows; the manifest's `atoms` table.
+pub(crate) const PACKAGE_SCHEMA: u32 = 2;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -105,10 +116,40 @@ struct Projection {
     opaque_topics: BTreeSet<usize>,
     /// topic → (swallow, shedding fns, discarding fns)
     routes: Vec<(usize, bool, Vec<usize>, Vec<usize>)>,
+    /// loci declared `@sealed`
+    sealed: Vec<usize>,
+    /// (fn, phase)
+    phase_of: Vec<(usize, usize)>,
+    /// the package's atom table: every effect-class spelling the model
+    /// labels a function with or a function directly performs
+    atoms: Vec<String>,
+    /// fn → expanded atoms it carries (the `labels` rows)
+    labels: Vec<(usize, Vec<usize>)>,
+    /// fn → built-in classes it directly performs (`Function.attribution`)
+    attribution: Vec<(usize, Vec<usize>)>,
+    /// fns carrying an author-written user class
+    user_classed: Vec<usize>,
+    /// (instance, locus, domain) for every placed instance
+    placements: Vec<(usize, usize, usize)>,
+    /// (seed, topic) for every topic an imported seed declares
+    seed_topics: Vec<(usize, usize)>,
+    /// (fn, topic) for every publish site with a resolvable topic
+    fn_publishes: Vec<(usize, usize)>,
+    /// fns whose body enters a stdlib interior or builds a locus: a walk
+    /// through them has vertices this projection does not state
+    enters_interior: BTreeSet<usize>,
+    /// effect class name → the atoms it expands to, as atom ids (a name
+    /// that is itself an atom maps to itself; an atom no function carries
+    /// or performs is not in the table and is dropped)
+    class_atoms: BTreeMap<String, Vec<usize>>,
     fn_display: Vec<String>,
     locus_display: Vec<String>,
     topic_display: Vec<String>,
     group_display: Vec<String>,
+    phase_display: Vec<String>,
+    seed_display: Vec<String>,
+    domain_display: Vec<String>,
+    instance_display: Vec<String>,
 }
 
 impl Projection {
@@ -247,6 +288,103 @@ impl Projection {
             discarding.dedup();
             routes.push((ti, swallow, shedding, discarding));
         }
+        // The loci declared `@sealed`.
+        let sealed: Vec<usize> = e.loci.iter().enumerate().filter(|(_, l)| l.sealed).map(|(i, _)| i).collect();
+        // fn → phase, the `during` filter's relation.
+        let mut phase_of: Vec<(usize, usize)> = r.phase_of.iter().map(|po| (po.function.index(), po.phase.index())).collect();
+        phase_of.sort_unstable();
+        phase_of.dedup();
+        // The atom table: every spelling a label or an attribution row
+        // names, sorted, so an atom's index is its rank among them.
+        let mut atom_names: BTreeSet<String> = BTreeSet::new();
+        for l in &model.labels {
+            if let EntityRef::Function(_) = l.at {
+                atom_names.insert(l.label.clone());
+            }
+        }
+        for f in &e.functions {
+            for c in &f.attribution {
+                atom_names.insert(c.clone());
+            }
+        }
+        let atoms: Vec<String> = atom_names.into_iter().collect();
+        let atom_id = |name: &str| atoms.binary_search_by(|a| a.as_str().cmp(name)).ok();
+        let mut labels_by_fn: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        for l in &model.labels {
+            if let EntityRef::Function(f) = l.at {
+                if let Some(a) = atom_id(&l.label) {
+                    labels_by_fn.entry(f.index()).or_default().insert(a);
+                }
+            }
+        }
+        let labels: Vec<(usize, Vec<usize>)> = labels_by_fn.into_iter().map(|(f, s)| (f, s.into_iter().collect())).collect();
+        let attribution: Vec<(usize, Vec<usize>)> = e
+            .functions
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !f.attribution.is_empty())
+            .map(|(i, f)| {
+                let mut cs: Vec<usize> = f.attribution.iter().filter_map(|c| atom_id(c)).collect();
+                cs.sort_unstable();
+                cs.dedup();
+                (i, cs)
+            })
+            .collect();
+        let user_classed: Vec<usize> = e.functions.iter().enumerate().filter(|(_, f)| f.carries_user_class).map(|(i, _)| i).collect();
+        // Every placed instance, by `realizes` joined with `placed_in`.
+        let mut placements: Vec<(usize, usize, usize)> = Vec::new();
+        for rz in &r.realizes {
+            if let Some(pl) = r.placed_in.iter().find(|p| p.instance == rz.instance) {
+                placements.push((rz.instance.index(), rz.decl.index(), pl.domain.index()));
+            }
+        }
+        placements.sort_unstable();
+        placements.dedup();
+        let mut seed_topics: Vec<(usize, usize)> = r
+            .declared_in
+            .iter()
+            .filter_map(|di| match di.entity {
+                EntityRef::Topic(t) => Some((di.seed.index(), t.index())),
+                _ => None,
+            })
+            .collect();
+        seed_topics.sort_unstable();
+        seed_topics.dedup();
+        let mut fn_publishes: Vec<(usize, usize)> = r
+            .publishes
+            .iter()
+            .filter_map(|p| topic_of(p.declared_topic, p.subject).map(|t| (p.function.index(), t)))
+            .collect();
+        fn_publishes.sort_unstable();
+        fn_publishes.dedup();
+        let enters_interior: BTreeSet<usize> = model
+            .analyses
+            .stdlib_absorption
+            .iter()
+            .chain(&model.analyses.constructions)
+            .map(|a| a.from.index())
+            .collect();
+        // `judge_forbid_reaches`'s `class_atoms`: a composed class is its
+        // atoms, an atomic one itself, a cyclic one nothing.
+        let mut class_atoms: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for c in &e.effect_classes {
+            let names: Vec<String> = match &c.definition {
+                hale_model::EffectClassDefinition::Composed { atoms } => atoms.clone(),
+                hale_model::EffectClassDefinition::Atomic => vec![c.name.clone()],
+                hale_model::EffectClassDefinition::InvalidCycle => Vec::new(),
+            };
+            let mut ids: Vec<usize> = names.iter().filter_map(|n| atom_id(n)).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            class_atoms.insert(c.name.clone(), ids);
+        }
+        for a in &atoms {
+            if !class_atoms.contains_key(a) {
+                if let Some(id) = atom_id(a) {
+                    class_atoms.insert(a.clone(), vec![id]);
+                }
+            }
+        }
         Projection {
             edges: edges.into_iter().collect(),
             groups,
@@ -256,11 +394,76 @@ impl Projection {
             registrations,
             opaque_topics,
             routes,
+            sealed,
+            phase_of,
+            atoms,
+            labels,
+            attribution,
+            user_classed,
+            placements,
+            seed_topics,
+            fn_publishes,
+            enters_interior,
+            class_atoms,
             fn_display: e.functions.iter().map(|f| f.display.clone()).collect(),
             locus_display: e.loci.iter().map(|l| l.display.clone()).collect(),
             topic_display: e.topics.iter().map(|t| t.display.clone()).collect(),
             group_display: e.groups.iter().map(|g| g.display.clone()).collect(),
+            phase_display: e.phases.iter().map(|p| p.name.clone()).collect(),
+            seed_display: e.seeds.iter().map(|s| s.name.clone()).collect(),
+            domain_display: e.thread_domains.iter().map(|d| d.name.clone()).collect(),
+            instance_display: e.locus_instances.iter().map(|i| i.path.clone()).collect(),
         }
+    }
+
+    /// `HaleCore.Model.roots`.
+    fn roots(&self, g: usize, during: Option<usize>) -> Vec<usize> {
+        match during {
+            None => self.group_fns(g).to_vec(),
+            Some(p) => self.group_fns(g).iter().copied().filter(|f| self.phase_of.contains(&(*f, p))).collect(),
+        }
+    }
+    /// `HaleCore.Model.carriesAny`.
+    fn carries_any(&self, f: usize, atoms: &[usize]) -> bool {
+        self.labels.iter().any(|(ff, ls)| *ff == f && ls.iter().any(|a| atoms.contains(a)))
+    }
+    /// `HaleCore.Model.routesOf`, at topic grain.
+    fn routes_of(&self, g: usize) -> Vec<usize> {
+        let loci = self.group_loci(g);
+        let fns = self.group_fns(g);
+        let mut out: Vec<usize> = Vec::new();
+        for (t, l) in self.publishers_at.iter().chain(&self.subscribers_at) {
+            if loci.contains(l) && !out.contains(t) {
+                out.push(*t);
+            }
+        }
+        for (f, t) in &self.fn_publishes {
+            if fns.contains(f) && !out.contains(t) {
+                out.push(*t);
+            }
+        }
+        out
+    }
+    /// The closure of one or more selected steps from the roots, or the
+    /// first destination it reaches: `HaleCore.closedFrom`'s `S`.
+    fn closure(&self, calls: bool, bus: bool, avoid: &[usize], roots: &[usize]) -> Vec<usize> {
+        let mut closure: BTreeSet<usize> = BTreeSet::new();
+        let mut queue: VecDeque<usize> = VecDeque::new();
+        for a in roots {
+            for b in self.step_targets(calls, bus, avoid, *a) {
+                if closure.insert(b) {
+                    queue.push_back(b);
+                }
+            }
+        }
+        while let Some(a) = queue.pop_front() {
+            for b in self.step_targets(calls, bus, avoid, a) {
+                if closure.insert(b) {
+                    queue.push_back(b);
+                }
+            }
+        }
+        closure.into_iter().collect()
     }
 
     fn group_fns(&self, g: usize) -> &[usize] {
@@ -344,51 +547,126 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
     let topic = |t: &hale_model::TopicIrRef| -> Result<usize, String> {
         Ok(t.topic.ok_or_else(|| format!("topic `{}` is unresolved", t.name.display))?.index())
     };
+    let phase = |ph: &Option<hale_model::PhaseIrRef>| -> Result<Option<usize>, String> {
+        match ph {
+            None => Ok(None),
+            Some(p) => Ok(Some(p.phase.ok_or_else(|| format!("phase `{}` is unresolved", p.name))?.index())),
+        }
+    };
+    let lean_opt = |x: Option<usize>| -> String { opt(x) };
     match law {
         ClaimIr::ForbidReaches { src, dst, via_calls, via_bus, during, avoiding } => {
-            if during.is_some() {
-                return Err("a `during <phase>` filter is not in the LN1 projection".to_string());
-            }
             let SetIr::Group(s) = src else { return Err("the source is not a group".to_string()) };
-            let d = match dst {
-                SetIr::Group(d) => group(d)?,
-                SetIr::EffectCarriers(c) => {
-                    return Err(format!("the destination `effects({})` is not in the LN1 projection", c.name));
-                }
-            };
             let s = group(s)?;
+            let during = phase(during)?;
             let avoid: Vec<usize> = match avoiding {
                 Some(g) => p.group_fns(group(g)?).to_vec(),
                 None => Vec::new(),
             };
-            // The closure: everything one or more selected steps from the source.
-            let mut closure: BTreeSet<usize> = BTreeSet::new();
-            let mut queue: VecDeque<usize> = VecDeque::new();
-            for a in p.group_fns(s) {
-                for b in p.step_targets(*via_calls, *via_bus, &avoid, *a) {
-                    if closure.insert(b) {
-                        queue.push_back(b);
+            let roots = p.roots(s, during);
+            // The closure: everything one or more selected steps from a root.
+            let closure = p.closure(*via_calls, *via_bus, &avoid, &roots);
+            match dst {
+                SetIr::Group(d) => {
+                    let d = group(d)?;
+                    if let Some(hit) = p.group_fns(d).iter().find(|b| closure.contains(b)) {
+                        return Err(format!(
+                            "the projection reaches `{}` from `{}`, which the judgment did not: the projection's edge set is wider than the judgment's here",
+                            p.fn_display[*hit], p.group_display[s]
+                        ));
                     }
+                    Ok((
+                        format!(".forbidReaches {} {} ⟨{}, {}⟩ {} {}", s, d, via_calls, via_bus, lean_list(&avoid), lean_opt(during)),
+                        format!(".closure {}", lean_list(&closure)),
+                    ))
+                }
+                SetIr::EffectCarriers(c) => {
+                    // The judgment walks into the stdlib bodies and locus
+                    // builds a function enters and tests their interior
+                    // vertices for the class; this projection states user
+                    // functions only. A walk that never enters an interior
+                    // is stated whole; one that does is not emitted.
+                    if let Some(f) = roots.iter().chain(&closure).find(|f| p.enters_interior.contains(f)) {
+                        return Err(format!(
+                            "the walk from `{}` enters a stdlib interior or a locus build at `{}`, whose vertices the projection does not state; an `effects({})` destination is judged over them",
+                            p.group_display[s], p.fn_display[*f], c.name
+                        ));
+                    }
+                    let atoms: Vec<usize> = p.class_atoms.get(&c.name).cloned().unwrap_or_default();
+                    if let Some(hit) = closure.iter().find(|b| p.carries_any(**b, &atoms)) {
+                        return Err(format!(
+                            "the projection reaches `{}`, which carries `{}`, from `{}`; the judgment did not",
+                            p.fn_display[*hit], c.name, p.group_display[s]
+                        ));
+                    }
+                    Ok((
+                        format!(".forbidReachesEffects {} {} ⟨{}, {}⟩ {} {}", s, lean_list(&atoms), via_calls, via_bus, lean_list(&avoid), lean_opt(during)),
+                        format!(".closure {}", lean_list(&closure)),
+                    ))
                 }
             }
-            while let Some(a) = queue.pop_front() {
-                for b in p.step_targets(*via_calls, *via_bus, &avoid, a) {
-                    if closure.insert(b) {
-                        queue.push_back(b);
-                    }
-                }
+        }
+        ClaimIr::RequireSealed { group: g } => {
+            let g = group(g)?;
+            if let Some(l) = p.group_loci(g).iter().find(|l| !p.sealed.contains(l)) {
+                return Err(format!("the projection finds `{}` unsealed in `{}`, which the judgment did not", p.locus_display[*l], p.group_display[g]));
             }
-            if let Some(hit) = p.group_fns(d).iter().find(|b| closure.contains(b)) {
+            Ok((format!(".requireSealed {}", g), ".none".to_string()))
+        }
+        ClaimIr::RequireAttributed { class: c } => {
+            let Some(id) = p.atoms.iter().position(|a| a == &c.name) else {
+                // No function performs or carries the class: the universal
+                // is over an empty set and the judgment held it; state it.
+                return Ok((format!(".requireAttributed {}", p.atoms.len()), ".none".to_string()));
+            };
+            if let Some((f, _)) = p.attribution.iter().find(|(f, cs)| cs.contains(&id) && !p.user_classed.contains(f)) {
+                return Err(format!("the projection finds `{}` performing `{}` with no user class, which the judgment did not", p.fn_display[*f], c.name));
+            }
+            Ok((format!(".requireAttributed {}", id), ".none".to_string()))
+        }
+        ClaimIr::RequireSeparateDomains { left, right } => {
+            let a = group(left)?;
+            let b = group(right)?;
+            let placed = |g: usize| -> Vec<(usize, usize, usize)> {
+                p.placements.iter().copied().filter(|(_, l, _)| p.group_loci(g).contains(l)).collect()
+            };
+            let (pa, pb) = (placed(a), placed(b));
+            if pa.is_empty() || pb.is_empty() {
+                return Err("a side of `separate_domains` has no placed instance in the projection; the judgment reads instances the projection does not state".to_string());
+            }
+            if let Some((x, y)) = pa.iter().find_map(|x| pb.iter().find(|y| x.2 == y.2).map(|y| (x, y))) {
                 return Err(format!(
-                    "the projection reaches `{}` from `{}`, which the judgment did not: the projection's edge set is wider than the judgment's here",
-                    p.fn_display[*hit], p.group_display[s]
+                    "the projection places `{}` and `{}` in one domain `{}`, which the judgment did not",
+                    p.instance_display[x.0], p.instance_display[y.0], p.domain_display[x.2]
                 ));
             }
-            let closure: Vec<usize> = closure.into_iter().collect();
-            Ok((
-                format!(".forbidReaches {} {} ⟨{}, {}⟩ {}", s, d, via_calls, via_bus, lean_list(&avoid)),
-                format!(".closure {}", lean_list(&closure)),
-            ))
+            Ok((format!(".separateDomains {} {}", a, b), ".none".to_string()))
+        }
+        ClaimIr::Cover { seed, group: g } => {
+            let g = group(g)?;
+            let s = seed.seed.ok_or_else(|| format!("seed `{}` is unresolved", seed.name))?.index();
+            let topics: Vec<usize> = p.seed_topics.iter().filter(|(ss, _)| *ss == s).map(|(_, t)| *t).collect();
+            let mut witnesses: Vec<(usize, usize)> = Vec::new();
+            for t in &topics {
+                let ends = p.endpoint_loci(false, *t);
+                let Some(l) = p.group_loci(g).iter().find(|l| ends.contains(l)) else {
+                    return Err(format!("no locus of `{}` subscribes `{}` in the projection, which the judgment found", p.group_display[g], p.topic_display[*t]));
+                };
+                witnesses.push((*t, *l));
+            }
+            let rendered: Vec<String> = witnesses.iter().map(|(t, l)| format!("({}, {})", t, l)).collect();
+            Ok((format!(".coverSeed {} {}", s, g), format!(".coverWitness {}", lean_list(&rendered))))
+        }
+        ClaimIr::RequireNoSilentLossGroup { group: g } => {
+            let g = group(g)?;
+            for t in p.routes_of(g) {
+                if let Some((_, swallow, shedding, discarding)) = p.routes.iter().find(|r| r.0 == t) {
+                    if *swallow || !shedding.is_empty() || !discarding.is_empty() {
+                        return Err(format!("the projection finds a lossy boundary on `{}`, a route of `{}`, which the judgment did not", p.topic_display[t], p.group_display[g]));
+                    }
+                }
+            }
+            Ok((format!(".noSilentLossGroup {}", g), ".none".to_string()))
         }
         ClaimIr::OnlyEdges { src, dst, grants } => {
             let s = group(src)?;
@@ -448,24 +726,24 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
             let g = group(g)?;
             let t = topic(t)?;
             let Some((lo, hi)) = range else {
-                return Err("a `cover keys` without `in LO..=HI` takes its keys from the publish sites, which the LN1 projection does not state".to_string());
+                return Err("a `cover keys` without `in LO..=HI` takes its keys from the publish sites, which the projection does not state".to_string());
             };
             if *lo < 0 || *hi < *lo {
                 return Err(format!("the interval `{}..={}` is not a non-negative range the projection states", lo, hi));
             }
             if p.opaque_topics.contains(&t) {
-                return Err(format!("a subscription to `{}` carries a key filter the LN1 projection cannot state", p.topic_display[t]));
+                return Err(format!("a subscription to `{}` carries a key filter the projection cannot state", p.topic_display[t]));
             }
-            let mut recipients: Vec<(u64, usize)> = Vec::new();
+            // The stated rows are the certificate: the kernel computes each
+            // key's recipients from the registrations. (A recipient list
+            // per key made the check quadratic in the keys.)
             for k in (*lo as u64)..=(*hi as u64) {
                 let rs = p.recipients(t, g, k);
                 if rs.len() != 1 {
                     return Err(format!("the projection gives key {} {} recipients in `{}`, which the judgment did not", k, rs.len(), p.group_display[g]));
                 }
-                recipients.push((k, rs[0]));
             }
-            let rendered: Vec<String> = recipients.iter().map(|(k, i)| format!("({}, {})", k, i)).collect();
-            Ok((format!(".coverKeys {} {} {} {}", t, lo, hi, g), format!(".recipients {}", lean_list(&rendered))))
+            Ok((format!(".coverKeys {} {} {} {}", t, lo, hi, g), ".none".to_string()))
         }
         ClaimIr::RequireNoSilentLossTopic { topic: t } => {
             let t = topic(t)?;
@@ -476,13 +754,18 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
             }
             Ok((format!(".noSilentLoss {}", t), ".none".to_string()))
         }
-        _ => Err("this claim family is not in the LN1 vocabulary".to_string()),
+        ClaimIr::Bound { .. } => Err("the `bound` family's site fold is not in the projection yet (RFC #2332 LN2, later PR)".to_string()),
+        ClaimIr::EffectCauses { .. } | ClaimIr::DependsSet { .. } => Err("the `causes`/`depends` witness certificates are not in the projection yet (RFC #2332 LN2, later PR)".to_string()),
+        _ => Err("this claim family is not in the certified vocabulary".to_string()),
     }
 }
 
+/// An `Option Nat` as a Lean argument: parenthesized, so it is one
+/// argument in a constructor application as well as in a structure
+/// literal.
 fn opt(t: Option<usize>) -> String {
     match t {
-        Some(t) => format!("some {}", t),
+        Some(t) => format!("(some {})", t),
         None => "none".to_string(),
     }
 }
@@ -705,6 +988,40 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     for (t, swallow, shedding, discarding) in &p.routes {
         m.push_str(&format!("    ⟨{}, {}, {}, {}⟩, -- L_topic_{} ({})\n", t, swallow, lean_list(shedding), lean_list(discarding), t, p.topic_display[*t]));
     }
+    m.push_str("  ],\n  sealed := [\n");
+    for l in &p.sealed {
+        m.push_str(&format!("    {}, -- L_locus_{} ({})\n", l, l, p.locus_display[*l]));
+    }
+    m.push_str("  ],\n  phaseOf := [\n");
+    for (f, ph) in &p.phase_of {
+        m.push_str(&format!("    ⟨{}, {}⟩, -- L_fn_{} ({}) in L_phase_{} ({})\n", f, ph, f, p.fn_display[*f], ph, p.phase_display[*ph]));
+    }
+    m.push_str("  ],\n  labels := [\n");
+    for (f, atoms) in &p.labels {
+        let names: Vec<&str> = atoms.iter().map(|a| p.atoms[*a].as_str()).collect();
+        m.push_str(&format!("    ⟨{}, {}⟩, -- L_fn_{} ({}) carries {}\n", f, lean_list(atoms), f, p.fn_display[*f], names.join(", ")));
+    }
+    m.push_str("  ],\n  attribution := [\n");
+    for (f, classes) in &p.attribution {
+        let names: Vec<&str> = classes.iter().map(|a| p.atoms[*a].as_str()).collect();
+        m.push_str(&format!("    ⟨{}, {}⟩, -- L_fn_{} ({}) performs {}\n", f, lean_list(classes), f, p.fn_display[*f], names.join(", ")));
+    }
+    m.push_str("  ],\n  userClassed := [\n");
+    for f in &p.user_classed {
+        m.push_str(&format!("    {}, -- L_fn_{} ({})\n", f, f, p.fn_display[*f]));
+    }
+    m.push_str("  ],\n  placements := [\n");
+    for (i, l, d) in &p.placements {
+        m.push_str(&format!("    ⟨{}, {}, {}⟩, -- L_instance_{} ({}) of L_locus_{} ({}) in L_domain_{} ({})\n", i, l, d, i, p.instance_display[*i], l, p.locus_display[*l], d, p.domain_display[*d]));
+    }
+    m.push_str("  ],\n  seedTopics := [\n");
+    for (s, t) in &p.seed_topics {
+        m.push_str(&format!("    ⟨{}, {}⟩, -- L_seed_{} ({}) declares L_topic_{} ({})\n", s, t, s, p.seed_display[*s], t, p.topic_display[*t]));
+    }
+    m.push_str("  ],\n  fnPublishes := [\n");
+    for (f, t) in &p.fn_publishes {
+        m.push_str(&format!("    ⟨{}, {}⟩, -- L_fn_{} ({}) publishes L_topic_{} ({})\n", f, t, f, p.fn_display[*f], t, p.topic_display[*t]));
+    }
     m.push_str("  ]\n}\n");
     files.insert("Model.lean".to_string(), m);
     // Claims.lean, Certs.lean, Proofs.lean: one definition per certified row.
@@ -755,8 +1072,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         let hex: String = d.iter().map(|b| format!("{:02x}", b)).collect();
         digests.push(format!("    {}: \"{}\"", json_str(path), hex));
     }
+    let atoms: Vec<String> = p.atoms.iter().map(|a| json_str(a)).collect();
     let manifest = format!(
-        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"toolchain\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"inputs_digest\": \"{}\",\n  \"program\": {},\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
+        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"toolchain\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"inputs_digest\": \"{}\",\n  \"program\": {},\n  \"atoms\": [{}],\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
         PACKAGE_SCHEMA,
         core_version(),
         compiler_semantics,
@@ -765,6 +1083,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         law_digest,
         inputs_digest,
         json_str(&target.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()),
+        atoms.join(", "),
         manifest_theorems.join(",\n"),
         not.join(",\n"),
         digests.join(",\n"),

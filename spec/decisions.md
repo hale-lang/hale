@@ -5402,10 +5402,15 @@ shared secret's `derive` calls.
 
 ### F.69 — Claims as theorems: a generated Lean 4 package the compiler certifies and Lean checks
 
-**Status: accepted; LN1 implemented (2026-12-06).** RFC #2332. The
-first slice carries the reachability, endpoint, cover and
-`no_silent_loss` families; the remaining families, the extended
-vocabulary and the temporal tier are its later phases.
+**Status: accepted; LN1 and the first LN2 slice implemented
+(2026-12-06).** RFC #2332. The first slice carries the reachability,
+endpoint, cover and `no_silent_loss` families; the second adds `during`,
+the `effects(…)` destination, `require sealed`, `require attributed`,
+`require separate_domains`, `cover topic in seed` and
+`no_silent_loss(all G)`, and makes the `cover keys` certificate the
+stated rows. The `bound` and `causes`/`depends` families, the lowering
+round-trip, the corpus nightly, the extended vocabulary and the
+temporal tier are its later phases.
 
 **Problem.** Every claim is judged by one evaluator over one model,
 and the artifact replays its rows — but nothing checks the evaluator.

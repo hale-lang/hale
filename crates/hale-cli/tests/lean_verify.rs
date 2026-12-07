@@ -1,11 +1,12 @@
-//! `hale verify --lean`, `--lean-check` and `--check-lean` on the pilot of
+//! `hale verify --lean`, `--lean-check` and `--check-lean` on the pilots of
 //! RFC #2332 (F.69): the generated Lean package is a fresh emission byte for
-//! byte, its committed copy under `tests/lean/pilot/pilot.lean/` is current,
-//! a hand edit is refused, the broken variant is refused at its claim's
-//! line and gets no theorem, and — where `lake` is installed — Lean
-//! checks every theorem and refuses a forged certificate as a soundness
-//! bug named at the claim. Without `lake` the Lean half says so and is
-//! skipped; the rest still holds.
+//! byte, the committed copies under `tests/lean/pilot/{pilot,families}.lean/`
+//! are current, a hand edit is refused, the broken variant is refused at
+//! its claim's line and gets no theorem, and — where `lake` is installed —
+//! Lean checks every theorem of both pilots inside a pinned budget and
+//! refuses a forged certificate as a soundness bug named at the claim.
+//! Without `lake` the Lean half says so and is skipped; the rest still
+//! holds.
 //!
 //! Its own binary (`Cargo.toml`): CI's `lean` job names it.
 
@@ -95,7 +96,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 1);
+    assert_eq!(m["schema"], 2);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line.
     for t in m["theorems"].as_array().unwrap() {
@@ -232,24 +233,89 @@ fn the_broken_variant_is_refused_at_its_claim_and_gets_no_theorem() {
 }
 
 #[test]
-fn lean_checks_a_five_hundred_key_certificate() {
+fn lean_checks_a_four_thousand_key_cover_inside_its_budget() {
     let Some(_) = lake() else {
         eprintln!("skipped: `lake` is not installed");
         return;
     };
     // `decide +kernel`: the kernel evaluates the checker; an elaborator
     // `decide` of this size reached its recursion limit, which is not a
-    // verdict and must never be reported as one.
+    // verdict and must never be reported as one. The `cover keys`
+    // certificate is the stated rows: the kernel computes each key's
+    // recipients from the registrations, linear in the keys for a
+    // bounded registration count. The recipient list per key it replaced
+    // made the check quadratic — 13 s at 512 keys, the kernel's
+    // deterministic timeout at 4096 — so this pins the shape with a
+    // budget: the whole `lake build` (HaleCore included) under 20 s.
     let dir = scratch("wide");
     let pkg = dir.join("pkg");
     let (code, out, err) = run(&["verify", "wide.hl", "--lean", pkg.to_str().unwrap()], &pilot());
     assert_eq!(code, 0, "{out}\n{err}");
     assert!(out.contains("1 theorem(s)"), "{out}");
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    assert!(certs.contains("def cert_0 : Cert := .none"), "the cover certificate is the stated rows:\n{certs}");
     let started = std::time::Instant::now();
     let (code, out, err) = run(&["verify", "wide.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
-    assert_eq!(code, 0, "Lean did not check the 512-key certificate:\n{out}\n{err}");
+    let took = started.elapsed();
+    assert_eq!(code, 0, "Lean did not check the 4096-key cover:\n{out}\n{err}");
     assert!(out.contains("Lean checked 1 theorem(s)"), "{out}");
-    eprintln!("lake build of the 512-key package took {:.1} s", started.elapsed().as_secs_f64());
+    eprintln!("lake build of the 4096-key package took {:.1} s", took.as_secs_f64());
+    assert!(took.as_secs_f64() < 20.0, "the 4096-key cover took {:.1} s; the check's shape has regressed toward quadratic", took.as_secs_f64());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const FAMILY_CLAIMS: [&str; 7] = ["confined", "purposeful", "apart", "covered", "quiet_birth", "no_secrets", "heard"];
+
+#[test]
+fn the_families_pilot_emits_a_theorem_per_claim_and_lean_checks_them() {
+    // `families.hl`: `require sealed`, `require attributed`, `require
+    // separate_domains`, `cover topic in seed`, `forbid reaches … during`,
+    // an `effects(…)` destination and `require no_silent_loss(all G)` —
+    // the LN2 families, each certified and stated as a theorem.
+    let dir = scratch("families");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "families.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    assert!(out.contains("7 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for c in FAMILY_CLAIMS {
+        assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
+    }
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
+    assert!(m["atoms"].as_array().unwrap().iter().any(|a| a == "secret_use"), "the atom table names the classes the model labels: {}", m["atoms"]);
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    for form in [".requireSealed", ".requireAttributed", ".separateDomains", ".coverSeed", ".forbidReachesEffects", ".noSilentLossGroup", "(some "] {
+        assert!(claims.contains(form), "Claims.lean lacks `{form}`:\n{claims}");
+    }
+    // Every theorem names its claim's line in the root file, not the seed's.
+    for t in m["theorems"].as_array().unwrap() {
+        assert_eq!(t["source"].as_str().unwrap(), "families.hl", "{t}");
+        assert!(t["source_line"].as_u64().unwrap() > 0, "{t}");
+    }
+    // The committed package is a fresh emission, and the gate agrees.
+    let committed = pilot().join("families.lean");
+    let fresh = files_of(&pkg);
+    let kept = files_of(&committed);
+    assert_eq!(
+        fresh.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        kept.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        "the committed package's file set differs; regenerate it with `hale verify tests/lean/pilot/families.hl --lean tests/lean/pilot/families.lean`"
+    );
+    for ((p, a), (_, b)) in fresh.iter().zip(kept.iter()) {
+        assert!(a == b, "{p} differs from the committed emission; regenerate tests/lean/pilot/families.lean");
+    }
+    let (code, out, err) = run(&["verify", "families.hl", "--lean-check", "families.lean"], &pilot());
+    assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
+    if lake().is_some() {
+        let started = std::time::Instant::now();
+        let (code, out, err) = run(&["verify", "families.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "Lean refused the families package:\n{out}\n{err}");
+        assert!(out.contains("Lean checked 7 theorem(s)"), "{out}");
+        eprintln!("lake build of the families pilot took {:.1} s", started.elapsed().as_secs_f64());
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

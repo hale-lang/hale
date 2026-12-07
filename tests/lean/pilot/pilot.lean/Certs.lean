@@ -2,7 +2,7 @@
 import HaleCore
 open HaleCore
 
-def cert_0 : Cert := .recipients [(0, 6), (1, 7), (2, 8), (3, 9)]
+def cert_0 : Cert := .none
 def cert_1 : Cert := .none
 def cert_2 : Cert := .closure [0, 3, 4]
 def cert_3 : Cert := .witness 4

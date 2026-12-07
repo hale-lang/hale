@@ -3,12 +3,16 @@ namespace HaleCore
 /-! # The model
 
 The projection of a Hale program's canonical model (spec/model.md, F.40)
-that the LN1 claim families read. Every sort is named by its row index
-in the model's own table — a function by its `functions` index, a locus
-declaration by its `loci` index, a topic by its `topics` index, a group
-by its `groups` index, an instance by its `locus_instances` index — so a
-row here is a row there, and the emitter's `-- L_<sort>_<index>` comment
-beside each number is the only place a display spelling appears.
+that the certified claim families read. Every sort is named by its row
+index in the model's own table — a function by its `functions` index, a
+locus declaration by its `loci` index, a topic by its `topics` index, a
+group by its `groups` index, an instance by its `locus_instances` index,
+a phase by its `phases` index, a seed by its `seeds` index, an execution
+domain by its `thread_domains` index — so a row here is a row there, and
+the emitter's `-- L_<sort>_<index>` comment beside each number is the
+only place a display spelling appears. An effect-class atom is named by
+its index in the package's own atom table (`MANIFEST.json` `atoms`),
+which lists the spellings once.
 
 The tables are finite lists in the model's canonical order. Nothing here
 is computed from source; the compiler derives these rows and the
@@ -24,6 +28,14 @@ abbrev Topic := Nat
 abbrev Group := Nat
 /-- An arranged instance, by its `locus_instances` index. -/
 abbrev Instance := Nat
+/-- A lifecycle phase, by its `phases` index. -/
+abbrev Phase := Nat
+/-- An imported seed, by its `seeds` index. -/
+abbrev Seed := Nat
+/-- An execution domain, by its `thread_domains` index. -/
+abbrev Domain := Nat
+/-- An effect-class atom, by its index in the package's atom table. -/
+abbrev Atom := Nat
 
 /-- The relation an edge of the reachability graph comes from: a `calls`
 row, or a bus hop a publish row and a subscribe row of one wire subject
@@ -87,6 +99,50 @@ structure Route where
   discarding : List Fn
 deriving DecidableEq, Repr
 
+/-- A function and the lifecycle phase its body belongs to (`phase_of`):
+what a `during <phase>` filter selects a root by. -/
+structure PhaseRow where
+  fn : Fn
+  phase : Phase
+deriving DecidableEq, Repr
+
+/-- The expanded effect-class atoms a function carries (the model's
+`labels` rows at the function): what `effects(<class>)` in target
+position tests a vertex against. -/
+structure LabelRow where
+  fn : Fn
+  atoms : List Atom
+deriving DecidableEq, Repr
+
+/-- The built-in classes a function DIRECTLY performs an operation of
+(`Function.attribution`): the sites `require attributed(all C)` asks a
+purpose of. -/
+structure AttributionRow where
+  fn : Fn
+  classes : List Atom
+deriving DecidableEq, Repr
+
+/-- An arranged instance of a locus and the execution domain it is
+placed in (`realizes` joined with `placed_in`). -/
+structure Placement where
+  inst : Instance
+  locus : Locus
+  domain : Domain
+deriving DecidableEq, Repr
+
+/-- A topic declared in an imported seed (`declared_in`). -/
+structure SeedTopic where
+  seed : Seed
+  topic : Topic
+deriving DecidableEq, Repr
+
+/-- A function that publishes a topic from its body (`publishes`), at
+function grain: how a free function of a group contributes a route. -/
+structure FnPublish where
+  fn : Fn
+  topic : Topic
+deriving DecidableEq, Repr
+
 /-- The model a package states. -/
 structure Model where
   edges : List Edge := []
@@ -95,6 +151,17 @@ structure Model where
   subscribersAt : List EndpointRow := []
   registrations : List Registration := []
   routes : List Route := []
+  /-- The loci declared `@sealed`. -/
+  sealed : List Locus := []
+  phaseOf : List PhaseRow := []
+  labels : List LabelRow := []
+  attribution : List AttributionRow := []
+  /-- The functions that carry an author-written user effect class
+  (`Function.carries_user_class`). -/
+  userClassed : List Fn := []
+  placements : List Placement := []
+  seedTopics : List SeedTopic := []
+  fnPublishes : List FnPublish := []
 deriving Repr
 
 namespace Model
@@ -119,6 +186,44 @@ def endpoints (m : Model) (publishers : Bool) : List EndpointRow :=
 def endpointLoci (m : Model) (publishers : Bool) (t : Topic) : List Locus :=
   (((m.endpoints publishers).filter (fun r => r.topic == t)).map (·.locus)).eraseDups
 
+/-- Whether a function's body belongs to a phase. -/
+def inPhase (m : Model) (f : Fn) (p : Phase) : Bool :=
+  m.phaseOf.any (fun r => r.fn == f && r.phase == p)
+
+/-- The roots of a reachability claim: the functions of the source
+group, narrowed to a phase when the claim says `during`. -/
+def roots (m : Model) (g : Group) (during : Option Phase) : List Fn :=
+  match during with
+  | none => m.groupFns g
+  | some p => (m.groupFns g).filter (fun f => m.inPhase f p)
+
+/-- Whether a function carries one of the atoms (`effects(<class>)`,
+the class expanded to its atoms). -/
+def carriesAny (m : Model) (f : Fn) (atoms : List Atom) : Bool :=
+  m.labels.any (fun r => r.fn == f && r.atoms.any (fun a => atoms.contains a))
+
+/-- The topics declared in a seed, in table order. -/
+def seedTopicsOf (m : Model) (s : Seed) : List Topic :=
+  ((m.seedTopics.filter (fun r => r.seed == s)).map (·.topic)).eraseDups
+
+/-- The routes of a group: every topic a locus of the group publishes
+or subscribes, and every topic a function of the group publishes
+(`route_loss::group_routes`, at topic grain). -/
+def routesOf (m : Model) (g : Group) : List Topic :=
+  let loci := m.groupLoci g
+  let fns := m.groupFns g
+  let atLoci := (m.publishersAt ++ m.subscribersAt).filter (fun r => loci.contains r.locus)
+  let byFn := m.fnPublishes.filter (fun r => fns.contains r.fn)
+  (atLoci.map (·.topic) ++ byFn.map (·.topic)).eraseDups
+
+/-- The placed instances of a group's loci. -/
+def placedOf (m : Model) (g : Group) : List Placement :=
+  m.placements.filter (fun p => (m.groupLoci g).contains p.locus)
+
 end Model
+
+/-- A route that loses nothing silently. -/
+def Route.lossless (r : Route) : Bool :=
+  !r.swallow && r.shedding.isEmpty && r.discarding.isEmpty
 
 end HaleCore

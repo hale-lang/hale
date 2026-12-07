@@ -4,8 +4,8 @@ namespace HaleCore
 
 /-! # Claims and what they mean
 
-The LN1 claim vocabulary as an inductive syntax, and its denotation
-`Claim.holds : Model → Claim → Prop`. The denotation is the
+The certified claim vocabulary as an inductive syntax, and its
+denotation `Claim.holds : Model → Claim → Prop`. The denotation is the
 specification: `check_sound` (HaleCore.Check) says a certificate the
 checker accepts implies it. Every quantifier ranges over a finite list of
 the model, so each proposition is about rows the package states. -/
@@ -51,10 +51,15 @@ deriving DecidableEq, Repr
 compiler lowers a law row to one of these (or to nothing, when the row
 is not certified). -/
 inductive Claim where
-  /-- `forbid reaches(SRC, DST) [via { … }] [avoiding G]`: no path of one
-  or more selected edges from a function of `src` to a function of `dst`
-  that steps into a function of `avoiding`. -/
-  | forbidReaches (src dst : Group) (via : Via) (avoiding : List Fn)
+  /-- `forbid reaches(SRC, DST) [via { … }] [during P] [avoiding G]`: no path
+  of one or more selected edges from a root of `src` (its functions, in
+  phase `during` when one is named) to a function of `dst` that steps
+  into a function of `avoiding`. -/
+  | forbidReaches (src dst : Group) (via : Via) (avoiding : List Fn) (during : Option Phase)
+  /-- `forbid reaches(SRC, effects(C)) [via { … }] [during P] [avoiding G]`:
+  no such path from a root of `src` to a function carrying one of the
+  class's atoms. -/
+  | forbidReachesEffects (src : Group) (atoms : List Atom) (via : Via) (avoiding : List Fn) (during : Option Phase)
   /-- `only edges A -> B { … }`: every edge from a function of `src` to a
   function of `dst` is one of the grants. -/
   | onlyEdges (src dst : Group) (grants : List Grant)
@@ -70,6 +75,22 @@ inductive Claim where
   /-- `require no_silent_loss(topic T)`: no boundary on the topic's route
   loses a message without telling someone. -/
   | noSilentLoss (topic : Topic)
+  /-- `require no_silent_loss(all G)`: the same over every route a member
+  of the group publishes or subscribes. -/
+  | noSilentLossGroup (group : Group)
+  /-- `require sealed(all G)`: every locus of the group is declared
+  `@sealed`. -/
+  | requireSealed (group : Group)
+  /-- `require attributed(all C)`: every function that directly performs
+  an operation of the built-in class carries a user-declared class. -/
+  | requireAttributed (cls : Atom)
+  /-- `require separate_domains(all A, all B)`: no placed instance of a
+  locus of `a` shares an execution domain with a placed instance of a
+  locus of `b`. -/
+  | separateDomains (a b : Group)
+  /-- `cover topic in seed(a): subscribed_by(some G)`: every topic the
+  seed declares has a subscriber among the group's loci. -/
+  | coverSeed (seed : Seed) (group : Group)
 deriving DecidableEq, Repr
 
 /-- One step of the reachability graph: a selected edge from `a` to `b`
@@ -115,8 +136,10 @@ def keysIn (lo hi : Nat) : List Nat := List.range' lo (hi + 1 - lo)
 
 /-- What a claim says about a model. -/
 def Claim.holds (m : Model) : Claim → Prop
-  | .forbidReaches s d v av =>
-      ∀ a ∈ m.groupFns s, ∀ b ∈ m.groupFns d, ¬ ReachPos m v av a b
+  | .forbidReaches s d v av during =>
+      ∀ a ∈ m.roots s during, ∀ b ∈ m.groupFns d, ¬ ReachPos m v av a b
+  | .forbidReachesEffects s atoms v av during =>
+      ∀ a ∈ m.roots s during, ∀ b, m.carriesAny b atoms = true → ¬ ReachPos m v av a b
   | .onlyEdges s d grants =>
       ∀ e ∈ m.edges, e.src ∈ m.groupFns s → e.dst ∈ m.groupFns d →
         (⟨e.kind, e.topic⟩ : Grant) ∈ grants
@@ -127,7 +150,16 @@ def Claim.holds (m : Model) : Claim → Prop
   | .coverKeys t lo hi g =>
       ∀ k ∈ keysIn lo hi, (m.recipients t g k).length = 1
   | .noSilentLoss t =>
-      ∀ r ∈ m.routes, r.topic = t →
-        r.swallow = false ∧ r.shedding = [] ∧ r.discarding = []
+      ∀ r ∈ m.routes, r.topic = t → r.lossless = true
+  | .noSilentLossGroup g =>
+      ∀ t ∈ m.routesOf g, ∀ r ∈ m.routes, r.topic = t → r.lossless = true
+  | .requireSealed g =>
+      ∀ l ∈ m.groupLoci g, l ∈ m.sealed
+  | .requireAttributed c =>
+      ∀ r ∈ m.attribution, c ∈ r.classes → r.fn ∈ m.userClassed
+  | .separateDomains a b =>
+      ∀ p ∈ m.placedOf a, ∀ q ∈ m.placedOf b, p.domain ≠ q.domain
+  | .coverSeed s g =>
+      ∀ t ∈ m.seedTopicsOf s, ∃ l ∈ m.groupLoci g, l ∈ m.endpointLoci false t
 
 end HaleCore

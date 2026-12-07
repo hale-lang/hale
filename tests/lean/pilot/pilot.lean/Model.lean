@@ -8,9 +8,9 @@ def model : Model := {
     ⟨.calls, 1, 6, none⟩, -- L_fn_1 (Auditor::reconcile) → L_fn_6 (Treasury::deposit)
     ⟨.calls, 5, 1, none⟩, -- L_fn_5 (Shop::run) → L_fn_1 (Auditor::reconcile)
     ⟨.calls, 5, 2, none⟩, -- L_fn_5 (Shop::run) → L_fn_2 (Gateway::place)
-    ⟨.bus, 2, 4, some 1⟩, -- L_fn_2 (Gateway::place) → L_fn_4 (Shard::on_order)
-    ⟨.bus, 3, 0, some 2⟩, -- L_fn_3 (Ledger::on_note) → L_fn_0 (Archive::on_receipt)
-    ⟨.bus, 4, 3, some 0⟩, -- L_fn_4 (Shard::on_order) → L_fn_3 (Ledger::on_note)
+    ⟨.bus, 2, 4, (some 1)⟩, -- L_fn_2 (Gateway::place) → L_fn_4 (Shard::on_order)
+    ⟨.bus, 3, 0, (some 2)⟩, -- L_fn_3 (Ledger::on_note) → L_fn_0 (Archive::on_receipt)
+    ⟨.bus, 4, 3, (some 0)⟩, -- L_fn_4 (Shard::on_order) → L_fn_3 (Ledger::on_note)
   ],
   groups := [
     ⟨0, [2], [2]⟩, -- L_group_0 (gateway)
@@ -38,5 +38,45 @@ def model : Model := {
     ⟨0, false, [], []⟩, -- L_topic_0 (Audit)
     ⟨1, false, [], []⟩, -- L_topic_1 (Orders)
     ⟨2, false, [], []⟩, -- L_topic_2 (Receipts)
+  ],
+  sealed := [
+  ],
+  phaseOf := [
+    ⟨0, 3⟩, -- L_fn_0 (Archive::on_receipt) in L_phase_3 (on_receipt)
+    ⟨1, 5⟩, -- L_fn_1 (Auditor::reconcile) in L_phase_5 (reconcile)
+    ⟨2, 4⟩, -- L_fn_2 (Gateway::place) in L_phase_4 (place)
+    ⟨3, 1⟩, -- L_fn_3 (Ledger::on_note) in L_phase_1 (on_note)
+    ⟨4, 2⟩, -- L_fn_4 (Shard::on_order) in L_phase_2 (on_order)
+    ⟨5, 6⟩, -- L_fn_5 (Shop::run) in L_phase_6 (run)
+    ⟨6, 0⟩, -- L_fn_6 (Treasury::deposit) in L_phase_0 (deposit)
+  ],
+  labels := [
+  ],
+  attribution := [
+    ⟨2, [0, 1]⟩, -- L_fn_2 (Gateway::place) performs alloc, publish
+    ⟨3, [0, 1]⟩, -- L_fn_3 (Ledger::on_note) performs alloc, publish
+    ⟨4, [0, 1]⟩, -- L_fn_4 (Shard::on_order) performs alloc, publish
+    ⟨7, [0]⟩, -- L_fn_7 (main) performs alloc
+  ],
+  userClassed := [
+  ],
+  placements := [
+    ⟨0, 5, 0⟩, -- L_instance_0 (Shop) of L_locus_5 (Shop) in L_domain_0 (main)
+    ⟨1, 0, 0⟩, -- L_instance_1 (Shop.archive) of L_locus_0 (Archive) in L_domain_0 (main)
+    ⟨2, 1, 0⟩, -- L_instance_2 (Shop.auditor) of L_locus_1 (Auditor) in L_domain_0 (main)
+    ⟨3, 6, 0⟩, -- L_instance_3 (Shop.auditor.vault) of L_locus_6 (Treasury) in L_domain_0 (main)
+    ⟨4, 2, 0⟩, -- L_instance_4 (Shop.gw) of L_locus_2 (Gateway) in L_domain_0 (main)
+    ⟨5, 3, 0⟩, -- L_instance_5 (Shop.ledger) of L_locus_3 (Ledger) in L_domain_0 (main)
+    ⟨6, 4, 1⟩, -- L_instance_6 (Shop.shard[0]) of L_locus_4 (Shard) in L_domain_1 (pinned:Shop.shard[0])
+    ⟨7, 4, 2⟩, -- L_instance_7 (Shop.shard[1]) of L_locus_4 (Shard) in L_domain_2 (pinned:Shop.shard[1])
+    ⟨8, 4, 3⟩, -- L_instance_8 (Shop.shard[2]) of L_locus_4 (Shard) in L_domain_3 (pinned:Shop.shard[2])
+    ⟨9, 4, 4⟩, -- L_instance_9 (Shop.shard[3]) of L_locus_4 (Shard) in L_domain_4 (pinned:Shop.shard[3])
+  ],
+  seedTopics := [
+  ],
+  fnPublishes := [
+    ⟨2, 1⟩, -- L_fn_2 (Gateway::place) publishes L_topic_1 (Orders)
+    ⟨3, 2⟩, -- L_fn_3 (Ledger::on_note) publishes L_topic_2 (Receipts)
+    ⟨4, 0⟩, -- L_fn_4 (Shard::on_order) publishes L_topic_0 (Audit)
   ]
 }

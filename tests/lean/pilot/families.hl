@@ -1,0 +1,87 @@
+// The second pilot of `hale verify --lean` (RFC #2332, LN2): the claim
+// families the first pilot does not declare, each certified by the
+// compiler and re-checked by Lean. `crates/hale-cli/tests/lean_verify.rs`
+// emits this program's package and holds every claim below to a theorem.
+import "./lib" as feed;
+
+// A user effect class: the purpose a classified operation names.
+effect audit;
+
+type Note { v: Int = 0; }
+topic Signed { payload: Note; subject: "fam.signed"; }
+
+// Sealed: the key is readable only from inside.
+@sealed locus Vault {
+    params { key: Int = 7; }
+    @effects(is: { secret_use })
+    fn sign(v: Int) -> Int { return v + self.key; }
+}
+
+// Listens to the seed's topics; its birth touches nothing outside.
+locus Clock {
+    params { t: Int = 0; }
+    bus { subscribe feed::Tick as on_tick; }
+    birth() { self.t = 1; }
+    fn on_tick(k: feed::TickMsg) { self.t = k.n; }
+}
+
+locus Pulse {
+    params { b: Int = 0; }
+    bus { subscribe feed::Beat as on_beat; }
+    fn on_beat(k: feed::BeatMsg) { self.b = k.n; }
+}
+
+// The one publisher, and it names a purpose for publishing.
+locus Signer {
+    params { vault: Vault = Vault { }; sent: Int = 0; }
+    bus { publish Signed; publish feed::Tick; publish feed::Beat; }
+    @effects(is: { audit })
+    fn emit(v: Int) {
+        Signed <- Note { v: self.vault.sign(v) };
+        feed::Tick <- feed::TickMsg { n: v };
+        feed::Beat <- feed::BeatMsg { n: v };
+        self.sent = self.sent + 1;
+    }
+}
+
+locus Archive {
+    params { last: Int = 0; }
+    bus { subscribe Signed as on_signed; }
+    fn on_signed(n: Note) { self.last = n.v; }
+}
+
+group vaults = { Vault };
+group clocks = { Clock };
+group pulses = { Pulse };
+group listeners = { Clock, Pulse };
+group signers = { Signer };
+
+main locus Families {
+    params {
+        vault: Vault = Vault { };
+        clock: Clock = Clock { };
+        pulse: Pulse = Pulse { };
+        signer: Signer = Signer { };
+        archive: Archive = Archive { };
+    }
+    placement { clock: cooperative(pool = ticks); pulse: cooperative(pool = beats); }
+    claims {
+        // Every locus of the group is declared @sealed.
+        confined: require sealed(all vaults);
+        // Every function that publishes names a purpose.
+        purposeful: require attributed(all publish);
+        // The clocks and the pulses never share an execution domain.
+        apart: require separate_domains(all clocks, all pulses);
+        // Every topic the seed declares has a listener.
+        covered: cover topic in seed(feed): subscribed_by(some listeners);
+        // Nothing a clock does while being born reaches the vault.
+        quiet_birth: forbid reaches(clocks, vaults) during birth;
+        // No path from a clock to an operation on the secret.
+        no_secrets: forbid reaches(clocks, effects(secret_use));
+        // No route of the listeners loses a message silently.
+        heard: require no_silent_loss(all listeners);
+    }
+    run() { self.signer.emit(3); }
+}
+
+fn main() { Families { }; }
