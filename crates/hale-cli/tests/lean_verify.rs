@@ -144,6 +144,29 @@ fn the_gates_locate_claims_from_any_working_directory() {
 }
 
 #[test]
+fn claims_are_located_in_their_own_file_when_an_import_shares_its_name() {
+    // `shop/shop.hl` imports `shop/lib/shop.hl`. Each theorem row names the
+    // root file and the line the claim is on there; a path-suffix lookup
+    // took the library and put every claim at its line 2.
+    let dir = scratch("samename");
+    let pkg = dir.join("pkg");
+    let shop = pilot().join("shop");
+    let (code, out, err) = run(&["verify", "shop.hl", "--lean", pkg.to_str().unwrap()], &shop);
+    assert_eq!(code, 0, "{out}\n{err}");
+    let source = std::fs::read_to_string(shop.join("shop.hl")).unwrap();
+    let m = manifest(&pkg);
+    let rows = m["theorems"].as_array().unwrap();
+    assert_eq!(rows.len(), 8, "{}", m["theorems"]);
+    for t in rows {
+        let name = t["name"].as_str().unwrap();
+        let expected = source.lines().position(|l| l.trim_start().starts_with(&format!("{name}:"))).unwrap() + 1;
+        assert_eq!(t["source"].as_str().unwrap(), "shop.hl", "{t}");
+        assert_eq!(t["source_line"].as_u64().unwrap(), expected as u64, "`{name}` is located on the wrong line: {t}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_package_of_another_program_is_refused() {
     // A package states a judgment of ONE program. Emitted from the pilot,
     // then checked as the broken variant (a different law digest and

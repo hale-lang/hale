@@ -1,0 +1,5 @@
+// The library half of ../shop.hl, named like it on purpose: a claim
+// located by path suffix would land here.
+type Note { amount: Int = 0; }
+
+fn note(amount: Int) -> Note { return Note { amount: amount }; }

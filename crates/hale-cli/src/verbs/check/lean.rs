@@ -511,18 +511,27 @@ pub(crate) struct Emission {
 }
 
 /// `(line, column)` of a byte offset in a source file, 1-based, from the
-/// text the snapshot loaded: the artifact names a file relative to the
-/// checked target's root, so the file is the loaded path with that
-/// suffix, never a path opened against the working directory (which
-/// made the same program locate at `0:0` from another directory and
-/// fail its own `--lean-check`). `(0, 0)` only when the snapshot holds
-/// no such file.
-fn locate(snap: &Snapshot, rel: &str, start: u32) -> (u32, u32) {
-    let wanted = rel.replace('\\', "/");
-    let text = snap.sources().iter().find_map(|(path, text)| {
-        let p = path.to_string_lossy().replace('\\', "/");
-        (p == wanted || p.ends_with(&format!("/{}", wanted))).then_some(text.as_bytes())
-    });
+/// text the snapshot loaded. The artifact's `sources` table names each
+/// file by its root-relative path AND the FNV-1a/64 digest of its bytes;
+/// the file is the loaded text with that digest, which is the file's
+/// identity. Neither a path opened against the working directory (which
+/// located every claim at `0:0` from another directory) nor a path
+/// suffix (which took a root `shop.hl` for an imported `lib/shop.hl`)
+/// can name the wrong file. `(0, 0)` only when the artifact names no
+/// such source or the snapshot holds no text with its digest.
+fn locate(snap: &Snapshot, sources: &serde_json::Value, rel: &str, start: u32) -> (u32, u32) {
+    let digest = sources
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|s| s.get("path").and_then(|p| p.as_str()) == Some(rel))
+        .and_then(|s| s.get("digest").and_then(|d| d.as_str()));
+    let Some(digest) = digest else { return (0, 0) };
+    let text = snap
+        .sources()
+        .values()
+        .find(|text| format!("{:016x}", hale_graph::identity::fnv64(text.as_bytes())) == digest)
+        .map(|t| t.as_bytes());
     let Some(text) = text else { return (0, 0) };
     let upto = &text[..(start as usize).min(text.len())];
     let line = upto.iter().filter(|b| **b == b'\n').count() as u32 + 1;
@@ -584,6 +593,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     let shape_hash = format!("{:016x}", hale_types::topology_projection::project_shape_hash(model));
     let law_digest = identity("law_digest");
     let inputs_digest = identity("inputs_digest");
+    // The source-file table: each file's root-relative path and the digest
+    // of its bytes, which `locate` joins a law row's `file` to.
+    let artifact_sources = doc.get("sources").cloned().unwrap_or(serde_json::Value::Null);
     // The judged law rows, as the artifact states them: `dump_topology_over`
     // lowered, judged and rendered them once, and this package states that
     // judgment, never a second one. The lowered table is read again only
@@ -712,7 +724,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         let line = proofs_header_lines + 1 + i;
         let (src, start, end, l, col) = match &t.provenance {
             Some((path, s, e)) => {
-                let (l, col) = locate(snap, path, *s);
+                let (l, col) = locate(snap, &artifact_sources, path, *s);
                 (json_str(path), *s, *e, l, col)
             }
             None => ("null".to_string(), 0, 0, 0, 0),
