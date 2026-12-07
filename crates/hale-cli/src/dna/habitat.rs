@@ -5651,6 +5651,8 @@ mod tests {
         assert!(super::organism_face_line("0a1b2c3d4e5f", Some(&unnamed), Some("https://127.0.0.1:7452"), Some("Up".into())).ends_with("https://127.0.0.1:7452/organisms/0a1b2c3d4e5f/face?key=0a1b2c3d4e5f"));
         assert_eq!(super::organism_face_line("0a1b2c3d4e5f", Some(&graft), Some("https://127.0.0.1:7452"), None), "face    face-0a1b2c3d4e5f down: `hale habitat apply` (or `up`) starts it");
         assert_eq!(super::hand_in_path("my org", "9f8e7d6c5b4a"), "/organisms/my%20org/face?key=9f8e7d6c5b4a");
+        // as std::url::encode writes it, which the head's route decodes once
+        assert_eq!(super::hand_in_path("shop+floor", "7777dddd8888"), "/organisms/shop%2Bfloor/face?key=7777dddd8888");
     }
 
     use super::building;

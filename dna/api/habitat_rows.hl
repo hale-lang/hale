@@ -756,7 +756,7 @@ fn habitat_uis(root: String, limit: Int) -> UiRows {
             UiAt {
                 url: dna::head_url_now(std::json::find_string_field(e.body, "face")),
                 hand_in: if face_kept(j, allocated, key) {
-                    "/organisms/" + dna::url_encode(organism) + "/face?key=" + key
+                    "/organisms/" + std::url::encode(organism) + "/face?key=" + key
                 } else {
                     ""
                 },

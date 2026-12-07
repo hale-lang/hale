@@ -307,6 +307,24 @@ fn organism_face_by_key(j: dna::Journal, name: String, key: String) -> String {
     return key + "\t" + dna::head_url_now(std::json::find_string_field(e.body, "face"));
 }
 
+// The organism a hand-in path names, its `<name>` segment as the link
+// wrote it (`std::url::encode`, as `Commands::uis` and `hale habitat status`
+// spell it) decoded once: `shop%2Bfloor` is `shop+floor`, and `50%2525` is
+// `50%25`. "" for a name no graft can carry: empty, `.` or `..`, or one
+// holding a `/`, a `\` or a control byte once decoded, so an escape never
+// reaches outside the route.
+fn hand_in_name(segment: String) -> String {
+    let name = std::url::decode(segment);
+    if len(name) == 0 || name == "." || name == ".." { return ""; }
+    let mut i = 0;
+    while i < len(name) {
+        let c = std::str::byte_at_unchecked(name, i);
+        if c < 32 || c == 127 || c == 47 || c == 92 { return ""; }
+        i = i + 1;
+    }
+    return name;
+}
+
 // The key a hand-in link names (`key=<key>`, its whole query): a graft's
 // key, lowercase hex of at most 64; "" for any other query.
 fn hand_in_key(raw_query: String) -> String {

@@ -96,6 +96,32 @@ fn main() {
         "a removed graft",
     );
 
+    // ---- a name a path escapes: the segment the link writes, decoded once
+    let plus = dna::MemJournal { };
+    graft(plus, "7777dddd8888", "shop+floor", "http://habitat.example:10600");
+    std::test::assert_eq_str(
+        std::url::encode("shop+floor"),
+        "shop%2Bfloor",
+        "the UIs row and status write `+` escaped",
+    );
+    std::test::assert_eq_str(
+        api::organism_face_by_key(plus, api::hand_in_name("shop%2Bfloor"), "7777dddd8888"),
+        "7777dddd8888\thttp://habitat.example:10600",
+        "the generated path's segment finds the graft named `shop+floor`",
+    );
+    std::test::assert_eq_str(
+        api::organism_face_by_key(plus, api::hand_in_name("shop+floor"), "7777dddd8888"),
+        "7777dddd8888\thttp://habitat.example:10600",
+        "and a `+` sent raw is the same `+`",
+    );
+    std::test::assert_eq_str(api::hand_in_name("50%2525"), "50%25", "decoded once, never twice");
+    std::test::assert_eq_str(api::hand_in_name("a%2Fb"), "", "an escaped `/` is refused");
+    std::test::assert_eq_str(api::hand_in_name("%2E%2E"), "", "an escaped `..`");
+    std::test::assert_eq_str(api::hand_in_name("."), "", "a `.`");
+    std::test::assert_eq_str(api::hand_in_name("a%5Cb"), "", "an escaped `\\`");
+    std::test::assert_eq_str(api::hand_in_name("a%0Ab"), "", "an escaped newline");
+    std::test::assert_eq_str(api::hand_in_name(""), "", "no name");
+
     // ---- the key a hand-in link names
     std::test::assert_eq_str(api::hand_in_key("key=3333bbbb4444"), "3333bbbb4444", "a key");
     std::test::assert_eq_str(api::hand_in_key(""), "", "no query");

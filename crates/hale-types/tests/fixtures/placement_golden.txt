@@ -14004,6 +14004,7 @@ dynamic	__StdJsonBuilder	on main	in tests
 shared	__StdJsonBuilder@main3	__StdJsonBuilder #6efd4260
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	__lib_dna__core___journal__MemJournal@main2	__lib_dna__core___journal__MemJournal #63b83e2f
+shared	__lib_dna__core___journal__MemJournal@main4	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/organization_habitat_test.hl

@@ -780,8 +780,10 @@ locus Head {
                 false,
             );
         }
-        let name = path[11..(len(path) - 5)];
-        if len(name) == 0 || name == ".." || ui::clean(name) != name {
+        // the segment as the link wrote it (`std::url::encode`), decoded
+        // once: `shop%2Bfloor` is the organism `shop+floor`
+        let name = api::hand_in_name(path[11..(len(path) - 5)]);
+        if len(name) == 0 || ui::clean(name) != name {
             return self.error(404, "organism_unknown", "no organism is named so", false);
         }
         let ctx = context_of(self.cfg);
