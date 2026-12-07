@@ -1,4 +1,5 @@
 import { test, expect } from './harness.mjs';
+import { waitScale } from './environment.mjs';
 
 // Knowledge is the largest read and no other screen waits for it (GH #2297):
 // the chart, the board and Hats draw from their own reads while it is still
@@ -236,9 +237,9 @@ test.describe('a saturated organization\'s knowledge', () => {
   test.setTimeout(120_000);
 
   // 2 s on a quiet machine, widened by the wait scale the DNA fixtures use
-  // (`dna::wait_scale()`, HALE_DNA_WAIT_SCALE, default 1, never below 1): a
-  // shared CI runner answered the same read in 3-4 s (GH #2330)
-  const scale = Math.max(1, Number.parseInt(process.env.HALE_DNA_WAIT_SCALE ?? '1', 10) || 1);
+  // (`dna::wait_scale()`, HALE_DNA_WAIT_SCALE): a shared CI runner answered
+  // the same read in 3-4 s (GH #2330)
+  const scale = waitScale();
   const budget = 2_000 * scale;
 
   test('lists its knowledge within 2 s of asking, before any other read', async ({ page, service }) => {
@@ -260,4 +261,12 @@ test.describe('a saturated organization\'s knowledge', () => {
     expect(took, `the Knowledge screen drew ${took} ms after asking (the head answered in ${Math.round(answered - asked)} ms; budget ${budget} ms, wait scale ${scale})`).toBeLessThan(budget);
     await expect(list.getByRole('link', { name: /^Knowledge 299\b/ })).toBeVisible();
   });
+});
+
+// The budget's multiplier reads HALE_DNA_WAIT_SCALE as `dna::wait_scale()`
+// does, so a malformed value cannot widen it (GH #2330): `3s` is 1, as
+// Hale's parse_int refuses it, not the 3 a prefix parse would take.
+test('the wait scale reads like dna::wait_scale', () => {
+  const cases = [[undefined, 1], ['', 1], ['3', 3], ['3\n', 3], [' 3', 3], ['+3', 3], ['03', 3], ['3s', 1], ['x', 1], ['0', 1], ['-2', 1], ['1.5', 1]];
+  for (const [raw, want] of cases) expect(waitScale(raw), JSON.stringify(raw)).toBe(want);
 });
