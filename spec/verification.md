@@ -1603,7 +1603,7 @@ in the manifest's `atoms` table, which lists each spelling once):
 
 | table | rows | from |
 |---|---|---|
-| `edges` | `⟨kind, src fn, dst fn, topic?⟩` | every `calls` row at set grain; a `bus` hop for each publish row and subscribe row whose subjects can overlap, carrying the publish's declared topic |
+| `edges` | `⟨kind, src fn, dst fn, topic?⟩` | every `calls` row at set grain; a `bus` hop for each publish row and subscribe row whose subjects can overlap, carrying the publish's declared topic; a `bus` hop from a publish (the program's, or an absorbed interior's, from the function that entered it) to the `send` of every adapter a main binds its wire to (GH #2256) |
 | `groups` | `⟨group, fns, loci⟩` | `group_members`: a locus member expands to its summarized functions (the reachability engine's set) and stands as a locus (the endpoint engine's) |
 | `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | `declares_publish` rows; `subscribes` rows through the handler's locus (`member_of`) |
 | `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
