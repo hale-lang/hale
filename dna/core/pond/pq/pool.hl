@@ -66,9 +66,10 @@ locus PgPool {
         // homogeneous (one host/port/sslmode), so every connection
         // negotiates the SAME transport.
         sslmode: String = "prefer";
-        // sslrootcert — as PgConn's: the CA file the server is verified
-        // against ("" = the system's).
-        sslrootcert: String = "";
+        // tls_options, channel_binding — threaded into each pooled
+        // PgConn, as sslmode is (see PgConn).
+        tls_options: std::io::tls::Options = std::io::tls::Options { min_version: "1.2" };
+        channel_binding: String = "disable";
         // connect_timeout_ms — each pooled dial's connect bound, as
         // PgConn's (0 = none).
         connect_timeout_ms: Int = 10000;
@@ -118,7 +119,7 @@ locus PgPool {
             let c = PgConn { host: self.host, port: self.port,
                 user: self.user, password: self.password,
                 database: self.database, sslmode: self.sslmode,
-                sslrootcert: self.sslrootcert,
+                tls_options: self.tls_options, channel_binding: self.channel_binding,
                 connect_timeout_ms: self.connect_timeout_ms };
             let st = c.open();
             if !st.ok {

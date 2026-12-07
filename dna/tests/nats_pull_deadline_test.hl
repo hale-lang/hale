@@ -1,0 +1,36 @@
+// dna/tests/nats_pull_deadline_test.hl — a JetStream pull's local deadline
+// (the vendored pond's `pull.hl`, #2328 review).
+//
+// A blocking pull with no expiry is held by the server until messages
+// come: giving up on it locally after 2 s would have a caller pull again,
+// and an idle consumer would gather one outstanding request every 2 s.
+// It has no local deadline; a pull with an expiry, or a no-wait one, is
+// given up on after its expiry and 2 s more.
+
+import "../core/pond/realtime/nats" as nats;
+
+fn main() {
+    let now = 1000000000000;
+    std::test::assert_eq_int(
+        nats::pull_deadline_ns(0, false, now),
+        0,
+        "a blocking pull with no expiry is never given up on locally",
+    );
+    std::test::assert_eq_int(
+        nats::pull_deadline_ns(5000, false, now),
+        now + 7000 * 1000000,
+        "one with an expiry: its expiry and 2 s more",
+    );
+    std::test::assert_eq_int(
+        nats::pull_deadline_ns(0, true, now),
+        now + 2000 * 1000000,
+        "a no-wait pull: 2 s for the server's answer",
+    );
+    // a puller with a blocking pull open, past any 2 s grace, still waits on it
+    let p = nats::JsPuller { stream: "s", consumer: "c", pulling: true, deadline_ns: 0 };
+    std::test::assert(!p.wants_pull(), "an open blocking pull is not pulled again");
+    let q = nats::JsPuller { stream: "s", consumer: "c", pulling: true, deadline_ns: 1 };
+    std::test::assert(q.wants_pull(), "a pull past its deadline is");
+    let r = nats::JsPuller { stream: "s", consumer: "c", pulling: false };
+    std::test::assert(r.wants_pull(), "and with no pull open, one is");
+}

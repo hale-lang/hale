@@ -13,10 +13,10 @@
 // `tls_required` is upgraded the same way). The INFO line is the only
 // plaintext the server sends before the client's handshake, so the
 // read before the upgrade cannot swallow TLS bytes. The server is
-// verified against the system trust store, or against the PEM file a
-// URL's `?ca=<path>` names (a habitat's servers present leaves of the
-// habitat's own CA: `tls://127.0.0.1:18123?ca=<habitat>/tls/ca.pem`), or
-// the client's `ca_file`.
+// verified against `tls_options.ca_file`, else the PEM file a URL's
+// `?ca=<path>` names (a habitat's servers present leaves of the
+// habitat's own CA: `tls://127.0.0.1:18123?ca=<habitat>/tls/ca.pem`),
+// else the system trust store.
 
 /// The bytes under a connection: one handle, TCP or TLS.
 locus NatsTransport {
@@ -32,6 +32,9 @@ locus NatsTransport {
             std::io::tcp::set_recv_timeout(self.sock, d) or discard;
         }
     }
+    // `@secret`: the CONNECT line carries a revealed credential through
+    // `write_str` -> `write` -> here to the socket, each hop one statement
+    // (spec/semantics.md § "@sealed and a revealed secret").
     fn write_all(@secret b: Bytes) -> Int {
         if self.tls >= 0 { return std::io::tls::send_bytes(self.tls, b); }
         if self.sock >= 0 { return std::io::tcp::__send_bytes(self.sock, b); }
@@ -77,13 +80,17 @@ fn url_param(query: String, name: String) -> String {
     return "";
 }
 
-/// A subject no other client will use: `<prefix>.<22 random hex>`,
-/// `_INBOX` unless the connection names a private prefix of its own.
-fn new_inbox(prefix: String) -> String {
+/// A subject no other client will use: `_INBOX.<22 random hex>`.
+fn new_inbox() -> String { return new_inbox_under("_INBOX"); }
+
+/// `new_inbox` under `prefix` instead of `_INBOX`: `<prefix>.<22 random
+/// hex>`, for an account whose permissions allow replies only under a
+/// prefix of its own.
+fn new_inbox_under(prefix: String) -> String {
     let raw = std::os::getrandom(11) or std::bytes::from_string(
         to_string(std::time::monotonic_ns()),
     );
-    return (if len(prefix) > 0 { prefix } else { "_INBOX" }) + "." + hex_of(raw);
+    return prefix + "." + hex_of(raw);
 }
 
 locus NatsClient {
@@ -92,25 +99,27 @@ locus NatsClient {
         user: String = "";
         pass: String = "";
         token: String = "";
-        // The password presented as `user`, sealed: revealed on the one
-        // line that writes CONNECT and nowhere else — never kept in a
-        // field, returned, or put in a URL. With one set, `pass` and a
-        // URL's own password are not used.
+        // Sealed (std::secret): `user`'s password, or with no `user` the
+        // token. Revealed only on the line that writes CONNECT, never kept
+        // in a field; when it names a source (`vault:`, `env_var:`),
+        // `pass`, `token` and a URL's own password are not used.
         credential: std::secret::Credential = std::secret::Credential { };
         name: String = "";
         // false: this connection's own publishes are not delivered back
         // to its own subscriptions (what a bus adapter wants).
         echo: Bool = true;
-        // how long a handshake, a flush or a request may wait
+        // how long a dial, a handshake, a flush or a request may wait
         timeout: Duration = 5s;
-        // a PEM file of the certificates a TLS server is verified against
-        // in place of the system trust store ("" = the system's, unless
-        // the URL names one with `?ca=`)
-        ca_file: String = "";
-        // the prefix a request's reply inbox is made under: a user whose
-        // permissions allow only an inbox of its own (`heart.<id>._INBOX`)
-        // names it here
+        // where a `request` waits for its reply: a fresh subject under
+        // this prefix each time (`new_inbox_under`)
         inbox_prefix: String = "_INBOX";
+        // the TLS a `tls://` URL, or a server whose INFO says
+        // `tls_required`, is upgraded with (std::io::tls::Options): its
+        // key-exchange groups (hybrid post-quantum first where the linked
+        // OpenSSL has them), minimum version, the CA to verify the server
+        // against instead of the system's, a client certificate and key,
+        // ALPN. TLS 1.2 at least, as before.
+        tls_options: std::io::tls::Options = std::io::tls::Options { min_version: "1.2" };
         recv_chunk: Int = 65536;
 
         io: NatsTransport = NatsTransport { };
@@ -157,11 +166,12 @@ locus NatsClient {
             return false;
         }
         let mut rest = u[(sep + 3)..len(u)];
-        // the query first: a `?ca=` path holds slashes
+        // the query first: a `?ca=` path holds slashes. It names the CA
+        // when `tls_options` names none.
         let q = std::str::index_of(rest, "?");
         if q >= 0 {
             let ca = url_param(rest[(q + 1)..len(rest)], "ca");
-            if len(ca) > 0 && len(self.ca_file) == 0 { self.ca_file = ca; }
+            if len(ca) > 0 && len(self.tls_options.ca_file) == 0 { self.tls_options.ca_file = ca; }
             rest = rest[0..q];
         }
         let slash = std::str::index_of(rest, "/");
@@ -197,39 +207,34 @@ locus NatsClient {
         return true;
     }
 
-    // `@secret`: the CONNECT line carries a revealed password through
-    // these three to the socket, each in one statement (spec/semantics.md
-    // § "@sealed")
     fn write_str(@secret s: String) -> Bool { return self.write(std::bytes::from_string(s)); }
 
     /// Dial, read INFO, send CONNECT, and wait for the server's PONG to
     /// the PING after it: the server has accepted the connection when
     /// the PONG arrives, and a `-ERR` (bad credentials) arrives instead.
+    /// The dial and the handshake each wait at most `timeout`, so an
+    /// address that never answers fails with kind `connect` (`timeout`
+    /// in its detail) rather than waiting out the kernel's retries.
     fn open() -> Bool { return self.open_as(self.credential); }
 
-    /// `open`, presenting `credential`'s password as `user` (a holder of
-    /// the client passes its own: a `NatsConn`'s).
+    // Why the dial failed (`timeout`, `connection_refused`, …): -1.
+    fn dial_failed(e: IoError) -> Int {
+        self.note("connect", "tcp to " + self.host + ":" + to_string(self.port) + ": " + e.kind);
+        return -1;
+    }
+
+    /// `open`, presenting `credential` (a holder of the client passes its
+    /// own: a `NatsConn`'s).
     fn open_as(credential: std::secret::Credential) -> Bool {
         self.close();
         self.last_error = "";
         if !self.parse_url() { return false; }
-        // the dial is under the timeout too: a host that never answers
-        // (a blackholed address) held `connect` for the kernel's ~2 min
-        // of SYN retransmits
-        let mut timed_out = false;
-        let h = std::io::tcp::connect_within(self.host, self.port, self.timeout) or {
-            timed_out = err.kind == "timeout";
-                -1
-        };
-        if h < 0 {
-            let why = if timed_out {
-                " timeout: no connection within " + to_string(self.timeout / 1ms) + " ms"
-            } else {
-                ""
-            };
-            self.note("connect", "tcp to " + self.host + ":" + to_string(self.port) + why);
-            return false;
-        }
+        let h = std::io::tcp::connect_within(
+            self.host,
+            self.port,
+            self.timeout,
+        ) or self.dial_failed(err);
+        if h < 0 { return false; }
         self.io.sock = h;
         std::io::tcp::set_nodelay(h, true) or discard;
         self.framer.clear();
@@ -255,18 +260,22 @@ locus NatsClient {
         }
         if self.scheme == "tls" || self.tls_required {
             let fd = self.io.sock;
-            // `Int` named: `upgrade_with` is in no program it is not
-            // appended to, and a value of a type the summary cannot see,
-            // stored into the transport, would be a copy it is not
-            let t: Int = std::io::tls::upgrade_with(
-                fd,
-                self.host,
-                true,
-                std::io::tls::Options { ca_file: self.ca_file },
-            )
-            or - 1;
+            // why, as the runtime says it: a certificate it could not
+            // verify, a TLS group the linked OpenSSL lacks. `Int` named:
+            // `upgrade_with` is in no program it is not appended to, and a
+            // value of a type the summary cannot see, stored into the
+            // transport, would be a copy it is not
+            let mut why = "";
+            let t: Int = std::io::tls::upgrade_with(fd, self.host, true, self.tls_options) or {
+                why = err.detail;
+                    -1
+            };
             if t < 0 {
-                self.note("handshake", "TLS with " + self.host + " failed");
+                self.note(
+                    "handshake",
+                    "TLS with " + self.host + " failed"
+                        + (if len(why) > 0 { ": " + why } else { "" }),
+                );
                 self.io.close();
                 return false;
             }
@@ -274,15 +283,22 @@ locus NatsClient {
             self.io.tls = t;
             self.io.set_recv_deadline(self.timeout);
         }
-        // the one place a sealed credential is revealed: straight into the
+        // a sealed credential is revealed here only, straight into the
         // CONNECT it authenticates
-        if !self.write_str(
-            with_password(
-                connect_line(self.user, "", self.token, self.name, self.echo),
-                if credential.ready() { credential.reveal_text() } else { self.pass },
+        let sent = if credential.ready() {
+            self.write_str(
+                with_secret(
+                    sealed_connect_line(self.user, self.name, self.echo),
+                    credential.reveal_text(),
+                )
+                    + ping_line(),
             )
-                + ping_line(),
-        ) {
+        } else {
+            self.write_str(
+                connect_line(self.user, self.pass, self.token, self.name, self.echo) + ping_line(),
+            )
+        };
+        if !sent {
             self.io.close();
             return false;
         }
@@ -508,7 +524,7 @@ locus NatsClient {
         data: Bytes,
         wait: Duration
     ) -> NatsMsg fallible(NatsError) {
-        let inbox = new_inbox(self.inbox_prefix);
+        let inbox = new_inbox_under(self.inbox_prefix);
         let sid = self.sub_to(inbox, "") or raise;
         if !self.write_str(unsub_line(sid, 1)) { fail self.fail_with("io", "the write failed"); }
         self.pub_headers(subject, inbox, headers, data) or raise;

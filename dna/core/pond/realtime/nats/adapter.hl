@@ -20,50 +20,98 @@
 // owned the socket would write it from every publisher's thread. When
 // that closes, NatsConn folds into NatsAdapter.
 //
-// Delivery is at least once. `send` cannot fail, by contract, so the
-// conn keeps every outbound message until the server has it — a PING
-// barrier's PONG in core mode, the stream's PubAck with `jetstream` —
-// writes it again after a reconnect, and audits the gap: a message
-// still unacknowledged `ack_window_ms` after it was sent is a
+// Delivery is at least once by default. `send` cannot fail, by
+// contract, so the conn keeps every outbound message until the server
+// has it — a PING barrier's PONG in core mode, the stream's PubAck with
+// `jetstream` — writes it again after a reconnect, and audits the gap:
+// a message still unacknowledged `ack_window_ms` after it was sent is a
 // violation of `delivery`, which collapses the conn to its owner
 // (`on_failure(c: NatsConn, err: ClosureViolation)`; `c.last_error`
 // says which message and why).
+//
+// A binding whose adapter says `delivery: Delivery::Latest` is a
+// latest-value signal instead: the conn keeps only the newest message
+// of each of its subjects that the server has not confirmed, writes it
+// when it can, and never audits it (`Delivery`); a connection that
+// stops confirming it is closed and dialled again with a growing wait
+// (`latest_confirm_ms`).
+//
+// Inbound subjects under `untyped` skip the topics: they go out on
+// `NatsInbound` as they arrived, for a subscriber that reads the bytes
+// itself and acknowledges what it pulled (`nats_ack`). `NatsPublisher`
+// is the other adapter: publish only, a connection per send, no conn.
 
 /// The outbound queue that NatsConn drains. One per program: every
 /// bound topic's adapter publishes here, and one NatsConn writes it.
+/// `delivery` is the binding's own (`Delivery`): two bindings may
+/// differ.
 locus NatsAdapter {
+    params { delivery: Delivery = Delivery::AtLeastOnce; }
     bus { publish NatsOutbound; }
     fn send(subject: String, bytes: Bytes) {
-        NatsOutbound <- Outbound { subject: subject, data: bytes };
+        let latest = match self.delivery {
+            Delivery::Latest -> true,
+            _ -> false,
+        };
+        NatsOutbound <- Outbound { subject: subject, data: bytes, latest: latest };
     }
 }
 
-/// A publish-only adapter: each `send` dials the server, publishes onto
-/// the JetStream stream that takes its subject, waits for the stream to
-/// acknowledge it (a PubAck), and hangs up — on the publisher's own
-/// thread, holding nothing between sends, so two publishers share
-/// nothing. It receives nothing and dispatches nothing into the program:
-/// a program bound to it keeps an exact artifact, its routes, publishes
-/// and reachability what its source declares, so a fleet claim over it
-/// can still be certified (a `NatsConn` hands whatever arrives to
-/// `std::bus::__local_dispatch`, any subject, which no checker can
-/// bound). For a program that says a little, rarely, and must stay
-/// provable; one that says much holds a `NatsConn`. `url` "" publishes
-/// nothing. A publish the stream did not take is said on stderr: `send`
-/// cannot fail, by contract, and this adapter keeps no queue to retry.
+/// A publish-only adapter, for a program that says a little, rarely,
+/// and keeps no connection for it. Each `send` dials the server,
+/// publishes onto the JetStream stream that takes its subject, waits for
+/// the stream's PubAck, and hangs up, all on the publisher's own thread
+/// and holding nothing between sends. It needs no `NatsConn` and no
+/// placement, and it receives nothing: no inbound subject is dispatched
+/// into the program, so the program's topology is exactly what its
+/// source declares (a `NatsConn` hands what arrives to
+/// `std::bus::__local_dispatch`, any subject). A program that says much
+/// holds a `NatsConn` instead.
+///
+/// `send` cannot fail, by contract, and this adapter keeps no queue to
+/// retry: a message it could not deliver (no connection, or no stream
+/// took it) is said on stderr and dropped. Not on `std::log`: a program
+/// that logs withdraws the exactness of its artifact (its publishes, routes
+/// and reachability are no longer what its source declares), and a fleet
+/// claim over a program bound to this adapter could no longer be
+/// certified. `url` "" publishes nothing.
 locus NatsPublisher {
     params {
         url: String = "";
         subject_prefix: String = "";
         name: String = "hale-bus-publisher";
         user: String = "";
-        // `user`'s password, sealed: revealed only on the CONNECT line
+        pass: String = "";
+        token: String = "";
+        // sealed: `user`'s password, or with no `user` the token,
+        // revealed only on the CONNECT line (see NatsClient)
         credential: std::secret::Credential = std::secret::Credential { };
+        // how long the dial, the handshake and the PubAck may each wait
+        timeout: Duration = 2s;
+        // the TLS it dials with (NatsClient.tls_options)
+        tls_options: std::io::tls::Options = std::io::tls::Options { min_version: "1.2" };
     }
     fn send(subject: String, bytes: Bytes) {
         if len(self.url) == 0 { return; }
-        let c = NatsClient { url: self.url, name: self.name, user: self.user, timeout: 2s };
-        if !c.open_as(self.credential) { eprintln("nats publisher: ", c.last_error); return; }
+        let c = NatsClient {
+            url: self.url,
+            name: self.name,
+            user: self.user,
+            pass: self.pass,
+            token: self.token,
+            timeout: self.timeout,
+            tls_options: self.tls_options,
+        };
+        if !c.open_as(self.credential) {
+            eprintln(
+                "nats publisher: could not connect, message on ",
+                self.subject_prefix,
+                subject,
+                " dropped: ",
+                c.last_error,
+            );
+            return;
+        }
         let ack = js_publish(c, self.subject_prefix + subject, bytes) or PubAck { seq: -1 };
         if ack.seq < 0 {
             eprintln(
@@ -78,16 +126,29 @@ locus NatsPublisher {
     }
 }
 
+// The newest message of each latest-value subject, one element per
+// subject, replaced in place: `set` retires the value it replaces.
+@form(vec)
+locus NatsNewest { capacity { heap items of Outbound; } }
+
 locus NatsConn {
     params {
         url: String = "nats://127.0.0.1:4222";
         user: String = "";
         pass: String = "";
         token: String = "";
-        // `user`'s password, sealed (std::secret): the client reveals it on
-        // the line that writes CONNECT and nowhere else
+        // Sealed (std::secret): `user`'s password, or with no `user` the
+        // token. Revealed only on the line that writes CONNECT; when it
+        // names a source (`vault:`, `env_var:`), `pass` and `token` are
+        // not used.
         credential: std::secret::Credential = std::secret::Credential { };
         name: String = "hale-bus";
+        // How long a dial or a handshake may wait: a server that never
+        // answers costs this much of the conn's thread per attempt, and
+        // the attempt is retried with backoff.
+        timeout: Duration = 5s;
+        // the TLS it dials with (NatsClient.tls_options)
+        tls_options: std::io::tls::Options = std::io::tls::Options { min_version: "1.2" };
         // Core subscriptions, comma-separated NATS subjects (wildcards
         // allowed); each inbound message is dispatched under its own
         // subject. `queue` puts them in a queue group.
@@ -99,14 +160,22 @@ locus NatsConn {
         // `orders.new` travel as `acme.orders.new`). `subjects` are
         // given without it; a `consumer.filter` is a NATS subject, with it.
         subject_prefix: String = "";
-        // Wire subjects under this prefix are not dispatched to a topic:
-        // each goes out on `NatsInbound` as it arrived, its whole wire
-        // subject and its bytes, for a subscriber that reads them itself
-        // ("" is none). A NATS subject, with `subject_prefix` if any.
+        // Wire subjects under this prefix ("" none) are not dispatched to
+        // a topic: each goes out on `NatsInbound` as it arrived, its whole
+        // wire subject and its bytes, for a subscriber that reads them
+        // itself. A NATS subject, with `subject_prefix` if any; it still
+        // has to be received, through `subjects` or the durable consumer.
         // One pulled from the durable consumer is not acknowledged here:
         // the subscriber acknowledges it when it is done with it
-        // (`nats_ack`), so what it never finishes comes again.
+        // (`nats_ack`), so what it never finishes comes again. Set it, and
+        // subscribe `NatsInbound`: no build-time rule says so when a
+        // program does not (types.hl claims the topic optional, since a
+        // program without `untyped` never hears it), and what is pulled
+        // and never acknowledged comes again forever.
         untyped: String = "";
+        // where this conn's own reply subjects live (JetStream PubAcks and
+        // pulls, and its client's requests): `<inbox_prefix>.<random>`
+        inbox_prefix: String = "_INBOX";
         // JetStream. `jetstream`: outbound messages are acknowledged by
         // the stream that takes their subject (a PubAck) instead of a
         // PING barrier. `stream` + `consumer.durable`: receive from that
@@ -117,13 +186,23 @@ locus NatsConn {
         consumer: ConsumerSpec = ConsumerSpec { };
         pull_batch: Int = 64;
         // A message unacknowledged this long after it was queued is a
-        // violation of `delivery`.
+        // violation of `delivery` (at-least-once bindings only).
         ack_window_ms: Int = 10000;
         // > 0: run() returns after this long (tests, examples, and a
         // bounded run while a pinned loop cannot see a drain —
         // pond COMPILER-BUGS.md #3).
         run_for_ms: Int = 0;
         reconnect_max_ms: Int = 2000;
+        // Latest-value liveness. A latest-value write the server has not
+        // confirmed `latest_confirm_ms` after its PING (no PONG at all
+        // meanwhile) closes the connection: a server that takes the
+        // connection and then goes silent would otherwise be written to
+        // forever, the newest value never confirmed. It is dialled again
+        // after a wait that starts at 1 s and doubles up to
+        // `latest_backoff_max_ms`; only a confirmed latest-value write
+        // resets the wait, a dial alone does not.
+        latest_confirm_ms: Int = 2000;
+        latest_backoff_max_ms: Int = 30000;
 
         client: NatsClient = NatsClient { };
         // pending message i is message number base_id + i; acks[i] is 1
@@ -142,52 +221,75 @@ locus NatsConn {
         received: Int = 0;
         reconnects: Int = 0;
         last_error: String = "";
-        // the trouble behind `last_error` when the audit last spoke: what
-        // a refusal, the server or the client said, never the audit's own
-        // verdict, so an audit names the cause, not an earlier audit
+        // the trouble behind `last_error`: what a refusal, the server or
+        // the client said, never the audit's own verdict, so the audit
+        // names the cause and not an earlier verdict
         cause: String = "";
         inbox: String = "";
         ack_sid: Int = 0;
         pull_sid: Int = 0;
         pull_open: Bool = false;
-        // pulls in a row the server refused (a 503: the durable, or its
-        // stream, gone while the connection holds). The owner reads it:
-        // positive is a pulse stopped, back to 0 the pulse again. The
-        // durable is made again on the next step, and the next pull, a
-        // pull's life later, says whether it took.
+        // pulls in a row the server refused with a 503 (nothing answers:
+        // the durable, or its stream, is gone while the connection holds);
+        // back to 0 once one is answered. The durable is created again on
+        // the next step, without waiting for the reply (it arrives on
+        // `create_sid`), and pulled again at the pull's deadline, not at
+        // once.
         pull_refused: Int = 0;
         recreate_consumer: Bool = false;
+        create_sid: Int = 0;
         pull_left: Int = 0;
         pull_deadline_ns: Int = 0;
         // core mode: pending entries below this are covered by the PING
-        // in flight (-1: none in flight)
+        // in flight (-1: none in flight), which is PING number
+        // `barrier_ping` on this connection
         barrier: Int = -1;
+        barrier_ping: Int = 0;
+        // PINGs written on this connection and PONGs read back: the
+        // server answers them in order, so PONG number k answers PING k
+        pings: Int = 0;
+        pongs: Int = 0;
+        // latest-value bindings: the newest message of each subject, and
+        // its state — 0 the server has it, -1 not written on this
+        // connection, k > 0 written and confirmed by PONG number k
+        newest: NatsNewest = NatsNewest { };
+        newest_wait: NatsInts = NatsInts { };
+        // latest-value messages handed over, and how many were replaced
+        // by a newer one before they were written
+        latest_in: Int = 0;
+        latest_dropped: Int = 0;
+        // latest-value writes to the socket (again after a reconnect)
+        latest_sent: Int = 0;
+        // monotonic ns since which a latest-value write has waited for a
+        // PONG (0: none waits), the wait before the next dial after a
+        // liveness drop (0: none dropped since the last confirmation), and
+        // how many connections were closed for want of a confirmation
+        latest_wait_ns: Int = 0;
+        latest_backoff_ms: Int = 0;
+        latest_drops: Int = 0;
         backoff_ms: Int = 0;
         retry_at_ns: Int = 0;
     }
 
-    // `NatsInbound` is heard here too, and dropped: a program that takes
-    // nothing untyped (most) still has a subscriber for what this conn
-    // publishes, and the one that sets `untyped` subscribes beside it.
-    // A pulled message only this no-op hears is never acknowledged, so
-    // it is not lost: it comes again.
+    // `NatsInbound`: what arrives under `untyped`. A pulled message that
+    // no subscriber acknowledges is not lost: it comes again.
     bus {
         subscribe NatsOutbound as on_out;
         publish NatsInbound;
-        subscribe NatsInbound as on_untyped;
     }
 
     closure delivery { captures: sent, acked, last_error; epoch inline; }
 
-    // Record why delivery is in trouble: a refused publish or a server
-    // error. The audit's verdict is written by the audit itself.
-    // `self.last_error` holds only the last trouble, replaced whole (the old text is
-    // retired); the survey cannot prove the new text independent of it.
-    @bounded_by(self.last_error)
+    // Record why delivery is in trouble.
+    // @unbounded: once per refused publish, server error, liveness drop
+    // (at most one per `latest_confirm_ms` plus its backoff), or the
+    // violation that ends this conn.
+    @unbounded
     fn note(what: String, detail: String) {
         self.last_error = what + detail;
-        self.cause = what + detail;
+        self.cause = self.last_error;
     }
+
     // What the client said, as this conn's trouble.
     fn client_trouble() {
         self.last_error = self.client.last_error;
@@ -200,10 +302,13 @@ locus NatsConn {
         self.client.pass = self.pass;
         self.client.token = self.token;
         self.client.name = self.name;
+        self.client.timeout = self.timeout;
+        self.client.inbox_prefix = self.inbox_prefix;
+        self.client.tls_options = self.tls_options;
         // what this program publishes reaches its own subscribers on
         // the bus already; the server must not send it back
         self.client.echo = false;
-        self.inbox = new_inbox("_INBOX");
+        self.inbox = new_inbox_under(self.inbox_prefix);
     }
 
     // Runs on this locus's thread, between reads (run() yields for it).
@@ -213,9 +318,12 @@ locus NatsConn {
     @bounded_by(unacknowledged)
     fn on_out(o: Outbound) {
         if o.ack {
+            // an untyped message's acknowledgement: once, or not at all
+            // (the message then comes again)
             if self.client.connected { self.client.pub_msg(o.subject, "", o.data) or discard; }
             return;
         }
+        if o.latest { self.keep_newest(o); return; }
         self.pending.push(o.subject, o.data);
         self.acks.push(0);
         self.queued.push(std::time::monotonic_ns());
@@ -245,8 +353,126 @@ locus NatsConn {
             self.written_to = i + 1;
         }
         if !self.jetstream && self.barrier < 0 && self.written_to > self.head {
-            if self.client.write_str(ping_line()) { self.barrier = self.written_to; }
+            if self.ping() {
+                self.barrier = self.written_to;
+                self.barrier_ping = self.pings;
+            }
         }
+    }
+
+    // PING the server: true when it was written. Its PONG is number
+    // `pings` on this connection.
+    fn ping() -> Bool {
+        if !self.client.write_str(ping_line()) { return false; }
+        self.pings = self.pings + 1;
+        return true;
+    }
+
+    // A latest-value message: it replaces whatever its subject held, and
+    // is written now if the connection is up. What it replaces is dropped
+    // unless it was written already.
+    // @unbounded: one element per latest-value subject the program
+    // publishes (a bound topic's subject), replaced in place after that.
+    @unbounded
+    fn keep_newest(o: Outbound) {
+        self.latest_in = self.latest_in + 1;
+        let mut at = -1;
+        let mut i = 0;
+        for m in self.newest.items {
+            if at < 0 && m.subject == o.subject { at = i; }
+            i = i + 1;
+        }
+        if at < 0 {
+            self.newest.push(o);
+            self.newest_wait.push(-1);
+        } else {
+            if (self.newest_wait.get(at) or 0) == -1 {
+                self.latest_dropped = self.latest_dropped + 1;
+            }
+            self.newest.set(at, o) or discard;
+            self.newest_wait.set(at, -1) or discard;
+        }
+        if self.client.connected { self.write_newest(); }
+    }
+
+    // Write each latest-value subject's newest message not yet written on
+    // this connection, then PING: its PONG confirms them.
+    fn write_newest() {
+        let n = self.newest.len();
+        let mut wrote = false;
+        let mut i = 0;
+        while i < n {
+            if (self.newest_wait.get(i) or 0) == -1 {
+                let m = self.newest.get(i) or Outbound { };
+                let mut refused = "";
+                self.client.pub_msg(self.subject_prefix + m.subject, "", m.data) or {
+                    refused = err.detail;
+                };
+                if !self.client.connected { return; }
+                if len(refused) > 0 {
+                    // the connection holds but will never take it (over
+                    // max_payload): said, and not tried again
+                    self.note("latest-value message on " + m.subject + " not written: ", refused);
+                    self.newest_wait.set(i, 0) or discard;
+                } else {
+                    self.newest_wait.set(i, self.pings + 1) or discard;
+                    self.latest_sent = self.latest_sent + 1;
+                    wrote = true;
+                }
+            }
+            i = i + 1;
+        }
+        if wrote {
+            let p = self.ping();
+            if self.latest_wait_ns == 0 { self.latest_wait_ns = std::time::monotonic_ns(); }
+        }
+    }
+
+    // What PONG number `pongs` confirms of the latest-value messages. A
+    // confirmation resets the liveness backoff; any PONG restarts the
+    // confirm window of what still waits, since the server answers.
+    fn confirm_newest() {
+        let n = self.newest_wait.len();
+        let mut waiting = false;
+        let mut i = 0;
+        while i < n {
+            let w = self.newest_wait.get(i) or 0;
+            if w > 0 && w <= self.pongs {
+                self.newest_wait.set(i, 0) or discard;
+                self.latest_backoff_ms = 0;
+            } else if w > 0 {
+                waiting = true;
+            }
+            i = i + 1;
+        }
+        self.latest_wait_ns = if waiting { std::time::monotonic_ns() } else { 0 };
+    }
+
+    // A latest-value write unconfirmed for `latest_confirm_ms`: close the
+    // connection, and dial again after the liveness backoff. True when it
+    // was closed. What it held is written again after the redial, as after
+    // any reconnect.
+    fn latest_unconfirmed(now: Int) -> Bool {
+        if self.latest_wait_ns == 0 { return false; }
+        if now - self.latest_wait_ns < self.latest_confirm_ms * 1000000 { return false; }
+        self.client.close();
+        self.latest_wait_ns = 0;
+        self.latest_drops = self.latest_drops + 1;
+        self.latest_backoff_ms = if self.latest_backoff_ms == 0 {
+            1000
+        } else {
+            self.latest_backoff_ms * 2
+        };
+        if self.latest_backoff_ms > self.latest_backoff_max_ms {
+            self.latest_backoff_ms = self.latest_backoff_max_ms;
+        }
+        self.retry_at_ns = now + self.latest_backoff_ms * 1000000;
+        self.note(
+            "latest-value write unconfirmed after " + to_string(self.latest_confirm_ms)
+                + " ms: connection closed, dialling again in ",
+            to_string(self.latest_backoff_ms) + " ms",
+        );
+        return true;
     }
 
     fn mark_acked(i: Int) {
@@ -280,7 +506,11 @@ locus NatsConn {
     }
 
     fn on_pong() {
-        if self.barrier < 0 { return; }
+        self.pongs = self.pongs + 1;
+        self.confirm_newest();
+        // a PONG answers the PING of its number: the barrier's, or one a
+        // latest-value write sent before it
+        if self.barrier < 0 || self.pongs < self.barrier_ping { return; }
         let mut i = self.head;
         while i < self.barrier && i < self.pending.len() {
             self.mark_acked(i);
@@ -336,9 +566,9 @@ locus NatsConn {
             let status = header_status(f.headers);
             if len(status) > 0 {
                 // 503: nothing answers the pull while the connection holds
-                // (the durable or its stream is gone). Counted for the
-                // owner, made again on the next step, and pulled again at
-                // the pull's deadline rather than at once
+                // (the durable or its stream is gone). Counted, the durable
+                // created again on the next step, and pulled again at the
+                // pull's deadline rather than at once
                 if std::str::starts_with(status, "503") {
                     self.pull_refused = self.pull_refused + 1;
                     self.recreate_consumer = true;
@@ -356,6 +586,7 @@ locus NatsConn {
         self.pull_refused = 0;
         self.received = self.received + 1;
         if self.is_untyped(f.subject) {
+            // its subscriber acknowledges it (`nats_ack`)
             NatsInbound <- Inbound { subject: f.subject, data: f.data, reply: f.reply };
         } else {
             std::bus::__local_dispatch(self.local_subject(f.subject), f.data);
@@ -367,7 +598,27 @@ locus NatsConn {
         if self.pull_left <= 0 { self.pull_open = false; }
     }
 
-    fn on_untyped(m: Inbound) { }
+    // The reply to creating the durable again: said if refused (its stream
+    // gone too: tried again after the next refused pull). Taken, the next
+    // pull is the refused one's deadline's, a pull's life later, not at
+    // once: the owner reads `pull_refused` between its own steps, and a
+    // pull answered at once (a message waiting) ended the outage before
+    // the owner had looked.
+    fn on_created(f: NatsFrame) {
+        let status = if f.op == "HMSG" { header_status(f.headers) } else { "" };
+        let refused = if len(status) > 0 {
+            "no reply (" + status + ")"
+        } else {
+            js_error_of(std::str::from_bytes(f.data))
+        };
+        if len(refused) > 0 {
+            self.note(
+                "jetstream: durable " + self.consumer.durable + " not created again: ",
+                refused,
+            );
+            return;
+        }
+    }
 
     fn is_untyped(subject: String) -> Bool {
         return len(self.untyped) > 0 && std::str::starts_with(subject, self.untyped);
@@ -385,6 +636,7 @@ locus NatsConn {
         if f.op == "MSG" || f.op == "HMSG" {
             if f.sid == self.ack_sid && self.ack_sid > 0 { self.on_pub_ack(f); return; }
             if f.sid == self.pull_sid && self.pull_sid > 0 { self.on_pulled(f); return; }
+            if f.sid == self.create_sid && self.create_sid > 0 { self.on_created(f); return; }
             // a core subscription's message: nothing to acknowledge
             if self.is_untyped(f.subject) {
                 NatsInbound <- Inbound { subject: f.subject, data: f.data };
@@ -402,6 +654,10 @@ locus NatsConn {
     // the server has not acknowledged. False when the server is not
     // reachable yet (retried with backoff).
     fn connect() -> Bool {
+        self.pings = 0;
+        self.pongs = 0;
+        self.barrier = -1;
+        self.latest_wait_ns = 0;
         if !self.client.open_as(self.credential) { self.client_trouble(); return false; }
         if self.jetstream {
             self.ack_sid = self.client.sub_to(self.inbox + ".ack.*", "") or 0;
@@ -411,7 +667,9 @@ locus NatsConn {
             if !self.client.connected { self.client_trouble(); return false; }
             if std::str::starts_with(self.client.last_error, "jetstream") { self.client_trouble(); }
             self.pull_sid = self.client.sub_to(self.inbox + ".pull", "") or 0;
+            self.create_sid = self.client.sub_to(self.inbox + ".create", "") or 0;
             self.pull_open = false;
+            self.recreate_consumer = false;
         }
         let mut rest = self.subjects;
         while len(rest) > 0 {
@@ -426,16 +684,25 @@ locus NatsConn {
         self.barrier = -1;
         self.written_to = self.head;
         self.write_pending();
+        // latest-value messages the server did not confirm go again: only
+        // the newest of each subject is still here
+        let n = self.newest_wait.len();
+        let mut i = 0;
+        while i < n {
+            if (self.newest_wait.get(i) or 0) != 0 { self.newest_wait.set(i, -1) or discard; }
+            i = i + 1;
+        }
+        self.write_newest();
         return self.client.connected;
     }
 
     // The oldest unacknowledged message, if it is older than the window.
-    fn audit(now: Int) {
+    fn audit(now: Int) fallible(ClosureViolation) {
         if self.head >= self.pending.len() { return; }
         let queued = self.queued.get(self.head) or now;
         if now - queued < self.ack_window_ms * 1000000 { return; }
-        // the cause, not `last_error`: an earlier audit's verdict fed back
-        // in would grow the field by a verdict per audit
+        // the cause, not `last_error`: an earlier verdict fed back in
+        // would grow the field by a verdict per audit
         let why = if len(self.cause) > 0 { self.cause } else { "no acknowledgement" };
         self.last_error = "message " + to_string(self.base_id + self.head) + " on "
             + self.pending.subject_at(self.head) + " unacknowledged after "
@@ -458,9 +725,15 @@ locus NatsConn {
                 return;
             }
         }
-        if self.recreate_consumer && len(self.stream) > 0 && len(self.consumer.durable) > 0 {
+        if self.recreate_consumer && self.create_sid > 0 {
+            // not `js_consumer_create`: its request would wait here, and
+            // set aside the frames (PONGs, PubAcks, messages) this loop reads
             self.recreate_consumer = false;
-            js_consumer_create(self.client, self.stream, self.consumer) or discard;
+            self.client.pub_msg(
+                "$JS.API.CONSUMER.CREATE." + self.stream + "." + self.consumer.durable,
+                self.inbox + ".create",
+                std::bytes::from_string(consumer_create_body(self.stream, self.consumer)),
+            ) or discard;
         }
         if self.pull_sid > 0 && (!self.pull_open || now > self.pull_deadline_ns) { self.pull(); }
         let mut n = 0;
@@ -471,6 +744,11 @@ locus NatsConn {
         if !self.client.connected {
             // everything written but unacknowledged goes again
             self.client_trouble();
+            self.pull_open = false;
+            self.barrier = -1;
+            return;
+        }
+        if self.latest_unconfirmed(now) {
             self.pull_open = false;
             self.barrier = -1;
         }
@@ -484,7 +762,8 @@ locus NatsConn {
             let now = std::time::monotonic_ns();
             if self.run_for_ms > 0 && now - started >= self.run_for_ms * 1000000 { break; }
             self.step(now);
-            self.audit(now);
+            // a violation has begun the drain; the loop reads `draining` next
+            self.audit(now) or discard;
             // yield: NatsOutbound handlers run here, on this thread
             if self.client.connected { std::time::sleep(0ms); } else { std::time::sleep(10ms); }
         }
