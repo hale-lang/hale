@@ -1,0 +1,99 @@
+// dna/tests/habitat_pointer_ca_test.hl — a client on a machine that points
+// at a habitat on another one verifies that habitat's head and face against
+// the CA its pointer keeps.
+//
+// `hale habitat up --host` and `--attach` keep the habitat's CA beside the
+// pointer (`remote-ca.pem`, beside `remote.json`), and `hale dna work` hands
+// a leg the pointer's head. `dna::habitat_ca_for` resolves the pointer's head
+// and face, by host and port, to that copy, so the leg's reads verify a
+// habitat on another machine; any other https URL keeps the system's trust
+// store. The pointer is a fake in the file's own habitat directory (`hale
+// test` gives each file one under a scratch XDG_DATA_HOME): no habitat runs,
+// nothing listens, and the developer's data and state are never read.
+
+import "../core" as dna;
+
+fn main() {
+    let dir = dna::local_habitat_dir();
+    if !std::env::var_exists("HALE_DNA_HABITAT")
+        || std::str::starts_with(dir, std::env::var("HOME") + "/.local/")
+    {
+        eprintln(
+            "habitat_pointer_ca_test: not exercised (outside `hale test`, the habitat would be the developer's)",
+        );
+        return;
+    }
+    // two ports of the fake habitat's block, and one of another server
+    let face_port = dna::free_port(0);
+    let head_port = dna::free_port(1);
+    let other_port = dna::free_port(2);
+    let head = "https://rack-a.example.test:" + to_string(head_port);
+    let face = "https://rack-a.example.test:" + to_string(face_port);
+    let made = dna::run_tool("mkdir\n-p\n" + dir);
+    std::test::assert_eq_int(made.code, 0, "the file's habitat directory: " + made.stderr);
+    std::io::fs::write_file(
+        dir + "/remote.json",
+        "{\"name\": \"home\", \"host\": \"rack-a.example.test\", \"head\": \"" + head
+            + "\", \"face\": \"" + face + "\"}\n",
+    ) or discard;
+
+    // ---- a pointer without its copy: the system's trust store
+    std::test::assert_eq_str(
+        dna::habitat_ca_for(head + "/api/hale/v1/applications"),
+        "",
+        "no CA kept beside the pointer",
+    );
+
+    // ---- with it: the pointer's head and face, and nothing else
+    let ca = dir + "/remote-ca.pem";
+    std::io::fs::write_file(
+        ca,
+        "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n",
+    ) or discard;
+    std::test::assert_eq_str(
+        dna::habitat_ca_for(head + "/api/hale/v1/applications"),
+        ca,
+        "a leg's read of the pointer's head",
+    );
+    std::test::assert_eq_str(dna::habitat_ca_for(face + "/"), ca, "and of its face");
+    std::test::assert_eq_str(
+        dna::habitat_ca_for("https://RACK-A.example.test:" + to_string(head_port)),
+        ca,
+        "its host in any case",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_for("https://rack-a.example.test:" + to_string(other_port) + "/"),
+        "",
+        "another port of that host is another server",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_for("https://head.example.test:" + to_string(head_port) + "/"),
+        "",
+        "an unrelated host keeps the system's trust store",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_for("http://rack-a.example.test:" + to_string(head_port)),
+        "",
+        "plain http has no CA",
+    );
+    std::test::assert_eq_str(
+        dna::habitat_ca_for("https://127.0.0.1:" + to_string(head_port)),
+        "",
+        "a machine that points elsewhere holds no habitat of its own",
+    );
+    // the same rule, read from a directory named outright
+    std::test::assert_eq_str(dna::pointer_ca_in(dir, face), ca, "pointer_ca_in");
+    std::test::assert_eq_str(
+        dna::url_endpoint("https://u@rack-a.example.test/x"),
+        "rack-a.example.test:443",
+        "the scheme's port when none is written",
+    );
+    std::test::assert_eq_str(
+        dna::url_endpoint("https://[::1]:" + to_string(head_port) + "/x"),
+        "::1:" + to_string(head_port),
+        "an IPv6 host",
+    );
+
+    std::io::fs::unlink(dir + "/remote.json") or discard;
+    std::io::fs::unlink(ca) or discard;
+}

@@ -78,13 +78,29 @@ pub(super) fn head_flag() -> Option<String> {
 }
 
 pub(super) fn head_flag_or_local_url() -> Option<String> {
+    head_given().or_else(head_stored)
+}
+
+/// The head a caller names: `--head <url>`, then `HALE_DNA_HEAD_URL`, as
+/// given, its scheme included.
+fn head_given() -> Option<String> {
     if let Some(u) = head_flag() {
         return Some(u);
     }
-    if let Some(u) = std::env::var("HALE_DNA_HEAD_URL").ok().map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty()) {
-        return Some(u);
-    }
+    std::env::var("HALE_DNA_HEAD_URL").ok().map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty())
+}
+
+/// The head the local habitat's `head.url` state file records.
+fn head_stored() -> Option<String> {
     std::fs::read_to_string(head_url_file()).ok().map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty())
+}
+
+/// The head a verb calls: the one a caller names (`given`) as it is
+/// named, else the one the habitat recorded (`stored`) as it is reached
+/// now (`now`: an http address recorded before its heads spoke TLS is
+/// their https one). A caller's scheme is never rewritten.
+fn head_given_or_now(given: Option<String>, stored: Option<String>, now: &dyn Fn(&str) -> String) -> Option<String> {
+    given.or_else(|| stored.map(|u| now(&u)))
 }
 
 pub(crate) fn default_habitat_image_tag(pin: &str) -> String {
@@ -746,8 +762,8 @@ pub(crate) fn head_url_file() -> PathBuf {
 /// then the local habitat's `head.url` state file, then the `habitat.profile`
 /// row in its record, then `dna.head.url` + 1.
 pub(crate) fn head_endpoint() -> Option<String> {
-    if let Some(u) = head_flag_or_local_url() {
-        return Some(head_now(&u));
+    if let Some(u) = head_given_or_now(head_given(), head_stored(), &head_now) {
+        return Some(u);
     }
     let genome = genome_dir();
     if !IN_HEAD_ENDPOINT.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -841,6 +857,12 @@ pub(super) fn head_is_up() -> bool {
     true
 }
 
+/// curl's arguments for the CA `ca` (`tls::curl_ca_for`): `--cacert <ca>`,
+/// or none, which keeps the system's trust store.
+fn curl_ca_args(ca: &Option<PathBuf>) -> Vec<std::ffi::OsString> {
+    ca.iter().flat_map(|c| [std::ffi::OsString::from("--cacert"), c.clone().into_os_string()]).collect()
+}
+
 /// One call of the habitat head's surface over HTTP (`POST <endpoint>/call/<member>`).
 pub(super) fn http_surface_call(endpoint: &str, member: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
     let url = format!("{}/call/{member}", endpoint.trim_end_matches('/'));
@@ -848,13 +870,10 @@ pub(super) fn http_surface_call(endpoint: &str, member: &str, payload: &serde_js
     let token = head_token();
     let mut cmd = Command::new("curl");
     cmd.args(["-s", "-w", "\n%{http_code}", "-X", "POST", "-H", "Content-Type: application/json", "-H", "Hale-Surface-Digest: "]);
-    // the habitat's head over https, verified against the habitat's CA (the
-    // copy a pointer keeps, for a habitat on another machine)
-    if url.starts_with("https://") {
-        if let Some(ca) = tls::client_ca(Path::new(&local_habitat_dir())) {
-            cmd.arg("--cacert").arg(ca);
-        }
-    }
+    // the habitat's own head over https, verified against its CA (the copy
+    // a pointer keeps, for a habitat on another machine); a head elsewhere
+    // keeps the system's trust store
+    cmd.args(curl_ca_args(&tls::curl_ca_for(Path::new(&local_habitat_dir()), &habitat_address(), &url)));
     if !token.is_empty() {
         cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
@@ -5521,6 +5540,33 @@ mod tests {
         let line = super::services_status("7817e28279f2/services", &seen);
         assert!(line.contains("on laptop: degraded (1 of 5 running; not running: nats (created))"), "{line}");
         assert!(super::services_status("aaaaaaaaaaaa/services", &seen).contains("not observed"));
+    }
+
+    #[test]
+    fn a_callers_head_keeps_its_scheme_and_a_stored_one_moves_to_https() {
+        let h = std::env::temp_dir().join(format!("hale-head-given-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&h);
+        std::fs::create_dir_all(&h).unwrap();
+        super::tls::head_leaf(&h, "127.0.0.1", "127.0.0.1").unwrap();
+        let now = |u: &str| super::tls::head_url_now(&h, "127.0.0.1", u);
+        let given = Some("http://127.0.0.1:9793".to_string());
+        let stored = Some("http://127.0.0.1:8801".to_string());
+        assert_eq!(super::head_given_or_now(given.clone(), stored.clone(), &now).as_deref(), Some("http://127.0.0.1:9793"), "an explicit http head stays http");
+        assert_eq!(super::head_given_or_now(None, stored, &now).as_deref(), Some("https://127.0.0.1:8801"), "a stored one recorded before is reached at https");
+        assert_eq!(super::head_given_or_now(None, None, &now), None);
+        // curl: --cacert for the habitat's own head, none for another
+        let ca = super::tls::curl_ca_for(&h, "127.0.0.1", "https://127.0.0.1:8801/call/x");
+        assert_eq!(super::curl_ca_args(&ca), vec![std::ffi::OsString::from("--cacert"), super::tls::ca_path(&h).into_os_string()]);
+        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&h, "127.0.0.1", "https://head.example.com/call/x")).is_empty(), "an unrelated https head keeps the system's trust");
+        // a pointer to a habitat on another machine: its endpoint gets the
+        // pointer's own copy of that habitat's CA
+        let p = h.join("pointer");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("remote.json"), r#"{"host":"rack-a.lan","head":"https://rack-a.lan:8801","face":"https://rack-a.lan:8800"}"#).unwrap();
+        std::fs::write(p.join(super::tls::REMOTE_CA), "pem").unwrap();
+        assert_eq!(super::curl_ca_args(&super::tls::curl_ca_for(&p, "127.0.0.1", "https://rack-a.lan:8801/call/x")), vec![std::ffi::OsString::from("--cacert"), p.join(super::tls::REMOTE_CA).into_os_string()]);
+        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&p, "127.0.0.1", "https://head.example.com/call/x")).is_empty());
+        let _ = std::fs::remove_dir_all(&h);
     }
 
     #[test]

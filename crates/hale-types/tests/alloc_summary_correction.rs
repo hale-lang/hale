@@ -599,7 +599,10 @@ fn verdict_changes() {
             "__lib_dna__core___memory_spine__habitat_host",
             "__lib_dna__core___memory_spine__head_serves_tls",
             "__lib_dna__core___memory_spine__head_url_now",
+            "__lib_dna__core___memory_spine__pointer_ca_in",
+            "__lib_dna__core___memory_spine__url_endpoint",
             "__lib_dna__core___memory_spine__url_host",
+            "__lib_dna__core___memory_spine__url_hostport_text",
             "__lib_dna__core___memory_store__knowledge_summary",
             "__lib_dna__core___ownership__approver_owner",
             "__lib_dna__core___placement__habitat_latest",
@@ -904,7 +907,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
-            ("once-per-invocation -> per-iteration-reclaim", 298),
+            ("once-per-invocation -> per-iteration-reclaim", 299),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
         ],
         &[
@@ -3283,7 +3286,10 @@ fn verdict_changes() {
             "__lib_dna__core___memory_spine__habitat_ca_for",
             "__lib_dna__core___memory_spine__habitat_ca_path",
             "__lib_dna__core___memory_spine__habitat_host",
+            "__lib_dna__core___memory_spine__pointer_ca_in",
+            "__lib_dna__core___memory_spine__url_endpoint",
             "__lib_dna__core___memory_spine__url_host",
+            "__lib_dna__core___memory_spine__url_hostport_text",
             "__lib_dna__core___principal__audience_names",
             "__lib_dna__core___principal__b64url_text",
             "__lib_dna__core___principal__bearer_refusal",
@@ -3328,7 +3334,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 7),
-            ("once-per-invocation -> per-iteration-reclaim", 34),
+            ("once-per-invocation -> per-iteration-reclaim", 35),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 28),
         ],
         &[

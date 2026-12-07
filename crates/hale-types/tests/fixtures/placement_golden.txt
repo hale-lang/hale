@@ -12773,6 +12773,8 @@ shared	dynamic	sites in the stdlib #a037c975
 
 == dna/tests/habitat_placement_test.hl
 
+== dna/tests/habitat_pointer_ca_test.hl
+
 == dna/tests/habitat_recovery_test.hl
 
 == dna/tests/habitat_saplings_test.hl

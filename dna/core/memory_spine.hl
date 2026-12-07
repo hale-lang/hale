@@ -1615,6 +1615,18 @@ fn habitat_ca_path() -> String {
 // The host of `url` (`scheme://[user@]host[:port][/path]`), an IPv6
 // literal without its brackets; "" when it names none.
 fn url_host(url: String) -> String {
+    let authority = url_hostport_text(url);
+    if std::str::starts_with(authority, "[") {
+        let close = std::str::index_of(authority, "]");
+        return if close < 0 { "" } else { authority[1..close] };
+    }
+    let colon = std::str::index_of(authority, ":");
+    return if colon < 0 { authority } else { authority[0..colon] };
+}
+
+// The `host[:port]` of `url` (`scheme://[user@]host[:port][/path]`), as it
+// is written; "" when it names none.
+fn url_hostport_text(url: String) -> String {
     let sep = std::str::index_of(url, "://");
     if sep < 0 { return ""; }
     let rest = url[(sep + 3)..len(url)];
@@ -1623,15 +1635,49 @@ fn url_host(url: String) -> String {
     if slash >= 0 { end = slash; }
     let q = std::str::index_of(rest[0..end], "?");
     if q >= 0 { end = q; }
-    let mut authority = rest[0..end];
+    let authority = rest[0..end];
     let at = std::str::index_of(authority, "@");
-    if at >= 0 { authority = authority[(at + 1)..len(authority)]; }
-    if std::str::starts_with(authority, "[") {
-        let close = std::str::index_of(authority, "]");
-        return if close < 0 { "" } else { authority[1..close] };
-    }
-    let colon = std::str::index_of(authority, ":");
-    return if colon < 0 { authority } else { authority[0..colon] };
+    return if at >= 0 { authority[(at + 1)..len(authority)] } else { authority };
+}
+
+// `url`'s host (lowercase) and port, `host:port`, the port the scheme's
+// when none is written; "" when it names no host. Two URLs of one server
+// answer the same.
+fn url_endpoint(url: String) -> String {
+    let host = std::str::lower(url_host(url));
+    if len(host) == 0 { return ""; }
+    let authority = url_hostport_text(url);
+    let after = if std::str::starts_with(authority, "[") {
+        authority[(std::str::index_of(authority, "]") + 1)..len(authority)]
+    } else {
+        let colon = std::str::index_of(authority, ":");
+        if colon < 0 { "" } else { authority[colon..len(authority)] }
+    };
+    let port = if len(after) > 1 {
+        after[1..len(after)]
+    } else if std::str::starts_with(url, "https://") {
+        "443"
+    } else {
+        "80"
+    };
+    return host + ":" + port;
+}
+
+// The CA a pointer in the habitat directory `dir` keeps of a habitat on
+// another machine (`remote-ca.pem`, beside `remote.json`, which `hale
+// habitat up --host` and `--attach` fetch), when `url` is that habitat's
+// head or face (their host and port as the pointer records them) and the
+// copy is there to read; "" for any other URL.
+fn pointer_ca_in(dir: String, url: String) -> String {
+    let pointer = std::io::fs::read_file(dir + "/remote.json") or "";
+    let at = url_endpoint(url);
+    if len(pointer) == 0 || len(at) == 0 { return ""; }
+    let head = url_endpoint(std::json::find_string_field(pointer, "head"));
+    let face = url_endpoint(std::json::find_string_field(pointer, "face"));
+    if at != head && at != face { return ""; }
+    let ca = dir + "/remote-ca.pem";
+    let held = std::io::fs::read_file(ca) or "";
+    return if len(held) > 0 { ca } else { "" };
 }
 
 // Whether `host` is a name this process reaches a server of the habitat's
@@ -1646,13 +1692,22 @@ fn habitat_host(host: String) -> Bool {
         || (len(declared) > 0 && host == declared);
 }
 
-// The CA a client of `url` verifies it against: the habitat's, when `url`
-// is https to a server of the habitat's (`habitat_host`) and the CA is
-// there to read; "" for any other URL, which the system's trust store
-// verifies (an issuer, a model or a forge elsewhere is never verified
-// against the habitat's CA).
+// The CA a client of `url` verifies it against, for https alone: on a
+// machine that points at a habitat on another (`remote.json`), the copy its
+// pointer keeps when `url` is that habitat's head or face
+// (`pointer_ca_in`: what `hale dna work` hands a leg, the pointer's head);
+// else the habitat's, when `url` is to a server of the habitat's
+// (`habitat_host`) and the CA is there to read; "" for any other URL,
+// which the system's trust store verifies (an issuer, a model or a forge
+// elsewhere is never verified against the habitat's CA). The toolchain's
+// own calls of a head follow the same rule (`tls::curl_ca_for`).
 fn habitat_ca_for(url: String) -> String {
-    if !std::str::starts_with(url, "https://") || !habitat_host(url_host(url)) { return ""; }
+    if !std::str::starts_with(url, "https://") { return ""; }
+    let dir = local_habitat_dir();
+    if len(std::io::fs::read_file(dir + "/remote.json") or "") > 0 {
+        return pointer_ca_in(dir, url);
+    }
+    if !habitat_host(url_host(url)) { return ""; }
     let ca = habitat_ca_path();
     let held = std::io::fs::read_file(ca) or "";
     return if len(held) > 0 { ca } else { "" };
