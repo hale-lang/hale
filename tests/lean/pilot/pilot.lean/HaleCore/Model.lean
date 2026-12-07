@@ -183,10 +183,25 @@ structure Upstream where
   src : Locus
 deriving DecidableEq, Repr
 
+/-- F.69 (GH #2223): a group declared as a set difference,
+`group g = base except { … }`. The compiler states the group's members
+(`GroupRow`) and, here, what it subtracted them from: `base`'s row and the
+excluded functions and loci. `HaleCore.Check.defOk` holds the stated
+members to the difference, so the subtraction is the kernel's to re-check,
+not the compiler's to assert. -/
+structure GroupDef where
+  group : Group
+  base : Group
+  exFns : List Fn
+  exLoci : List Locus
+deriving DecidableEq, Repr
+
 /-- The model a package states. -/
 structure Model where
   edges : List Edge := []
   groups : List GroupRow := []
+  /-- The groups that are set differences (F.69, GH #2223). -/
+  groupDefs : List GroupDef := []
   publishersAt : List EndpointRow := []
   subscribersAt : List EndpointRow := []
   registrations : List Registration := []

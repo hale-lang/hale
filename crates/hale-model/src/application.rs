@@ -164,6 +164,12 @@ pub struct Relations {
     /// The AUTHORED selector lists (legacy-hash grain), alongside
     /// the resolved `group_members` (judgment grain).
     pub group_selectors: Vec<GroupSelector>,
+    /// F.69 (GH #2223): the members a set difference leaves out, one
+    /// row per excluded entity, for the groups whose `Group::base` is
+    /// `Some`. `group_members` of such a group are exactly its base's
+    /// members less these rows; the generated Lean package re-checks
+    /// that equation.
+    pub group_exclusions: Vec<GroupMember>,
     /// Per-call cost sites (Change 5h), sorted by
     /// (function, dimension, provenance).
     pub costs: Vec<CostSite>,
@@ -2083,15 +2089,54 @@ impl ApplicationModel {
             "group_selectors",
             r.group_selectors.iter().map(|x| (x.group, x.ordinal)),
         )?;
+        check_sorted_keys(
+            "group_exclusions",
+            r.group_exclusions.iter().map(|x| (x.group, x.member)),
+        )?;
+        for (i, x) in r.group_exclusions.iter().enumerate() {
+            // An exclusion belongs to a difference, and names an entity
+            // the base has (so the member rows could leave it out).
+            let is_difference = e.groups.get(x.group.index()).is_some_and(|g| g.base.is_some());
+            if !is_difference || !ref_ok(&x.member) {
+                return Err(ModelError::DanglingId {
+                    table: "group_exclusions",
+                    index: i,
+                });
+            }
+            if r.group_members.iter().any(|m| m.group == x.group && m.member == x.member) {
+                return Err(ModelError::DanglingId {
+                    table: "group_exclusions",
+                    index: i,
+                });
+            }
+            prov("group_exclusions", i, x.provenance)?;
+        }
+        for (i, g) in e.groups.iter().enumerate() {
+            // A base is a declared group of this model that is itself no
+            // difference, and never the group itself.
+            if let Some(b) = g.base {
+                let ok = b.index() < groups_len
+                    && b.index() != i
+                    && e.groups[b.index()].base.is_none();
+                if !ok {
+                    return Err(ModelError::DanglingId {
+                        table: "groups",
+                        index: i,
+                    });
+                }
+            }
+        }
         for (i, x) in r.group_selectors.iter().enumerate() {
             let sel_ok = match &x.selector {
                 SelectorForm::Named { member, .. } => ref_ok(member),
                 SelectorForm::SeedGlob { seed, .. } => {
                     seed.index() < seeds
                 }
+                SelectorForm::Base { group, .. } => group.index() < groups_len,
                 SelectorForm::Role { .. }
                 | SelectorForm::StdModule { .. }
-                | SelectorForm::Program => true,
+                | SelectorForm::Program
+                | SelectorForm::Except { .. } => true,
             };
             if x.group.index() >= groups_len || !sel_ok {
                 return Err(ModelError::DanglingId {

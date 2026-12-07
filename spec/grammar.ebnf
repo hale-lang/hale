@@ -112,9 +112,18 @@ top_decl          = locus_decl
    resolves `alias::Name` through), deliberately mirroring the
    trailing-`**` rule for bus subjects. `group` and `may_be_empty`
    are contextual keywords. *)
-group_decl        = "group" , IDENTIFIER , "=" , "{" ,
-                    [ group_member , { "," , group_member } , [ "," ] ] ,
-                    "}" , [ "may_be_empty" ] , ";" ;
+group_decl        = "group" , IDENTIFIER , "=" , group_set ,
+                    [ "may_be_empty" ] , ";" ;
+(* F.69 (GH #2223) — a set difference: the base is the built-in
+   `program` or a declared group (never itself a difference), and
+   every exclusion must name a member of it — a declaration, or a
+   declared group whose members are all in the base. An exclusion
+   that removes nothing is an error, never a no-op; a difference that
+   leaves nothing is the vacuity error unless `may_be_empty`. `except`
+   is a contextual keyword. *)
+group_set         = group_members
+                  | ( "program" | IDENTIFIER ) , "except" , group_members ;
+group_members     = "{" , [ group_member , { "," , group_member } , [ "," ] ] , "}" ;
 group_member      = IDENTIFIER , { "::" , IDENTIFIER } , [ "::" , "*" ]
                   | "role" , IDENTIFIER ;
 

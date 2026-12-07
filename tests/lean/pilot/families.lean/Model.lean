@@ -99,6 +99,7 @@ def locusSubjects_0 : List LocusSubject := [
 
 def model : Model := {
   groups := groups_0,
+  groupDefs := [],
   publishersAt := publishersAt_0,
   subscribersAt := subscribersAt_0,
   registrations := [],

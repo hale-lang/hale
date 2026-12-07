@@ -2120,15 +2120,66 @@ impl Parser {
         }
         let name = self.expect_ident("group name")?;
         self.expect(TokenKind::Eq, "=")?;
-        self.expect(TokenKind::LBrace, "{")?;
-        let mut members = Vec::new();
-        while !matches!(self.peek(), TokenKind::RBrace) {
-            members.push(self.parse_group_member()?);
-            if !self.eat(&TokenKind::Comma) {
-                break;
+        // F.69 (GH #2223): the right-hand side is a member list, or a
+        // set difference whose base is `program` or a declared group:
+        // `program except { a, b }`, `wide except { narrow }`.
+        let (base, members) = match self.peek() {
+            TokenKind::LBrace => (GroupBase::Members, self.parse_group_member_list()?),
+            TokenKind::Ident(s) if s == PROGRAM_GROUP => {
+                self.bump();
+                (GroupBase::Program, Vec::new())
             }
-        }
-        self.expect(TokenKind::RBrace, "}")?;
+            TokenKind::Ident(_) => {
+                let base = self.expect_ident("group name")?;
+                (GroupBase::Group(base), Vec::new())
+            }
+            _ => {
+                return Err(Diag::parse(
+                    self.peek_token().span,
+                    "expected `{` (a member list), `program` or a group \
+                     name after `=` in a group declaration",
+                ));
+            }
+        };
+        let except = match self.peek() {
+            TokenKind::Ident(s) if s == "except" => {
+                if matches!(base, GroupBase::Members) {
+                    return Err(Diag::parse(
+                        self.peek_token().span,
+                        "a difference's base is `program` or a declared group: declare the \
+                         member list as a group and write `group g = that except { … };`",
+                    ));
+                }
+                self.bump();
+                if !matches!(self.peek(), TokenKind::LBrace) {
+                    return Err(Diag::parse(
+                        self.peek_token().span,
+                        "expected `{` after `except`: the exclusions are a \
+                         member list (`program except { cli, main }`)",
+                    ));
+                }
+                let ex = self.parse_group_member_list()?;
+                if ex.is_empty() {
+                    return Err(Diag::parse(
+                        self.peek_token().span,
+                        "`except { }` excludes nothing; drop it or name what \
+                         the group leaves out",
+                    ));
+                }
+                ex
+            }
+            _ => {
+                if !matches!(base, GroupBase::Members) {
+                    return Err(Diag::parse(
+                        self.peek_token().span,
+                        "a group written as a base alone is an alias; write \
+                         `except { … }` after it, or list its members in \
+                         braces",
+                    ));
+                }
+                Vec::new()
+            }
+        };
         let may_be_empty = match self.peek() {
             TokenKind::Ident(s) if s == "may_be_empty" => {
                 self.bump();
@@ -2140,11 +2191,27 @@ impl Parser {
         Ok(GroupDecl {
             name,
             members,
+            base,
+            except,
             may_be_empty,
             span: kw_tok.span.merge(semi.span),
             id: NodeId::NONE,
             doc: Doc::NONE,
         })
+    }
+
+    /// `{ member, … }` of a group declaration or its `except`.
+    fn parse_group_member_list(&mut self) -> Result<Vec<GroupMember>, Diag> {
+        self.expect(TokenKind::LBrace, "{")?;
+        let mut members = Vec::new();
+        while !matches!(self.peek(), TokenKind::RBrace) {
+            members.push(self.parse_group_member()?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBrace, "}")?;
+        Ok(members)
     }
 
     /// One group member: `Name`, `alias::Name`, or `alias::*`.
