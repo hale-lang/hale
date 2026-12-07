@@ -1,0 +1,946 @@
+//! `hale verify --lean <dir>`, `--lean-check <dir>` and `--check-lean <dir>`:
+//! the generated Lean 4 package in which a program's model is a definition,
+//! each certified claim a theorem, and each theorem's proof a certificate
+//! the compiler emits here and HaleCore's verified checker re-checks
+//! (spec/verification.md § Claims as theorems, decision F.69).
+//!
+//! The Hale source is the only input. Nothing here reads a `.lean` file
+//! the author wrote: the package is regenerated from the model on every
+//! emission, `--lean-check` refuses a directory that differs from a fresh
+//! emission by one byte, and `--check-lean` refuses one whose files do not
+//! carry the digests `MANIFEST.json` states. Lean never computes a
+//! verdict the compiler did not: a theorem is emitted only for a law row
+//! the judgment certified (`holds`), and a certificate Lean then refuses
+//! is a soundness bug this verb fails the build over.
+//!
+//! LN1 (RFC #2332) covers the reachability, endpoint, cover and
+//! `no_silent_loss` families over the projection HaleCore's `Model`
+//! states. A certified row the projection cannot carry (an effect-class
+//! destination, a `during` phase, a stdlib-module group, a non-integer
+//! key) is not emitted and is named in the manifest with its reason: it
+//! is never a theorem the kernel did not check.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+use hale_frontend::snapshot::Snapshot;
+use hale_model::keys::{
+    KeyOnUnmatched, KeyPredicate, KeyValue, PublishDisposition, ShedPolicy,
+};
+use hale_model::{ApplicationModel, ClaimIr, CountCmpIr, EntityRef, SetIr};
+
+/// HaleCore, the trusted base, as the compiler embeds it: the module
+/// sources under `lean/HaleCore` at build time. A generated package
+/// carries a copy, so it builds offline against exactly the checker whose
+/// soundness this compiler's tree proved; `core_version` is their digest.
+pub(crate) const HALECORE: &[(&str, &str)] = &[
+    ("lean-toolchain", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/lean-toolchain"))),
+    ("HaleCore.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore.lean"))),
+    ("HaleCore/Version.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Version.lean"))),
+    ("HaleCore/Model.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Model.lean"))),
+    ("HaleCore/Claim.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Claim.lean"))),
+    ("HaleCore/Check.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Check.lean"))),
+];
+
+/// `MANIFEST.json` `schema`: the layout and naming of the generated package.
+pub(crate) const PACKAGE_SCHEMA: u32 = 1;
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// The digest of the embedded HaleCore: its file names and contents.
+pub(crate) fn core_version() -> u64 {
+    let mut bytes = Vec::new();
+    for (path, text) in HALECORE {
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.push(0);
+    }
+    fnv1a64(&bytes)
+}
+
+/// The `ANALYSIS_SEMANTICS_VERSION` HaleCore's denotation was written
+/// against (`HaleCore/Version.lean`).
+pub(crate) fn core_semantics_version() -> Option<u32> {
+    let text = HALECORE.iter().find(|(p, _)| *p == "HaleCore/Version.lean")?.1;
+    let tail = text.split("def analysisSemanticsVersion : Nat :=").nth(1)?;
+    tail.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// The pinned toolchain line (`leanprover/lean4:vX.Y.Z`).
+pub(crate) fn toolchain() -> &'static str {
+    HALECORE.iter().find(|(p, _)| *p == "lean-toolchain").map(|(_, t)| t.trim()).unwrap_or("")
+}
+
+// ---------------------------------------------------------------- projection
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum EdgeKind {
+    Calls,
+    Bus,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Filter {
+    Any,
+    Keys(Vec<u64>),
+    Fallback,
+}
+
+/// A HaleCore `Model`: the relations the LN1 families read, every row a
+/// row of the canonical model by index.
+struct Projection {
+    /// (kind, src fn, dst fn, topic)
+    edges: Vec<(EdgeKind, usize, usize, Option<usize>)>,
+    /// group index → (fns, loci)
+    groups: Vec<(Vec<usize>, Vec<usize>)>,
+    /// groups a stdlib-module selector widens past the function table
+    std_groups: BTreeSet<usize>,
+    publishers_at: Vec<(usize, usize)>,
+    subscribers_at: Vec<(usize, usize)>,
+    /// (topic, locus, instance, filter)
+    registrations: Vec<(usize, usize, usize, Filter)>,
+    /// topics whose subscriptions carry a filter the projection cannot
+    /// state (an unknown predicate, a non-integer literal)
+    opaque_topics: BTreeSet<usize>,
+    /// topic → (swallow, shedding fns, discarding fns)
+    routes: Vec<(usize, bool, Vec<usize>, Vec<usize>)>,
+    fn_display: Vec<String>,
+    locus_display: Vec<String>,
+    topic_display: Vec<String>,
+    group_display: Vec<String>,
+}
+
+impl Projection {
+    fn of(model: &ApplicationModel) -> Projection {
+        let e = &model.entities;
+        let r = &model.relations;
+        let summarized: BTreeSet<usize> = model.summarized_fns().map(|f| f.index()).collect();
+        // Loci → member functions, the endpoint grain's `locus_of`.
+        let mut by_locus: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut locus_of: BTreeMap<usize, usize> = BTreeMap::new();
+        for mo in &r.member_of {
+            by_locus.entry(mo.locus.index()).or_default().push(mo.function.index());
+            locus_of.insert(mo.function.index(), mo.locus.index());
+        }
+        // Groups: `judge_forbid_reaches`'s function set (a locus member
+        // expands to its summarized functions) and `judge_endpoints`'s
+        // locus set.
+        let mut groups: Vec<(Vec<usize>, Vec<usize>)> = vec![(Vec::new(), Vec::new()); e.groups.len()];
+        for gm in &r.group_members {
+            let g = gm.group.index();
+            match gm.member {
+                EntityRef::LocusDecl(l) => {
+                    for f in by_locus.get(&l.index()).into_iter().flatten() {
+                        if summarized.contains(f) {
+                            groups[g].0.push(*f);
+                        }
+                    }
+                    groups[g].1.push(l.index());
+                }
+                EntityRef::Function(f) => groups[g].0.push(f.index()),
+                _ => {}
+            }
+        }
+        for (fns, loci) in &mut groups {
+            fns.sort_unstable();
+            fns.dedup();
+            loci.sort_unstable();
+            loci.dedup();
+        }
+        let std_groups: BTreeSet<usize> = r
+            .group_selectors
+            .iter()
+            .filter(|gs| matches!(gs.selector, hale_model::SelectorForm::StdModule { .. }))
+            .map(|gs| gs.group.index())
+            .collect();
+        // A subject's declared topic, for rows that carry none.
+        let mut topic_of_subject: BTreeMap<usize, usize> = BTreeMap::new();
+        for (ti, t) in e.topics.iter().enumerate() {
+            topic_of_subject.entry(t.subject.index()).or_insert(ti);
+        }
+        let topic_of = |declared: Option<hale_model::TopicId>, subject: hale_model::SubjectId| -> Option<usize> {
+            declared.map(|t| t.index()).or_else(|| topic_of_subject.get(&subject.index()).copied())
+        };
+        let pattern = |s: hale_model::SubjectId| e.subjects[s.index()].pattern.as_str();
+        // Edges: every call row at set grain, and a bus hop wherever a
+        // publish's subject can overlap a subscription's.
+        let mut edges: BTreeSet<(EdgeKind, usize, usize, Option<usize>)> = BTreeSet::new();
+        for c in &r.calls {
+            edges.insert((EdgeKind::Calls, c.from.index(), c.to.index(), None));
+        }
+        for p in &r.publishes {
+            for s in &r.subscribes {
+                if hale_model::subjects_can_overlap(pattern(p.subject), pattern(s.subject)) {
+                    edges.insert((EdgeKind::Bus, p.function.index(), s.handler.index(), topic_of(p.declared_topic, p.subject)));
+                }
+            }
+        }
+        // Endpoints at locus grain.
+        let mut publishers_at: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for dp in &r.declares_publish {
+            if let Some(t) = topic_of(dp.declared_topic, dp.subject) {
+                publishers_at.insert((t, dp.locus.index()));
+            }
+        }
+        let mut subscribers_at: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for s in &r.subscribes {
+            if let (Some(t), Some(l)) = (topic_of(s.declared_topic, s.subject), locus_of.get(&s.handler.index())) {
+                subscribers_at.insert((t, *l));
+            }
+        }
+        // Registrations of keyed topics, one per arranged instance of the
+        // handler's locus, with the keys its filter takes.
+        let mut registrations: Vec<(usize, usize, usize, Filter)> = Vec::new();
+        let mut opaque_topics: BTreeSet<usize> = BTreeSet::new();
+        for (ti, t) in e.topics.iter().enumerate() {
+            if t.key.is_none() {
+                continue;
+            }
+            for s in &r.subscribes {
+                if !crate::verbs::check::lean::subscription_covers(model, s, t.subject) {
+                    continue;
+                }
+                let Some(l) = locus_of.get(&s.handler.index()).copied() else {
+                    opaque_topics.insert(ti);
+                    continue;
+                };
+                for (ix, inst) in e.locus_instances.iter().enumerate().filter(|(_, i)| i.decl.index() == l) {
+                    let filter = match &s.key_predicate {
+                        KeyPredicate::Any => Filter::Any,
+                        KeyPredicate::EqLiteral(KeyValue::Int(v)) if *v >= 0 => Filter::Keys(vec![*v as u64]),
+                        KeyPredicate::EqReplica => Filter::Keys(vec![u64::from(inst.replica.unwrap_or(0))]),
+                        KeyPredicate::Fallback => Filter::Fallback,
+                        _ => {
+                            opaque_topics.insert(ti);
+                            Filter::Any
+                        }
+                    };
+                    registrations.push((ti, l, ix, filter));
+                }
+            }
+        }
+        registrations.sort();
+        registrations.dedup();
+        // Routes: `route_loss::judge`'s three findings per topic subject.
+        let mut routes: Vec<(usize, bool, Vec<usize>, Vec<usize>)> = Vec::new();
+        for (ti, t) in e.topics.iter().enumerate() {
+            let wire = pattern(t.subject);
+            let swallow = t.key.as_ref().is_some_and(|k| k.on_unmatched == KeyOnUnmatched::Swallow);
+            let mut shedding: Vec<usize> = r
+                .subscribes
+                .iter()
+                .filter(|s| hale_model::subjects_can_overlap(pattern(s.subject), wire))
+                .filter(|s| !matches!(s.shed, ShedPolicy::None))
+                .map(|s| s.handler.index())
+                .collect();
+            shedding.sort_unstable();
+            shedding.dedup();
+            let mut discarding: Vec<usize> = r
+                .publishes
+                .iter()
+                .filter(|p| pattern(p.subject) == wire)
+                .filter(|p| p.disposition == PublishDisposition::Discard)
+                .map(|p| p.function.index())
+                .collect();
+            discarding.sort_unstable();
+            discarding.dedup();
+            routes.push((ti, swallow, shedding, discarding));
+        }
+        Projection {
+            edges: edges.into_iter().collect(),
+            groups,
+            std_groups,
+            publishers_at: publishers_at.into_iter().collect(),
+            subscribers_at: subscribers_at.into_iter().collect(),
+            registrations,
+            opaque_topics,
+            routes,
+            fn_display: e.functions.iter().map(|f| f.display.clone()).collect(),
+            locus_display: e.loci.iter().map(|l| l.display.clone()).collect(),
+            topic_display: e.topics.iter().map(|t| t.display.clone()).collect(),
+            group_display: e.groups.iter().map(|g| g.display.clone()).collect(),
+        }
+    }
+
+    fn group_fns(&self, g: usize) -> &[usize] {
+        self.groups.get(g).map(|(f, _)| f.as_slice()).unwrap_or(&[])
+    }
+    fn group_loci(&self, g: usize) -> &[usize] {
+        self.groups.get(g).map(|(_, l)| l.as_slice()).unwrap_or(&[])
+    }
+    fn endpoint_loci(&self, publishers: bool, t: usize) -> Vec<usize> {
+        let rows = if publishers { &self.publishers_at } else { &self.subscribers_at };
+        let mut out: Vec<usize> = Vec::new();
+        for (tt, l) in rows {
+            if *tt == t && !out.contains(l) {
+                out.push(*l);
+            }
+        }
+        out
+    }
+    /// `HaleCore.Model.recipients`, so the certificate is checked here as
+    /// Lean will check it.
+    fn recipients(&self, t: usize, g: usize, k: u64) -> Vec<usize> {
+        let in_group = |l: usize| self.group_loci(g).contains(&l);
+        let all: Vec<&(usize, usize, usize, Filter)> = self.registrations.iter().filter(|r| r.0 == t).collect();
+        let mut out: Vec<usize> = all.iter().filter(|r| r.3 == Filter::Any && in_group(r.1)).map(|r| r.2).collect();
+        let keyed_all: Vec<&&(usize, usize, usize, Filter)> =
+            all.iter().filter(|r| matches!(&r.3, Filter::Keys(ks) if ks.contains(&k))).collect();
+        out.extend(keyed_all.iter().filter(|r| in_group(r.1)).map(|r| r.2));
+        if keyed_all.is_empty() {
+            out.extend(all.iter().filter(|r| r.3 == Filter::Fallback && in_group(r.1)).map(|r| r.2));
+        }
+        out
+    }
+    fn step_targets(&self, calls: bool, bus: bool, avoid: &[usize], a: usize) -> Vec<usize> {
+        self.edges
+            .iter()
+            .filter(|(k, s, d, _)| *s == a && !avoid.contains(d) && match k { EdgeKind::Calls => calls, EdgeKind::Bus => bus })
+            .map(|(_, _, d, _)| *d)
+            .collect()
+    }
+}
+
+/// `model_query::subscription_covers`, reached through hale-types.
+fn subscription_covers(model: &ApplicationModel, s: &hale_model::Subscribe, subject: hale_model::SubjectId) -> bool {
+    hale_types::model_query::subscription_covers(&model.entities, s, subject)
+}
+
+// ---------------------------------------------------------- claims and certs
+
+/// A HaleCore `Claim` with its `Cert`, rendered.
+struct Theorem {
+    ordinal: u32,
+    name: String,
+    claim: String,
+    cert: String,
+    /// (source path, byte start, byte end) of the law row
+    provenance: Option<(String, u32, u32)>,
+}
+
+/// A certified row the projection does not carry, named in the manifest.
+struct NotEmitted {
+    ordinal: u32,
+    name: String,
+    verdict: &'static str,
+    reason: String,
+}
+
+fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
+    format!("[{}]", xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))
+}
+
+/// Lower one certified law row to a claim and build its certificate,
+/// checking the certificate here as HaleCore's `check` will.
+fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
+    let group = |g: &hale_model::GroupRef| -> Result<usize, String> {
+        let id = g.group.ok_or_else(|| format!("group `{}` is unresolved", g.name.display))?.index();
+        if p.std_groups.contains(&id) {
+            return Err(format!("group `{}` selects a stdlib module, which the LN1 projection does not expand", g.name.display));
+        }
+        Ok(id)
+    };
+    let topic = |t: &hale_model::TopicIrRef| -> Result<usize, String> {
+        Ok(t.topic.ok_or_else(|| format!("topic `{}` is unresolved", t.name.display))?.index())
+    };
+    match law {
+        ClaimIr::ForbidReaches { src, dst, via_calls, via_bus, during, avoiding } => {
+            if during.is_some() {
+                return Err("a `during <phase>` filter is not in the LN1 projection".to_string());
+            }
+            let SetIr::Group(s) = src else { return Err("the source is not a group".to_string()) };
+            let d = match dst {
+                SetIr::Group(d) => group(d)?,
+                SetIr::EffectCarriers(c) => {
+                    return Err(format!("the destination `effects({})` is not in the LN1 projection", c.name));
+                }
+            };
+            let s = group(s)?;
+            let avoid: Vec<usize> = match avoiding {
+                Some(g) => p.group_fns(group(g)?).to_vec(),
+                None => Vec::new(),
+            };
+            // The closure: everything one or more selected steps from the source.
+            let mut closure: BTreeSet<usize> = BTreeSet::new();
+            let mut queue: VecDeque<usize> = VecDeque::new();
+            for a in p.group_fns(s) {
+                for b in p.step_targets(*via_calls, *via_bus, &avoid, *a) {
+                    if closure.insert(b) {
+                        queue.push_back(b);
+                    }
+                }
+            }
+            while let Some(a) = queue.pop_front() {
+                for b in p.step_targets(*via_calls, *via_bus, &avoid, a) {
+                    if closure.insert(b) {
+                        queue.push_back(b);
+                    }
+                }
+            }
+            if let Some(hit) = p.group_fns(d).iter().find(|b| closure.contains(b)) {
+                return Err(format!(
+                    "the projection reaches `{}` from `{}`, which the judgment did not: the projection's edge set is wider than the judgment's here",
+                    p.fn_display[*hit], p.group_display[s]
+                ));
+            }
+            let closure: Vec<usize> = closure.into_iter().collect();
+            Ok((
+                format!(".forbidReaches {} {} ⟨{}, {}⟩ {}", s, d, via_calls, via_bus, lean_list(&avoid)),
+                format!(".closure {}", lean_list(&closure)),
+            ))
+        }
+        ClaimIr::OnlyEdges { src, dst, grants } => {
+            let s = group(src)?;
+            let d = group(dst)?;
+            let mut gs: Vec<Option<usize>> = Vec::new();
+            for g in grants {
+                gs.push(Some(topic(&g.topic)?));
+            }
+            gs.sort_unstable();
+            gs.dedup();
+            // Every edge from `s` to `d` must be a granted bus hop.
+            for (k, a, b, t) in &p.edges {
+                if p.group_fns(s).contains(a) && p.group_fns(d).contains(b) && !(*k == EdgeKind::Bus && gs.contains(t)) {
+                    return Err(format!(
+                        "the projection has an ungranted edge `{}` → `{}`, which the judgment did not see",
+                        p.fn_display[*a], p.fn_display[*b]
+                    ));
+                }
+            }
+            let rendered: Vec<String> = gs.iter().map(|t| format!("⟨.bus, {}⟩", opt(*t))).collect();
+            Ok((format!(".onlyEdges {} {} {}", s, d, lean_list(&rendered)), ".none".to_string()))
+        }
+        ClaimIr::RequireEndpoint { publishers, group: g, topic: t } => {
+            let g = group(g)?;
+            let t = topic(t)?;
+            let ends = p.endpoint_loci(*publishers, t);
+            let Some(l) = p.group_loci(g).iter().find(|l| ends.contains(l)) else {
+                return Err(format!(
+                    "no locus of `{}` {} `{}` in the projection, which the judgment found",
+                    p.group_display[g],
+                    if *publishers { "publishes" } else { "subscribes to" },
+                    p.topic_display[t]
+                ));
+            };
+            Ok((format!(".requireEndpoint {} {} {}", publishers, g, t), format!(".witness {}", l)))
+        }
+        ClaimIr::Count { publishers, topic: t, cmp, n } => {
+            let t = topic(t)?;
+            let ends = p.endpoint_loci(*publishers, t);
+            let actual = ends.len() as u64;
+            let ok = match cmp {
+                CountCmpIr::Eq => actual == *n,
+                CountCmpIr::Le => actual <= *n,
+                CountCmpIr::Ge => actual >= *n,
+            };
+            if !ok {
+                return Err(format!("the projection counts {} {} of `{}`, which the judgment did not", actual, if *publishers { "publishers" } else { "subscribers" }, p.topic_display[t]));
+            }
+            let c = match cmp {
+                CountCmpIr::Eq => ".eq",
+                CountCmpIr::Le => ".le",
+                CountCmpIr::Ge => ".ge",
+            };
+            Ok((format!(".count {} {} {} {}", publishers, t, c, n), format!(".rows {}", lean_list(&ends))))
+        }
+        ClaimIr::RouteCoverage { topic: t, range, group: g } => {
+            let g = group(g)?;
+            let t = topic(t)?;
+            let Some((lo, hi)) = range else {
+                return Err("a `cover keys` without `in LO..=HI` takes its keys from the publish sites, which the LN1 projection does not state".to_string());
+            };
+            if *lo < 0 || *hi < *lo {
+                return Err(format!("the interval `{}..={}` is not a non-negative range the projection states", lo, hi));
+            }
+            if p.opaque_topics.contains(&t) {
+                return Err(format!("a subscription to `{}` carries a key filter the LN1 projection cannot state", p.topic_display[t]));
+            }
+            let mut recipients: Vec<(u64, usize)> = Vec::new();
+            for k in (*lo as u64)..=(*hi as u64) {
+                let rs = p.recipients(t, g, k);
+                if rs.len() != 1 {
+                    return Err(format!("the projection gives key {} {} recipients in `{}`, which the judgment did not", k, rs.len(), p.group_display[g]));
+                }
+                recipients.push((k, rs[0]));
+            }
+            let rendered: Vec<String> = recipients.iter().map(|(k, i)| format!("({}, {})", k, i)).collect();
+            Ok((format!(".coverKeys {} {} {} {}", t, lo, hi, g), format!(".recipients {}", lean_list(&rendered))))
+        }
+        ClaimIr::RequireNoSilentLossTopic { topic: t } => {
+            let t = topic(t)?;
+            if let Some((_, swallow, shedding, discarding)) = p.routes.iter().find(|r| r.0 == t) {
+                if *swallow || !shedding.is_empty() || !discarding.is_empty() {
+                    return Err(format!("the projection finds a lossy boundary on `{}`, which the judgment did not", p.topic_display[t]));
+                }
+            }
+            Ok((format!(".noSilentLoss {}", t), ".none".to_string()))
+        }
+        _ => Err("this claim family is not in the LN1 vocabulary".to_string()),
+    }
+}
+
+fn opt(t: Option<usize>) -> String {
+    match t {
+        Some(t) => format!("some {}", t),
+        None => "none".to_string(),
+    }
+}
+
+// ------------------------------------------------------------------ emission
+
+/// A generated package, as the files it consists of.
+pub(crate) struct Emission {
+    pub files: BTreeMap<String, String>,
+    /// How many certified rows became theorems.
+    pub theorems: usize,
+    /// How many law rows did not: not certified, or outside the projection.
+    pub not_emitted: usize,
+}
+
+/// Compute `(line, column)` of a byte offset in a file, 1-based, or 0s.
+fn locate(path: &str, start: u32) -> (u32, u32) {
+    let Ok(text) = std::fs::read(path) else { return (0, 0) };
+    let upto = &text[..(start as usize).min(text.len())];
+    let line = upto.iter().filter(|b| **b == b'\n').count() as u32 + 1;
+    let col = upto.iter().rposition(|b| *b == b'\n').map(|i| upto.len() - i).unwrap_or(upto.len() + 1) as u32;
+    (line, col)
+}
+
+fn find_key<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    match v {
+        serde_json::Value::Object(m) => {
+            if let Some(x) = m.get(key) {
+                return Some(x);
+            }
+            m.values().find_map(|x| find_key(x, key))
+        }
+        serde_json::Value::Array(xs) => xs.iter().find_map(|x| find_key(x, key)),
+        _ => None,
+    }
+}
+
+fn json_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+/// Emit the package for the checked program: the model, one theorem per
+/// certified row the projection carries, and the manifest.
+pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
+    let compiler_semantics = hale_types::evidence::ANALYSIS_SEMANTICS_VERSION;
+    match core_semantics_version() {
+        Some(v) if v == compiler_semantics => {}
+        Some(v) => {
+            return Err(format!(
+                "refusing to emit a Lean package: HaleCore's denotation was written against ANALYSIS_SEMANTICS_VERSION {}, this compiler's is {}. Re-read lean/HaleCore against the moved results and bump `analysisSemanticsVersion` in the same change.",
+                v, compiler_semantics
+            ));
+        }
+        None => return Err("refusing to emit a Lean package: HaleCore/Version.lean names no analysisSemanticsVersion".to_string()),
+    }
+    let blocked = |what: &str, b: &hale_frontend::snapshot::Blocked| -> String {
+        format!(
+            "refusing to emit a Lean package: `{}` does not typecheck, so its model is not a truthful description of any program ({}). Fix the {} first.",
+            target.display(),
+            what,
+            b.because.first().map_or("error", |d| d.kind_str())
+        )
+    };
+    let model = snap.demand_model().map_err(|b| blocked("model", b))?;
+    let effects = snap.demand_effect_certificates().map_err(|b| blocked("effect certificates", b))?;
+    let summary = snap.demand_alloc_summary().map_err(|b| blocked("allocation summary", b))?;
+    let laws = snap.demand_law_selection().map_err(|b| blocked("law selection", b))?;
+    let bundle = snap.bundle();
+    // The artifact's identities, read from the artifact the model stamps,
+    // never recomputed here.
+    let artifact = hale_types::topology::dump_topology_over(&bundle, model, effects, summary, laws);
+    let doc: serde_json::Value = serde_json::from_str(&artifact).map_err(|e| format!("the topology artifact does not parse: {}", e))?;
+    let identity = |key: &str| -> String {
+        find_key(&doc, key).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+    };
+    let shape_hash = format!("{:016x}", hale_types::topology_projection::project_shape_hash(model));
+    let law_digest = identity("law_digest");
+    let inputs_digest = identity("inputs_digest");
+    // The same lowering and judgment the artifact's law rows come from.
+    let table = hale_types::claim_lowering::lower_claims_over(&bundle, model, laws);
+    let evidence = hale_types::evidence::derive_certificate_evidence_over(&bundle, &table, model, effects, summary);
+    let source_bases: Vec<u32> = bundle.sources.iter().map(|f| f.base).collect();
+    let (_, _, law_rows, _) = hale_types::topology_projection::project_law_rows(
+        &bundle,
+        model,
+        &table,
+        &evidence,
+        &source_bases,
+        &BTreeMap::new(),
+    );
+    let p = Projection::of(model);
+    let mut theorems: Vec<Theorem> = Vec::new();
+    let mut not_emitted: Vec<NotEmitted> = Vec::new();
+    for row in &law_rows {
+        let verdict = match row.verdict {
+            hale_types::verdict::Verdict::Holds => "holds",
+            hale_types::verdict::Verdict::Violated => "violated",
+            hale_types::verdict::Verdict::Uncertified => "uncertified",
+            hale_types::verdict::Verdict::Invalid => "invalid",
+        };
+        if verdict != "holds" {
+            not_emitted.push(NotEmitted {
+                ordinal: row.ordinal,
+                name: row.name.clone(),
+                verdict,
+                reason: "the judgment did not certify this row; nothing is proved about it".to_string(),
+            });
+            continue;
+        }
+        let Some(ir) = table.rows.iter().find(|r| r.ordinal == row.ordinal) else {
+            not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason: "the law row has no lowered claim".to_string() });
+            continue;
+        };
+        match lower(&p, &ir.law) {
+            Ok((claim, cert)) => theorems.push(Theorem {
+                ordinal: row.ordinal,
+                name: row.name.clone(),
+                claim,
+                cert,
+                provenance: row.provenance.clone(),
+            }),
+            Err(reason) => not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason }),
+        }
+    }
+
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
+    for (path, text) in HALECORE {
+        files.insert((*path).to_string(), (*text).to_string());
+    }
+    files.insert(
+        "lakefile.toml".to_string(),
+        "# Generated by `hale verify --lean`; regenerated every build. Do not edit:\n# `hale verify --lean-check` refuses a directory that differs from a fresh\n# emission, and `--check-lean` refuses files whose digests MANIFEST.json\n# does not state.\nname = \"hale_program\"\nversion = \"0.1.0\"\ndefaultTargets = [\"Hale\"]\n\n[[lean_lib]]\nname = \"HaleCore\"\n\n[[lean_lib]]\nname = \"Hale\"\nroots = [\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Main\"]\n".to_string(),
+    );
+    // Model.lean: the projection's rows, in the model's canonical order.
+    let mut m = String::new();
+    m.push_str("-- Generated by `hale verify --lean`: the program's model, every row a row of\n-- the canonical model by index (spec/model.md). Display spellings are comments.\nimport HaleCore\nopen HaleCore\n\ndef model : Model := {\n");
+    m.push_str("  edges := [\n");
+    for (k, a, b, t) in &p.edges {
+        let kind = match k { EdgeKind::Calls => ".calls", EdgeKind::Bus => ".bus" };
+        m.push_str(&format!("    ⟨{}, {}, {}, {}⟩, -- L_fn_{} ({}) → L_fn_{} ({})\n", kind, a, b, opt(*t), a, p.fn_display[*a], b, p.fn_display[*b]));
+    }
+    m.push_str("  ],\n  groups := [\n");
+    for (g, (fns, loci)) in p.groups.iter().enumerate() {
+        m.push_str(&format!("    ⟨{}, {}, {}⟩, -- L_group_{} ({})\n", g, lean_list(fns), lean_list(loci), g, p.group_display[g]));
+    }
+    m.push_str("  ],\n  publishersAt := [\n");
+    for (t, l) in &p.publishers_at {
+        m.push_str(&format!("    ⟨{}, {}⟩, -- L_topic_{} ({}) ← L_locus_{} ({})\n", t, l, t, p.topic_display[*t], l, p.locus_display[*l]));
+    }
+    m.push_str("  ],\n  subscribersAt := [\n");
+    for (t, l) in &p.subscribers_at {
+        m.push_str(&format!("    ⟨{}, {}⟩, -- L_topic_{} ({}) → L_locus_{} ({})\n", t, l, t, p.topic_display[*t], l, p.locus_display[*l]));
+    }
+    m.push_str("  ],\n  registrations := [\n");
+    for (t, l, i, f) in &p.registrations {
+        let filter = match f {
+            Filter::Any => ".any".to_string(),
+            Filter::Keys(ks) => format!(".keys {}", lean_list(ks)),
+            Filter::Fallback => ".fallback".to_string(),
+        };
+        m.push_str(&format!("    ⟨{}, {}, {}, {}⟩, -- L_topic_{} ({}) at L_instance_{} of L_locus_{} ({})\n", t, l, i, filter, t, p.topic_display[*t], i, l, p.locus_display[*l]));
+    }
+    m.push_str("  ],\n  routes := [\n");
+    for (t, swallow, shedding, discarding) in &p.routes {
+        m.push_str(&format!("    ⟨{}, {}, {}, {}⟩, -- L_topic_{} ({})\n", t, swallow, lean_list(shedding), lean_list(discarding), t, p.topic_display[*t]));
+    }
+    m.push_str("  ]\n}\n");
+    files.insert("Model.lean".to_string(), m);
+    // Claims.lean, Certs.lean, Proofs.lean: one definition per certified row.
+    let mut c = String::from("-- Generated by `hale verify --lean`: the certified law rows as claims, in law\n-- ordinal order. A row the judgment did not certify, or the projection does\n-- not carry, is named in MANIFEST.json and has no claim here.\nimport HaleCore\nopen HaleCore\n\n");
+    let mut k = String::from("-- Generated by `hale verify --lean`: the compiler's certificate for each claim.\nimport HaleCore\nopen HaleCore\n\n");
+    let mut pr = String::from("-- Generated by `hale verify --lean`: each claim, proved from its certificate by\n-- HaleCore.check_sound; the kernel evaluates `check` on the stated rows.\nimport HaleCore\nimport Model\nimport Claims\nimport Certs\nopen HaleCore\n\n");
+    let proofs_header_lines = pr.lines().count();
+    let mut manifest_theorems: Vec<String> = Vec::new();
+    for (i, t) in theorems.iter().enumerate() {
+        c.push_str(&format!("/-- `{}` (law ordinal {}) -/\ndef claim_{} : Claim := {}\n\n", t.name, t.ordinal, t.ordinal, t.claim));
+        k.push_str(&format!("def cert_{} : Cert := {}\n", t.ordinal, t.cert));
+        pr.push_str(&format!("theorem c_{} : claim_{}.holds model := check_sound claim_{} model cert_{} (by decide)\n", t.ordinal, t.ordinal, t.ordinal, t.ordinal));
+        let line = proofs_header_lines + 1 + i;
+        let (src, start, end, l, col) = match &t.provenance {
+            Some((path, s, e)) => {
+                let (l, col) = locate(path, *s);
+                (json_str(path), *s, *e, l, col)
+            }
+            None => ("null".to_string(), 0, 0, 0, 0),
+        };
+        manifest_theorems.push(format!(
+            "    {{\"ordinal\": {}, \"name\": {}, \"theorem\": \"c_{}\", \"line\": {}, \"source\": {}, \"start\": {}, \"end\": {}, \"source_line\": {}, \"source_column\": {}}}",
+            t.ordinal, json_str(&t.name), t.ordinal, line, src, start, end, l, col
+        ));
+    }
+    let names: Vec<String> = theorems.iter().map(|t| format!("claim_{}", t.ordinal)).collect();
+    c.push_str(&format!("/-- Every claim this package proves, in law ordinal order. -/\ndef claims : List Claim := {}\n", lean_list(&names)));
+    let cert_names: Vec<String> = theorems.iter().map(|t| format!("cert_{}", t.ordinal)).collect();
+    k.push_str(&format!("\ndef certs : List Cert := {}\n", lean_list(&cert_names)));
+    files.insert("Claims.lean".to_string(), c);
+    files.insert("Certs.lean".to_string(), k);
+    files.insert("Proofs.lean".to_string(), pr);
+    files.insert(
+        "Main.lean".to_string(),
+        "-- Generated by `hale verify --lean`: the module `lake build` builds; every\n-- theorem of Proofs.lean is checked when it does.\nimport Proofs\n".to_string(),
+    );
+    let not: Vec<String> = not_emitted
+        .iter()
+        .map(|n| format!("    {{\"ordinal\": {}, \"name\": {}, \"verdict\": \"{}\", \"reason\": {}}}", n.ordinal, json_str(&n.name), n.verdict, json_str(&n.reason)))
+        .collect();
+    let mut digests: Vec<String> = Vec::new();
+    for (path, text) in &files {
+        let d = openssl::sha::sha256(text.as_bytes());
+        let hex: String = d.iter().map(|b| format!("{:02x}", b)).collect();
+        digests.push(format!("    {}: \"{}\"", json_str(path), hex));
+    }
+    let manifest = format!(
+        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"toolchain\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"inputs_digest\": \"{}\",\n  \"program\": {},\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
+        PACKAGE_SCHEMA,
+        core_version(),
+        compiler_semantics,
+        json_str(toolchain()),
+        shape_hash,
+        law_digest,
+        inputs_digest,
+        json_str(&target.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()),
+        manifest_theorems.join(",\n"),
+        not.join(",\n"),
+        digests.join(",\n"),
+    );
+    files.insert("MANIFEST.json".to_string(), manifest);
+    Ok(Emission { files, theorems: theorems.len(), not_emitted: not_emitted.len() })
+}
+
+/// Write an emission to `dir`, replacing the generated files; `.lake/` (the
+/// build directory) is left alone.
+pub(crate) fn write(em: &Emission, dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {}", dir.display(), e))?;
+    for (path, text) in &em.files {
+        let full = dir.join(path);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("could not create {}: {}", parent.display(), e))?;
+        }
+        std::fs::write(&full, text).map_err(|e| format!("could not write {}: {}", full.display(), e))?;
+    }
+    Ok(())
+}
+
+/// The files under `dir` a package may consist of: everything but what
+/// `lake build` leaves behind — its build directory `.lake/` and the
+/// `lake-manifest.json` it writes for a package's (here, no) dependencies.
+/// Neither is the author's nor the compiler's, and neither reaches a proof.
+fn on_disk(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.file_name().is_some_and(|n| n == ".lake") {
+                continue;
+            }
+            if d == dir && path.file_name().is_some_and(|n| n == "lake-manifest.json") {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                let rel = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                out.insert(rel, bytes);
+            }
+        }
+    }
+    out
+}
+
+/// `--lean-check <dir>`: the directory equals a fresh emission, byte for byte,
+/// with no file a fresh emission does not write.
+pub(crate) fn check_emission(em: &Emission, dir: &Path) -> Result<(), Vec<String>> {
+    let disk = on_disk(dir);
+    let mut problems: Vec<String> = Vec::new();
+    for (path, text) in &em.files {
+        match disk.get(path) {
+            None => problems.push(format!("missing: {}", path)),
+            Some(bytes) if bytes != text.as_bytes() => problems.push(format!("differs from a fresh emission: {}", path)),
+            Some(_) => {}
+        }
+    }
+    for path in disk.keys() {
+        if !em.files.contains_key(path) {
+            problems.push(format!("not a generated file: {}", path));
+        }
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems) }
+}
+
+/// `lake`, from PATH or elan's bin.
+fn lake() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let c = dir.join("lake");
+            if c.is_file() {
+                return Some(c);
+            }
+        }
+    }
+    let home = std::env::var_os("HOME")?;
+    let c = Path::new(&home).join(".elan/bin/lake");
+    c.is_file().then_some(c)
+}
+
+/// One Lean diagnostic of a `lake build`.
+struct LeanMessage {
+    file: String,
+    line: u32,
+    message: String,
+}
+
+fn parse_lake(output: &str) -> Vec<LeanMessage> {
+    let mut out = Vec::new();
+    for raw in output.lines() {
+        let l = raw.trim_start();
+        let Some(rest) = l.strip_prefix("error: ") else { continue };
+        // `<path>:<line>:<col>: <message>`
+        let mut parts = rest.splitn(4, ':');
+        let (Some(file), Some(line), Some(_col), Some(msg)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+            out.push(LeanMessage { file: String::new(), line: 0, message: rest.to_string() });
+            continue;
+        };
+        match line.trim().parse::<u32>() {
+            Ok(n) => out.push(LeanMessage { file: file.trim().to_string(), line: n, message: msg.trim().to_string() }),
+            Err(_) => out.push(LeanMessage { file: String::new(), line: 0, message: rest.to_string() }),
+        }
+    }
+    out
+}
+
+/// `--check-lean <dir>`: the files carry the manifest's digests, `lake build`
+/// accepts every theorem, and a refusal is reported at the claim's line.
+pub(crate) fn check_lean(dir: &Path) -> u8 {
+    let manifest_path = dir.join("MANIFEST.json");
+    let manifest: serde_json::Value = match std::fs::read_to_string(&manifest_path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string())) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("--check-lean: {} is not a generated package: {}", dir.display(), e);
+            return 2;
+        }
+    };
+    if manifest.get("schema").and_then(|v| v.as_u64()) != Some(u64::from(PACKAGE_SCHEMA)) {
+        eprintln!("--check-lean: {} was generated under another package schema; regenerate it with `hale verify --lean`", dir.display());
+        return 2;
+    }
+    // Every file the manifest names carries its digest, and nothing else is there.
+    let disk = on_disk(dir);
+    let Some(files) = manifest.get("files").and_then(|v| v.as_object()) else {
+        eprintln!("--check-lean: MANIFEST.json names no files");
+        return 2;
+    };
+    let mut bad: Vec<String> = Vec::new();
+    for (path, digest) in files {
+        match disk.get(path) {
+            None => bad.push(format!("missing: {}", path)),
+            Some(bytes) => {
+                let d = openssl::sha::sha256(bytes);
+                let hex: String = d.iter().map(|b| format!("{:02x}", b)).collect();
+                if Some(hex.as_str()) != digest.as_str() {
+                    bad.push(format!("edited since generation (digest differs): {}", path));
+                }
+            }
+        }
+    }
+    for path in disk.keys() {
+        if path != "MANIFEST.json" && !files.contains_key(path) {
+            bad.push(format!("not a generated file: {}", path));
+        }
+    }
+    if !bad.is_empty() {
+        eprintln!("--check-lean: refusing {}: the package is not the one `hale verify --lean` wrote", dir.display());
+        for b in &bad {
+            eprintln!("  {}", b);
+        }
+        eprintln!("Regenerate it with `hale verify --lean {}`; a generated package is never edited.", dir.display());
+        return 1;
+    }
+    let Some(lake) = lake() else {
+        eprintln!("--check-lean: `lake` is not on PATH (nor at ~/.elan/bin). Install the pinned toolchain: `elan toolchain install {}`.", toolchain());
+        return 2;
+    };
+    let out = match std::process::Command::new(&lake).arg("build").current_dir(dir).output() {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("--check-lean: could not run {}: {}", lake.display(), e);
+            return 2;
+        }
+    };
+    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if out.status.success() {
+        let n = manifest.get("theorems").and_then(|v| v.as_array()).map_or(0, |a| a.len());
+        println!("ok: {} — Lean checked {} theorem(s) of {}", dir.display(), n, manifest.get("program").and_then(|v| v.as_str()).unwrap_or("the program"));
+        return 0;
+    }
+    // Map each Lean error back to the claim it refused.
+    let theorems = manifest.get("theorems").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let mut soundness = 0;
+    for msg in parse_lake(&text) {
+        let in_proofs = Path::new(&msg.file).file_name().is_some_and(|f| f == "Proofs.lean");
+        let hit = theorems.iter().find(|t| in_proofs && t.get("line").and_then(|v| v.as_u64()) == Some(u64::from(msg.line)));
+        match hit {
+            Some(t) => {
+                soundness += 1;
+                let src = t.get("source").and_then(|v| v.as_str()).unwrap_or("<unknown>");
+                let line = t.get("source_line").and_then(|v| v.as_u64()).unwrap_or(0);
+                let col = t.get("source_column").and_then(|v| v.as_u64()).unwrap_or(0);
+                eprintln!(
+                    "{}:{}:{}: claim `{}` (law ordinal {}): the compiler certified it and Lean refused certificate {} — a soundness bug in the judgment or the projection, not in the program. Lean: {}",
+                    src,
+                    line,
+                    col,
+                    t.get("name").and_then(|v| v.as_str()).unwrap_or("?"),
+                    t.get("ordinal").and_then(|v| v.as_u64()).unwrap_or(0),
+                    t.get("ordinal").and_then(|v| v.as_u64()).unwrap_or(0),
+                    msg.message
+                );
+            }
+            None => eprintln!("--check-lean: the generated package did not build: {}{}", if msg.file.is_empty() { String::new() } else { format!("{}:{}: ", msg.file, msg.line) }, msg.message),
+        }
+    }
+    if soundness > 0 {
+        eprintln!("--check-lean: {} certified claim(s) refused by Lean. Report this as a soundness bug with the package.", soundness);
+    }
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn halecore_names_this_compilers_semantics_version() {
+        assert_eq!(
+            super::core_semantics_version(),
+            Some(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION),
+            "lean/HaleCore/HaleCore/Version.lean must move with ANALYSIS_SEMANTICS_VERSION"
+        );
+    }
+
+    #[test]
+    fn the_toolchain_is_pinned() {
+        assert!(super::toolchain().starts_with("leanprover/lean4:v"), "{}", super::toolchain());
+    }
+
+    #[test]
+    fn lake_errors_parse_to_file_and_line() {
+        let msgs = super::parse_lake("✖ [1/2] Building Proofs\nerror: ./Proofs.lean:12:33: decide failed\nSome required targets logged failures:\n");
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].file, "./Proofs.lean");
+        assert_eq!(msgs[0].line, 12);
+        assert_eq!(msgs[0].message, "decide failed");
+    }
+}

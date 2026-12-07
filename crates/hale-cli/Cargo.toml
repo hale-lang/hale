@@ -102,6 +102,11 @@ path = "tests/effects_baseline_gate.rs"
 name = "env_knobs_are_documented"
 path = "tests/env_knobs_are_documented.rs"
 
+# F.69: the Lean pilot; CI's `lean` job names this binary.
+[[test]]
+name = "lean_verify"
+path = "tests/lean_verify.rs"
+
 [[test]]
 name = "every_test_file_is_built"
 path = "tests/every_test_file_is_built.rs"

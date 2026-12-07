@@ -1,0 +1,4 @@
+# What `lake build` leaves behind; HaleCore has no dependencies, so the
+# manifest it writes says nothing worth versioning.
+.lake/
+lake-manifest.json

@@ -483,6 +483,17 @@ pub(crate) fn check_usage(verify: bool) {
     println!("                                 (`shape_hash`) alone. Immune");
     println!("                                 to comments moving and to");
     println!("                                 claim renames.");
+    println!("  --lean <dir>                    write the generated Lean 4 package:");
+    println!("                                 the model as a definition, every");
+    println!("                                 certified claim a theorem proved from");
+    println!("                                 the compiler's certificate (F.69).");
+    println!("  --lean-check <dir>              gate: <dir> is a fresh emission,");
+    println!("                                 byte for byte, with no file of its");
+    println!("                                 own (as `hale fmt --check`).");
+    println!("  --check-lean <dir>              gate: the files carry MANIFEST.json's");
+    println!("                                 digests and `lake build` accepts every");
+    println!("                                 theorem; a refused certificate is a");
+    println!("                                 soundness bug, named at the claim.");
     println!("  --dump-requirements[=<path>]    emit the requirements artifact:");
     println!("                                 the secrets the program reads");
     println!("                                 (JSON; stdout when bare). Under a");

@@ -781,6 +781,17 @@ is derived from the model ALONE — see the layering above:
   (`Analyses::dispatch_plan`); which flavour a subject gets is a plan
   *conclusion*, never a model row.
 
+A fourth value is emitted from the three, never derived beside them:
+the **generated Lean package** (`hale verify --lean`, F.69;
+spec/verification.md § Claims as theorems). It states a projection of
+the model's rows as a Lean definition, each certified law row as a
+theorem, and the judgment's certificate for it; it carries
+`shape_hash`, `law_digest` and `inputs_digest` in its manifest and is
+refused when the compiler's `ANALYSIS_SEMANTICS_VERSION` is not the
+one its checker's denotation was written for. It is an output and a
+checker: it is regenerated, never read back into a model, and never
+edited.
+
 ## Identity and versioning
 
 **Eight identities and two version constants.** They answer

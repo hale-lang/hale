@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "core_version": "d11ac25d846a55f5",
+  "analysis_semantics_version": 9,
+  "toolchain": "leanprover/lean4:v4.36.0",
+  "shape_hash": "4e4f0311a7d01750",
+  "law_digest": "56f2252cb12fd464",
+  "inputs_digest": "f14d3ccab2f5dfbf",
+  "program": "pilot.hl",
+  "theorems": [
+    {"ordinal": 0, "name": "sharded", "theorem": "c_0", "line": 9, "source": "pilot.hl", "start": 2461, "end": 2468, "source_line": 79, "source_column": 9},
+    {"ordinal": 1, "name": "lossless", "theorem": "c_1", "line": 10, "source": "pilot.hl", "start": 2616, "end": 2624, "source_line": 81, "source_column": 9},
+    {"ordinal": 2, "name": "isolated", "theorem": "c_2", "line": 11, "source": "pilot.hl", "start": 2740, "end": 2748, "source_line": 83, "source_column": 9},
+    {"ordinal": 3, "name": "wired", "theorem": "c_3", "line": 12, "source": "pilot.hl", "start": 2833, "end": 2838, "source_line": 85, "source_column": 9},
+    {"ordinal": 4, "name": "audited", "theorem": "c_4", "line": 13, "source": "pilot.hl", "start": 2895, "end": 2902, "source_line": 86, "source_column": 9},
+    {"ordinal": 5, "name": "one_gateway", "theorem": "c_5", "line": 14, "source": "pilot.hl", "start": 2993, "end": 3004, "source_line": 88, "source_column": 9},
+    {"ordinal": 6, "name": "one_ledger", "theorem": "c_6", "line": 15, "source": "pilot.hl", "start": 3051, "end": 3061, "source_line": 89, "source_column": 9},
+    {"ordinal": 7, "name": "boundary", "theorem": "c_7", "line": 16, "source": "pilot.hl", "start": 3173, "end": 3181, "source_line": 91, "source_column": 9}
+  ],
+  "not_emitted": [
+
+  ],
+  "files": {
+    "Certs.lean": "441e960fdfb686d9f88311f1651a1949ffe1998aa98c4e8aa4ca13349b42d919",
+    "Claims.lean": "102306a8fdccd446ec6403633d2d4b82612b4219f50223622f44a83f1e8082bc",
+    "HaleCore.lean": "20f0039564a3e128b786ef4dbe22e87ae26006216672c76bd015650c5593885b",
+    "HaleCore/Check.lean": "820750e936dd4387b76909584fbba298fa71b2c4d8da3a20eb6e2906bd962b5a",
+    "HaleCore/Claim.lean": "c832c3b5f8779f9858f1358fdc926576b2e4ee9c17f19372b03820e6b37488d2",
+    "HaleCore/Model.lean": "d057d5fa85fac31bdebf9f4fa88a8e58a5b9b72495c6d2448d76e27a498a911c",
+    "HaleCore/Version.lean": "37f89f16130018f259afe3e98cca840bc28d05be70853fd349ad4faf029ac888",
+    "Main.lean": "a2f243886118fc80707ab17e6fb4e6e9ef2a70bb968ede89f0c7cc6f79a33092",
+    "Model.lean": "7f402635f51b0d747f4f59e9cda7b7b158d604a137f3052c5fdd92adf9a27274",
+    "Proofs.lean": "ffe502328717d9d00e0b87e2590ff01511cf1b3c9d778c2050c890eeb8498501",
+    "lakefile.toml": "ca4fe02cd734822e330683da6fd4c5767b19e5bb655e743a0267cfe6a01d218e",
+    "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
+  }
+}

@@ -1476,6 +1476,166 @@ a model neither would certify, with nothing in the document revealing
 it. A consumer that does not recognise the value must refuse rather
 than assume equivalence.
 
+## Claims as theorems: the generated Lean package (F.69)
+
+`hale verify --lean <dir>` writes the judgment out as a Lean 4 package:
+the model as a definition, every certified claim as a theorem, and
+every theorem's proof a certificate the compiler emits and a verified
+checker re-checks (RFC #2332; spec/decisions.md F.69). The package is
+how a program's claims are confirmed by a kernel that shares nothing
+with the compiler.
+
+**The Hale source is the only input.** Everything the package proves
+is a claim or a constitution of the program. No Lean is written by an
+author: the directory is regenerated from the model on every emission,
+`hale verify --lean-check <dir>` refuses a directory that differs from
+a fresh emission by one byte or holds a file the emission does not
+write (the `hale fmt --check` contract; `lake build`'s own residue,
+`.lake/` and `lake-manifest.json`, is neither counted nor checked), and
+`hale verify --check-lean <dir>` refuses a file whose digest is not the
+one `MANIFEST.json` states before it runs anything. A claim the vocabulary cannot state is
+stated by growing the vocabulary, never by a proof written elsewhere.
+
+**Lean never computes a verdict the compiler did not.** A theorem is
+emitted only for a law row the judgment certified (`holds`). A row
+that is violated, uncertified or invalid is named in the manifest
+under `not_emitted` with its verdict and reason, and so is a certified
+row the current projection cannot carry. A certificate Lean refuses is
+a **soundness bug** in the judgment or the projection: `--check-lean`
+fails the build, names the law row at its source line and says so. It
+is never an override and never a reason to change the package.
+
+### The trusted base
+
+Everything else is checked.
+
+1. Lean 4's kernel, at the toolchain `lean/HaleCore/lean-toolchain`
+   pins (one per hale release; the generated package copies it).
+2. **HaleCore** (`lean/HaleCore`, Lean core only — no Mathlib, no
+   Batteries, nothing fetched), vendored in this repository and
+   embedded in the compiler: the `Model` types, the `Claim` syntax
+   and its denotation `Claim.holds : Model → Claim → Prop`, the
+   `Cert` types, the checker `check : Claim → Model → Cert → Bool`,
+   and `check_sound : check c m k = true → c.holds m`, proved once
+   per claim family and rebuilt by CI's `lean` job.
+3. The derivation source → model (`derive_application_model_over`),
+   and the compiler's projection of the model into HaleCore's
+   `Model` (`crates/hale-cli/src/verbs/check/lean.rs`), until a later
+   phase checks them.
+4. The reading of `lake build`'s exit status and diagnostics.
+
+Not trusted: the judgment (`judgment.rs` and the engines), the
+certificate construction, the emitter's formatting, Lean's elaborator
+and tactics (the kernel re-checks every proof term). `native_decide`
+is never used: every proof is `check_sound … (by decide)`, the kernel
+evaluating `check` on the stated rows.
+
+### The package
+
+```text
+<dir>/
+  lean-toolchain            pinned, copied from HaleCore
+  lakefile.toml             two libraries, HaleCore and Hale (no dependencies)
+  HaleCore.lean, HaleCore/{Version,Model,Claim,Check}.lean
+                            the trusted base, byte for byte
+  MANIFEST.json             schema, core_version, analysis_semantics_version,
+                            toolchain, shape_hash, law_digest, inputs_digest,
+                            program, theorems[], not_emitted[], files{path: sha256}
+  Model.lean                def model : Model := { … }, rows sorted
+  Claims.lean               def claim_<ordinal> : Claim, one per certified law row,
+                            and def claims : List Claim in law ordinal order
+  Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert
+  Proofs.lean               theorem c_<ordinal> : claim_<ordinal>.holds model :=
+                              check_sound claim_<ordinal> model cert_<ordinal> (by decide)
+  Main.lean                 imports Proofs; what `lake build` builds
+```
+
+`MANIFEST.json`'s `theorems` rows carry each law row's ordinal, name,
+the theorem's line in `Proofs.lean`, and the row's provenance (source
+path, byte span, line and column), which is how a refusal is reported
+at the claim. `files` carries a SHA-256 per emitted file but itself.
+
+### Determinism
+
+- **Order.** Every table of `Model.lean` is in the canonical model's
+  order, or sorted by its fields where the projection derives it
+  (edges, endpoints, registrations). Law rows keep their artifact
+  ordinal. Two emissions of one program under one compiler are
+  byte-identical, and `--lean-check` is that statement as a gate.
+- **Names.** A row is named by its sort and its index in the model's
+  own table (`L_fn_3`, `L_topic_1`, written as the bare index in Lean
+  with the name in a comment). Display spelling appears in comments
+  only. No name depends on a path, a time, a host or a hash map's
+  order.
+- **Versions.** `core_version` is the digest of the embedded
+  HaleCore. HaleCore's `analysisSemanticsVersion` names the
+  `ANALYSIS_SEMANTICS_VERSION` its denotation was written against;
+  the emitter refuses to write a package when the compiler's constant
+  differs, and the two move in one change
+  (`lean::tests::halecore_names_this_compilers_semantics_version`).
+- **Toolchain.** One `lean-toolchain` per hale release, under
+  `lean/HaleCore`; the package copies it, and `--check-lean` runs
+  `lake` from `PATH` or `~/.elan/bin`.
+
+### The projection (LN1)
+
+HaleCore's `Model` states what the LN1 families read, every row a row
+of the canonical model by index:
+
+| table | rows | from |
+|---|---|---|
+| `edges` | `⟨kind, src fn, dst fn, topic?⟩` | every `calls` row at set grain; a `bus` hop for each publish row and subscribe row whose subjects can overlap, carrying the publish's declared topic |
+| `groups` | `⟨group, fns, loci⟩` | `group_members`: a locus member expands to its summarized functions (the reachability engine's set) and stands as a locus (the endpoint engine's) |
+| `publishersAt` / `subscribersAt` | `⟨topic, locus⟩` | `declares_publish` rows; `subscribes` rows through the handler's locus (`member_of`) |
+| `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
+| `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |
+
+The claims and their denotations (HaleCore/Claim.lean):
+
+| claim | `holds` | certificate | `check` |
+|---|---|---|---|
+| `forbidReaches s d via avoid` | no function of `s` reaches a function of `d` by one or more selected steps that never enter `avoid` (`ReachPos`, an inductive path) | `closure S` | `S` holds every one-step target of `s`, is closed under steps, and misses `d` |
+| `onlyEdges s d grants` | every edge from `s` to `d` is a granted bus hop | — | the edges, checked |
+| `requireEndpoint p g t` | a locus of `g` is at that end of `t` | `witness l` | `l ∈ g ∧ l` at that end |
+| `count p t ⋈ n` | the distinct loci at that end of `t`, compared | `rows loci` | the enumeration equals the model's and compares |
+| `coverKeys t lo hi g` | every key in `lo..=hi` has exactly one recipient instance in `g` (`key_routing::recipients`'s rule: unfiltered, then listed, then fallback when no filter of any registration takes the key) | `recipients [(k, instance)]` | each key's one recipient is the listed one |
+| `noSilentLoss t` | `t`'s route neither swallows, sheds nor discards | — | the route's row |
+
+A certified row outside this projection — an `effects(…)`
+destination, a `during` phase, a group with a stdlib-module selector, a
+`cover keys` without `in LO..=HI` or over non-integer keys, a
+subscription with a filter the model does not resolve, and every family
+LN1 does not carry (`bound`, `@budget`, `causes`/`depends`,
+`separate_domains`, `attributed`, `sealed`, `cover topic in seed`,
+`no_silent_loss(all G)`) — is `not_emitted` with its reason. The
+emitter checks every certificate it writes as `check` will; a
+certified row the projection cannot certify (its edge set is wider
+than the judgment's) is likewise not emitted and names why, so a
+theorem is never written that the kernel would refuse for a reason
+other than a soundness bug.
+
+### Outcomes
+
+| compiler | Lean | report |
+|---|---|---|
+| certified | proved | `ok: <dir> — Lean checked N theorem(s)` |
+| certified | refused | `<src>:<line>:<col>: claim `name` (law ordinal n): the compiler certified it and Lean refused certificate n — a soundness bug …`, exit 1 |
+| not certified | — | the ordinary refusal at the claim's line; `not_emitted` in the manifest; no theorem |
+| any | the package does not build for another reason | `--check-lean: the generated package did not build: …`, exit 1 |
+| any | `lake` missing | named, exit 2 |
+
+### The pilot
+
+`tests/lean/pilot/pilot.hl` (eight claims over a sharded shop) and its
+committed package `pilot.lean/`; `broken.hl`, the same program with the
+gateway reaching the treasury. `crates/hale-cli/tests/lean_verify.rs`
+emits the package, holds the committed one to a fresh emission, refuses
+a hand edit through both gates, holds the broken variant to its
+refusal at the `isolated` claim's line with no theorem for it, and —
+where `lake` is installed — builds the package (about two seconds) and
+refuses a forged certificate as a soundness bug at the claim. CI's
+`lean` job builds HaleCore and runs the test with the toolchain.
+
 ## Fleet composition (GH #408 Phase 1)
 
 A **fleet** is a named deployed system of application *instances* —

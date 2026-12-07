@@ -74,7 +74,9 @@ face='^dna/face/(web|tests)/|^dna/face/[^/]*\.md$|^dna/face/package(-lock)?\.jso
 # hale-cli and the crates only it builds, the release key it builds in
 # (release/pubkey), the in-language suite the cli jobs run (tests/hale),
 # and the workspace manifests.
-cli='^crates/(hale-cli|hale-lsp|hale-frontend|hale-ts-shim|hale-verify)/|^release/pubkey$|^tests/hale/|^Cargo\.(toml|lock)$'
+# HaleCore (lean/) and the Lean pilot (tests/lean/) are hale-cli's: the
+# emitter embeds the one and its test drives the other (F.69).
+cli='^crates/(hale-cli|hale-lsp|hale-frontend|hale-ts-shim|hale-verify)/|^release/pubkey$|^tests/hale/|^lean/|^tests/lean/|^Cargo\.(toml|lock)$'
 
 nonassets=$(printf '%s\n' "$changed" | grep -cvE "$assets" || true)
 nonprose=$(printf '%s\n' "$changed" | grep -cvE "$prose" || true)

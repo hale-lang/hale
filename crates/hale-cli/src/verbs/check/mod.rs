@@ -4,6 +4,7 @@
 use std::sync::atomic::AtomicBool;
 
 pub(crate) mod cli;
+pub(crate) mod lean;
 pub(crate) mod matrix;
 pub(crate) mod requirements;
 pub(crate) mod run_impl;

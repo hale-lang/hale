@@ -696,6 +696,88 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
             None => print!("{}", artifact),
         }
     }
+    // F.69 (RFC #2332): the generated Lean package — the model as a
+    // definition, every certified claim a theorem with the compiler's
+    // certificate as its proof, re-checked by HaleCore's verified checker.
+    // `--lean <dir>` writes it, `--lean-check <dir>` refuses a directory
+    // that is not a fresh emission, `--check-lean <dir>` runs `lake build`
+    // and reports a refused certificate at the claim's line.
+    let lean_flag = |flag: &str| -> Result<Option<String>, u8> {
+        flag_value(flag).map_err(|msg| {
+            eprintln!("{}", msg);
+            2
+        })
+    };
+    let lean_dir = match lean_flag("--lean") {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let lean_check_dir = match lean_flag("--lean-check") {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let check_lean_dir = match lean_flag("--check-lean") {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    if lean_dir.is_some() || lean_check_dir.is_some() {
+        // As the topology artifact: a program that does not typecheck has
+        // no model to state, and a theorem about one would be a theorem
+        // about nothing.
+        if let Some(d) = checked
+            .iter()
+            .find(|d| d.is_error() && d.kind != hale_syntax::error::DiagKind::Claim)
+        {
+            eprintln!(
+                "refusing to emit a Lean package: `{}` does not typecheck, so \
+                 its model is not a truthful description of any program. Fix \
+                 the {} first.",
+                target.display(),
+                d.kind_str()
+            );
+            return 1;
+        }
+        let em = match super::lean::emit(snap, target) {
+            Ok(em) => em,
+            Err(msg) => {
+                eprintln!("{}", msg);
+                return 1;
+            }
+        };
+        if let Some(dir) = &lean_dir {
+            if let Err(msg) = super::lean::write(&em, Path::new(dir)) {
+                eprintln!("{}", msg);
+                return 2;
+            }
+            println!(
+                "wrote the Lean package to {}: {} theorem(s), {} law row(s) not emitted (MANIFEST.json names them)",
+                dir, em.theorems, em.not_emitted
+            );
+        }
+        if let Some(dir) = &lean_check_dir {
+            match super::lean::check_emission(&em, Path::new(dir)) {
+                Ok(()) => println!("ok: {} is a fresh emission of `{}`", dir, target.display()),
+                Err(problems) => {
+                    eprintln!(
+                        "--lean-check: {} is not a fresh emission of `{}` — a generated package is regenerated, never edited:",
+                        dir,
+                        target.display()
+                    );
+                    for p in &problems {
+                        eprintln!("  {}", p);
+                    }
+                    eprintln!("Regenerate it with `hale verify {} --lean {}`.", target.display(), dir);
+                    return 1;
+                }
+            }
+        }
+    }
+    if let Some(dir) = &check_lean_dir {
+        let code = super::lean::check_lean(Path::new(dir));
+        if code != 0 {
+            return code;
+        }
+    }
     // GH #1835 (slice 1): the requirements artifact, beside the topology
     // artifact and refused as it is: what a program that does not
     // typecheck reads describes no program. `=<path>` only, as
