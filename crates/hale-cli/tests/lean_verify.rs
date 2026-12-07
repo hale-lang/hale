@@ -596,6 +596,48 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
 }
 
 #[test]
+fn an_imported_difference_is_stated_over_its_own_seed_s_base() {
+    // F.69 review: an importer that declares a `base` of its own must not
+    // become the base of the application's `guarded`, and the
+    // application's `program except { … }` is its own declarations, never
+    // the importer's (GH #2217). Each `groupDefs` row names the base the
+    // difference was written against.
+    let dir = scratch("imported_difference");
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::create_dir_all(dir.join("importer")).unwrap();
+    program(
+        &dir.join("app"),
+        "app.hl",
+        "fn forbidden() { println(\"x\"); }\nfn noisy() { forbidden(); }\nfn quiet() { let n = 1; }\ngroup base = { noisy, quiet };\ngroup guarded = base except { noisy };\ngroup outside = program except { forbidden, noisy, main };\ngroup sinks = { forbidden };\nmain locus App {\n    claims {\n        guarded_clean: forbid reaches(guarded, sinks);\n        outside_clean: forbid reaches(outside, sinks);\n    }\n}\nfn main() { App { }; noisy(); quiet(); }\n",
+    );
+    program(
+        &dir.join("importer"),
+        "main.hl",
+        "import \"../app\" as app;\nfn benign() { let n = 1; }\nfn quiet() { let n = 2; }\ngroup base = { benign, quiet };\nfn main() { benign(); quiet(); }\n",
+    );
+    let pkg = dir.join("pkg");
+    let importer = dir.join("importer");
+    let (code, out, err) = run(&["verify", "main.hl", "--lean", pkg.to_str().unwrap()], &importer);
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let row = |group: &str| {
+        model
+            .lines()
+            .find(|l| l.contains(&format!("({group}) = ")))
+            .unwrap_or_else(|| panic!("no `groupDefs` row for `{group}`:\n{model}"))
+    };
+    assert!(row("app::guarded").contains("(app::base) except"), "{model}");
+    assert!(row("app::outside").contains("(app::program) except"), "{model}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", pkg.to_str().unwrap()], &importer);
+        assert_eq!(code, 0, "Lean refused the importer's package:\n{out}\n{err}");
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_families_pilot_emits_a_theorem_per_claim_and_lean_checks_them() {
     // `families.hl`: `require sealed`, `require attributed`, `require
     // separate_domains`, `cover topic in seed`, `forbid reaches … during`,

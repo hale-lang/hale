@@ -162,7 +162,19 @@ main locus Org {
   as any group is. Every exclusion must name members of the base — an
   exclusion the base lacks is an error, never a no-op, since an
   exclusion that removes nothing is a misspelling or a stale law and
-  would silently widen the group the law reads. A difference that
+  would silently widen the group the law reads. Membership is judged
+  against the base as declared, so two exclusions may share a member:
+  the result is the base less their union. A locus excluded takes its
+  methods with it, the handlers a base's `role` member holds among
+  them; a base's role handlers no exclusion names stay members. A
+  difference's name is declared once, as any group's: a second
+  declaration of it, difference or not, is the duplicate-name error,
+  and no law over the name is judged. A difference an imported seed
+  declares keeps that seed's vocabulary: its base and exclusions name
+  that seed's groups and declarations, never an importer's of the same
+  name, and an imported application's `program except { … }` starts
+  from that application's own declarations, as its clauses read
+  `program` (GH #2217). A difference that
   leaves nothing is the vacuity error unless `may_be_empty`; a
   difference of a difference is refused (fold the exclusions into one
   declaration), as is `{ … } except { … }` (name the base), a stdlib

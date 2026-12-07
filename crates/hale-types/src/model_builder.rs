@@ -1095,6 +1095,32 @@ pub fn derive_application_model_over(
         .enumerate()
         .map(|(i, k)| (k, GroupId(i as u32)))
         .collect();
+    // F.69 (GH #2223): each difference's base, when it is one the model
+    // may state: `program` (an imported application's own, GH #2217, as
+    // selection reads it) or a declared group that is itself no
+    // difference and not the group itself. Selection refuses every other
+    // base with its diagnostic; the model states no base relation for
+    // it, and the group no members.
+    let difference_base: BTreeMap<&String, GroupId> = group_rows
+        .iter()
+        .filter(|(_, g)| g.is_difference())
+        .filter_map(|(n, g)| {
+            let b = match &g.base {
+                hale_syntax::ast::GroupBase::Program => crate::claims::difference_program_base(
+                    n,
+                    &bundle.import_renames,
+                    |p| group_rows.contains_key(p),
+                ),
+                hale_syntax::ast::GroupBase::Group(b) => b.name.clone(),
+                hale_syntax::ast::GroupBase::Members => return None,
+            };
+            let based = group_rows.get(&b)?;
+            if based.is_difference() || &b == n {
+                return None;
+            }
+            Some((n, group_id[&b]))
+        })
+        .collect();
 
     // Types / interfaces / other declarations (display-spelled).
     let mut type_rows: BTreeMap<String, hale_syntax::Span> =
@@ -2137,18 +2163,12 @@ pub fn derive_application_model_over(
                 continue;
             }
             let gid = group_id[gname];
+            let Some(&base_gid) = difference_base.get(gname) else { continue };
             let pid = intern_span(&mut records, g.span);
-            let (base_gid, base_selector) = match &g.base {
-                hale_syntax::ast::GroupBase::Program => (
-                    group_id.get(&hale_syntax::ast::PROGRAM_GROUP.to_string()).copied(),
-                    None,
-                ),
-                hale_syntax::ast::GroupBase::Group(b) => {
-                    (group_id.get(&b.name).copied(), Some(name(&b.name)))
-                }
-                hale_syntax::ast::GroupBase::Members => (None, None),
+            let base_selector = match &g.base {
+                hale_syntax::ast::GroupBase::Group(b) => Some(name(&b.name)),
+                _ => None,
             };
-            let Some(base_gid) = base_gid else { continue };
             let base_members = members_of(base_gid, &group_members);
             group_selectors.push(GroupSelector {
                 group: gid,
@@ -2172,10 +2192,30 @@ pub fn derive_application_model_over(
                 let names_group = single
                     && !locus_id.contains_key(&m.segments[0].name)
                     && !fn_id.contains_key(&m.segments[0].name);
-                let refs: Vec<EntityRef> = match (names_group, group_id.get(&m.segments[0].name)) {
+                let mut refs: Vec<EntityRef> = match (names_group, group_id.get(&m.segments[0].name)) {
                     (true, Some(eg)) => members_of(*eg, &group_members).into_iter().collect(),
                     _ => entities_of(m, &base_members),
                 };
+                // A locus excluded takes its methods with it: a role's
+                // handler rows of the locus leave too, as the package's
+                // `groupDefs` row expands an excluded locus to its
+                // functions.
+                let excluded_loci: BTreeSet<&String> = refs
+                    .iter()
+                    .filter_map(|r| match r {
+                        EntityRef::LocusDecl(l) => locus_id.iter().find(|(_, id)| *id == l).map(|(n, _)| *n),
+                        _ => None,
+                    })
+                    .collect();
+                if !excluded_loci.is_empty() {
+                    refs.extend(base_members.iter().copied().filter(|r| match r {
+                        EntityRef::Function(f) => fn_universe
+                            .get(f.index())
+                            .and_then(|(_, _, info)| info.locus.as_ref())
+                            .is_some_and(|l| excluded_loci.contains(l)),
+                        _ => false,
+                    }));
+                }
                 for r in refs {
                     if base_members.contains(&r) {
                         excluded.insert(r);
@@ -2477,14 +2517,9 @@ pub fn derive_application_model_over(
             Some(alias) => format!("{alias}::{}", hale_syntax::ast::PROGRAM_GROUP),
             None => name(n),
         };
-        // F.69 (GH #2223): a difference names its base.
-        let base = match &g.base {
-            hale_syntax::ast::GroupBase::Program => {
-                group_id.get(&hale_syntax::ast::PROGRAM_GROUP.to_string()).copied()
-            }
-            hale_syntax::ast::GroupBase::Group(b) => group_id.get(&b.name).copied(),
-            hale_syntax::ast::GroupBase::Members => None,
-        };
+        // F.69 (GH #2223): a difference names its base, when the model
+        // may state it.
+        let base = difference_base.get(n).copied();
         e.groups.push(Group {
             name: n.clone(),
             display,
