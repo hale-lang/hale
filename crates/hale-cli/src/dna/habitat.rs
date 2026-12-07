@@ -873,7 +873,7 @@ pub(super) fn http_surface_call(endpoint: &str, member: &str, payload: &serde_js
     // the habitat's own head over https, verified against its CA (the copy
     // a pointer keeps, for a habitat on another machine); a head elsewhere
     // keeps the system's trust store
-    cmd.args(curl_ca_args(&tls::curl_ca_for(Path::new(&local_habitat_dir()), &habitat_address(), &url)));
+    cmd.args(curl_ca_args(&tls::curl_ca_for(Path::new(&local_habitat_dir()), &url)));
     if !token.is_empty() {
         cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
@@ -5555,17 +5555,17 @@ mod tests {
         assert_eq!(super::head_given_or_now(None, stored, &now).as_deref(), Some("https://127.0.0.1:8801"), "a stored one recorded before is reached at https");
         assert_eq!(super::head_given_or_now(None, None, &now), None);
         // curl: --cacert for the habitat's own head, none for another
-        let ca = super::tls::curl_ca_for(&h, "127.0.0.1", "https://127.0.0.1:8801/call/x");
+        let ca = super::tls::curl_ca_for(&h, "https://127.0.0.1:8801/call/x");
         assert_eq!(super::curl_ca_args(&ca), vec![std::ffi::OsString::from("--cacert"), super::tls::ca_path(&h).into_os_string()]);
-        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&h, "127.0.0.1", "https://head.example.com/call/x")).is_empty(), "an unrelated https head keeps the system's trust");
+        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&h, "https://head.example.com/call/x")).is_empty(), "an unrelated https head keeps the system's trust");
         // a pointer to a habitat on another machine: its endpoint gets the
         // pointer's own copy of that habitat's CA
         let p = h.join("pointer");
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("remote.json"), r#"{"host":"rack-a.lan","head":"https://rack-a.lan:8801","face":"https://rack-a.lan:8800"}"#).unwrap();
         std::fs::write(p.join(super::tls::REMOTE_CA), "pem").unwrap();
-        assert_eq!(super::curl_ca_args(&super::tls::curl_ca_for(&p, "127.0.0.1", "https://rack-a.lan:8801/call/x")), vec![std::ffi::OsString::from("--cacert"), p.join(super::tls::REMOTE_CA).into_os_string()]);
-        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&p, "127.0.0.1", "https://head.example.com/call/x")).is_empty());
+        assert_eq!(super::curl_ca_args(&super::tls::curl_ca_for(&p, "https://rack-a.lan:8801/call/x")), vec![std::ffi::OsString::from("--cacert"), p.join(super::tls::REMOTE_CA).into_os_string()]);
+        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&p, "https://head.example.com/call/x")).is_empty());
         let _ = std::fs::remove_dir_all(&h);
     }
 

@@ -1680,6 +1680,16 @@ fn pointer_ca_in(dir: String, url: String) -> String {
     return if len(held) > 0 { ca } else { "" };
 }
 
+// Whether `host` is a name of this machine's loopback as this process
+// reaches it: the loopback's names, the host gateway's, the host it
+// reaches the loopback through (a container's). Any port of them.
+fn loopback_name(host: String) -> Bool {
+    if len(host) == 0 { return false; }
+    return host == "127.0.0.1" || host == "localhost" || host == "::1"
+        || host == "host.docker.internal"
+        || host == reach_host("127.0.0.1");
+}
+
 // Whether `host` is a name this process reaches a server of the habitat's
 // on this machine by: the loopback's names, the host gateway's, the host
 // it reaches the loopback through, or the address the habitat declares.
@@ -1724,15 +1734,18 @@ fn recorded_server(dir: String, url: String) -> Bool {
 
 // `habitat_ca_for` over the habitat directory `dir` and its CA file `ca`,
 // named outright: a pointer in `dir` answers for its head and face alone;
-// else `url` is the habitat's when this process reaches the habitat's
-// servers by its host (`habitat_host`), or when it is one of the habitat's
-// HTTPS servers at the head `dir` recorded (`recorded_server`).
+// else `url` is the habitat's when its host is the loopback's
+// (`loopback_name`: where every head and the forge are recorded), or when
+// it is one of the habitat's HTTPS servers at the head `dir` recorded
+// (`recorded_server`). The habitat's address counts by those servers'
+// ports alone, never by its host: another server of that machine keeps the
+// system's trust store (#2329 review).
 fn habitat_ca_in(dir: String, ca: String, url: String) -> String {
     if !std::str::starts_with(url, "https://") { return ""; }
     if len(std::io::fs::read_file(dir + "/remote.json") or "") > 0 {
         return pointer_ca_in(dir, url);
     }
-    if !habitat_host(std::str::lower(url_host(url))) && !recorded_server(dir, url) { return ""; }
+    if !loopback_name(std::str::lower(url_host(url))) && !recorded_server(dir, url) { return ""; }
     let held = std::io::fs::read_file(ca) or "";
     return if len(held) > 0 { ca } else { "" };
 }
