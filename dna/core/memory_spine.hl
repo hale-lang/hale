@@ -84,8 +84,27 @@ fn kept_dsn(repo: String, env_name: String) -> String {
 // reached now: TLS, verified against the habitat's CA. One derived from an
 // operator's database (`from` = `owner`) is as it was kept.
 fn kept_dsn_tls(dsn: String, from: String) -> String {
-    if from == "owner" || !std::str::contains(dsn, "sslmode=disable") { return dsn; }
-    return std::str::replace(dsn, "sslmode=disable", habitat_tls_dsn_query());
+    return kept_dsn_tls_with(dsn, from, habitat_ca_file());
+}
+
+// `kept_dsn_tls` against the habitat CA at `ca`. A DSN the previous
+// toolchain kept with TLS names the CA's path as it is, not percent-encoded,
+// and `parse_dsn` now decodes it: a path holding `%` (`/tmp/lab%20one`)
+// would read as another file, so that path is encoded here first.
+fn kept_dsn_tls_with(dsn: String, from: String, ca: String) -> String {
+    if from == "owner" { return dsn; }
+    let encoded = "sslrootcert=" + std::url::encode(ca);
+    if std::str::contains(dsn, "sslmode=disable") {
+        return std::str::replace(dsn, "sslmode=disable", "sslmode=verify-full&" + encoded);
+    }
+    let legacy = "sslrootcert=" + ca;
+    if std::str::ends_with(dsn, legacy) {
+        return dsn[0..(len(dsn) - len(legacy))] + encoded;
+    }
+    if std::str::contains(dsn, legacy + "&") {
+        return std::str::replace(dsn, legacy + "&", encoded + "&");
+    }
+    return dsn;
 }
 
 // Why the clone's kept DSN is not used: "" when it may be, else what is
@@ -1526,7 +1545,8 @@ fn habitat_ca_file() -> String { return habitat_tls_dir() + "/ca.pem"; }
 // What a DSN of a server of the habitat's says of its TLS: verified against
 // the habitat's CA.
 fn habitat_tls_dsn_query() -> String {
-    return "sslmode=verify-full&sslrootcert=" + habitat_ca_file();
+    // the path percent-encoded: a habitat directory may hold `&`, `=` or `%`
+    return "sslmode=verify-full&sslrootcert=" + std::url::encode(habitat_ca_file());
 }
 
 // The URL of a nerves server of the habitat's at `hp` (`host:port`): TLS,

@@ -333,7 +333,8 @@ fn main() {
     let ca = line_value(handed, "HALE_DNA_TLS_CA");
     std::test::assert(
         len(ca) > 0 && std::io::fs::file_exists(ca)
-            && std::str::contains(dsn, "sslmode=verify-full&sslrootcert=" + ca)
+            && std::str::contains(dsn, "sslmode=verify-full&sslrootcert=")
+            && dna::parse_dsn(dsn).sslrootcert == ca
             && std::str::ends_with(
                 line_value(handed, "SSL_CERT_DIR"),
                 ":" + dna::habitat_tls_dir() + "/ca.d",

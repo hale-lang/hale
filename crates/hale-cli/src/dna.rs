@@ -534,10 +534,20 @@ fn memory_allocation_name(root: &Path) -> Option<String> {
 /// now: TLS, verified against the habitat's CA (spec/habitat.md, The
 /// habitat's TLS). `dna::kept_dsn_tls` reads it the same way.
 fn kept_dsn_tls(head: &str, habitat: &Path) -> String {
-    if !head.contains("sslmode=disable") {
-        return head.to_string();
+    // the path percent-encoded, as `dna::habitat_tls_dsn_query` writes it:
+    // a habitat directory may hold `&`, `=` or `%`
+    let raw = habitat::tls::ca_path(habitat).display().to_string();
+    let ca = crate::api_client::percent_encode(&raw);
+    if head.contains("sslmode=disable") {
+        return head.replacen("sslmode=disable", &format!("sslmode=verify-full&sslrootcert={ca}"), 1);
     }
-    head.replacen("sslmode=disable", &format!("sslmode=verify-full&sslrootcert={}", habitat::tls::ca_path(habitat).display()), 1)
+    // a DSN an earlier toolchain kept with TLS names the CA's path as it is;
+    // the reader now decodes it, so a path holding `%` is encoded first
+    let legacy = format!("sslrootcert={raw}");
+    if let Some(rest) = head.strip_suffix(&legacy) {
+        return format!("{rest}sslrootcert={ca}");
+    }
+    head.replacen(&format!("{legacy}&"), &format!("sslrootcert={ca}&"), 1)
 }
 
 /// The head's DSN this clone keeps, when it keeps one; refused when the
@@ -4355,9 +4365,22 @@ mod memory_env_tests {
         let plain = "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=disable&vault=postgres-dna_x_head";
         assert_eq!(
             kept_dsn_tls(plain, habitat),
-            "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=verify-full&sslrootcert=/h/hale/habitat/local/tls/ca.pem&vault=postgres-dna_x_head"
+            "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=verify-full&sslrootcert=%2Fh%2Fhale%2Fhabitat%2Flocal%2Ftls%2Fca.pem&vault=postgres-dna_x_head"
         );
         assert_eq!(kept_dsn_tls(HEAD, habitat), HEAD, "anything but a plain DSN is as kept");
+        // a habitat directory holding `&`: the CA's path stays one query value
+        let odd = Path::new("/tmp/hale&dev");
+        let upgraded = kept_dsn_tls(plain, odd);
+        assert!(upgraded.contains("sslrootcert=%2Ftmp%2Fhale%26dev%2Ftls%2Fca.pem&vault="), "{upgraded}");
+        let value = upgraded.split('&').find_map(|p| p.strip_prefix("sslrootcert=")).unwrap();
+        assert_eq!(crate::api_client::percent_decode(value), "/tmp/hale&dev/tls/ca.pem");
+        // a DSN an earlier toolchain kept with TLS, its CA path literal and
+        // holding `%20`: it reaches the reader as that same file
+        let lab = Path::new("/tmp/lab%20one");
+        let legacy = "postgres://dna_x_head@127.0.0.1:17001/dna?sslmode=verify-full&sslrootcert=/tmp/lab%20one/tls/ca.pem&vault=postgres-dna_x_head";
+        let kept = kept_dsn_tls(legacy, lab);
+        let value = kept.split('&').find_map(|p| p.strip_prefix("sslrootcert=")).unwrap();
+        assert_eq!(crate::api_client::percent_decode(value), "/tmp/lab%20one/tls/ca.pem", "{kept}");
     }
 
     /// A file anyone else may read is refused, naming the fix.
