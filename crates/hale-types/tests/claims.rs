@@ -1381,3 +1381,102 @@ fn a_difference_of_a_role_bearing_group_keeps_its_handlers() {
         .unwrap_or_else(|| panic!("the reader's publish must violate: {ds:?}"));
     assert!(hit.contains("Todos::stats") && hit.contains("Sink::on_change"), "{hit}");
 }
+
+// ---- second review round on F.69 (GH #2223), PR #2341 ----
+
+/// Round 2, finding 1: an exclusion the application cannot answer stays
+/// unanswered in it, whoever imports it. The importer's `group omit`
+/// would otherwise remove the application's only violating member and
+/// turn its unknown-member error into a passing law.
+#[test]
+fn an_importer_cannot_answer_an_application_s_unknown_exclusion() {
+    let app = DIFFERENCE_APP.replace("base except { quiet }", "base except { omit }");
+    let importer = DIFFERENCE_IMPORTER.replace("fn main()", "group omit = { app::noisy };\nfn main()");
+    let root = seeds_on_disk("unknown-exclusion", &[("app/app.hl", &app), ("importer/main.hl", &importer)]);
+    let unknown = |ds: &[String]| ds.iter().any(|m| m.contains("group member `omit` names no declared locus or fn"));
+    let (ds, _) = check_dir(&root.join("app"));
+    assert!(unknown(&ds), "checked directly, `omit` is unknown: {ds:?}");
+    let (ds, model) = check_dir(&root.join("importer"));
+    assert!(unknown(&ds), "checked through an importer that declares `omit`, it is still unknown: {ds:?}");
+    assert_eq!(model.validate(), Ok(()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The reader fixture with a publishing `Todos::stats` the reader may
+/// call, and `mixed` holding the reader's handlers beside a quiet free
+/// fn: `guarded` excludes `excluded` from it.
+fn handler_locus_program(excluded: &str) -> String {
+    role_program(
+        "Changed <- Change { what: \"peeked\" };",
+        "rpc Todos::stats requires: [reader];",
+        &format!(
+            "fn still() {{ let n = 1; }}\n group mixed = {{ role reader, still }};\n group only_todos = {{ Todos }};\n group guarded = mixed except {{ {excluded} }};"
+        ),
+        "reader_writes_nothing: forbid reaches(guarded, writes);",
+    )
+}
+
+/// The functions the model states as members of `group`.
+fn member_fns(model: &hale_model::ApplicationModel, group: &str) -> Vec<String> {
+    let gid = model.entities.groups.iter().position(|g| g.name == group).unwrap_or_else(|| panic!("no `{group}` row"));
+    model
+        .relations
+        .group_members
+        .iter()
+        .filter(|m| m.group.index() == gid)
+        .filter_map(|m| match m.member {
+            hale_model::EntityRef::Function(f) => Some(model.entities.functions[f.index()].display.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Round 2, finding 2: excluding a locus means the same thing named
+/// directly and through a group of it. A base whose role holds the
+/// locus's handlers, but not the locus, loses those handlers either way,
+/// in the verdict and in the model's member rows (which the Lean
+/// package's `groupDefs` re-checks).
+#[test]
+fn excluding_a_handler_s_locus_directly_or_through_a_group_agrees() {
+    for excluded in ["Todos", "only_todos"] {
+        let src = handler_locus_program(excluded);
+        let ds = diags(&src);
+        assert!(ds.is_empty(), "`except {{ {excluded} }}` removes `Todos::stats` with its locus: {ds:?}");
+        let snap = entries::load_files(&[("main.hl", &src)], hale_frontend::snapshot::Config::check(true, false));
+        let model = entries::model_of(&snap, &[]);
+        assert_eq!(model.validate(), Ok(()));
+        assert_eq!(member_fns(&model, "guarded"), vec!["still".to_string()], "`except {{ {excluded} }}`");
+    }
+    // The canary: excluding the free fn keeps the reader's publish.
+    let ds = diags(&handler_locus_program("still"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `reader_writes_nothing` violated") && m.contains("Todos::stats")),
+        "{ds:?}"
+    );
+}
+
+/// Round 2, finding 3: an exclusion group whose own selection was refused
+/// refuses the difference. The unknown member is reported, and no verdict
+/// is reached over a set the refused group leaves undefined.
+#[test]
+fn a_refused_exclusion_group_refuses_the_difference() {
+    let src = r#"
+        fn forbidden() { println("x"); }
+        fn noisy() { forbidden(); }
+        fn quiet() { let n = 1; }
+        group base = { noisy, quiet };
+        group skip = { quiet, unknown };
+        group guarded = base except { skip };
+        group sinks = { forbidden };
+        main locus App {
+            claims { guarded_clean: forbid reaches(guarded, sinks); }
+        }
+        fn main() { App { }; noisy(); quiet(); }
+    "#;
+    let ds = diags(src);
+    assert!(ds.iter().any(|m| m.contains("group member `unknown` names no declared locus or fn")), "{ds:?}");
+    assert!(!ds.iter().any(|m| m.contains("guarded_clean")), "no verdict over the undefined difference: {ds:?}");
+    // The control: with the member resolved, the law is judged and bites.
+    let ds = diags(&src.replace("{ quiet, unknown }", "{ quiet }"));
+    assert!(ds.iter().any(|m| m.contains("claim `guarded_clean` violated")), "{ds:?}");
+}

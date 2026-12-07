@@ -1676,16 +1676,25 @@ impl<'a> Mangler<'a> {
                 // in for the one the difference was written against. A
                 // base this seed does not declare is bound to it, as a
                 // claim's group reference is (GH #774).
+                // An exclusion this seed cannot answer is bound the same
+                // way: an importer that declares the name must not supply
+                // it, turning the seed's unknown-member error into a
+                // subtraction the seed never wrote.
                 if let hale_syntax::ast::GroupBase::Group(b) = &mut g.base {
                     self.rewrite_group_ident(&mut b.name, true);
                 }
-                for m in g.members.iter_mut().chain(g.except.iter_mut()) {
+                let members = g.members.len();
+                for (i, m) in g.members.iter_mut().chain(g.except.iter_mut()).enumerate() {
                     // A role is seed-global, never mangled.
                     if m.role {
                         continue;
                     }
                     if m.segments.len() == 1 && !m.glob {
-                        self.rewrite_ident(&mut m.segments[0].name);
+                        if i >= members {
+                            self.rewrite_group_ident(&mut m.segments[0].name, true);
+                        } else {
+                            self.rewrite_ident(&mut m.segments[0].name);
+                        }
                     } else {
                         // GH #746: `alias::Name` and the glob
                         // `alias::*` (one segment, glob set) are both

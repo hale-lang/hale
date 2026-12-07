@@ -2199,14 +2199,31 @@ pub fn derive_application_model_over(
                 // A locus excluded takes its methods with it: a role's
                 // handler rows of the locus leave too, as the package's
                 // `groupDefs` row expands an excluded locus to its
-                // functions.
-                let excluded_loci: BTreeSet<&String> = refs
+                // functions. The locus is the one the exclusion names,
+                // looked up among the declarations, not among the base's
+                // rows: a role contributes a locus's handler rows without
+                // its locus row, and `except { Todos }` must mean what
+                // `except { only_todos }` with `only_todos = { Todos }`
+                // means.
+                let mut excluded_loci: BTreeSet<&String> = refs
                     .iter()
                     .filter_map(|r| match r {
                         EntityRef::LocusDecl(l) => locus_id.iter().find(|(_, id)| *id == l).map(|(n, _)| *n),
                         _ => None,
                     })
                     .collect();
+                if !names_group && !m.role {
+                    if m.glob {
+                        let alias = m.segments.first().map(|s| s.name.clone()).unwrap_or_default();
+                        for n in vmodel.seeds.get(&alias).into_iter().flatten() {
+                            if let Some((k, _)) = locus_id.get_key_value(n) {
+                                excluded_loci.insert(*k);
+                            }
+                        }
+                    } else if let Some((k, _)) = locus_id.get_key_value(&m.display()) {
+                        excluded_loci.insert(*k);
+                    }
+                }
                 if !excluded_loci.is_empty() {
                     refs.extend(base_members.iter().copied().filter(|r| match r {
                         EntityRef::Function(f) => fn_universe

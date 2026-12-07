@@ -241,6 +241,8 @@ Claim [4..13] claim `guarded_clean`: the forbidden destination `forbidden` is de
 --- crates/hale-types/tests/claims.rs#33 ---
 Claim [122..123] group `b`: its base `a` is itself a difference. A difference starts from `program` or a plain group; fold the two exclusion lists into one declaration
 Claim [156..157] group `c`: its base `c` is itself a difference. A difference starts from `program` or a plain group; fold the two exclusion lists into one declaration
+--- crates/hale-types/tests/claims.rs#35 ---
+Claim [181..188] group member `unknown` names no declared locus or fn. Unknown names are errors, never empty sets.
 --- crates/hale-types/tests/claims_bound_adapter.rs#2 ---
 Claim [497..498] claim `c` violated: `logs` reaches `bad` — witness: `Logs::log` -> `std::log::Logger::info` -> `std::log::Logger::emit` -(publishes "log.**")-> `Out::send` -> `forbidden`
 Claim [127..138] claim `c`: the boundary into `bad` is crossed by this call

@@ -1580,6 +1580,22 @@ fn claims_report_inner(
         for m in &g.except {
             let written = m.display();
             let single = !m.glob && !m.role && m.segments.len() == 1;
+            // An exclusion its own (imported) seed could not answer was
+            // bound to that seed at the import (`mangle`), so no importer's
+            // declaration of the name stands in for it: it is the unknown
+            // member it is where it was written.
+            if let Some(author) = m.segments.first().and_then(|s| hale_syntax::ast::unbound_group_name(&s.name)) {
+                refuse(
+                    m.span,
+                    format!(
+                        "group member `{author}` names no declared locus or fn. Unknown names \
+                         are errors, never empty sets."
+                    ),
+                    &mut failed,
+                    &mut diags,
+                );
+                continue;
+            }
             let as_group = single
                 && groups.contains_key(&m.segments[0].name)
                 && !is_implicit_group_name(&m.segments[0].name);
@@ -1636,6 +1652,15 @@ fn claims_report_inner(
                         &mut failed,
                         &mut diags,
                     );
+                    continue;
+                }
+                // An exclusion group whose own selection was refused (a
+                // member that did not resolve, declared twice, vacuous)
+                // has its error; what it removes is undefined, so the
+                // difference is no better defined and no law over it is
+                // judged.
+                if !group_selection.get(b).is_some_and(|s| s.is_judgable()) {
+                    failed = true;
                     continue;
                 }
                 let rg = &groups[b];
