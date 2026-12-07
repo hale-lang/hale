@@ -313,6 +313,51 @@ fn a_literal_wire_route_is_not_emitted_rather_than_proved_over_no_route() {
 }
 
 #[test]
+fn a_publish_on_a_bound_wire_steps_to_the_adapter_s_send() {
+    // `bindings { Charged: Out { }; }`: a publish on `Charged` is a step to
+    // `Out::send` (GH #2256), as the reachability judgment walks it. The
+    // projection's bus edges came from subscriptions alone, so a claim over
+    // what the payer reaches was proved over a graph with no path to the
+    // adapter, and a `send` that charged would not have been seen. With an
+    // effect-free `send` the claim holds and its closure names `Out::send`;
+    // with a charging `send` the judgment refuses the claim.
+    let dir = scratch("adapter");
+    let program_of = |send_body: &str| {
+        format!(
+            "effect money;\n@effects(is: {{ money }})\nfn charge(n: Int) -> Int {{ return n; }}\nlocus Out {{\n    params {{ sent: Int = 0; }}\n    fn send(subject: String, bytes: Bytes) {{ {send_body} }}\n}}\ntype Ping {{ n: Int = 0; }}\ntopic Charged {{ payload: Ping; }}\nlocus Payer {{\n    params {{ n: Int = 0; }}\n    bus {{ publish Charged; }}\n    fn pay() {{ Charged <- Ping {{ n: 1 }}; self.n = 1; }}\n}}\ngroup payers = {{ Payer }};\nmain locus App {{\n    params {{ p: Payer = Payer {{ }}; }}\n    claims {{ no_spend: forbid reaches(payers, effects(money)); }}\n    bindings {{ Charged: Out {{ }}; }}\n    run() {{ self.p.pay(); }}\n}}\nfn main() {{ App {{ }}; }}\n"
+        )
+    };
+    let quiet = program(&dir, "quiet.hl", &program_of("self.sent = self.sent + 1;"));
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", quiet.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("1 theorem(s)"), "{out}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let send_id = model
+        .lines()
+        .find_map(|l| l.split("→ L_fn_").nth(1).filter(|rest| rest.contains("(Out::send)")).and_then(|rest| rest.split(' ').next()).and_then(|n| n.parse::<usize>().ok()))
+        .expect("an edge into Out::send");
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    let closure = certs.lines().find(|l| l.contains(".closure [")).expect("the closure certificate");
+    let members: Vec<usize> = closure.split('[').nth(1).unwrap().trim_end_matches(']').split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    assert!(members.contains(&send_id), "the closure must reach the adapter's send (fn {send_id}): {closure}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", quiet.to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "{out}\n{err}");
+    }
+    // The charging adapter: the judgment refuses the claim, so no theorem.
+    let loud = program(&dir, "loud.hl", &program_of("self.sent = charge(1);"));
+    let pkg2 = dir.join("pkg2");
+    let (code, _, err) = run(&["verify", loud.to_str().unwrap(), "--lean", pkg2.to_str().unwrap()], &dir);
+    assert_eq!(code, 1, "a charging adapter violates the claim:\n{err}");
+    assert!(err.contains("no_spend"), "{err}");
+    let m = manifest(&pkg2);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 0, "{}", m["theorems"]);
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_package_of_another_program_is_refused() {
     // A package states a judgment of ONE program. Emitted from the pilot,
     // then checked as the broken variant (a different law digest and

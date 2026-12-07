@@ -276,6 +276,33 @@ impl Projection {
                 }
             }
         }
+        // A publish on a wire a main binds to an adapter is a step to the
+        // adapter's `send` (GH #2256), as the reachability judgment walks
+        // it; every main's bindings, which can only widen the edge set, the
+        // conservative direction for a `forbid`. An interior publish of an
+        // absorbed stdlib body steps from the function that entered it.
+        for b in &model.analyses.bound_sends {
+            for p in &r.publishes {
+                if b.takes(pattern(p.subject)) {
+                    edges.insert((EdgeKind::Bus, p.function.index(), b.send.index(), topic_of(p.declared_topic, p.subject)));
+                }
+            }
+            for a in &model.analyses.stdlib_absorption {
+                for node in &a.nodes {
+                    for ev in &node.events {
+                        if let hale_model::AbsorbedEvent::Publish { subject, declared_topic, .. } = ev {
+                            let wire = match declared_topic {
+                                Some(t) => e.subjects[e.topics[t.index()].subject.index()].pattern.clone(),
+                                None => subject.clone(),
+                            };
+                            if b.takes(&wire) {
+                                edges.insert((EdgeKind::Bus, a.from.index(), b.send.index(), declared_topic.map(|t| t.index())));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Endpoints at locus grain.
         let mut publishers_at: BTreeSet<(usize, usize)> = BTreeSet::new();
         for dp in &r.declares_publish {
