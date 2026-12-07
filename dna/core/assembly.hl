@@ -694,18 +694,30 @@ locus Dna {
     fn resume_review_command(command_id: String) {
         let moved = self.journal.refresh();
         let decision = review_command_decision(self.journal, command_id);
+        self.resume_review_decision(command_id, decision, ScannedFacts { j: self.journal });
+    }
+    // The same, with the decision's body in hand and the requests read from
+    // `facts` (the pass's index): the reconcile pass resumes every decided
+    // command of the journal this way, so a pass costs no scan per command.
+    fn resume_review_decision(command_id: String, decision: String, facts: JournalFacts) {
         if !std::json::find_bool_field(decision, "accepted")
             || !std::json::find_bool_field(decision, "settled")
         {
             return;
         }
         let review_id = native_json_string(decision, "review_id");
-        if self.resume_organization_source_verdict(command_id) { return; }
-        let req = self.knowledge_record.request_of(review_id);
+        if self.resume_organization_source_decision(command_id, decision, facts) { return; }
+        // the knowledge proposal's `review.requested` body, "" for any other
+        let review_row = facts.fact("review.requested", "review:" + review_id);
+        let req = if std::str::contains(review_row.body, "\"knowledge_digest\"") {
+            review_row.body
+        } else {
+            ""
+        };
         let outcome = native_json_string(decision, "outcome");
         let reviewer = native_json_string(decision, "reviewer");
         let edge_codec = KnowledgeEdgeCodec { };
-        let edge = edge_codec.request_of(self.journal, review_id);
+        let edge = edge_codec.request_from(facts, review_id);
         if edge_codec.valid(edge) {
             if edge.candidate_digest != native_json_string(decision, "subject_digest")
                 || outcome != native_json_string(decision, "verdict")
@@ -721,11 +733,11 @@ locus Dna {
             ) {
                 return;
             }
-            let resumed = self.resume_edge_result(review_id, outcome, reviewer, command_id);
+            let resumed = self.resume_edge_request(edge, review_id, outcome, reviewer, command_id);
             return;
         }
         let binding_codec = KnowledgeBindingCodec { };
-        let binding = binding_codec.request_of(self.journal, review_id);
+        let binding = binding_codec.request_from(facts, review_id);
         if binding_codec.valid(binding) {
             if binding.candidate_digest != native_json_string(decision, "subject_digest")
                 || outcome != native_json_string(decision, "verdict")
@@ -741,7 +753,13 @@ locus Dna {
             ) {
                 return;
             }
-            let resumed = self.resume_binding_result(review_id, outcome, reviewer, command_id);
+            let resumed = self.resume_binding_request(
+                binding,
+                review_id,
+                outcome,
+                reviewer,
+                command_id,
+            );
             return;
         }
         if len(req) == 0
@@ -2585,6 +2603,17 @@ locus Dna {
         decision: String
     ) -> Bool {
         let codec = KnowledgeBindingCodec { }; let r = codec.request_of(self.journal, review_id);
+        return self.resume_binding_request(r, review_id, outcome, reviewer, decision);
+    }
+    // The same over a request already read and validated (the pass's).
+    fn resume_binding_request(
+        r: KnowledgeBindingRequest,
+        review_id: String,
+        outcome: String,
+        reviewer: String,
+        decision: String
+    ) -> Bool {
+        let codec = KnowledgeBindingCodec { };
         if !codec.valid(r) || (outcome != "approve" && outcome != "reject" && outcome != "revise") {
             return false;
         }
@@ -2655,6 +2684,17 @@ locus Dna {
         decision: String
     ) -> Bool {
         let codec = KnowledgeEdgeCodec { }; let r = codec.request_of(self.journal, review_id);
+        return self.resume_edge_request(r, review_id, outcome, reviewer, decision);
+    }
+    // The same over a request already read and validated (the pass's).
+    fn resume_edge_request(
+        r: KnowledgeEdgeRequest,
+        review_id: String,
+        outcome: String,
+        reviewer: String,
+        decision: String
+    ) -> Bool {
+        let codec = KnowledgeEdgeCodec { };
         if !codec.valid(r) || (outcome != "approve" && outcome != "reject" && outcome != "revise") {
             return false;
         }
@@ -2741,8 +2781,26 @@ locus Dna {
     }
     fn resume_organization_source_verdict(command_id: String) -> Bool {
         let decision = review_command_decision(self.journal, command_id);
+        return self.resume_organization_source_decision(
+            command_id,
+            decision,
+            ScannedFacts { j: self.journal },
+        );
+    }
+    // The same with the decision's body in hand, the mutation's review
+    // request read from `facts`.
+    fn resume_organization_source_decision(
+        command_id: String,
+        decision: String,
+        facts: JournalFacts
+    ) -> Bool {
         let id = native_json_string(decision, "review_id");
-        let req = mutation_review_request(self.journal, id);
+        let review_row = facts.fact("review.requested", "review:" + id);
+        let req = if std::str::contains(review_row.body, "\"mutation_id\"") {
+            review_row.body
+        } else {
+            ""
+        };
         let request_id = native_json_string(req, "organization_source_request_id");
         if len(request_id) == 0 { return false; }
         let r = self.org_source.request(request_id);
@@ -3112,7 +3170,9 @@ locus Dna {
                     self.on_knowledge_edge_requested(request);
                 }
             }
-            if e.kind == "review.command_decided" { self.resume_review_command(e.entity); }
+            if e.kind == "review.command_decided" {
+                self.resume_review_decision(e.entity, e.body, self.facts);
+            }
             if e.kind == "review.settled" {
                 let codec = KnowledgeBindingCodec { };
                 let request = codec.request_from(self.facts, e.entity);
@@ -3130,7 +3190,8 @@ locus Dna {
                         // A command-specific decision is resumed by its own row.
                         // Legacy native settlement has no command identity.
                         let decision = self.facts.decision_of(e.entity);
-                        let resumed = self.resume_binding_result(
+                        let resumed = self.resume_binding_request(
+                            request,
                             e.entity,
                             outcome,
                             e.body[(len(outcome) + 4)..len(e.body)],
@@ -3156,7 +3217,8 @@ locus Dna {
                         // A command-specific decision is resumed by its own row.
                         // Legacy native settlement has no command identity.
                         let decision = self.facts.decision_of(e.entity);
-                        let resumed = self.resume_edge_result(
+                        let resumed = self.resume_edge_request(
+                            request,
                             e.entity,
                             outcome,
                             e.body[(len(outcome) + 4)..len(e.body)],

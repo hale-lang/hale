@@ -43,6 +43,55 @@ locus CountingJournal {
     fn verify_chain() -> Bool { return true; }
 }
 
+// A journal that keeps its rows and counts the reads made of them: what a
+// pass over the record costs, in rows read.
+locus ReadCountingJournal {
+    params { rows: dna::MemJournal = dna::MemJournal { }; reads: Int = 0; }
+    fn refresh() -> Bool { return false; }
+    fn append_batch(expected: Int, rows: dna::RowBatch) -> dna::AppendResult {
+        return self.rows.append_batch(expected, rows);
+    }
+    fn append_exact(
+        expected: Int,
+        kind: String,
+        entity: String,
+        body: String
+    ) -> dna::AppendResult {
+        return self.rows.append_exact(expected, kind, entity, body);
+    }
+    fn revision() -> Int { return self.rows.revision(); }
+    fn head() -> String { return self.rows.head(); }
+    fn append(expected: Int, kind: String, entity: String, body: String) -> dna::AppendResult {
+        return self.rows.append(expected, kind, entity, body);
+    }
+    fn read(i: Int) -> dna::Event {
+        self.reads = self.reads + 1;
+        return self.rows.read(i);
+    }
+    fn verify_chain() -> Bool { return self.rows.verify_chain(); }
+}
+
+// The rows a governance pass reads over a record of `n` declined command
+// decisions (each one the pass looks at and skips).
+fn governance_pass_reads(n: Int) -> Int {
+    let j = ReadCountingJournal { };
+    let d = dna::Dna { journal: j };
+    let mut i = 0;
+    while i < n {
+        let a = j.append(
+            j.revision(),
+            "review.command_decided",
+            "cmd-" + to_string(i),
+            "{\"review_id\": \"review-" + to_string(i)
+                + "\", \"accepted\": false, \"settled\": false, \"verdict\": \"reject\"}",
+        );
+        i = i + 1;
+    }
+    j.reads = 0;
+    d.reconcile_governance();
+    return j.reads;
+}
+
 main locus App {
     params {
         dna: dna::Dna = dna::Dna {
@@ -188,6 +237,17 @@ main locus App {
             "human-first routes a person first",
         );
         std::test::assert_eq_int(self.dna.work.selection.decisions(), 1, "one decision made");
+        // the governance pass reads the record a bounded number of times per
+        // row, whatever the row: doubling the decided commands doubles the
+        // reads, it does not square them (a pass that rebuilt each command's
+        // request by scanning read 5,250 rows at 100 and 20,500 at 200)
+        let r100 = governance_pass_reads(100);
+        let r200 = governance_pass_reads(200);
+        std::test::assert(
+            r200 <= r100 * 5 / 2,
+            "the pass is linear in the decided commands: " + to_string(r100) + " reads at 100, "
+                + to_string(r200) + " at 200",
+        );
     }
 }
 
