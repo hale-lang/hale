@@ -772,7 +772,13 @@ holds the summarized ones (a failure handler is not). A resolved reference
 must match one exact `(name, display)` pair — the raw half is
 the machine join key and is anchored, not merely
 cross-row-consistent — and the catalogs are cross-tied to the
-`topics`/`groups`/`sorts` sections other consumers join on. Bus
+`topics`/`groups`/`sorts` sections other consumers join on. A
+`groups` row is the group's AUTHORED selector list (the model's
+`GroupSelector`, spec/model.md): a named locus or fn, `program`,
+`alias::*`, `std::m::*`, `role R`, and for a set difference its base
+(`program` or another group of the artifact) followed by one
+`except X` per exclusion; `hale topology graph` admits each form and
+its claim view highlights what a difference keeps. Bus
 selectors keep their candidate sets, and admission RECOMPUTES
 each set from the catalogs with the compiler's own matching rule
 (`bus_ref_matches`) — a candidate swap under an unchanged

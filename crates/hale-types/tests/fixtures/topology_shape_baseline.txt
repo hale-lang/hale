@@ -235,6 +235,7 @@ crates/hale-cli/tests/topology_graph_cli.rs#35 043abf12d5de3072
 crates/hale-cli/tests/topology_graph_cli.rs#36 8c3ad3c612044dc0
 crates/hale-cli/tests/topology_graph_cli.rs#37 f611d881f17d257f
 crates/hale-cli/tests/topology_graph_cli.rs#38 06981d85ae9f7132
+crates/hale-cli/tests/topology_graph_cli.rs#39 c28182a11a56be01
 crates/hale-cli/tests/topology_graph_cli.rs#4 4de89c1d8997d172
 crates/hale-cli/tests/topology_graph_cli.rs#5 63ae9d2630f9df9d
 crates/hale-cli/tests/topology_graph_cli.rs#6 0f032add7bda09ad

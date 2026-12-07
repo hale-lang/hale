@@ -3521,3 +3521,58 @@ fn main() { App { }; }
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// F.69 (GH #2223): a set-difference group's row is its authored
+/// selectors — the base (`program`, or another group of the artifact)
+/// and `except X` per exclusion. The artifact `hale check` writes for
+/// one must admit in `hale topology graph`, and the claim view
+/// highlights what the difference keeps, never what it subtracts.
+#[test]
+fn a_set_difference_group_admits_and_highlights_what_it_keeps() {
+    let dir = workdir("difference");
+    let src = dir.join("diff.hl");
+    std::fs::write(
+        &src,
+        r#"
+type Change { what: String; }
+topic Changed { payload: Change; }
+locus Producer {
+    bus { publish Changed; }
+    fn emit() { Changed <- Change { what: "x" }; }
+}
+locus Inbox {
+    bus { subscribe Changed as receive; }
+    params { n: Int = 0; }
+    fn receive(c: Change) { self.n = self.n + 1; }
+}
+group mixed = { Inbox, Producer };
+group readers = { Inbox };
+group guarded = mixed except { readers };
+group outside = program except { Inbox, main };
+main locus App {
+    params { p: Producer = Producer { }; i: Inbox = Inbox { }; }
+    claims {
+        quiet: forbid reaches(guarded, effects(stdio));
+        outside_quiet: forbid reaches(outside, effects(stdio));
+    }
+    run() { self.p.emit(); }
+}
+fn main() { App { }; }
+"#,
+    )
+    .unwrap();
+    let artifact = dump_artifact(&dir, &src);
+    let raw = std::fs::read_to_string(&artifact).unwrap();
+    assert!(raw.contains("\"except readers\""), "the difference's selectors are in the artifact");
+    render(&artifact, &["--format", "mermaid"]);
+    let mmd = render(&artifact, &["--view", "claim", "--claim", "quiet", "--format", "mermaid"]);
+    let hl = mmd
+        .lines()
+        .find(|l| l.trim_start().starts_with("class ") && l.trim_end().ends_with(" hl"))
+        .unwrap_or_else(|| panic!("the claim view highlights the kept members:\n{mmd}"));
+    assert!(hl.contains("n_Producer_3a_3aemit"), "the kept `Producer` is highlighted: {hl}");
+    assert!(!hl.contains("Inbox"), "the subtracted `Inbox` is not: {hl}");
+    assert!(mmd.contains("claim quiet — holds"), "{mmd}");
+    render(&artifact, &["--view", "claim", "--claim", "outside_quiet", "--format", "mermaid"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

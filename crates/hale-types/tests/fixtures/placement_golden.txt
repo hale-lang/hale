@@ -1368,6 +1368,12 @@ row	App@literal1	App	main	default
 row	App@literal1.p	Pub	main	default
 row	App@literal1.s	Sub	main	default
 
+== crates/hale-cli/tests/topology_graph_cli.rs#1ca69f11
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.i	Inbox	main	default
+row	App@literal1.p	Producer	main	default
+
 == crates/hale-cli/tests/topology_v2.rs#da88d059
 row	Gate@main3	Gate	main	default
 row	Hello@main2	Hello	main	default

@@ -649,6 +649,36 @@ impl Artifact {
                 }
             }
         }
+        // A group's row is its AUTHORED selector list (spec/model.md:
+        // `GroupSelector` is authored, `GroupMember` resolved): a named
+        // locus or fn, or one of the forms that name no catalog entry by
+        // themselves — the built-in `program`, a seed glob `alias::*`,
+        // a stdlib module `std::m::*`, a `role R`, and (F.69) a set
+        // difference's base, another group of this artifact, followed
+        // by its exclusions, `except X`, each a locus, a fn or a group.
+        let group_keys: std::collections::BTreeSet<&str> = art.v["groups"]
+            .as_object()
+            .map(|o| o.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let selector_ok = |gname: &str, m: &str| -> bool {
+            let named = |x: &str| {
+                locus_set.contains(x)
+                    || fn_set.contains(x)
+                    || (x != gname && group_keys.contains(x))
+            };
+            if let Some(x) = m.strip_prefix("except ") {
+                return named(x) || x.ends_with("::*");
+            }
+            let ident = |x: &str| {
+                !x.is_empty() && x.chars().all(|c| c.is_alphanumeric() || c == '_')
+            };
+            named(m)
+                || m == "program"
+                || m.strip_prefix("role ").is_some_and(ident)
+                || m.strip_suffix("::*").is_some_and(|head| {
+                    !head.is_empty() && head.split("::").all(ident)
+                })
+        };
         for (gname, members) in
             art.v["groups"].as_object().into_iter().flatten()
         {
@@ -656,11 +686,11 @@ impl Artifact {
                 members.as_array().into_iter().flatten().enumerate()
             {
                 let m = mv.as_str().unwrap_or("");
-                if !locus_set.contains(m) && !fn_set.contains(m) {
+                if !selector_ok(gname, m) {
                     return Err(format!(
                         "{}: referentially invalid artifact — \
                          groups.{}[{}] names `{}`, which is neither a \
-                         locus nor a fn",
+                         locus nor a fn nor a group selector",
                         path.display(),
                         gname,
                         i,
@@ -1258,9 +1288,10 @@ fn build_graph(
                 named.iter().any(|n| n == name)
             };
             let mut hl: Vec<String> = Vec::new();
-            for (gname, members) in art.groups() {
-                if mentions(&gname) {
-                    hl.extend(members);
+            let groups = art.groups();
+            for (gname, _) in &groups {
+                if mentions(gname) {
+                    hl.extend(resolved_group(&groups, gname, 0));
                 }
             }
             for l in &loci {
@@ -1337,6 +1368,33 @@ fn build_graph(
 /// groups, topics, classes, subjects, phases (GH #476 Change 6:
 /// the claim view highlights from the typed operands instead of
 /// substring-matching the rendered form string).
+/// The members a group's selector list stands for, as far as the graph
+/// can name them: a named member is itself, a difference (F.69) is its
+/// base group's members less each `except` entry's, and the built-in,
+/// glob and role forms name no box of their own.
+fn resolved_group(groups: &[(String, Vec<String>)], name: &str, depth: usize) -> Vec<String> {
+    let Some((_, selectors)) = groups.iter().find(|(g, _)| g == name) else {
+        return Vec::new();
+    };
+    let expand = |x: &str| -> Vec<String> {
+        if depth < 4 && x != name && groups.iter().any(|(g, _)| g == x) {
+            resolved_group(groups, x, depth + 1)
+        } else {
+            vec![x.to_string()]
+        }
+    };
+    let mut keep: Vec<String> = Vec::new();
+    let mut drop: Vec<String> = Vec::new();
+    for s in selectors {
+        match s.strip_prefix("except ") {
+            Some(x) => drop.extend(expand(x)),
+            None => keep.extend(expand(s)),
+        }
+    }
+    keep.retain(|k| !drop.contains(k));
+    keep
+}
+
 fn law_display_names(law: &Value, out: &mut Vec<String>) {
     match law {
         Value::Object(map) => {
