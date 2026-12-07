@@ -527,6 +527,9 @@ impl Projection {
             subs_by_key.entry(key).or_default().push(su.handler.index());
         }
         let bound_here: Vec<&hale_model::BoundSend> = model.analyses.bound_sends.iter().filter(|b| b.main.is_none()).collect();
+        // The takers of a publish, one per matching subscription — a
+        // handler registered twice takes it twice, and `bound` counts both,
+        // as `judge_bound`'s `subs_for` does. Sorted, never deduplicated.
         let takers_of = |written: &str, wire: &str| -> Vec<usize> {
             let mut out: Vec<usize> = Vec::new();
             for (key, subs) in &subs_by_key {
@@ -536,7 +539,6 @@ impl Projection {
             }
             out.extend(bound_here.iter().filter(|b| b.takes(wire)).map(|b| b.send.index()));
             out.sort_unstable();
-            out.dedup();
             out
         };
         let wire_of_topic_or = |t: Option<hale_model::TopicId>, text: &str| -> String {
@@ -1098,8 +1100,23 @@ fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
 /// Lower one certified law row to a claim, its certificate and the slice
 /// of the model its theorem is proved over, checking the certificate here
 /// as HaleCore's `check` will.
-fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String, Slice), String> {
-    let (claim, cert, slice) = lower_inner(p, law)?;
+fn lower(p: &Projection, row: &hale_model::ClaimRow) -> Result<(String, String, Slice), String> {
+    // `judge_bound` scopes a clause's walk to its main's world: the adapter
+    // bindings of the main that owns the claim (`clause_main`), and the
+    // functions a dispatch in an imported world never reaches
+    // (`outside_world`). The projection states one walk, the closing
+    // program's; a `bound` an imported main's constitution or claims block
+    // owns would be checked against the wrong bindings, so it is not stated.
+    if matches!(row.law, ClaimIr::Bound { .. })
+        && matches!(row.origin, hale_model::ClaimOrigin::Main | hale_model::ClaimOrigin::Constitution { .. })
+        && row.name.contains("::")
+    {
+        return Err(format!(
+            "`{}` is a bound of an imported main's world; the projection's walked graph carries the closing program's adapter bindings, not that main's",
+            row.name
+        ));
+    }
+    let (claim, cert, slice) = lower_inner(p, &row.law)?;
     Ok((claim, cert, slice))
 }
 
@@ -1633,7 +1650,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
             not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason: "the law row has no lowered claim".to_string() });
             continue;
         };
-        match lower(&p, &ir.law) {
+        match lower(&p, ir) {
             Ok((claim, cert, slice)) => {
                 // The lowering round-trip (RFC #2332 P6, step 2): the claim
                 // the package states, spelled back as a Hale law from the
