@@ -534,7 +534,9 @@ fn host_port(url: &str) -> Option<(String, u16)> {
 /// host and port as the pointer records them), else the habitat's own CA
 /// when `url`'s host is the loopback's or the host gateway's (where every
 /// head and the forge are recorded), or when `url` is one of the habitat's
-/// HTTPS servers at the head it recorded (`head.url`, written with the
+/// HTTPS servers at its own head (`recorded`: the head the habitat names
+/// when no caller does, `habitat::habitat_head` — its `head.url`, else its
+/// profile row, else the genome's `dna.head.url`; written with the
 /// habitat's address, which no environment moves): that head, the face
 /// below it and the sign-in two above, by host and port (spec/habitat.md:
 /// face base, head base + 1, stub base + 3). The habitat's address counts
@@ -542,7 +544,7 @@ fn host_port(url: &str) -> Option<(String, u16)> {
 /// keeps the system's trust store (#2329 review).
 /// `None` for any other URL, which the system's trust store verifies: a
 /// head elsewhere is never verified against the habitat's CA.
-pub(crate) fn curl_ca_for(habitat: &Path, url: &str) -> Option<PathBuf> {
+pub(crate) fn curl_ca_for(habitat: &Path, recorded: Option<&str>, url: &str) -> Option<PathBuf> {
     if !url.starts_with("https://") {
         return None;
     }
@@ -553,7 +555,7 @@ pub(crate) fn curl_ca_for(habitat: &Path, url: &str) -> Option<PathBuf> {
         let remote = habitat.join(REMOTE_CA);
         return (ours && remote.is_file()).then_some(remote);
     }
-    let recorded = std::fs::read_to_string(habitat.join("head.url")).ok().and_then(|u| host_port(u.trim()));
+    let recorded = recorded.and_then(|u| host_port(u.trim()));
     let served = recorded.is_some_and(|(h, head)| h == at.0 && [head.checked_sub(1), Some(head), head.checked_add(2)].contains(&Some(at.1)));
     let ours = ["127.0.0.1", "localhost", "::1", "host.docker.internal"].contains(&at.0.as_str()) || served;
     let own = ca_path(habitat);
@@ -639,6 +641,12 @@ mod tests {
     fn mode(p: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    /// `curl_ca_for` with the head a test habitat recorded (`head.url`).
+    fn ca_of(h: &Path, url: &str) -> Option<PathBuf> {
+        let recorded = std::fs::read_to_string(h.join("head.url")).ok();
+        curl_ca_for(h, recorded.as_deref(), url)
     }
 
     fn sans(v: &[&str]) -> Vec<String> {
@@ -862,44 +870,50 @@ mod tests {
     fn curl_trusts_the_habitats_ca_for_its_own_heads_alone() {
         let h = scratch("curl-ca");
         let own = ca_path(&h);
-        assert_eq!(curl_ca_for(&h, "https://127.0.0.1:8801/call/x"), None, "no CA yet: the system's");
+        assert_eq!(ca_of(&h, "https://127.0.0.1:8801/call/x"), None, "no CA yet: the system's");
         ensure_ca(&h, "lab", 1_800_000_000).unwrap();
         // the habitat's own heads, on this machine's names for it
-        assert_eq!(curl_ca_for(&h, "https://127.0.0.1:8801/call/x"), Some(own.clone()));
-        assert_eq!(curl_ca_for(&h, "https://localhost:8809"), Some(own.clone()));
-        assert_eq!(curl_ca_for(&h, "https://[::1]:8801/"), Some(own.clone()));
-        assert_eq!(curl_ca_for(&h, "https://rack-b.lan:8801/"), None, "the habitat's address by its host alone: not before a head is recorded there");
+        assert_eq!(ca_of(&h, "https://127.0.0.1:8801/call/x"), Some(own.clone()));
+        assert_eq!(ca_of(&h, "https://localhost:8809"), Some(own.clone()));
+        assert_eq!(ca_of(&h, "https://[::1]:8801/"), Some(own.clone()));
+        assert_eq!(ca_of(&h, "https://rack-b.lan:8801/"), None, "the habitat's address by its host alone: not before a head is recorded there");
         // an explicit https head elsewhere keeps the system's trust store
-        assert_eq!(curl_ca_for(&h, "https://head.example.com/call/x"), None, "an unrelated host gets no --cacert");
-        assert_eq!(curl_ca_for(&h, "https://u@127.0.0.1.example.com:8801/"), None);
-        assert_eq!(curl_ca_for(&h, "http://127.0.0.1:8801/call/x"), None, "plain http has no CA");
+        assert_eq!(ca_of(&h, "https://head.example.com/call/x"), None, "an unrelated host gets no --cacert");
+        assert_eq!(ca_of(&h, "https://u@127.0.0.1.example.com:8801/"), None);
+        assert_eq!(ca_of(&h, "http://127.0.0.1:8801/call/x"), None, "plain http has no CA");
         // the head the habitat recorded, with no address in the environment
         // (#2329 review): it, the face below it and the sign-in two above
-        assert_eq!(curl_ca_for(&h, "https://habitat.example.test:8801/call/Commands::nurseries"), None, "not recorded yet");
+        assert_eq!(ca_of(&h, "https://habitat.example.test:8801/call/Commands::nurseries"), None, "not recorded yet");
         std::fs::write(h.join("head.url"), "https://habitat.example.test:8801\n").unwrap();
-        assert_eq!(curl_ca_for(&h, "https://habitat.example.test:8801/call/Commands::nurseries"), Some(own.clone()), "the recorded head");
-        assert_eq!(curl_ca_for(&h, "https://HABITAT.example.test:8800/"), Some(own.clone()), "its face, below it");
-        assert_eq!(curl_ca_for(&h, "https://habitat.example.test:8803/authorize"), Some(own.clone()), "its sign-in");
-        assert_eq!(curl_ca_for(&h, "https://habitat.example.test:9443/"), None, "another server of that host");
-        assert_eq!(curl_ca_for(&h, "https://habitat.example.test:8802/"), None, "its API child is not a TLS server");
-        assert_eq!(curl_ca_for(&h, "https://other.example.test:8801/"), None, "another host");
+        assert_eq!(ca_of(&h, "https://habitat.example.test:8801/call/Commands::nurseries"), Some(own.clone()), "the recorded head");
+        assert_eq!(ca_of(&h, "https://HABITAT.example.test:8800/"), Some(own.clone()), "its face, below it");
+        assert_eq!(ca_of(&h, "https://habitat.example.test:8803/authorize"), Some(own.clone()), "its sign-in");
+        assert_eq!(ca_of(&h, "https://habitat.example.test:9443/"), None, "another server of that host");
+        assert_eq!(ca_of(&h, "https://habitat.example.test:8802/"), None, "its API child is not a TLS server");
+        assert_eq!(ca_of(&h, "https://other.example.test:8801/"), None, "another host");
         // the normal deployment: the head recorded at the habitat's address
         // (what HALE_DNA_HABITAT_ADDRESS names); only its servers' ports
         std::fs::write(h.join("head.url"), "https://rack-b.lan:8801\n").unwrap();
-        assert_eq!(curl_ca_for(&h, "https://RACK-B.lan:8801/"), Some(own.clone()), "the head at the habitat's address");
-        assert_eq!(curl_ca_for(&h, "https://rack-b.lan:8803/"), Some(own.clone()), "its sign-in");
-        assert_eq!(curl_ca_for(&h, "https://rack-b.lan:9443/"), None, "an issuer of its own on that machine keeps the system's trust store");
+        assert_eq!(ca_of(&h, "https://RACK-B.lan:8801/"), Some(own.clone()), "the head at the habitat's address");
+        assert_eq!(ca_of(&h, "https://rack-b.lan:8803/"), Some(own.clone()), "its sign-in");
+        assert_eq!(ca_of(&h, "https://rack-b.lan:9443/"), None, "an issuer of its own on that machine keeps the system's trust store");
+        // the head the habitat names without a head.url (its profile row,
+        // the genome's dna.head.url): the same servers (#2329 review)
+        std::fs::remove_file(h.join("head.url")).unwrap();
+        assert_eq!(curl_ca_for(&h, Some("https://rack-b.lan:8801"), "https://rack-b.lan:8801/call/Commands::nurseries"), Some(own.clone()), "a head resolved from the record");
+        assert_eq!(curl_ca_for(&h, Some("https://rack-b.lan:8801"), "https://rack-b.lan:9443/"), None, "and still no other server");
+        assert_eq!(curl_ca_for(&h, None, "https://rack-b.lan:8801/"), None, "no head at all: the address by its host alone is not the habitat's");
         // a pointer to a habitat on another machine: its head and face, by
         // host and port, are verified against the pointer's copy alone
         let p = scratch("curl-ca-pointer");
         std::fs::write(p.join("remote.json"), r#"{"name":"home","host":"rack-a.lan","head":"https://rack-a.lan:8801","face":"https://rack-a.lan:8800"}"#).unwrap();
-        assert_eq!(curl_ca_for(&p, "https://rack-a.lan:8801/call/x"), None, "no copy kept: the system's");
+        assert_eq!(ca_of(&p, "https://rack-a.lan:8801/call/x"), None, "no copy kept: the system's");
         std::fs::write(p.join(REMOTE_CA), "pem").unwrap();
-        assert_eq!(curl_ca_for(&p, "https://rack-a.lan:8801/call/Commands::hosts"), Some(p.join(REMOTE_CA)), "the pointer's head");
-        assert_eq!(curl_ca_for(&p, "https://rack-a.lan:8800/"), Some(p.join(REMOTE_CA)), "and its face");
-        assert_eq!(curl_ca_for(&p, "https://rack-a.lan:9443/"), None, "another port of that host");
-        assert_eq!(curl_ca_for(&p, "https://head.example.com/"), None, "an unrelated host");
-        assert_eq!(curl_ca_for(&p, "https://127.0.0.1:8801/"), None, "a pointer machine holds no habitat of its own");
+        assert_eq!(ca_of(&p, "https://rack-a.lan:8801/call/Commands::hosts"), Some(p.join(REMOTE_CA)), "the pointer's head");
+        assert_eq!(ca_of(&p, "https://rack-a.lan:8800/"), Some(p.join(REMOTE_CA)), "and its face");
+        assert_eq!(ca_of(&p, "https://rack-a.lan:9443/"), None, "another port of that host");
+        assert_eq!(ca_of(&p, "https://head.example.com/"), None, "an unrelated host");
+        assert_eq!(ca_of(&p, "https://127.0.0.1:8801/"), None, "a pointer machine holds no habitat of its own");
         let _ = std::fs::remove_dir_all(&h);
         let _ = std::fs::remove_dir_all(&p);
     }

@@ -762,8 +762,16 @@ pub(crate) fn head_url_file() -> PathBuf {
 /// then the local habitat's `head.url` state file, then the `habitat.profile`
 /// row in its record, then `dna.head.url` + 1.
 pub(crate) fn head_endpoint() -> Option<String> {
-    if let Some(u) = head_given_or_now(head_given(), head_stored(), &head_now) {
-        return Some(u);
+    head_given_or_now(head_given(), head_stored(), &head_now).or_else(habitat_head)
+}
+
+/// The habitat's own head, the one it names when no caller does: its
+/// `head.url` state file (as reached now), then the `habitat.profile` row
+/// in its record, then `dna.head.url` + 1. Its servers are the ones verified
+/// against the habitat's CA at the habitat's address (`tls::curl_ca_for`).
+pub(crate) fn habitat_head() -> Option<String> {
+    if let Some(u) = head_stored() {
+        return Some(head_now(&u));
     }
     let genome = genome_dir();
     if !IN_HEAD_ENDPOINT.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -873,7 +881,7 @@ pub(super) fn http_surface_call(endpoint: &str, member: &str, payload: &serde_js
     // the habitat's own head over https, verified against its CA (the copy
     // a pointer keeps, for a habitat on another machine); a head elsewhere
     // keeps the system's trust store
-    cmd.args(curl_ca_args(&tls::curl_ca_for(Path::new(&local_habitat_dir()), &url)));
+    cmd.args(curl_ca_args(&tls::curl_ca_for(Path::new(&local_habitat_dir()), habitat_head().as_deref(), &url)));
     if !token.is_empty() {
         cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
@@ -5555,17 +5563,17 @@ mod tests {
         assert_eq!(super::head_given_or_now(None, stored, &now).as_deref(), Some("https://127.0.0.1:8801"), "a stored one recorded before is reached at https");
         assert_eq!(super::head_given_or_now(None, None, &now), None);
         // curl: --cacert for the habitat's own head, none for another
-        let ca = super::tls::curl_ca_for(&h, "https://127.0.0.1:8801/call/x");
+        let ca = super::tls::curl_ca_for(&h, None, "https://127.0.0.1:8801/call/x");
         assert_eq!(super::curl_ca_args(&ca), vec![std::ffi::OsString::from("--cacert"), super::tls::ca_path(&h).into_os_string()]);
-        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&h, "https://head.example.com/call/x")).is_empty(), "an unrelated https head keeps the system's trust");
+        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&h, None, "https://head.example.com/call/x")).is_empty(), "an unrelated https head keeps the system's trust");
         // a pointer to a habitat on another machine: its endpoint gets the
         // pointer's own copy of that habitat's CA
         let p = h.join("pointer");
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("remote.json"), r#"{"host":"rack-a.lan","head":"https://rack-a.lan:8801","face":"https://rack-a.lan:8800"}"#).unwrap();
         std::fs::write(p.join(super::tls::REMOTE_CA), "pem").unwrap();
-        assert_eq!(super::curl_ca_args(&super::tls::curl_ca_for(&p, "https://rack-a.lan:8801/call/x")), vec![std::ffi::OsString::from("--cacert"), p.join(super::tls::REMOTE_CA).into_os_string()]);
-        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&p, "https://head.example.com/call/x")).is_empty());
+        assert_eq!(super::curl_ca_args(&super::tls::curl_ca_for(&p, None, "https://rack-a.lan:8801/call/x")), vec![std::ffi::OsString::from("--cacert"), p.join(super::tls::REMOTE_CA).into_os_string()]);
+        assert!(super::curl_ca_args(&super::tls::curl_ca_for(&p, None, "https://head.example.com/call/x")).is_empty());
         let _ = std::fs::remove_dir_all(&h);
     }
 
