@@ -69,6 +69,12 @@ fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
                 stack.push(p);
             } else {
                 let rel = p.strip_prefix(dir).unwrap().to_string_lossy().to_string();
+                // what `lake build` writes at the package's root, as the
+                // compiler's freshness check (`on_disk`) skips it: checking
+                // a committed package with --check-lean must not stale it
+                if rel == "lake-manifest.json" {
+                    continue;
+                }
                 out.push((rel, std::fs::read(&p).unwrap()));
             }
         }
