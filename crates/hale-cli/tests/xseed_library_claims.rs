@@ -74,3 +74,55 @@ fn the_traveled_claim_refuses_the_closing_build() {
         out
     );
 }
+
+
+// ===================== set differences across seeds (F.69, GH #2223) ====
+
+/// `hale check` over the `xseed-difference` fixture.
+fn check_difference(rel: &str) -> String {
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/xseed-difference")
+        .join(rel);
+    let out = Command::new(env!("CARGO_BIN_EXE_hale"))
+        .arg("check")
+        .arg(&target)
+        .output()
+        .expect("run hale check");
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// The application alone: `guarded = base except { quiet }` is `{ noisy }`,
+/// which prints, so its law is violated with `noisy` as the witness.
+#[test]
+fn a_difference_s_law_is_violated_in_its_own_world() {
+    let out = check_difference("lib/app");
+    assert!(
+        out.contains("claim `silent` violated") && out.contains("noisy"),
+        "the application's own check refuses it:\n{}",
+        out
+    );
+}
+
+/// CANARY — imported into a host that declares its own `base` (with
+/// nothing noisy in it), the difference's base and exclusion still name
+/// the application's declarations, so the law is refused here too. A
+/// base that resolved to the importer's group would make the imported
+/// law hold over a stranger's members.
+#[test]
+fn an_imported_difference_keeps_its_seed_s_base_and_exclusions() {
+    let out = check_difference("importer");
+    assert!(
+        out.contains("claim `app::silent` violated") && out.contains("noisy"),
+        "the imported law must still be judged over the application's own `base`:\n{}",
+        out
+    );
+    assert!(
+        !out.contains("__lib_") && !out.contains("except@"),
+        "no mangled or synthesized name may appear in a law diagnostic:\n{}",
+        out
+    );
+}

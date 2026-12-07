@@ -1201,3 +1201,82 @@ fn an_inline_exclusion_the_base_lacks_is_refused_as_written() {
     );
     assert!(!ds.iter().any(|m| m.contains("except@")), "the synthesized name never shows: {:?}", ds);
 }
+
+// ===================== differences: the review's cases =============
+
+/// Two declarations of one difference are two declarations of one name:
+/// refused, never a silent choice between definitions.
+#[test]
+fn a_difference_declared_twice_is_refused_like_any_duplicate() {
+    let src = r#"
+        fn noisy() { println("x"); }
+        fn quiet() { let n = 1; }
+        group guarded = program except { quiet };
+        group guarded = program except { noisy };
+        main locus App {
+            claims {
+                silent: forbid reaches(guarded, effects(stdio));
+            }
+        }
+        fn main() { App { }; noisy(); quiet(); }
+    "#;
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|m| m.contains("group `guarded` is declared more than once")),
+        "the duplicate is refused: {:?}",
+        ds
+    );
+    // A law over a refused name is never judged over either definition —
+    // as a plain duplicate's laws are not: the refusal is the diagnostic.
+    assert!(
+        !ds.iter().any(|m| m.contains("claim `silent`")),
+        "a law over a refused name is not judged over either definition: {:?}",
+        ds
+    );
+}
+
+/// Two exclusions may overlap; each is checked against the base as
+/// declared, and the union is subtracted.
+#[test]
+fn overlapping_exclusions_leave_the_remainder() {
+    let src = r#"
+        fn a() { println("a"); }
+        fn b() { println("b"); }
+        fn c() { println("c"); }
+        fn d() { let n = 1; }
+        group four = { a, b, c, d };
+        group left = { a, b };
+        group right = { b, c };
+        group rest = four except { left, right };
+        main locus App {
+            claims {
+                rest_is_quiet: forbid reaches(rest, effects(stdio));
+            }
+        }
+        fn main() { App { }; a(); b(); c(); d(); }
+    "#;
+    let ds = diags(src);
+    assert!(
+        !ds.iter().any(|m| m.contains("not a member of") || m.contains("rest_is_quiet") || m.contains("resolves to no")),
+        "`{{a,b}} ∪ {{b,c}}` out of `{{a,b,c,d}}` leaves `d`, which is quiet: {:?}",
+        ds
+    );
+}
+
+/// A role member counts its handlers; a difference over such a base keeps
+/// them, so the result is not mistaken for empty.
+#[test]
+fn a_difference_over_a_role_bearing_base_keeps_the_handlers() {
+    let ds = diags(&role_program(
+        "",
+        "",
+        "group mixed = { role reader, Sink }; group guarded = mixed except { Sink };",
+        "reader_writes_nothing: forbid reaches(guarded, writes);",
+    ));
+    assert!(
+        !ds.iter().any(|m| m.contains("resolves to no declarations") || m.contains("leave nothing")),
+        "the reader's handlers remain after subtracting `Sink`: {:?}",
+        ds
+    );
+    assert!(ds.iter().all(|m| !m.contains("reader_writes_nothing")), "{ds:?}");
+}

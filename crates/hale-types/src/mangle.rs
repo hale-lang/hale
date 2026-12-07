@@ -1000,7 +1000,7 @@ impl<'a> QualifiedRenameApplier<'a> {
                 // single segment. Glob members (`alias::*`) stay as
                 // written and expand in the law judgment via
                 // the bundle's rename table.
-                for m in &mut g.members {
+                for m in g.members.iter_mut().chain(g.except.iter_mut()) {
                     if m.glob || m.role || m.segments.len() < 2 {
                         continue;
                     }
@@ -1667,7 +1667,14 @@ impl<'a> Mangler<'a> {
                 // decls). Multi-segment members resolve later via
                 // the path-rename table (QualifiedRenameApplier).
                 self.rewrite_ident(&mut g.name.name);
-                for m in &mut g.members {
+                // F.69 (GH #2223): a difference's base and exclusions
+                // are references to this seed's own groups and decls,
+                // rewritten as its members are, or an importer's group
+                // of the same name would answer them.
+                if let hale_syntax::ast::GroupBase::Group(b) = &mut g.base {
+                    self.rewrite_ident(&mut b.name);
+                }
+                for m in g.members.iter_mut().chain(g.except.iter_mut()) {
                     // A role is seed-global, never mangled.
                     if m.role {
                         continue;

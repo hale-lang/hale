@@ -1384,7 +1384,20 @@ fn claims_report_inner(
             continue;
         }
         if g.is_difference() {
+            // Reserve the name now: a second declaration of it, difference
+            // or plain, is the duplicate error below, never a silent
+            // choice between two definitions.
             difference_names.insert(g.name.name.clone());
+            groups.insert(
+                g.name.name.clone(),
+                ResolvedGroup {
+                    decl_count: 0,
+                    may_be_empty: g.may_be_empty,
+                    loci: BTreeSet::new(),
+                    free_fns: BTreeSet::new(),
+                    std_modules: BTreeSet::new(),
+                },
+            );
             differences.push(*g);
             continue;
         }
@@ -1452,8 +1465,33 @@ fn claims_report_inner(
     // an exclusion that removes nothing is a misspelling or a stale law,
     // and silently removing nothing would widen the group the law reads.
     // The result is judged for vacuity like any group.
+    // A difference declared twice: the first reserved the name, the
+    // second is the duplicate; both are refused (as two plain
+    // declarations are), so no law reads either definition.
+    {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut dup: BTreeSet<String> = BTreeSet::new();
+        for g in &differences {
+            if !seen.insert(g.name.name.as_str()) {
+                dup.insert(g.name.name.clone());
+                diags.push(Diag::ty(
+                    g.name.span,
+                    format!("group `{}` is declared more than once", g.name.name),
+                ));
+            }
+        }
+        for n in &dup {
+            group_selection.insert(n.clone(), GroupSelection::Refused);
+        }
+        differences.retain(|g| !dup.contains(&g.name.name));
+    }
     for g in differences {
         use hale_syntax::ast::GroupBase;
+        // A name a later declaration made a duplicate stays refused: the
+        // first definition is not the one a law gets to read either.
+        if group_selection.get(&g.name.name) == Some(&GroupSelection::Refused) {
+            continue;
+        }
         // An inline difference's row is named by the parser; its
         // diagnostics spell the set as the author wrote it.
         let gname = &hale_syntax::ast::inline_difference_display(&g.name.name).to_string();
@@ -1462,8 +1500,8 @@ fn claims_report_inner(
             diags.push(Diag::ty(span, msg));
             *failed = true;
         };
-        let base: Option<(String, BTreeSet<String>, BTreeSet<String>)> = match &g.base {
-            GroupBase::Program => Some((PROGRAM_GROUP.to_string(), own_loci.clone(), own_fns.clone())),
+        let base: Option<(String, BTreeSet<String>, BTreeSet<String>, usize)> = match &g.base {
+            GroupBase::Program => Some((PROGRAM_GROUP.to_string(), own_loci.clone(), own_fns.clone(), own_decls)),
             GroupBase::Group(b) => match groups.get(&b.name) {
                 Some(_) if difference_names.contains(&b.name) => {
                     refuse(
@@ -1492,7 +1530,7 @@ fn claims_report_inner(
                     );
                     None
                 }
-                Some(rg) => Some((b.name.clone(), rg.loci.clone(), rg.free_fns.clone())),
+                Some(rg) => Some((b.name.clone(), rg.loci.clone(), rg.free_fns.clone(), rg.decl_count)),
                 None => {
                     let near = groups.keys().find(|n| close(n, &b.name));
                     let hint = match near {
@@ -1527,7 +1565,7 @@ fn claims_report_inner(
                 None
             }
         };
-        let Some((base_name, mut loci, mut free_fns)) = base else {
+        let Some((base_name, base_loci, base_fns, base_count)) = base else {
             group_selection.insert(g.name.name.clone(), GroupSelection::SelectorFailed);
             groups.insert(
                 g.name.name.clone(),
@@ -1541,6 +1579,11 @@ fn claims_report_inner(
             );
             continue;
         };
+        // The union of the exclusions, each checked against the base as
+        // declared: two exclusions may overlap, and each must still name
+        // members of the base.
+        let mut removed_loci: BTreeSet<String> = BTreeSet::new();
+        let mut removed_fns: BTreeSet<String> = BTreeSet::new();
         for m in &g.except {
             let written = m.display();
             let single = !m.glob && !m.role && m.segments.len() == 1;
@@ -1635,8 +1678,8 @@ fn claims_report_inner(
             // Every excluded declaration is one the base has.
             let stray = ex_loci
                 .iter()
-                .find(|l| !loci.contains(*l))
-                .or_else(|| ex_fns.iter().find(|f| !free_fns.contains(*f)));
+                .find(|l| !base_loci.contains(*l))
+                .or_else(|| ex_fns.iter().find(|f| !base_fns.contains(*f)));
             if let Some(stray) = stray {
                 let what = if as_group { format!("its member `{stray}` is") } else { "it is".to_string() };
                 refuse(
@@ -1651,15 +1694,17 @@ fn claims_report_inner(
                 );
                 continue;
             }
-            for l in &ex_loci {
-                loci.remove(l);
-            }
-            for f in &ex_fns {
-                free_fns.remove(f);
-            }
+            removed_loci.extend(ex_loci);
+            removed_fns.extend(ex_fns);
         }
+        let loci: BTreeSet<String> = base_loci.difference(&removed_loci).cloned().collect();
+        let free_fns: BTreeSet<String> = base_fns.difference(&removed_fns).cloned().collect();
+        // 5. The count is the base's less what was removed, not a recount
+        // of loci and functions: a `role R` member of the base counts its
+        // handlers, which are neither, and they stay.
+        let removed = removed_loci.len() + removed_fns.len();
         let rg = ResolvedGroup {
-            decl_count: loci.len() + free_fns.len(),
+            decl_count: base_count.saturating_sub(removed),
             may_be_empty: g.may_be_empty,
             loci,
             free_fns,

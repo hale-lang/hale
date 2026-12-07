@@ -1,0 +1,23 @@
+// An application whose law reads a set difference (F.69, GH #2223).
+// Checked alone, `guarded = base except { quiet }` is `{ noisy }`, and
+// `noisy` prints, so `silent` is violated. Imported, the difference's
+// base and exclusion must still be THIS seed's `base` and `quiet`: an
+// importer declaring its own `base` of the same name must not answer
+// them, or the imported law would hold over a stranger's group.
+fn noisy() { println("noisy"); }
+fn quiet() { let n = 1; }
+
+group base = { noisy, quiet };
+group guarded = base except { quiet };
+
+main locus App {
+    claims {
+        silent: forbid reaches(guarded, effects(stdio));
+    }
+}
+
+fn main() {
+    App { };
+    noisy();
+    quiet();
+}

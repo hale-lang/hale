@@ -2143,10 +2143,14 @@ pub fn derive_application_model_over(
                     group_id.get(&hale_syntax::ast::PROGRAM_GROUP.to_string()).copied(),
                     None,
                 ),
-                hale_syntax::ast::GroupBase::Group(b) => {
+                // A base that is itself a difference was refused by law
+                // selection; it is stated as no base here.
+                hale_syntax::ast::GroupBase::Group(b)
+                    if group_rows.get(&b.name).is_some_and(|bg| !bg.is_difference()) =>
+                {
                     (group_id.get(&b.name).copied(), Some(name(&b.name)))
                 }
-                hale_syntax::ast::GroupBase::Members => (None, None),
+                _ => (None, None),
             };
             let Some(base_gid) = base_gid else { continue };
             let base_members = members_of(base_gid, &group_members);
@@ -2481,12 +2485,19 @@ pub fn derive_application_model_over(
             }
             None => name(n),
         };
-        // F.69 (GH #2223): a difference names its base.
+        // F.69 (GH #2223): a difference names its base — when the base
+        // is a group this model has and is itself no difference. Law
+        // selection refused anything else at the declaration; the model
+        // then states no base (and no `groupDefs` row) rather than an
+        // inconsistent one.
         let base = match &g.base {
             hale_syntax::ast::GroupBase::Program => {
                 group_id.get(&hale_syntax::ast::PROGRAM_GROUP.to_string()).copied()
             }
-            hale_syntax::ast::GroupBase::Group(b) => group_id.get(&b.name).copied(),
+            hale_syntax::ast::GroupBase::Group(b) => group_id
+                .get(&b.name)
+                .copied()
+                .filter(|_| group_rows.get(&b.name).is_some_and(|bg| !bg.is_difference())),
             hale_syntax::ast::GroupBase::Members => None,
         };
         e.groups.push(Group {
