@@ -123,6 +123,16 @@ heard:       require no_silent_loss(all listeners);
 about a second, and the test suite holds that build under a budget so
 the check's cost stays linear in the keys.
 
+Two more gates stand behind every emission. The claim a package states
+is spelled back as a Hale law from the indices it names and compared
+with the law row's own form; a row whose two spellings differ gets no
+theorem and is named in the manifest under `lowering round-trip`. And
+`scripts/lean-corpus.sh`, nightly as the `lean-corpus` workflow, emits
+and checks the package of every program in the repository that declares
+a claim — the fixtures, the pilots, DNA's law fixtures and the DNA trees
+— so a certificate Lean refuses anywhere in the corpus is seen the next
+morning.
+
 ## What is covered today
 
 The projection (RFC #2332, LN1 and LN2) carries the reachability forms

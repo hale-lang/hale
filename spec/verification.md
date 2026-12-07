@@ -1541,7 +1541,9 @@ evaluating `check` on the stated rows.
   MANIFEST.json             schema, core_version, analysis_semantics_version,
                             toolchain, shape_hash, law_digest, inputs_digest,
                             program, theorems[], not_emitted[], files{path: sha256}
-  Model.lean                def model : Model := { … }, rows sorted
+  Model.lean                def model : Model := { … }, rows sorted; each table a chain of
+                            definitions of at most 256 rows (a list literal of a DNA tree's
+                            sixteen thousand call edges reached the elaborator's recursion limit)
   Claims.lean               def claim_<ordinal> : Claim, one per certified law row,
                             and def claims : List Claim in law ordinal order
   Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert
@@ -1669,6 +1671,42 @@ registrations of the topic; a topic with thousands of both is the next
 shape to reshape, and `crates/hale-cli/tests/lean_verify.rs` pins the
 4096-key build under a budget so a regression toward quadratic is
 caught.
+
+### The lowering round-trip
+
+The claim a package states is spelled back as a Hale law from the model
+indices it names and their entities' display names
+(`hale_model::claim_form`, the one spelling of every form), and compared
+with the law row's own stated form (`ClaimRow::claims_form`). A row
+whose two spellings differ is `not_emitted` with both, under the reason
+`lowering round-trip`: the lowering picked an operand the row does not
+name, and no theorem is written about it. This is the first step of
+proving the pipeline (RFC #2332 P6): it takes the emitter's operand
+resolution out of what is trusted, leaving the derivation and the
+projection of its rows.
+
+### The corpus run
+
+`scripts/lean-corpus.sh` emits and checks the package of every program
+in the corpus that declares a claim: the example fixtures and the
+Hale-language tests with a `claims { }` block, the pilots, DNA's law
+fixtures that pass, and the DNA trees `hale verify` holds clean
+(`dna/host`, `dna/operations`, `dna/api`; `dna/core` carries a deferred
+advisory the verify gate refuses). It runs nightly as the `lean-corpus`
+workflow, and on a pull request that changes the gate itself (the
+script, the workflow, HaleCore, the emitter). Its outcomes per program:
+`ok`, `REFUSED` (a certified claim Lean refused — a soundness bug; the
+run fails), `EXHAUSTED` (a certificate the kernel ran out of budget on —
+neither a refusal nor a proof; counted, and fatal only under
+`LEAN_CORPUS_STRICT=1`), `FAIL` (the package did not build for another
+reason) and `skip` (the program's own law refused a claim and no package
+was written). Measured at the first run: fifteen programs emit, a DNA
+tree's package checks in 14–20 s (its model states some sixteen thousand
+call edges), the whole corpus in about five minutes, and one certificate
+exhausts the kernel — a reachability closure over the DNA tree
+(`editor_confined_pass`'s `editors_never_learn`). A smaller certificate
+for that shape, the model slice the RFC names, is the next item, not a
+raised limit.
 
 ### The pilots
 

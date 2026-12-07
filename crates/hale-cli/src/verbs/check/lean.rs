@@ -760,6 +760,52 @@ fn lower(p: &Projection, law: &ClaimIr) -> Result<(String, String), String> {
     }
 }
 
+/// The Hale law a lowered claim spells, from the model indices the
+/// package would state and their entities' display names — the other
+/// half of the lowering round-trip. `None` for a law the projection
+/// does not carry (which `lower` has already refused) or an unresolved
+/// operand.
+fn round_trip(p: &Projection, law: &ClaimIr) -> Option<String> {
+    use hale_model::claim_form as form;
+    let group = |g: &hale_model::GroupRef| -> Option<&str> { g.group.map(|id| p.group_display[id.index()].as_str()) };
+    let topic = |t: &hale_model::TopicIrRef| -> Option<&str> { t.topic.map(|id| p.topic_display[id.index()].as_str()) };
+    Some(match law {
+        ClaimIr::ForbidReaches { src, dst, via_calls, via_bus, during, avoiding } => {
+            let SetIr::Group(s) = src else { return None };
+            let d = match dst {
+                SetIr::Group(d) => group(d)?.to_string(),
+                SetIr::EffectCarriers(c) => form::effect_carriers(&c.name),
+            };
+            let during = match during {
+                Some(ph) => Some(p.phase_display[ph.phase?.index()].as_str()),
+                None => None,
+            };
+            let avoiding = match avoiding {
+                Some(g) => Some(group(g)?),
+                None => None,
+            };
+            form::forbid_reaches(group(s)?, &d, *via_calls, *via_bus, during, avoiding)
+        }
+        ClaimIr::OnlyEdges { src, dst, grants } => {
+            let mut gs: Vec<(bool, &str)> = Vec::new();
+            for g in grants {
+                gs.push((g.publish, topic(&g.topic)?));
+            }
+            form::only_edges(group(src)?, group(dst)?, gs)
+        }
+        ClaimIr::RequireEndpoint { publishers, group: g, topic: t } => form::require_endpoint(*publishers, group(g)?, topic(t)?),
+        ClaimIr::Count { publishers, topic: t, cmp, n } => form::count(*publishers, topic(t)?, *cmp, *n),
+        ClaimIr::RouteCoverage { topic: t, range, group: g } => form::route_coverage(topic(t)?, *range, group(g)?),
+        ClaimIr::RequireNoSilentLossTopic { topic: t } => form::require_no_silent_loss_topic(topic(t)?),
+        ClaimIr::RequireNoSilentLossGroup { group: g } => form::require_no_silent_loss_group(group(g)?),
+        ClaimIr::RequireSealed { group: g } => form::require_sealed(group(g)?),
+        ClaimIr::RequireAttributed { class } => form::require_attributed(&class.name),
+        ClaimIr::RequireSeparateDomains { left, right } => form::require_separate_domains(group(left)?, group(right)?),
+        ClaimIr::Cover { seed, group: g } => form::cover(&p.seed_display[seed.seed?.index()], group(g)?),
+        _ => return None,
+    })
+}
+
 /// An `Option Nat` as a Lean argument: parenthesized, so it is one
 /// argument in a constructor application as well as in a structure
 /// literal.
@@ -936,13 +982,34 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
             continue;
         };
         match lower(&p, &ir.law) {
-            Ok((claim, cert)) => theorems.push(Theorem {
-                ordinal: row.ordinal,
-                name: row.name.clone(),
-                claim,
-                cert,
-                provenance: row.provenance.clone(),
-            }),
+            Ok((claim, cert)) => {
+                // The lowering round-trip (RFC #2332 P6, step 2): the claim
+                // the package states, spelled back as a Hale law from the
+                // indices it names, must be the law row's own stated form.
+                // A disagreement means the lowering picked an operand the
+                // row does not name; the row is not emitted and the
+                // manifest says so, so a run over the corpus surfaces it.
+                let stated = ir.claims_form();
+                let spelled = round_trip(&p, &ir.law);
+                if let (Some(stated), Some(spelled)) = (&stated, &spelled) {
+                    if stated != spelled {
+                        not_emitted.push(NotEmitted {
+                            ordinal: row.ordinal,
+                            name: row.name.clone(),
+                            verdict,
+                            reason: format!("lowering round-trip: the package would state `{}`, the law row states `{}`", spelled, stated),
+                        });
+                        continue;
+                    }
+                }
+                theorems.push(Theorem {
+                    ordinal: row.ordinal,
+                    name: row.name.clone(),
+                    claim,
+                    cert,
+                    provenance: row.provenance.clone(),
+                });
+            }
             Err(reason) => not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason }),
         }
     }
@@ -956,73 +1023,83 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         "# Generated by `hale verify --lean`; regenerated every build. Do not edit:\n# `hale verify --lean-check` refuses a directory that differs from a fresh\n# emission, and `--check-lean` refuses files whose digests MANIFEST.json\n# does not state.\nname = \"hale_program\"\nversion = \"0.1.0\"\ndefaultTargets = [\"Hale\"]\n\n[[lean_lib]]\nname = \"HaleCore\"\n\n[[lean_lib]]\nname = \"Hale\"\nroots = [\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Main\"]\n".to_string(),
     );
     // Model.lean: the projection's rows, in the model's canonical order.
-    let mut m = String::new();
-    m.push_str("-- Generated by `hale verify --lean`: the program's model, every row a row of\n-- the canonical model by index (spec/model.md). Display spellings are comments.\nimport HaleCore\nopen HaleCore\n\ndef model : Model := {\n");
-    m.push_str("  edges := [\n");
-    for (k, a, b, t) in &p.edges {
+    // Each table is a chain of definitions of at most `CHUNK` rows: a list
+    // literal elaborates recursively, and one of sixteen thousand rows (a
+    // DNA tree's call edges) reached the elaborator's recursion limit
+    // before the kernel saw anything.
+    let mut tables: Vec<(&str, &str, Vec<String>)> = Vec::new();
+    tables.push(("edges", "Edge", p.edges.iter().map(|(k, a, b, t)| {
         let kind = match k { EdgeKind::Calls => ".calls", EdgeKind::Bus => ".bus" };
-        m.push_str(&format!("    ⟨{}, {}, {}, {}⟩, -- L_fn_{} ({}) → L_fn_{} ({})\n", kind, a, b, opt(*t), a, p.fn_display[*a], b, p.fn_display[*b]));
-    }
-    m.push_str("  ],\n  groups := [\n");
-    for (g, (fns, loci)) in p.groups.iter().enumerate() {
-        m.push_str(&format!("    ⟨{}, {}, {}⟩, -- L_group_{} ({})\n", g, lean_list(fns), lean_list(loci), g, p.group_display[g]));
-    }
-    m.push_str("  ],\n  publishersAt := [\n");
-    for (t, l) in &p.publishers_at {
-        m.push_str(&format!("    ⟨{}, {}⟩, -- L_topic_{} ({}) ← L_locus_{} ({})\n", t, l, t, p.topic_display[*t], l, p.locus_display[*l]));
-    }
-    m.push_str("  ],\n  subscribersAt := [\n");
-    for (t, l) in &p.subscribers_at {
-        m.push_str(&format!("    ⟨{}, {}⟩, -- L_topic_{} ({}) → L_locus_{} ({})\n", t, l, t, p.topic_display[*t], l, p.locus_display[*l]));
-    }
-    m.push_str("  ],\n  registrations := [\n");
-    for (t, l, i, f) in &p.registrations {
+        format!("⟨{}, {}, {}, {}⟩, -- L_fn_{} ({}) → L_fn_{} ({})", kind, a, b, opt(*t), a, p.fn_display[*a], b, p.fn_display[*b])
+    }).collect()));
+    tables.push(("groups", "GroupRow", p.groups.iter().enumerate().map(|(g, (fns, loci))| {
+        format!("⟨{}, {}, {}⟩, -- L_group_{} ({})", g, lean_list(fns), lean_list(loci), g, p.group_display[g])
+    }).collect()));
+    tables.push(("publishersAt", "EndpointRow", p.publishers_at.iter().map(|(t, l)| {
+        format!("⟨{}, {}⟩, -- L_topic_{} ({}) ← L_locus_{} ({})", t, l, t, p.topic_display[*t], l, p.locus_display[*l])
+    }).collect()));
+    tables.push(("subscribersAt", "EndpointRow", p.subscribers_at.iter().map(|(t, l)| {
+        format!("⟨{}, {}⟩, -- L_topic_{} ({}) → L_locus_{} ({})", t, l, t, p.topic_display[*t], l, p.locus_display[*l])
+    }).collect()));
+    tables.push(("registrations", "Registration", p.registrations.iter().map(|(t, l, i, f)| {
         let filter = match f {
             Filter::Any => ".any".to_string(),
             Filter::Keys(ks) => format!(".keys {}", lean_list(ks)),
             Filter::Fallback => ".fallback".to_string(),
         };
-        m.push_str(&format!("    ⟨{}, {}, {}, {}⟩, -- L_topic_{} ({}) at L_instance_{} of L_locus_{} ({})\n", t, l, i, filter, t, p.topic_display[*t], i, l, p.locus_display[*l]));
-    }
-    m.push_str("  ],\n  routes := [\n");
-    for (t, swallow, shedding, discarding) in &p.routes {
-        m.push_str(&format!("    ⟨{}, {}, {}, {}⟩, -- L_topic_{} ({})\n", t, swallow, lean_list(shedding), lean_list(discarding), t, p.topic_display[*t]));
-    }
-    m.push_str("  ],\n  sealed := [\n");
-    for l in &p.sealed {
-        m.push_str(&format!("    {}, -- L_locus_{} ({})\n", l, l, p.locus_display[*l]));
-    }
-    m.push_str("  ],\n  phaseOf := [\n");
-    for (f, ph) in &p.phase_of {
-        m.push_str(&format!("    ⟨{}, {}⟩, -- L_fn_{} ({}) in L_phase_{} ({})\n", f, ph, f, p.fn_display[*f], ph, p.phase_display[*ph]));
-    }
-    m.push_str("  ],\n  labels := [\n");
-    for (f, atoms) in &p.labels {
+        format!("⟨{}, {}, {}, {}⟩, -- L_topic_{} ({}) at L_instance_{} of L_locus_{} ({})", t, l, i, filter, t, p.topic_display[*t], i, l, p.locus_display[*l])
+    }).collect()));
+    tables.push(("routes", "Route", p.routes.iter().map(|(t, swallow, shedding, discarding)| {
+        format!("⟨{}, {}, {}, {}⟩, -- L_topic_{} ({})", t, swallow, lean_list(shedding), lean_list(discarding), t, p.topic_display[*t])
+    }).collect()));
+    tables.push(("sealed", "Locus", p.sealed.iter().map(|l| format!("{}, -- L_locus_{} ({})", l, l, p.locus_display[*l])).collect()));
+    tables.push(("phaseOf", "PhaseRow", p.phase_of.iter().map(|(f, ph)| {
+        format!("⟨{}, {}⟩, -- L_fn_{} ({}) in L_phase_{} ({})", f, ph, f, p.fn_display[*f], ph, p.phase_display[*ph])
+    }).collect()));
+    tables.push(("labels", "LabelRow", p.labels.iter().map(|(f, atoms)| {
         let names: Vec<&str> = atoms.iter().map(|a| p.atoms[*a].as_str()).collect();
-        m.push_str(&format!("    ⟨{}, {}⟩, -- L_fn_{} ({}) carries {}\n", f, lean_list(atoms), f, p.fn_display[*f], names.join(", ")));
-    }
-    m.push_str("  ],\n  attribution := [\n");
-    for (f, classes) in &p.attribution {
+        format!("⟨{}, {}⟩, -- L_fn_{} ({}) carries {}", f, lean_list(atoms), f, p.fn_display[*f], names.join(", "))
+    }).collect()));
+    tables.push(("attribution", "AttributionRow", p.attribution.iter().map(|(f, classes)| {
         let names: Vec<&str> = classes.iter().map(|a| p.atoms[*a].as_str()).collect();
-        m.push_str(&format!("    ⟨{}, {}⟩, -- L_fn_{} ({}) performs {}\n", f, lean_list(classes), f, p.fn_display[*f], names.join(", ")));
+        format!("⟨{}, {}⟩, -- L_fn_{} ({}) performs {}", f, lean_list(classes), f, p.fn_display[*f], names.join(", "))
+    }).collect()));
+    tables.push(("userClassed", "Fn", p.user_classed.iter().map(|f| format!("{}, -- L_fn_{} ({})", f, f, p.fn_display[*f])).collect()));
+    tables.push(("placements", "Placement", p.placements.iter().map(|(i, l, d)| {
+        format!("⟨{}, {}, {}⟩, -- L_instance_{} ({}) of L_locus_{} ({}) in L_domain_{} ({})", i, l, d, i, p.instance_display[*i], l, p.locus_display[*l], d, p.domain_display[*d])
+    }).collect()));
+    tables.push(("seedTopics", "SeedTopic", p.seed_topics.iter().map(|(s, t)| {
+        format!("⟨{}, {}⟩, -- L_seed_{} ({}) declares L_topic_{} ({})", s, t, s, p.seed_display[*s], t, p.topic_display[*t])
+    }).collect()));
+    tables.push(("fnPublishes", "FnPublish", p.fn_publishes.iter().map(|(f, t)| {
+        format!("⟨{}, {}⟩, -- L_fn_{} ({}) publishes L_topic_{} ({})", f, t, f, p.fn_display[*f], t, p.topic_display[*t])
+    }).collect()));
+    const CHUNK: usize = 256;
+    let mut m = String::new();
+    m.push_str("-- Generated by `hale verify --lean`: the program's model, every row a row of\n-- the canonical model by index (spec/model.md). Display spellings are comments.\n-- A table is a chain of definitions of at most 256 rows each, which keeps a\n-- large list inside the elaborator's recursion limit.\nimport HaleCore\nopen HaleCore\n\n");
+    let mut fields: Vec<String> = Vec::new();
+    for (name, ty, rows) in &tables {
+        if rows.is_empty() {
+            fields.push(format!("  {} := []", name));
+            continue;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        for (i, chunk) in rows.chunks(CHUNK).enumerate() {
+            let def = format!("{}_{}", name, i);
+            m.push_str(&format!("def {} : List {} := [\n", def, ty));
+            for row in chunk {
+                m.push_str("  ");
+                m.push_str(row);
+                m.push('\n');
+            }
+            m.push_str("]\n\n");
+            parts.push(def);
+        }
+        fields.push(format!("  {} := {}", name, parts.join(" ++ ")));
     }
-    m.push_str("  ],\n  userClassed := [\n");
-    for f in &p.user_classed {
-        m.push_str(&format!("    {}, -- L_fn_{} ({})\n", f, f, p.fn_display[*f]));
-    }
-    m.push_str("  ],\n  placements := [\n");
-    for (i, l, d) in &p.placements {
-        m.push_str(&format!("    ⟨{}, {}, {}⟩, -- L_instance_{} ({}) of L_locus_{} ({}) in L_domain_{} ({})\n", i, l, d, i, p.instance_display[*i], l, p.locus_display[*l], d, p.domain_display[*d]));
-    }
-    m.push_str("  ],\n  seedTopics := [\n");
-    for (s, t) in &p.seed_topics {
-        m.push_str(&format!("    ⟨{}, {}⟩, -- L_seed_{} ({}) declares L_topic_{} ({})\n", s, t, s, p.seed_display[*s], t, p.topic_display[*t]));
-    }
-    m.push_str("  ],\n  fnPublishes := [\n");
-    for (f, t) in &p.fn_publishes {
-        m.push_str(&format!("    ⟨{}, {}⟩, -- L_fn_{} ({}) publishes L_topic_{} ({})\n", f, t, f, p.fn_display[*f], t, p.topic_display[*t]));
-    }
-    m.push_str("  ]\n}\n");
+    m.push_str("def model : Model := {\n");
+    m.push_str(&fields.join(",\n"));
+    m.push_str("\n}\n");
     files.insert("Model.lean".to_string(), m);
     // Claims.lean, Certs.lean, Proofs.lean: one definition per certified row.
     let mut c = String::from("-- Generated by `hale verify --lean`: the certified law rows as claims, in law\n-- ordinal order. A row the judgment did not certify, or the projection does\n-- not carry, is named in MANIFEST.json and has no claim here.\nimport HaleCore\nopen HaleCore\n\n");
