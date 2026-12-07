@@ -12069,9 +12069,12 @@ row	~.work.software_reconciler	__lib_dna__core___performers__NoEvidence	main	inh
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	BriefReceipts	on main
 dynamic	ReadCountingJournal	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
+dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___models__ModelRouter	on main
+dynamic	__lib_dna__core___verification__HaleVerification	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/attempt_commands_test.hl

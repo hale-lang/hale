@@ -4150,9 +4150,12 @@ locus Dna {
         if !std::str::starts_with(said, "brief of task ") { return; }
         let rest = said[14..len(said)];
         let task = rest[0..std::str::index_of(rest, " ")];
+        // any terminal row of the task, whatever it says (two briefs of one
+        // task deliver it once: a second row with another body is a conflict
+        // the lookup reports, and still a row)
         if len(task) == 0
-            || facts.fact("task.delivered", task).kind == "task.delivered"
-            || facts.fact("task.refused", task).kind == "task.refused"
+            || len(facts.fact("task.delivered", task).kind) > 0
+            || len(facts.fact("task.refused", task).kind) > 0
         {
             return;
         }
@@ -4166,12 +4169,9 @@ locus Dna {
             b.string_field("why", "the brief was not approved (" + outcome + ")");
         }
         b.end_object();
-        let x = self.journal.append(
-            self.journal.revision(),
-            if outcome == "approve" { "task.delivered" } else { "task.refused" },
-            task,
-            b.result(),
-        );
+        let kind = if outcome == "approve" { "task.delivered" } else { "task.refused" };
+        let x = self.journal.append(self.journal.revision(), kind, task, b.result());
+        if x.ok { facts.appended(kind, task, x.revision - 1); }
     }
 
     // ---- optimize-walk ----

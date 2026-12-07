@@ -104,6 +104,9 @@ interface JournalFacts {
     // The execution a knowledge proposal is ratified under (the first
     // `workflow.admitted` of `practice-ratify` naming its digest), "" when none.
     fn ratification_of(digest: String) -> String;
+    // A row the pass appended at `seq`, so a later lookup in the same pass
+    // sees it (an index is built once per pass; a scan reads it anyway).
+    fn appended(kind: String, entity: String, seq: Int);
 }
 
 // The facts read by scanning the journal, as a one-off read does.
@@ -126,6 +129,7 @@ locus ScannedFacts {
         return if self.j.revision() == 0 { "" } else { self.j.read(0).digest };
     }
     fn revision() -> Int { return self.j.revision(); }
+    fn appended(kind: String, entity: String, seq: Int) { }
     fn ratification_of(digest: String) -> String {
         let n = self.j.revision();
         let mut i = 0;
@@ -274,6 +278,10 @@ locus FactIndex {
         return if self.j.revision() == 0 { "" } else { self.j.read(0).digest };
     }
     fn revision() -> Int { return self.j.revision(); }
+    @bounded_by(self.j)
+    fn appended(kind: String, entity: String, seq: Int) {
+        if self.find(kind + "\t" + entity) < 0 { self.link(kind + "\t" + entity, seq); }
+    }
     fn ratification_of(digest: String) -> String {
         let at = self.find("ratify\t" + digest);
         if at < 0 { return ""; }
