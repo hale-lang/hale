@@ -409,10 +409,10 @@ impl RefContext {
             .collect::<Result<_, _>>()?;
         let cx = RefContext {
             groups: {
-                // A group row may carry its function-grain membership
-                // (`fns`, by display): every entry a function of the
-                // universe. An artifact from before it was written has
-                // none.
+                // Schema 1.22: every group row carries its function-grain
+                // membership (`fns`, by display), each entry a function
+                // of the universe. An older row layout has no such key.
+                let with_fns = v["schema"] == "1.22";
                 let rows = v["law"]["groups"].as_array().ok_or("law.groups must be an array")?;
                 let universe: std::collections::BTreeSet<&str> = v["law"]["fn_universe"]
                     .as_array()
@@ -422,7 +422,11 @@ impl RefContext {
                     .collect();
                 let mut bare = Vec::with_capacity(rows.len());
                 for e in rows {
-                    only_keys(e, "law.groups", &["name", "display"], &["fns"])?;
+                    if with_fns {
+                        only_keys(e, "law.groups", &["name", "display", "fns"], &[])?;
+                    } else {
+                        only_keys(e, "law.groups", &["name", "display"], &[])?;
+                    }
                     if let Some(fns) = e.get("fns") {
                         for f in fns.as_array().ok_or("law.groups: fns must be an array")? {
                             let f = f.as_str().ok_or("law.groups: fns entries must be strings")?;
@@ -2742,7 +2746,7 @@ pub fn validate_law_account(
             )
         })?;
         let fam = family_of(&decoded);
-        if fam == JF::Placement && v["schema"] != "1.20" && v["schema"] != "1.21" {
+        if fam == JF::Placement && v["schema"] != "1.20" && v["schema"] != "1.21" && v["schema"] != "1.22" {
             return Err(format!(
                 "{}: malformed artifact — law.rows[{}] carries \
                  require_separate_domains, which requires schema 1.20 or later",
@@ -3399,8 +3403,9 @@ pub fn validate_law_account(
     ];
     let schema = v["schema"].as_str().unwrap_or_default();
     let migrated: &[JF] = match schema {
-        // 1.21 added the `observe` section (GH #1592).
-        "1.21" | "1.20" => MIGRATED_120,
+        // 1.21 added the `observe` section (GH #1592), 1.22 the
+        // `law.groups[*].fns` membership (F.69).
+        "1.22" | "1.21" | "1.20" => MIGRATED_120,
         // 1.18 added the per-locus `contracts` section (GH #527
         // B4), 1.19 the declared `bindings` (GH #528); the family
         // account is 1.17's.

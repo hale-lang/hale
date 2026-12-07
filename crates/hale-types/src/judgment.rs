@@ -247,44 +247,23 @@ pub(crate) fn domain_is_judgable(
     }
 }
 
-pub fn judge_forbid_reaches(
-    table: &ClaimIrTable,
-    model: &ApplicationModel,
-    source_bases: &[u32],
-) -> (Vec<Diag>, Vec<Judged>) {
+/// A group's function-grain membership and the stdlib declarations its
+/// `std::…::*` members name, as the reachability judgment reads them.
+pub(crate) struct GroupFnSets {
+    pub(crate) fns: BTreeMap<GroupId, BTreeSet<FunctionId>>,
+    pub(crate) std: BTreeMap<GroupId, BTreeSet<&'static str>>,
+}
+
+/// Every group's function set, the one expansion the reachability
+/// judgment walks from and to and the topology artifact states
+/// (`law.groups[*].fns`): a locus member's summarized functions, every
+/// function member, less a set difference's excluded functions (F.69),
+/// plus the declarations of a stdlib module appended on demand that a
+/// `std::…::*` member names (GH #2218).
+pub(crate) fn group_fn_sets(model: &ApplicationModel) -> GroupFnSets {
     let e = &model.entities;
     let r = &model.relations;
-    let claim_span = |pid: ProvenanceId| -> Span {
-        span_of(&table.provenance, source_bases, pid)
-    };
-    let model_span = |pid: ProvenanceId| -> Span {
-        span_of(&model.provenance, source_bases, pid)
-    };
-    // The interiors a walk enters: the stdlib absorption, then the
-    // program's locus literals (GH #2220), each a step to what building
-    // the locus runs.
-    let absorption_with_builds: Vec<hale_model::StdlibAbsorption> = model
-        .analyses
-        .stdlib_absorption
-        .iter()
-        .chain(&model.analyses.constructions)
-        .cloned()
-        .collect();
-    let absorption = &absorption_with_builds;
-    let display = |v: V| -> String {
-        match v {
-            V::User(f) => e.functions[f.index()].display.clone(),
-            V::Interior(a, n) => absorption[a as usize].nodes
-                [n as usize]
-                .display
-                .clone(),
-        }
-    };
-
-    // The summary universe: only these functions are walk vertices.
-    let v1: BTreeSet<FunctionId> =
-        model.summarized_fns().collect();
-
+    let v1: BTreeSet<FunctionId> = model.summarized_fns().collect();
     // Group → fn-grain projection (the evaluator's `fn_set`):
     // member loci project through the SUMMARY universe (v1), but a
     // member FREE fn enters unconditionally — an empty free fn with
@@ -340,8 +319,6 @@ pub fn judge_forbid_reaches(
             }
         }
     }
-    let no_std: BTreeSet<&'static str> = BTreeSet::new();
-    let std_of = |g: GroupId| group_std.get(&g).unwrap_or(&no_std);
     // A stdlib file appended on demand (`io_tcp_listener.hl`) is merged
     // into the program, so its declarations are walk vertices, not
     // absorbed interiors: a module naming them holds them as functions
@@ -358,6 +335,49 @@ pub fn judge_forbid_reaches(
             }
         }
     }
+    GroupFnSets { fns: group_fns, std: group_std }
+}
+
+pub fn judge_forbid_reaches(
+    table: &ClaimIrTable,
+    model: &ApplicationModel,
+    source_bases: &[u32],
+) -> (Vec<Diag>, Vec<Judged>) {
+    let e = &model.entities;
+    let r = &model.relations;
+    let claim_span = |pid: ProvenanceId| -> Span {
+        span_of(&table.provenance, source_bases, pid)
+    };
+    let model_span = |pid: ProvenanceId| -> Span {
+        span_of(&model.provenance, source_bases, pid)
+    };
+    // The interiors a walk enters: the stdlib absorption, then the
+    // program's locus literals (GH #2220), each a step to what building
+    // the locus runs.
+    let absorption_with_builds: Vec<hale_model::StdlibAbsorption> = model
+        .analyses
+        .stdlib_absorption
+        .iter()
+        .chain(&model.analyses.constructions)
+        .cloned()
+        .collect();
+    let absorption = &absorption_with_builds;
+    let display = |v: V| -> String {
+        match v {
+            V::User(f) => e.functions[f.index()].display.clone(),
+            V::Interior(a, n) => absorption[a as usize].nodes
+                [n as usize]
+                .display
+                .clone(),
+        }
+    };
+
+    // Group → fn-grain projection and the stdlib declarations each
+    // group's `std::…::*` members name: one expansion, shared with the
+    // topology artifact's `law.groups[*].fns` ([`group_fn_sets`]).
+    let GroupFnSets { fns: group_fns, std: group_std } = group_fn_sets(model);
+    let no_std: BTreeSet<&'static str> = BTreeSet::new();
+    let std_of = |g: GroupId| group_std.get(&g).unwrap_or(&no_std);
     // The evaluator iterates fn sets in FnKey order — free fns
     // (locus: None) BEFORE methods — and search halts at the first
     // hole, so seeding order is verdict-relevant.

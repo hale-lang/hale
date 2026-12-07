@@ -1287,6 +1287,13 @@ fn build_graph(
             let mentions = |name: &str| -> bool {
                 named.iter().any(|n| n == name)
             };
+            // The operand's KIND decides what a name highlights: a group
+            // operand its members, a locus operand its box. A group may
+            // share its name with a locus (`group Inbox = …`), and only
+            // the kind the law names is shown.
+            let mut group_ops: Vec<String> = Vec::new();
+            let mut other_ops: Vec<String> = Vec::new();
+            law_operand_names(&law_row["law"], &mut group_ops, &mut other_ops);
             let mut hl: Vec<String> = Vec::new();
             // A group highlights the functions the law was judged over:
             // the artifact's `law.groups[*].fns`, the model's resolved
@@ -1308,7 +1315,7 @@ fn build_graph(
                 .collect();
             let groups = art.groups();
             for (gname, _) in &groups {
-                if mentions(gname) {
+                if group_ops.iter().any(|g| g == gname) {
                     match resolved.get(gname) {
                         Some(fns) => hl.extend(fns.iter().cloned()),
                         None => hl.extend(resolved_group(&groups, gname, 0)),
@@ -1316,7 +1323,7 @@ fn build_graph(
                 }
             }
             for l in &loci {
-                if mentions(l) {
+                if other_ops.iter().any(|o| o == l) {
                     hl.push(l.clone());
                 }
             }
@@ -1414,6 +1421,39 @@ fn resolved_group(groups: &[(String, Vec<String>)], name: &str, depth: usize) ->
     }
     keep.retain(|k| !drop.contains(k));
     keep
+}
+
+/// The operand display names of a typed law payload, split by kind: a
+/// group operand (under `group`, `avoiding`, `from`, `left`, `right`,
+/// or an `only_edges` law's `src` / `dst`) and every other named operand
+/// (a locus, a function, a topic).
+fn law_operand_names(law: &Value, groups: &mut Vec<String>, others: &mut Vec<String>) {
+    fn walk(v: &Value, key: &str, only_edges: bool, groups: &mut Vec<String>, others: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                if let Some(Value::String(d)) = map.get("display") {
+                    let is_group = matches!(key, "group" | "avoiding" | "from" | "left" | "right")
+                        || (only_edges && matches!(key, "src" | "dst"));
+                    if is_group {
+                        groups.push(d.clone());
+                    } else {
+                        others.push(d.clone());
+                    }
+                }
+                for (k, x) in map {
+                    walk(x, k, only_edges, groups, others);
+                }
+            }
+            Value::Array(items) => {
+                for x in items {
+                    walk(x, key, only_edges, groups, others);
+                }
+            }
+            _ => {}
+        }
+    }
+    let only_edges = law["kind"] == "only_edges";
+    walk(law, "", only_edges, groups, others);
 }
 
 fn law_display_names(law: &Value, out: &mut Vec<String>) {

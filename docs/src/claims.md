@@ -822,11 +822,11 @@ law:
   + claim quiet: count publishers(topic Out) == 0  [violated]
 ```
 
-### Topology Artifact Schema (`1.21`)
+### Topology Artifact Schema (`1.22`)
 
 ```json
 {
-  "schema": "1.21",
+  "schema": "1.22",
   "semantics": 1,
   "shape_hash": "<fnv1a-64 over the model half>",
   "sorts":     { "loci": ["..."], "fns": ["..."], "topics": ["..."] },
@@ -855,7 +855,7 @@ law:
   "observe":   [ {"param": "...", "kind": "...", "backend": "...", "host": "...", "port": 0, "path": "..."} ],
   "claims":    [ {"name": "...", "form": "...", "result": "holds|violated|uncertified|invalid", "ordinal": 0, "source": "Core"} ],
   "lowered":   [ {"subject": "...", "form": "...", "result": "holds", "ordinal": 0} ],
-  "law":       { "law_digest": "...", "inputs_digest": "...", "fn_universe": [], "loci": [], "groups": [], "topics": [], "subjects": [], "effect_classes": [], "legacy": [], "issues": [], "rows": [] },
+  "law":       { "law_digest": "...", "inputs_digest": "...", "fn_universe": [], "loci": [], "groups": [ {"name": "...", "display": "...", "fns": ["<members a law is judged over>"]} ], "topics": [], "subjects": [], "effect_classes": [], "legacy": [], "issues": [], "rows": [] },
   "capabilities": { "exact_calls": true },
   "adequacy":  { "reachability": "exact", "boundary": "exact", "endpoint": "exact", "bound": "exact", "certificate": "exact", "causes": "exact", "depends": "exact", "budget": "exact", "placement": "exact" },
   "evaluation": { "environment": "prod", "roots": [], "closure": [] },
@@ -867,6 +867,7 @@ law:
 Key artifact sections:
 
 - **`shape_hash` vs. `artifact_digest`**: `shape_hash` hashes only the structural model half (`sorts`, `relations`, `groups`, `labels`, `phases`, `seeds`, `effects`, `supervision`, `unknowns`, `endpoint_identity`). `artifact_digest` hashes the entire JSON document to prevent tampering. Both `hale topology graph` and `hale fleet check` verify `artifact_digest`, `shape_hash`, `law_digest`, and `inputs_digest` before admitting an artifact.
+- **`law.groups[*].fns`** (schema 1.22): each group's function-grain membership as the reachability judgment reads it: a locus member's functions, the function members, the functions of a stdlib module loaded on demand, less a set difference's excluded functions. The claim view highlights these.
 - **`calls_via_stdlib`**: Collapses any user-to-user call path traversing standard library internals into a single contracted edge so external artifact verifiers can replay reachability without stdlib source.
 - **`lowered`**: Records every function-level `@effects`, `@budget`, and `@phase_effects` contract in its equivalent relational claim form alongside top-level `claims`.
 

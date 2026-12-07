@@ -764,11 +764,12 @@ struct field literally named `opaque` keeps its structural shape.
 The `law` section also carries the CANONICAL catalogs:
 **`fn_universe`**, **`loci`**, **`groups`**, and **`topics`** as
 `{name: <raw canonical identity>, display}` pairs (topics add
-their wire `subject`; groups add `fns`, the function-grain
-membership the judgment reads — a locus member's summarized
-functions and the function members, less a set difference's excluded
-functions — each a `fn_universe` display; an artifact from before the
-field has none), **`subjects`** (the wire-subject pattern
+their wire `subject`; from schema 1.22 groups add `fns`, the
+function-grain membership the reachability judgment reads — a locus
+member's summarized functions, the function members and the functions
+of a stdlib module loaded on demand that a `std::…::*` member names,
+less a set difference's excluded functions — each a `fn_universe`
+display, required in a 1.22 row and refused in an older one), **`subjects`** (the wire-subject pattern
 universe), and **`effect_classes`** (each class with its
 `declared` / `cyclic` status). `fn_universe` covers every
 function the model knows — wider than the legacy `sorts.fns`, which

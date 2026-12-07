@@ -3334,7 +3334,7 @@ fn main() { App { }; }
     let artifact = dump_artifact(&dir, &src);
     let raw = std::fs::read_to_string(&artifact).unwrap();
     let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(v["schema"], "1.21");
+    assert_eq!(v["schema"], "1.22");
     let adequacy =
         v["adequacy"].as_object().expect("adequacy object");
     assert!(
@@ -3613,6 +3613,22 @@ fn main() { App { }; }
     std::fs::create_dir_all(&role_dir).unwrap();
     let artifact = dump_artifact(&role_dir, &role_src);
     assert_eq!(highlighted(&artifact, "c"), ["n_Inbox_3a_3apeek", "n_Producer_3a_3aemit"]);
+
+    // A group named like a locus: the claim names the GROUP `Inbox`, so
+    // it highlights the group's members, never the locus `Inbox` (whose
+    // `receive` the group excludes).
+    let named_src = dir.join("named.hl");
+    let named = std::fs::read_to_string(&src)
+        .unwrap()
+        .replace("group guarded = mixed except { readers };", "group Inbox = program except { readers, main };")
+        .replace("forbid reaches(guarded, effects(stdio))", "forbid reaches(Inbox, effects(stdio))")
+        .replace("group outside = program except { Inbox, main };", "")
+        .replace("outside_quiet: forbid reaches(outside, effects(stdio));", "");
+    std::fs::write(&named_src, named).unwrap();
+    let named_dir = dir.join("named");
+    std::fs::create_dir_all(&named_dir).unwrap();
+    let artifact = dump_artifact(&named_dir, &named_src);
+    assert_eq!(highlighted(&artifact, "quiet"), ["n_App_3a_3arun", "n_Producer_3a_3aemit"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

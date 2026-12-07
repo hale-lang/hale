@@ -125,3 +125,37 @@ fn a_module_gate_is_no_overlap_with_program_s_appended_stdlib() {
     ));
     assert!(!ds.iter().any(|m| m.contains("claim `c`")), "{ds:?}");
 }
+
+/// The topology artifact states the target as the judgment reads it:
+/// `law.groups[*].fns` of `tcp` holds the on-demand Listener's method the
+/// walk reaches (`std::io::tcp::Listener::accept_direct`, under the
+/// artifact's function name for it), through the one expansion the judgment and the artifact
+/// share (`judgment::group_fn_sets`). It used to be empty, so the claim
+/// view highlighted no target at all.
+#[test]
+fn the_artifact_states_an_on_demand_module_s_functions_as_group_members() {
+    let program = parse_source(LISTENER_HOLDER).expect("parse");
+    let mut programs = std::collections::BTreeMap::new();
+    programs.insert("app.hl".to_string(), &program);
+    let art = entries::dump_topology(&hale_types::Bundle::new(programs));
+    let v: serde_json::Value = serde_json::from_str(&art).expect("the artifact is JSON");
+    let fns = |group: &str| -> Vec<String> {
+        v["law"]["groups"]
+            .as_array()
+            .expect("law.groups")
+            .iter()
+            .find(|g| g["display"] == group)
+            .unwrap_or_else(|| panic!("no `{group}` row: {}", v["law"]["groups"]))["fns"]
+            .as_array()
+            .expect("a schema-1.22 group row carries fns")
+            .iter()
+            .map(|f| f.as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(
+        fns("tcp").iter().any(|f| f == "__StdIoTcpListener::accept_direct"),
+        "{:?}",
+        fns("tcp")
+    );
+    assert_eq!(fns("quiet"), ["Quiet::bump"]);
+}
