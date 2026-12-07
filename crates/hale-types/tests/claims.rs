@@ -1480,3 +1480,40 @@ fn a_refused_exclusion_group_refuses_the_difference() {
     let ds = diags(&src.replace("{ quiet, unknown }", "{ quiet }"));
     assert!(ds.iter().any(|m| m.contains("claim `guarded_clean` violated")), "{ds:?}");
 }
+
+/// Round 3: a difference that subtracts a role's handlers through a
+/// group, from a base that also holds their locus, keeps the locus as a
+/// member (the locus-grain claims read it) and leaves the handlers out of
+/// its function set. Only the reader's `stats` publishes here, so the
+/// difference reaches no write; the base, which keeps `stats`, does.
+fn kept_locus_program(group: &str) -> String {
+    role_program(
+        "Changed <- Change { what: \"peeked\" };",
+        "rpc Todos::stats requires: [reader];",
+        "group mixed = { Todos, role reader };\n group readers = { role reader };\n group guarded = mixed except { readers };",
+        &format!("c: forbid reaches({group}, writes);"),
+    )
+    .replace("Changed <- Change { what: \"added\" };", "")
+}
+
+#[test]
+fn a_role_excluded_through_a_group_stays_out_beside_its_kept_locus() {
+    let src = kept_locus_program("guarded");
+    let ds = diags(&src);
+    assert!(ds.is_empty(), "the excluded `Todos::stats` is no root of `guarded`: {ds:?}");
+    let snap = entries::load_files(&[("main.hl", &src)], hale_frontend::snapshot::Config::check(true, false));
+    let model = entries::model_of(&snap, &[]);
+    assert_eq!(model.validate(), Ok(()));
+    let gid = model.entities.groups.iter().position(|g| g.name == "guarded").expect("a `guarded` row");
+    assert!(
+        model.relations.group_members.iter().any(|m| m.group.index() == gid
+            && matches!(m.member, hale_model::EntityRef::LocusDecl(l) if model.entities.loci[l.index()].name == "Todos")),
+        "the locus stays a member"
+    );
+    // The canary: the base keeps `stats`, and the same law over it bites.
+    let ds = diags(&kept_locus_program("mixed"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `c` violated") && m.contains("Todos::stats")),
+        "{ds:?}"
+    );
+}

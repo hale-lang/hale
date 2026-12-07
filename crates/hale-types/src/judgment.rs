@@ -316,7 +316,13 @@ pub fn judge_forbid_reaches(
             }
         }
         for (gi, _) in e.groups.iter().enumerate() {
-            group_fns.entry(GroupId(gi as u32)).or_default();
+            let gid = GroupId(gi as u32);
+            let set = group_fns.entry(gid).or_default();
+            // F.69: a difference's excluded functions stay out, though a
+            // kept locus member would expand to them.
+            for f in model.group_excluded_fns(gid) {
+                set.remove(&f);
+            }
         }
     }
     // Group → the stdlib declarations its `std::…::*` members name:
@@ -1906,6 +1912,10 @@ pub fn judge_only_edges(
                 }
                 _ => {}
             }
+        }
+        // F.69: a difference's excluded functions stay out.
+        for f in model.group_excluded_fns(g) {
+            set.remove(&f);
         }
         let mut v: Vec<FunctionId> = set.into_iter().collect();
         v.sort_by_key(|f| fnkey_order(&e.functions[f.index()].name));
@@ -3700,6 +3710,10 @@ pub fn judge_bound(
                 }
                 _ => {}
             }
+        }
+        // F.69: a difference's excluded functions stay out.
+        for f in model.group_excluded_fns(g) {
+            set.remove(&f);
         }
         set
     };

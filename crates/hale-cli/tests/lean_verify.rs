@@ -638,6 +638,33 @@ fn an_imported_difference_is_stated_over_its_own_seed_s_base() {
 }
 
 #[test]
+fn a_role_excluded_through_a_group_beside_its_kept_locus_is_proved() {
+    // F.69 review: `mixed = { Todos, role reader }` less `readers` keeps the
+    // `Todos` locus and drops the reader's handlers. The difference's
+    // function set must leave them out though the kept locus expands to
+    // them, or `groups_defined` fails in Lean (and the claim reads a
+    // handler the author excluded).
+    let dir = scratch("kept_locus");
+    let prog = program(
+        &dir,
+        "kept.hl",
+        "role reader;\ntype Change { what: String; }\ntype Query { n: Int; }\ntopic Changed { payload: Change; }\nlocus Todos {\n    bus { publish Changed; }\n    params { n: Int = 0; }\n    fn add(q: Query) -> Int { self.n = self.n + q.n; return self.n; }\n    fn list(q: Query) -> Int { return self.n; }\n    fn stats(q: Query) -> Int { Changed <- Change { what: \"peeked\" }; return self.n; }\n}\nlocus Sink {\n    bus { subscribe Changed as on_change; }\n    params { seen: Int = 0; }\n    fn on_change(c: Change) { self.seen = self.seen + 1; }\n}\napi Todo {\n    rpc Todos::list requires: [reader];\n    rpc Todos::stats requires: [reader];\n}\ngroup mixed = { Todos, role reader };\ngroup readers = { role reader };\ngroup guarded = mixed except { readers };\ngroup writes = { Sink };\nmain locus App {\n    params { t: Todos = Todos { }; s: Sink = Sink { }; }\n    claims { c: forbid reaches(guarded, writes); }\n}\nfn main() { App { }; }\n",
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--lean", pkg.to_str().unwrap()], &dir);
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    assert!(model.contains("(guarded) = ") && model.contains("(mixed) except"), "{model}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", prog.to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "Lean refused the package:\n{out}\n{err}");
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_families_pilot_emits_a_theorem_per_claim_and_lean_checks_them() {
     // `families.hl`: `require sealed`, `require attributed`, `require
     // separate_domains`, `cover topic in seed`, `forbid reaches … during`,

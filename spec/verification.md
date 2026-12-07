@@ -167,7 +167,12 @@ main locus Org {
   the result is the base less their union. A locus excluded takes its
   methods with it, the handlers a base's `role` member holds among
   them, whether the locus is named or excluded through a group that
-  holds it; a base's role handlers no exclusion names stay members. An
+  holds it; a base's role handlers no exclusion names stay members.
+  Handlers subtracted through a group of the role, from a base that
+  also holds their locus, leave the difference's function set while the
+  locus stays a member at the locus grain: every expansion of a group
+  to its functions takes a difference's excluded functions out again,
+  so a kept locus never puts them back. An
   exclusion group whose own selection is refused (a member that does
   not resolve, a duplicate, an empty group) leaves the difference
   undefined, so the difference is refused and no law over it is
