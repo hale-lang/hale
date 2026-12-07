@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        850,
-        854,
+        851,
+        855,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -359,6 +359,7 @@ fn api() {
         observe_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         oidc_ui  does={syscall,block,time,env,alloc,stdio}
         org_chart  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        organism_face_by_key  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organism_root_of  does={syscall,block,env,alloc}
         organism_to_remove  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         placed_body  does={syscall,block,env,alloc}

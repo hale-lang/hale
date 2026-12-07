@@ -288,6 +288,40 @@ fn organism_face_of(j: dna::Journal, name: String) -> String {
     return "";
 }
 
+// The organism keyed `key` among the habitat's grafted ones, when its
+// graft names it `name` (by the name its row carries, else by its key):
+// `<key>\t<face>` as `organism_face_of` answers, "" otherwise. A link the
+// habitat lists for a face it keeps carries the key, so two grafts under
+// one name (a checkout and a sapling of the same basename) are never
+// taken for each other.
+@bounded_by(j)
+fn organism_face_by_key(j: dna::Journal, name: String, key: String) -> String {
+    if len(name) == 0 || len(key) == 0 { return ""; }
+    let grafted = dna::habitat_latest(j, "habitat.grafted");
+    let held = grafted.get(key) or dna::LatestRow { };
+    if held.at < 0 || !dna::habitat_holds(grafted, key, held.at) { return ""; }
+    let e = j.read(held.at);
+    if e.kind != "habitat.grafted" || e.entity != key { return ""; }
+    let named = std::json::find_string_field(e.body, "name");
+    if !(named == name || (len(named) == 0 && key == name)) { return ""; }
+    return key + "\t" + dna::head_url_now(std::json::find_string_field(e.body, "face"));
+}
+
+// The key a hand-in link names (`key=<key>`, its whole query): a graft's
+// key, lowercase hex of at most 64; "" for any other query.
+fn hand_in_key(raw_query: String) -> String {
+    if !std::str::starts_with(raw_query, "key=") || len(raw_query) > 68 { return ""; }
+    let key = raw_query[4..len(raw_query)];
+    if len(key) == 0 { return ""; }
+    let mut i = 0;
+    while i < len(key) {
+        let c = std::str::byte_at_unchecked(key, i);
+        if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return ""; }
+        i = i + 1;
+    }
+    return key;
+}
+
 @bounded_by(j)
 fn index_organisms(root: String, j: dna::Journal, cap: Int, seer: Observer) -> String {
     let out = std::json::Builder { };

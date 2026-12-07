@@ -4019,11 +4019,12 @@ fn latest_graft(rows: &[serde_json::Value], key: &str) -> Option<serde_json::Val
 }
 
 /// The path on the habitat's face that hands a person signed in there into
-/// the face of the organism its graft names `name` (the head's
-/// `organism_face`, `GET /organisms/<name>/face`): its launch token is read
-/// where the habitat keeps it, and travels in the redirect alone.
-fn hand_in_path(name: &str) -> String {
-    format!("/organisms/{}/face", crate::api_client::percent_encode(name))
+/// the face of the organism keyed `key`, which its graft names `name` (the
+/// head's `organism_face`, `GET /organisms/<name>/face?key=<key>`): the key
+/// tells it from another graft of the same name, and its launch token is
+/// read where the habitat keeps it and travels in the redirect alone.
+fn hand_in_path(name: &str, key: &str) -> String {
+    format!("/organisms/{}/face?key={}", crate::api_client::percent_encode(name), crate::api_client::percent_encode(key))
 }
 
 /// `status`'s line for the face the habitat keeps for the organism keyed
@@ -4040,7 +4041,7 @@ fn organism_face_line(key: &str, graft: Option<&serde_json::Value>, habitat_face
     let name = graft.and_then(|g| g["name"].as_str()).filter(|n| !n.is_empty()).unwrap_or(key);
     let address = graft.and_then(|g| g["face"].as_str()).filter(|f| !f.is_empty()).map(|f| format!(" at {}/", head_now(f).trim_end_matches('/'))).unwrap_or_default();
     match habitat_face {
-        Some(face) => format!("{:<7} {service} up ({state}){address}; through the habitat's sign-in: {}{}", "face", face.trim_end_matches('/'), hand_in_path(name)),
+        Some(face) => format!("{:<7} {service} up ({state}){address}; through the habitat's sign-in: {}{}", "face", face.trim_end_matches('/'), hand_in_path(name, key)),
         None => format!("{:<7} {service} up ({state}){address}", "face"),
     }
 }
@@ -5643,13 +5644,13 @@ mod tests {
     fn status_signs_in_to_a_kept_face_through_the_habitat() {
         let graft = serde_json::json!({ "name": "sprout", "face": "https://127.0.0.1:10232/" });
         let up = super::organism_face_line("0a1b2c3d4e5f", Some(&graft), Some("https://127.0.0.1:7452/"), Some("Up 2 minutes".into()));
-        assert_eq!(up, "face    face-0a1b2c3d4e5f up (Up 2 minutes) at https://127.0.0.1:10232/; through the habitat's sign-in: https://127.0.0.1:7452/organisms/sprout/face");
+        assert_eq!(up, "face    face-0a1b2c3d4e5f up (Up 2 minutes) at https://127.0.0.1:10232/; through the habitat's sign-in: https://127.0.0.1:7452/organisms/sprout/face?key=0a1b2c3d4e5f");
         assert!(!up.contains("token"), "the organism's launch token is the hand-in's to read, never printed");
         // a graft that names nothing is handed in by its key, as the head reads it
         let unnamed = serde_json::json!({ "face": "https://127.0.0.1:10232" });
-        assert!(super::organism_face_line("0a1b2c3d4e5f", Some(&unnamed), Some("https://127.0.0.1:7452"), Some("Up".into())).ends_with("https://127.0.0.1:7452/organisms/0a1b2c3d4e5f/face"));
+        assert!(super::organism_face_line("0a1b2c3d4e5f", Some(&unnamed), Some("https://127.0.0.1:7452"), Some("Up".into())).ends_with("https://127.0.0.1:7452/organisms/0a1b2c3d4e5f/face?key=0a1b2c3d4e5f"));
         assert_eq!(super::organism_face_line("0a1b2c3d4e5f", Some(&graft), Some("https://127.0.0.1:7452"), None), "face    face-0a1b2c3d4e5f down: `hale habitat apply` (or `up`) starts it");
-        assert_eq!(super::hand_in_path("my org"), "/organisms/my%20org/face");
+        assert_eq!(super::hand_in_path("my org", "9f8e7d6c5b4a"), "/organisms/my%20org/face?key=9f8e7d6c5b4a");
     }
 
     use super::building;

@@ -8,15 +8,19 @@
 // directory (`<habitat>/allocations/<key>/face-state/head.token`). The
 // person never sees that token: the habitat's home screen (`Commands::uis`)
 // lists the face with `hand_in`, the path on the habitat's own face that
-// hands a person signed in there into it (the head's `/organisms/<name>/face`),
-// and `hale habitat status` prints the same link under the organism. This
+// hands a person signed in there into it (the head's
+// `/organisms/<name>/face?key=<key>`), and `hale habitat status` prints the
+// same link under the organism. This
 // fixture follows it as a browser would: the habitat's own sign-in link,
 // then the organism's listed link, which redirects to the organism's face
 // with its launch token, which sets that face's session; its `/` then
 // answers. The bare address still lands on the gate, nobody not signed in
 // to the habitat is handed in, and a face the habitat does not keep (a
 // directory grafted as a new application, whose head its person runs) is
-// listed with no hand-in. The organism's token is never printed by status.
+// listed with no hand-in. That directory is named `sprout` too, and grafted
+// first: the link names the sapling's graft by its key, so it hands into the
+// sapling's face, where the name alone would find the checkout's. The
+// organism's token is never printed by status.
 // The habitat is this test file's own (`hale test` gives each file one), its
 // head a fixture's trusted-local one. Without docker compose nothing here is
 // exercised.
@@ -86,12 +90,14 @@ fn uis_of(face: String) -> String {
     return std::json::find_string_field(answer, "uis");
 }
 
-// The face entry of `organism` in the UIs `uis` lists ("" when none).
-fn face_entry(uis: String, organism: String) -> String {
+// The face entry of `organism` in the UIs `uis` lists, the one the habitat
+// keeps (it carries a hand-in) or the one it does not ("" when none).
+fn face_entry(uis: String, organism: String, kept: Bool) -> String {
     let mut it = std::json::array_first(uis);
     while !it.done {
         if std::json::find_string_field(it.element, "organism") == organism
             && std::json::find_string_field(it.element, "kind") == "face"
+            && (len(std::json::find_string_field(it.element, "hand_in")) > 0) == kept
         {
             return it.element;
         }
@@ -159,6 +165,16 @@ fn main() {
         0,
         "the nursery is trusted: " + added.stdout + added.stderr,
     );
+    // ---- first a checkout of the same basename, grafted as a new
+    // application: its face is its person's, not the habitat's
+    let co = scratch + "/co";
+    std::io::fs::mkdir(co) or discard;
+    let checkout = in_dir(co, toolchain() + "\nhabitat\ngraft\n./sprout\n--no-library");
+    std::test::assert_eq_int(
+        checkout.code,
+        0,
+        "a checkout named sprout is grafted: " + checkout.stdout + checkout.stderr,
+    );
     let grafted = in_dir(scratch, toolchain() + "\nhabitat\ngraft\nsprout\n--no-library");
     std::test::assert(
         grafted.code == 0 && std::str::contains(grafted.stdout, "fetched sprout at v1"),
@@ -166,12 +182,23 @@ fn main() {
     );
     let key = dna::allocation_key(dna::local_habitat_dir() + "/saplings/sprout");
 
-    // ---- the home screen lists its face with the habitat's hand-in
-    let entry = face_entry(uis_of(face), "sprout");
+    // ---- the home screen lists its face with the habitat's hand-in, by
+    // its name and its key; the checkout's face of the same name with none
+    let listed = uis_of(face);
+    let entry = face_entry(listed, "sprout", true);
     std::test::assert_eq_str(
         std::json::find_string_field(entry, "hand_in"),
-        "/organisms/sprout/face",
-        "the face the habitat keeps is listed with the habitat face's hand-in: " + entry,
+        "/organisms/sprout/face?key=" + key,
+        "the face the habitat keeps is listed with the habitat face's hand-in: " + listed,
+    );
+    let unkept = face_entry(listed, "sprout", false);
+    std::test::assert(
+        len(unkept) > 0
+            && std::json::find_string_field(
+                unkept,
+                "url",
+            ) != std::json::find_string_field(entry, "url"),
+        "the checkout's face is listed apart, with no hand-in: " + listed,
     );
     let own = std::json::find_string_field(entry, "url");
     std::test::assert(
@@ -201,7 +228,7 @@ fn main() {
     );
 
     // ---- nobody not signed in to the habitat is handed in
-    let hand_in = face + "/organisms/sprout/face";
+    let hand_in = face + "/organisms/sprout/face?key=" + key;
     let refused = hop(hand_in, "");
     std::test::assert(
         std::str::starts_with(refused, "401"),
@@ -217,6 +244,13 @@ fn main() {
         std::str::starts_with(handed, "302 " + own + "/?token="),
         "the listed link hands the habitat's session into the organism's face (status "
             + (if len(handed) >= 3 { handed[0..3] } else { handed }) + ")",
+    );
+    // by the name alone, the first graft so named is the checkout, whose
+    // token the habitat does not hold: the key is what reaches the sapling
+    let by_name = hop(face + "/organisms/sprout/face", habitat_cookie);
+    std::test::assert(
+        std::str::starts_with(by_name, "404"),
+        "the name alone resolves the checkout, which signs in by its own URL: " + by_name,
     );
     let organism_cookie = launch_cookie(handed[4..len(handed)]);
     std::test::assert(
@@ -246,15 +280,6 @@ fn main() {
     std::test::assert(
         !std::str::contains(status, dna::trim_nl(text_of(kept))),
         "status never prints the organism's launch token",
-    );
-
-    // ---- a face the habitat does not keep: listed with no hand-in
-    let alpha = in_dir(scratch, toolchain() + "\nhabitat\ngraft\nalpha\n--no-library");
-    std::test::assert_eq_int(alpha.code, 0, "alpha is grafted: " + alpha.stdout + alpha.stderr);
-    let unkept = face_entry(uis_of(face), "alpha");
-    std::test::assert(
-        len(unkept) > 0 && std::json::find_string_field(unkept, "hand_in") == "",
-        "a directory grafted as a new application keeps its own face's sign-in: " + unkept,
     );
 
     let down = in_dir(scratch, toolchain() + "\nhabitat\ndown");

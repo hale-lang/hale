@@ -7623,7 +7623,7 @@ kind, name, label, url, loopback_host, login, note, hand_in}`, per organism the
 habitat grafted its face (`kind` `face`, `label` `<organism> face`, `url`
 its graft row's address, and `hand_in`, for a face the habitat keeps
 (`habitat.allocated <key>/face`), the path on the habitat's face that hands
-a person signed in there into it, `/organisms/<name>/face`, `""`
+a person signed in there into it, `/organisms/<name>/face?key=<key>`, `""`
 otherwise; `spec/habitat.md`, The home screen's UIs) and then each UI its
 manifest declares (`kind`
 `declared`, Declared web UIs above): `url` its address and path when its

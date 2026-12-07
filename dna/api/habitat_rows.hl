@@ -609,7 +609,8 @@ fn allocation_links_at(
 // its value. A face the habitat keeps (a live `habitat.allocated
 // <key>/face`, the `face-<key>` service beside its body) carries `hand_in`,
 // the path on the habitat's own face that hands a person signed in there
-// into it (`/organisms/<name>/face`, the head's `organism_face`): its
+// into it (`/organisms/<name>/face?key=<key>`, the head's `organism_face`,
+// the key telling it from another graft of the same name): its
 // launch token is in the habitat's directory, so the habitat's sign-in is
 // its sign-in. A face the habitat does not keep (a directory grafted from a
 // person's checkout, whose `hale dna head` they run) has none, and signs in
@@ -747,14 +748,15 @@ fn habitat_uis(root: String, limit: Int) -> UiRows {
         let organism = if len(named) > 0 { named } else { e.entity };
         let key = e.entity;
         // its face, as its graft row holds its address, and when the
-        // habitat keeps it the habitat face's hand-in, by the name the
-        // hand-in reads it by (`organism_face_of`)
+        // habitat keeps it the habitat face's hand-in, by its name and its
+        // key (`organism_face_by_key`): another graft under the same name
+        // is never the one it hands into
         ui_entry(
             out, organism, "face", "face", organism + " face",
             UiAt {
                 url: dna::head_url_now(std::json::find_string_field(e.body, "face")),
                 hand_in: if face_kept(j, allocated, key) {
-                    "/organisms/" + dna::url_encode(organism) + "/face"
+                    "/organisms/" + dna::url_encode(organism) + "/face?key=" + key
                 } else {
                     ""
                 },

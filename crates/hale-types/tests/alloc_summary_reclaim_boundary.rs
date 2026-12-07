@@ -749,7 +749,7 @@ const PINNED: &[&str] = &[
     "crates/hale-codegen/tests/fixtures/examples/92-build-an-api: 0 go, 0 appear; dump 7 tags, 14 reclaim, 0 verdicts",
     "crates/hale-codegen/tests/fixtures/examples/docs-server: 0 go, 0 appear; dump 4 tags, 9 reclaim, 0 verdicts",
     "crates/hale-codegen/tests/fixtures/examples/multi-file-seed: 0 go, 0 appear; dump 2 tags, 1 reclaim, 0 verdicts",
-    "dna/api: 1 go, 0 appear, 1 move their reason; dump 751 tags, 2494 reclaim, 1 verdicts",
+    "dna/api: 1 go, 0 appear, 1 move their reason; dump 752 tags, 2494 reclaim, 1 verdicts",
     "dna/core: 0 go, 0 appear; dump 513 tags, 1479 reclaim, 0 verdicts",
     "dna/host: 2 go, 0 appear; dump 725 tags, 1862 reclaim, 4 verdicts",
     "dna/host/verb: 0 go, 0 appear; dump 725 tags, 1600 reclaim, 1792 verdicts",
