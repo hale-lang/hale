@@ -1,0 +1,117 @@
+# Claims as Theorems — the Generated Lean Package
+
+`hale verify` judges every claim in a program over one model of it (the
+[Application Model](./the-model.md)). Since decision F.69 it can also
+write that judgment out as a **Lean 4 package**: the model as a
+definition, every certified claim as a theorem, and every theorem proved
+from a certificate the compiler emits and a verified checker re-checks.
+A Lean kernel then confirms what `hale verify` reported, independently of
+the compiler that reported it.
+
+Nothing new is written by hand. **The Hale source is the only input**:
+what is proved is exactly the claims and constitutions in the program,
+and the Lean directory is an output, regenerated every time and refused
+if edited.
+
+## Three verbs
+
+```sh
+hale verify shop.hl --lean shop.lean          # write the package
+hale verify shop.hl --lean-check shop.lean    # is shop.lean a fresh emission?
+hale verify shop.hl --check-lean shop.lean    # lake build, every theorem
+```
+
+`--lean <dir>` writes the package (and overwrites one). `--lean-check
+<dir>` regenerates it in memory and refuses a directory that differs by a
+byte, or that holds a file the emission does not write — the same
+contract as `hale fmt --check`, so a committed package is kept current by
+CI. `--check-lean <dir>` first checks that the package was emitted from the
+program it is given (its `shape_hash`, `law_digest` and `inputs_digest`
+are the program's now — a package of another program, or of this one
+before its claims changed, proves nothing about it), refuses any file
+whose digest is not the one `MANIFEST.json` states, then runs `lake
+build` under the pinned toolchain and reports each refused theorem **at
+the claim's line in the Hale source**. A theorem Lean ran out of budget
+on (a recursion or heartbeat limit) is reported separately: nothing was
+refused and nothing was proved.
+
+Both `--lean` and `--lean-check` need a program that typechecks; a
+program with a violated claim still gets a package, in which that claim
+is not a theorem but a `not_emitted` row with its verdict. `--check-lean`
+needs `lake` (install the toolchain named in `lean-toolchain` with
+`elan`); it says so and exits 2 when it is missing.
+
+## What the package contains
+
+```text
+shop.lean/
+  lean-toolchain      the pinned Lean release
+  lakefile.toml       two libraries: HaleCore and the program's
+  HaleCore.lean, HaleCore/*.lean
+                      the trusted base, copied from the compiler
+  Model.lean          def model : Model := { … }   the program's rows
+  Claims.lean         def claim_<n> : Claim := …    one per certified law row
+  Certs.lean          def cert_<n> : Cert := …      the compiler's certificate
+  Proofs.lean         theorem c_<n> : claim_<n>.holds model :=
+                        check_sound claim_<n> model cert_<n> (by decide)
+  Main.lean           what `lake build` builds
+  MANIFEST.json       identities, the theorem ↔ claim map, a digest per file
+```
+
+Every number in `Model.lean` is a row index of the canonical model (a
+function is its `functions` index, a locus its `loci` index, and so on);
+the display spelling beside it is a comment. `MANIFEST.json` carries the
+model's `shape_hash`, the `law_digest` and `inputs_digest` of the
+topology artifact, the digest of HaleCore (`core_version`), the
+`ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
+each theorem the law row's ordinal, name, and source span.
+
+## Who is trusted
+
+The design is the de Bruijn one: the compiler is **not** trusted. It
+emits the model, the claims and the certificates; HaleCore's `check`
+decides whether a certificate establishes a claim, and `check_sound` —
+proved once, in `lean/HaleCore`, and rebuilt by CI — says a certificate
+it accepts implies the claim's denotation. A generated `Proofs.lean`
+proves `check c m k = true` by `decide`, so the kernel evaluates the
+checker on the stated rows and nothing else.
+
+Lean never computes a verdict the compiler did not. A theorem exists
+only for a row the judgment certified, and a certificate Lean refuses
+is reported as what it is: **a soundness bug in the compiler**, at the
+claim's line, failing the build. It is never an override, and never a
+reason to edit the package.
+
+## The pilot
+
+`tests/lean/pilot/pilot.hl` is a small shop — a gateway, four sharded
+workers, a ledger, an archive and a treasury — with eight claims:
+
+```hale,fragment
+sharded:     cover keys(topic Orders in 0..=3): delivered_to(exactly_one shards);
+lossless:    require no_silent_loss(topic Orders);
+isolated:    forbid reaches(gateway, treasury);
+wired:       require subscribes(some shards, topic Orders);
+audited:     require publishes(some shards, topic Audit);
+one_gateway: count publishers(topic Orders) == 1;
+one_ledger:  count subscribers(topic Audit) <= 1;
+boundary:    only edges shards -> ledger { publish Audit; };
+```
+
+Its package is committed beside it and `lake build`s in about two
+seconds. `broken.hl` gives the gateway a hand in the treasury; `hale
+verify` refuses it at the `isolated` line, and its package names that
+claim as not emitted, verdict `violated`.
+
+## What is covered today
+
+The first slice (RFC #2332, LN1) carries the reachability forms
+(`forbid reaches`, `only edges`), the endpoint forms (`require
+publishes` / `subscribes`, `count`), `cover keys` with a stated
+interval, and `require no_silent_loss(topic T)`. A certified row the
+projection cannot yet state — a `during` phase, an `effects(…)`
+destination, a `bound`, a group selecting a stdlib module, a key filter
+that is not an integer — is listed in `MANIFEST.json` under
+`not_emitted` with its reason, and is never a theorem the kernel did not
+check. The remaining families, the extended vocabulary and the temporal
+tier follow the RFC's phases.

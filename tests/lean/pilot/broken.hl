@@ -1,0 +1,92 @@
+// `pilot.hl` with the gateway holding the treasury and paying into it on
+// every order, so `isolated: forbid reaches(gateway, treasury)` is
+// violated. `hale verify` refuses it at that claim's line; the Lean
+// package it emits proves the other claims and names this one in
+// MANIFEST.json as not emitted, verdict `violated`: Lean never proves what
+// the compiler did not certify.
+type Order { shard: Int = 0; amount: Int = 0; }
+type Note { amount: Int = 0; }
+type Receipt { amount: Int = 0; }
+
+topic Orders { payload: Order; subject: "shop.orders"; keyed_by shard; on_unmatched: fail; }
+topic Audit { payload: Note; subject: "shop.audit"; }
+topic Receipts { payload: Receipt; subject: "shop.receipts"; }
+
+locus Treasury {
+    params { balance: Int = 0; }
+    fn deposit(n: Int) { self.balance = self.balance + n; }
+}
+
+locus Gateway {
+    params { placed: Int = 0; till: Treasury = Treasury { }; }
+    bus { publish Orders; }
+    fn place(shard: Int, amount: Int) {
+        Orders <- Order { shard: shard, amount: amount } or raise;
+        self.till.deposit(amount);
+        self.placed = self.placed + 1;
+    }
+}
+
+locus Shard {
+    params { handled: Int = 0; }
+    bus { subscribe Orders as on_order where key == replica; publish Audit; }
+    fn on_order(o: Order) {
+        self.handled = self.handled + o.amount;
+        Audit <- Note { amount: o.amount };
+    }
+}
+
+locus Ledger {
+    params { total: Int = 0; }
+    bus { subscribe Audit as on_note; publish Receipts; }
+    fn on_note(n: Note) {
+        self.total = self.total + n.amount;
+        Receipts <- Receipt { amount: n.amount };
+    }
+}
+
+locus Archive {
+    params { kept: Int = 0; }
+    bus { subscribe Receipts as on_receipt; }
+    fn on_receipt(r: Receipt) { self.kept = self.kept + r.amount; }
+}
+
+locus Auditor {
+    params { vault: Treasury = Treasury { }; checks: Int = 0; }
+    fn reconcile(n: Int) {
+        self.vault.deposit(n);
+        self.checks = self.checks + 1;
+    }
+}
+
+group gateway = { Gateway };
+group shards = { Shard };
+group ledger = { Ledger };
+group treasury = { Treasury, Auditor };
+
+main locus Shop {
+    params {
+        gw: Gateway = Gateway { };
+        shard: Shard = Shard { };
+        ledger: Ledger = Ledger { };
+        archive: Archive = Archive { };
+        auditor: Auditor = Auditor { };
+    }
+    placement { shard: pinned(cores = 0..4, replicas = 4); }
+    claims {
+        sharded: cover keys(topic Orders in 0..=3): delivered_to(exactly_one shards);
+        lossless: require no_silent_loss(topic Orders);
+        isolated: forbid reaches(gateway, treasury);
+        wired: require subscribes(some shards, topic Orders);
+        audited: require publishes(some shards, topic Audit);
+        one_gateway: count publishers(topic Orders) == 1;
+        one_ledger: count subscribers(topic Audit) <= 1;
+        boundary: only edges shards -> ledger { publish Audit; };
+    }
+    run() {
+        self.gw.place(2, 5);
+        self.auditor.reconcile(5);
+    }
+}
+
+fn main() { Shop { }; }

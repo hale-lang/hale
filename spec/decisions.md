@@ -5399,3 +5399,77 @@ default.* A default must run on a small host; 64 MiB is RFC 9106's own
 answer for that case. *HKDF in C.* It is a few lines of Hale over the
 HMAC the runtime has, and stays the general one the post-quantum
 shared secret's `derive` calls.
+
+### F.69 — Claims as theorems: a generated Lean 4 package the compiler certifies and Lean checks
+
+**Status: accepted; LN1 implemented (2026-12-06).** RFC #2332. The
+first slice carries the reachability, endpoint, cover and
+`no_silent_loss` families; the remaining families, the extended
+vocabulary and the temporal tier are its later phases.
+
+**Problem.** Every claim is judged by one evaluator over one model,
+and the artifact replays its rows — but nothing checks the evaluator.
+A wrong verdict in 6.4k lines of judgment code compiles clean and
+certifies a program that does not have the property. #1327's answer, a
+side-pipeline computing verdicts of its own in TLA+ or Lean, was
+withdrawn for the right reason: two evaluators disagreeing is a
+question with no answer. And the vocabulary's edge arrives in
+requests (#2222–#2227) each of which is a new engine in Rust today.
+
+**Decision.** The compiler emits one more product of the same model —
+a generated Lean 4 package — and a verified checker in Lean re-checks
+what the compiler certified (spec/verification.md § Claims as
+theorems):
+
+- *The Hale source is the only input.* Everything proved is a claim or
+  a constitution written in Hale. No author writes Lean: the package
+  is regenerated every build, `--lean-check` refuses a directory that
+  is not a fresh emission, `--check-lean` refuses a file whose digest
+  the manifest does not state. "As expressible as Lean" is a
+  requirement on the claim language, met by growing it; a claim the
+  vocabulary cannot state is refused at its line, never deferred to a
+  prover.
+- *The compiler is the clerk; Lean is the court.* The compiler emits
+  the model, the claims and a certificate per certified row; HaleCore's
+  `check` accepts or refuses the certificate and `check_sound`, proved
+  once, says acceptance implies the claim's denotation. The theorem is
+  `check_sound … (by decide)`: the kernel evaluates the checker, no
+  search, no tactics, never `native_decide`.
+- *Lean never computes a verdict the compiler did not.* A theorem
+  exists only for a `holds` row; a certified row Lean refuses is a
+  soundness bug that fails the build at the claim's line. It is never
+  an override.
+- *The trusted base, as a list:* the kernel at the pinned toolchain;
+  HaleCore (Lean core only, vendored under `lean/`, embedded in the
+  compiler, digest-pinned as `core_version`); the derivation
+  source → model and the projection into HaleCore's `Model`, until a
+  later phase checks them; the gate's reading of `lake build`.
+- *Determinism.* Byte-identical per program and compiler; rows by
+  canonical index; names from the model's tables; one toolchain per
+  release; HaleCore names the `ANALYSIS_SEMANTICS_VERSION` it was
+  written for and the emitter refuses another.
+- *Phases.* LN1 the four families above, the three verbs, the pilot
+  and the `lean` CI job; LN2 every Tier 1 family and a nightly over
+  the corpus; LN3 the extended vocabulary (closing #2226 first); LN4
+  the temporal tier over `transitions` and `runs_under`, with
+  `invariant` and `decreases` as Hale claims; LN5 proving the
+  pipeline (a reference derivation and differential, then an
+  operational semantics and the reachability abstraction theorem).
+
+**Considered and rejected.** *A `prove <name>;` claim whose theorem is
+stated in a Lean file beside the program.* It makes Lean a second
+source of statements; the Hale source stops being authoritative, and
+the "two sources of truth" risk that withdrew #1327's pipeline
+returns. The vocabulary grows instead. *Mathlib or Batteries.* Nothing
+in the denotation needs them (finite lists, decidable atoms); Mathlib
+adds hours to a cold build and moves monthly. *`native_decide`.* It
+extends trust to Lean's compiler; a family too slow for the kernel
+gets a better-shaped certificate. *HaleCore as a Lake dependency
+fetched by revision.* The package would need the network and a
+manifest Lake writes; the modules are copied in instead, and
+`core_version` is their digest. *`--lean --check <dir>`, the RFC's
+spelling.* This CLI's parser gives a value flag the next token, so a
+flag after `--lean` would be its value; the gate is `--lean-check
+<dir>`. *A `before(e1, e2)` lifecycle claim in the pilot.* The
+vocabulary has no such form yet (§6 of #1327); it arrives with the
+temporal tier.
