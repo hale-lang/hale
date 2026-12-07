@@ -1,0 +1,4 @@
+# What `lake build` leaves in a generated package; both gates ignore them
+# too (crates/hale-cli/src/verbs/check/lean.rs, `on_disk`).
+pilot/pilot.lean/.lake/
+pilot/pilot.lean/lake-manifest.json

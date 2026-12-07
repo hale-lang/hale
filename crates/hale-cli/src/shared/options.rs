@@ -19,6 +19,10 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--adopt",
     "-o",
     "--out",
+    // F.69: the generated Lean package and its two gates take a directory.
+    "--lean",
+    "--lean-check",
+    "--check-lean",
 ];
 
 /// GH #904: the flags `hale build` takes that describe the BUILD
@@ -52,6 +56,9 @@ pub(crate) const PER_SEED_FLAGS: &[&str] = &[
     "--dump-alloc-summary",
     "--report-unbounded-use",
     "--units",
+    "--lean",
+    "--lean-check",
+    "--check-lean",
 ];
 
 pub(crate) const CHECK_FLAGS: &[(&str, bool)] = &[
@@ -60,6 +67,11 @@ pub(crate) const CHECK_FLAGS: &[(&str, bool)] = &[
     ("--check-resource-budget", true),
     ("--check-topology", true),
     ("--check-topology-shape", true),
+    // F.69 (RFC #2332): emit the generated Lean package to a directory;
+    // refuse a directory that is not a fresh emission; `lake build` one.
+    ("--lean", true),
+    ("--lean-check", true),
+    ("--check-lean", true),
     ("--dump-alloc-summary", false),
     ("--dump-effects-manifest", false),
     ("--dump-resource-budget", false),

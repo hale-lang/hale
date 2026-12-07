@@ -1,0 +1,11 @@
+# HaleCore — the trusted base of `hale verify --lean` (spec/verification.md
+# § Claims as theorems, decision F.69). Lean core only: no Mathlib, no
+# Batteries, nothing fetched. `lake build` here proves `check_sound` for
+# every claim family once; a generated program package carries a copy of
+# these modules and only ever evaluates `check` by `decide`.
+name = "HaleCore"
+version = "0.1.0"
+defaultTargets = ["HaleCore"]
+
+[[lean_lib]]
+name = "HaleCore"

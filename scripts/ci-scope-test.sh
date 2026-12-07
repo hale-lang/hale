@@ -34,6 +34,8 @@ case_ tests-only  false false false false crates/hale-codegen/tests/t.rs
 case_ stdlib-edit false false false false crates/hale-stdlib/hl/s.hl
 case_ codegen-src  false false false false crates/hale-codegen/src/x.rs
 case_ cargo-lock  false false true  false Cargo.lock
+case_ lean-core   false false true  false lean/HaleCore/HaleCore/Check.lean
+case_ lean-pilot  false false true  false tests/lean/pilot/pilot.hl
 case_ dna-edit    false true true  false dna/a.hl
 case_ workflow    false true true  false .github/workflows/tests.yml
 case_ dna-suite   false true true  false crates/hale-cli/tests/dna_native_suite.rs

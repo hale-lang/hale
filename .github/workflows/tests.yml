@@ -2347,6 +2347,62 @@ jobs:
   # assertion violation in any verification/*_model.c gates the merge.
   # No Rust/cargo — this job only needs LLVM 18 + cmake to build GenMC
   # and clang to run the models.
+  # F.69 (RFC #2332): HaleCore's soundness theorems build under the pinned
+  # Lean toolchain, and the pilot's generated package is a fresh emission
+  # whose every theorem the kernel checks. Runs when the cli jobs run (the
+  # emitter and its test are hale-cli's); the pilot test's Lean half skips
+  # itself in the cli partitions, where no toolchain is installed.
+  lean:
+    name: lean (HaleCore + the pilot's package)
+    needs: [scope, build-cli]
+    if: needs.scope.outputs.code == 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.cli == 'true')
+    runs-on: ubuntu-24.04
+    env:
+      ARCHIVE: nextest-cli
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - *nextest-cache
+      - *install-nextest
+      - *install-nextest-fallback
+
+      - name: Cache the Lean toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('lean/HaleCore/lean-toolchain') }}
+
+      - name: Install the pinned Lean toolchain
+        run: |
+          set -eux
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean/HaleCore/lean-toolchain)"
+          "$HOME/.elan/bin/elan" default "$(cat lean/HaleCore/lean-toolchain)"
+          "$HOME/.elan/bin/lean" --version
+
+      - name: Cache HaleCore's build
+        uses: actions/cache@v4
+        with:
+          path: lean/HaleCore/.lake
+          key: halecore-${{ runner.os }}-${{ hashFiles('lean/HaleCore/**/*.lean', 'lean/HaleCore/lean-toolchain', 'lean/HaleCore/lakefile.toml') }}
+
+      # The soundness theorems, proved once: a HaleCore that does not build
+      # certifies nothing, so this fails before any package is checked.
+      - name: Build HaleCore (check_sound for every claim family)
+        run: cd lean/HaleCore && lake build
+
+      - *archive-download
+      - *archive-extract
+
+      - name: The pilot (emit, fresh-emission gate, lake build, forged certificate)
+        run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture
+
   genmc:
     needs: scope
     if: needs.scope.outputs.substrate == 'true'
@@ -2423,7 +2479,7 @@ jobs:
   required:
     name: required
     runs-on: ubuntu-24.04
-    needs: [scope, fragments, quick-build, quick, docs, build-cli, build-codegen, cli, codegen, dna, face-api, face-browser, cross, parity, tsan, asan, genmc]
+    needs: [scope, fragments, quick-build, quick, docs, build-cli, build-codegen, cli, codegen, dna, face-api, face-browser, cross, parity, tsan, asan, genmc, lean]
     if: always()
     steps:
       - name: every job green or scoped out

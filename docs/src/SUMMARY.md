@@ -61,6 +61,7 @@
 - [The Application Model](./the-model.md)
 - [Effect Contracts & Resource Budgets](./effects.md)
 - [Architectural Claims & Topology Proofs](./claims.md)
+- [Claims as Theorems — the Generated Lean Package](./claims-as-theorems.md)
 - [Constitutions & Multi-Environment Laws](./constitutions.md)
 
 # Part V: Systems & Runtime Internals
