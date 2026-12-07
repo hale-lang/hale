@@ -1539,8 +1539,9 @@ evaluating `check` on the stated rows.
   HaleCore.lean, HaleCore/{Version,Model,Claim,Check}.lean
                             the trusted base, byte for byte
   MANIFEST.json             schema, core_version, analysis_semantics_version,
-                            toolchain, shape_hash, law_digest, inputs_digest,
-                            program, theorems[], not_emitted[], files{path: sha256}
+                            shape_hash, law_digest, program, atoms[], theorems[],
+                            not_emitted[], files{path: sha256}, and
+                            toolchain{lean, compiler, inputs_digest}
   Model.lean                def model : Model := { … }, rows sorted; each table a chain of
                             definitions of at most 256 rows (a list literal of a DNA tree's
                             sixteen thousand call edges reached the elaborator's recursion limit)
@@ -1559,6 +1560,21 @@ at the claim. `files` carries a SHA-256 per emitted file but itself.
 
 ### Determinism
 
+- **The program's fields and the toolchain's.** Every top-level field of
+  `MANIFEST.json` but `toolchain` is a function of the program's own
+  inputs: its sources, the model derived from them (with the stdlib
+  bodies it absorbs), its law, and HaleCore. The `toolchain` object
+  names the compiler that wrote the package (`compiler`, the pinned
+  `lean` toolchain) and `inputs_digest`, the digest of everything that
+  compiler's analysis took in — the whole bundled stdlib source among
+  it — which moves with every toolchain change whether or not the
+  program's model does. `--check-lean` binds a package to its program
+  through all three identities, `inputs_digest` included, so a package
+  another compiler wrote is refused and regenerated; `--lean-check` and
+  the committed-emission tests compare the manifest less `toolchain`,
+  so a change to a stdlib file a program never uses leaves its committed
+  package a fresh emission (`lean_verify.rs`:
+  `a_toolchain_change_leaves_the_emission_fresh_and_only_the_program_binding_moves`).
 - **Order.** Every table of `Model.lean` is in the canonical model's
   order, or sorted by its fields where the projection derives it
   (edges, endpoints, registrations). Law rows keep their artifact

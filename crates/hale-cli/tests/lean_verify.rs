@@ -77,6 +77,30 @@ fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+/// Two packages are one emission when every file is byte-identical and
+/// `MANIFEST.json` is identical less its `toolchain` object (the compiler
+/// that wrote it and the digest of everything its analysis took in, which
+/// move with every toolchain change whether or not the program's model does).
+fn same_emission(fresh: &[(String, Vec<u8>)], kept: &[(String, Vec<u8>)], what: &str) {
+    assert_eq!(
+        fresh.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        kept.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        "the committed package's file set differs; regenerate it with `hale verify tests/lean/pilot/{what}.hl --lean tests/lean/pilot/{what}.lean`"
+    );
+    for ((p, a), (_, b)) in fresh.iter().zip(kept.iter()) {
+        if p == "MANIFEST.json" {
+            let strip = |t: &[u8]| -> serde_json::Value {
+                let mut v: serde_json::Value = serde_json::from_slice(t).expect("manifest parses");
+                v.as_object_mut().unwrap().remove("toolchain");
+                v
+            };
+            assert!(strip(a) == strip(b), "MANIFEST.json differs from the committed emission outside its toolchain object; regenerate tests/lean/pilot/{what}.lean");
+        } else {
+            assert!(a == b, "{p} differs from the committed emission; regenerate tests/lean/pilot/{what}.lean");
+        }
+    }
+}
+
 fn manifest(dir: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(dir.join("MANIFEST.json")).expect("MANIFEST.json")).expect("manifest parses")
 }
@@ -103,18 +127,12 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert_eq!(t["source"].as_str().unwrap(), "pilot.hl", "{t}");
         assert!(t["source_line"].as_u64().unwrap() > 0, "{t}");
     }
-    // Byte-identical with the committed emission, and the gate agrees.
+    // Identical with the committed emission (less the manifest's toolchain
+    // object), and the gate agrees.
     let committed = pilot().join("pilot.lean");
     let fresh = files_of(&pkg);
     let kept = files_of(&committed);
-    assert_eq!(
-        fresh.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        kept.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        "the committed package's file set differs; regenerate it with `hale verify tests/lean/pilot/pilot.hl --lean tests/lean/pilot/pilot.lean`"
-    );
-    for ((p, a), (_, b)) in fresh.iter().zip(kept.iter()) {
-        assert!(a == b, "{p} differs from the committed emission; regenerate tests/lean/pilot/pilot.lean");
-    }
+    same_emission(&fresh, &kept, "pilot");
     let (code, out, err) = run(&["verify", "pilot.hl", "--lean-check", "pilot.lean"], &pilot());
     assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
     assert!(out.contains("fresh emission"), "{out}");
@@ -164,6 +182,54 @@ fn claims_are_located_in_their_own_file_when_an_import_shares_its_name() {
         assert_eq!(t["source"].as_str().unwrap(), "shop.hl", "{t}");
         assert_eq!(t["source_line"].as_u64().unwrap(), expected as u64, "`{name}` is located on the wrong line: {t}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_toolchain_change_leaves_the_emission_fresh_and_only_the_program_binding_moves() {
+    // The manifest's `toolchain` object is the one thing a toolchain change
+    // moves: the compiler that wrote the package and the digest of
+    // everything its analysis took in (the whole bundled stdlib among it).
+    // A PR touching a stdlib file the pilot never uses must not stale the
+    // committed emission, so the fresh-emission gate reads the manifest
+    // less that object — while `--check-lean`, which binds a package to the
+    // program as this compiler sees it, still refuses one another compiler
+    // wrote. Every other top-level field is a function of the program's own
+    // inputs (its sources, the model, the law, HaleCore) and is compared.
+    let dir = scratch("toolchain");
+    let pkg = dir.join("pkg");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{err}");
+    let manifest_path = pkg.join("MANIFEST.json");
+    let m = manifest(&pkg);
+    let keys: Vec<&str> = m.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        ["analysis_semantics_version", "atoms", "core_version", "files", "law_digest", "not_emitted", "program", "schema", "shape_hash", "theorems", "toolchain"],
+        "a new manifest field must be classified: the program's (compared by the fresh-emission gate) or the toolchain's (inside `toolchain`)"
+    );
+    for key in ["lean", "compiler", "inputs_digest"] {
+        assert!(m["toolchain"][key].is_string(), "toolchain.{key}: {}", m["toolchain"]);
+    }
+    // Another compiler's toolchain object: a fresh emission still, as the
+    // gate reads it.
+    let mut edited = m.clone();
+    edited["toolchain"]["compiler"] = serde_json::Value::String("0.0.0-other".to_string());
+    edited["toolchain"]["inputs_digest"] = serde_json::Value::String("0000000000000000".to_string());
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&edited).unwrap()).unwrap();
+    let (code, out, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "a toolchain-only difference must leave the package a fresh emission:\n{out}\n{err}");
+    // …but not a package this compiler would attribute to the program.
+    let (code, _, err) = run(&["verify", "pilot.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("was not emitted from `pilot.hl` as it is now"), "{err}");
+    // A program field moved: not a fresh emission.
+    let mut edited = m.clone();
+    edited["law_digest"] = serde_json::Value::String("0000000000000000".to_string());
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&edited).unwrap()).unwrap();
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("differs from a fresh emission: MANIFEST.json"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -293,18 +359,12 @@ fn the_families_pilot_emits_a_theorem_per_claim_and_lean_checks_them() {
         assert_eq!(t["source"].as_str().unwrap(), "families.hl", "{t}");
         assert!(t["source_line"].as_u64().unwrap() > 0, "{t}");
     }
-    // The committed package is a fresh emission, and the gate agrees.
+    // The committed package is a fresh emission (less the manifest's
+    // toolchain object), and the gate agrees.
     let committed = pilot().join("families.lean");
     let fresh = files_of(&pkg);
     let kept = files_of(&committed);
-    assert_eq!(
-        fresh.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        kept.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
-        "the committed package's file set differs; regenerate it with `hale verify tests/lean/pilot/families.hl --lean tests/lean/pilot/families.lean`"
-    );
-    for ((p, a), (_, b)) in fresh.iter().zip(kept.iter()) {
-        assert!(a == b, "{p} differs from the committed emission; regenerate tests/lean/pilot/families.lean");
-    }
+    same_emission(&fresh, &kept, "families");
     let (code, out, err) = run(&["verify", "families.hl", "--lean-check", "families.lean"], &pilot());
     assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
     if lake().is_some() {

@@ -10,21 +10,17 @@ name: lean-corpus
 # Nightly, not on every pull request: the pull-request `lean` job of
 # tests.yml checks HaleCore and the pilots in a minute; this run builds the
 # whole compiler and walks the corpus, and is meant to stay inside twenty
-# minutes. It also runs on a pull request that changes the script, this
-# workflow, HaleCore or the emitter, so a change to the gate is exercised
-# once before it is relied on.
+# minutes. Until every theorem is proved over a slice of the model (RFC
+# #2332 LN2b), a DNA tree's package states some sixteen thousand call
+# edges and one of its reachability certificates exhausts the kernel's
+# budget — and the hosted runner's memory with it — so the run is not a
+# pull-request check yet; LN2b makes it one for a change to the gate.
 
 on:
   schedule:
     # 10:41 UTC, after the nightly has built main
     - cron: "41 10 * * *"
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/lean-corpus.yml
-      - scripts/lean-corpus.sh
-      - lean/**
-      - crates/hale-cli/src/verbs/check/lean.rs
 
 concurrency:
   group: lean-corpus-${{ github.ref }}

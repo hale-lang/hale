@@ -2,11 +2,10 @@
   "schema": 2,
   "core_version": "44614ba3e9fe17c9",
   "analysis_semantics_version": 9,
-  "toolchain": "leanprover/lean4:v4.36.0",
   "shape_hash": "4e4f0311a7d01750",
   "law_digest": "56f2252cb12fd464",
-  "inputs_digest": "f14d3ccab2f5dfbf",
   "program": "pilot.hl",
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.40.0", "inputs_digest": "f14d3ccab2f5dfbf"},
   "atoms": ["alloc", "publish"],
   "theorems": [
     {"ordinal": 0, "name": "sharded", "theorem": "c_0", "line": 9, "source": "pilot.hl", "start": 2461, "end": 2468, "source_line": 79, "source_column": 9},

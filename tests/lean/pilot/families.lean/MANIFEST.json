@@ -2,11 +2,10 @@
   "schema": 2,
   "core_version": "44614ba3e9fe17c9",
   "analysis_semantics_version": 9,
-  "toolchain": "leanprover/lean4:v4.36.0",
   "shape_hash": "23605dd015df995e",
   "law_digest": "7a71cc98141f6854",
-  "inputs_digest": "f14d3ccab2f5dfbf",
   "program": "families.hl",
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.40.0", "inputs_digest": "f14d3ccab2f5dfbf"},
   "atoms": ["alloc", "audit", "publish", "secret_use"],
   "theorems": [
     {"ordinal": 0, "name": "confined", "theorem": "c_0", "line": 9, "source": "families.hl", "start": 2143, "end": 2151, "source_line": 70, "source_column": 9},

@@ -1151,15 +1151,16 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     }
     let atoms: Vec<String> = p.atoms.iter().map(|a| json_str(a)).collect();
     let manifest = format!(
-        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"toolchain\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"inputs_digest\": \"{}\",\n  \"program\": {},\n  \"atoms\": [{}],\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
+        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"program\": {},\n  \"toolchain\": {{\"lean\": {}, \"compiler\": {}, \"inputs_digest\": \"{}\"}},\n  \"atoms\": [{}],\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
         PACKAGE_SCHEMA,
         core_version(),
         compiler_semantics,
-        json_str(toolchain()),
         shape_hash,
         law_digest,
-        inputs_digest,
         json_str(&target.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()),
+        json_str(toolchain()),
+        json_str(env!("CARGO_PKG_VERSION")),
+        inputs_digest,
         atoms.join(", "),
         manifest_theorems.join(",\n"),
         not.join(",\n"),
@@ -1216,14 +1217,32 @@ fn on_disk(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-/// `--lean-check <dir>`: the directory equals a fresh emission, byte for byte,
-/// with no file a fresh emission does not write.
+/// `MANIFEST.json` less its `toolchain` object: what a fresh-emission
+/// comparison reads. The object names the compiler that wrote the package
+/// and the digest of everything that compiler's analysis took in (the whole
+/// bundled stdlib among it), which moves with every toolchain change
+/// whether or not the program's model does; `--check-lean` binds a package
+/// to its program through it, a fresh-emission gate does not.
+pub(crate) fn manifest_sans_toolchain(text: &[u8]) -> Option<serde_json::Value> {
+    let mut v: serde_json::Value = serde_json::from_slice(text).ok()?;
+    v.as_object_mut()?.remove("toolchain");
+    Some(v)
+}
+
+/// `--lean-check <dir>`: the directory equals a fresh emission, byte for byte
+/// (`MANIFEST.json` less its `toolchain` object), with no file a fresh
+/// emission does not write.
 pub(crate) fn check_emission(em: &Emission, dir: &Path) -> Result<(), Vec<String>> {
     let disk = on_disk(dir);
     let mut problems: Vec<String> = Vec::new();
     for (path, text) in &em.files {
         match disk.get(path) {
             None => problems.push(format!("missing: {}", path)),
+            Some(bytes) if path == "MANIFEST.json" => {
+                if manifest_sans_toolchain(bytes) != manifest_sans_toolchain(text.as_bytes()) {
+                    problems.push(format!("differs from a fresh emission: {}", path));
+                }
+            }
             Some(bytes) if bytes != text.as_bytes() => problems.push(format!("differs from a fresh emission: {}", path)),
             Some(_) => {}
         }
@@ -1312,7 +1331,16 @@ pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 
     // or of this program before its claims changed — proves nothing about
     // the program given here, however green its build.
     let stated = |key: &str| manifest.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let stated = Identities { shape_hash: stated("shape_hash"), law_digest: stated("law_digest"), inputs_digest: stated("inputs_digest") };
+    let stated = Identities {
+        shape_hash: stated("shape_hash"),
+        law_digest: stated("law_digest"),
+        inputs_digest: manifest
+            .get("toolchain")
+            .and_then(|t| t.get("inputs_digest"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+    };
     if stated != *program {
         eprintln!(
             "--check-lean: refusing {}: it was not emitted from `{}` as it is now (package shape_hash {} law_digest {} inputs_digest {}; the program's are {} {} {}). Its theorems are about another program. Regenerate it with `hale verify {} --lean {}`.",
@@ -1443,6 +1471,15 @@ mod tests {
             Some(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION),
             "lean/HaleCore/HaleCore/Version.lean must move with ANALYSIS_SEMANTICS_VERSION"
         );
+    }
+
+    #[test]
+    fn the_manifest_sans_toolchain_drops_only_the_toolchain() {
+        let a = br#"{"schema": 3, "shape_hash": "s", "toolchain": {"lean": "x", "compiler": "0.1.0", "inputs_digest": "1"}}"#;
+        let b = br#"{"schema": 3, "shape_hash": "s", "toolchain": {"lean": "y", "compiler": "0.2.0", "inputs_digest": "2"}}"#;
+        let c = br#"{"schema": 3, "shape_hash": "t", "toolchain": {"lean": "x", "compiler": "0.1.0", "inputs_digest": "1"}}"#;
+        assert_eq!(super::manifest_sans_toolchain(a), super::manifest_sans_toolchain(b));
+        assert_ne!(super::manifest_sans_toolchain(a), super::manifest_sans_toolchain(c));
     }
 
     #[test]
