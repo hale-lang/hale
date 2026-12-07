@@ -157,6 +157,43 @@ main locus App {
         );
         std::test::assert(!dna::issuer_allowed("https://"), "https to no host");
         std::test::assert(dna::issuer_allowed("http://localhost"), "this machine, no port");
+        // an issuer on this machine pins its key, over plain http or the
+        // habitat's TLS; one elsewhere does not
+        std::test::assert(
+            dna::issuer_loopback("http://127.0.0.1:47811")
+                && dna::issuer_loopback("https://127.0.0.1:47811")
+                && dna::issuer_loopback("https://localhost:47811/"),
+            "the loopback's issuer, either scheme",
+        );
+        std::test::assert(
+            !dna::issuer_loopback("https://accounts.google.com")
+                && !dna::issuer_loopback("https://localhost.evil.example:1"),
+            "an issuer elsewhere is not the loopback's",
+        );
+        // the habitat's CA verifies its own servers alone
+        std::test::assert_eq_str(
+            dna::url_host("https://u@[::1]:8801/x?y"),
+            "::1",
+            "an IPv6 host, its brackets off",
+        );
+        std::test::assert_eq_str(dna::url_host("https://127.0.0.1:8801/x"), "127.0.0.1", "a host");
+        std::test::assert(
+            dna::habitat_host("127.0.0.1") && dna::habitat_host("localhost")
+                && dna::habitat_host("host.docker.internal")
+                && !dna::habitat_host("accounts.google.com")
+                && !dna::habitat_host(""),
+            "the habitat's hosts on this machine",
+        );
+        std::test::assert_eq_str(
+            dna::habitat_ca_for("https://accounts.google.com/token"),
+            "",
+            "an issuer elsewhere is the system's trust store's",
+        );
+        std::test::assert_eq_str(
+            dna::habitat_ca_for("http://127.0.0.1:8801"),
+            "",
+            "plain http has no CA",
+        );
         // the discovery document's endpoints (#635)
         std::test::assert_eq_str(
             dna::discovery_refusal(

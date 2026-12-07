@@ -89,6 +89,22 @@ fn token_failed(e: std::http::HttpError) -> std::http::ClientResponse {
     return std::http::ClientResponse { status: 0, headers: "", body: b"" };
 }
 
+// A GET of the issuer's `url`, where this process reaches it
+// (`dna::reach_url`: a face the habitat runs on a project network, on
+// macOS, dials this machine's loopback through the host), verified
+// against the habitat's CA when it is the habitat's own identity over
+// https (`dna::habitat_ca_for`), else against the system's trust store.
+fn issuer_get(url: String) -> std::http::ClientResponse fallible(std::http::HttpError) {
+    let reached = dna::reach_url(url);
+    let u = std::http::parse_url(reached) or raise;
+    return std::http::request(std::http::ClientRequest {
+        method: "GET",
+        url: u,
+        body: b"",
+        ca_file: dna::habitat_ca_for(reached),
+    }) or raise;
+}
+
 type PendingSignIn {
     state: String = "";
     nonce: String = "";
@@ -120,18 +136,24 @@ locus Sessions { capacity { heap rows of Session; } }
         return std::secret::Credential { vault: self.vault_of(client) }.ready();
     }
     // The ID token the endpoint answers the code with, or "".
+    // The habitat's own identity over https is verified against the
+    // habitat's CA (`dna::habitat_ca_for`), any other issuer against the
+    // system's trust store.
     fn id_token(token_url: String, code: String, redirect_uri: String, client: String) -> String {
-        let resp = std::http::post(
-            token_url,
-            std::bytes::from_string(
+        let u = std::http::parse_url(token_url) or { return ""; };
+        let resp = std::http::request(std::http::ClientRequest {
+            method: "POST",
+            url: u,
+            headers: "Content-Type: application/x-www-form-urlencoded",
+            body: std::bytes::from_string(
                 "grant_type=authorization_code&code=" + dna::url_encode(code) + "&redirect_uri="
                     + dna::url_encode(redirect_uri)
                     + "&client_id=" + dna::url_encode(client) + "&client_secret="
                     + dna::url_encode(
                         std::secret::Credential { vault: self.vault_of(client) }.reveal_text(),
                     )),
-            "application/x-www-form-urlencoded"
-        ) or token_failed(err);
+            ca_file: dna::habitat_ca_for(token_url),
+        }) or token_failed(err);
         if resp.status != 200 { return ""; }
         return std::json::find_string_field(std::str::from_bytes(resp.body), "id_token");
     }
@@ -171,9 +193,9 @@ locus Ui {
         // fetched where this process reaches the issuer: a face the habitat
         // runs on a project network (macOS) dials this machine's loopback
         // through the host (`dna::reach_url`); the issuer stays its name
-        let resp = std::http::get(
-            dna::reach_url(self.issuer) + "/.well-known/openid-configuration",
-        ) or token_failed(err);
+        let resp = issuer_get(self.issuer + "/.well-known/openid-configuration") or token_failed(
+            err,
+        );
         if resp.status != 200 { return false; }
         let doc = std::str::from_bytes(resp.body);
         let authorize = std::json::find_string_field(doc, "authorization_endpoint");
@@ -209,7 +231,7 @@ locus Ui {
     // once an interval, not at every sign-in.
     fn read_keys() -> Bool {
         self.jwks_tried = std::time::now();
-        let keys = std::http::get(dna::reach_url(self.jwks_uri)) or token_failed(err);
+        let keys = issuer_get(self.jwks_uri) or token_failed(err);
         if keys.status != 200 {
             self.discovery_refused = "jwks_uri: the issuer's JWKS did not answer";
             return false;

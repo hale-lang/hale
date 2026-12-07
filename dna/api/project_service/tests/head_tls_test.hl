@@ -1,0 +1,236 @@
+// dna/api/project_service/tests/head_tls_test.hl — the head and the face
+// over HTTPS, as a habitat runs them with its head leaf.
+//
+// Handed a leaf (HALE_DNA_TLS_CERT, HALE_DNA_TLS_KEY) the face and the head
+// serve TLS 1.3 alone, with a leaf of the CA a client verifies them against
+// (here a CA of the fixture's own, `hale habitat tls issue`): the face's
+// gate, its shell, the head's read and a command from the face's https
+// origin pass through the face as over plain HTTP; the face dials the head
+// over TLS, verified against the CA; an event stream is held open through
+// both, and the head's push reaches it. Plain HTTP, a client that does not
+// trust the CA, and TLS 1.2 are refused. Silent on stdout.
+
+import "./fixture" as fixture;
+import "../../../core" as dna;
+
+const HEAD: String = "/api/hale/v1/head";
+
+// `openssl s_client` to `port`, verifying against `ca` (one exchange, then
+// the connection closes): what it says of the session, or of its refusal.
+fn s_client(port: Int, ca: String, extra: String) -> String {
+    let r = dna::run_tool_timeout(
+        30,
+        "sh\n-c\nprintf 'Q\\n' | openssl s_client -connect \"127.0.0.1:$1\" -CAfile \"$2\" -verify_return_error -brief $3 2>&1; true\nsh\n"
+            + to_string(port) + "\n" + ca + "\n" + extra,
+    );
+    return r.stdout + r.stderr;
+}
+
+// The status line and headers of the event stream opened over TLS to
+// `port`, then what it carried until `needle` arrived (or `secs` passed),
+// `poke` run once the stream is open.
+locus TlsStream {
+    params { port: Int = 0; ca: String = ""; h: Int = -1; seen: String = ""; }
+    dissolve() { if self.h >= 0 { std::io::tls::close(self.h); } }
+    fn open() -> String {
+        self.h = std::io::tls::connect_with(
+            "127.0.0.1",
+            self.port,
+            std::io::tls::Options { ca_file: self.ca },
+        ) or - 1;
+        std::test::assert(self.h >= 0, "connected over TLS");
+        std::io::tls::set_recv_timeout(self.h, 250ms) or discard;
+        let st = std::io::tcp::Stream { conn_fd: -1, tls: self.h, owns_fd: false };
+        st.send(
+            "GET " + HEAD
+                + "/events HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n",
+        ) or discard;
+        let deadline = std::time::now() + dna::wait_secs(10);
+        while std::time::now() <= deadline && !std::str::contains(self.seen, "\r\n\r\n") {
+            self.seen = self.seen + (st.recv(4096) or "");
+        }
+        let at = std::str::index_of(self.seen, "\r\n\r\n");
+        let head = if at < 0 { self.seen } else { self.seen[0..at] };
+        self.seen = if at < 0 { "" } else { self.seen[(at + 4)..len(self.seen)] };
+        return head;
+    }
+    fn heard(needle: String, secs: Int) -> Bool {
+        let st = std::io::tcp::Stream { conn_fd: -1, tls: self.h, owns_fd: false };
+        let deadline = std::time::now() + dna::wait_secs(secs);
+        while std::time::now() <= deadline && !std::str::contains(self.seen, needle) {
+            self.seen = self.seen + (st.recv(4096) or "");
+        }
+        return std::str::contains(self.seen, needle);
+    }
+}
+
+fn main() {
+    if dna::run_tool("openssl\nversion").code != 0 {
+        eprintln("head_tls_test: not exercised (no openssl on PATH)");
+        return;
+    }
+    let root = dna::scratch_root("head-tls");
+    let f = fixture::HeadFixture { root: root, face_port: dna::free_port(8), tls: true };
+    f.start();
+    f.start_face();
+    let face = f.face_url();
+    std::test::assert(
+        std::str::starts_with(face, "https://127.0.0.1:"),
+        "the face is https: " + face,
+    );
+
+    // ---- TLS 1.3 alone, with a leaf of the CA, at the face and the head
+    let face_tls = s_client(f.face_port, f.ca, "");
+    std::test::assert(
+        std::str::contains(face_tls, "Protocol version: TLSv1.3")
+            && std::str::contains(face_tls, "Verification: OK"),
+        "the face speaks TLS 1.3 with a leaf the CA verifies: " + face_tls,
+    );
+    let head_tls = s_client(f.port, f.ca, "");
+    std::test::assert(
+        std::str::contains(head_tls, "Protocol version: TLSv1.3")
+            && std::str::contains(head_tls, "Verification: OK"),
+        "so does the head: " + head_tls,
+    );
+    let old = s_client(f.face_port, f.ca, "-tls1_2");
+    std::test::assert(
+        !std::str::contains(old, "Protocol version: TLSv1.2")
+            && !std::str::contains(old, "CONNECTION ESTABLISHED"),
+        "TLS 1.2 is refused: " + old,
+    );
+    let stranger = root + "/stranger.pem";
+    let made = dna::run_tool(
+        "openssl\nreq\n-x509\n-newkey\nec\n-pkeyopt\nec_paramgen_curve:P-256\n-nodes\n-keyout\n"
+            + root + "/stranger.key\n-out\n" + stranger + "\n-days\n1\n-subj\n/CN=stranger",
+    );
+    std::test::assert_eq_int(made.code, 0, "another CA: " + made.stderr);
+    let untrusted = s_client(f.face_port, stranger, "");
+    std::test::assert(
+        !std::str::contains(untrusted, "Verification: OK"),
+        "a client that trusts another CA refuses the face: " + untrusted,
+    );
+
+    // ---- plain HTTP is answered nothing, at either
+    std::test::assert_eq_int(
+        fixture::curl("GET", "http://127.0.0.1:" + to_string(f.face_port) + "/", "", "").status,
+        0,
+        "the face serves no plain HTTP",
+    );
+    std::test::assert_eq_int(
+        fixture::curl("GET", "http://127.0.0.1:" + to_string(f.port) + HEAD, "", "").status,
+        0,
+        "nor does the head",
+    );
+    std::test::assert_eq_int(
+        fixture::curl("GET", face + "/", "", "").status,
+        0,
+        "a client that does not trust the CA is answered nothing",
+    );
+
+    // ---- through the face, as over plain HTTP: the gate, the shell, the
+    // head's read and a command from the face's https origin
+    let bare = fixture::curl_ca("GET", face + "/", "", "", f.ca);
+    std::test::assert_eq_int(
+        bare.status,
+        401,
+        "bare, the head's refusal is passed on: " + bare.body,
+    );
+    let jar = root + "/jar";
+    let opened = dna::run_tool(
+        "curl\n-s\n--cacert\n" + f.ca + "\n-L\n-c\n" + jar + "\n-b\n" + jar + "\n-o\n" + root
+            + "/shell.html\n-w\n%{http_code}\n" + face + "/?token=" + f.token(),
+    );
+    std::test::assert_eq_str(
+        dna::trim_nl(opened.stdout),
+        "200",
+        "the token URL opens the shell: " + opened.stderr,
+    );
+    std::test::assert(
+        std::str::contains(
+            std::io::fs::read_file(root + "/shell.html") or "",
+            "Static face head fixture",
+        ),
+        "the face's shell",
+    );
+    let read = fixture::curl_ca("GET", face + HEAD, "", "", f.ca);
+    std::test::assert(
+        read.status == 200 && std::str::contains(read.body, "\"state\""),
+        "the head's read through the face, which dials it over TLS: " + read.body
+            + (std::io::fs::read_file(root + "/face.log") or ""),
+    );
+    let direct = f.http("GET", HEAD, "", "");
+    std::test::assert_eq_int(direct.status, 200, "and at the head itself: " + direct.body);
+    let attach = fixture::curl_ca(
+        "POST",
+        face + HEAD + "/commands",
+        "Origin: " + face + "\nContent-Type: application/json\nX-Hale-Command: 1\nX-Hale-Token: "
+            + f.token(),
+        fixture::command(
+            "tls-attach",
+            "dna.project.attach",
+            "",
+            "{\"root\":\"" + f.project + "\"}",
+        ),
+        f.ca,
+    );
+    std::test::assert_eq_int(
+        attach.status,
+        200,
+        "a command from the face's https origin is the head's command: " + attach.body,
+    );
+    let plain_origin = fixture::curl_ca(
+        "POST",
+        face + HEAD + "/commands",
+        "Origin: http://127.0.0.1:" + to_string(f.face_port)
+            + "\nContent-Type: application/json\nX-Hale-Command: 1\nX-Hale-Token: "
+            + f.token(),
+        fixture::command(
+            "tls-plain-origin",
+            "dna.project.attach",
+            "",
+            "{\"root\":\"" + f.project + "\"}",
+        ),
+        f.ca,
+    );
+    std::test::assert(
+        plain_origin.status >= 400,
+        "the face's plain-http origin is another origin: " + plain_origin.body,
+    );
+
+    // ---- an event stream held open through the face, over TLS on both
+    // hops, and the head's push reaches it
+    let s = TlsStream { port: f.face_port, ca: f.ca };
+    let head = s.open();
+    std::test::assert(
+        std::str::starts_with(head, "HTTP/1.1 200")
+            && std::str::contains(head, "Content-Type: text/event-stream"),
+        "the stream opens through the face: " + head
+            + (std::io::fs::read_file(root + "/face.log") or ""),
+    );
+    // (to the head itself: the face relays one exchange at a time, and
+    // holds the stream)
+    let refused = fixture::curl_ca(
+        "POST",
+        f.url() + HEAD + "/commands",
+        "Origin: " + face + "\nContent-Type: application/json\nX-Hale-Command: 1\nX-Hale-Token: "
+            + f.token(),
+        fixture::command(
+            "tls-push",
+            "dna.project.attach",
+            "",
+            "{\"root\":\"" + f.root + "/home\"}",
+        ),
+        f.ca,
+    );
+    std::test::assert(
+        refused.status == 200 && std::str::contains(refused.body, "\"refused\""),
+        "a command the head refuses, journaled: " + refused.body,
+    );
+    std::test::assert(
+        s.heard("event: changed\ndata: head\n\n", 15),
+        "a receipt the head journals is pushed through the face: " + s.seen,
+    );
+
+    f.stop();
+    dna::scratch_done(root);
+}

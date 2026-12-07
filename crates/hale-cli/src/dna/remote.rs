@@ -6,7 +6,8 @@
 //! toolchain image over the person's own SSH login. The machine needs
 //! docker and nothing else. The admin machine keeps a pointer in the
 //! local habitat's directory: the habitat's name, the host, the head's URL
-//! (`http://<host>:<port>`, also `head.url`), the head's launch token
+//! (`https://<host>:<port>`, also `head.url`), the habitat's CA its head and
+//! face are verified against (`remote-ca.pem`), the head's launch token
 //! (`face-state/head.token`) and the record's identity. Every verb on the
 //! admin machine reaches the head through that pointer; the verbs that
 //! act on the habitat's machine itself (`up`, `down`) run there over SSH.
@@ -840,6 +841,26 @@ fn remote_state(t: &Target, m: &Machine) -> Result<(String, String, String), Str
     Ok((url, token, identity))
 }
 
+/// The habitat's CA certificate on its machine (`<habitat>/tls/ca.pem`,
+/// "" when it has none): what the pointer keeps (`remote-ca.pem`) and every
+/// verb here verifies the habitat's head and face against.
+fn remote_ca(t: &Target, m: &Machine) -> Result<String, String> {
+    let ca = t.run(&format!("cat {} 2>/dev/null; true", sq(&format!("{}/tls/ca.pem", habitat_dir(m)))))?;
+    Ok(if ca.contains("-----BEGIN CERTIFICATE-----") { ca } else { String::new() })
+}
+
+/// The CA kept beside the pointer, written as the habitat's machine holds
+/// it; one there before is removed when the habitat has none.
+fn write_remote_ca(ca: &str) -> Result<(), String> {
+    let path = PathBuf::from(local_habitat_dir()).join(super::tls::REMOTE_CA);
+    if ca.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return Ok(());
+    }
+    std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
+    std::fs::write(&path, ca).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
 fn write_pointer(p: &serde_json::Value, token: &str) -> Result<(), String> {
     std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
     std::fs::write(head_url_file(), format!("{}\n", p["head"].as_str().unwrap_or(""))).map_err(|e| format!("write {}: {e}", head_url_file().display()))?;
@@ -860,6 +881,7 @@ fn remove_pointer() {
     let _ = std::fs::remove_file(face_state_dir().join("head.token"));
     let _ = std::fs::remove_dir(face_state_dir());
     let _ = std::fs::remove_file(head_url_file());
+    let _ = std::fs::remove_file(PathBuf::from(local_habitat_dir()).join(super::tls::REMOTE_CA));
     let _ = std::fs::remove_file(pointer_path());
     let dir = PathBuf::from(local_habitat_dir());
     // and the `habitat` directory holding it, when that leaves it empty
@@ -1005,6 +1027,8 @@ fn up_lines(host: &str, user: Option<&str>, port: Option<u16>, name: &str, image
     p["head"] = serde_json::json!(url);
     p["face"] = serde_json::json!(face);
     p["identity"] = serde_json::json!(identity);
+    // the habitat's CA, which its head and face are verified against here
+    write_remote_ca(&remote_ca(&t, &m)?)?;
     write_pointer(&p, &token)?;
     out.push(format!("{:<8}{face}/", "face"));
     out.push(format!("{:<8}{url} (recorded here in {})", "head", head_url_file().display()));

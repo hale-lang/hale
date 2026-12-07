@@ -424,6 +424,147 @@ pub(crate) fn forge_git_env(habitat: &Path) -> Vec<(String, String)> {
     git_config_env(existing, &forge_git_config(habitat))
 }
 
+/// The directory of the habitat's head leaf, `<habitat>/tls/head`: the
+/// leaf every head the habitat runs (its own face, an organism's) serves
+/// its face, its head and its identity's stub with.
+pub(crate) fn head_dir(habitat: &Path) -> PathBuf {
+    tls_dir(habitat).join("head")
+}
+
+/// The names the head leaf is issued for: the address the habitat is
+/// recorded at (`address`, its face's and head's URLs), the address its
+/// person-facing listeners bind (`listen`, which the face dials its head
+/// at) unless that is every interface, the loopback's names, and the host
+/// gateway's (a habitat service on macOS dials this machine's loopback
+/// there). Never anything a process's environment moves, so every `up`
+/// asks for the same leaf.
+pub(crate) fn head_names(address: &str, listen: &str) -> Vec<String> {
+    let mut names = vec![address.trim().to_string()];
+    let listen = listen.trim();
+    if !listen.is_empty() && listen != "0.0.0.0" && listen != "::" {
+        names.push(listen.to_string());
+    }
+    names.extend(["localhost", "127.0.0.1", "::1", "host.docker.internal"].map(str::to_string));
+    names.retain(|n| !n.is_empty());
+    let mut seen = std::collections::BTreeSet::new();
+    names.retain(|n| seen.insert(n.clone()));
+    names
+}
+
+/// The head leaf, issued into `head_dir` the first time and again when due
+/// or when the habitat's addresses change (kept otherwise): what `up` asks
+/// for before anything it starts serves a head.
+pub(crate) fn head_leaf(habitat: &Path, address: &str, listen: &str) -> Result<Issued, String> {
+    issue(habitat, &habitat_name(habitat), &head_dir(habitat), "head", &head_names(address, listen), now_unix())
+}
+
+/// The environment a head's launch serves HTTPS with
+/// (`HALE_DNA_TLS_CERT`, `HALE_DNA_TLS_KEY`): the head leaf's files, when
+/// the habitat has issued it; nothing otherwise, and the head serves plain
+/// HTTP.
+pub(crate) fn head_tls_env(habitat: &Path) -> Vec<(String, String)> {
+    let (cert, key) = (head_dir(habitat).join("cert.pem"), head_dir(habitat).join("key.pem"));
+    if !cert.is_file() || !key.is_file() {
+        return Vec::new();
+    }
+    vec![("HALE_DNA_TLS_CERT".to_string(), cert.display().to_string()), ("HALE_DNA_TLS_KEY".to_string(), key.display().to_string())]
+}
+
+/// The serial of the head leaf, when the habitat has issued it: what
+/// labels a face service, so a leaf issued again recreates it.
+pub(crate) fn head_serial(habitat: &Path) -> Option<String> {
+    let state = std::fs::read_to_string(head_dir(habitat).join("issued")).ok()?;
+    state_value(&state, "serial").map(str::to_string).filter(|s| !s.is_empty())
+}
+
+/// The scheme the habitat's heads serve at: https once it holds the head
+/// leaf, which every head it runs serves with.
+pub(crate) fn head_scheme(habitat: &Path) -> &'static str {
+    if head_tls_env(habitat).is_empty() { "http" } else { "https" }
+}
+
+/// `url` as a head, face or identity of the habitat's is reached now: one
+/// recorded before the habitat's heads spoke TLS (`http://` to this
+/// machine's loopback, the host gateway, or `address`, where the habitat is
+/// recorded) is its `https://` URL once the habitat holds the head leaf;
+/// any other is as given.
+pub(crate) fn head_url_now(habitat: &Path, address: &str, url: &str) -> String {
+    let Some(rest) = url.strip_prefix("http://") else { return url.to_string() };
+    if head_scheme(habitat) != "https" {
+        return url.to_string();
+    }
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => authority.rsplit_once(':').map(|(h, _)| h).unwrap_or(authority),
+    };
+    let ours = ["127.0.0.1", "localhost", "::1", "host.docker.internal"].contains(&host) || (!address.trim().is_empty() && host == address.trim());
+    if ours { format!("https://{rest}") } else { url.to_string() }
+}
+
+/// The host (lowercase, an IPv6 literal without its brackets) and port
+/// (the scheme's when none is written) of `url`, `scheme://[user@]host[:port][/…]`;
+/// `None` for a URL with no host.
+fn host_port(url: &str) -> Option<(String, u16)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map(|(_, a)| a).unwrap_or(authority);
+    let default = if scheme.eq_ignore_ascii_case("https") { 443 } else { 80 };
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => {
+            let (h, after) = v6.split_once(']')?;
+            (h, after.strip_prefix(':'))
+        }
+        None => match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        },
+    };
+    let port = match port {
+        Some(p) => p.trim_end_matches('/').parse().ok()?,
+        None => default,
+    };
+    (!host.is_empty()).then(|| (host.to_ascii_lowercase(), port))
+}
+
+/// The CA curl verifies `url` against when the toolchain calls a head
+/// (`--cacert`), as the habitat's own code reads it (`dna::habitat_ca_for`):
+/// for https alone, the copy a pointer to a habitat on another machine
+/// keeps (`remote-ca.pem`) when `url` is that habitat's head or face (their
+/// host and port as the pointer records them), else the habitat's own CA
+/// when `url`'s host is the loopback's or the host gateway's (where every
+/// head and the forge are recorded), or when `url` is one of the habitat's
+/// HTTPS servers at its own head (`recorded`: the head the habitat names
+/// when no caller does, `habitat::habitat_head` — its `head.url`, else its
+/// profile row, else the genome's `dna.head.url`; written with the
+/// habitat's address, which no environment moves): that head, the face
+/// below it and the sign-in two above, by host and port (spec/habitat.md:
+/// face base, head base + 1, stub base + 3). The habitat's address counts
+/// by those ports alone, never by its host: another server of that machine
+/// keeps the system's trust store (#2329 review).
+/// `None` for any other URL, which the system's trust store verifies: a
+/// head elsewhere is never verified against the habitat's CA.
+pub(crate) fn curl_ca_for(habitat: &Path, recorded: Option<&str>, url: &str) -> Option<PathBuf> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let at = host_port(url)?;
+    let pointer = std::fs::read_to_string(habitat.join("remote.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    if let Some(p) = pointer {
+        let ours = ["head", "face"].iter().filter_map(|k| p[*k].as_str()).filter_map(host_port).any(|hp| hp == at);
+        let remote = habitat.join(REMOTE_CA);
+        return (ours && remote.is_file()).then_some(remote);
+    }
+    let recorded = recorded.and_then(|u| host_port(u.trim()));
+    let served = recorded.is_some_and(|(h, head)| h == at.0 && [head.checked_sub(1), Some(head), head.checked_add(2)].contains(&Some(at.1)));
+    let ours = ["127.0.0.1", "localhost", "::1", "host.docker.internal"].contains(&at.0.as_str()) || served;
+    let own = ca_path(habitat);
+    (ours && own.is_file()).then_some(own)
+}
+
+/// The file a pointer keeps the CA of the habitat on another machine in.
+pub(crate) const REMOTE_CA: &str = "remote-ca.pem";
+
 /// The habitat's name, as it was born (its `name` file), else `local`.
 fn habitat_name(habitat: &Path) -> String {
     std::fs::read_to_string(habitat.join("name")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "local".to_string())
@@ -502,8 +643,26 @@ mod tests {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
 
+    /// `curl_ca_for` with the head a test habitat recorded (`head.url`).
+    fn ca_of(h: &Path, url: &str) -> Option<PathBuf> {
+        let recorded = std::fs::read_to_string(h.join("head.url")).ok();
+        curl_ca_for(h, recorded.as_deref(), url)
+    }
+
     fn sans(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A leaf's subject alternative names as text: a DNS name as written,
+    /// an IP SAN as its address (`127.0.0.1`, `::1`).
+    fn san_texts(leaf: &X509) -> Vec<String> {
+        leaf.subject_alt_names().unwrap().iter().map(|n| n.dnsname().map(str::to_string).unwrap_or_else(|| {
+            let ip = n.ipaddress().unwrap();
+            match ip.len() {
+                4 => std::net::Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3]).to_string(),
+                _ => std::net::Ipv6Addr::from(<[u8; 16]>::try_from(ip).unwrap()).to_string(),
+            }
+        })).collect()
     }
 
     /// Whether `leaf` chains to `ca` for `host` at `at` (unix seconds).
@@ -597,13 +756,7 @@ mod tests {
         let leaf = X509::from_pem(&std::fs::read(out.join("cert.pem")).unwrap()).unwrap();
         let ca = X509::from_pem(&std::fs::read(h.join("tls/ca.pem")).unwrap()).unwrap();
         assert_eq!(std::fs::read(out.join("ca.pem")).unwrap(), ca.to_pem().unwrap(), "the CA travels with the leaf");
-        let names: Vec<String> = leaf.subject_alt_names().unwrap().iter().map(|n| n.dnsname().map(str::to_string).unwrap_or_else(|| {
-            let ip = n.ipaddress().unwrap();
-            match ip.len() {
-                4 => std::net::Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3]).to_string(),
-                _ => std::net::Ipv6Addr::from(<[u8; 16]>::try_from(ip).unwrap()).to_string(),
-            }
-        })).collect();
+        let names = san_texts(&leaf);
         assert_eq!(names, sans(&["127.0.0.1", "::1", "hale-database", "localhost", "memory-0123456789ab"]), "each name once, an address an IP SAN");
         for host in ["127.0.0.1", "::1", "localhost", "memory-0123456789ab", "hale-database"] {
             assert_eq!(verifies(&ca, &leaf, host, now), Ok(()), "verifies for {host}");
@@ -673,6 +826,96 @@ mod tests {
         let healed = issue(&h, "lab", &out, "nerves", &sans(&["localhost", "127.0.0.1", "hale-broker"]), first.renew_after + 3).unwrap();
         assert!(healed.issued);
         let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn the_head_leaf_names_the_habitat_and_its_urls_move_to_https() {
+        let h = scratch("head");
+        assert!(head_tls_env(&h).is_empty(), "no leaf, plain HTTP");
+        assert_eq!(head_scheme(&h), "http");
+        assert_eq!(head_url_now(&h, "127.0.0.1", "http://127.0.0.1:8801"), "http://127.0.0.1:8801", "no leaf, as recorded");
+        // the names: the recorded address, the listen address unless every
+        // interface, the loopback's and the host gateway's, each once
+        assert_eq!(head_names("127.0.0.1", "127.0.0.1"), sans(&["127.0.0.1", "localhost", "::1", "host.docker.internal"]));
+        assert_eq!(head_names("rack-a.lan", "192.0.2.7"), sans(&["rack-a.lan", "192.0.2.7", "localhost", "127.0.0.1", "::1", "host.docker.internal"]));
+        assert_eq!(head_names("rack-a.lan", "0.0.0.0"), sans(&["rack-a.lan", "localhost", "127.0.0.1", "::1", "host.docker.internal"]));
+        let first = head_leaf(&h, "rack-a.lan", "192.0.2.7").unwrap();
+        assert!(first.issued);
+        assert!(!head_leaf(&h, "rack-a.lan", "192.0.2.7").unwrap().issued, "kept while its names stand");
+        assert!(head_leaf(&h, "rack-b.lan", "192.0.2.7").unwrap().issued, "issued again for another address");
+        let leaf = X509::from_pem(&std::fs::read(head_dir(&h).join("cert.pem")).unwrap()).unwrap();
+        let ca = X509::from_pem(&std::fs::read(ca_path(&h)).unwrap()).unwrap();
+        assert!(leaf.verify(&ca.public_key().unwrap()).unwrap(), "a leaf of the habitat's CA");
+        let names = san_texts(&leaf);
+        for name in ["rack-b.lan", "192.0.2.7", "localhost", "127.0.0.1", "::1", "host.docker.internal"] {
+            assert!(names.iter().any(|n| n == name), "{name} is one of the leaf's names: {names:?}");
+        }
+        assert_eq!(mode(&head_dir(&h).join("key.pem")), 0o600);
+        let env = head_tls_env(&h);
+        assert_eq!(env, vec![("HALE_DNA_TLS_CERT".to_string(), head_dir(&h).join("cert.pem").display().to_string()), ("HALE_DNA_TLS_KEY".to_string(), head_dir(&h).join("key.pem").display().to_string())]);
+        assert_eq!(head_scheme(&h), "https");
+        assert!(head_serial(&h).is_some_and(|s| !s.is_empty()));
+        // a URL recorded before: the habitat's own hosts move, any other is as given
+        assert_eq!(head_url_now(&h, "rack-b.lan", "http://127.0.0.1:8801"), "https://127.0.0.1:8801");
+        assert_eq!(head_url_now(&h, "rack-b.lan", "http://localhost:8801/"), "https://localhost:8801/");
+        assert_eq!(head_url_now(&h, "rack-b.lan", "http://rack-b.lan:8800"), "https://rack-b.lan:8800");
+        assert_eq!(head_url_now(&h, "rack-b.lan", "http://host.docker.internal:8803/x"), "https://host.docker.internal:8803/x");
+        assert_eq!(head_url_now(&h, "rack-b.lan", "https://rack-b.lan:8800"), "https://rack-b.lan:8800");
+        assert_eq!(head_url_now(&h, "rack-b.lan", "http://example.com:8800"), "http://example.com:8800", "another host is not the habitat's");
+        assert_eq!(head_url_now(&h, "rack-b.lan", "http://rack-b.lan.example.com:8800"), "http://rack-b.lan.example.com:8800");
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn curl_trusts_the_habitats_ca_for_its_own_heads_alone() {
+        let h = scratch("curl-ca");
+        let own = ca_path(&h);
+        assert_eq!(ca_of(&h, "https://127.0.0.1:8801/call/x"), None, "no CA yet: the system's");
+        ensure_ca(&h, "lab", 1_800_000_000).unwrap();
+        // the habitat's own heads, on this machine's names for it
+        assert_eq!(ca_of(&h, "https://127.0.0.1:8801/call/x"), Some(own.clone()));
+        assert_eq!(ca_of(&h, "https://localhost:8809"), Some(own.clone()));
+        assert_eq!(ca_of(&h, "https://[::1]:8801/"), Some(own.clone()));
+        assert_eq!(ca_of(&h, "https://rack-b.lan:8801/"), None, "the habitat's address by its host alone: not before a head is recorded there");
+        // an explicit https head elsewhere keeps the system's trust store
+        assert_eq!(ca_of(&h, "https://head.example.com/call/x"), None, "an unrelated host gets no --cacert");
+        assert_eq!(ca_of(&h, "https://u@127.0.0.1.example.com:8801/"), None);
+        assert_eq!(ca_of(&h, "http://127.0.0.1:8801/call/x"), None, "plain http has no CA");
+        // the head the habitat recorded, with no address in the environment
+        // (#2329 review): it, the face below it and the sign-in two above
+        assert_eq!(ca_of(&h, "https://habitat.example.test:8801/call/Commands::nurseries"), None, "not recorded yet");
+        std::fs::write(h.join("head.url"), "https://habitat.example.test:8801\n").unwrap();
+        assert_eq!(ca_of(&h, "https://habitat.example.test:8801/call/Commands::nurseries"), Some(own.clone()), "the recorded head");
+        assert_eq!(ca_of(&h, "https://HABITAT.example.test:8800/"), Some(own.clone()), "its face, below it");
+        assert_eq!(ca_of(&h, "https://habitat.example.test:8803/authorize"), Some(own.clone()), "its sign-in");
+        assert_eq!(ca_of(&h, "https://habitat.example.test:9443/"), None, "another server of that host");
+        assert_eq!(ca_of(&h, "https://habitat.example.test:8802/"), None, "its API child is not a TLS server");
+        assert_eq!(ca_of(&h, "https://other.example.test:8801/"), None, "another host");
+        // the normal deployment: the head recorded at the habitat's address
+        // (what HALE_DNA_HABITAT_ADDRESS names); only its servers' ports
+        std::fs::write(h.join("head.url"), "https://rack-b.lan:8801\n").unwrap();
+        assert_eq!(ca_of(&h, "https://RACK-B.lan:8801/"), Some(own.clone()), "the head at the habitat's address");
+        assert_eq!(ca_of(&h, "https://rack-b.lan:8803/"), Some(own.clone()), "its sign-in");
+        assert_eq!(ca_of(&h, "https://rack-b.lan:9443/"), None, "an issuer of its own on that machine keeps the system's trust store");
+        // the head the habitat names without a head.url (its profile row,
+        // the genome's dna.head.url): the same servers (#2329 review)
+        std::fs::remove_file(h.join("head.url")).unwrap();
+        assert_eq!(curl_ca_for(&h, Some("https://rack-b.lan:8801"), "https://rack-b.lan:8801/call/Commands::nurseries"), Some(own.clone()), "a head resolved from the record");
+        assert_eq!(curl_ca_for(&h, Some("https://rack-b.lan:8801"), "https://rack-b.lan:9443/"), None, "and still no other server");
+        assert_eq!(curl_ca_for(&h, None, "https://rack-b.lan:8801/"), None, "no head at all: the address by its host alone is not the habitat's");
+        // a pointer to a habitat on another machine: its head and face, by
+        // host and port, are verified against the pointer's copy alone
+        let p = scratch("curl-ca-pointer");
+        std::fs::write(p.join("remote.json"), r#"{"name":"home","host":"rack-a.lan","head":"https://rack-a.lan:8801","face":"https://rack-a.lan:8800"}"#).unwrap();
+        assert_eq!(ca_of(&p, "https://rack-a.lan:8801/call/x"), None, "no copy kept: the system's");
+        std::fs::write(p.join(REMOTE_CA), "pem").unwrap();
+        assert_eq!(ca_of(&p, "https://rack-a.lan:8801/call/Commands::hosts"), Some(p.join(REMOTE_CA)), "the pointer's head");
+        assert_eq!(ca_of(&p, "https://rack-a.lan:8800/"), Some(p.join(REMOTE_CA)), "and its face");
+        assert_eq!(ca_of(&p, "https://rack-a.lan:9443/"), None, "another port of that host");
+        assert_eq!(ca_of(&p, "https://head.example.com/"), None, "an unrelated host");
+        assert_eq!(ca_of(&p, "https://127.0.0.1:8801/"), None, "a pointer machine holds no habitat of its own");
+        let _ = std::fs::remove_dir_all(&h);
+        let _ = std::fs::remove_dir_all(&p);
     }
 
     #[test]

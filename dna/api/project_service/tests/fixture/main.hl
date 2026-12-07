@@ -53,7 +53,15 @@ locus Json {
 
 // `headers` are `Name: value` lines, newline-separated.
 fn curl(method: String, url: String, headers: String, body: String) -> HttpResponse {
-    let mut argv = "curl\n-q\n--noproxy\n*\n--silent\n--show-error\n--max-time\n30\n--include\n--path-as-is\n--request\n"
+    return curl_ca(method, url, headers, body, "");
+}
+
+// `curl`, an https server verified against the CA file `ca` ("" the
+// system's trust store).
+fn curl_ca(method: String, url: String, headers: String, body: String, ca: String) -> HttpResponse {
+    let mut argv = "curl\n-q\n--noproxy\n*\n--silent\n--show-error\n--max-time\n30\n--include\n--path-as-is\n"
+        + (if len(ca) > 0 { "--cacert\n" + ca + "\n" } else { "" })
+        + "--request\n"
         + method;
     let mut rest = headers;
     while len(rest) > 0 {
@@ -136,6 +144,11 @@ locus HeadFixture {
         // (`start_face`): the port the browser opens, 0 = no face. The head
         // serves surfaces only, so a page comes from the face.
         face_port: Int = 0;
+        // the head and the face serve HTTPS with a leaf of a CA of the
+        // fixture's own (`<root>/habitat/tls/ca.pem`, `ca`), as a habitat's
+        // do with its head leaf; false = plain HTTP
+        tls: Bool = false;
+        ca: String = "";
         face: std::process::Child = std::process::Child { };
         head: std::process::Child = std::process::Child { };
         journal: dna::RecordJournal = dna::RecordJournal { repo: "/nonexistent/hale-head-fixture" };
@@ -156,7 +169,32 @@ locus HeadFixture {
         self.write_shell();
         self.make_record();
         if self.port == 0 { self.port = dna::free_port(1); }
+        if self.tls { self.issue_leaf(); }
     }
+    // The leaf the head and the face serve with, issued by the toolchain
+    // (`hale habitat tls issue`) from a CA of this fixture's own habitat
+    // directory, for the loopback's names.
+    fn issue_leaf() {
+        let habitat = self.root + "/habitat";
+        let r = dna::run_tool(
+            "env\nHALE_DNA_HABITAT=" + habitat + "\n" + std::env::var("HALE_BIN")
+                + "\nhabitat\ntls\nissue\n"
+                + self.root
+                + "/tls/head\nhead\n127.0.0.1\nlocalhost",
+        );
+        std::test::assert_eq_int(r.code, 0, "the head's leaf is issued: " + r.stdout + r.stderr);
+        self.ca = habitat + "/tls/ca.pem";
+    }
+    // The environment the head and the face serve HTTPS with, `VAR=value` a
+    // line; "" over plain HTTP.
+    fn tls_env() -> String {
+        if !self.tls { return ""; }
+        return "HALE_DNA_TLS_CERT=" + self.root + "/tls/head/cert.pem\nHALE_DNA_TLS_KEY="
+            + self.root
+            + "/tls/head/key.pem\nHALE_DNA_TLS_CA="
+            + self.ca;
+    }
+    fn scheme() -> String { return if self.tls { "https" } else { "http" }; }
     dissolve() {
         self.stop();
         if !dna::keep_scratch()
@@ -226,7 +264,7 @@ locus HeadFixture {
         self.identity = record.identity();
         std::test::assert(len(self.identity) == 64, "the fixture Record has a genesis");
     }
-    fn url() -> String { return "http://127.0.0.1:" + to_string(self.port); }
+    fn url() -> String { return self.scheme() + "://127.0.0.1:" + to_string(self.port); }
     // The port the API child reported for `key` (`api`, `commands`), as the
     // head reads it; 0 before it has.
     fn child_port(key: String) -> Int {
@@ -277,6 +315,8 @@ locus HeadFixture {
         let mut envs = if len(self.oidc_env) > 0 { dna::trim_nl(self.oidc_env) } else { "" };
         let extra = dna::trim_nl(self.env);
         if len(extra) > 0 { envs = envs + (if len(envs) > 0 { "\n" } else { "" }) + extra; }
+        let leaf = self.tls_env();
+        if len(leaf) > 0 { envs = envs + (if len(envs) > 0 { "\n" } else { "" }) + leaf; }
         if len(public) > 0 { envs = envs + (if len(envs) > 0 { "\n" } else { "" }) + public; }
         let argv = (if len(envs) > 0 { "env\n" + envs + "\n" } else { "" }) + "sh\n-c\n" + script
             + "\nsh\n" + self.root + "\n" + head_bin + "\n" + to_string(self.port) + "\n" + api_bin
@@ -378,7 +418,7 @@ locus HeadFixture {
         return len(text) > since
             && std::str::contains(
                 text[since..len(text)],
-                "hale dna head: http://127.0.0.1:"
+                "hale dna head: " + self.scheme() + "://127.0.0.1:"
                     + to_string(if self.face_port > 0 { self.face_port } else { self.port }) + "/",
             );
     }
@@ -430,7 +470,9 @@ locus HeadFixture {
             len(face_bin) > 0 && std::io::fs::file_exists(face_bin),
             "build dna/face/standard and set absolute HALE_FACE_BIN",
         );
-        let argv = "sh\n-c\nexec \"$1\" \"$2\" \"$3\" \"$4\" >>\"$5/face.log\" 2>&1\nsh\n"
+        let leaf = self.tls_env();
+        let argv = (if len(leaf) > 0 { "env\n" + leaf + "\n" } else { "" })
+            + "sh\n-c\nexec \"$1\" \"$2\" \"$3\" \"$4\" >>\"$5/face.log\" 2>&1\nsh\n"
             + face_bin + "\n" + to_string(self.face_port) + "\n" + self.webroot + "\n"
             + to_string(self.port) + "\n" + self.root;
         let child = std::process::spawn(argv) or std::process::Child { };
@@ -448,7 +490,8 @@ locus HeadFixture {
         while !up && std::time::now() < deadline {
             up = std::str::contains(
                 std::io::fs::read_file(self.root + "/face.log") or "",
-                "hale dna face: http://127.0.0.1:" + to_string(self.face_port) + "/",
+                "hale dna face: " + self.scheme() + "://127.0.0.1:" + to_string(self.face_port)
+                    + "/",
             );
             if !up { std::time::sleep(50ms); }
         }
@@ -457,7 +500,7 @@ locus HeadFixture {
             "the face listened: " + (std::io::fs::read_file(self.root + "/face.log") or ""),
         );
     }
-    fn face_url() -> String { return "http://127.0.0.1:" + to_string(self.face_port); }
+    fn face_url() -> String { return self.scheme() + "://127.0.0.1:" + to_string(self.face_port); }
     fn stop_face() {
         if self.face.pid > 0 { self.term(self.face.pid); std::process::kill(self.face) or discard; }
         self.face.pid = -1;
@@ -472,7 +515,7 @@ locus HeadFixture {
         self.term(self.child_pid("api"));
     }
     fn http(method: String, path: String, headers: String, body: String) -> HttpResponse {
-        return curl(method, self.url() + path, headers, body);
+        return curl_ca(method, self.url() + path, headers, body, self.ca);
     }
     // The head's launch token, as a tool that read its file sends it
     // (the head's state dir is `<root>/state`, set by spawn's script).

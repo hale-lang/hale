@@ -191,7 +191,7 @@ fn main() {
     std::test::assert(
         started.code == 0
             && std::str::contains(started.stdout, "habitat remote-one on localhost")
-            && std::str::contains(started.stdout, "head    http://localhost:")
+            && std::str::contains(started.stdout, "head    https://localhost:")
             && std::str::contains(started.stdout, "pointed at from this machine"),
         "up --host brings the habitat up there and points at it: " + started.stdout
             + started.stderr,
@@ -199,7 +199,7 @@ fn main() {
     let p = std::io::fs::read_file(pointer) or "";
     let head = std::json::find_string_field(p, "head");
     std::test::assert(
-        std::str::starts_with(head, "http://localhost:")
+        std::str::starts_with(head, "https://localhost:")
             && std::json::find_string_field(p, "name") == "remote-one"
             && len(std::json::find_string_field(p, "identity")) >= 40,
         "the pointer names the habitat, its head's URL and its record: " + p,
@@ -208,6 +208,16 @@ fn main() {
         std::io::fs::file_exists(there + "/genome/hale.toml")
             && !std::io::fs::file_exists(dna::local_habitat_dir() + "/genome"),
         "the genome is there, and none here",
+    );
+    // its head and face speak HTTPS with a leaf of the habitat's CA there:
+    // the pointer keeps a copy of the CA, which every verb here verifies
+    // them against
+    let remote_ca = dna::local_habitat_dir() + "/remote-ca.pem";
+    std::test::assert(
+        len(std::io::fs::read_file(remote_ca) or "") > 0
+            && (std::io::fs::read_file(remote_ca) or "")
+            == (std::io::fs::read_file(there + "/tls/ca.pem") or "-"),
+        "the pointer keeps the habitat's CA: " + remote_ca,
     );
     let before = containers_under(home);
     std::test::assert(
@@ -232,9 +242,9 @@ fn main() {
         face_url[(std::str::index_of(face_url, "localhost:") + 10)..len(face_url)],
     )
     or 0;
-    let issuer = "http://localhost:" + to_string(base + 3);
+    let issuer = "https://localhost:" + to_string(base + 3);
     let discovery = dna::run_tool(
-        "curl\n-sf\n" + issuer + "/.well-known/openid-configuration",
+        "curl\n-sf\n--cacert\n" + remote_ca + "\n" + issuer + "/.well-known/openid-configuration",
     ).stdout;
     std::test::assert(
         std::json::find_string_field(discovery, "issuer") == issuer
@@ -385,10 +395,13 @@ fn main() {
     }
     let graft_body = std::json::find_string_field(graft_row, "body");
     std::test::assert(
-        std::str::starts_with(std::json::find_string_field(graft_body, "face"), "http://localhost:")
+        std::str::starts_with(
+            std::json::find_string_field(graft_body, "face"),
+            "https://localhost:",
+        )
             && std::str::starts_with(
                 std::json::find_string_field(graft_body, "head"),
-                "http://localhost:",
+                "https://localhost:",
             ),
         "the grafted organism's face and head are recorded at the declared address: " + graft_row,
     );
@@ -405,7 +418,10 @@ fn main() {
     let mut answering = false;
     let deadline = std::time::now() + dna::wait_secs(240);
     while !answering && std::time::now() <= deadline {
-        answering = dna::run_tool("curl\n-s\n-o\n/dev/null\n-m\n3\n" + face_at + "/").code == 0;
+        answering = dna::run_tool(
+            "curl\n-s\n--cacert\n" + remote_ca + "\n-o\n/dev/null\n-m\n3\n" + face_at + "/",
+        ).code
+            == 0;
         if !answering { std::time::sleep(1s); }
     }
     let head_log = std::io::fs::read_file(scratch + "/shipme-head.log") or "";

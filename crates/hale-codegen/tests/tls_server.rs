@@ -16,7 +16,8 @@
 //! system store); a client that trusts another CA refuses the server; with
 //! `client_ca_file` a client certificate is required and verified (none,
 //! or one another CA issued, goes unserved; the CA's is served); ALPN is
-//! the server's choice in its own order; a client that never finishes the
+//! the server's choice in its own order; a raw takeover writes and closes
+//! the session (`Request.conn_tls`); a client that never finishes the
 //! handshake is dropped at `handshake_timeout` while the server goes on
 //! serving others; options that cannot make a server are the Server's
 //! `tls_failed` violation at birth; and a `Listener`'s callback Stream
@@ -39,11 +40,20 @@ mod child;
 
 /// The HTTPS server: `<cert> <key> <client_ca> <alpn> <handshake ms>`, on
 /// an async_io pool, serving until it is killed. It answers every request
-/// with the path it asked for.
+/// with the path it asked for; `/raw` it takes over (`takeover_raw`) and
+/// answers through the session itself, saying the `conn_fd` and whether a
+/// `conn_tls` was handed it.
 const SERVER: &str = r#"
 locus Hello {
     params { }
     fn handle(req: std::http::Request) -> std::http::Response {
+        if req.path == "/raw" {
+            let s = std::io::tcp::Stream { conn_fd: req.conn_fd, tls: req.conn_tls, owns_fd: false };
+            let said = "taken over: conn_fd=" + to_string(req.conn_fd) + " tls=" + (if req.conn_tls >= 0 { "yes" } else { "no" });
+            s.send("HTTP/1.1 202 Accepted\r\nContent-Length: " + to_string(len(said)) + "\r\nConnection: close\r\n\r\n" + said) or discard;
+            std::io::tls::close(req.conn_tls);
+            return std::http::Response { status: 200, body: "", takeover_raw: true };
+        }
         return std::http::Response { status: 200, body: "hello over tls " + req.path };
     }
 }
@@ -345,6 +355,23 @@ fn an_https_round_trip_between_two_hale_programs() {
     assert_eq!(via["outcome"], "ok", "{via:?}");
     assert_eq!(via["status"], "200", "{via:?}");
     assert_eq!(via["body"], "hello over tls /via-client", "{via:?}");
+}
+
+#[test]
+fn a_takeover_over_tls_writes_and_closes_the_session() {
+    if !need_openssl() {
+        return;
+    }
+    let pki = Pki::make();
+    let server = Server::https(&pki, "", "", 10_000);
+    let ca = pki.path("ca.pem");
+    let got = request(&server, [&ca, "", "", ""], "/raw");
+    assert_eq!(got["outcome"], "ok", "{got:?}");
+    assert_eq!(got["status"], "202", "the handler's own answer, through the session: {got:?}");
+    assert_eq!(got["body"], "taken over: conn_fd=-1 tls=yes", "the fd is never the handler's to write: {got:?}");
+    // and the server goes on serving
+    let after = request(&server, [&ca, "", "", ""], "/after");
+    assert_eq!(after["body"], "hello over tls /after", "{after:?}");
 }
 
 #[test]

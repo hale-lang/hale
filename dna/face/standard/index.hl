@@ -61,9 +61,11 @@ locus IndexReader {
         head: api::Client = api::client(
             HeadIndex,
             http::Client {
-                base: "http://" + dna::listen_dial_host() + ":" + to_string(self.head_port)
+                base: dna::head_scheme() + "://" + dna::listen_dial_host() + ":"
+                    + to_string(self.head_port)
                     + "/api/hale/v1/head/surface",
                 principals: self.visitor,
+                ca_file: if dna::head_serves_tls() { dna::habitat_ca_path() } else { "" },
             },
         );
     }

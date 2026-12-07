@@ -76,7 +76,8 @@ pub(super) fn face_service_of(key: &str) -> String {
 }
 
 /// The port its graft recorded for an organism's face (`face` of its
-/// `habitat.grafted` row, `http://<address>:<port>`): the first of its head
+/// `habitat.grafted` row, `https://<address>:<port>`, or `http://` before the
+/// habitat's heads spoke TLS): the first of its head
 /// block, the head the next.
 pub(super) fn face_port_of(face: &str) -> Option<u16> {
     face.trim_end_matches('/').rsplit_once(':').and_then(|(_, p)| p.parse().ok())
@@ -104,7 +105,7 @@ fn q(s: &str) -> String {
 
 /// The habitat an organism's body and face are told they live in: its name
 /// (`HALE_DNA_HABITAT_NAME`) and the absolute origin a person reaches its
-/// face at (`HALE_DNA_HABITAT_FACE`, `http://<address>:<port>`), which the
+/// face at (`HALE_DNA_HABITAT_FACE`, `https://<address>:<port>`), which the
 /// organism's organization reads answer as their `habitat`, so its face
 /// links back to the habitat's (`<face>/organisms/<name>/face`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -317,8 +318,12 @@ fn ensure(k: &Kept, rows: &[serde_json::Value], shape: &BodyShape) -> Result<(),
             sapling::record(&[serde_json::json!({ "kind": "habitat.allocated", "entity": format!("{}/face", k.key), "body": allocation_of(&k.id, &local_habitat_project(), &face_service_of(&k.key)).to_string() })])?;
         }
     }
-    let habitat = Habitat::of(rows, &habitat_label());
-    let text = render_with_face(shape, &k.key, &compose_labels(&k.name, "body"), &compose_labels(&k.name, "face"), &k.root.display().to_string(), face_port, &face_state.display().to_string(), &habitat);
+    let mut habitat = Habitat::of(rows, &habitat_label());
+    // its face as it is reached now: https once the habitat's heads speak TLS
+    if !habitat.face.is_empty() {
+        habitat.face = head_now(&habitat.face);
+    }
+    let text = render_with_face(shape, &k.key, &compose_labels(&k.name, "body"), &(compose_labels(&k.name, "face") + &super::face_tls_label()), &k.root.display().to_string(), face_port, &face_state.display().to_string(), &habitat);
     let path = dir.join(BODY_FILE);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
         std::fs::write(&path, text).map_err(|e| format!("write {}: {e}", path.display()))?;

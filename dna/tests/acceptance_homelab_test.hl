@@ -103,7 +103,8 @@ fn call(sock: String, member: String, payload: String) -> String {
     let token = dna::trim_nl(text_of(dna::local_habitat_dir() + "/face-state/head.token"));
     if len(head) > 0 && len(token) > 0 {
         let http = dna::run_tool(
-            "curl\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nAuthorization: Bearer "
+            "curl\n-s\n--cacert\n" + dna::habitat_ca_file()
+                + "\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nAuthorization: Bearer "
                 + token + "\n--data\n" + payload + "\n" + head
                 + "/api/hale/v1/head/surface/call/" + member,
         );
@@ -669,18 +670,21 @@ fn main() {
         std::str::contains(status, "\nname    homelab-test\n"),
         "status names the habitat: " + status,
     );
-    let at = std::str::index_of(status, "face    http://");
+    let at = std::str::index_of(status, "face    https://");
     let face_rest = if at < 0 { "" } else { status[(at + 8)..len(status)] };
     let face = if std::str::index_of(face_rest, "/ (") < 0 {
         ""
     } else {
         face_rest[0..std::str::index_of(face_rest, "/ (")]
     };
-    let client = dna::run_tool("curl\n-s\n" + face + "/app/head-client.js").stdout;
+    // (its face speaks HTTPS with the habitat's head leaf: verified against the CA)
+    let curl = "curl\n--cacert\n" + dna::habitat_ca_file() + "\n";
+    let client = dna::run_tool(curl + "-s\n" + face + "/app/head-client.js").stdout;
     let mark = std::str::index_of(client, "\"Commands::index\", \"");
     let digest = if mark < 0 { "" } else { client[(mark + 20)..(mark + 20 + 24)] };
     let through_face = dna::run_tool(
-        "curl\n-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: " + digest
+        curl + "-s\n-X\nPOST\n-H\nContent-Type: application/json\n-H\nHale-Surface-Digest: "
+            + digest
             + "\n--data\n{\"limit\": 200}\n" + face
             + "/api/hale/v1/head/surface/call/Commands::index",
     ).stdout;
@@ -689,7 +693,7 @@ fn main() {
             && (std::str::contains(through_face, "\"name\":\"homelab-test\"")
                     || std::str::contains(through_face, "\"name\": \"homelab-test\""))
             && std::str::contains(
-                dna::run_tool("curl\n-s\n" + face + "/app/operator.js").stdout,
+                dna::run_tool(curl + "-s\n" + face + "/app/operator.js").stdout,
                 "r.name",
             ),
         "the face's read answers the habitat's name, and its screen shows it: " + digest + " "
