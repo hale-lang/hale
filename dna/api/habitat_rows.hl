@@ -495,8 +495,14 @@ fn allocation_links(root: String, body: String, applied: String) -> String {
                 && (bind_is_loopback(address)
                         || bind_is_loopback(dna::host_listen_address(address))));
     // the address the host's name resolves to, which its projects are told
-    // to bind (HALE_DNA_HOST_LISTEN): a port bound there is the host's own
-    let listen = if here { "" } else { dna::host_listen_address(address) };
+    // to bind (HALE_DNA_HOST_LISTEN): a port bound there is the host's own;
+    // on the head's machine under a habitat on another machine, the address
+    // its declared name resolves to (`own_host_facts`)
+    let listen = if here {
+        if habitat_is_local(declared) { "" } else { dna::host_listen_address(declared) }
+    } else {
+        dna::host_listen_address(address)
+    };
     return allocation_links_at(published, applied, here, address, listen, on_head, declared);
 }
 
@@ -537,7 +543,10 @@ fn publishes_loopback(published: String) -> Bool {
 // named as it was added (`hale habitat host add <name>`): a port bound to
 // every interface, or to the host's own address (`address` as recorded, or
 // `listen`, what its name resolves to and its projects are told to bind),
-// links at that name; one bound to another address links there.
+// links at that name; one bound to another address links there. On the
+// head's machine under a habitat on another machine, `listen` is what the
+// declared name resolves to there (its projects are told to bind it,
+// `own_host_facts`): a port bound to it links at the declared name.
 fn allocation_links_at(
     published: String,
     applied: String,
@@ -574,6 +583,10 @@ fn allocation_links_at(
             } else if !here && (bind == address || (len(listen) > 0 && bind == listen)) {
                 // bound to the host's own address: the host, by its name
                 named
+            } else if here && !local && len(listen) > 0 && bind == listen {
+                // the head's machine, bound to the address its declared name
+                // resolves to: the declared name
+                base
             } else if std::str::contains(bind, ":") {
                 "[" + bind + "]"
             } else {

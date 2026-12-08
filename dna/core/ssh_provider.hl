@@ -336,6 +336,58 @@ fn host_facts(h: Host) -> String {
         + (if len(listen) > 0 { "HALE_DNA_HOST_LISTEN='" + listen + "' " } else { "" });
 }
 
+// The same two facts for a project on the habitat's own machine, under a
+// habitat on another machine (`hale habitat up --host <name>`, which
+// declares `<name>`: `HALE_DNA_HABITAT_ADDRESS`): the declared name and the
+// address it resolves to there, so a service the project publishes is
+// reachable from every other host of the habitat (voice's `api`, which its
+// nodes on other hosts dial) and is linked at the declared name. "" under
+// a local habitat (no declared address, or the loopback): there the project
+// is handed neither, and binds the loopback as it always did. "" too when
+// the name resolves to no IPv4 address here: the apply is refused instead
+// (`own_host_unresolved`), as an ssh host's is, never made with the name
+// alone, which would let a project fall back to its loopback and publish
+// an address no other host reaches.
+// The name is resolved once, by the apply, before anything is taken down
+// (`own_host_listen`), and the address carried into the facts and the
+// refusal alike (`own_host_facts_with`, `own_host_unresolved_with`).
+fn own_host_facts_of(declared: String) -> String {
+    return own_host_facts_with(declared, own_host_listen(declared));
+}
+
+fn own_host_facts_with(declared: String, listen: String) -> String {
+    if declared_is_local(declared) || len(listen) == 0 { return ""; }
+    return "HALE_DNA_HOST_NAME='" + declared + "' HALE_DNA_HOST_LISTEN='" + listen + "' ";
+}
+
+// The address the habitat's declared name resolves to here, "" under a
+// local habitat or when it resolves to none.
+fn own_host_listen(declared: String) -> String {
+    if declared_is_local(declared) { return ""; }
+    return host_listen_address(declared);
+}
+
+// Why a services render cannot be applied on the habitat's own machine:
+// the declared name resolves to no IPv4 address here; "" when it does, or
+// under a local habitat.
+fn own_host_unresolved_of(declared: String) -> String {
+    return own_host_unresolved_with(declared, own_host_listen(declared));
+}
+
+fn own_host_unresolved_with(declared: String, listen: String) -> String {
+    if declared_is_local(declared) || len(listen) > 0 { return ""; }
+    return "the habitat's machine: its declared name " + declared
+        + " resolves to no IPv4 address there, so the services placed on it cannot be told their listen address (HALE_DNA_HOST_LISTEN), and what they published would reach no other host; fix the LAN's DNS for it, or bring the habitat up under a name that resolves there";
+}
+
+// Whether a habitat declares no address, or its machine's loopback.
+fn declared_is_local(declared: String) -> Bool {
+    return len(declared) == 0
+        || declared == "localhost"
+        || declared == "::1"
+        || std::str::starts_with(declared, "127.");
+}
+
 // The first IPv4 address `name` resolves to here, "" for none: the
 // toolchain's own resolver (`hale habitat resolve`, the platform's
 // getaddrinfo), never an external tool that a machine may not have.

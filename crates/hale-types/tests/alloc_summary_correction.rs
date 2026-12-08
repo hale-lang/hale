@@ -566,7 +566,7 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        4875,
+        4876,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1189,7 +1189,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 88),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3228),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3231),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1330,7 +1330,6 @@ fn verdict_changes() {
             "__lib_dna__core___declared_secrets__family_member_vault StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__habitat_model_slot StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__habitat_name_word StringConcat #1 InvokedUnboundedly",
-            "__lib_dna__core___declared_secrets__profiles_env StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__profiles_word StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__program_secrets StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___declared_secrets__program_secrets StringConcat #2 InUnboundedLoop",
@@ -1359,6 +1358,8 @@ fn verdict_changes() {
             "__lib_dna__core___declared_secrets__reader_words StringConcat #7 InUnboundedLoop",
             "__lib_dna__core___declared_secrets__reader_words StringConcat #8 InUnboundedLoop",
             "__lib_dna__core___declared_secrets__reader_words StringConcat #9 InUnboundedLoop",
+            "__lib_dna__core___declared_secrets__render_exports StringConcat #8 InvokedUnboundedly",
+            "__lib_dna__core___declared_secrets__render_wrap StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__restage_services_vault StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___declared_secrets__restage_services_vault StringConcat #2 InvokedUnboundedly",
             "__lib_dna__core___declared_secrets__restage_services_vault StringConcat #4 InvokedUnboundedly",
@@ -1698,7 +1699,7 @@ fn verdict_changes() {
             "__lib_dna__core___placement__placed_render StructLit(\"__lib_dna__core___infrastructure__Render\") #2 InvokedUnboundedly",
             "__lib_dna__core___placement__reach_url StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___placement__roles_network StringConcat #1 InvokedUnboundedly",
-            "__lib_dna__core___placement__services_render StructLit(\"__lib_dna__core___infrastructure__Render\") #2 InvokedUnboundedly",
+            "__lib_dna__core___placement__services_render_on StructLit(\"__lib_dna__core___infrastructure__Render\") #2 InvokedUnboundedly",
             "__lib_dna__core___placement__services_roles StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___placement__services_roles StringConcat #10 InvokedUnboundedly",
             "__lib_dna__core___placement__services_roles StringConcat #19 InvokedUnboundedly",
@@ -1753,6 +1754,8 @@ fn verdict_changes() {
             "__lib_dna__core___ssh_provider__habitat_public_key StringConcat #2 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__habitat_ssh_dir StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__host_facts StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___ssh_provider__own_host_facts_with StringConcat #1 InvokedUnboundedly",
+            "__lib_dna__core___ssh_provider__own_host_unresolved_with StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___ssh_provider__pq_kex StringConcat #4 InUnboundedLoop",
             "__lib_dna__core___ssh_provider__pq_kex StringConcat #5 InUnboundedLoop",
             "__lib_dna__core___ssh_provider__pq_kex StringConcat #6 InUnboundedLoop",

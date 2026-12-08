@@ -308,6 +308,12 @@ type Render {
     // (`--reuse`), handed them as shell assignment words (`services_roles`:
     // `HALE_DNA_DATABASE_DSN`, `HALE_DNA_BROKER_*`); "" for none
     handover: String = "";
+    // the facts of the host an organism's own services run on, as shell
+    // assignment words (`host_facts`: `HALE_DNA_HOST_NAME`,
+    // `HALE_DNA_HOST_LISTEN`), for the habitat's own machine under a habitat
+    // on another machine (`own_host_facts`); "" for none (an `ssh` host is
+    // handed its own by its provider)
+    host: String = "";
     // the network its services reach the habitat's servers for those roles
     // on (`roles_network`), "" for none: each service joins it, and the
     // servers are joined to it under the roles' aliases
@@ -322,9 +328,15 @@ type Render {
 // (the environment interpolated), else uninterpolated, so a variable only
 // the apply hands (`${X:?}`) does not leave the services unlabelled.
 fn render_labels(render: Render, organism: String) -> String {
-    // under the profiles it is applied with, so each service that runs is
-    // labelled
-    let base = profiles_env(render.profiles) + "docker\ncompose\n" + compose_args(render, "\n")
+    // with the environment it is applied with (`render_wrap`: its profiles,
+    // so each service that runs is labelled; the roles and host facts it is
+    // handed, so a variable its files require of them, `${X:?}`, is there),
+    // and from the organism's own files alone: the override a previous
+    // apply wrote (`render_labels_path`) names that revision's services,
+    // and one this revision removed would make compose refuse the read
+    let mut own = render;
+    own.labels = "";
+    let base = render_wrap(own) + "docker\ncompose\n" + compose_args(own, "\n")
         + "\nconfig\n--format\njson";
     let mut read = run_tool(base);
     if read.code != 0 { read = run_tool(base + "\n--no-interpolate"); }
