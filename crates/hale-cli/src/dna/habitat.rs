@@ -3292,6 +3292,18 @@ fn habitat_listen_host() -> String {
     std::env::var(remote::LISTEN_ENV).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| "127.0.0.1".to_string())
 }
 
+/// The two address lines every service of the habitat's own compose that
+/// runs `dna` is handed (the body, and the face where the head runs an
+/// apply): the declared address (`HALE_DNA_HABITAT_ADDRESS`) and the
+/// address the habitat's own listeners bind (`HALE_DNA_HABITAT_LISTEN`),
+/// which a project placed on this machine under a habitat on another
+/// machine is told to bind (`dna::own_host_listen`): every interface on
+/// macOS, whose docker cannot bind one of the machine's addresses, the
+/// host's address on Linux, the loopback for a local habitat.
+fn habitat_address_env(declared_at: &str, listen: &str) -> String {
+    format!("      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n      HALE_DNA_HABITAT_LISTEN: \"{listen}\"\n")
+}
+
 /// The host the habitat's face and head are recorded at (their URLs, on
 /// its `habitat.profile` row and in `head.url`): the loopback for a local
 /// habitat, the host's name for one on another machine
@@ -3584,7 +3596,12 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     services_block.push_str(&net_or_hosts);
     services_block.push_str(&format!("    working_dir: \"{g}\"\n"));
     services_block.push_str(&env_file_spec);
-    let body_env = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_COMPOSE: \"off\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n{loopback}{forwarded_env}");
+    // the body and the face (where the head runs an apply) are told the
+    // habitat's declared address and the address its own listeners bind
+    // (`habitat_address_env`): what a project placed on this machine is
+    // told to bind under a habitat on another machine (`dna::own_host_listen`)
+    let address_env = habitat_address_env(&declared_at, &declared);
+    let body_env = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_COMPOSE: \"off\"\n{address_env}{loopback}{forwarded_env}");
     services_block.push_str("    environment:\n");
     services_block.push_str(&body_env);
     // The body drains onto the habitat's own memory and nerves (its lease
@@ -3607,7 +3624,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     services_block.push_str(&net_or_hosts);
     services_block.push_str(&format!("    working_dir: \"{g}\"\n"));
     services_block.push_str(&env_file_spec);
-    services_block.push_str(&format!("    environment:\n      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_HEAD_STATE: \"{fstate}\"\n      HALE_DNA_FACE_HOME: \"/app/\"\n      HALE_DNA_IDENTITY: \"publish\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n"));
+    services_block.push_str(&format!("    environment:\n      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_HEAD_STATE: \"{fstate}\"\n      HALE_DNA_FACE_HOME: \"/app/\"\n      HALE_DNA_IDENTITY: \"publish\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n{address_env}"));
     services_block.push_str(loopback);
     services_block.push_str(&forwarded_env);
     services_block.push_str(&head_tls_env);
@@ -3644,7 +3661,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     // its published identity (it signs in through the habitat's) and its
     // landing page (the operator face is the habitat's alone: an organism's
     // lands on its own organization)
-    let face_environment = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n{loopback}{forwarded_env}{head_tls_env}");
+    let face_environment = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n{address_env}{loopback}{forwarded_env}{head_tls_env}");
     let face_publish = if is_macos { declared.clone() } else { String::new() };
     bodies::keep_shape(&bodies::BodyShape { image: image.clone(), user: user_spec.clone(), network: net_or_hosts.clone(), hostname, env_file: env_file_spec.clone(), environment: body_env.clone(), mounts: mounted.clone(), stop_grace_secs: drain_secs, face_environment, face_publish })?;
 
@@ -5457,6 +5474,21 @@ mod heart_tls_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn every_dna_service_is_handed_the_declared_address_and_the_listen_address() {
+        // a habitat on another machine, on macOS: the face binds every
+        // interface and so must a project placed there (GH #2347)
+        assert_eq!(
+            habitat_address_env("rack-a.lan", "0.0.0.0"),
+            "      HALE_DNA_HABITAT_ADDRESS: \"rack-a.lan\"\n      HALE_DNA_HABITAT_LISTEN: \"0.0.0.0\"\n"
+        );
+        // a local habitat: the loopback, as every listener of its own
+        assert_eq!(
+            habitat_address_env("127.0.0.1", "127.0.0.1"),
+            "      HALE_DNA_HABITAT_ADDRESS: \"127.0.0.1\"\n      HALE_DNA_HABITAT_LISTEN: \"127.0.0.1\"\n"
+        );
+    }
     use super::grafana_restart_due;
 
     /// GH #2205: a call that does not end within its bound is killed, with

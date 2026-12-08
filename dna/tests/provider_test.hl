@@ -293,6 +293,34 @@ fn main() {
         "",
         "nor one on its loopback",
     );
+    // the address the habitat's own listeners bind, when the body is handed
+    // it, is the one a project here is told (every interface on macOS); the
+    // name is resolved only when none is handed
+    std::test::assert_eq_str(
+        dna::own_host_listen_with("rack-a.lan", "0.0.0.0"),
+        "0.0.0.0",
+        "handed every interface",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_listen_with("rack-a.lan", "192.0.2.7"),
+        "192.0.2.7",
+        "handed the host's address",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_listen_with("localhost.invalid", ""),
+        "",
+        "nothing handed: resolved, to nothing here",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_listen_with("127.0.0.1", "0.0.0.0"),
+        "",
+        "a local habitat is told nothing",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_facts_with("rack-a.lan", "0.0.0.0"),
+        "HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='0.0.0.0' ",
+        "and the facts carry it",
+    );
     // the apply resolves the name once and carries the address into both
     std::test::assert_eq_str(
         dna::own_host_facts_with("rack-a.lan", "192.0.2.7"),

@@ -212,7 +212,9 @@ service as `HALE_DNA_LISTEN_HOST`, and so does the OIDC stub; the head's
 API child binds `127.0.0.1`. The stub's issuer and endpoints, the head's
 origin and the `Host` it answers as are recorded under the habitat's
 declared address (`HALE_DNA_HABITAT_ADDRESS`, handed to `body` and `face`:
-`127.0.0.1` locally, `<name>` on another machine), so a browser on the
+`127.0.0.1` locally, `<name>` on another machine; `body` and `face`, where
+`dna` runs, are handed `HALE_DNA_HABITAT_LISTEN` as well, for the projects
+an apply places on this machine), so a browser on the
 admin machine signs in at the face it reaches; plain http is admitted for
 the loopback and exactly that address, no other host (`spec/dna.md`
 § OIDC). On macOS the face, the head and the stub bind `0.0.0.0` inside
@@ -489,7 +491,11 @@ habitat's machine>` places them, never on the machine the person types on
 services unplaced. Under a habitat on another machine, services placed on
 its own machine are handed that machine's facts as a project on an `ssh`
 host is handed its host's (`HALE_DNA_HOST_NAME`, the declared name;
-`HALE_DNA_HOST_LISTEN`, the address it resolves to there), so what they
+`HALE_DNA_HOST_LISTEN`, the address the habitat's own listeners bind,
+`HALE_DNA_HABITAT_LISTEN` as `up --host` hands it the body and the face,
+where the head runs an apply: the address
+the name resolves to on a Linux machine, every interface on macOS, whose
+docker cannot bind one of the machine's addresses), so what they
 publish on it reaches the habitat's other hosts (voice's `api`, which its
 nodes dial) and is linked at the declared name; under a local habitat they
 are handed neither, and bind the loopback. The facts are in the

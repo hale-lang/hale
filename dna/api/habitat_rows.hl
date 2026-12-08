@@ -499,7 +499,7 @@ fn allocation_links(root: String, body: String, applied: String) -> String {
     // on the head's machine under a habitat on another machine, the address
     // its declared name resolves to (`own_host_facts`)
     let listen = if here {
-        if habitat_is_local(declared) { "" } else { dna::host_listen_address(declared) }
+        dna::own_host_listen(declared)
     } else {
         dna::host_listen_address(address)
     };
