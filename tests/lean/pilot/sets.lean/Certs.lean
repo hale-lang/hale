@@ -5,5 +5,6 @@ open HaleCore
 def cert_0 : Cert := .closure [0, 2]
 def cert_1 : Cert := .witness 0
 def cert_2 : Cert := .rows [0, 2]
+def cert_3 : Cert := .witness 2
 
-def certs : List Cert := [cert_0, cert_1, cert_2]
+def certs : List Cert := [cert_0, cert_1, cert_2, cert_3]

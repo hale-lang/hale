@@ -685,6 +685,10 @@ row	App@literal1	App	main	default
 row	App@literal1.b	Book	main	default
 dynamic	<hole>	on main|unresolved declaration `mx::Matrix`	in the seed
 
+== crates/hale-cli/tests/fixtures/xseed-difference/importer/main.hl#ed53fc97
+root	Host
+row	Host@literal1	Host	main	default
+
 == crates/hale-cli/tests/fixtures/xseed-launderer/app/main.hl#dba10080
 root	App
 row	App@literal1	App	main	default
@@ -6781,6 +6785,14 @@ dynamic	__StdBytesBytesBuilder	on main	in the stdlib
 == crates/hale-types/tests/claims.rs#09534908
 root	App
 row	App@literal1	App	main	default
+
+== crates/hale-types/tests/claims.rs#c5a4dc98
+root	App
+row	App@literal1	App	main	default
+
+== crates/hale-types/tests/claims.rs#b87c5b98
+root	Host
+row	Host@literal1	Host	main	default
 
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main

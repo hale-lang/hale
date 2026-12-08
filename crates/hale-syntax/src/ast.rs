@@ -919,7 +919,8 @@ impl ClaimForm {
 impl ClaimSet {
     pub fn display(&self) -> String {
         match self {
-            ClaimSet::Group(i) => i.name.clone(),
+            // F.69 (GH #2223): an inline difference reads as written.
+            ClaimSet::Group(i) => inline_difference_display(&i.name),
             ClaimSet::Effects { name, .. } => {
                 format!("effects({})", name)
             }
@@ -4211,6 +4212,42 @@ pub const PROGRAM_GROUP: &str = "program";
 /// may touch.
 pub fn is_implicit_group_name(name: &str) -> bool {
     name == PROGRAM_GROUP || name.starts_with("std::") || imported_program_alias(name).is_some()
+}
+
+/// F.69 (GH #2223): the name the parser gives a difference written
+/// inline in a claim operand, `forbid reaches(program except { cli },
+/// …)`. The parser declares the group (a `GroupDecl` it appends to the
+/// program's items, told from an authored one by this name) and the
+/// operand names it; the name is the set's spelling under a prefix no
+/// identifier can carry (`@`), so two operands spelling one set name
+/// one group and no source can declare or write it. It is a group of
+/// its seed in every other way: an import mangles it as it mangles a
+/// declared group, so two seeds' same-spelled sets are two groups, and
+/// an imported one's `program` is its own seed's. The spelling comes
+/// back for a diagnostic through [`inline_difference_display`], from
+/// the name or from the import's demangled `alias::name`.
+pub fn inline_difference_name(base: &str, except: &[GroupMember]) -> String {
+    let ex: Vec<String> = except.iter().map(GroupMember::display).collect();
+    format!("{INLINE_DIFFERENCE_PREFIX}{base} except {{ {} }}", ex.join(", "))
+}
+
+/// The prefix an [`inline_difference_name`] carries.
+const INLINE_DIFFERENCE_PREFIX: &str = "except@";
+
+/// Whether `name` is one [`inline_difference_name`] made, as the parser
+/// left it (an import mangles it like any declaration's name).
+pub fn is_inline_difference_name(name: &str) -> bool {
+    name.starts_with(INLINE_DIFFERENCE_PREFIX)
+}
+
+/// The author's spelling of an inline difference, from its name or from
+/// the demangled `alias::name` of an imported one (`alias::program
+/// except { cli }`); any other name as it is.
+pub fn inline_difference_display(name: &str) -> String {
+    match name.find(INLINE_DIFFERENCE_PREFIX) {
+        Some(at) => format!("{}{}", &name[..at], &name[at + INLINE_DIFFERENCE_PREFIX.len()..]),
+        None => name.to_string(),
+    }
 }
 
 /// [`PROGRAM_GROUP`] as an imported application's law means it (GH

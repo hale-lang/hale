@@ -127,6 +127,7 @@ crates/hale-cli/tests/fixtures/xseed-claims/lib/delta/d.hl c288aee3f49c70ca
 crates/hale-cli/tests/fixtures/xseed-claims/lib/gamma/g.hl 0e15724545744a1a
 crates/hale-cli/tests/fixtures/xseed-cqrs/app/main.hl 0dcc2f399e4e2cc9
 crates/hale-cli/tests/fixtures/xseed-cqrs/lib/mat/m.hl bf060e593f77f631
+crates/hale-cli/tests/fixtures/xseed-difference/importer/main.hl 4a1c7009de73e787
 crates/hale-cli/tests/fixtures/xseed-effects/app/main.hl 8b94b1a0ee72fda4
 crates/hale-cli/tests/fixtures/xseed-effects/clean/main.hl 6fc9f88ddd6243e6
 crates/hale-cli/tests/fixtures/xseed-effects/lib/probe/p.hl 5e9112c34293558f
@@ -1935,7 +1936,9 @@ crates/hale-types/tests/claim_route_coverage.rs#4 339182a107ecd699
 crates/hale-types/tests/claims.rs#17 ac1a2e4bca7cbb9f
 crates/hale-types/tests/claims.rs#22 3e0f4c07ceeba1da
 crates/hale-types/tests/claims.rs#3 f4ba76eddb2d96a0
-crates/hale-types/tests/claims.rs#30 b69dc791251c6c39
+crates/hale-types/tests/claims.rs#32 b1e7c383d7515c93
+crates/hale-types/tests/claims.rs#33 b69dc791251c6c39
+crates/hale-types/tests/claims.rs#44 030556fee556e8f3
 crates/hale-types/tests/claims.rs#7 4a1a06feb78b1e1b
 crates/hale-types/tests/claims_bound_adapter.rs#0 9e8642f1abfb9685
 crates/hale-types/tests/claims_bound_adapter.rs#3 b86228676f94143a

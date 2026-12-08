@@ -9,6 +9,7 @@ open HaleCore
 theorem c_0 : claim_0.holds model_0 := check_sound claim_0 model_0 cert_0 (by decide +kernel)
 theorem c_1 : claim_1.holds model := check_sound claim_1 model cert_1 (by decide +kernel)
 theorem c_2 : claim_2.holds model := check_sound claim_2 model cert_2 (by decide +kernel)
+theorem c_3 : claim_3.holds model := check_sound claim_3 model cert_3 (by decide +kernel)
 
 /-- Every `group g = base except { … }` states the base's members less its exclusions. -/
 theorem groups_defined : groupDefsOk model = true := by decide +kernel

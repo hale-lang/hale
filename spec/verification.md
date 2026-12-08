@@ -201,7 +201,19 @@ main locus Org {
   effects(stdio)) avoiding cli` is refused as an overlap (a masked
   source drops roots), where `group server_path = program except {
   cli, main };` and `forbid reaches(server_path, effects(stdio))` say
-  what is meant.
+  what is meant. A difference may also be written where a claim form
+  takes a group operand (`forbid reaches(program except { cli, main },
+  effects(stdio))`, `require sealed(all wide except { narrow })`): the
+  parser declares it as a group of the program — one per distinct
+  spelling, under a name no source can write — and the operand names
+  it, so every later stage, the model's rows and the package's
+  `groupDefs` included, reads one group kind. An inline difference is
+  a group of the seed that wrote it in every other way: imported, its
+  name is mangled as any declaration's is, so two seeds' same-spelled
+  sets are two groups, and an imported application's `program except
+  { … }` starts from that application's declarations, as the declared
+  form does. Its diagnostics spell the set as written, an imported
+  one's under its alias (`app::program except { quiet }`).
 - **`forbid reaches(SRC, DST)`** — absence under closure: no path
   from any element of SRC to any element of DST. Evaluation is
   fn-grained: a locus member projects to all of its methods and

@@ -1,0 +1,25 @@
+import "lib/app" as app;
+
+// The importer declares a `base` and a `quiet` of its own, with nothing
+// noisy in them, and spells the application's inline set over its own
+// `program`. The imported `guarded = base except { quiet }` must still
+// read the application's `base`, and its `program except { quiet }` the
+// application's `program`, so `silent` and `silent_inline` are judged
+// over `{ app::noisy }` and refused here as they are there — while
+// `host_quiet`, the same spelling over this seed, holds.
+fn benign() { let n = 1; }
+fn quiet() { let n = 2; }
+
+group base = { benign, quiet };
+
+main locus Host {
+    params { a: app::App = app::App { }; }
+    claims {
+        host_quiet: forbid reaches(program except { quiet }, effects(stdio));
+    }
+}
+
+fn main() {
+    Host { };
+    benign();
+}

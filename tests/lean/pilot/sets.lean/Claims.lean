@@ -5,7 +5,7 @@ import HaleCore
 open HaleCore
 
 /-- `server_quiet` (law ordinal 0) -/
-def claim_0 : Claim := .forbidReachesEffects 4 [2] ⟨true, true⟩ [] none
+def claim_0 : Claim := .forbidReachesEffects 5 [2] ⟨true, true⟩ [] none
 
 /-- `audited` (law ordinal 1) -/
 def claim_1 : Claim := .requireEndpoint false 0 0
@@ -13,5 +13,8 @@ def claim_1 : Claim := .requireEndpoint false 0 0
 /-- `two_readers` (law ordinal 2) -/
 def claim_2 : Claim := .count false 0 .eq 2
 
+/-- `books_kept` (law ordinal 3) -/
+def claim_3 : Claim := .requireEndpoint false 2 0
+
 /-- Every claim this package proves, in law ordinal order. -/
-def claims : List Claim := [claim_0, claim_1, claim_2]
+def claims : List Claim := [claim_0, claim_1, claim_2, claim_3]

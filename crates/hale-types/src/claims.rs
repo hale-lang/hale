@@ -735,6 +735,19 @@ pub(crate) fn difference_program_base(
         .unwrap_or_else(|| PROGRAM_GROUP.to_string())
 }
 
+/// How a difference's diagnostics name it: an imported one by its author
+/// spelling under its alias (its row's name is the import's mangled
+/// one, unspeakable), an inline one (F.69, GH #2223) as the set was
+/// written, any other as declared.
+fn group_shown(name: &str, import_renames: &[(Vec<String>, String)]) -> String {
+    let spelled = import_renames
+        .iter()
+        .find(|(_, mangled)| mangled == name)
+        .map(|(segs, _)| segs.join("::"))
+        .unwrap_or_else(|| name.to_string());
+    hale_syntax::ast::inline_difference_display(&spelled)
+}
+
 /// Whether `g` is one of [`implicit_group_decls`]' rows rather than a
 /// group a program declared.
 fn is_implicit_decl(g: &GroupDecl) -> bool {
@@ -777,6 +790,14 @@ pub(crate) fn enumerate_clauses<'a>(
     ) {
         for item in items {
             match item {
+                // F.69 (GH #2223): a difference written inline is declared
+                // by the file that wrote it, and its name is its spelling,
+                // so two files of one seed spelling one set declare one
+                // group, not a duplicate; a seed's own spelling never meets
+                // another seed's, whose declarations the mangler renamed.
+                TopDecl::Group(g)
+                    if hale_syntax::ast::is_inline_difference_name(&g.name.name)
+                        && groups.iter().any(|h| h.name.name == g.name.name) => {}
                 TopDecl::Group(g) => groups.push(g),
                 TopDecl::Role(_) => {}
                 TopDecl::Claims(cb) => {
@@ -936,9 +957,12 @@ pub(crate) fn enumerate_clauses<'a>(
 /// identity digest is the normalized text of its clause forms, so
 /// rendering a form is part of deciding WHICH laws are adopted.
 fn render_form(f: &ClaimForm) -> String {
+    // F.69 (GH #2223): a group operand written as an inline difference
+    // reads as the author wrote it, never by its synthesized name.
+    let g = |i: &hale_syntax::ast::Ident| hale_syntax::ast::inline_difference_display(&i.name);
     match f {
         ClaimForm::RequireSealed { group } => {
-            format!("require sealed(all {})", group.name)
+            format!("require sealed(all {})", g(group))
         }
         ClaimForm::RequireAttributed { class_name } => {
             format!("require attributed(all {})", class_name.name)
@@ -950,13 +974,13 @@ fn render_form(f: &ClaimForm) -> String {
         }
         ClaimForm::RequireNoSilentLossGroup { group } => {
             hale_model::claim_form::require_no_silent_loss_group(
-                &group.name,
+                &g(group),
             )
         }
         ClaimForm::RequireSeparateDomains { left, right } => {
             hale_model::claim_form::require_separate_domains(
-                &left.name,
-                &right.name,
+                &g(left),
+                &g(right),
             )
         }
         ClaimForm::ForbidReaches {
@@ -982,7 +1006,7 @@ fn render_form(f: &ClaimForm) -> String {
                 s.push_str(&format!(" during {}", p.name));
             }
             if let Some(a) = avoiding {
-                s.push_str(&format!(" avoiding {}", a.name));
+                s.push_str(&format!(" avoiding {}", g(a)));
             }
             s
         }
@@ -999,8 +1023,8 @@ fn render_form(f: &ClaimForm) -> String {
                 .collect();
             format!(
                 "only edges {} -> {} {{ {} }}",
-                src.name,
-                dst.name,
+                g(src),
+                g(dst),
                 gs.join("; ")
             )
         }
@@ -1011,7 +1035,7 @@ fn render_form(f: &ClaimForm) -> String {
             ..
         } => format!(
             "bound {} <= {} on paths from {}",
-            class_name, limit, from.name
+            class_name, limit, g(from)
         ),
         ClaimForm::Require {
             publishers,
@@ -1020,12 +1044,12 @@ fn render_form(f: &ClaimForm) -> String {
         } => format!(
             "require {}(some {}, topic {})",
             if *publishers { "publishes" } else { "subscribes" },
-            group.name,
+            g(group),
             topic.display()
         ),
         ClaimForm::Cover { alias, group } => format!(
             "cover topic in seed({}): subscribed_by(some {})",
-            alias.name, group.name
+            alias.name, g(group)
         ),
         ClaimForm::RouteCoverage {
             topic,
@@ -1034,7 +1058,7 @@ fn render_form(f: &ClaimForm) -> String {
         } => hale_model::claim_form::route_coverage(
             &topic.display(),
             *range,
-            &group.name,
+            &g(group),
         ),
         ClaimForm::Count {
             publishers,
@@ -1467,7 +1491,12 @@ fn claims_report_inner(
     // union, judged for vacuity like any group.
     for g in differences {
         use hale_syntax::ast::GroupBase;
-        let gname = &g.name.name;
+        // The row is keyed by the name as declared (an import's mangled
+        // one); its diagnostics spell the group as the author did — an
+        // imported one under its alias, an inline one as the set was
+        // written.
+        let key = &g.name.name;
+        let gname = &group_shown(key, import_renames);
         let mut failed = false;
         let refuse = |span: hale_syntax::Span, msg: String, failed: &mut bool, diags: &mut Vec<Diag>| {
             diags.push(Diag::ty(span, msg));
@@ -1478,7 +1507,7 @@ fn claims_report_inner(
                 // An imported application's difference reads `program`
                 // as its own seed's declarations (GH #2217), never the
                 // importer's.
-                let program = difference_program_base(gname, import_renames, |n| groups.contains_key(n));
+                let program = difference_program_base(key, import_renames, |n| groups.contains_key(n));
                 match groups.get(&program).filter(|_| program != PROGRAM_GROUP) {
                     Some(rg) => Some((
                         PROGRAM_GROUP.to_string(),
@@ -1571,8 +1600,8 @@ fn claims_report_inner(
             }
         };
         let Some((base_name, base)) = base else {
-            group_selection.insert(gname.clone(), GroupSelection::SelectorFailed);
-            groups.entry(gname.clone()).or_insert(ResolvedGroup { may_be_empty: g.may_be_empty, ..Default::default() });
+            group_selection.insert(key.clone(), GroupSelection::SelectorFailed);
+            groups.entry(key.clone()).or_insert(ResolvedGroup { may_be_empty: g.may_be_empty, ..Default::default() });
             continue;
         };
         // What the exclusions remove, all of it a member of the base.
@@ -1751,7 +1780,7 @@ fn claims_report_inner(
                 ),
             ));
         }
-        let status = if duplicated.contains(gname) {
+        let status = if duplicated.contains(key) {
             // Declared twice: the NAME is refused, whichever declaration
             // resolved.
             GroupSelection::Refused
@@ -1766,8 +1795,8 @@ fn claims_report_inner(
         } else {
             GroupSelection::Resolved
         };
-        group_selection.insert(gname.clone(), status);
-        groups.entry(gname.clone()).or_insert(rg);
+        group_selection.insert(key.clone(), status);
+        groups.entry(key.clone()).or_insert(rg);
     }
 
     // Each operand naming a stdlib module: the module must exist, and

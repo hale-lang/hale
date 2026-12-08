@@ -11,14 +11,16 @@ open HaleCore
 def groups_0 : List GroupRow := [
   ⟨0, [0], [0]⟩, -- L_group_0 (auditors)
   ⟨1, [4], []⟩, -- L_group_1 (cli_commands)
-  ⟨2, [0, 2], [0, 2]⟩, -- L_group_2 (listeners)
-  ⟨3, [0, 1, 2, 3, 4, 5], [0, 1, 2, 3]⟩, -- L_group_3 (program)
-  ⟨4, [0, 1, 2, 5], [0, 1, 2, 3]⟩, -- L_group_4 (server_path)
+  ⟨2, [2], [2]⟩, -- L_group_2 (listeners except { Audit })
+  ⟨3, [0, 2], [0, 2]⟩, -- L_group_3 (listeners)
+  ⟨4, [0, 1, 2, 3, 4, 5], [0, 1, 2, 3]⟩, -- L_group_4 (program)
+  ⟨5, [0, 1, 2, 5], [0, 1, 2, 3]⟩, -- L_group_5 (server_path)
 ]
 
 def groupDefs_0 : List GroupDef := [
-  ⟨0, 2, [2], [2]⟩, -- L_group_0 (auditors) = L_group_2 (listeners) except …
-  ⟨4, 3, [3, 4], []⟩, -- L_group_4 (server_path) = L_group_3 (program) except …
+  ⟨0, 3, [2], [2]⟩, -- L_group_0 (auditors) = L_group_3 (listeners) except …
+  ⟨2, 3, [0], [0]⟩, -- L_group_2 (listeners except { Audit }) = L_group_3 (listeners) except …
+  ⟨5, 4, [3, 4], []⟩, -- L_group_5 (server_path) = L_group_4 (program) except …
 ]
 
 def publishersAt_0 : List EndpointRow := [

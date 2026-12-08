@@ -1,0 +1,26 @@
+// An application whose laws read set differences (F.69, GH #2223), one
+// declared and one written inline. Checked alone, `guarded = base
+// except { quiet }` is `{ noisy }`, and `noisy` prints, so `silent` is
+// violated; `program except { quiet }` holds `noisy` too, so
+// `silent_inline` is. Imported, each difference's base and exclusion
+// must still be THIS seed's: an importer declaring its own `base` or
+// `quiet`, or spelling the same inline set, must not answer them, or
+// the imported law would hold over a stranger's group.
+fn noisy() { println("noisy"); }
+fn quiet() { let n = 1; }
+
+group base = { noisy, quiet };
+group guarded = base except { quiet };
+
+main locus App {
+    claims {
+        silent: forbid reaches(guarded, effects(stdio));
+        silent_inline: forbid reaches(program except { quiet }, effects(stdio));
+    }
+}
+
+fn main() {
+    App { };
+    noisy();
+    quiet();
+}

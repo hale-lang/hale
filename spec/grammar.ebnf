@@ -122,7 +122,13 @@ group_decl        = "group" , IDENTIFIER , "=" , group_set ,
    leaves nothing is the vacuity error unless `may_be_empty`. `except`
    is a contextual keyword. *)
 group_set         = group_members
-                  | ( "program" | IDENTIFIER ) , "except" , group_members ;
+                  | group_difference ;
+group_difference  = ( "program" | IDENTIFIER ) , "except" , group_members ;
+(* A difference may also stand where a claim form takes a group
+   operand — `forbid reaches(program except { cli }, …)`, `require
+   sealed(all wide except { narrow })` — in which case the parser
+   declares it as a group of the program and the operand names it.
+   Every group operand of a claim form is `IDENTIFIER | group_difference`. *)
 group_members     = "{" , [ group_member , { "," , group_member } , [ "," ] ] , "}" ;
 group_member      = IDENTIFIER , { "::" , IDENTIFIER } , [ "::" , "*" ]
                   | "role" , IDENTIFIER ;

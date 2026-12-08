@@ -2532,7 +2532,9 @@ pub fn derive_application_model_over(
         // alias its seed arrived under qualifies it.
         let display = match hale_syntax::ast::imported_program_alias(n) {
             Some(alias) => format!("{alias}::{}", hale_syntax::ast::PROGRAM_GROUP),
-            None => name(n),
+            // F.69 (GH #2223): an inline difference reads as the author
+            // wrote it, an imported one under its alias.
+            None => hale_syntax::ast::inline_difference_display(&name(n)),
         };
         // F.69 (GH #2223): a difference names its base, when the model
         // may state it.

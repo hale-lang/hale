@@ -1202,6 +1202,13 @@ pub fn resolve_imports(
         // theirs — mangle it with the shared map, and move its items
         // into the merged program; stash sources. The second parse of
         // tokens that already parsed cannot fail.
+        // F.69 (GH #2223): a difference written inline is declared by
+        // every file that spells it, under its spelling, so two files of
+        // one seed spelling one set declare one group. The later file's
+        // declaration goes before the file is mangled: the seed's renames
+        // are by name, and would send both to one mangled name, the
+        // duplicate an author's two declarations are.
+        let mut inline_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         for mut pf in parsed_files {
             // The one thing the load's table adds is its size: a class
             // past the effect mask's capacity is refused here, where the
@@ -1211,7 +1218,17 @@ pub fn resolve_imports(
                 None => crate::parse_cache::parse_file(src, &pf.canon, &pf.source, pf.base, effects),
             };
             pf.program = match reparsed {
-                Ok(p) => p,
+                Ok(mut p) => {
+                    p.items.retain(|item| match item {
+                        hale_syntax::ast::TopDecl::Group(g)
+                            if hale_syntax::ast::is_inline_difference_name(&g.name.name) =>
+                        {
+                            inline_seen.insert(g.name.name.clone())
+                        }
+                        _ => true,
+                    });
+                    p
+                }
                 Err(diags) => {
                     for d in diags {
                         errors.push(ImportDiag::Located {

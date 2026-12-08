@@ -561,17 +561,18 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     // `sets.hl` (F.69, GH #2223): two groups declared as differences —
     // `program except { … }` and `listeners except { Ledger }` — each a
     // `groupDefs` row the package holds to its definition
-    // (`groups_defined`) before the three claims over them are read.
+    // (`groups_defined`) before the claims over them are read; a third is
+    // written inline in `books_kept`'s operand.
     let dir = scratch("sets");
     let pkg = dir.join("pkg");
     let (code, out, err) = run(&["verify", "sets.hl", "--lean", pkg.to_str().unwrap()], &pilot());
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
-    assert!(out.contains("3 theorem(s)"), "{out}");
+    assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
     assert_eq!(m["schema"], 4);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for c in ["server_quiet", "audited", "two_readers"] {
+    for c in ["server_quiet", "audited", "two_readers", "books_kept"] {
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
@@ -579,9 +580,13 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     // Two differences stated, with their bases: `server_path` from
     // `program`, `auditors` from `listeners`.
     assert!(model.contains("def groupDefs_0 : List GroupDef := ["), "{model}");
-    assert_eq!(model.matches("except …").count(), 2, "{model}");
+    // Three: two declared, one written inline in `books_kept`'s operand,
+    // whose row reads as the author wrote it.
+    assert_eq!(model.matches("except …").count(), 3, "{model}");
     assert!(model.contains("(server_path) = ") && model.contains("(program) except"), "{model}");
     assert!(model.contains("(auditors) = ") && model.contains("(listeners) except"), "{model}");
+    assert!(model.contains("(listeners except { Audit }) = "), "{model}");
+    assert!(!model.contains("except@"), "the synthesized name never shows:\n{model}");
     assert!(proofs.contains("theorem groups_defined : groupDefsOk model = true := by decide +kernel"), "{proofs}");
     // The committed package is a fresh emission, and the gate agrees.
     let fresh = files_of(&pkg);
@@ -593,7 +598,7 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
         let started = std::time::Instant::now();
         let (code, out, err) = run(&["verify", "sets.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
         assert_eq!(code, 0, "Lean refused the sets package:\n{out}\n{err}");
-        assert!(out.contains("Lean checked 3 theorem(s)"), "{out}");
+        assert!(out.contains("Lean checked 4 theorem(s)"), "{out}");
         eprintln!("lake build of the sets pilot took {:.1} s", started.elapsed().as_secs_f64());
     } else {
         eprintln!("skipped the Lean half: `lake` is not installed");

@@ -54,6 +54,9 @@ main locus Sets {
         // The difference over a named base is a group like any other.
         audited: require subscribes(some auditors, topic Orders);
         two_readers: count subscribers(topic Orders) == 2;
+        // The same difference written where the operand goes: the parser
+        // declares the group, and the package proves the subtraction.
+        books_kept: require subscribes(some listeners except { Audit }, topic Orders);
     }
 }
 

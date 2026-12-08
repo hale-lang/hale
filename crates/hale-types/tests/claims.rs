@@ -1182,6 +1182,66 @@ main locus App {
 fn main() { App { }; noisy(); quiet(); }
 "#;
 
+/// Two files of one seed spelling the same inline difference declare one
+/// group: a constitution in one file and the main locus in another each
+/// forbid `program except { quiet }` reaching stdio, and both laws are
+/// judged against the one row (a second file's spelling was refused as
+/// "declared more than once").
+#[test]
+fn one_inline_spelling_across_two_files_of_a_seed_is_one_group() {
+    const LAW: &str = r#"
+constitution Quiet {
+    hush: forbid reaches(program except { quiet }, effects(stdio));
+}
+"#;
+    const MAIN: &str = r#"
+fn quiet() { println("the one allowed to speak"); }
+fn silent() { let n = 1; }
+main locus App {
+    claims {
+        adopt Quiet;
+        hush_here: forbid reaches(program except { quiet }, effects(stdio));
+    }
+}
+fn main() { App { }; silent(); }
+"#;
+    let root = seeds_on_disk("two-files", &[("law.hl", LAW), ("main.hl", MAIN)]);
+    let (ds, model) = check_dir(&root);
+    assert!(
+        !ds.iter().any(|m| m.contains("declared more than once")),
+        "one spelling in two files is one declaration: {ds:?}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("violated")), "both laws hold (quiet is the only speaker): {ds:?}");
+    let rows: Vec<_> = model.entities.groups.iter().filter(|r| r.name.contains("except")).collect();
+    assert_eq!(rows.len(), 1, "one row for the spelling: {:?}", rows.iter().map(|r| &r.name).collect::<Vec<_>>());
+    // and a violation in either file is judged against that row
+    let loud = MAIN.replace("fn silent() { let n = 1; }", "fn silent() { println(\"loud\"); }");
+    let root = seeds_on_disk("two-files-loud", &[("law.hl", LAW), ("main.hl", &loud)]);
+    let (ds, _) = check_dir(&root);
+    let violated: Vec<_> = ds.iter().filter(|m| m.contains("violated")).collect();
+    assert_eq!(violated.len(), 2, "both laws, the adopted and the local, are violated by `silent`: {ds:?}");
+    // and a host importing the seed sees one group too: the import mangles
+    // both synthesized declarations to one name, still told from a
+    // declared group's by the spelling's mark
+    const HOST: &str = r#"
+import "../lib" as libseed;
+fn main() { let n = 1; }
+"#;
+    let root = seeds_on_disk("two-files-host", &[("lib/law.hl", LAW), ("lib/main.hl", MAIN), ("host/main.hl", HOST)]);
+    let (ds, model) = check_dir(&root.join("host"));
+    assert!(
+        !ds.iter().any(|m| m.contains("declared more than once")),
+        "imported, one spelling in two files is still one declaration: {ds:?}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("violated")), "the imported laws hold through the host: {ds:?}");
+    let rows: Vec<_> = model.entities.groups.iter().filter(|r| r.name.contains("except")).collect();
+    assert_eq!(rows.len(), 1, "one row for the imported spelling: {:?}", rows.iter().map(|r| &r.name).collect::<Vec<_>>());
+    let root = seeds_on_disk("two-files-host-loud", &[("lib/law.hl", LAW), ("lib/main.hl", &loud), ("host/main.hl", HOST)]);
+    let (ds, _) = check_dir(&root.join("host"));
+    let violated: Vec<_> = ds.iter().filter(|m| m.contains("violated")).collect();
+    assert_eq!(violated.len(), 2, "both imported laws are violated through the host: {ds:?}");
+}
+
 /// An importer of [`DIFFERENCE_APP`] that declares a `base` of its own,
 /// over a `benign` that reaches nothing, and a `quiet` of its own.
 const DIFFERENCE_IMPORTER: &str = r#"
@@ -1561,4 +1621,170 @@ fn only_edges_reads_a_difference_s_destination_after_its_exclusions() {
             && m.contains("`Inbox::receive`")),
         "{ds:?}"
     );
+}
+
+// ===================== inline differences (F.69, GH #2223) =========
+
+/// The difference written where the operand goes: the parser declares
+/// the group and the operand names it, so the law reads the same as the
+/// declared form — and bites the same way.
+const INLINE: &str = r#"
+    fn print_token() { println("token"); }
+    fn serve() { SERVE }
+    group cli_commands = { print_token };
+    main locus App {
+        claims {
+            quiet: forbid reaches(program except { cli_commands, main }, effects(stdio));
+        }
+    }
+    fn main() { App { }; serve(); print_token(); }
+"#;
+
+#[test]
+fn an_inline_difference_reads_as_the_declared_one() {
+    let ds = diags(&INLINE.replace("SERVE", "let n = 1;"));
+    assert!(
+        !ds.iter().any(|m| m.contains("violated") || m.contains("overlaps") || m.contains("except@")),
+        "an inline `program except {{ … }}` holds and never leaks its name: {:?}",
+        ds
+    );
+    let ds = diags(&INLINE.replace("SERVE", "println(\"serving\");"));
+    let hit = ds
+        .iter()
+        .find(|m| m.contains("claim `quiet` violated"))
+        .unwrap_or_else(|| panic!("a kept member's print must violate: {:?}", ds));
+    assert!(hit.contains("serve"), "the witness names the kept member: {hit}");
+    assert!(
+        hit.contains("`program except { cli_commands, main }` reaches"),
+        "the violation spells the set as written: {hit}"
+    );
+}
+
+/// An inline exclusion the base lacks is refused at the operand, with the
+/// set spelled as written.
+#[test]
+fn an_inline_exclusion_the_base_lacks_is_refused_as_written() {
+    let src = r#"
+        fn serve() { let n = 1; }
+        fn other() { let n = 2; }
+        group narrow = { serve };
+        main locus App {
+            claims {
+                odd: require sealed(all narrow except { other });
+            }
+        }
+        fn main() { App { }; serve(); other(); }
+    "#;
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|m| m.contains("narrow except { other }") && m.contains("never a no-op")),
+        "the refusal spells the inline set as written: {:?}",
+        ds
+    );
+    assert!(!ds.iter().any(|m| m.contains("except@")), "the synthesized name never shows: {:?}", ds);
+}
+
+/// `hale check`'s diagnostics and the model of one source file.
+fn check_src(src: &str) -> (Vec<String>, hale_model::ApplicationModel) {
+    let snap = entries::load_files(&[("main.hl", src)], hale_frontend::snapshot::Config::check(true, false));
+    let ds = entries::checked(&snap).into_iter().map(|d| d.message).collect();
+    (ds, entries::model_of(&snap, &[]))
+}
+
+/// Two operands spelling one set name one group: the model states one
+/// row for it, displayed as written and based on `program`, and both
+/// laws read it — one bites on the kept `serve`, the other holds. The
+/// row's name is the parser's, which no source can write, so a declared
+/// group cannot collide with it.
+#[test]
+fn two_operands_spelling_one_inline_set_name_one_group() {
+    let src = r#"
+        effect money;
+        fn print_token() { println("token"); }
+        fn serve() { println("serving"); }
+        group cli_commands = { print_token };
+        main locus App {
+            claims {
+                quiet: forbid reaches(program except { cli_commands }, effects(stdio));
+                confined: forbid reaches(program except { cli_commands }, effects(money));
+            }
+        }
+        fn main() { App { }; serve(); print_token(); }
+    "#;
+    let (ds, model) = check_src(src);
+    assert!(
+        ds.iter().any(|m| m.contains("claim `quiet` violated: `program except { cli_commands }` reaches")
+            && m.contains("serve")),
+        "{ds:?}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("confined") || m.contains("except@")), "{ds:?}");
+    assert_eq!(model.validate(), Ok(()));
+    let groups = &model.entities.groups;
+    let inline: Vec<_> = groups.iter().filter(|g| g.display == "program except { cli_commands }").collect();
+    assert_eq!(inline.len(), 1, "one row for one spelling: {groups:?}");
+    assert!(groups.iter().all(|g| !g.display.contains("except@")), "{groups:?}");
+    let base = &groups[inline[0].base.expect("an inline difference states its base").index()];
+    assert_eq!(base.name, "program", "{groups:?}");
+}
+
+/// An application whose law reads an inline difference over its own
+/// `program`: `noisy` prints, so `silent` is violated.
+const INLINE_APP: &str = r#"
+fn noisy() { println("x"); }
+fn quiet() { let n = 1; }
+main locus App {
+    claims { silent: forbid reaches(program except { quiet }, effects(stdio)); }
+}
+fn main() { App { }; noisy(); quiet(); }
+"#;
+
+/// An importer of [`INLINE_APP`] whose own law spells the same set over
+/// its own `program`, which prints nothing.
+const INLINE_IMPORTER: &str = r#"
+import "../app" as app;
+fn benign() { let n = 1; }
+fn quiet() { let n = 2; }
+main locus Host {
+    claims { host_quiet: forbid reaches(program except { quiet }, effects(stdio)); }
+}
+fn main() { Host { }; benign(); quiet(); }
+"#;
+
+/// An inline difference is a group of the seed that wrote it, as a
+/// declared one is: imported, its name is mangled like any declaration's,
+/// so the importer's same-spelled set is another group over the
+/// importer's `program`, and the application's `program` stays its own.
+/// The application's law is violated through the importer as it is
+/// alone; the importer's holds; the model states both rows, each over its
+/// own base, each displayed as written (the imported one under its
+/// alias).
+#[test]
+fn an_imported_inline_difference_is_its_seed_s_own() {
+    let root = seeds_on_disk("inline", &[("app/app.hl", INLINE_APP), ("importer/main.hl", INLINE_IMPORTER)]);
+    let (ds, _) = check_dir(&root.join("app"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `silent` violated") && m.contains("noisy")),
+        "checked directly, the application violates: {ds:?}"
+    );
+    let (ds, model) = check_dir(&root.join("importer"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `app::silent` violated") && m.contains("noisy")),
+        "checked through an importer, it violates the same way: {ds:?}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("host_quiet")), "the importer's own set prints nothing: {ds:?}");
+    assert!(!ds.iter().any(|m| m.contains("except@") || m.contains("__lib_")), "{ds:?}");
+    assert_eq!(model.validate(), Ok(()));
+    let groups = &model.entities.groups;
+    let row = |display: &str| {
+        groups
+            .iter()
+            .find(|g| g.display == display)
+            .unwrap_or_else(|| panic!("no group displayed `{display}`: {groups:?}"))
+    };
+    let own = row("program except { quiet }");
+    let imported = row("app::program except { quiet }");
+    assert_ne!(own.name, imported.name, "{groups:?}");
+    assert_eq!(groups[own.base.unwrap().index()].name, "program", "{groups:?}");
+    assert_eq!(groups[imported.base.unwrap().index()].name, "program@app", "{groups:?}");
+    let _ = std::fs::remove_dir_all(&root);
 }
