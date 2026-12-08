@@ -328,9 +328,10 @@ type Render {
 // (the environment interpolated), else uninterpolated, so a variable only
 // the apply hands (`${X:?}`) does not leave the services unlabelled.
 fn render_labels(render: Render, organism: String) -> String {
-    // under the profiles it is applied with, so each service that runs is
-    // labelled
-    let base = profiles_env(render.profiles) + "docker\ncompose\n" + compose_args(render, "\n")
+    // with the environment it is applied with (`render_wrap`: its profiles,
+    // so each service that runs is labelled; the roles and host facts it is
+    // handed, so a variable its files require of them, `${X:?}`, is there)
+    let base = render_wrap(render) + "docker\ncompose\n" + compose_args(render, "\n")
         + "\nconfig\n--format\njson";
     let mut read = run_tool(base);
     if read.code != 0 { read = run_tool(base + "\n--no-interpolate"); }

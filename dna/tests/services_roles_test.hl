@@ -45,14 +45,25 @@ fn main() {
         "the stand-in server runs: " + started.stderr,
     );
     // the organism's services: one on the project's default network, one
-    // on a network its file names, each saying what it was handed
+    // on a network its file names, each saying what it was handed; `inner`
+    // publishes a port (a free one, never invented) on the listen address a
+    // project on the habitat's own machine is handed, and requires it
+    let inner_port = to_string(dna::free_port(1));
     std::io::fs::write_file(
         scratch + "/compose.yaml",
         "services:\n  client:\n    image: " + dna::TEST_BUSYBOX
             + "\n    command: [\"sleep\", \"3600\"]\n    environment:\n      SEEN_DSN: \"${HALE_DNA_DATABASE_DSN:-unset}\"\n    volumes:\n      - \"${HALE_VAULT_DIR:-./no-vault}:/vault:ro\"\n  inner:\n    image: "
             + dna::TEST_BUSYBOX
-            + "\n    command: [\"sleep\", \"3600\"]\n    networks: [backend]\nnetworks:\n  backend: {}\n",
+            + "\n    command: [\"sleep\", \"3600\"]\n    networks: [backend]\n    ports:\n      - \"${HALE_DNA_HOST_LISTEN:?listen address required}:"
+            + inner_port + ":8080\"\nnetworks:\n  backend: {}\n",
     ) or discard;
+    // `inner` publishes a port on the listen address the habitat hands a
+    // project on its own machine (`own_host_facts`), and requires it: the
+    // override is read with the same environment the apply hands, so the
+    // file is read whole and `inner` joins the roles network too (an
+    // override read without the facts was empty, and left every service
+    // off the network its roles are reached on)
+    let host = "HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='127.0.0.1' ";
     // the role's vault entry, in the vault the habitat copies from
     let entry = "postgres-heart_5e5e" + pid;
     std::io::fs::write_file(std::secret::vault_local_dir() + "/" + entry, "the-password")
@@ -71,6 +82,7 @@ fn main() {
             dir: scratch,
             files: "compose.yaml",
             vault: scratch + "/reader",
+            host: host,
         },
         roles,
     );
@@ -96,6 +108,12 @@ fn main() {
     );
     let applied = dna::ComposeProvider { }.apply("local", r);
     std::test::assert(applied.ok, "the services come up: " + applied.why);
+    std::test::assert(
+        std::str::contains(applied.published, "\"service\": \"inner\"")
+            && std::str::contains(applied.published, "\"port\": \"" + inner_port + "\"")
+            && std::str::contains(applied.published, "\"bind\": \"127.0.0.1\""),
+        "and `inner` published on the listen address it was handed: " + applied.published,
+    );
     let in_service = "sh\n-c\nid=$(docker ps -q --filter label=com.docker.compose.project=$1 --filter label=com.docker.compose.service=$2 | head -n 1); docker exec \"$id\" sh -c \"$3\"\nsh\n"
         + project + "\n";
     let reached = dna::run_tool(in_service + "client\necho | nc -w 5 hale-database 8080");

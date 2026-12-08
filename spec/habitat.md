@@ -492,7 +492,12 @@ host is handed its host's (`HALE_DNA_HOST_NAME`, the declared name;
 `HALE_DNA_HOST_LISTEN`, the address it resolves to there), so what they
 publish on it reaches the habitat's other hosts (voice's `api`, which its
 nodes dial) and is linked at the declared name; under a local habitat they
-are handed neither, and bind the loopback.
+are handed neither, and bind the loopback. The facts are in the
+environment the services' override is read with as well, so a file that
+requires one (`${HALE_DNA_HOST_LISTEN:?}`) is read whole. A declared name
+that resolves to no IPv4 address on the habitat's machine refuses the
+apply, saying so, as an `ssh` host's does: never a project left to its
+loopback and an address no other host reaches.
 Its memory, nerves and senses' store are brought up there by its birth,
 which derives their addresses from there, so its record is born in the
 memory there. Its own services (a `compose.yaml` at its root) are an

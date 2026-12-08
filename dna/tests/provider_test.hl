@@ -273,15 +273,35 @@ fn main() {
     std::test::assert_eq_str(dna::own_host_facts_of("localhost"), "", "by name either");
     std::test::assert_eq_str(
         dna::own_host_facts_of("localhost.invalid"),
-        "HALE_DNA_HOST_NAME='localhost.invalid' ",
-        "a declared name that resolves to nothing here: the name alone, no listen address",
+        "",
+        "a declared name that resolves to nothing here hands no facts (the apply is refused instead)",
+    );
+    std::test::assert(
+        std::str::contains(
+            dna::own_host_unresolved_of("localhost.invalid"),
+            "localhost.invalid resolves to no IPv4 address there",
+        ),
+        "and why: " + dna::own_host_unresolved_of("localhost.invalid"),
+    );
+    std::test::assert_eq_str(
+        dna::own_host_unresolved_of(""),
+        "",
+        "a local habitat is never refused",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_unresolved_of("127.0.0.1"),
+        "",
+        "nor one on its loopback",
     );
     std::test::assert_eq_str(
         dna::render_exports(
-            dna::Render { project: "p", host: dna::own_host_facts_of("localhost.invalid") },
+            dna::Render {
+                project: "p",
+                host: "HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='192.0.2.7' ",
+            },
         ),
-        "export HALE_DNA_HOST_NAME='localhost.invalid' && ",
-        "and the render exports them to compose",
+        "export HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='192.0.2.7' && ",
+        "the render exports the facts to compose",
     );
     let told = dna::run_tool(
         dna::render_wrap(dna::Render { project: "p", profiles: "database,broker" })
