@@ -360,10 +360,21 @@ fn own_host_facts_with(declared: String, listen: String) -> String {
     return "HALE_DNA_HOST_NAME='" + declared + "' HALE_DNA_HOST_LISTEN='" + listen + "' ";
 }
 
-// The address the habitat's declared name resolves to here, "" under a
-// local habitat or when it resolves to none.
+// The address a project on the habitat's own machine is told to bind,
+// under a habitat on another machine: the one the habitat's own listeners
+// bind (`HALE_DNA_HABITAT_LISTEN`, handed the body by `up --host`: the
+// address the name resolves to on a Linux machine; every interface on
+// macOS, whose docker runs in a VM that cannot bind one of the machine's
+// addresses and publishes what binds every interface on them all), else
+// what the declared name resolves to here. "" under a local habitat, or
+// when nothing is handed and the name resolves to none.
 fn own_host_listen(declared: String) -> String {
+    return own_host_listen_with(declared, std::str::trim(env_or_empty("HALE_DNA_HABITAT_LISTEN")));
+}
+
+fn own_host_listen_with(declared: String, handed: String) -> String {
     if declared_is_local(declared) { return ""; }
+    if len(handed) > 0 && !declared_is_local(handed) { return handed; }
     return host_listen_address(declared);
 }
 

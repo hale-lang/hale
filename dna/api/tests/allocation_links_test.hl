@@ -73,6 +73,14 @@ fn main() {
         "[{\"service\": \"api\", \"url\": \"http://rack-a.lan:8080\", \"note\": \"\"}, {\"service\": \"admin\", \"url\": \"\", \"note\": \"loopback only on local\"}]",
         "bound to the address the declared name resolves to: linked at the name",
     );
+    // on macOS the habitat's machine tells its projects to bind every
+    // interface (its docker publishes on them all): linked at the name too
+    let every = "[{\"service\": \"api\", \"port\": \"8080\", \"bind\": \"0.0.0.0\"}]";
+    std::test::assert_eq_str(
+        api::allocation_links_at(every, "local", true, "127.0.0.1", "0.0.0.0", true, "rack-a.lan"),
+        "[{\"service\": \"api\", \"url\": \"http://rack-a.lan:8080\", \"note\": \"\"}]",
+        "bound to every interface on the habitat's machine: linked at the declared name",
+    );
     // under a local habitat nothing is told to bind an address, and a port
     // bound to one links at it as before
     std::test::assert_eq_str(

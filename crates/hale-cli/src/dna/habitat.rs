@@ -3584,7 +3584,12 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     services_block.push_str(&net_or_hosts);
     services_block.push_str(&format!("    working_dir: \"{g}\"\n"));
     services_block.push_str(&env_file_spec);
-    let body_env = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_COMPOSE: \"off\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n{loopback}{forwarded_env}");
+    // the body is told the address the habitat's own listeners bind as
+    // well (`HALE_DNA_HABITAT_LISTEN`): what a project it places on this
+    // machine is told to bind under a habitat on another machine
+    // (`dna::own_host_listen`) — every interface here on macOS, whose docker
+    // cannot bind one of the machine's addresses
+    let body_env = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_COMPOSE: \"off\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n      HALE_DNA_HABITAT_LISTEN: \"{declared}\"\n{loopback}{forwarded_env}");
     services_block.push_str("    environment:\n");
     services_block.push_str(&body_env);
     // The body drains onto the habitat's own memory and nerves (its lease
