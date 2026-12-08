@@ -486,7 +486,13 @@ habitat's machine). Through a pointer the graft runs on the habitat's
 machine, so with no `--host` its services go there, as `--host <the
 habitat's machine>` places them, never on the machine the person types on
 (which `--host local` names there). A graft never leaves an organism's
-services unplaced.
+services unplaced. Under a habitat on another machine, services placed on
+its own machine are handed that machine's facts as a project on an `ssh`
+host is handed its host's (`HALE_DNA_HOST_NAME`, the declared name;
+`HALE_DNA_HOST_LISTEN`, the address it resolves to there), so what they
+publish on it reaches the habitat's other hosts (voice's `api`, which its
+nodes dial) and is linked at the declared name; under a local habitat they
+are handed neither, and bind the loopback.
 Its memory, nerves and senses' store are brought up there by its birth,
 which derives their addresses from there, so its record is born in the
 memory there. Its own services (a `compose.yaml` at its root) are an
@@ -523,7 +529,9 @@ this machine at `127.0.0.1`, or at the address it is bound to, under a
 local habitat; under a habitat on another machine, the head's own machine
 (its `local` host, or a host whose address resolves to the loopback there)
 is reached at the habitat's declared address: a port bound to every
-interface links there, one bound to the loopback gets the note. The
+interface, or to the address the declared name resolves to there (what
+its projects are told to bind), links there, one bound to the loopback
+gets the note. The
 operator face lists them under the organism's
 allocation, a link where there is a `url` and the note where there is
 none: voice's `api`, whose `/` is its console, among them. Every allocation names its
@@ -2700,7 +2708,7 @@ compose file. On this machine neither is set.
 
 | Variable | Value |
 |---|---|
-| `HALE_DNA_HOST_NAME` | the host's name, as it was added (`hale habitat host add <name>`) and as the LAN's DNS resolves it |
+| `HALE_DNA_HOST_NAME` | the host's name, as it was added (`hale habitat host add <name>`) and as the LAN's DNS resolves it; on the habitat's own machine under a habitat on another machine, the declared name (`up --host <name>`), and under a local habitat neither this nor the next is handed |
 | `HALE_DNA_HOST_LISTEN` | the host's listen address: the first IPv4 address its name resolves to on the habitat's machine, through the toolchain's own resolver (`hale habitat resolve <name>`), which the LAN reaches it at; an apply on a host whose name resolves to none is refused, saying so |
 
 An organism's own services, applied here or on an `ssh` host, are also

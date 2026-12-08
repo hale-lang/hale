@@ -308,6 +308,12 @@ type Render {
     // (`--reuse`), handed them as shell assignment words (`services_roles`:
     // `HALE_DNA_DATABASE_DSN`, `HALE_DNA_BROKER_*`); "" for none
     handover: String = "";
+    // the facts of the host an organism's own services run on, as shell
+    // assignment words (`host_facts`: `HALE_DNA_HOST_NAME`,
+    // `HALE_DNA_HOST_LISTEN`), for the habitat's own machine under a habitat
+    // on another machine (`own_host_facts`); "" for none (an `ssh` host is
+    // handed its own by its provider)
+    host: String = "";
     // the network its services reach the habitat's servers for those roles
     // on (`roles_network`), "" for none: each service joins it, and the
     // servers are joined to it under the roles' aliases

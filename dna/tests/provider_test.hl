@@ -257,6 +257,32 @@ fn main() {
         "COMPOSE_PROFILES='none' HALE_DNA_HABITAT_NAME='home' ",
         "on an ssh host, on compose's command line",
     );
+    // the habitat's own machine, under a habitat on another machine, hands
+    // a project its declared name and the address it resolves to there, as
+    // an ssh host hands its own; a local habitat hands neither
+    std::test::assert_eq_str(
+        dna::own_host_facts_of(""),
+        "",
+        "a local habitat declares no address: no facts",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_facts_of("127.0.0.1"),
+        "",
+        "nor one declaring the loopback",
+    );
+    std::test::assert_eq_str(dna::own_host_facts_of("localhost"), "", "by name either");
+    std::test::assert_eq_str(
+        dna::own_host_facts_of("localhost.invalid"),
+        "HALE_DNA_HOST_NAME='localhost.invalid' ",
+        "a declared name that resolves to nothing here: the name alone, no listen address",
+    );
+    std::test::assert_eq_str(
+        dna::render_exports(
+            dna::Render { project: "p", host: dna::own_host_facts_of("localhost.invalid") },
+        ),
+        "export HALE_DNA_HOST_NAME='localhost.invalid' && ",
+        "and the render exports them to compose",
+    );
     let told = dna::run_tool(
         dna::render_wrap(dna::Render { project: "p", profiles: "database,broker" })
             + "sh\n-c\nprintf '%s|' \"$COMPOSE_PROFILES\"",

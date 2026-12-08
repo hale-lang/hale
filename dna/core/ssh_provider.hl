@@ -336,6 +336,29 @@ fn host_facts(h: Host) -> String {
         + (if len(listen) > 0 { "HALE_DNA_HOST_LISTEN='" + listen + "' " } else { "" });
 }
 
+// The same two facts for a project on the habitat's own machine, under a
+// habitat on another machine (`hale habitat up --host <name>`, which
+// declares `<name>`: `HALE_DNA_HABITAT_ADDRESS`): the declared name and the
+// address it resolves to there, so a service the project publishes is
+// reachable from every other host of the habitat (voice's `api`, which its
+// nodes on other hosts dial) and is linked at the declared name. "" under
+// a local habitat (no declared address, or the loopback): there the project
+// is handed neither, and binds the loopback as it always did.
+fn own_host_facts() -> String {
+    return own_host_facts_of(declared_address());
+}
+
+fn own_host_facts_of(declared: String) -> String {
+    if len(declared) == 0
+        || declared == "localhost"
+        || declared == "::1"
+        || std::str::starts_with(declared, "127.")
+    {
+        return "";
+    }
+    return host_facts(Host { name: declared, address: declared });
+}
+
 // The first IPv4 address `name` resolves to here, "" for none: the
 // toolchain's own resolver (`hale habitat resolve`, the platform's
 // getaddrinfo), never an external tool that a machine may not have.

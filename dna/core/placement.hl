@@ -797,7 +797,11 @@ fn apply_one(
             // the heart roles the habitat provides them, on a network of
             // their own joined to the habitat's servers before they come up
             let roles = services_roles(render.dir, std::json::find_string_field(body, "organism"));
-            let r = with_services_roles(render, roles);
+            let mut r = with_services_roles(render, roles);
+            // under a habitat on another machine the project is told that
+            // machine's name and address, as a project on an `ssh` host is
+            // told its host's, so what it publishes reaches the other hosts
+            r.host = own_host_facts();
             let joined = join_roles_network(
                 if len(roles.servers) > 0 { r.roles } else { "" },
                 r.project,
