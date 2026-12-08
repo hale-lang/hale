@@ -106,6 +106,19 @@ fn main() {
         "",
         "and joining again does nothing more",
     );
+    // with no role reused, the render's own override (read with the facts
+    // it is told, `services_render_on`) still labels and keeps running a
+    // service whose file requires the listen address
+    let alone = dna::services_render_on(
+        "{\"organism\": \"x\", \"project\": \"" + project + "-alone\", \"render_dir\": \"" + scratch
+            + "\", \"render_files\": \"compose.yaml\"}",
+        host,
+    );
+    std::test::assert(
+        std::str::contains(alone.labels, "inner:") && std::str::contains(alone.labels, "restart: "),
+        "a render told the facts labels a service that requires them, with no role reused: "
+            + alone.labels,
+    );
     let applied = dna::ComposeProvider { }.apply("local", r);
     std::test::assert(applied.ok, "the services come up: " + applied.why);
     std::test::assert(

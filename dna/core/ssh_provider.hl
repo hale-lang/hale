@@ -348,24 +348,34 @@ fn host_facts(h: Host) -> String {
 // (`own_host_unresolved`), as an ssh host's is, never made with the name
 // alone, which would let a project fall back to its loopback and publish
 // an address no other host reaches.
-fn own_host_facts() -> String {
-    return own_host_facts_of(declared_address());
+// The name is resolved once, by the apply, before anything is taken down
+// (`own_host_listen`), and the address carried into the facts and the
+// refusal alike (`own_host_facts_with`, `own_host_unresolved_with`).
+fn own_host_facts_of(declared: String) -> String {
+    return own_host_facts_with(declared, own_host_listen(declared));
 }
 
-fn own_host_facts_of(declared: String) -> String {
-    if declared_is_local(declared) || len(host_listen_address(declared)) == 0 { return ""; }
-    return host_facts(Host { name: declared, address: declared });
+fn own_host_facts_with(declared: String, listen: String) -> String {
+    if declared_is_local(declared) || len(listen) == 0 { return ""; }
+    return "HALE_DNA_HOST_NAME='" + declared + "' HALE_DNA_HOST_LISTEN='" + listen + "' ";
+}
+
+// The address the habitat's declared name resolves to here, "" under a
+// local habitat or when it resolves to none.
+fn own_host_listen(declared: String) -> String {
+    if declared_is_local(declared) { return ""; }
+    return host_listen_address(declared);
 }
 
 // Why a services render cannot be applied on the habitat's own machine:
 // the declared name resolves to no IPv4 address here; "" when it does, or
 // under a local habitat.
-fn own_host_unresolved() -> String {
-    return own_host_unresolved_of(declared_address());
+fn own_host_unresolved_of(declared: String) -> String {
+    return own_host_unresolved_with(declared, own_host_listen(declared));
 }
 
-fn own_host_unresolved_of(declared: String) -> String {
-    if declared_is_local(declared) || len(host_listen_address(declared)) > 0 { return ""; }
+fn own_host_unresolved_with(declared: String, listen: String) -> String {
+    if declared_is_local(declared) || len(listen) > 0 { return ""; }
     return "the habitat's machine: its declared name " + declared
         + " resolves to no IPv4 address there, so the services placed on it cannot be told their listen address (HALE_DNA_HOST_LISTEN), and what they published would reach no other host; fix the LAN's DNS for it, or bring the habitat up under a name that resolves there";
 }

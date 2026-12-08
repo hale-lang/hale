@@ -293,6 +293,29 @@ fn main() {
         "",
         "nor one on its loopback",
     );
+    // the apply resolves the name once and carries the address into both
+    std::test::assert_eq_str(
+        dna::own_host_facts_with("rack-a.lan", "192.0.2.7"),
+        "HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='192.0.2.7' ",
+        "the facts, from the address resolved once",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_unresolved_with("rack-a.lan", "192.0.2.7"),
+        "",
+        "resolved: not refused",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_facts_with("rack-a.lan", ""),
+        "",
+        "unresolved: no facts",
+    );
+    std::test::assert(
+        std::str::contains(
+            dna::own_host_unresolved_with("rack-a.lan", ""),
+            "rack-a.lan resolves to no IPv4",
+        ),
+        "unresolved: refused by name",
+    );
     std::test::assert_eq_str(
         dna::render_exports(
             dna::Render {

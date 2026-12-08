@@ -438,6 +438,14 @@ fn placement_export(j: Journal, latest: LatestRows) -> String {
 // file, in the project its placement names, handed the habitat's name and
 // the secrets its programs read.
 fn services_render(body: String) -> Render {
+    return services_render_on(body, "");
+}
+
+// The same, told the facts of the host it is applied on (`host`: the words
+// `own_host_facts_with` makes, "" for none) before its override is read, so
+// a file that requires one of them is read whole and every service is
+// labelled and kept running whether or not the habitat provides it a role.
+fn services_render_on(body: String, host: String) -> Render {
     let organism = std::json::find_string_field(body, "organism");
     let r = Render {
         project: std::json::find_string_field(body, "project"),
@@ -446,6 +454,7 @@ fn services_render(body: String) -> Render {
         mounted: std::json::find_string_field(body, "render_mounted"),
         // the heart roles its compose provides itself, as its graft chose
         profiles: if len(organism) >= 12 { grafted_profiles(organism[0..12]) } else { "" },
+        host: host,
     };
     // the secrets its programs read ([dna.secrets.<name>] in its manifest),
     // named for the organism it is; a declaration the toolchain refuses
@@ -477,6 +486,7 @@ fn services_render(body: String) -> Render {
         revision: revision,
         by_revision: len(revision) > 0 && names_revision(r.dir, r.files),
         profiles: r.profiles,
+        host: r.host,
         // the network its services reached the habitat's servers on, when
         // it has one: what a withdrawal takes down with them
         roles: roles_network(r.project),
@@ -749,6 +759,18 @@ fn apply_one(
     let moved = was.host != target.host && (role != "services" || marked);
     let mut ok = true;
     let mut why = "";
+    // services on the habitat's own machine, under a habitat on another
+    // machine: the facts they are told (`own_host_facts_with`), the name
+    // resolved once, here, before anything is taken down — a name that
+    // resolves to none refuses the apply with the source still up
+    let own_services = role == "services" && target.host == "local";
+    let declared = declared_address();
+    let own_listen = if own_services { own_host_listen(declared) } else { "" };
+    let own_facts = if own_services { own_host_facts_with(declared, own_listen) } else { "" };
+    if own_services && len(own_host_unresolved_with(declared, own_listen)) > 0 {
+        ok = false;
+        why = own_host_unresolved_with(declared, own_listen);
+    }
     if moved && role == "memory" && key == allocation_key(root) {
         ok = false;
         why = "habitat_record: the habitat's own memory holds its record, the one that places everything: it is not moved (a moved memory starts empty, and there is no migration)";
@@ -792,24 +814,17 @@ fn apply_one(
         RenderApplied { why: why }
     } else if role == "services" {
         let kept = place_cache(key, role, target);
-        let render = services_render(body);
-        if target.host == "local" && len(own_host_unresolved()) > 0 {
-            // under a habitat on another machine whose name resolves to no
-            // address there: refused, as an ssh host's is, never applied
-            // with the project left to bind its loopback
-            RenderApplied { why: own_host_unresolved() }
-        } else if target.host == "local" {
-            // under a habitat on another machine the project is told that
-            // machine's name and address, as a project on an `ssh` host is
-            // told its host's, so what it publishes reaches the other hosts;
-            // before its override is read, which reads its files with the
-            // same environment the apply hands
-            let mut told = render;
-            told.host = own_host_facts();
+        // under a habitat on another machine the project is told that
+        // machine's name and address (`own_facts`, resolved above), as a
+        // project on an `ssh` host is told its host's, so what it publishes
+        // reaches the other hosts; told before its override is read, which
+        // reads its files with the same environment the apply hands
+        let render = services_render_on(body, own_facts);
+        if target.host == "local" {
             // the heart roles the habitat provides them, on a network of
             // their own joined to the habitat's servers before they come up
             let roles = services_roles(render.dir, std::json::find_string_field(body, "organism"));
-            let r = with_services_roles(told, roles);
+            let r = with_services_roles(render, roles);
             let joined = join_roles_network(
                 if len(roles.servers) > 0 { r.roles } else { "" },
                 r.project,
