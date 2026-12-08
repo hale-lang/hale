@@ -790,6 +790,14 @@ pub(crate) fn enumerate_clauses<'a>(
     ) {
         for item in items {
             match item {
+                // F.69 (GH #2223): a difference written inline is declared
+                // by the file that wrote it, and its name is its spelling,
+                // so two files of one seed spelling one set declare one
+                // group, not a duplicate; a seed's own spelling never meets
+                // another seed's, whose declarations the mangler renamed.
+                TopDecl::Group(g)
+                    if hale_syntax::ast::is_inline_difference_name(&g.name.name)
+                        && groups.iter().any(|h| h.name.name == g.name.name) => {}
                 TopDecl::Group(g) => groups.push(g),
                 TopDecl::Role(_) => {}
                 TopDecl::Claims(cb) => {

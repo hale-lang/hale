@@ -1182,6 +1182,46 @@ main locus App {
 fn main() { App { }; noisy(); quiet(); }
 "#;
 
+/// Two files of one seed spelling the same inline difference declare one
+/// group: a constitution in one file and the main locus in another each
+/// forbid `program except { quiet }` reaching stdio, and both laws are
+/// judged against the one row (a second file's spelling was refused as
+/// "declared more than once").
+#[test]
+fn one_inline_spelling_across_two_files_of_a_seed_is_one_group() {
+    const LAW: &str = r#"
+constitution Quiet {
+    hush: forbid reaches(program except { quiet }, effects(stdio));
+}
+"#;
+    const MAIN: &str = r#"
+fn quiet() { println("the one allowed to speak"); }
+fn silent() { let n = 1; }
+main locus App {
+    claims {
+        adopt Quiet;
+        hush_here: forbid reaches(program except { quiet }, effects(stdio));
+    }
+}
+fn main() { App { }; silent(); }
+"#;
+    let root = seeds_on_disk("two-files", &[("law.hl", LAW), ("main.hl", MAIN)]);
+    let (ds, model) = check_dir(&root);
+    assert!(
+        !ds.iter().any(|m| m.contains("declared more than once")),
+        "one spelling in two files is one declaration: {ds:?}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("violated")), "both laws hold (quiet is the only speaker): {ds:?}");
+    let rows: Vec<_> = model.entities.groups.iter().filter(|r| r.name.contains("except")).collect();
+    assert_eq!(rows.len(), 1, "one row for the spelling: {:?}", rows.iter().map(|r| &r.name).collect::<Vec<_>>());
+    // and a violation in either file is judged against that row
+    let loud = MAIN.replace("fn silent() { let n = 1; }", "fn silent() { println(\"loud\"); }");
+    let root = seeds_on_disk("two-files-loud", &[("law.hl", LAW), ("main.hl", &loud)]);
+    let (ds, _) = check_dir(&root);
+    let violated: Vec<_> = ds.iter().filter(|m| m.contains("violated")).collect();
+    assert_eq!(violated.len(), 2, "both laws, the adopted and the local, are violated by `silent`: {ds:?}");
+}
+
 /// An importer of [`DIFFERENCE_APP`] that declares a `base` of its own,
 /// over a `benign` that reaches nothing, and a `quiet` of its own.
 const DIFFERENCE_IMPORTER: &str = r#"
