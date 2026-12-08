@@ -5,7 +5,7 @@
   "shape_hash": "1e758688f93a1e3a",
   "law_digest": "5f6d828fe39c960f",
   "program": "sets.hl",
-  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.40.0", "inputs_digest": "12b4a74631e1b252"},
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.41.0", "inputs_digest": "21a6efec42ebe457"},
   "atoms": ["alloc", "publish", "stdio", "syscall"],
   "theorems": [
     {"ordinal": 0, "name": "server_quiet", "theorem": "c_0", "line": 9, "model": "model_0", "slice": "edges whose source is a root or in the closure", "source": "sets.hl", "start": 1682, "end": 1694, "source_line": 53, "source_column": 9},

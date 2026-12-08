@@ -819,6 +819,28 @@ impl ApplicationModel {
             .map(|(i, _)| crate::ids::FunctionId(i as u32))
     }
 
+    /// F.69 (GH #2223): the functions a set-difference group subtracts at
+    /// the function grain — its `group_exclusions` rows that name a
+    /// function. A difference whose base holds a locus and a role's
+    /// handlers of it can subtract the handlers (`mixed except { readers }`)
+    /// while the locus stays a member for the locus-grain claims; every
+    /// expansion of a group to its functions takes these out again, so the
+    /// kept locus does not put the excluded handlers back.
+    pub fn group_excluded_fns(
+        &self,
+        group: crate::ids::GroupId,
+    ) -> std::collections::BTreeSet<FunctionId> {
+        self.relations
+            .group_exclusions
+            .iter()
+            .filter(|x| x.group == group)
+            .filter_map(|x| match x.member {
+                EntityRef::Function(f) => Some(f),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The model's analysis-coverage identity (round 10): fnv1a64
     /// over every locus's `analyzable` bit and every function's
     /// `analyzed` bit, in canonical entity order. Evidence

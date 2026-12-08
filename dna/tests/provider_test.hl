@@ -257,6 +257,103 @@ fn main() {
         "COMPOSE_PROFILES='none' HALE_DNA_HABITAT_NAME='home' ",
         "on an ssh host, on compose's command line",
     );
+    // the habitat's own machine, under a habitat on another machine, hands
+    // a project its declared name and the address it resolves to there, as
+    // an ssh host hands its own; a local habitat hands neither
+    std::test::assert_eq_str(
+        dna::own_host_facts_of(""),
+        "",
+        "a local habitat declares no address: no facts",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_facts_of("127.0.0.1"),
+        "",
+        "nor one declaring the loopback",
+    );
+    std::test::assert_eq_str(dna::own_host_facts_of("localhost"), "", "by name either");
+    std::test::assert_eq_str(
+        dna::own_host_facts_of("localhost.invalid"),
+        "",
+        "a declared name that resolves to nothing here hands no facts (the apply is refused instead)",
+    );
+    std::test::assert(
+        std::str::contains(
+            dna::own_host_unresolved_of("localhost.invalid"),
+            "localhost.invalid resolves to no IPv4 address there",
+        ),
+        "and why: " + dna::own_host_unresolved_of("localhost.invalid"),
+    );
+    std::test::assert_eq_str(
+        dna::own_host_unresolved_of(""),
+        "",
+        "a local habitat is never refused",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_unresolved_of("127.0.0.1"),
+        "",
+        "nor one on its loopback",
+    );
+    // the address the habitat's own listeners bind, when the body is handed
+    // it, is the one a project here is told (every interface on macOS); the
+    // name is resolved only when none is handed
+    std::test::assert_eq_str(
+        dna::own_host_listen_with("rack-a.lan", "0.0.0.0"),
+        "0.0.0.0",
+        "handed every interface",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_listen_with("rack-a.lan", "192.0.2.7"),
+        "192.0.2.7",
+        "handed the host's address",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_listen_with("localhost.invalid", ""),
+        "",
+        "nothing handed: resolved, to nothing here",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_listen_with("127.0.0.1", "0.0.0.0"),
+        "",
+        "a local habitat is told nothing",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_facts_with("rack-a.lan", "0.0.0.0"),
+        "HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='0.0.0.0' ",
+        "and the facts carry it",
+    );
+    // the apply resolves the name once and carries the address into both
+    std::test::assert_eq_str(
+        dna::own_host_facts_with("rack-a.lan", "192.0.2.7"),
+        "HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='192.0.2.7' ",
+        "the facts, from the address resolved once",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_unresolved_with("rack-a.lan", "192.0.2.7"),
+        "",
+        "resolved: not refused",
+    );
+    std::test::assert_eq_str(
+        dna::own_host_facts_with("rack-a.lan", ""),
+        "",
+        "unresolved: no facts",
+    );
+    std::test::assert(
+        std::str::contains(
+            dna::own_host_unresolved_with("rack-a.lan", ""),
+            "rack-a.lan resolves to no IPv4",
+        ),
+        "unresolved: refused by name",
+    );
+    std::test::assert_eq_str(
+        dna::render_exports(
+            dna::Render {
+                project: "p",
+                host: "HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='192.0.2.7' ",
+            },
+        ),
+        "export HALE_DNA_HOST_NAME='rack-a.lan' HALE_DNA_HOST_LISTEN='192.0.2.7' && ",
+        "the render exports the facts to compose",
+    );
     let told = dna::run_tool(
         dna::render_wrap(dna::Render { project: "p", profiles: "database,broker" })
             + "sh\n-c\nprintf '%s|' \"$COMPOSE_PROFILES\"",

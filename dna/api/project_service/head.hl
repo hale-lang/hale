@@ -749,7 +749,7 @@ locus Head {
         return http.error(status, code, message, retryable);
     }
 
-    // `GET /organisms/<name>/face`: a visitor signed in to the habitat is
+    // `GET /organisms/<name>/face[?key=<key>]`: a visitor signed in to the habitat is
     // sent to a grafted organism's face signed in, with that face's own
     // launch token (`<habitat>/allocations/<key>/face-state/head.token`,
     // readable here because the habitat directory is this head's own), as
@@ -758,9 +758,13 @@ locus Head {
     // habitat's chart lands on its gate; this is the link. Nobody not
     // signed in here gets it (401), an organism the habitat does not hold
     // is unknown (404), and a token this head cannot read (a face on another
-    // machine) means the face signs in by its own URL (404, naming it). The
-    // token travels in the redirect's Location and nowhere else: never in
-    // a page, a log or an error.
+    // machine) means the face signs in by its own URL (404, naming it).
+    // With `key=<key>` (the link the habitat lists for a face it keeps) the
+    // organism is the graft keyed so, and only when its graft names it
+    // `<name>`: two grafts under one name are never taken for each other.
+    // A `key=` that names no key is unknown (404); any other query is
+    // ignored, as it always was. The token travels in the redirect's
+    // Location and nowhere else: never in a page, a log or an error.
     fn organism_face(req: std::http::Request, path: String, person: String) -> std::http::Response {
         let launched = len(self.cfg.token) > 0
             && api::token_matches(
@@ -776,26 +780,26 @@ locus Head {
                 false,
             );
         }
-        let name = path[11..(len(path) - 5)];
-        if len(name) == 0 || name == ".." || ui::clean(name) != name {
-            return self.error(404, "organism_unknown", "no organism is named so", false);
-        }
         let ctx = context_of(self.cfg);
         if len(ctx.active_root) == 0 {
             return self.error(404, "organism_unknown", "this head serves no habitat", false);
         }
-        let found = api::organism_face_of(api::habitat_journal(ctx.active_root), name);
-        if len(found) == 0 {
-            return self.error(
-                404,
-                "organism_unknown",
-                "the habitat holds no organism `" + name + "`",
-                false,
-            );
+        // the segment as the link wrote it (`std::url::encode`), decoded
+        // once and resolved, by its key when the link names one
+        // (`api::hand_in_target`: `shop%2Bfloor` is `shop+floor`, and
+        // `-demo` a name like any other)
+        let cut = std::str::index_of(req.path, "?");
+        let target = api::hand_in_target(
+            api::habitat_journal(ctx.active_root),
+            path[11..(len(path) - 5)],
+            if cut < 0 { "" } else { req.path[(cut + 1)..len(req.path)] },
+        );
+        if len(target.why) > 0 {
+            return self.error(404, "organism_unknown", target.why, false);
         }
-        let tab = std::str::index_of(found, "\t");
-        let key = found[0..tab];
-        let mut face = found[(tab + 1)..len(found)];
+        let name = target.name;
+        let key = target.key;
+        let mut face = target.face;
         while len(face) > 1 && std::str::ends_with(face, "/") { face = face[0..(len(face) - 1)]; }
         let token = dna::trim_nl(
             std::io::fs::read_file(

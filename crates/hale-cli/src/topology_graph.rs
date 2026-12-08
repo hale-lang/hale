@@ -649,6 +649,36 @@ impl Artifact {
                 }
             }
         }
+        // A group's row is its AUTHORED selector list (spec/model.md:
+        // `GroupSelector` is authored, `GroupMember` resolved): a named
+        // locus or fn, or one of the forms that name no catalog entry by
+        // themselves — the built-in `program`, a seed glob `alias::*`,
+        // a stdlib module `std::m::*`, a `role R`, and (F.69) a set
+        // difference's base, another group of this artifact, followed
+        // by its exclusions, `except X`, each a locus, a fn or a group.
+        let group_keys: std::collections::BTreeSet<&str> = art.v["groups"]
+            .as_object()
+            .map(|o| o.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let selector_ok = |gname: &str, m: &str| -> bool {
+            let named = |x: &str| {
+                locus_set.contains(x)
+                    || fn_set.contains(x)
+                    || (x != gname && group_keys.contains(x))
+            };
+            if let Some(x) = m.strip_prefix("except ") {
+                return named(x) || x.ends_with("::*");
+            }
+            let ident = |x: &str| {
+                !x.is_empty() && x.chars().all(|c| c.is_alphanumeric() || c == '_')
+            };
+            named(m)
+                || m == "program"
+                || m.strip_prefix("role ").is_some_and(ident)
+                || m.strip_suffix("::*").is_some_and(|head| {
+                    !head.is_empty() && head.split("::").all(ident)
+                })
+        };
         for (gname, members) in
             art.v["groups"].as_object().into_iter().flatten()
         {
@@ -656,11 +686,11 @@ impl Artifact {
                 members.as_array().into_iter().flatten().enumerate()
             {
                 let m = mv.as_str().unwrap_or("");
-                if !locus_set.contains(m) && !fn_set.contains(m) {
+                if !selector_ok(gname, m) {
                     return Err(format!(
                         "{}: referentially invalid artifact — \
                          groups.{}[{}] names `{}`, which is neither a \
-                         locus nor a fn",
+                         locus nor a fn nor a group selector",
                         path.display(),
                         gname,
                         i,
@@ -1252,19 +1282,42 @@ fn build_graph(
                 })
                 .cloned()
                 .unwrap_or(Value::Null);
-            let mut named: Vec<String> = Vec::new();
-            law_display_names(&law_row["law"], &mut named);
-            let mentions = |name: &str| -> bool {
-                named.iter().any(|n| n == name)
-            };
+            // The operand's KIND decides what a name highlights: a group
+            // operand its members, a locus operand its box. A group may
+            // share its name with a locus (`group Inbox = …`), and only
+            // the kind the law names is shown.
+            let ops = law_operand_names(&law_row["law"]);
+            let (group_ops, topic_ops, other_ops) = (&ops.groups, &ops.topics, &ops.others);
             let mut hl: Vec<String> = Vec::new();
-            for (gname, members) in art.groups() {
-                if mentions(&gname) {
-                    hl.extend(members);
+            // A group highlights the functions the law was judged over:
+            // the artifact's `law.groups[*].fns`, the model's resolved
+            // membership (a role's handlers, `program`, a difference's
+            // function-level exclusions included). An artifact written
+            // before that field falls back to resolving the authored
+            // selectors as far as they name boxes.
+            let resolved: std::collections::BTreeMap<String, Vec<String>> = art.v["law"]["groups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|g| {
+                    let fns = g["fns"].as_array()?;
+                    Some((
+                        g["display"].as_str()?.to_string(),
+                        fns.iter().filter_map(|f| f.as_str().map(str::to_string)).collect(),
+                    ))
+                })
+                .collect();
+            let groups = art.groups();
+            for (gname, _) in &groups {
+                if group_ops.iter().any(|g| g == gname) {
+                    match resolved.get(gname) {
+                        Some(fns) => hl.extend(fns.iter().cloned()),
+                        None => hl.extend(resolved_group(&groups, gname, 0)),
+                    }
                 }
             }
             for l in &loci {
-                if mentions(l) {
+                if other_ops.iter().any(|o| o == l) {
                     hl.push(l.clone());
                 }
             }
@@ -1279,7 +1332,7 @@ fn build_graph(
                 }
             }
             for t in &mut topic_nodes {
-                if mentions(&t.name) {
+                if topic_ops.iter().any(|o| o == &t.name) {
                     t.highlight = true;
                 }
             }
@@ -1337,23 +1390,78 @@ fn build_graph(
 /// groups, topics, classes, subjects, phases (GH #476 Change 6:
 /// the claim view highlights from the typed operands instead of
 /// substring-matching the rendered form string).
-fn law_display_names(law: &Value, out: &mut Vec<String>) {
-    match law {
-        Value::Object(map) => {
-            if let Some(Value::String(d)) = map.get("display") {
-                out.push(d.clone());
-            }
-            for v in map.values() {
-                law_display_names(v, out);
-            }
+/// The members a group's selector list stands for, as far as the graph
+/// can name them: a named member is itself, a difference (F.69) is its
+/// base group's members less each `except` entry's, and the built-in,
+/// glob and role forms name no box of their own.
+fn resolved_group(groups: &[(String, Vec<String>)], name: &str, depth: usize) -> Vec<String> {
+    let Some((_, selectors)) = groups.iter().find(|(g, _)| g == name) else {
+        return Vec::new();
+    };
+    let expand = |x: &str| -> Vec<String> {
+        if depth < 4 && x != name && groups.iter().any(|(g, _)| g == x) {
+            resolved_group(groups, x, depth + 1)
+        } else {
+            vec![x.to_string()]
         }
-        Value::Array(items) => {
-            for v in items {
-                law_display_names(v, out);
-            }
+    };
+    let mut keep: Vec<String> = Vec::new();
+    let mut drop: Vec<String> = Vec::new();
+    for s in selectors {
+        match s.strip_prefix("except ") {
+            Some(x) => drop.extend(expand(x)),
+            None => keep.extend(expand(s)),
         }
-        _ => {}
     }
+    keep.retain(|k| !drop.contains(k));
+    keep
+}
+
+/// The operand display names of a typed law payload, by kind.
+struct LawOperands {
+    /// Group operands: under `group`, `avoiding`, `from`, `left`, `right`,
+    /// or an `only_edges` law's `src` / `dst`.
+    groups: Vec<String>,
+    /// Topic operands: under `topic` (an endpoint, count, route or
+    /// no-silent-loss law's topic, a grant's topic).
+    topics: Vec<String>,
+    /// Every other named operand: a locus or a function.
+    others: Vec<String>,
+}
+
+/// A law's named operands with their kinds, read from where each sits
+/// in the typed payload: a group, a topic and a locus may share a name,
+/// and the claim view highlights only the kind the law names.
+fn law_operand_names(law: &Value) -> LawOperands {
+    fn walk(v: &Value, key: &str, only_edges: bool, out: &mut LawOperands) {
+        match v {
+            Value::Object(map) => {
+                if let Some(Value::String(d)) = map.get("display") {
+                    if matches!(key, "group" | "avoiding" | "from" | "left" | "right")
+                        || (only_edges && matches!(key, "src" | "dst"))
+                    {
+                        out.groups.push(d.clone());
+                    } else if key == "topic" {
+                        out.topics.push(d.clone());
+                    } else {
+                        out.others.push(d.clone());
+                    }
+                }
+                for (k, x) in map {
+                    walk(x, k, only_edges, out);
+                }
+            }
+            Value::Array(items) => {
+                for x in items {
+                    walk(x, key, only_edges, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = LawOperands { groups: Vec::new(), topics: Vec::new(), others: Vec::new() };
+    walk(law, "", law["kind"] == "only_edges", &mut out);
+    out
 }
 
 

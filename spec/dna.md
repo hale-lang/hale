@@ -422,8 +422,11 @@ records `node.started <holder> {sha, by, owner}`. On its tick, every
 `HALE_DNA_GENOME_POLL` seconds (300 by default; 0 never), it fetches
 again, into `refs/hale/remote/genome` (the genome's; never
 `FETCH_HEAD`, which any
-other fetch in the clone rewrites); when the forge's head is neither what it runs nor a sha that did
-not build here, it stops cleanly — the organization and the expression
+other fetch in the clone rewrites); when the forge's head is neither what it runs, a sha that did
+not build here, nor one this clone could not fast-forward to, it moves its
+checkout forward to it first (a head the fast-forward refuses — a local
+change in its way — is said once and not restarted for; the forge's next
+head is tried) and stops cleanly — the organization and the expression
 drain on SIGTERM, the body lease is given back (`body.released {why:
 "genome"}`) — and exits with `NODE_RESTART` (75); its unit
 (`Restart=always`) starts it again, and it builds the new genome at
@@ -1409,7 +1412,9 @@ sync.
   pressure row from before carries `<what> x<n>` and is read as that.
   **A publish is confirmed by its answer in the record, never by the
   transport** (GH #682): a row still unanswered 30 s after it was
-  relayed is relayed again, whatever the transport said. The organism
+  relayed is relayed again, whatever the transport said; the host keeps
+  one mark per row, the time it last relayed it, so a record of
+  unanswered rows costs it a line each however long they wait. The organism
   admits an intent once by its id — an intent offered again after its
   Task was born answers with that Task and journals nothing — a
   repeated verdict at a settled Review is answered as already settled,
@@ -7619,9 +7624,13 @@ ran.
 `Commands::uis`, a read the head relays from the face, lists the web UIs
 across the habitat's organisms for the operator face's home screen,
 answering `{ok, why, revision, uis}`: `uis` a JSON array of `{organism,
-kind, name, label, url, loopback_host, login, note}`, per organism the
+kind, name, label, url, loopback_host, login, note, hand_in}`, per organism the
 habitat grafted its face (`kind` `face`, `label` `<organism> face`, `url`
-its graft row's address) and then each UI its manifest declares (`kind`
+its graft row's address, and `hand_in`, for a face the habitat keeps
+(`habitat.allocated <key>/face`), the path on the habitat's face that hands
+a person signed in there into it, `/organisms/<name>/face?key=<key>`, `""`
+otherwise; `spec/habitat.md`, The home screen's UIs) and then each UI its
+manifest declares (`kind`
 `declared`, Declared web UIs above): `url` its address and path when its
 service is linked, else `loopback_host` the host whose loopback alone
 serves it, or a `note` saying why it has none; `login` the declared
@@ -7708,7 +7717,7 @@ otherwise.
 | `HALE_DNA_TAPE_DIR=<dir>` | the catalog's `dir` | The tape directory of a `RecordedModel` whose `dir_env` names it. |
 | `HALE_DNA_TOOLCHAIN=<path>` | the running `hale` | The toolchain binary the host and the processes it starts use; `hale dna` sets it to the binary it is. It is part of a seed's build fingerprint. |
 | `HALE_DNA_GENOME=<dir>` | unset | The record root the organization takes its genome from; `hale dna` and the host set it for the organization they start, and the model adapters read it at birth like a credential names its source. |
-| `HALE_DNA_GENOME_POLL=<s>` | 300 | How often the host polls the record's remote for a changed genome, to restart the organization on it. |
+| `HALE_DNA_GENOME_POLL=<s>` | 300 | How often the host polls the record's remote for a changed genome, to restart the organization on it. A habitat renders a grafted organism's body with `0`: it changes revision through `hale habitat organism upgrade` alone. |
 | `HALE_DNA_NO_BUILD_CACHE` | off | Turns the content-fingerprint seed build cache off, so every seed is built. |
 | `HALE_DNA_FORGE=<kind>` | inferred | Names the forge (`github`, the file forge) instead of inferring it from `github:` in the record's profile or the remote. |
 | `HALE_DNA_TRANSPORT=<kind>` | `ssh` | `local` runs every infrastructure script on this machine instead of over ssh; for fixtures. |

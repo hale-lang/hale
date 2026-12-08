@@ -212,7 +212,9 @@ service as `HALE_DNA_LISTEN_HOST`, and so does the OIDC stub; the head's
 API child binds `127.0.0.1`. The stub's issuer and endpoints, the head's
 origin and the `Host` it answers as are recorded under the habitat's
 declared address (`HALE_DNA_HABITAT_ADDRESS`, handed to `body` and `face`:
-`127.0.0.1` locally, `<name>` on another machine), so a browser on the
+`127.0.0.1` locally, `<name>` on another machine; `body` and `face`, where
+`dna` runs, are handed `HALE_DNA_HABITAT_LISTEN` as well, for the projects
+an apply places on this machine), so a browser on the
 admin machine signs in at the face it reaches; plain http is admitted for
 the loopback and exactly that address, no other host (`spec/dna.md`
 § OIDC). On macOS the face, the head and the stub bind `0.0.0.0` inside
@@ -486,7 +488,26 @@ habitat's machine). Through a pointer the graft runs on the habitat's
 machine, so with no `--host` its services go there, as `--host <the
 habitat's machine>` places them, never on the machine the person types on
 (which `--host local` names there). A graft never leaves an organism's
-services unplaced.
+services unplaced. Under a habitat on another machine, services placed on
+its own machine are handed that machine's facts as a project on an `ssh`
+host is handed its host's (`HALE_DNA_HOST_NAME`, the declared name;
+`HALE_DNA_HOST_LISTEN`, the address the habitat's own listeners bind,
+`HALE_DNA_HABITAT_LISTEN` as `up --host` hands it the body and the face,
+where the head runs an apply: the address
+the name resolves to on a Linux machine, every interface on macOS, whose
+docker cannot bind one of the machine's addresses), so what they
+publish on it reaches the habitat's other hosts (voice's `api`, which its
+nodes dial) and is linked at the declared name; under a local habitat they
+are handed neither, and bind the loopback. The facts are in the
+environment the services' override is read with as well, so a file that
+requires one (`${HALE_DNA_HOST_LISTEN:?}`) is read whole; that read takes
+the organism's own files alone, never the override a previous apply
+wrote, so a service the revision removed cannot make it refuse. The name is resolved
+once per apply, before anything of the services is taken down on the host
+they move from; a declared name that resolves to no IPv4 address on the
+habitat's machine refuses the apply, saying so, as an `ssh` host's does:
+never a project left to its loopback and an address no other host reaches,
+and never a source withdrawn for a destination that refuses.
 Its memory, nerves and senses' store are brought up there by its birth,
 which derives their addresses from there, so its record is born in the
 memory there. Its own services (a `compose.yaml` at its root) are an
@@ -523,7 +544,9 @@ this machine at `127.0.0.1`, or at the address it is bound to, under a
 local habitat; under a habitat on another machine, the head's own machine
 (its `local` host, or a host whose address resolves to the loopback there)
 is reached at the habitat's declared address: a port bound to every
-interface links there, one bound to the loopback gets the note. The
+interface, or to the address the declared name resolves to there (what
+its projects are told to bind), links there, one bound to the loopback
+gets the note. The
 operator face lists them under the organism's
 allocation, a link where there is a `url` and the note where there is
 none: voice's `api`, whose `/` is its console, among them. Every allocation names its
@@ -1063,7 +1086,18 @@ removed with the body (`docker compose up -d --no-deps body-<key>
 face-<key>`; a removal takes every `role: "body"` service of the organism),
 so the `face` and `head` the habitat's index lists for the organism answer.
 A shape kept by an `up` from before faces were kept carries no face
-environment, and its organisms get a face at the next `up`.
+environment, and its organisms get a face at the next `up`. Its head mints
+its launch token into its state there (`allocations/<key>/face-state/head.token`),
+which the person never reads: they reach the face through the habitat's
+own sign-in, by the habitat head's hand-in (`<face>/organisms/<name>/face?key=<key>`,
+The home screen's UIs), which reads the token there. `status` shows the
+face under the organism's allocation with that link, `face    face-<key> up
+(…) at <its face>/; through the habitat's sign-in:
+<habitat face>/organisms/<name>/face?key=<key>` (or `down`, and what starts it), and
+never prints the organism's token. Through a pointer (`up --host`) it lists
+the same link for each face the habitat keeps, from the head's
+`Commands::uis`, on the pointer's face: `face    <organism> face at <its
+face>/; through the habitat's sign-in: <face>/organisms/<name>/face?key=<key>`.
 
 **Both know the habitat they live in.** The body and the face are handed
 the habitat's name, `HALE_DNA_HABITAT_NAME` (as the organism's services
@@ -1551,9 +1585,30 @@ directory), which opens its `/` and sets its session as `hale habitat open`
 would; nobody not signed in to the habitat is handed in (401), an organism
 the habitat does not hold is unknown (404), and a token the head cannot
 read (a face on another machine) is a 404 naming the face's own URL. The
+`<name>` segment is percent-decoded once (`shop%2Bfloor` is `shop+floor`,
+as `Commands::uis` and `status` write it with `std::url::encode`) and
+held to what a sapling's name can be: a name that is empty, `.` or `..`,
+or holds a space, a control byte, a `/` or a `\` once decoded is unknown
+(404); any other, a leading `-` included (`-demo`), is looked up. With
+`?key=<key>` the organism is the graft keyed so, and only while its graft
+names it `<name>`, and a `key=` naming no key is unknown (404). The name alone
+answers the first graft so named, so two grafts under one name (a
+checkout and a sapling of the same basename, which both stay live) are
+told apart only by the key. The
 token is in the redirect and nowhere else. The habitat's org chart links
 each child organization through it. Each organism's face is one, `<organism> face`, at the address its
-graft row holds, signed in through the habitat's sign-in. Each UI the
+graft row holds. A face the habitat keeps (a live `habitat.allocated
+<key>/face`, Its face and head run beside it) carries `hand_in`, the path
+of that hand-in on the habitat's face (`/organisms/<name>/face?key=<key>`,
+by its key, so another graft of the same name is never the one it hands
+into), and the
+screen links it there, on the origin the person reached the habitat's face
+at, so following it from a browser signed in to the habitat lands on the
+organism's face signed in; its sign-in reads `the habitat's sign-in`. A
+face the habitat does not keep (a directory grafted from a person's
+checkout, whose `hale dna head` they run, its token in that head's own
+state) has no `hand_in`, is linked at its address, and its sign-in reads
+`the URL its own hale dna head prints`. Each UI the
 organism's manifest declares (`[dna.ui.<name>]`: `label`, `service`,
 `path`, `login`; `spec/dna.md` § Declared web UIs) is another, read from
 the organism's directory as the screen asks, so an upgrade's declaration
@@ -2668,7 +2723,7 @@ compose file. On this machine neither is set.
 
 | Variable | Value |
 |---|---|
-| `HALE_DNA_HOST_NAME` | the host's name, as it was added (`hale habitat host add <name>`) and as the LAN's DNS resolves it |
+| `HALE_DNA_HOST_NAME` | the host's name, as it was added (`hale habitat host add <name>`) and as the LAN's DNS resolves it; on the habitat's own machine under a habitat on another machine, the declared name (`up --host <name>`), and under a local habitat neither this nor the next is handed |
 | `HALE_DNA_HOST_LISTEN` | the host's listen address: the first IPv4 address its name resolves to on the habitat's machine, through the toolchain's own resolver (`hale habitat resolve <name>`), which the LAN reaches it at; an apply on a host whose name resolves to none is refused, saying so |
 
 An organism's own services, applied here or on an `ssh` host, are also

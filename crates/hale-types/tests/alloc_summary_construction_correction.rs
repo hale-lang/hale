@@ -1484,7 +1484,7 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // could not be written, and replacing itself whole
                 // GH #2274: HostAuthority's one site moved here from
                 // dna/organization_runtime
-                "dna__core: 645",
+                "dna__core: 648",
                 "dna__core__pond__pq: 21",
                 "dna__core__pond__realtime__nats: 3",
                 // GH #2094: 6 fewer in the host, the sites its free fns'

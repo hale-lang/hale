@@ -1259,7 +1259,10 @@ and `count`. All introducers — `group`, `claims`,
 `bound`, `require`, `sealed`, `attributed`, `all`, `cover`, `count`,
 `during`, `avoiding`, `seed`, `except`
 — are **contextual keywords**, recognized in their positions only,
-so existing identifiers with those names are unaffected.
+so existing identifiers with those names are unaffected. `except` is
+live after a group declaration's base and after a group operand of a
+claim form (`forbid reaches(program except { cli }, …)`, the
+difference written inline), nowhere else.
 `@budget(<user class> = N)` bounds calls to declared carriers of
 the class. See `spec/verification.md § Claims` and
 `spec/grammar.ebnf`.

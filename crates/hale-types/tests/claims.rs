@@ -1145,6 +1145,424 @@ fn a_member_list_is_not_a_difference_s_base() {
     );
 }
 
+// ---- review findings on F.69 (GH #2223) ----
+
+/// A seed of this test's own on disk, `files` as `(relative path, text)`:
+/// the pid keeps two runs apart, the tag two tests of one run.
+fn seeds_on_disk(tag: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("hale-claims-difference-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (path, text) in files {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+    }
+    root.canonicalize().unwrap()
+}
+
+/// `hale check <dir>`'s diagnostics and the model of the seed at `dir`.
+fn check_dir(dir: &std::path::Path) -> (Vec<String>, hale_model::ApplicationModel) {
+    let snap = entries::load_dir(dir, hale_frontend::snapshot::Config::check(true, false));
+    let ds = entries::checked(&snap).into_iter().map(|d| d.message).collect();
+    (ds, entries::model_of(&snap, &[]))
+}
+
+/// An application whose difference subtracts from its own `base`, and
+/// whose law forbids the difference reaching `forbidden`: `noisy` does.
+const DIFFERENCE_APP: &str = r#"
+fn forbidden() { println("x"); }
+fn noisy() { forbidden(); }
+fn quiet() { let n = 1; }
+group base = { noisy, quiet };
+group guarded = base except { quiet };
+group sinks = { forbidden };
+main locus App {
+    claims { guarded_clean: forbid reaches(guarded, sinks); }
+}
+fn main() { App { }; noisy(); quiet(); }
+"#;
+
+/// An importer of [`DIFFERENCE_APP`] that declares a `base` of its own,
+/// over a `benign` that reaches nothing, and a `quiet` of its own.
+const DIFFERENCE_IMPORTER: &str = r#"
+import "../app" as app;
+fn benign() { let n = 1; }
+fn quiet() { let n = 2; }
+group base = { benign, quiet };
+fn main() { benign(); quiet(); }
+"#;
+
+/// Finding 1: an imported difference keeps its seed's base and
+/// exclusions. Checked through an importer whose own `base` is innocent,
+/// the application's law still sees `noisy`, and the model states the
+/// difference over the application's `base`, never the importer's: that
+/// base relation is what the Lean package's `groupDefs` row subtracts
+/// from.
+#[test]
+fn an_imported_difference_keeps_its_seed_s_base_and_exclusions() {
+    let root = seeds_on_disk(
+        "import",
+        &[("app/app.hl", DIFFERENCE_APP), ("importer/main.hl", DIFFERENCE_IMPORTER)],
+    );
+    let violated = |ds: &[String]| {
+        ds.iter().any(|m| m.contains("guarded_clean") && m.contains("violated") && m.contains("noisy"))
+    };
+    let (ds, _) = check_dir(&root.join("app"));
+    assert!(violated(&ds), "checked directly, the application violates: {ds:?}");
+    let (ds, model) = check_dir(&root.join("importer"));
+    assert!(violated(&ds), "checked through an importer, it violates the same way: {ds:?}");
+    assert_eq!(model.validate(), Ok(()));
+    let groups = &model.entities.groups;
+    let guarded = groups
+        .iter()
+        .find(|g| g.name.ends_with("guarded"))
+        .unwrap_or_else(|| panic!("no `guarded` row: {groups:?}"));
+    let base = &groups[guarded.base.expect("a difference states its base").index()];
+    assert_ne!(base.name, "base", "the importer's `base` stood in for the application's: {groups:?}");
+    assert!(base.name.ends_with("base"), "{groups:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Finding 1: an exclusion may name an imported declaration by its
+/// alias, as a base's member may.
+#[test]
+fn an_exclusion_names_an_imported_declaration_by_its_alias() {
+    let program = |excluded: &str| {
+        format!(
+            r#"
+import "../lib" as lib;
+group wide = {{ lib::noisy, lib::quiet, App }};
+group narrow = wide except {{ {excluded} }};
+main locus App {{
+    claims {{ narrow_quiet: forbid reaches(narrow, effects(stdio)); }}
+}}
+fn main() {{ App {{ }}; lib::noisy(); lib::quiet(); }}
+"#
+        )
+    };
+    const LIB: &str = "fn noisy() { println(\"x\"); }\nfn quiet() { let n = 1; }\n";
+    let root = seeds_on_disk("alias", &[("lib/lib.hl", LIB), ("main/main.hl", &program("lib::noisy"))]);
+    let (ds, _) = check_dir(&root.join("main"));
+    assert!(ds.is_empty(), "`lib::noisy` resolves as an exclusion, and the law holds without it: {ds:?}");
+    let _ = std::fs::remove_dir_all(&root);
+    let root = seeds_on_disk("alias-canary", &[("lib/lib.hl", LIB), ("main/main.hl", &program("lib::quiet"))]);
+    let (ds, _) = check_dir(&root.join("main"));
+    assert!(
+        ds.iter().any(|m| m.contains("narrow_quiet") && m.contains("violated") && m.contains("noisy")),
+        "the kept `lib::noisy` violates: {ds:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Finding 2: a difference's name is declared once, as any group's is.
+/// Two declarations of `guarded` are the duplicate error, in either
+/// order with a plain group, and the law over the name is not judged
+/// against whichever declaration resolved last.
+#[test]
+fn a_difference_declared_twice_is_refused() {
+    let program = |first: &str, second: &str| {
+        format!(
+            r#"
+        fn noisy() {{ println("x"); }}
+        fn quiet() {{ let n = 1; }}
+        group guarded = {first};
+        group guarded = {second};
+        main locus App {{ claims {{ c: forbid reaches(guarded, effects(stdio)); }} }}
+        fn main() {{ App {{ }}; noisy(); quiet(); }}
+    "#
+        )
+    };
+    for (first, second) in [
+        ("program except { quiet, main }", "program except { noisy, main }"),
+        ("program except { quiet, main }", "{ quiet }"),
+        ("{ quiet }", "program except { quiet, main }"),
+    ] {
+        let ds = diags(&program(first, second));
+        assert!(
+            ds.iter().any(|m| m.contains("group `guarded` is declared more than once")),
+            "`{first}` then `{second}`: {ds:?}"
+        );
+        assert!(!ds.iter().any(|m| m.contains("claim `c` violated")), "the law is not judged: {ds:?}");
+    }
+}
+
+/// Finding 3: a difference of a difference is refused with its
+/// diagnostic, and the program's model is built without the base
+/// relation the refusal names (the check used to panic on it), the
+/// group judged by nothing. A difference of itself is the same refusal.
+#[test]
+fn a_difference_of_a_difference_is_refused_without_a_panic() {
+    let src = r#"
+        fn f() { let n = 1; }
+        fn h() { println("x"); }
+        group a = program except { f };
+        group b = a except { h };
+        group c = c except { h };
+        main locus App {
+            claims {
+                over_b: forbid reaches(b, effects(stdio));
+                over_c: forbid reaches(c, effects(stdio));
+            }
+        }
+        fn main() { App { }; f(); h(); }
+    "#;
+    let ds = diags(src);
+    for g in ["b", "c"] {
+        assert!(
+            ds.iter().any(|m| m.contains(&format!("group `{g}`")) && m.contains("is itself a difference")),
+            "`{g}`: {ds:?}"
+        );
+    }
+    assert!(!ds.iter().any(|m| m.contains("violated")), "no law over a refused group is judged: {ds:?}");
+    // The model holds together (its consistency check is a debug
+    // assertion in the builder; asked here, it holds in a release run
+    // too), and states no base for either refused difference.
+    let snap = entries::load_files(&[("main.hl", src)], hale_frontend::snapshot::Config::check(true, false));
+    let model = entries::model_of(&snap, &[]);
+    assert_eq!(model.validate(), Ok(()));
+    for g in ["b", "c"] {
+        let row = model.entities.groups.iter().find(|r| r.name == g).unwrap_or_else(|| panic!("no `{g}` row"));
+        assert_eq!(row.base, None, "`{g}`'s refused base is no relation of the model");
+    }
+    let a = model.entities.groups.iter().find(|r| r.name == "a").expect("an `a` row");
+    assert!(a.base.is_some(), "`a`'s own base, `program`, stands");
+}
+
+/// Finding 4: two exclusions may share a member. Membership is judged
+/// against the base as declared, and the result is the base less their
+/// union: `{ a, b, c, d }` less `{ a, b }` and `{ b, c }` is `{ d }`.
+#[test]
+fn overlapping_exclusions_subtract_their_union() {
+    let program = |d_body: &str| {
+        format!(
+            r#"
+        fn a() {{ println("a"); }}
+        fn b() {{ println("b"); }}
+        fn c() {{ println("c"); }}
+        fn d() {{ {d_body} }}
+        group four = {{ a, b, c, d }};
+        group left = {{ a, b }};
+        group right = {{ b, c }};
+        group rest = four except {{ left, right }};
+        main locus App {{ claims {{ rest_quiet: forbid reaches(rest, effects(stdio)); }} }}
+        fn main() {{ App {{ }}; a(); b(); c(); d(); }}
+    "#
+        )
+    };
+    let ds = diags(&program("let n = 1;"));
+    assert!(ds.is_empty(), "`rest` is `{{ d }}`, which prints nothing: {ds:?}");
+    let ds = diags(&program("println(\"d\");"));
+    let hit = ds
+        .iter()
+        .find(|m| m.contains("claim `rest_quiet` violated"))
+        .unwrap_or_else(|| panic!("the kept `d` violates: {ds:?}"));
+    assert!(hit.contains("`d`"), "{hit}");
+    assert!(!ds.iter().any(|m| m.contains("not a member of")), "{ds:?}");
+}
+
+/// Finding 5: a difference whose base holds a role keeps the role's
+/// handlers. `mixed except { Sink }` is the reader's `Todos::list` and
+/// `Todos::count`, not empty; a reader-callable publish bites through it.
+#[test]
+fn a_difference_of_a_role_bearing_group_keeps_its_handlers() {
+    let groups = "group mixed = { role reader, Sink };\n group guarded = mixed except { Sink };";
+    let claim = "reader_writes_nothing: forbid reaches(guarded, writes);";
+    let ds = diags(&role_program("", "", groups, claim));
+    assert!(ds.is_empty(), "the reader's handlers remain and write nothing: {ds:?}");
+    let ds = diags(&role_program(
+        "Changed <- Change { what: \"peeked\" };",
+        "rpc Todos::stats requires: [reader];",
+        groups,
+        claim,
+    ));
+    let hit = ds
+        .iter()
+        .find(|m| m.contains("claim `reader_writes_nothing` violated"))
+        .unwrap_or_else(|| panic!("the reader's publish must violate: {ds:?}"));
+    assert!(hit.contains("Todos::stats") && hit.contains("Sink::on_change"), "{hit}");
+}
+
+// ---- second review round on F.69 (GH #2223), PR #2341 ----
+
+/// Round 2, finding 1: an exclusion the application cannot answer stays
+/// unanswered in it, whoever imports it. The importer's `group omit`
+/// would otherwise remove the application's only violating member and
+/// turn its unknown-member error into a passing law.
+#[test]
+fn an_importer_cannot_answer_an_application_s_unknown_exclusion() {
+    let app = DIFFERENCE_APP.replace("base except { quiet }", "base except { omit }");
+    let importer = DIFFERENCE_IMPORTER.replace("fn main()", "group omit = { app::noisy };\nfn main()");
+    let root = seeds_on_disk("unknown-exclusion", &[("app/app.hl", &app), ("importer/main.hl", &importer)]);
+    let unknown = |ds: &[String]| ds.iter().any(|m| m.contains("group member `omit` names no declared locus or fn"));
+    let (ds, _) = check_dir(&root.join("app"));
+    assert!(unknown(&ds), "checked directly, `omit` is unknown: {ds:?}");
+    let (ds, model) = check_dir(&root.join("importer"));
+    assert!(unknown(&ds), "checked through an importer that declares `omit`, it is still unknown: {ds:?}");
+    assert_eq!(model.validate(), Ok(()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The reader fixture with a publishing `Todos::stats` the reader may
+/// call, and `mixed` holding the reader's handlers beside a quiet free
+/// fn: `guarded` excludes `excluded` from it.
+fn handler_locus_program(excluded: &str) -> String {
+    role_program(
+        "Changed <- Change { what: \"peeked\" };",
+        "rpc Todos::stats requires: [reader];",
+        &format!(
+            "fn still() {{ let n = 1; }}\n group mixed = {{ role reader, still }};\n group only_todos = {{ Todos }};\n group guarded = mixed except {{ {excluded} }};"
+        ),
+        "reader_writes_nothing: forbid reaches(guarded, writes);",
+    )
+}
+
+/// The functions the model states as members of `group`.
+fn member_fns(model: &hale_model::ApplicationModel, group: &str) -> Vec<String> {
+    let gid = model.entities.groups.iter().position(|g| g.name == group).unwrap_or_else(|| panic!("no `{group}` row"));
+    model
+        .relations
+        .group_members
+        .iter()
+        .filter(|m| m.group.index() == gid)
+        .filter_map(|m| match m.member {
+            hale_model::EntityRef::Function(f) => Some(model.entities.functions[f.index()].display.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Round 2, finding 2: excluding a locus means the same thing named
+/// directly and through a group of it. A base whose role holds the
+/// locus's handlers, but not the locus, loses those handlers either way,
+/// in the verdict and in the model's member rows (which the Lean
+/// package's `groupDefs` re-checks).
+#[test]
+fn excluding_a_handler_s_locus_directly_or_through_a_group_agrees() {
+    for excluded in ["Todos", "only_todos"] {
+        let src = handler_locus_program(excluded);
+        let ds = diags(&src);
+        assert!(ds.is_empty(), "`except {{ {excluded} }}` removes `Todos::stats` with its locus: {ds:?}");
+        let snap = entries::load_files(&[("main.hl", &src)], hale_frontend::snapshot::Config::check(true, false));
+        let model = entries::model_of(&snap, &[]);
+        assert_eq!(model.validate(), Ok(()));
+        assert_eq!(member_fns(&model, "guarded"), vec!["still".to_string()], "`except {{ {excluded} }}`");
+    }
+    // The canary: excluding the free fn keeps the reader's publish.
+    let ds = diags(&handler_locus_program("still"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `reader_writes_nothing` violated") && m.contains("Todos::stats")),
+        "{ds:?}"
+    );
+}
+
+/// Round 2, finding 3: an exclusion group whose own selection was refused
+/// refuses the difference. The unknown member is reported, and no verdict
+/// is reached over a set the refused group leaves undefined.
+#[test]
+fn a_refused_exclusion_group_refuses_the_difference() {
+    let src = r#"
+        fn forbidden() { println("x"); }
+        fn noisy() { forbidden(); }
+        fn quiet() { let n = 1; }
+        group base = { noisy, quiet };
+        group skip = { quiet, unknown };
+        group guarded = base except { skip };
+        group sinks = { forbidden };
+        main locus App {
+            claims { guarded_clean: forbid reaches(guarded, sinks); }
+        }
+        fn main() { App { }; noisy(); quiet(); }
+    "#;
+    let ds = diags(src);
+    assert!(ds.iter().any(|m| m.contains("group member `unknown` names no declared locus or fn")), "{ds:?}");
+    assert!(!ds.iter().any(|m| m.contains("guarded_clean")), "no verdict over the undefined difference: {ds:?}");
+    // The control: with the member resolved, the law is judged and bites.
+    let ds = diags(&src.replace("{ quiet, unknown }", "{ quiet }"));
+    assert!(ds.iter().any(|m| m.contains("claim `guarded_clean` violated")), "{ds:?}");
+}
+
+/// Round 3: a difference that subtracts a role's handlers through a
+/// group, from a base that also holds their locus, keeps the locus as a
+/// member (the locus-grain claims read it) and leaves the handlers out of
+/// its function set. Only the reader's `stats` publishes here, so the
+/// difference reaches no write; the base, which keeps `stats`, does.
+fn kept_locus_program(group: &str) -> String {
+    role_program(
+        "Changed <- Change { what: \"peeked\" };",
+        "rpc Todos::stats requires: [reader];",
+        "group mixed = { Todos, role reader };\n group readers = { role reader };\n group guarded = mixed except { readers };",
+        &format!("c: forbid reaches({group}, writes);"),
+    )
+    .replace("Changed <- Change { what: \"added\" };", "")
+}
+
+#[test]
+fn a_role_excluded_through_a_group_stays_out_beside_its_kept_locus() {
+    let src = kept_locus_program("guarded");
+    let ds = diags(&src);
+    assert!(ds.is_empty(), "the excluded `Todos::stats` is no root of `guarded`: {ds:?}");
+    let snap = entries::load_files(&[("main.hl", &src)], hale_frontend::snapshot::Config::check(true, false));
+    let model = entries::model_of(&snap, &[]);
+    assert_eq!(model.validate(), Ok(()));
+    let gid = model.entities.groups.iter().position(|g| g.name == "guarded").expect("a `guarded` row");
+    assert!(
+        model.relations.group_members.iter().any(|m| m.group.index() == gid
+            && matches!(m.member, hale_model::EntityRef::LocusDecl(l) if model.entities.loci[l.index()].name == "Todos")),
+        "the locus stays a member"
+    );
+    // The canary: the base keeps `stats`, and the same law over it bites.
+    let ds = diags(&kept_locus_program("mixed"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `c` violated") && m.contains("Todos::stats")),
+        "{ds:?}"
+    );
+}
+
+/// Round 4: `only edges` reads a difference's destination after its
+/// exclusions. The reader's `Inbox::receive` is subtracted through
+/// `readers`; `Inbox` stays a member (its `peek` is still executable),
+/// but the subtracted handler is no edge into `guarded`. The same law
+/// into `mixed`, which keeps it, bites.
+const ONLY_EDGES_DIFFERENCE: &str = r#"
+role reader;
+type Change { what: String; }
+type Query { n: Int; }
+topic Changed { payload: Change; }
+locus Producer {
+    bus { publish Changed; }
+    fn emit() { Changed <- Change { what: "x" }; }
+}
+locus Inbox {
+    bus { subscribe Changed as receive; }
+    params { n: Int = 0; }
+    fn receive(c: Change) { self.n = self.n + 1; }
+    fn peek(q: Query) -> Int { return self.n; }
+}
+api Reads { rpc Inbox::receive requires: [reader]; }
+group producers = { Producer };
+group mixed = { Inbox, role reader };
+group readers = { role reader };
+group guarded = mixed except { readers };
+main locus App {
+    params { p: Producer = Producer { }; i: Inbox = Inbox { }; }
+    claims { c: only edges producers -> guarded { }; }
+    run() { self.p.emit(); }
+}
+fn main() { App { }; }
+"#;
+
+#[test]
+fn only_edges_reads_a_difference_s_destination_after_its_exclusions() {
+    let ds = diags(ONLY_EDGES_DIFFERENCE);
+    assert!(ds.is_empty(), "`Inbox::receive` is excluded from `guarded`: {ds:?}");
+    let ds = diags(&ONLY_EDGES_DIFFERENCE.replace("producers -> guarded", "producers -> mixed"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `c` violated: un-granted edge `Producer::emit`")
+            && m.contains("`Inbox::receive`")),
+        "{ds:?}"
+    );
+}
+
 // ===================== inline differences (F.69, GH #2223) =========
 
 /// The difference written where the operand goes: the parser declares
@@ -1176,6 +1594,10 @@ fn an_inline_difference_reads_as_the_declared_one() {
         .find(|m| m.contains("claim `quiet` violated"))
         .unwrap_or_else(|| panic!("a kept member's print must violate: {:?}", ds));
     assert!(hit.contains("serve"), "the witness names the kept member: {hit}");
+    assert!(
+        hit.contains("`program except { cli_commands, main }` reaches"),
+        "the violation spells the set as written: {hit}"
+    );
 }
 
 /// An inline exclusion the base lacks is refused at the operand, with the
@@ -1202,81 +1624,107 @@ fn an_inline_exclusion_the_base_lacks_is_refused_as_written() {
     assert!(!ds.iter().any(|m| m.contains("except@")), "the synthesized name never shows: {:?}", ds);
 }
 
-// ===================== differences: the review's cases =============
-
-/// Two declarations of one difference are two declarations of one name:
-/// refused, never a silent choice between definitions.
-#[test]
-fn a_difference_declared_twice_is_refused_like_any_duplicate() {
-    let src = r#"
-        fn noisy() { println("x"); }
-        fn quiet() { let n = 1; }
-        group guarded = program except { quiet };
-        group guarded = program except { noisy };
-        main locus App {
-            claims {
-                silent: forbid reaches(guarded, effects(stdio));
-            }
-        }
-        fn main() { App { }; noisy(); quiet(); }
-    "#;
-    let ds = diags(src);
-    assert!(
-        ds.iter().any(|m| m.contains("group `guarded` is declared more than once")),
-        "the duplicate is refused: {:?}",
-        ds
-    );
-    // A law over a refused name is never judged over either definition —
-    // as a plain duplicate's laws are not: the refusal is the diagnostic.
-    assert!(
-        !ds.iter().any(|m| m.contains("claim `silent`")),
-        "a law over a refused name is not judged over either definition: {:?}",
-        ds
-    );
+/// `hale check`'s diagnostics and the model of one source file.
+fn check_src(src: &str) -> (Vec<String>, hale_model::ApplicationModel) {
+    let snap = entries::load_files(&[("main.hl", src)], hale_frontend::snapshot::Config::check(true, false));
+    let ds = entries::checked(&snap).into_iter().map(|d| d.message).collect();
+    (ds, entries::model_of(&snap, &[]))
 }
 
-/// Two exclusions may overlap; each is checked against the base as
-/// declared, and the union is subtracted.
+/// Two operands spelling one set name one group: the model states one
+/// row for it, displayed as written and based on `program`, and both
+/// laws read it — one bites on the kept `serve`, the other holds. The
+/// row's name is the parser's, which no source can write, so a declared
+/// group cannot collide with it.
 #[test]
-fn overlapping_exclusions_leave_the_remainder() {
+fn two_operands_spelling_one_inline_set_name_one_group() {
     let src = r#"
-        fn a() { println("a"); }
-        fn b() { println("b"); }
-        fn c() { println("c"); }
-        fn d() { let n = 1; }
-        group four = { a, b, c, d };
-        group left = { a, b };
-        group right = { b, c };
-        group rest = four except { left, right };
+        effect money;
+        fn print_token() { println("token"); }
+        fn serve() { println("serving"); }
+        group cli_commands = { print_token };
         main locus App {
             claims {
-                rest_is_quiet: forbid reaches(rest, effects(stdio));
+                quiet: forbid reaches(program except { cli_commands }, effects(stdio));
+                confined: forbid reaches(program except { cli_commands }, effects(money));
             }
         }
-        fn main() { App { }; a(); b(); c(); d(); }
+        fn main() { App { }; serve(); print_token(); }
     "#;
-    let ds = diags(src);
+    let (ds, model) = check_src(src);
     assert!(
-        !ds.iter().any(|m| m.contains("not a member of") || m.contains("rest_is_quiet") || m.contains("resolves to no")),
-        "`{{a,b}} ∪ {{b,c}}` out of `{{a,b,c,d}}` leaves `d`, which is quiet: {:?}",
-        ds
+        ds.iter().any(|m| m.contains("claim `quiet` violated: `program except { cli_commands }` reaches")
+            && m.contains("serve")),
+        "{ds:?}"
     );
+    assert!(!ds.iter().any(|m| m.contains("confined") || m.contains("except@")), "{ds:?}");
+    assert_eq!(model.validate(), Ok(()));
+    let groups = &model.entities.groups;
+    let inline: Vec<_> = groups.iter().filter(|g| g.display == "program except { cli_commands }").collect();
+    assert_eq!(inline.len(), 1, "one row for one spelling: {groups:?}");
+    assert!(groups.iter().all(|g| !g.display.contains("except@")), "{groups:?}");
+    let base = &groups[inline[0].base.expect("an inline difference states its base").index()];
+    assert_eq!(base.name, "program", "{groups:?}");
 }
 
-/// A role member counts its handlers; a difference over such a base keeps
-/// them, so the result is not mistaken for empty.
+/// An application whose law reads an inline difference over its own
+/// `program`: `noisy` prints, so `silent` is violated.
+const INLINE_APP: &str = r#"
+fn noisy() { println("x"); }
+fn quiet() { let n = 1; }
+main locus App {
+    claims { silent: forbid reaches(program except { quiet }, effects(stdio)); }
+}
+fn main() { App { }; noisy(); quiet(); }
+"#;
+
+/// An importer of [`INLINE_APP`] whose own law spells the same set over
+/// its own `program`, which prints nothing.
+const INLINE_IMPORTER: &str = r#"
+import "../app" as app;
+fn benign() { let n = 1; }
+fn quiet() { let n = 2; }
+main locus Host {
+    claims { host_quiet: forbid reaches(program except { quiet }, effects(stdio)); }
+}
+fn main() { Host { }; benign(); quiet(); }
+"#;
+
+/// An inline difference is a group of the seed that wrote it, as a
+/// declared one is: imported, its name is mangled like any declaration's,
+/// so the importer's same-spelled set is another group over the
+/// importer's `program`, and the application's `program` stays its own.
+/// The application's law is violated through the importer as it is
+/// alone; the importer's holds; the model states both rows, each over its
+/// own base, each displayed as written (the imported one under its
+/// alias).
 #[test]
-fn a_difference_over_a_role_bearing_base_keeps_the_handlers() {
-    let ds = diags(&role_program(
-        "",
-        "",
-        "group mixed = { role reader, Sink }; group guarded = mixed except { Sink };",
-        "reader_writes_nothing: forbid reaches(guarded, writes);",
-    ));
+fn an_imported_inline_difference_is_its_seed_s_own() {
+    let root = seeds_on_disk("inline", &[("app/app.hl", INLINE_APP), ("importer/main.hl", INLINE_IMPORTER)]);
+    let (ds, _) = check_dir(&root.join("app"));
     assert!(
-        !ds.iter().any(|m| m.contains("resolves to no declarations") || m.contains("leave nothing")),
-        "the reader's handlers remain after subtracting `Sink`: {:?}",
-        ds
+        ds.iter().any(|m| m.contains("claim `silent` violated") && m.contains("noisy")),
+        "checked directly, the application violates: {ds:?}"
     );
-    assert!(ds.iter().all(|m| !m.contains("reader_writes_nothing")), "{ds:?}");
+    let (ds, model) = check_dir(&root.join("importer"));
+    assert!(
+        ds.iter().any(|m| m.contains("claim `app::silent` violated") && m.contains("noisy")),
+        "checked through an importer, it violates the same way: {ds:?}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("host_quiet")), "the importer's own set prints nothing: {ds:?}");
+    assert!(!ds.iter().any(|m| m.contains("except@") || m.contains("__lib_")), "{ds:?}");
+    assert_eq!(model.validate(), Ok(()));
+    let groups = &model.entities.groups;
+    let row = |display: &str| {
+        groups
+            .iter()
+            .find(|g| g.display == display)
+            .unwrap_or_else(|| panic!("no group displayed `{display}`: {groups:?}"))
+    };
+    let own = row("program except { quiet }");
+    let imported = row("app::program except { quiet }");
+    assert_ne!(own.name, imported.name, "{groups:?}");
+    assert_eq!(groups[own.base.unwrap().index()].name, "program", "{groups:?}");
+    assert_eq!(groups[imported.base.unwrap().index()].name, "program@app", "{groups:?}");
+    let _ = std::fs::remove_dir_all(&root);
 }

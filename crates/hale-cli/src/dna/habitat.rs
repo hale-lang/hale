@@ -3292,6 +3292,18 @@ fn habitat_listen_host() -> String {
     std::env::var(remote::LISTEN_ENV).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| "127.0.0.1".to_string())
 }
 
+/// The two address lines every service of the habitat's own compose that
+/// runs `dna` is handed (the body, and the face where the head runs an
+/// apply): the declared address (`HALE_DNA_HABITAT_ADDRESS`) and the
+/// address the habitat's own listeners bind (`HALE_DNA_HABITAT_LISTEN`),
+/// which a project placed on this machine under a habitat on another
+/// machine is told to bind (`dna::own_host_listen`): every interface on
+/// macOS, whose docker cannot bind one of the machine's addresses, the
+/// host's address on Linux, the loopback for a local habitat.
+fn habitat_address_env(declared_at: &str, listen: &str) -> String {
+    format!("      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n      HALE_DNA_HABITAT_LISTEN: \"{listen}\"\n")
+}
+
 /// The host the habitat's face and head are recorded at (their URLs, on
 /// its `habitat.profile` row and in `head.url`): the loopback for a local
 /// habitat, the host's name for one on another machine
@@ -3584,7 +3596,12 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     services_block.push_str(&net_or_hosts);
     services_block.push_str(&format!("    working_dir: \"{g}\"\n"));
     services_block.push_str(&env_file_spec);
-    let body_env = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_COMPOSE: \"off\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n{loopback}{forwarded_env}");
+    // the body and the face (where the head runs an apply) are told the
+    // habitat's declared address and the address its own listeners bind
+    // (`habitat_address_env`): what a project placed on this machine is
+    // told to bind under a habitat on another machine (`dna::own_host_listen`)
+    let address_env = habitat_address_env(&declared_at, &declared);
+    let body_env = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_COMPOSE: \"off\"\n{address_env}{loopback}{forwarded_env}");
     services_block.push_str("    environment:\n");
     services_block.push_str(&body_env);
     // The body drains onto the habitat's own memory and nerves (its lease
@@ -3607,7 +3624,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     services_block.push_str(&net_or_hosts);
     services_block.push_str(&format!("    working_dir: \"{g}\"\n"));
     services_block.push_str(&env_file_spec);
-    services_block.push_str(&format!("    environment:\n      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_HEAD_STATE: \"{fstate}\"\n      HALE_DNA_FACE_HOME: \"/app/\"\n      HALE_DNA_IDENTITY: \"publish\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n"));
+    services_block.push_str(&format!("    environment:\n      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_HEAD_STATE: \"{fstate}\"\n      HALE_DNA_FACE_HOME: \"/app/\"\n      HALE_DNA_IDENTITY: \"publish\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n{address_env}"));
     services_block.push_str(loopback);
     services_block.push_str(&forwarded_env);
     services_block.push_str(&head_tls_env);
@@ -3644,7 +3661,7 @@ fn start_body_and_face(genome: &Path, backends: &str, name: &str, asked_image: O
     // its published identity (it signs in through the habitat's) and its
     // landing page (the operator face is the habitat's alone: an organism's
     // lands on its own organization)
-    let face_environment = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n      HALE_DNA_HABITAT_ADDRESS: \"{declared_at}\"\n{loopback}{forwarded_env}{head_tls_env}");
+    let face_environment = format!("      HOME: \"{hab_dir}\"\n      USER: \"{user}\"\n      XDG_DATA_HOME: \"{data}\"\n      HALE_DNA_HABITAT: \"{hab_dir}\"\n      HALE_VAULT_DIR: \"{vault_str}\"\n      HALE_DNA_LISTEN_HOST: \"{face_listen}\"\n{address_env}{loopback}{forwarded_env}{head_tls_env}");
     let face_publish = if is_macos { declared.clone() } else { String::new() };
     bodies::keep_shape(&bodies::BodyShape { image: image.clone(), user: user_spec.clone(), network: net_or_hosts.clone(), hostname, env_file: env_file_spec.clone(), environment: body_env.clone(), mounts: mounted.clone(), stop_grace_secs: drain_secs, face_environment, face_publish })?;
 
@@ -3874,7 +3891,8 @@ fn status() -> ExitCode {
     let genome = genome_dir();
     println!("habitat local at {}{} (compose project {})", local_habitat_dir(), habitat_dir_named_by(), local_habitat_project());
     // its name, as its record holds it (the `habitat.profile` row)
-    let recorded = rows_of(&genome).iter().rev().find(|r| r["kind"] == "habitat.profile").and_then(|r| r["body"].as_str().and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())).and_then(|b| b["name"].as_str().map(str::to_string));
+    let record = rows_of(&genome);
+    let recorded = record.iter().rev().find(|r| r["kind"] == "habitat.profile").and_then(|r| r["body"].as_str().and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok())).and_then(|b| b["name"].as_str().map(str::to_string));
     let kept = std::fs::read_to_string(name_file()).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     println!("{:<8}{}", "name", recorded.or(kept).unwrap_or_else(|| DEFAULT_HABITAT_NAME.to_string()));
     match manifest_pin(&genome.join("hale.toml")).ok().flatten() {
@@ -3928,6 +3946,9 @@ fn status() -> ExitCode {
             }
         }
     }
+    // the habitat's face as status names it above: an organism's face it
+    // keeps is signed in to through this face's hand-in
+    let habitat_face = head_url_at(&genome).as_deref().and_then(loopback_port).map(|port| format!("{}://{}:{port}", head_scheme(), habitat_address()));
     let (rows, from) = match recorded_allocations() {
         Some(rows) => (rows, "the habitat's record"),
         None => (allocations(), "the allocations' cache (the habitat's record is not readable: its memory is not up)"),
@@ -4000,8 +4021,46 @@ fn status() -> ExitCode {
                 None => println!("  {:<7} {service} down: `hale habitat apply` (or `up`) starts it", "body"),
             }
         }
+        // its face and head, which the habitat keeps beside its body
+        if row["roles"]["face"].is_object() {
+            let service = bodies::face_service_of(&key);
+            println!("  {}", organism_face_line(&key, latest_graft(&record, &key).as_ref(), habitat_face.as_deref(), service_status(&service)));
+        }
     }
     ExitCode::SUCCESS
+}
+
+/// The latest `habitat.grafted <key>` row's body in the record `rows`.
+fn latest_graft(rows: &[serde_json::Value], key: &str) -> Option<serde_json::Value> {
+    rows.iter().rev().find(|r| r["kind"] == "habitat.grafted" && r["entity"] == key).and_then(|r| r["body"].as_str().and_then(|b| serde_json::from_str(b).ok()))
+}
+
+/// The path on the habitat's face that hands a person signed in there into
+/// the face of the organism keyed `key`, which its graft names `name` (the
+/// head's `organism_face`, `GET /organisms/<name>/face?key=<key>`): the key
+/// tells it from another graft of the same name, and its launch token is
+/// read where the habitat keeps it and travels in the redirect alone.
+fn hand_in_path(name: &str, key: &str) -> String {
+    format!("/organisms/{}/face?key={}", crate::api_client::percent_encode(name), crate::api_client::percent_encode(key))
+}
+
+/// `status`'s line for the face the habitat keeps for the organism keyed
+/// `key` (`face-<key>`, its `graft` row's address): up (`state`, its
+/// container's) with the link that signs the person in through the
+/// habitat's own sign-in, the hand-in on `habitat_face`, or down and what
+/// starts it. The organism's launch token is never printed: the hand-in
+/// reads it.
+fn organism_face_line(key: &str, graft: Option<&serde_json::Value>, habitat_face: Option<&str>, state: Option<String>) -> String {
+    let service = bodies::face_service_of(key);
+    let Some(state) = state else {
+        return format!("{:<7} {service} down: `hale habitat apply` (or `up`) starts it", "face");
+    };
+    let name = graft.and_then(|g| g["name"].as_str()).filter(|n| !n.is_empty()).unwrap_or(key);
+    let address = graft.and_then(|g| g["face"].as_str()).filter(|f| !f.is_empty()).map(|f| format!(" at {}/", head_now(f).trim_end_matches('/'))).unwrap_or_default();
+    match habitat_face {
+        Some(face) => format!("{:<7} {service} up ({state}){address}; through the habitat's sign-in: {}{}", "face", face.trim_end_matches('/'), hand_in_path(name, key)),
+        None => format!("{:<7} {service} up ({state}){address}", "face"),
+    }
 }
 
 /// `status`'s `head` line: the head at `url`, and whether it answered its
@@ -5415,6 +5474,21 @@ mod heart_tls_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn every_dna_service_is_handed_the_declared_address_and_the_listen_address() {
+        // a habitat on another machine, on macOS: the face binds every
+        // interface and so must a project placed there (GH #2347)
+        assert_eq!(
+            habitat_address_env("rack-a.lan", "0.0.0.0"),
+            "      HALE_DNA_HABITAT_ADDRESS: \"rack-a.lan\"\n      HALE_DNA_HABITAT_LISTEN: \"0.0.0.0\"\n"
+        );
+        // a local habitat: the loopback, as every listener of its own
+        assert_eq!(
+            habitat_address_env("127.0.0.1", "127.0.0.1"),
+            "      HALE_DNA_HABITAT_ADDRESS: \"127.0.0.1\"\n      HALE_DNA_HABITAT_LISTEN: \"127.0.0.1\"\n"
+        );
+    }
     use super::grafana_restart_due;
 
     /// GH #2205: a call that does not end within its bound is killed, with
@@ -5596,6 +5670,21 @@ mod tests {
         let why = "the habitat's head refused Commands::allocations: the project's API did not answer within the head's deadline";
         let line = super::head_line("http://127.0.0.1:10057/", Err(why), std::time::Duration::from_secs(35));
         assert_eq!(line, format!("http://127.0.0.1:10057/ (did not answer its read of the allocations in 35.0 s: {why})"));
+    }
+
+    #[test]
+    fn status_signs_in_to_a_kept_face_through_the_habitat() {
+        let graft = serde_json::json!({ "name": "sprout", "face": "https://127.0.0.1:10232/" });
+        let up = super::organism_face_line("0a1b2c3d4e5f", Some(&graft), Some("https://127.0.0.1:7452/"), Some("Up 2 minutes".into()));
+        assert_eq!(up, "face    face-0a1b2c3d4e5f up (Up 2 minutes) at https://127.0.0.1:10232/; through the habitat's sign-in: https://127.0.0.1:7452/organisms/sprout/face?key=0a1b2c3d4e5f");
+        assert!(!up.contains("token"), "the organism's launch token is the hand-in's to read, never printed");
+        // a graft that names nothing is handed in by its key, as the head reads it
+        let unnamed = serde_json::json!({ "face": "https://127.0.0.1:10232" });
+        assert!(super::organism_face_line("0a1b2c3d4e5f", Some(&unnamed), Some("https://127.0.0.1:7452"), Some("Up".into())).ends_with("https://127.0.0.1:7452/organisms/0a1b2c3d4e5f/face?key=0a1b2c3d4e5f"));
+        assert_eq!(super::organism_face_line("0a1b2c3d4e5f", Some(&graft), Some("https://127.0.0.1:7452"), None), "face    face-0a1b2c3d4e5f down: `hale habitat apply` (or `up`) starts it");
+        assert_eq!(super::hand_in_path("my org", "9f8e7d6c5b4a"), "/organisms/my%20org/face?key=9f8e7d6c5b4a");
+        // as std::url::encode writes it, which the head's route decodes once
+        assert_eq!(super::hand_in_path("shop+floor", "7777dddd8888"), "/organisms/shop%2Bfloor/face?key=7777dddd8888");
     }
 
     use super::building;

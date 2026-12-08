@@ -162,7 +162,32 @@ main locus Org {
   as any group is. Every exclusion must name members of the base — an
   exclusion the base lacks is an error, never a no-op, since an
   exclusion that removes nothing is a misspelling or a stale law and
-  would silently widen the group the law reads. A difference that
+  would silently widen the group the law reads. Membership is judged
+  against the base as declared, so two exclusions may share a member:
+  the result is the base less their union. A locus excluded takes its
+  methods with it, the handlers a base's `role` member holds among
+  them, whether the locus is named or excluded through a group that
+  holds it; a base's role handlers no exclusion names stay members.
+  Handlers subtracted through a group of the role, from a base that
+  also holds their locus, leave the difference's function set while the
+  locus stays a member at the locus grain: every expansion of a group
+  to its functions takes a difference's excluded functions out again,
+  so a kept locus never puts them back (an `only edges` destination
+  included). An
+  exclusion group whose own selection is refused (a member that does
+  not resolve, a duplicate, an empty group) leaves the difference
+  undefined, so the difference is refused and no law over it is
+  judged. A
+  difference's name is declared once, as any group's: a second
+  declaration of it, difference or not, is the duplicate-name error,
+  and no law over the name is judged. A difference an imported seed
+  declares keeps that seed's vocabulary: its base and exclusions name
+  that seed's groups and declarations, never an importer's of the same
+  name — a base or exclusion the seed itself cannot answer stays
+  unknown, whatever the importer declares — and an imported
+  application's `program except { … }` starts
+  from that application's own declarations, as its clauses read
+  `program` (GH #2217). A difference that
   leaves nothing is the vacuity error unless `may_be_empty`; a
   difference of a difference is refused (fold the exclusions into one
   declaration), as is `{ … } except { … }` (name the base), a stdlib
@@ -182,8 +207,13 @@ main locus Org {
   parser declares it as a group of the program — one per distinct
   spelling, under a name no source can write — and the operand names
   it, so every later stage, the model's rows and the package's
-  `groupDefs` included, reads one group kind; its diagnostics spell the
-  set as written.
+  `groupDefs` included, reads one group kind. An inline difference is
+  a group of the seed that wrote it in every other way: imported, its
+  name is mangled as any declaration's is, so two seeds' same-spelled
+  sets are two groups, and an imported application's `program except
+  { … }` starts from that application's declarations, as the declared
+  form does. Its diagnostics spell the set as written, an imported
+  one's under its alias (`app::program except { quiet }`).
 - **`forbid reaches(SRC, DST)`** — absence under closure: no path
   from any element of SRC to any element of DST. Evaluation is
   fn-grained: a locus member projects to all of its methods and
@@ -746,7 +776,12 @@ struct field literally named `opaque` keeps its structural shape.
 The `law` section also carries the CANONICAL catalogs:
 **`fn_universe`**, **`loci`**, **`groups`**, and **`topics`** as
 `{name: <raw canonical identity>, display}` pairs (topics add
-their wire `subject`), **`subjects`** (the wire-subject pattern
+their wire `subject`; from schema 1.22 groups add `fns`, the
+function-grain membership the reachability judgment reads — a locus
+member's summarized functions, the function members and the functions
+of a stdlib module loaded on demand that a `std::…::*` member names,
+less a set difference's excluded functions — each a `fn_universe`
+display, required in a 1.22 row and refused in an older one), **`subjects`** (the wire-subject pattern
 universe), and **`effect_classes`** (each class with its
 `declared` / `cyclic` status). `fn_universe` covers every
 function the model knows — wider than the legacy `sorts.fns`, which
@@ -754,7 +789,14 @@ holds the summarized ones (a failure handler is not). A resolved reference
 must match one exact `(name, display)` pair — the raw half is
 the machine join key and is anchored, not merely
 cross-row-consistent — and the catalogs are cross-tied to the
-`topics`/`groups`/`sorts` sections other consumers join on. Bus
+`topics`/`groups`/`sorts` sections other consumers join on. A
+`groups` row is the group's AUTHORED selector list (the model's
+`GroupSelector`, spec/model.md): a named locus or fn, `program`,
+`alias::*`, `std::m::*`, `role R`, and for a set difference its base
+(`program` or another group of the artifact) followed by one
+`except X` per exclusion; `hale topology graph` admits each form, and
+its claim view highlights a group's `law.groups` `fns`, exactly the
+functions the law was judged over. Bus
 selectors keep their candidate sets, and admission RECOMPUTES
 each set from the catalogs with the compiler's own matching rule
 (`bus_ref_matches`) — a candidate swap under an unchanged
@@ -932,7 +974,12 @@ fingerprint covers `{issues, rows}`) and in the document verdict
 (a non-empty account is `law_failed`), admission validates each
 entry like any diagnostic, and the duplicate-name case is
 recomputed from the rows themselves — no claim error disappears
-between checking and artifact projection. The evidence engine's
+between checking and artifact projection. A row judged `invalid`
+because law selection refused one of its groups (a member that did
+not resolve, a duplicate or vacuous group, a set difference over a
+refused base or exclusion) retains the refusal as its row evidence —
+the group, its selection status and the operand's location — so
+admission never meets a bare `invalid`. The evidence engine's
 `ANALYSIS_SEMANTICS_VERSION` is 8. It moves whenever the
 producer's RESULTS move, because `validate` compares digests and
 never the implementation: v3 was round 8's synthetic

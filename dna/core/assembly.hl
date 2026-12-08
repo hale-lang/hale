@@ -392,6 +392,7 @@ locus Dna {
         submissions_settled: Int = 0;
         claimed: Lease = Lease { }; // the claim this node took last
         pending_asks: PendingAsks = PendingAsks { }; // card 18: intents awaiting the leader's word before their admission
+        facts: FactIndex = FactIndex { }; // the journal's facts, indexed once per reconcile pass
         memory_ready: Bool = false; // GH #995: memory's projection had caught up with the record's knowledge when last asked
         optimize_asked: String = "\n"; // GH #995: the optimize-walk Tasks whose walk this incarnation asked of the leader
         mutation_refusals: Int = 0; // the Mutations' writes the record refused: nothing proceeded past them; status sums them with every family's
@@ -693,18 +694,30 @@ locus Dna {
     fn resume_review_command(command_id: String) {
         let moved = self.journal.refresh();
         let decision = review_command_decision(self.journal, command_id);
+        self.resume_review_decision(command_id, decision, ScannedFacts { j: self.journal });
+    }
+    // The same, with the decision's body in hand and the requests read from
+    // `facts` (the pass's index): the reconcile pass resumes every decided
+    // command of the journal this way, so a pass costs no scan per command.
+    fn resume_review_decision(command_id: String, decision: String, facts: JournalFacts) {
         if !std::json::find_bool_field(decision, "accepted")
             || !std::json::find_bool_field(decision, "settled")
         {
             return;
         }
         let review_id = native_json_string(decision, "review_id");
-        if self.resume_organization_source_verdict(command_id) { return; }
-        let req = self.knowledge_record.request_of(review_id);
+        if self.resume_organization_source_decision(command_id, decision, facts) { return; }
+        // the knowledge proposal's `review.requested` body, "" for any other
+        let review_row = facts.fact("review.requested", "review:" + review_id);
+        let req = if std::str::contains(review_row.body, "\"knowledge_digest\"") {
+            review_row.body
+        } else {
+            ""
+        };
         let outcome = native_json_string(decision, "outcome");
         let reviewer = native_json_string(decision, "reviewer");
         let edge_codec = KnowledgeEdgeCodec { };
-        let edge = edge_codec.request_of(self.journal, review_id);
+        let edge = edge_codec.request_from(facts, review_id);
         if edge_codec.valid(edge) {
             if edge.candidate_digest != native_json_string(decision, "subject_digest")
                 || outcome != native_json_string(decision, "verdict")
@@ -712,7 +725,8 @@ locus Dna {
             {
                 return;
             }
-            if !self.reviews.decided(
+            if !self.review_decided_from(
+                facts,
                 review_id,
                 outcome,
                 reviewer,
@@ -720,11 +734,11 @@ locus Dna {
             ) {
                 return;
             }
-            let resumed = self.resume_edge_result(review_id, outcome, reviewer, command_id);
+            let resumed = self.resume_edge_request(edge, review_id, outcome, reviewer, command_id);
             return;
         }
         let binding_codec = KnowledgeBindingCodec { };
-        let binding = binding_codec.request_of(self.journal, review_id);
+        let binding = binding_codec.request_from(facts, review_id);
         if binding_codec.valid(binding) {
             if binding.candidate_digest != native_json_string(decision, "subject_digest")
                 || outcome != native_json_string(decision, "verdict")
@@ -732,7 +746,8 @@ locus Dna {
             {
                 return;
             }
-            if !self.reviews.decided(
+            if !self.review_decided_from(
+                facts,
                 review_id,
                 outcome,
                 reviewer,
@@ -740,7 +755,13 @@ locus Dna {
             ) {
                 return;
             }
-            let resumed = self.resume_binding_result(review_id, outcome, reviewer, command_id);
+            let resumed = self.resume_binding_request(
+                binding,
+                review_id,
+                outcome,
+                reviewer,
+                command_id,
+            );
             return;
         }
         if len(req) == 0
@@ -756,7 +777,8 @@ locus Dna {
         {
             return;
         }
-        if !self.reviews.decided(
+        if !self.review_decided_from(
+            facts,
             review_id,
             outcome,
             reviewer,
@@ -766,9 +788,33 @@ locus Dna {
         }
         // GH #995: a decision by command is ratified as every decision is,
         // by the practice-ratify execution it admits
-        self.brief_verdict(review_id, outcome, reviewer);
-        self.ratify_through(review_id);
+        self.brief_verdict_from(req, review_id, outcome, reviewer, facts);
+        self.ratify_through_request(review_id, req, facts);
         self.revisit_steps(false);
+    }
+    // `reviews.decided`, with the settlement the record already holds read
+    // from `facts` first: a decision replayed over a settled review (every
+    // pass replays every decision) costs no search for its rows, and a
+    // settlement that disagrees refuses as `append_once` would.
+    fn review_decided_from(
+        facts: JournalFacts,
+        review_id: String,
+        outcome: String,
+        reviewer: String,
+        comment: String
+    ) -> Bool {
+        let settled = facts.fact("review.settled", review_id);
+        if settled.kind == "review.settled" {
+            if !rows_agree("review.settled", settled.body, outcome + " by " + reviewer) {
+                return false;
+            }
+            if len(comment) == 0 { return true; }
+            let reasoned = facts.fact("review.reasoned", review_id);
+            if reasoned.kind == "review.reasoned" {
+                return rows_agree("review.reasoned", reasoned.body, comment);
+            }
+        }
+        return self.reviews.decided(review_id, outcome, reviewer, comment);
     }
     // The Review decided; the Journal records it (the file
     // `hale dna status` and `history` read). One codec per settlement,
@@ -1184,6 +1230,10 @@ locus Dna {
             self.reroute_reviews();
             self.announce_gate_runs();
             let reopened = self.reopen_expired_claims();
+            // the five seconds are idle time between passes: a pass that
+            // outlasts them must not make the next one due at once, or
+            // the thread never gets to its pull
+            self.last_refresh = std::time::now();
         }
         // GH #667: a transfer another owner's member accepted for this
         // owner becomes this owner's handed Task
@@ -2580,6 +2630,17 @@ locus Dna {
         decision: String
     ) -> Bool {
         let codec = KnowledgeBindingCodec { }; let r = codec.request_of(self.journal, review_id);
+        return self.resume_binding_request(r, review_id, outcome, reviewer, decision);
+    }
+    // The same over a request already read and validated (the pass's).
+    fn resume_binding_request(
+        r: KnowledgeBindingRequest,
+        review_id: String,
+        outcome: String,
+        reviewer: String,
+        decision: String
+    ) -> Bool {
+        let codec = KnowledgeBindingCodec { };
         if !codec.valid(r) || (outcome != "approve" && outcome != "reject" && outcome != "revise") {
             return false;
         }
@@ -2650,6 +2711,17 @@ locus Dna {
         decision: String
     ) -> Bool {
         let codec = KnowledgeEdgeCodec { }; let r = codec.request_of(self.journal, review_id);
+        return self.resume_edge_request(r, review_id, outcome, reviewer, decision);
+    }
+    // The same over a request already read and validated (the pass's).
+    fn resume_edge_request(
+        r: KnowledgeEdgeRequest,
+        review_id: String,
+        outcome: String,
+        reviewer: String,
+        decision: String
+    ) -> Bool {
+        let codec = KnowledgeEdgeCodec { };
         if !codec.valid(r) || (outcome != "approve" && outcome != "reject" && outcome != "revise") {
             return false;
         }
@@ -2736,8 +2808,26 @@ locus Dna {
     }
     fn resume_organization_source_verdict(command_id: String) -> Bool {
         let decision = review_command_decision(self.journal, command_id);
+        return self.resume_organization_source_decision(
+            command_id,
+            decision,
+            ScannedFacts { j: self.journal },
+        );
+    }
+    // The same with the decision's body in hand, the mutation's review
+    // request read from `facts`.
+    fn resume_organization_source_decision(
+        command_id: String,
+        decision: String,
+        facts: JournalFacts
+    ) -> Bool {
         let id = native_json_string(decision, "review_id");
-        let req = mutation_review_request(self.journal, id);
+        let review_row = facts.fact("review.requested", "review:" + id);
+        let req = if std::str::contains(review_row.body, "\"mutation_id\"") {
+            review_row.body
+        } else {
+            ""
+        };
         let request_id = native_json_string(req, "organization_source_request_id");
         if len(request_id) == 0 { return false; }
         let r = self.org_source.request(request_id);
@@ -3057,6 +3147,9 @@ locus Dna {
     @bounded_by(self.journal)
     fn reconcile_governance() {
         let n = self.journal.revision();
+        // every request a settled review rebuilds is read from one index
+        // over the rows, not from a scan of them per request
+        self.facts.over(self.journal);
         let mut i = 0;
         while i < n {
             let e = self.journal.read(i);
@@ -3104,10 +3197,12 @@ locus Dna {
                     self.on_knowledge_edge_requested(request);
                 }
             }
-            if e.kind == "review.command_decided" { self.resume_review_command(e.entity); }
+            if e.kind == "review.command_decided" {
+                self.resume_review_decision(e.entity, e.body, self.facts);
+            }
             if e.kind == "review.settled" {
                 let codec = KnowledgeBindingCodec { };
-                let request = codec.request_of(self.journal, e.entity);
+                let request = codec.request_from(self.facts, e.entity);
                 if codec.valid(request) {
                     let outcome = if std::str::starts_with(e.body, "approve by ") {
                         "approve"
@@ -3121,19 +3216,9 @@ locus Dna {
                     if len(outcome) > 0 {
                         // A command-specific decision is resumed by its own row.
                         // Legacy native settlement has no command identity.
-                        let mut decision = ""; let mut k = 0;
-                        while k < self.journal.revision() {
-                            let d = self.journal.read(k);
-                            if d.kind == "review.command_decided"
-                                && native_json_string(d.body, "review_id") == e.entity
-                                && std::json::find_bool_field(d.body, "accepted")
-                                && std::json::find_bool_field(d.body, "settled")
-                            {
-                                decision = d.entity;
-                            }
-                            k = k + 1;
-                        }
-                        let resumed = self.resume_binding_result(
+                        let decision = self.facts.decision_of(e.entity);
+                        let resumed = self.resume_binding_request(
+                            request,
                             e.entity,
                             outcome,
                             e.body[(len(outcome) + 4)..len(e.body)],
@@ -3144,7 +3229,7 @@ locus Dna {
             }
             if e.kind == "review.settled" {
                 let codec = KnowledgeEdgeCodec { };
-                let request = codec.request_of(self.journal, e.entity);
+                let request = codec.request_from(self.facts, e.entity);
                 if codec.valid(request) {
                     let outcome = if std::str::starts_with(e.body, "approve by ") {
                         "approve"
@@ -3158,19 +3243,9 @@ locus Dna {
                     if len(outcome) > 0 {
                         // A command-specific decision is resumed by its own row.
                         // Legacy native settlement has no command identity.
-                        let mut decision = ""; let mut k = 0;
-                        while k < self.journal.revision() {
-                            let d = self.journal.read(k);
-                            if d.kind == "review.command_decided"
-                                && native_json_string(d.body, "review_id") == e.entity
-                                && std::json::find_bool_field(d.body, "accepted")
-                                && std::json::find_bool_field(d.body, "settled")
-                            {
-                                decision = d.entity;
-                            }
-                            k = k + 1;
-                        }
-                        let resumed = self.resume_edge_result(
+                        let decision = self.facts.decision_of(e.entity);
+                        let resumed = self.resume_edge_request(
+                            request,
                             e.entity,
                             outcome,
                             e.body[(len(outcome) + 4)..len(e.body)],
@@ -3704,16 +3779,23 @@ locus Dna {
     // birth — the Board's decision is admitted as one execution, once,
     // whose steps write the ratification and what the hat reads.
     fn ratify_through(review_id: String) {
+        if self.practices.ratified(review_id) { return; }
+        self.ratify_through_request(
+            review_id,
+            self.knowledge_record.request_of(review_id),
+            ScannedFacts { j: self.journal },
+        );
+    }
+    // The same with the knowledge proposal's request body in hand and its
+    // ratification, when the record holds one, read from `facts`.
+    fn ratify_through_request(review_id: String, req: String, facts: JournalFacts) {
         // each Review once per incarnation, once its execution exists: a
         // reconciliation walks every settled one at every tick, and the
         // scans below are the record's
         if self.practices.ratified(review_id) { return; }
-        let digest = native_json_string(
-            self.knowledge_record.request_of(review_id),
-            "knowledge_digest",
-        );
+        let digest = native_json_string(req, "knowledge_digest");
         if len(digest) == 0 { return; }
-        if len(self.practices.ratification_of(digest)) > 0 {
+        if len(facts.ratification_of(digest)) > 0 {
             self.practices.ratified_now(review_id);
             return;
         }
@@ -4046,6 +4128,17 @@ locus Dna {
     // (approved is delivered, anything else refused).
     fn brief_verdict(review_id: String, outcome: String, by: String) {
         let req = self.knowledge_record.request_of(review_id);
+        self.brief_verdict_from(req, review_id, outcome, by, ScannedFacts { j: self.journal });
+    }
+    // The same with the knowledge proposal's request body in hand and the
+    // task's verdict rows read from `facts`.
+    fn brief_verdict_from(
+        req: String,
+        review_id: String,
+        outcome: String,
+        by: String,
+        facts: JournalFacts
+    ) {
         if len(req) == 0 { return; }
         let doc = self.verification.receipts.read(
             std::json::find_string_field(
@@ -4057,7 +4150,15 @@ locus Dna {
         if !std::str::starts_with(said, "brief of task ") { return; }
         let rest = said[14..len(said)];
         let task = rest[0..std::str::index_of(rest, " ")];
-        if len(task) == 0 || codebase_review_decided(self.journal, task) { return; }
+        // any terminal row of the task, whatever it says (two briefs of one
+        // task deliver it once: a second row with another body is a conflict
+        // the lookup reports, and still a row)
+        if len(task) == 0
+            || len(facts.fact("task.delivered", task).kind) > 0
+            || len(facts.fact("task.refused", task).kind) > 0
+        {
+            return;
+        }
         let b = std::json::Builder { };
         b.begin_object();
         b.string_field("task", task);
@@ -4068,12 +4169,9 @@ locus Dna {
             b.string_field("why", "the brief was not approved (" + outcome + ")");
         }
         b.end_object();
-        let x = self.journal.append(
-            self.journal.revision(),
-            if outcome == "approve" { "task.delivered" } else { "task.refused" },
-            task,
-            b.result(),
-        );
+        let kind = if outcome == "approve" { "task.delivered" } else { "task.refused" };
+        let x = self.journal.append(self.journal.revision(), kind, task, b.result());
+        if x.ok { facts.appended(kind, task, x.revision - 1); }
     }
 
     // ---- optimize-walk ----

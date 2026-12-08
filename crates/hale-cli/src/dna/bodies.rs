@@ -172,6 +172,11 @@ pub(super) fn render_with_face(shape: &BodyShape, key: &str, labels: &str, face_
     // the habitat's body serves the readings' fixed ports on this machine;
     // a second body there would take them from it (or lose them to it)
     s.push_str("      HALE_DNA_SENSES_PORT: \"0\"\n");
+    // a grafted body changes revision through `hale habitat organism
+    // upgrade`, never by following the sapling's upstream: its checkout
+    // keeps `origin` for the upgrade's fetch, and the graft's own edits
+    // (hale.toml) would refuse the pull's fast-forward every poll
+    s.push_str("      HALE_DNA_GENOME_POLL: \"0\"\n");
     s.push_str(&habitat.environment());
     s.push_str("    volumes:\n");
     for (src, dst) in &shape.mounts {
@@ -504,6 +509,7 @@ mod tests {
         assert!(text.contains("    user: \"1000:1000\"\n") && text.contains("    network_mode: \"host\"\n"), "{text}");
         assert!(text.contains("      HALE_DNA_COMPOSE: \"off\"\n") && text.contains("      HALE_DNA_HABITAT: \"/h\"\n"), "the habitat's environment: {text}");
         assert!(text.contains("      HALE_DNA_SENSES_PORT: \"0\"\n"), "the readings' ports are the habitat body's: {text}");
+        assert!(text.contains("      HALE_DNA_GENOME_POLL: \"0\"\n"), "a grafted body does not follow its upstream: {text}");
         assert!(text.contains("      - \"/h:/h\"\n") && text.contains("      - \"/run/docker.sock:/var/run/docker.sock\"\n"), "{text}");
         // its root is under the habitat's directory: mounted once
         assert_eq!(text.matches("/h/saplings/voice:").count(), 0, "{text}");

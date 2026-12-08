@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        849,
-        853,
+        852,
+        856,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -350,6 +350,7 @@ fn api() {
         habitat_probe_model  does={syscall,block,time,entropy,env,alloc,secret_use,stdio,external_model}
         habitat_sapling_ratify  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         habitat_saplings  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        hand_in_target  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         host_removal_refusal  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         index_answers  does={syscall,block,env}
         index_organisms  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -359,6 +360,7 @@ fn api() {
         observe_row  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         oidc_ui  does={syscall,block,time,env,alloc,stdio}
         org_chart  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        organism_face_by_key  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organism_root_of  does={syscall,block,env,alloc}
         organism_to_remove  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         placed_body  does={syscall,block,env,alloc}
@@ -398,8 +400,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        2048,
-        2048,
+        2079,
+        2079,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

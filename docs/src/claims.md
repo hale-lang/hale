@@ -197,7 +197,11 @@ A group may be declared as a **difference**: a base less some exclusions. The ba
 
 The rules keep a difference from silently widening the law that reads it:
 
-- Every exclusion must name members of the base. An exclusion the base lacks is an error, never a no-op (`exclusion `x`: it is not a member of `program``), because an exclusion that removes nothing is a misspelling or a stale law.
+- Every exclusion must name members of the base. An exclusion the base lacks is an error, never a no-op (`exclusion `x`: it is not a member of `program``), because an exclusion that removes nothing is a misspelling or a stale law. Membership is judged against the base as declared, so two exclusions may overlap: `four except { left, right }`, with `left = { a, b }` and `right = { b, c }`, is `{ d }`.
+- Excluding a locus excludes its methods with it, including the handlers a `role` member of the base holds, whether the locus is named directly or through a group that holds it. Subtracting a role's handlers through a group (`{ Todos, role reader } except { readers }`) keeps the `Todos` locus as a member but leaves the handlers out of the group's functions, so the kept locus does not put them back, in a walk's roots and targets and in an `only edges` destination alike; role handlers that no exclusion names stay in the group (`{ role reader, Sink } except { Sink }` is the reader's handlers).
+- A difference's name is declared once, like any group's. A second declaration of it, a difference or not, is the duplicate-name error, and no law over the name is judged.
+- An exclusion group that is itself refused (a member that does not resolve, a duplicate, an empty group) refuses the difference: the error is the group's, and no law over the difference is judged.
+- A difference travels with its seed. Imported, its base and exclusions still name that seed's groups and declarations, never an importer's group of the same name; a name the seed itself cannot answer stays unknown, whatever the importer declares; and an imported application's `program except { … }` starts from that application's own declarations. An exclusion may name an imported declaration by its alias (`wide except { lib::noisy }`), as a member may.
 - A difference that leaves nothing is the vacuity error, unless the group says `may_be_empty`.
 - A difference cannot start from another difference (fold the exclusions into one declaration), and `{ … } except { … }` is not a form: declare the member list as a group and name it.
 - A stdlib module (`std::m::*`) has no declarations to subtract from or to subtract, so it is refused on either side; a `role` names handler methods, not declarations, so it is refused as an exclusion.
@@ -211,7 +215,7 @@ quiet:      forbid reaches(program except { cli_commands, main }, effects(stdio)
 books_kept: require subscribes(some listeners except { Audit }, topic Orders);
 ```
 
-The parser declares the inline set as a group of the program (one per distinct spelling) and the operand names it, so it behaves exactly as the declared form — the same rules, the same rows in the model, the same `groupDefs` theorem — and its diagnostics spell the set as written.
+The parser declares the inline set as a group of the program (one per distinct spelling, under a name no source can write) and the operand names it, so it behaves exactly as the declared form — the same rules, the same rows in the model, the same `groupDefs` theorem — and its diagnostics spell the set as written. It travels with its seed like a declared difference: imported, it is a group of the application that wrote it, so an importer spelling the same set gets a group of its own over its own `program`, and the imported one is displayed under its alias (`app::program except { quiet }`).
 
 In the generated Lean package (see [Claims as Theorems](./claims-as-theorems.md)), a difference is a `groupDefs` row and the package proves `groups_defined` — the stated members are the base's less the exclusions — before any claim over the group is read.
 
@@ -797,7 +801,7 @@ Available `--view` modes:
 - `system`: Loci, functions (with phase and effect badges), topics, and call/publish/subscribe edges.
 - `code`: Functions and call-graph edges only.
 - `bus`: Bus topics, publishers, and subscribers only.
-- `claim`: Highlights the groups and verdict of the claim specified by `--claim <name>`.
+- `claim`: Highlights the groups and verdict of the claim specified by `--claim <name>`. A group highlights exactly the functions the claim was judged over; a set difference highlights what it keeps, its base's functions less its exclusions.
 - `residue`: Highlights unresolved analysis holes as first-class nodes.
 
 ### Semantic Model Diffing (`hale model diff`)
@@ -827,11 +831,11 @@ law:
   + claim quiet: count publishers(topic Out) == 0  [violated]
 ```
 
-### Topology Artifact Schema (`1.21`)
+### Topology Artifact Schema (`1.22`)
 
 ```json
 {
-  "schema": "1.21",
+  "schema": "1.22",
   "semantics": 1,
   "shape_hash": "<fnv1a-64 over the model half>",
   "sorts":     { "loci": ["..."], "fns": ["..."], "topics": ["..."] },
@@ -860,7 +864,7 @@ law:
   "observe":   [ {"param": "...", "kind": "...", "backend": "...", "host": "...", "port": 0, "path": "..."} ],
   "claims":    [ {"name": "...", "form": "...", "result": "holds|violated|uncertified|invalid", "ordinal": 0, "source": "Core"} ],
   "lowered":   [ {"subject": "...", "form": "...", "result": "holds", "ordinal": 0} ],
-  "law":       { "law_digest": "...", "inputs_digest": "...", "fn_universe": [], "loci": [], "groups": [], "topics": [], "subjects": [], "effect_classes": [], "legacy": [], "issues": [], "rows": [] },
+  "law":       { "law_digest": "...", "inputs_digest": "...", "fn_universe": [], "loci": [], "groups": [ {"name": "...", "display": "...", "fns": ["<members a law is judged over>"]} ], "topics": [], "subjects": [], "effect_classes": [], "legacy": [], "issues": [], "rows": [] },
   "capabilities": { "exact_calls": true },
   "adequacy":  { "reachability": "exact", "boundary": "exact", "endpoint": "exact", "bound": "exact", "certificate": "exact", "causes": "exact", "depends": "exact", "budget": "exact", "placement": "exact" },
   "evaluation": { "environment": "prod", "roots": [], "closure": [] },
@@ -872,6 +876,7 @@ law:
 Key artifact sections:
 
 - **`shape_hash` vs. `artifact_digest`**: `shape_hash` hashes only the structural model half (`sorts`, `relations`, `groups`, `labels`, `phases`, `seeds`, `effects`, `supervision`, `unknowns`, `endpoint_identity`). `artifact_digest` hashes the entire JSON document to prevent tampering. Both `hale topology graph` and `hale fleet check` verify `artifact_digest`, `shape_hash`, `law_digest`, and `inputs_digest` before admitting an artifact.
+- **`law.groups[*].fns`** (schema 1.22): each group's function-grain membership as the reachability judgment reads it: a locus member's functions, the function members, the functions of a stdlib module loaded on demand, less a set difference's excluded functions. The claim view highlights these.
 - **`calls_via_stdlib`**: Collapses any user-to-user call path traversing standard library internals into a single contracted edge so external artifact verifiers can replay reachability without stdlib source.
 - **`lowered`**: Records every function-level `@effects`, `@budget`, and `@phase_effects` contract in its equivalent relational claim form alongside top-level `claims`.
 

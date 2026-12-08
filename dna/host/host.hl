@@ -227,6 +227,9 @@ fn relayed_at(list: String, key: String) -> Int {
     }
     return at;
 }
+// A mark appended; the pass that reads marks writes the next list from
+// the rows it visits (`relay_rows`), so a list never holds more than one
+// mark per unanswered row.
 fn relay_mark(list: String, key: String, now: Int) -> String {
     return keys_add(list, key + "@" + to_string(now));
 }
@@ -890,6 +893,13 @@ locus NodeRelay {
     // The pass itself, over the rows of `p`.
     fn relay_rows(p: Projection, memory: dna::Memory) -> Int {
         let mut state = RelayState { relayed: self.relayed };
+        // the marks this pass keeps: one per row it leaves unanswered, its
+        // latest relay time, carried from the list read or made now. A row
+        // answered, or relayed again, leaves no second line, so the list
+        // is bounded by the unanswered rows (a host whose organization
+        // never answered kept a line per row per relay, about two
+        // gigabytes an hour, and read the whole list per row per pass)
+        let mut kept = "\n";
         let trust = trust_mode(self.root);
         // what this pass finds answered, kept once it is over
         let mut learned = "";
@@ -1082,7 +1092,7 @@ locus NodeRelay {
                             memory,
                         );
                     }
-                    state.relayed = relay_mark(state.relayed, fact_key(p, i), std::time::now());
+                    kept = relay_mark(kept, fact_key(p, i), std::time::now());
                     eprintln(
                         "hale dna ",
                         self.verb,
@@ -1092,6 +1102,8 @@ locus NodeRelay {
                         r.entity,
                         ") from the record",
                     );
+                } else if !answered && last >= 0 {
+                    kept = relay_mark(kept, fact_key(p, i), last);
                 }
             } else if requested {
                 let answered = request_answered(p, i, answers);
@@ -1173,16 +1185,20 @@ locus NodeRelay {
                         body,
                     );
                     if len(e) == 0 {
-                        state.relayed = relay_mark(state.relayed, fact_key(p, i), std::time::now());
+                        kept = relay_mark(kept, fact_key(p, i), std::time::now());
                         state.count = state.count + 1;
+                    } else {
+                        state.error = r.kind + " (" + r.entity + "): " + e;
+                        if last >= 0 { kept = relay_mark(kept, fact_key(p, i), last); }
                     }
-                    else { state.error = r.kind + " (" + r.entity + "): " + e; }
+                } else if !answered && last >= 0 {
+                    kept = relay_mark(kept, fact_key(p, i), last);
                 }
             }
             i = i + 1;
         }
         if len(learned) > 0 { self.answered = keys_merge(self.answered, learned); }
-        self.relayed = state.relayed;
+        self.relayed = kept;
         self.error = state.error;
         self.relayed_count = state.count;
         return state.count;
@@ -1250,6 +1266,7 @@ main locus Host {
         genome_poll: Int = 300;
         genome_polled: Int = 0;
         genome_failed: String = "";
+        genome_refused: String = ""; // a forge head this clone could not fast-forward to, said once; tried again each poll
         genome_said: String = ""; // the failed sha the poll has said it stays off
         genome_polls: Int = 0; // polls this node has made since it started
         org_ready: String = ""; // the organization's binary, built for `genome_sha`
@@ -1915,6 +1932,7 @@ main locus Host {
         b.begin_object();
         b.string_field("sha", self.genome_sha);
         b.string_field("failed", self.genome_failed);
+        b.string_field("refused", self.genome_refused);
         b.int_field("polls", self.genome_polls);
         b.end_object();
         let tmp = self.dna_dir + "/genome.json.tmp";
@@ -1956,6 +1974,24 @@ main locus Host {
             );
         }
         if len(target) == 0 || target == self.genome_sha || target == self.genome_failed { return; }
+        // the genome moves forward here first: a restart that cannot take
+        // the forge's head (a local change in the way of the fast-forward)
+        // would come back on the same sha and be asked again every poll.
+        // A head refused is tried again at the next poll — the way may
+        // clear (a lock released, an edit withdrawn) — and said once.
+        let why = genome_fast_forward(self.root, target);
+        if len(why) > 0 {
+            if self.genome_refused != target {
+                self.genome_refused = target;
+                self.write_genome();
+                self.say(
+                    "genome: the forge's default branch is at " + short(target)
+                        + ", which this clone cannot take (" + why + "); staying on "
+                        + short(self.genome_sha) + " and trying again each poll",
+                );
+            }
+            return;
+        }
         self.say(
             "genome: the forge's default branch is at " + short(target) + " and this node runs "
                 + short(self.genome_sha) + "; restarting to take it",

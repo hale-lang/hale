@@ -33,6 +33,9 @@ crates/hale-cli/tests/fixtures/xseed-claims-verbs/app/main.hl	no_orphans	cover t
 crates/hale-cli/tests/fixtures/xseed-claims-verbs/app/main.hl	single	count publishers(topic t::Tasks) == 1	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-claims-verbs/app/main.hl	wired	require subscribes(some staff, topic t::Tasks)	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-claims/app/main.hl	iso_dg	forbid reaches(delta_wing, gamma_wing)	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-difference/importer/main.hl	host_quiet	forbid reaches(program except { quiet }, effects(stdio))	Holds	None
+crates/hale-cli/tests/fixtures/xseed-difference/lib/app/a.hl	silent	forbid reaches(guarded, effects(stdio))	Violated	None
+crates/hale-cli/tests/fixtures/xseed-difference/lib/app/a.hl	silent_inline	forbid reaches(program except { quiet }, effects(stdio))	Violated	None
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl	single_settle	count subscribers(topic Charges) <= 1	Holds	None
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl	wired	require subscribes(some settlers, topic Charges)	Holds	None
 crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	array_never_queries	forbid reaches(by_array, store)	Invalid	None
@@ -65,6 +68,9 @@ crates/hale-cli/tests/topology_graph_cli.rs#21	bad	require attributed(all purpos
 crates/hale-cli/tests/topology_graph_cli.rs#23	iso	forbid reaches(a_side, b_side)	Holds	None
 crates/hale-cli/tests/topology_graph_cli.rs#23	iso	forbid reaches(b_side, a_side)	Holds	None
 crates/hale-cli/tests/topology_graph_cli.rs#37	one	count publishers(topic T) == 1	Holds	None
+crates/hale-cli/tests/topology_graph_cli.rs#39	outside_quiet	forbid reaches(outside, effects(stdio))	Holds	None
+crates/hale-cli/tests/topology_graph_cli.rs#39	quiet	forbid reaches(guarded, effects(stdio))	Holds	None
+crates/hale-cli/tests/topology_graph_cli.rs#40	c	only edges producers -> guarded {  }	Holds	None
 crates/hale-cli/tests/topology_v2.rs#0	iso	forbid reaches(a_side, b_side)	Violated	None
 crates/hale-codegen/tests/fixtures/examples/claim-forms.hl	boundary	only edges planners -> workers { publish Plan }	Holds	None
 crates/hale-codegen/tests/fixtures/examples/claim-forms.hl	isolated	forbid reaches(workers, audit) via { calls }	Holds	None
@@ -116,9 +122,17 @@ crates/hale-types/tests/claims.rs#2	read_only	forbid reaches(quote_api, effects(
 crates/hale-types/tests/claims.rs#20	c	forbid reaches(writers, effects(syscall))	Uncertified	None
 crates/hale-types/tests/claims.rs#22	logs_structured	forbid reaches(program, effects(stdio)) avoiding std::log::*	Holds	None
 crates/hale-types/tests/claims.rs#23	server_logs_structured	forbid reaches(server_path, effects(stdio))	Holds	None
-crates/hale-types/tests/claims.rs#29	quiet	forbid reaches(program except { cli_commands, main }, effects(stdio))	Holds	None
+crates/hale-types/tests/claims.rs#29	guarded_clean	forbid reaches(guarded, sinks)	Violated	None
 crates/hale-types/tests/claims.rs#3	read_only	forbid reaches(quote_api, effects(money))	Holds	None
-crates/hale-types/tests/claims.rs#30	odd	require sealed(all narrow except { other })	Invalid	None
+crates/hale-types/tests/claims.rs#33	over_b	forbid reaches(b, effects(stdio))	Invalid	None
+crates/hale-types/tests/claims.rs#33	over_c	forbid reaches(c, effects(stdio))	Invalid	None
+crates/hale-types/tests/claims.rs#35	guarded_clean	forbid reaches(guarded, sinks)	Invalid	None
+crates/hale-types/tests/claims.rs#37	quiet	forbid reaches(program except { cli_commands, main }, effects(stdio))	Holds	None
+crates/hale-types/tests/claims.rs#38	odd	require sealed(all narrow except { other })	Invalid	None
+crates/hale-types/tests/claims.rs#39	confined	forbid reaches(program except { cli_commands }, effects(money))	Holds	None
+crates/hale-types/tests/claims.rs#39	quiet	forbid reaches(program except { cli_commands }, effects(stdio))	Violated	None
+crates/hale-types/tests/claims.rs#40	silent	forbid reaches(program except { quiet }, effects(stdio))	Violated	None
+crates/hale-types/tests/claims.rs#41	host_quiet	forbid reaches(program except { quiet }, effects(stdio))	Holds	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
 crates/hale-types/tests/claims_bound_adapter.rs#0	c0	forbid reaches(ponger, bad)	Holds	None

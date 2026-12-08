@@ -3334,7 +3334,7 @@ fn main() { App { }; }
     let artifact = dump_artifact(&dir, &src);
     let raw = std::fs::read_to_string(&artifact).unwrap();
     let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(v["schema"], "1.21");
+    assert_eq!(v["schema"], "1.22");
     let adequacy =
         v["adequacy"].as_object().expect("adequacy object");
     assert!(
@@ -3520,4 +3520,149 @@ fn main() { App { }; }
         &light[..light.len().min(200)]
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F.69 (GH #2223): a set-difference group's row is its authored
+/// selectors — the base (`program`, or another group of the artifact)
+/// and `except X` per exclusion. The artifact `hale check` writes for
+/// one must admit in `hale topology graph`, and the claim view
+/// highlights exactly the functions the law was judged over: the base
+/// expanded (`program` as the program's own functions) less the
+/// exclusions at the function grain, a role's handlers subtracted beside
+/// their kept locus included.
+#[test]
+fn a_set_difference_group_admits_and_highlights_what_it_keeps() {
+    let dir = workdir("difference");
+    let src = dir.join("diff.hl");
+    std::fs::write(
+        &src,
+        r#"
+type Change { what: String; }
+topic Changed { payload: Change; }
+locus Producer {
+    bus { publish Changed; }
+    fn emit() { Changed <- Change { what: "x" }; }
+}
+locus Inbox {
+    bus { subscribe Changed as receive; }
+    params { n: Int = 0; }
+    fn receive(c: Change) { self.n = self.n + 1; }
+}
+group mixed = { Inbox, Producer };
+group readers = { Inbox };
+group guarded = mixed except { readers };
+group outside = program except { Inbox, main };
+main locus App {
+    params { p: Producer = Producer { }; i: Inbox = Inbox { }; }
+    claims {
+        quiet: forbid reaches(guarded, effects(stdio));
+        outside_quiet: forbid reaches(outside, effects(stdio));
+    }
+    run() { self.p.emit(); }
+}
+fn main() { App { }; }
+"#,
+    )
+    .unwrap();
+    let artifact = dump_artifact(&dir, &src);
+    let raw = std::fs::read_to_string(&artifact).unwrap();
+    assert!(raw.contains("\"except readers\""), "the difference's selectors are in the artifact");
+    render(&artifact, &["--format", "mermaid"]);
+    assert_eq!(highlighted(&artifact, "quiet"), ["n_Producer_3a_3aemit"], "`mixed except {{ readers }}`");
+    assert_eq!(
+        highlighted(&artifact, "outside_quiet"),
+        ["n_App_3a_3arun", "n_Producer_3a_3aemit"],
+        "`program except {{ Inbox, main }}`"
+    );
+
+    // A role's handler subtracted through a group, beside its kept locus:
+    // `Inbox` stays a member, `Inbox::receive` does not.
+    let role_src = dir.join("role.hl");
+    std::fs::write(
+        &role_src,
+        r#"
+role reader;
+type Change { what: String; }
+type Query { n: Int; }
+topic Changed { payload: Change; }
+locus Producer {
+    bus { publish Changed; }
+    fn emit() { Changed <- Change { what: "x" }; }
+}
+locus Inbox {
+    bus { subscribe Changed as receive; }
+    params { n: Int = 0; }
+    fn receive(c: Change) { self.n = self.n + 1; }
+    fn peek(q: Query) -> Int { return self.n; }
+}
+api Reads { rpc Inbox::receive requires: [reader]; }
+group producers = { Producer };
+group mixed = { Inbox, role reader };
+group readers = { role reader };
+group guarded = mixed except { readers };
+main locus App {
+    params { p: Producer = Producer { }; i: Inbox = Inbox { }; }
+    claims { c: only edges producers -> guarded { }; }
+    run() { self.p.emit(); }
+}
+fn main() { App { }; }
+"#,
+    )
+    .unwrap();
+    let role_dir = dir.join("role");
+    std::fs::create_dir_all(&role_dir).unwrap();
+    let artifact = dump_artifact(&role_dir, &role_src);
+    assert_eq!(highlighted(&artifact, "c"), ["n_Inbox_3a_3apeek", "n_Producer_3a_3aemit"]);
+
+    // A group named like a locus: the claim names the GROUP `Inbox`, so
+    // it highlights the group's members, never the locus `Inbox` (whose
+    // `receive` the group excludes).
+    let named_src = dir.join("named.hl");
+    let named = std::fs::read_to_string(&src)
+        .unwrap()
+        .replace("group guarded = mixed except { readers };", "group Inbox = program except { readers, main };")
+        .replace("forbid reaches(guarded, effects(stdio))", "forbid reaches(Inbox, effects(stdio))")
+        .replace("group outside = program except { Inbox, main };", "")
+        .replace("outside_quiet: forbid reaches(outside, effects(stdio));", "");
+    std::fs::write(&named_src, named).unwrap();
+    let named_dir = dir.join("named");
+    std::fs::create_dir_all(&named_dir).unwrap();
+    let artifact = dump_artifact(&named_dir, &named_src);
+    assert_eq!(highlighted(&artifact, "quiet"), ["n_App_3a_3arun", "n_Producer_3a_3aemit"]);
+
+    // A group named like a topic: the claim names the GROUP `Unused`, so
+    // the topic `Unused` (no publisher, no subscriber) stays dark. A law
+    // that names a topic as its operand still highlights it.
+    let topic_src = dir.join("topic.hl");
+    let topic = std::fs::read_to_string(&src)
+        .unwrap()
+        .replace("topic Changed { payload: Change; }", "topic Changed { payload: Change; }\ntopic Unused { payload: Change; }")
+        .replace("group guarded = mixed except { readers };", "group Unused = mixed except { readers };")
+        .replace("forbid reaches(guarded, effects(stdio))", "forbid reaches(Unused, effects(stdio))")
+        .replace(
+            "outside_quiet: forbid reaches(outside, effects(stdio));",
+            "outside_quiet: forbid reaches(outside, effects(stdio));\n        published: require publishes(some producers, topic Changed);",
+        )
+        .replace("group mixed = { Inbox, Producer };", "group mixed = { Inbox, Producer };\ngroup producers = { Producer };");
+    std::fs::write(&topic_src, topic).unwrap();
+    let topic_dir = dir.join("topic");
+    std::fs::create_dir_all(&topic_dir).unwrap();
+    let artifact = dump_artifact(&topic_dir, &topic_src);
+    assert_eq!(highlighted(&artifact, "quiet"), ["n_Producer_3a_3aemit"], "the topic `Unused` is no operand");
+    assert_eq!(highlighted(&artifact, "published"), ["n_Producer_3a_3aemit", "t_Changed"], "a topic operand highlights");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The function nodes the claim view of `claim` highlights, sorted.
+fn highlighted(artifact: &Path, claim: &str) -> Vec<String> {
+    let mmd = render(artifact, &["--view", "claim", "--claim", claim, "--format", "mermaid"]);
+    assert!(mmd.contains(&format!("claim {claim} — holds")), "{mmd}");
+    let mut out: Vec<String> = mmd
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("class ")?.strip_suffix(" hl").map(str::to_string))
+        .flat_map(|l| l.split(',').map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }

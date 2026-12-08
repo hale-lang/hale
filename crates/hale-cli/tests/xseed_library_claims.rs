@@ -96,7 +96,8 @@ fn check_difference(rel: &str) -> String {
 }
 
 /// The application alone: `guarded = base except { quiet }` is `{ noisy }`,
-/// which prints, so its law is violated with `noisy` as the witness.
+/// which prints, so its law is violated with `noisy` as the witness; the
+/// inline `program except { quiet }` holds `noisy` too.
 #[test]
 fn a_difference_s_law_is_violated_in_its_own_world() {
     let out = check_difference("lib/app");
@@ -105,13 +106,20 @@ fn a_difference_s_law_is_violated_in_its_own_world() {
         "the application's own check refuses it:\n{}",
         out
     );
+    assert!(
+        out.contains("claim `silent_inline` violated: `program except { quiet }` reaches"),
+        "the inline difference bites the same way, spelled as written:\n{}",
+        out
+    );
 }
 
-/// CANARY — imported into a host that declares its own `base` (with
-/// nothing noisy in it), the difference's base and exclusion still name
-/// the application's declarations, so the law is refused here too. A
-/// base that resolved to the importer's group would make the imported
-/// law hold over a stranger's members.
+/// CANARY — imported into a host that declares its own `base` and
+/// `quiet` (with nothing noisy in them) and spells the same inline set
+/// over its own `program`, the differences' bases and exclusions still
+/// name the application's declarations, so both laws are refused here
+/// too, while the host's own holds. A base that resolved to the
+/// importer's group, or an inline set the importer's same spelling
+/// answered, would make the imported law hold over a stranger's members.
 #[test]
 fn an_imported_difference_keeps_its_seed_s_base_and_exclusions() {
     let out = check_difference("importer");
@@ -120,6 +128,12 @@ fn an_imported_difference_keeps_its_seed_s_base_and_exclusions() {
         "the imported law must still be judged over the application's own `base`:\n{}",
         out
     );
+    assert!(
+        out.contains("claim `app::silent_inline` violated: `app::program except { quiet }` reaches"),
+        "the imported inline set is the application's own `program` less its `quiet`:\n{}",
+        out
+    );
+    assert!(!out.contains("host_quiet"), "the host's same-spelled set prints nothing:\n{}", out);
     assert!(
         !out.contains("__lib_") && !out.contains("except@"),
         "no mangled or synthesized name may appear in a law diagnostic:\n{}",

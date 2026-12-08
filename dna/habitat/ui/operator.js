@@ -71,12 +71,15 @@ function td(text) {
 }
 
 // Where the UI is: a link, its host when only that host's loopback serves
-// it, else why it has no address.
+// it, else why it has no address. A face the habitat keeps is linked through
+// this face's hand-in (`hand_in`, `/organisms/<name>/face` here), which takes
+// the person's session here into that face signed in; its own address is
+// what the link reads.
 function linkCell(u) {
   const c = document.createElement("td");
   if (u.url) {
     const a = document.createElement("a");
-    a.href = u.url;
+    a.href = u.hand_in ? new URL(u.hand_in, location.origin).href : u.url;
     a.textContent = u.url;
     a.target = "_blank";
     a.rel = "noopener";
@@ -91,13 +94,20 @@ function linkCell(u) {
   return c;
 }
 
-// How to sign in: an organism's face through the habitat's sign-in; a UI
-// that declares a login with the command that reads its secret, run on the
-// person's machine through the pointer.
+// How to sign in: a face the habitat keeps through the habitat's sign-in
+// (its link hands the session in); one it does not keep (a checkout's, whose
+// head its person runs) by the URL that head prints; a UI that declares a
+// login with the command that reads its secret, run on the person's machine
+// through the pointer.
 function signInCell(u) {
   const c = document.createElement("td");
-  if (u.kind === "face") {
+  if (u.kind === "face" && u.hand_in) {
     c.textContent = "the habitat's sign-in";
+    c.className = "dim";
+  } else if (u.kind === "face") {
+    const code = document.createElement("code");
+    code.textContent = "hale dna head";
+    c.append("the URL its own ", code, " prints");
     c.className = "dim";
   } else if (u.login) {
     const code = document.createElement("code");

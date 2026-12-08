@@ -495,8 +495,14 @@ fn allocation_links(root: String, body: String, applied: String) -> String {
                 && (bind_is_loopback(address)
                         || bind_is_loopback(dna::host_listen_address(address))));
     // the address the host's name resolves to, which its projects are told
-    // to bind (HALE_DNA_HOST_LISTEN): a port bound there is the host's own
-    let listen = if here { "" } else { dna::host_listen_address(address) };
+    // to bind (HALE_DNA_HOST_LISTEN): a port bound there is the host's own;
+    // on the head's machine under a habitat on another machine, the address
+    // its declared name resolves to (`own_host_facts`)
+    let listen = if here {
+        dna::own_host_listen(declared)
+    } else {
+        dna::host_listen_address(address)
+    };
     return allocation_links_at(published, applied, here, address, listen, on_head, declared);
 }
 
@@ -537,7 +543,10 @@ fn publishes_loopback(published: String) -> Bool {
 // named as it was added (`hale habitat host add <name>`): a port bound to
 // every interface, or to the host's own address (`address` as recorded, or
 // `listen`, what its name resolves to and its projects are told to bind),
-// links at that name; one bound to another address links there.
+// links at that name; one bound to another address links there. On the
+// head's machine under a habitat on another machine, `listen` is what the
+// declared name resolves to there (its projects are told to bind it,
+// `own_host_facts`): a port bound to it links at the declared name.
 fn allocation_links_at(
     published: String,
     applied: String,
@@ -574,6 +583,10 @@ fn allocation_links_at(
             } else if !here && (bind == address || (len(listen) > 0 && bind == listen)) {
                 // bound to the host's own address: the host, by its name
                 named
+            } else if here && !local && len(listen) > 0 && bind == listen {
+                // the head's machine, bound to the address its declared name
+                // resolves to: the declared name
+                base
             } else if std::str::contains(bind, ":") {
                 "[" + bind + "]"
             } else {
@@ -598,7 +611,7 @@ fn allocation_links_at(
 //
 // `Commands::uis`, a read like `Commands::index`: what the habitat's home
 // screen lists. Each organism the habitat grafted gives its face (`face`,
-// at the address its graft row holds, signed in through the habitat), then
+// at the address its graft row holds), then
 // each UI its manifest declares (`[dna.ui.<name>]`, read from the
 // organism's directory now, so an upgrade's declaration is the one listed),
 // linked at the address its services allocation publishes for the UI's
@@ -606,14 +619,22 @@ fn allocation_links_at(
 // after it. A service published only on its host's loopback is not linked:
 // the entry names the host (`loopback_host`). `login` names the declared
 // secret a person reads to sign in (`hale dna secret show <login>`), never
-// its value.
+// its value. A face the habitat keeps (a live `habitat.allocated
+// <key>/face`, the `face-<key>` service beside its body) carries `hand_in`,
+// the path on the habitat's own face that hands a person signed in there
+// into it (`/organisms/<name>/face?key=<key>`, the head's `organism_face`,
+// the key telling it from another graft of the same name): its
+// launch token is in the habitat's directory, so the habitat's sign-in is
+// its sign-in. A face the habitat does not keep (a directory grafted from a
+// person's checkout, whose `hale dna head` they run) has none, and signs in
+// by the URL its own head prints.
 
 type UiRows {
     ok: Bool = false;
     why: String = "";
     revision: Int = 0;
     // a JSON array of `{organism, kind, name, label, url, loopback_host,
-    // login, note}`: `kind` `face` or `declared`
+    // login, note, hand_in}`: `kind` `face` or `declared`
     uis: String = "[]";
 }
 
@@ -622,6 +643,17 @@ type UiAt {
     url: String = "";
     loopback_host: String = "";
     note: String = "";
+    // a face the habitat keeps: the path on the habitat's face that hands
+    // a person signed in there into it
+    hand_in: String = "";
+}
+
+// Whether the habitat keeps the face of the organism keyed `key`: its
+// `<key>/face` allocation holds (`allocated`, the latest of each).
+fn face_kept(j: dna::Journal, allocated: dna::LatestRows, key: String) -> Bool {
+    let held = allocated.get(key + "/face") or dna::LatestRow { };
+    if held.at < 0 { return false; }
+    return std::json::find_string_field(j.read(held.at).body, "state") != "removed";
 }
 
 // The UI served by `service` at `path`, against `links` (a JSON array of
@@ -705,6 +737,7 @@ fn ui_entry(
     out.string_field("loopback_host", at.loopback_host);
     out.string_field("login", login);
     out.string_field("note", at.note);
+    out.string_field("hand_in", at.hand_in);
     out.end_object();
 }
 
@@ -727,10 +760,21 @@ fn habitat_uis(root: String, limit: Int) -> UiRows {
         let named = std::json::find_string_field(e.body, "name");
         let organism = if len(named) > 0 { named } else { e.entity };
         let key = e.entity;
-        // its face, as its graft row holds its address
+        // its face, as its graft row holds its address, and when the
+        // habitat keeps it the habitat face's hand-in, by its name and its
+        // key (`organism_face_by_key`): another graft under the same name
+        // is never the one it hands into
         ui_entry(
             out, organism, "face", "face", organism + " face",
-            UiAt { url: dna::head_url_now(std::json::find_string_field(e.body, "face")) }, "",
+            UiAt {
+                url: dna::head_url_now(std::json::find_string_field(e.body, "face")),
+                hand_in: if face_kept(j, allocated, key) {
+                    "/organisms/" + std::url::encode(organism) + "/face?key=" + key
+                } else {
+                    ""
+                },
+            },
+            "",
         );
         n = n + 1;
         let dir = organism_root_of(key);
