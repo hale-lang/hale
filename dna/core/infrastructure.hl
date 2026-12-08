@@ -330,8 +330,13 @@ type Render {
 fn render_labels(render: Render, organism: String) -> String {
     // with the environment it is applied with (`render_wrap`: its profiles,
     // so each service that runs is labelled; the roles and host facts it is
-    // handed, so a variable its files require of them, `${X:?}`, is there)
-    let base = render_wrap(render) + "docker\ncompose\n" + compose_args(render, "\n")
+    // handed, so a variable its files require of them, `${X:?}`, is there),
+    // and from the organism's own files alone: the override a previous
+    // apply wrote (`render_labels_path`) names that revision's services,
+    // and one this revision removed would make compose refuse the read
+    let mut own = render;
+    own.labels = "";
+    let base = render_wrap(own) + "docker\ncompose\n" + compose_args(own, "\n")
         + "\nconfig\n--format\njson";
     let mut read = run_tool(base);
     if read.code != 0 { read = run_tool(base + "\n--no-interpolate"); }

@@ -119,6 +119,32 @@ fn main() {
         "a render told the facts labels a service that requires them, with no role reused: "
             + alone.labels,
     );
+    // a later revision that removed a service: the override the previous
+    // apply wrote still names it (with neither image nor build context),
+    // and must not join the read that makes the next one, or compose
+    // refuses and the surviving services lose the roles network
+    let stale = dna::Render { project: project };
+    let stale_made = dna::run_tool("mkdir\n-p\n-m\n700\n" + dna::local_habitat_dir() + "/labels");
+    std::io::fs::write_file(
+        dna::render_labels_path(stale),
+        "services:\n  old-worker:\n    labels:\n      hale.role: services\n    restart: unless-stopped\n",
+    ) or discard;
+    let again = dna::with_services_roles(
+        dna::services_render_on(
+            "{\"organism\": \"x\", \"project\": \"" + project + "\", \"render_dir\": \"" + scratch
+                + "\", \"render_files\": \"compose.yaml\"}",
+            host,
+        ),
+        roles,
+    );
+    std::test::assert(
+        std::str::contains(again.labels, "  inner:\n")
+            && std::str::contains(again.labels, "hale-roles: {}")
+            && !std::str::contains(again.labels, "old-worker"),
+        "the next override comes from this revision's files alone, on the roles network: "
+            + again.labels,
+    );
+    std::io::fs::unlink(dna::render_labels_path(stale)) or discard;
     let applied = dna::ComposeProvider { }.apply("local", r);
     std::test::assert(applied.ok, "the services come up: " + applied.why);
     std::test::assert(

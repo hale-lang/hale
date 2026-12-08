@@ -494,7 +494,9 @@ publish on it reaches the habitat's other hosts (voice's `api`, which its
 nodes dial) and is linked at the declared name; under a local habitat they
 are handed neither, and bind the loopback. The facts are in the
 environment the services' override is read with as well, so a file that
-requires one (`${HALE_DNA_HOST_LISTEN:?}`) is read whole. The name is resolved
+requires one (`${HALE_DNA_HOST_LISTEN:?}`) is read whole; that read takes
+the organism's own files alone, never the override a previous apply
+wrote, so a service the revision removed cannot make it refuse. The name is resolved
 once per apply, before anything of the services is taken down on the host
 they move from; a declared name that resolves to no IPv4 address on the
 habitat's machine refuses the apply, saying so, as an `ssh` host's does:
