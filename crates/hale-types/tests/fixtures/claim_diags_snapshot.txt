@@ -243,18 +243,20 @@ Claim [169..176] group `c`: its base `helperz` is not a declared group or `progr
 Claim [217..230] claim `guarded_clean` violated: `guarded` reaches `sinks` — witness: `noisy` -> `forbidden`
 Claim [47..58] claim `guarded_clean`: the boundary into `sinks` is crossed by this call
 Claim [4..13] claim `guarded_clean`: the forbidden destination `forbidden` is declared here
---- crates/hale-types/tests/claims.rs#33 ---
+--- crates/hale-types/tests/claims.rs#31 ---
+Claim [124..129] unknown constitution `Quiet` — nothing declares it
+--- crates/hale-types/tests/claims.rs#36 ---
 Claim [122..123] group `b`: its base `a` is itself a difference. A difference starts from `program` or a plain group; fold the two exclusion lists into one declaration
 Claim [156..157] group `c`: its base `c` is itself a difference. A difference starts from `program` or a plain group; fold the two exclusion lists into one declaration
---- crates/hale-types/tests/claims.rs#35 ---
-Claim [181..188] group member `unknown` names no declared locus or fn. Unknown names are errors, never empty sets.
 --- crates/hale-types/tests/claims.rs#38 ---
+Claim [181..188] group member `unknown` names no declared locus or fn. Unknown names are errors, never empty sets.
+--- crates/hale-types/tests/claims.rs#41 ---
 Claim [205..210] group `narrow except { other }`: exclusion `other`: it is not a member of `narrow`. An exclusion that removes nothing is a misspelling or a stale law, never a no-op
 Claim [165..168] claim `odd`: group `narrow except { other }` contains no loci, so `require sealed` would quantify over an empty set and hold while confining nothing. Sealing is a property of loci — name a group of them.
---- crates/hale-types/tests/claims.rs#39 ---
+--- crates/hale-types/tests/claims.rs#42 ---
 Claim [221..226] claim `quiet` violated: `program except { cli_commands }` reaches `effects(stdio)` — witness: `serve`
 Claim [81..86] claim `quiet`: the forbidden destination `serve` is declared here
---- crates/hale-types/tests/claims.rs#40 ---
+--- crates/hale-types/tests/claims.rs#43 ---
 Claim [86..92] claim `silent` violated: `program except { quiet }` reaches `effects(stdio)` — witness: `noisy`
 Claim [4..9] claim `silent`: the forbidden destination `noisy` is declared here
 --- crates/hale-types/tests/claims_bound_adapter.rs#2 ---

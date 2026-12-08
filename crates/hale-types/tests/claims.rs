@@ -1220,6 +1220,26 @@ fn main() { App { }; silent(); }
     let (ds, _) = check_dir(&root);
     let violated: Vec<_> = ds.iter().filter(|m| m.contains("violated")).collect();
     assert_eq!(violated.len(), 2, "both laws, the adopted and the local, are violated by `silent`: {ds:?}");
+    // and a host importing the seed sees one group too: the import mangles
+    // both synthesized declarations to one name, still told from a
+    // declared group's by the spelling's mark
+    const HOST: &str = r#"
+import "../lib" as libseed;
+fn main() { let n = 1; }
+"#;
+    let root = seeds_on_disk("two-files-host", &[("lib/law.hl", LAW), ("lib/main.hl", MAIN), ("host/main.hl", HOST)]);
+    let (ds, model) = check_dir(&root.join("host"));
+    assert!(
+        !ds.iter().any(|m| m.contains("declared more than once")),
+        "imported, one spelling in two files is still one declaration: {ds:?}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("violated")), "the imported laws hold through the host: {ds:?}");
+    let rows: Vec<_> = model.entities.groups.iter().filter(|r| r.name.contains("except")).collect();
+    assert_eq!(rows.len(), 1, "one row for the imported spelling: {:?}", rows.iter().map(|r| &r.name).collect::<Vec<_>>());
+    let root = seeds_on_disk("two-files-host-loud", &[("lib/law.hl", LAW), ("lib/main.hl", &loud), ("host/main.hl", HOST)]);
+    let (ds, _) = check_dir(&root.join("host"));
+    let violated: Vec<_> = ds.iter().filter(|m| m.contains("violated")).collect();
+    assert_eq!(violated.len(), 2, "both imported laws are violated through the host: {ds:?}");
 }
 
 /// An importer of [`DIFFERENCE_APP`] that declares a `base` of its own,
