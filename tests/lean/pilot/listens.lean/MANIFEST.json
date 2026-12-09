@@ -1,0 +1,33 @@
+{
+  "schema": 5,
+  "core_version": "5fb36b48a7858a75",
+  "analysis_semantics_version": 9,
+  "shape_hash": "35561ff6e73e190c",
+  "law_digest": "dd85262584e0f7b1",
+  "program": "listens.hl",
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.41.0", "inputs_digest": "21a6efec42ebe457"},
+  "atoms": ["alloc", "block", "publish", "stdio", "syscall", "time"],
+  "theorems": [
+    {"ordinal": 0, "name": "node_api_on_loopback", "theorem": "c_0", "line": 9, "model": "model", "slice": null, "source": "listens.hl", "start": 1953, "end": 1973, "source_line": 65, "source_column": 9},
+    {"ordinal": 1, "name": "local_listeners", "theorem": "c_1", "line": 10, "model": "model", "slice": null, "source": "listens.hl", "start": 2092, "end": 2107, "source_line": 67, "source_column": 9},
+    {"ordinal": 2, "name": "only_api_exposed", "theorem": "c_2", "line": 11, "model": "model", "slice": null, "source": "listens.hl", "start": 2284, "end": 2300, "source_line": 70, "source_column": 9}
+  ],
+  "not_emitted": [
+
+  ],
+  "files": {
+    "Certs.lean": "f0a65fbb2fe4027451bc483cf9e7da6c6abffc1647605327880abd8e2d74125c",
+    "Claims.lean": "2350aa87d25d59226c3eb15c3ae8f71e2ff75785200fa965bc45ac15e64750a7",
+    "HaleCore.lean": "197869c6407c64f41b3217527ab77019b42f357fce9008741b8a3261f9b1f210",
+    "HaleCore/Check.lean": "4a9c0d3c9b2baf6ac9224a22913707acbe2eece14a9ef073c50af8e2b19f1221",
+    "HaleCore/Claim.lean": "99514846d8680bc5bdbe15cc2a3c8209ce7a6c58e4e139d710f630f4108489f8",
+    "HaleCore/Model.lean": "8a9267f7150ecc124f49aa8b2ffd061b267c89587f21108fee7cffe2fa9a0118",
+    "HaleCore/Slice.lean": "e5b3b391e9cea58d6d8f79c425f44f8aa72968d8d3010b9764891f296b60b856",
+    "HaleCore/Version.lean": "c4f946994726f86146ff6d228b55370d1366925765203603fa436945b7ccb815",
+    "Main.lean": "a2f243886118fc80707ab17e6fb4e6e9ef2a70bb968ede89f0c7cc6f79a33092",
+    "Model.lean": "67b90bfdcbdfb6c35caa4b15395cef3c41dc742a19f4d22c541be5463c501a58",
+    "Proofs.lean": "3f6b008b43db44d7d421dba6a4fb1dda7616db50cbaabc7a0ee413146ee7446e",
+    "lakefile.toml": "ca4fe02cd734822e330683da6fd4c5767b19e5bb655e743a0267cfe6a01d218e",
+    "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
+  }
+}

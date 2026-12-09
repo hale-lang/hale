@@ -247,6 +247,9 @@ pub(crate) fn domain_is_judgable(
     }
 }
 
+/// No functions: the set a group the expansion never saw has.
+static EMPTY_FNS: BTreeSet<FunctionId> = BTreeSet::new();
+
 /// A group's function-grain membership and the stdlib declarations its
 /// `std::…::*` members name, as the reachability judgment reads them.
 pub(crate) struct GroupFnSets {
@@ -2656,6 +2659,13 @@ pub fn judge_endpoints(
     let claim_span = |pid: ProvenanceId| -> Span {
         span_of(&table.provenance, source_bases, pid)
     };
+    let model_span = |pid: ProvenanceId| -> Span {
+        span_of(&model.provenance, source_bases, pid)
+    };
+    // F.69 (GH #2227): the function-grain membership `require listens`
+    // charges a listener in a method or a hook against — the one
+    // expansion the reachability judgment reads.
+    let fn_sets = group_fn_sets(model).fns;
     // Group decl-grain projections.
     let group_loci = |g: GroupId| -> BTreeSet<u32> {
         r.group_members
@@ -2772,6 +2782,7 @@ pub fn judge_endpoints(
         let refused_domain = match &row.law {
             ClaimIr::RequireEndpoint { group, .. }
             | ClaimIr::RequireSealed { group }
+            | ClaimIr::RequireListens { group, .. }
             | ClaimIr::RouteCoverage { group, .. }
             | ClaimIr::RequireNoSilentLossGroup { group }
             | ClaimIr::Cover { group, .. } => {
@@ -3019,6 +3030,122 @@ pub fn judge_endpoints(
                 out.push(Judged {
                     ordinal: row.ordinal,
                     verdict: Verdict::Violated,
+                    diags,
+                    foreign: Vec::new(),
+                });
+            }
+            // F.69 (GH #2227): every listener a member of the group builds
+            // binds a constant address of the class. A known address
+            // outside the class is a violation naming the site and the
+            // value; an address the checker could not read leaves the
+            // claim uncertified, naming the site and why; a known
+            // violation outranks an unproven address. A member that
+            // listens nowhere satisfies it.
+            ClaimIr::RequireListens { group, class } => {
+                if !check_group(group, &mut diags) {
+                    out.push(Judged {
+                        ordinal: row.ordinal,
+                        verdict: Verdict::Invalid,
+                        diags,
+                        foreign: Vec::new(),
+                    });
+                    continue;
+                }
+                let gid = group.group.unwrap();
+                let g_loci = group_loci(gid);
+                let g_fns: &BTreeSet<FunctionId> = fn_sets.get(&gid).unwrap_or(&EMPTY_FNS);
+                let owned = |owner: &EntityRef| match owner {
+                    EntityRef::Function(f) => g_fns.contains(f),
+                    EntityRef::LocusDecl(l) => g_loci.contains(&l.0),
+                    _ => false,
+                };
+                let owner_display = |owner: &EntityRef| match owner {
+                    EntityRef::Function(f) => e.functions[f.index()].display.clone(),
+                    EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+                    _ => String::new(),
+                };
+                let class_text = match class {
+                    hale_model::ListenClass::Loopback => {
+                        "loopback (127.0.0.0/8, ::1, localhost, or a Unix socket path)"
+                    }
+                };
+                let mut outside: Vec<(String, Span)> = Vec::new();
+                let mut unknown: Vec<(String, Span)> = Vec::new();
+                for site in r.listens.iter().filter(|x| owned(&x.owner)) {
+                    let who = owner_display(&site.owner);
+                    match &site.address {
+                        hale_model::ListenAddress::Unknown(why) => unknown.push((
+                            format!(
+                                "`{}` builds `{}` with an address that is not constant here: {}",
+                                who, site.transport, why
+                            ),
+                            model_span(site.provenance),
+                        )),
+                        a if !class.admits(a) => {
+                            let shown = match a {
+                                hale_model::ListenAddress::Host(h) => h.clone(),
+                                hale_model::ListenAddress::Unix(p) => p.clone(),
+                                hale_model::ListenAddress::Unknown(_) => unreachable!(),
+                            };
+                            outside.push((
+                                format!("`{}` builds `{}` bound to `{}`", who, site.transport, shown),
+                                model_span(site.provenance),
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+                if !outside.is_empty() {
+                    let mut d = Diag::ty(
+                        row_span,
+                        format!(
+                            "claim `{}` violated: {} — not {}",
+                            row.name,
+                            outside.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>().join("; "),
+                            class_text
+                        ),
+                    );
+                    d.related.extend(outside.iter().map(|(_, sp)| hale_syntax::Related {
+                        span: *sp,
+                        label: "the listener".to_string(),
+                        origin: hale_syntax::SpanOrigin::Seed,
+                    }));
+                    diags.push(d);
+                    out.push(Judged {
+                        ordinal: row.ordinal,
+                        verdict: Verdict::Violated,
+                        diags,
+                        foreign: Vec::new(),
+                    });
+                    continue;
+                }
+                if !unknown.is_empty() {
+                    let mut d = Diag::ty(
+                        row_span,
+                        format!(
+                            "claim `{}` cannot be certified: {}. Write the address as a string \
+                             literal or a `const`, or state the configurable address in the law",
+                            row.name,
+                            unknown.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>().join("; ")
+                        ),
+                    );
+                    d.related.extend(unknown.iter().map(|(_, sp)| hale_syntax::Related {
+                        span: *sp,
+                        label: "the listener".to_string(),
+                        origin: hale_syntax::SpanOrigin::Seed,
+                    }));
+                    diags.push(d);
+                    out.push(Judged {
+                        ordinal: row.ordinal,
+                        verdict: Verdict::Uncertified,
+                        diags,
+                        foreign: Vec::new(),
+                    });
+                    continue;
+                }
+                out.push(Judged {
+                    ordinal: row.ordinal,
+                    verdict: Verdict::Holds,
                     diags,
                     foreign: Vec::new(),
                 });

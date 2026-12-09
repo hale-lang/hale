@@ -134,6 +134,35 @@ fn __api_hub_csv_json(csv: String) -> String {
     return out + "]";
 }
 
+// A hub's `bind` as `host:port`, split at the LAST colon, so an IPv6
+// host keeps its colons and sheds its brackets (`[::1]:9000` is `::1`,
+// 9000), as the model reads the same string (`bind_host`, the `listens`
+// claim); no colon is the loopback and port 0, as it always was.
+type __ApiBindParts {
+    host: String = "127.0.0.1";
+    port: Int = 0;
+}
+fn __api_bind_parts(bind: String) -> __ApiBindParts {
+    let mut colon = -1;
+    let mut i = 0;
+    while i < len(bind) {
+        if bind[i..(i + 1)] == ":" { colon = i; }
+        i = i + 1;
+    }
+    if colon < 0 { return __ApiBindParts { }; }
+    let mut host = bind[0..colon];
+    if len(host) >= 2 && std::str::starts_with(host, "[") && std::str::ends_with(host, "]") {
+        host = host[1..(len(host) - 1)];
+    }
+    // `:9000`, no host: the loopback, as the model reads it (`bind_host`),
+    // never the wildcard an empty host means to a socket
+    if len(host) == 0 { host = "127.0.0.1"; }
+    return __ApiBindParts {
+        host: host,
+        port: std::str::parse_int(bind[(colon + 1)..len(bind)]) or 0,
+    };
+}
+
 fn __api_hub_quote(s: String) -> String {
     return "\"" + std::json::escape_string(s) + "\"";
 }
@@ -1013,13 +1042,9 @@ locus __StdApiWsListener {
         publish __ApiHubOutT;
     }
     birth() {
-        let colon = std::str::index_of(self.bind, ":");
-        let mut host = "127.0.0.1";
-        let mut port = 0;
-        if colon >= 0 {
-            host = self.bind[0..colon];
-            port = std::str::parse_int(self.bind[(colon + 1)..len(self.bind)]) or 0;
-        }
+        let parts = __api_bind_parts(self.bind);
+        let host = parts.host;
+        let port = parts.port;
         self.fd = __tcp_rebind(-1, host, port, "");
         self.listener = __tcp_listener_name("", host, port, "", self.fd);
         if self.fd < 0 || std::io::tcp::__name_listener(self.listener, self.fd) == 0 {
@@ -1109,20 +1134,19 @@ locus __StdApiUdpEndpoint {
         publish __ApiHubOutT;
     }
     birth() {
-        let colon = std::str::index_of(self.bind, ":");
-        let mut host = "127.0.0.1";
-        let mut port = 0;
-        if colon >= 0 {
-            host = self.bind[0..colon];
-            port = std::str::parse_int(self.bind[(colon + 1)..len(self.bind)]) or 0;
-        }
+        let parts = __api_bind_parts(self.bind);
+        let host = parts.host;
+        let port = parts.port;
         self.fd = std::io::udp::bind(host, port) or - 1;
         if self.fd < 0 {
             // the structural failure of a binding that cannot be realized
             __std_log_diag("api: udp::Hub could not listen on " + self.bind);
             std::process::exit(2);
         }
-        self.address = host + ":" + to_string(std::io::tcp::__local_port(self.fd));
+        // the address as a client parses one: an IPv6 host in brackets, as
+        // `__tcp_listener_name` writes the ws hub's
+        let shown = if std::str::index_of(host, ":") >= 0 { "[" + host + "]" } else { host };
+        self.address = shown + ":" + to_string(std::io::tcp::__local_port(self.fd));
         // a read that gives up now and then, so the loop sees a stop
         std::io::udp::set_recv_timeout(self.fd, 50ms) or discard;
     }

@@ -1222,6 +1222,7 @@ fn rewrite_claim_topic_refs(
             ClaimForm::ForbidReaches { .. }
             | ClaimForm::Bound { .. }
             | ClaimForm::RequireSealed { .. }
+            | ClaimForm::RequireListens { .. }
             | ClaimForm::RequireAttributed { .. }
             | ClaimForm::RequireNoSilentLossGroup { .. }
             | ClaimForm::RequireSeparateDomains { .. }
@@ -1831,6 +1832,7 @@ impl<'a> Mangler<'a> {
                         }
                     }
                     ClaimForm::RequireSealed { group }
+                    | ClaimForm::RequireListens { group, .. }
                     | ClaimForm::RequireNoSilentLossGroup { group }
                     | ClaimForm::Cover { group, .. } => {
                         self.rewrite_group_ident(&mut group.name, bind);

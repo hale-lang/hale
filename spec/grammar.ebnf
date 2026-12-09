@@ -527,6 +527,7 @@ edge_grant        = ( "publish" | "subscribe" ) , topic_ref , ";" ;
 bound_form        = "bound" , effect_class_ref , "<=" , INT_LIT ,
                     "on" , "paths" , "from" , IDENTIFIER ;
 require_form      = require_endpoint | require_sealed
+                  | require_listens
                   | require_attributed | require_no_silent_loss
                   | require_separate_domains ;
 
@@ -541,6 +542,20 @@ require_endpoint  = "require" , ( "subscribes" | "publishes" ) ,
    whether every member holds. See `spec/verification.md` § Secrets. *)
 require_sealed    = "require" , "sealed" ,
                     "(" , "all" , IDENTIFIER , ")" ;
+
+(* F.69, GH #2227: `require listens(all G, loopback)` — every listener a
+   member of the group builds (a `std::http::Server`, a `std::io::tcp`
+   listener, a `std::io::udp` reader or bind, an `api::serve` transport)
+   binds a compile-time constant address of the class. `loopback` is
+   127.0.0.0/8, ::1, localhost, or a Unix socket path, and the one class
+   there is. A UNIVERSAL over the group's listeners, hence `all`; a
+   member that listens nowhere satisfies it. An address the checker
+   cannot prove constant leaves the law uncertified at the listener.
+   `listens` and `loopback` are contextual words. See
+   `spec/verification.md` § Claims. *)
+require_listens   = "require" , "listens" ,
+                    "(" , "all" , IDENTIFIER , "," , address_class , ")" ;
+address_class     = "loopback" ;
 
 (* GH #1327 section 5: all arranged instances of the two groups
    occupy distinct execution domains. See spec/verification.md. *)

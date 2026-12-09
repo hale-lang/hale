@@ -23,7 +23,11 @@ subjects and the upstream rows; `Claim` gains `bound`, `causes` and
 Schema 4 (LN3, F.69 set algebra): `Model` gains `groupDefs`, the groups
 declared as differences (`group g = base except { … }`), and a package
 with any proves `groups_defined : groupDefsOk model = true` before its
-claims: the stated members are the base's less the exclusions. -/
-def packageSchema : Nat := 4
+claims: the stated members are the base's less the exclusions.
+Schema 5 (LN3, GH #2227): `Model` gains `listens`, the listeners the
+program's declarations build, each by its owner (a function or a locus)
+and whether its address is a constant in the loopback class; `Claim` gains
+`requireListens`. -/
+def packageSchema : Nat := 5
 
 end HaleCore

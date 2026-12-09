@@ -260,7 +260,12 @@ locus Organization {
             return self.refuse("organization artifact is malformed JSON");
         }
         let schema = std::json::find_field_raw(self.artifact, "schema");
-        if (schema != "\"1.20\"" && schema != "\"1.21\"" && schema != "\"1.22\"")
+        if (
+            schema != "\"1.20\""
+                && schema != "\"1.21\""
+                && schema != "\"1.22\""
+                && schema != "\"1.23\""
+        )
             || std::json::find_field_raw(self.artifact, "semantics") != "2"
         {
             return self.refuse("unsupported organization artifact schema or semantics");

@@ -162,7 +162,10 @@ topic in seed`, `require no_silent_loss` over a topic or a group,
 `@effects(depends: …)`. From LN3, a group declared as a set difference
 (`group g = program except { … };`) is a `groupDefs` row, and the
 package proves `groups_defined` — the stated members are the base's
-less the exclusions — before any claim over it. A certified row the projection cannot yet
+less the exclusions — before any claim over it; and `require
+listens(all G, loopback)` is a theorem over the model's `listens` rows,
+each listener a declaration builds with whether its constant address is
+on the loopback interface. A certified row the projection cannot yet
 state — a built-in `@budget` dimension, a group selecting a stdlib
 module, a key filter that is not an integer, an `effects(…)`
 destination whose walk enters a stdlib body or a locus build — is

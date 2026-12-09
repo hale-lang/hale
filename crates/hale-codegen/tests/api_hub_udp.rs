@@ -247,6 +247,32 @@ fn a_datagram_asks_for_the_description() {
     assert!(done.status.success(), "{}{}", done.stdout, done.stderr);
 }
 
+/// GH #2227: a hub bound to the IPv6 loopback reads its bind at the last
+/// colon (`::1`, not `[`) and advertises the address a client can parse,
+/// the host in brackets: `[::1]:<port>`, as the ws hub's listener name is.
+#[test]
+fn an_ipv6_hub_advertises_its_bracketed_address() {
+    let (reserved, _) = reserved_bind();
+    let port = reserved.port();
+    let bind = format!("[::1]:{port}");
+    let src = program().replace("std::env::var(\"BIND\")", &format!("\"{bind}\""));
+    let bin = harness::unique_bin("api_hub_udp_v6");
+    build_opts::build_source(&src, &bin, &build_opts::options()).expect("build");
+    let server = ws_hub::Server::start_on(&bin, &[], port, harness::unique_dir("udphub_v6"));
+    let begin = std::time::Instant::now();
+    while server.stat("made").is_none() {
+        assert!(begin.elapsed() < std::time::Duration::from_secs(30), "the hub never bound [::1]");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let c = Udp::to_v6(port);
+    c.send("{\"type\":\"describe\",\"id\":\"q\",\"token\":\"t-dave\"}");
+    let got: serde_json::Value = serde_json::from_str(&c.text()).expect("a JSON datagram");
+    assert_eq!(got["type"], "description");
+    assert_eq!(got["document"]["listener"], serde_json::json!({"transport": "udp", "address": bind}));
+    let done = server.finish();
+    assert!(done.status.success(), "{}{}", done.stdout, done.stderr);
+}
+
 #[test]
 fn a_hub_that_cannot_bind_its_address_fails_the_boot() {
     // (an address no interface holds: UDP sockets share a port, so a port in use is not a refusal)

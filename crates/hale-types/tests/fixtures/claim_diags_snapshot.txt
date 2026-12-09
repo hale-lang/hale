@@ -77,6 +77,11 @@ Claim [708..714] claim `silent` violated: `guarded` reaches `effects(stdio)` —
 Claim [542..547] claim `silent`: the forbidden destination `noisy` is declared here
 Claim [765..778] claim `silent_inline` violated: `program except { quiet }` reaches `effects(stdio)` — witness: `noisy`
 Claim [542..547] claim `silent_inline`: the forbidden destination `noisy` is declared here
+--- crates/hale-cli/tests/fixtures/xseed-listens/importer/main.hl ---
+Claim [764..772] group member `app::Api` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [741..775] group `imported_api` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/xseed-listens/lib/app/a.hl ---
+Claim [864..873] claim `api_local` violated: `Api` builds `std::http::Server` bound to `0.0.0.0` — not loopback (127.0.0.0/8, ::1, localhost, or a Unix socket path) || related [684..750] the listener
 --- crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl ---
 Claim [241..250] group member `dep::Conn` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
 Claim [225..253] group `store` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
@@ -259,6 +264,8 @@ Claim [81..86] claim `quiet`: the forbidden destination `serve` is declared here
 --- crates/hale-types/tests/claims.rs#43 ---
 Claim [86..92] claim `silent` violated: `program except { quiet }` reaches `effects(stdio)` — witness: `noisy`
 Claim [4..9] claim `silent`: the forbidden destination `noisy` is declared here
+--- crates/hale-types/tests/claims.rs#46 ---
+Claim [1209..1222] claim `exposed_local` cannot be certified: `App` builds `api::serve` with an address that is not constant here: it reads `BIND`, which is no `const` of a string literal. Write the address as a string literal or a `const`, or state the configurable address in the law || related [1021..1025] the listener
 --- crates/hale-types/tests/claims_bound_adapter.rs#2 ---
 Claim [497..498] claim `c` violated: `logs` reaches `bad` — witness: `Logs::log` -> `std::log::Logger::info` -> `std::log::Logger::emit` -(publishes "log.**")-> `Out::send` -> `forbidden`
 Claim [127..138] claim `c`: the boundary into `bad` is crossed by this call

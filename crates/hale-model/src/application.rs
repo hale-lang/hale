@@ -19,7 +19,7 @@ use crate::claim_ir::{ClaimIrError, ClaimIrTable, ClaimRow};
 use crate::provenance::{Provenance, ProvenanceTable};
 use crate::relation::{
     AffinedTo, Call, DeadInterfaceCall, DeclaredIn, DeclaresPublish,
-    CostSite, GroupMember, GroupSelector, MemberOf, Owns, PhaseOf, PlacedIn,
+    CostSite, GroupMember, GroupSelector, Listens, MemberOf, Owns, PhaseOf, PlacedIn,
     Publish, Realizes, SelectorForm, Subscribe, Supervises, TopicBinding,
 };
 
@@ -173,6 +173,12 @@ pub struct Relations {
     /// Per-call cost sites (Change 5h), sorted by
     /// (function, dimension, provenance).
     pub costs: Vec<CostSite>,
+    /// F.69 (GH #2227): every site where a declaration builds a
+    /// listening transport, with the address it binds as the checker
+    /// read it, sorted by (owner, provenance). Complete by construction:
+    /// a site whose address the checker cannot read is a row whose
+    /// address is `Unknown`, never a hole and never left out.
+    pub listens: Vec<Listens>,
 }
 
 /// The Change-3 bridge, quarantined in one named structure: the
@@ -1122,7 +1128,7 @@ pub struct ApplicationModel {
     pub header: ModelHeader,
     /// The seventeen entity tables. A row's id is its index here.
     pub entities: Entities,
-    /// The seventeen relation tables. Read each one's grain before
+    /// The eighteen relation tables. Read each one's grain before
     /// counting.
     pub relations: Relations,
     /// Labels attached to entities — declared effect classes and
@@ -2111,6 +2117,22 @@ impl ApplicationModel {
             "group_selectors",
             r.group_selectors.iter().map(|x| (x.group, x.ordinal)),
         )?;
+        check_sorted_keys(
+            "listens",
+            r.listens.iter().map(|x| (x.owner, x.provenance)),
+        )?;
+        for (i, x) in r.listens.iter().enumerate() {
+            // A listener is owned by a function or a locus declaration
+            // of this model, nothing else.
+            let owner_ok = matches!(x.owner, EntityRef::Function(_) | EntityRef::LocusDecl(_)) && ref_ok(&x.owner);
+            if !owner_ok {
+                return Err(ModelError::DanglingId {
+                    table: "listens",
+                    index: i,
+                });
+            }
+            prov("listens", i, x.provenance)?;
+        }
         check_sorted_keys(
             "group_exclusions",
             r.group_exclusions.iter().map(|x| (x.group, x.member)),

@@ -304,6 +304,10 @@ fn claim<'a>(c: &'a ClaimDecl, f: &mut Visit<'_, 'a>) {
             topic_ref(topic, f);
         }
         ClaimForm::RequireSealed { group } => name(group, f),
+        ClaimForm::RequireListens { group, class } => {
+            name(group, f);
+            f(Spelled::Name(&class.name));
+        }
         ClaimForm::RequireAttributed { class_name } => name(class_name, f),
         ClaimForm::RequireNoSilentLossTopic { topic } => topic_ref(topic, f),
         ClaimForm::RequireNoSilentLossGroup { group } => name(group, f),

@@ -19,7 +19,7 @@
 #[cfg(target_os = "linux")]
 use std::collections::BTreeSet;
 use std::io::Read;
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6, TcpListener, UdpSocket};
 use std::process::Child;
 use std::time::{Duration, Instant};
 
@@ -93,6 +93,34 @@ pub fn listening_addrs(pid: u32) -> Vec<SocketAddrV4> {
 #[cfg(not(target_os = "linux"))]
 pub fn listening_addrs(pid: u32) -> Vec<SocketAddrV4> {
     lsof_addrs(pid, &["-i4TCP", "-sTCP:LISTEN"])
+}
+
+/// The local addresses of the process's listening TCP (IPv6) sockets, as
+/// [`listening_addrs`] reads the IPv4 ones: a program bound to `[::1]:0`
+/// is found here (GH #2227, the hubs' reading of an IPv6 bind).
+#[cfg(target_os = "linux")]
+pub fn listening_addrs6(pid: u32) -> Vec<SocketAddrV6> {
+    sockets6_of(pid).into_iter().filter(|(_, state)| state == "0A").map(|(a, _)| a).collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn listening_addrs6(pid: u32) -> Vec<SocketAddrV6> {
+    let of = |pid: u32| -> Vec<SocketAddrV6> {
+        let Ok(out) = std::process::Command::new("lsof").args(["-nP", "-a", "-p", &pid.to_string(), "-i6TCP", "-sTCP:LISTEN", "-Fn"]).output() else {
+            return Vec::new();
+        };
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.strip_prefix('n'))
+            .filter(|n| !n.contains("->"))
+            .filter_map(|n| match n.strip_prefix("*:") {
+                Some(port) => port.parse().ok().map(|p| SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, p, 0, 0)),
+                None => n.parse().ok(),
+            })
+            .collect()
+    };
+    let ours = of(std::process::id());
+    of(pid).into_iter().filter(|a| !ours.contains(a)).collect()
 }
 
 /// The local addresses of the process's bound, unconnected UDP (IPv4)
@@ -313,6 +341,53 @@ struct Socket {
 /// not finished its exec still holds the test's descriptors (the test's
 /// own listener, say, created before the spawn), and `spawn` can return
 /// while the kernel is still closing them.
+/// The process's IPv6 TCP sockets with their state, from `/proc/<pid>/net/tcp6`:
+/// an address there is four 32-bit words, each printed as a host-order
+/// hex word of its network-order bytes (`00000000000000000000000001000000:1F90`
+/// is `[::1]:8080`).
+#[cfg(target_os = "linux")]
+fn sockets6_of(pid: u32) -> Vec<(SocketAddrV6, String)> {
+    let sockets = |pid: &str| -> BTreeSet<String> {
+        std::fs::read_dir(format!("/proc/{pid}/fd"))
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|e| std::fs::read_link(e.path()).ok())
+                    .filter_map(|t| t.to_string_lossy().strip_prefix("socket:[").and_then(|r| r.strip_suffix(']')).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let ours = sockets("self");
+    let inodes: BTreeSet<String> = sockets(&pid.to_string()).difference(&ours).cloned().collect();
+    let addr = |a: &str| -> Option<SocketAddrV6> {
+        let (ip, port) = a.split_once(':')?;
+        if ip.len() != 32 {
+            return None;
+        }
+        let mut bytes = [0u8; 16];
+        for (w, chunk) in ip.as_bytes().chunks(8).enumerate() {
+            let word = u32::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
+            bytes[w * 4..w * 4 + 4].copy_from_slice(&u32::from_be(word).to_be_bytes());
+        }
+        let port = u16::from_str_radix(port, 16).ok()?;
+        Some(SocketAddrV6::new(Ipv6Addr::from(bytes), port, 0, 0))
+    };
+    let table = std::fs::read_to_string(format!("/proc/{pid}/net/tcp6")).unwrap_or_default();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() > 9 && inodes.contains(f[9]) && seen.insert(f[9]) {
+                Some((addr(f[1])?, f[3].to_string()))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 #[cfg(target_os = "linux")]
 fn sockets_of(pid: u32, proto: &str) -> Vec<Socket> {
     let sockets = |pid: &str| -> BTreeSet<String> {

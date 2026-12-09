@@ -21,6 +21,17 @@ def Via.selects (v : Via) : EdgeKind → Bool
   | .calls => v.calls
   | .bus => v.bus
 
+/-- The address class of a `require listens` claim (F.69, GH #2227). The
+model states each listener's membership in the class; the class is named
+so a theorem's statement reads as the law does. -/
+inductive AddressClass where
+  | loopback
+deriving DecidableEq, Repr
+
+/-- Whether a stated listener row is in the class. -/
+def AddressClass.admits : AddressClass → ListenRow → Bool
+  | .loopback, r => r.loopback
+
 /-- The comparison of a `count` claim. -/
 inductive Cmp where
   | eq
@@ -81,6 +92,9 @@ inductive Claim where
   /-- `require sealed(all G)`: every locus of the group is declared
   `@sealed`. -/
   | requireSealed (group : Group)
+  /-- `require listens(all G, loopback)`: every listener a member of the
+  group builds binds a constant address of the class. -/
+  | requireListens (group : Group) (cls : AddressClass)
   /-- `require attributed(all C)`: every function that directly performs
   an operation of the built-in class carries a user-declared class. -/
   | requireAttributed (cls : Atom)
@@ -240,6 +254,8 @@ def Claim.holds (m : Model) : Claim → Prop
       m.routesOf g ≠ [] ∧ ∀ t ∈ m.routesOf g, ∃ r ∈ m.routes, r.topic = t ∧ r.lossless = true
   | .requireSealed g =>
       ∀ l ∈ m.groupLoci g, l ∈ m.sealed
+  | .requireListens g cls =>
+      ∀ r ∈ m.listensOf g, cls.admits r = true
   | .requireAttributed c =>
       ∀ r ∈ m.attribution, c ∈ r.classes → r.fn ∈ m.userClassed
   | .separateDomains a b =>

@@ -41,7 +41,7 @@ crates/hale-cli/tests/env_matrix.rs#0 2a2f5fd182496fe2
 crates/hale-cli/tests/env_matrix.rs#1 dca4d6b5b8aa87a0
 crates/hale-cli/tests/env_matrix.rs#2 db15bd17f8200c1b
 crates/hale-cli/tests/ffi_export_reentry.rs#2 f6e79b961b490a66
-crates/hale-cli/tests/fixtures/api_clients/main.hl 2716e6a07d0c1663
+crates/hale-cli/tests/fixtures/api_clients/main.hl cd4171d1c0b349ba
 crates/hale-cli/tests/fixtures/api_description/main.hl c62ec06cd52d2559
 crates/hale-cli/tests/fixtures/api_doc_comments/main.hl ce947d2958a3fefa
 crates/hale-cli/tests/fixtures/api_shapes/main.hl 2e17626772ce0568
@@ -277,10 +277,10 @@ crates/hale-codegen/tests/api_exposure_param.rs#0 147c26e427bc00cc
 crates/hale-codegen/tests/api_exposure_param.rs#7 049ab7929fcc5890
 crates/hale-codegen/tests/api_http.rs#1 8604da8662f07b0f
 crates/hale-codegen/tests/api_http.rs#3 57566b651fb41cd7
-crates/hale-codegen/tests/api_hub.rs#0 d8e730873fb412f1
-crates/hale-codegen/tests/api_hub_desk.rs#0 2381bb3dcbd13256
-crates/hale-codegen/tests/api_hub_rest.rs#0 ff204dd0fafac206
-crates/hale-codegen/tests/api_hub_rest_held.rs#0 7ad8d3fc86a99e66
+crates/hale-codegen/tests/api_hub.rs#0 f80cab81c387f0e6
+crates/hale-codegen/tests/api_hub_desk.rs#0 d6bc6230a0eff539
+crates/hale-codegen/tests/api_hub_rest.rs#0 d7393bf816e2cdf1
+crates/hale-codegen/tests/api_hub_rest_held.rs#0 bdf7c0f21560aff1
 crates/hale-codegen/tests/api_mcp.rs#0 d4b9eba50b90ef9e
 crates/hale-codegen/tests/api_pb_codec.rs#4 7674718ad1abac7d
 crates/hale-codegen/tests/api_rest.rs#0 1bdaa67d2f350789
@@ -445,7 +445,7 @@ crates/hale-codegen/tests/bus_large_payload.rs#0 12c994245b9eaf64
 crates/hale-codegen/tests/bus_large_payload.rs#1 0577caeb3ff96c9c
 crates/hale-codegen/tests/bus_payload_arena_cap.rs#0 14a9be101a646adb
 crates/hale-codegen/tests/bus_payload_arena_cap.rs#1 d4275fdcef4d5b13
-crates/hale-codegen/tests/bus_payload_arena_cap.rs#2 d4fe7082ed2d93a3
+crates/hale-codegen/tests/bus_payload_arena_cap.rs#2 8647801ce834c61a
 crates/hale-codegen/tests/bus_payload_arena_cap.rs#3 078f1c3f05d5f1e0
 crates/hale-codegen/tests/bus_publish_stack_alloca.rs#0 06b3827854f9c835
 crates/hale-codegen/tests/bus_publish_stack_alloca.rs#1 06b3827854f9c835
@@ -775,7 +775,7 @@ crates/hale-codegen/tests/fixtures/examples/87-temp-locus-receiver/main.hl f1f26
 crates/hale-codegen/tests/fixtures/examples/88-async-handler-payload/main.hl b11233fefbe9d44a
 crates/hale-codegen/tests/fixtures/examples/89-nested-locus-teardown/main.hl 1e20bf9abb1fa280
 crates/hale-codegen/tests/fixtures/examples/90-unowned-literal-positions/main.hl a205f1b04387809c
-crates/hale-codegen/tests/fixtures/examples/92-build-an-api/main.hl bde85361a1372fd2
+crates/hale-codegen/tests/fixtures/examples/92-build-an-api/main.hl e19208f30f5d4975
 crates/hale-codegen/tests/fixtures/examples/93-units/main.hl f8fcaeccaa63a992
 crates/hale-codegen/tests/fixtures/examples/claim-forms.hl fc7429933db197c9
 crates/hale-codegen/tests/fixtures/examples/constitutions.hl 3e28431eef6c20e2
@@ -1641,7 +1641,7 @@ crates/hale-codegen/tests/string_escapes.rs#1 f21fbc665a9c2254
 crates/hale-codegen/tests/string_escapes.rs#2 d4275fdcef4d5b13
 crates/hale-codegen/tests/struct_layout_with_i128.rs#0 d4275fdcef4d5b13
 crates/hale-codegen/tests/struct_layout_with_i128.rs#1 d4275fdcef4d5b13
-crates/hale-codegen/tests/support/hub_witness.rs#0 14efb0a19739d42d
+crates/hale-codegen/tests/support/hub_witness.rs#0 094fcca8601dc1a2
 crates/hale-codegen/tests/tcp_connect_deadline.rs#0 014d93cd6f532a7f
 crates/hale-codegen/tests/tcp_connect_deadline.rs#1 014d93cd6f532a7f
 crates/hale-codegen/tests/tcp_connect_deadline.rs#3 214a4015dcedbdb2
@@ -1942,7 +1942,7 @@ crates/hale-types/tests/claims.rs#44 030556fee556e8f3
 crates/hale-types/tests/claims.rs#7 4a1a06feb78b1e1b
 crates/hale-types/tests/claims_bound_adapter.rs#0 9e8642f1abfb9685
 crates/hale-types/tests/claims_bound_adapter.rs#3 b86228676f94143a
-crates/hale-types/tests/claims_bound_adapter.rs#5 687a8d8b94b38cbb
+crates/hale-types/tests/claims_bound_adapter.rs#5 366c6db923e72f66
 crates/hale-types/tests/claims_construction.rs#0 660b7c7ce1ee01fd
 crates/hale-types/tests/claims_edges.rs#0 590768d388f3558f
 crates/hale-types/tests/claims_edges.rs#20 a4958a94f1be900e

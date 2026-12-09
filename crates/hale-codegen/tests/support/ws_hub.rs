@@ -44,7 +44,14 @@ impl Server {
     /// not reserved: another test of a parallel run could bind it first,
     /// and a test that then connected would be talking to that one.)
     pub fn start(bin: &Path, env: &[(&str, &str)]) -> Server {
-        let mut s = Server::spawn(bin, env, "127.0.0.1:0", harness::unique_dir("wshub"), 0);
+        Server::start_with_bind(bin, env, "127.0.0.1:0")
+    }
+
+    /// Run `bin` with its hub bound to `bind`, an address on the IPv4
+    /// loopback or one with no host (`:0`, which the hub reads as the
+    /// loopback, GH #2227), and read back the port the kernel gave it.
+    pub fn start_with_bind(bin: &Path, env: &[(&str, &str)], bind: &str) -> Server {
+        let mut s = Server::spawn(bin, env, bind, harness::unique_dir("wshub"), 0);
         let pid = s.child.as_ref().expect("running").id();
         // the hub binds in the program's birth: it is listening, or it has failed
         let start = Instant::now();
@@ -60,6 +67,29 @@ impl Server {
                 panic!("the program never listened: {:?}\n{}{}", done.status, done.stdout, done.stderr);
             }
             assert!(start.elapsed() < Duration::from_secs(60), "the program never listened within 60 s");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Run `bin` with its hub bound to the IPv6 loopback, `[::1]:0`, and
+    /// read back the port the kernel gave it (GH #2227: the hub reads the
+    /// bind at its last colon, so the host is `::1`, not `[`).
+    pub fn start_v6_loopback(bin: &Path, env: &[(&str, &str)]) -> Server {
+        let mut s = Server::spawn(bin, env, "[::1]:0", harness::unique_dir("wshub6"), 0);
+        let pid = s.child.as_ref().expect("running").id();
+        let start = Instant::now();
+        loop {
+            let on: Vec<std::net::SocketAddrV6> = child::listening_addrs6(pid).into_iter().filter(|a| a.ip().is_loopback()).collect();
+            assert!(on.len() <= 1, "one listener on the IPv6 loopback: {on:?}");
+            if let Some(a) = on.first() {
+                s.port = a.port();
+                return s;
+            }
+            if s.exited() {
+                let done = s.wait(Duration::from_secs(5));
+                panic!("the program never listened on [::1]: {:?}\n{}{}", done.status, done.stdout, done.stderr);
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "the program never listened on [::1] within 60 s");
             std::thread::sleep(Duration::from_millis(10));
         }
     }

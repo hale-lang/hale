@@ -2789,6 +2789,56 @@ impl Parser {
             self.expect(TokenKind::RParen, ")")?;
             return Ok(ClaimForm::RequireSealed { group });
         }
+        // F.69 (GH #2227): `require listens(all G, loopback);` — a
+        // universal over the listeners the group's members bind, so it
+        // takes `all` as `require sealed` does, and an address class
+        // after the group.
+        if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "listens") {
+            self.bump();
+            self.expect(TokenKind::LParen, "(")?;
+            let q = self.peek_token().clone();
+            match &q.kind {
+                TokenKind::Ident(s) if s == "all" => {
+                    self.bump();
+                }
+                other => {
+                    return Err(Diag::parse(
+                        q.span,
+                        format!(
+                            "expected `all` before the group in `require \
+                             listens(all G, loopback)` — it is a universal \
+                             over the listeners the group's members bind, \
+                             not an existential like `require \
+                             subscribes(some G, …)`. Got {:?}",
+                            other
+                        ),
+                    ));
+                }
+            }
+            let group = self.parse_group_operand("group name")?;
+            self.expect(TokenKind::Comma, "`,` and an address class after the group in `require listens(all G, loopback)`")?;
+            let c_tok = self.peek_token().clone();
+            let class = match &c_tok.kind {
+                TokenKind::Ident(s) if s == LISTEN_CLASS_LOOPBACK => {
+                    self.bump();
+                    Ident::new(s.clone(), c_tok.span)
+                }
+                other => {
+                    return Err(Diag::parse(
+                        c_tok.span,
+                        format!(
+                            "expected an address class after the group in \
+                             `require listens(all G, …)`: `loopback` \
+                             (127.0.0.0/8, ::1, localhost, or a Unix \
+                             socket path) is the one there is. Got {:?}",
+                            other
+                        ),
+                    ));
+                }
+            };
+            self.expect(TokenKind::RParen, ")")?;
+            return Ok(ClaimForm::RequireListens { group, class });
+        }
         // GH #436: `require attributed(all syscall);`
         if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "attributed")
         {
@@ -2860,9 +2910,9 @@ impl Parser {
                     pred_tok.span,
                     format!(
                         "expected `subscribes`, `publishes`, \
-                         `sealed`, `attributed`, `no_silent_loss`, or \
-                         `separate_domains` after `require`, \
-                         got {:?}",
+                         `sealed`, `listens`, `attributed`, \
+                         `no_silent_loss`, or `separate_domains` after \
+                         `require`, got {:?}",
                         other
                     ),
                 ));
