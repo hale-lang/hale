@@ -540,7 +540,10 @@ pub fn lower_claims_over(
                     || hale_stdlib::PATH_RENAMES.iter().any(|(_, m)| *m == raw);
                 // The author's spelling: an imported seed's through its
                 // alias, a standard-library locus's by its public path.
-                let display = if raw == written { written.clone() } else { crate::stdlib_bodies::demangle_str(&raw, &bundle.import_renames) };
+                // (the mangler has already collapsed `app::Reader` to the
+                // imported declaration's raw name, so the raw name is what
+                // demangles, written as one segment or not).
+                let display = crate::stdlib_bodies::demangle_str(&raw, &bundle.import_renames);
                 let mut fs: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
                 fs.sort();
                 fs.dedup();

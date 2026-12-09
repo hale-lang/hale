@@ -247,3 +247,23 @@ fn an_imported_builds_law_reads_its_own_seed_s_type() {
     assert!(!out.contains("imported_builds_no_host_reader"), "the imported fetch builds `app::Reader`, not the host's `Reader`:\n{}", out);
     assert!(!out.contains("__lib_"), "no mangled name may appear in a law diagnostic:\n{}", out);
 }
+
+/// The law rows the artifact states name an imported type by the author's
+/// spelling, as the claim's form does: admission renders the form from the
+/// typed law and refuses an artifact where the two disagree (review of
+/// #2350: the row carried the mangled name).
+#[test]
+fn an_imported_builds_law_row_displays_the_type_as_written() {
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xseed-builds/importer");
+    let out = Command::new(env!("CARGO_BIN_EXE_hale")).arg("check").arg(&target).arg("--dump-topology").output().expect("run hale check");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let start = text.find('{').unwrap_or_else(|| panic!("no artifact on stdout:\n{text}"));
+    let v: serde_json::Value = serde_json::from_str(&text[start..]).unwrap_or_else(|e| panic!("{e}:\n{text}"));
+    let rows = v["law"]["rows"].as_array().expect("law rows");
+    for name in ["imported_clean", "app::fetch_clean"] {
+        let row = rows.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("no row `{name}`"));
+        assert_eq!(row["law"]["type"]["display"], "app::Reader", "{name}: {row}");
+        let form = v["claims"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap()["form"].clone();
+        assert!(form.as_str().unwrap().contains("app::Reader { bearer }"), "{name}: {form}");
+    }
+}
