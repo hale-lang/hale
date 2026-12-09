@@ -6794,6 +6794,15 @@ row	App@literal1	App	main	default
 root	Host
 row	Host@literal1	Host	main	default
 
+== crates/hale-types/tests/claims.rs#5aa8ebcc
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.p	Plain	main	default
+row	App@literal1.v	Vault	main	default
+-- App@literal1.f	Fetcher
+row	~	Fetcher	main	default
+row	~.http	Http	main	inherited
+
 == crates/hale-types/tests/claims.rs#e3d97837
 root	App
 row	App@literal1	App	main	default

@@ -2054,7 +2054,7 @@ fn serve_sites_are_the_main_locus_s_listeners() {
 /// (`MAKE_FIELDS`), in `Side`'s param default and hook (built by `get` when
 /// `BODY` says so), and through a record type's own default (`Wrapper`).
 /// `Vault::open` is the one body that names a credential's `vault`.
-/// `BODY`, `MAKE_FIELDS` and `CLAIMS` are the knobs.
+/// `BODY`, `Http::make`'s fields and the claims block are the knobs.
 const BUILDS: &str = r#"
     type Credential { token: String = ""; vault: String = ""; }
     type Reader { url: String; bearer: Credential = Credential { }; timeout: Int = 30; }
@@ -2062,7 +2062,7 @@ const BUILDS: &str = r#"
 
     locus Http {
         params { n: Int = 0; }
-        fn make(url: String) -> Reader { return Reader { url: url, MAKE_FIELDS }; }
+        fn make(url: String) -> Reader { return Reader { url: url, timeout: 5 }; }
     }
 
     locus Side {
@@ -2091,14 +2091,20 @@ const BUILDS: &str = r#"
     main locus App {
         params { f: Fetcher = Fetcher { }; v: Vault = Vault { }; p: Plain = Plain { }; }
         claims {
-            CLAIMS
+            template_holds: forbid builds(vault_reader, Credential { token });
         }
     }
     fn main() { App { }; }
 "#;
 
+/// The template parses as written (the corpus scrapes it): `Http::make`'s
+/// fields are `timeout: 5`, and the claims block one law that holds, until a
+/// test writes its own in their place.
 fn builds(body: &str, make_fields: &str, claims: &str) -> String {
-    BUILDS.replace("BODY", body).replace("MAKE_FIELDS", make_fields).replace("CLAIMS", claims)
+    BUILDS
+        .replace("url: url, timeout: 5 }", &format!("url: url, {make_fields} }}"))
+        .replace("BODY", body)
+        .replace("template_holds: forbid builds(vault_reader, Credential { token });", claims)
 }
 
 /// The canary: a literal of the type in a body of the group that sets the
