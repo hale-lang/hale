@@ -556,8 +556,9 @@ The remaining verbs (#382 phases 2–5):
   leaves out is the standard library's default (`127.0.0.1` for the
   http and tcp listeners, `0.0.0.0` for the udp reader). It is
   **constant** when it is a string literal or a `const` of one (a
-  locus's or the program's, an imported seed's through its alias);
-  anything else — a parameter (`self.host`), a local, an argument, a
+  locus's or the program's, an imported seed's through its alias; a
+  local or a parameter in scope of the same name is that binding, not
+  the const, as the snapshot's use resolution says); anything else — a parameter (`self.host`), a local, an argument, a
   call's result, an expression — is not, and the claim is
   `uncertified`, never held, naming the listener and why ("`Api` builds
   `std::http::Server` with an address that is not constant here: it

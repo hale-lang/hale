@@ -167,13 +167,18 @@ fn hook_name(k: &hale_syntax::ast::LifecycleKind) -> &'static str {
 struct Walk<'a> {
     consts: &'a BTreeMap<String, String>,
     renames: &'a [(Vec<String>, String)],
+    /// The snapshot's resolution of each use: a name that resolves to a
+    /// local binding is that local, whatever `const` shares its spelling.
+    snapshot: &'a crate::snapshot::Snapshot,
 }
 
 impl Walk<'_> {
-    /// A string the expression is: a literal, or a const of one.
+    /// A string the expression is: a literal, or a const of one. A name a
+    /// local or a parameter in scope binds is that binding, not the const.
     fn string(&self, e: &Expr) -> Option<String> {
         match e {
             Expr::Literal(Literal::String(s), _) => Some(s.clone()),
+            Expr::Ident(id) if self.snapshot.declaration_of(id.id).is_some() => None,
             Expr::Ident(id) => self.consts.get(&id.name).cloned(),
             Expr::Path(qn) => {
                 let segs: Vec<String> = qn.segments.iter().map(|s| s.name.clone()).collect();
@@ -191,7 +196,10 @@ impl Walk<'_> {
                 Some(chain) => format!("it reads `{chain}`"),
                 None => "it reads a field".to_string(),
             },
-            Expr::Ident(id) => format!("it reads `{}`, a local or a parameter, not a `const`", id.name),
+            Expr::Ident(id) if self.snapshot.declaration_of(id.id).is_some() => {
+                format!("it reads `{}`, a local or a parameter, not a `const`", id.name)
+            }
+            Expr::Ident(id) => format!("it reads `{}`, which is no `const` of a string literal", id.name),
             Expr::Path(qn) => format!(
                 "it reads `{}`, which is no `const` of a string literal",
                 qn.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::")
@@ -229,8 +237,10 @@ fn callee_text(e: &Expr) -> Option<String> {
     }
 }
 
-/// Every listener site the programs hold, in walk order.
-pub fn listen_sites(programs: &[&Program], renames: &[(Vec<String>, String)]) -> Vec<Site> {
+/// Every listener site the programs hold, in walk order. `snapshot` is the
+/// bundle's, whose use resolution tells a local from a `const` of the same
+/// spelling.
+pub fn listen_sites(programs: &[&Program], renames: &[(Vec<String>, String)], snapshot: &crate::snapshot::Snapshot) -> Vec<Site> {
     let mut consts: BTreeMap<String, String> = BTreeMap::new();
     for p in programs {
         for d in p.items.iter() {
@@ -253,7 +263,7 @@ pub fn listen_sites(programs: &[&Program], renames: &[(Vec<String>, String)]) ->
             }
         }
     }
-    let w = Walk { consts: &consts, renames };
+    let w = Walk { consts: &consts, renames, snapshot };
     let mut out: Vec<Site> = Vec::new();
     for p in programs {
         let mut at = |owner: &Owner, root: Root<'_>| {

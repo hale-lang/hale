@@ -1921,6 +1921,21 @@ fn a_non_constant_address_is_uncertified_naming_the_site_and_why() {
     assert!(m.contains("it is the result of a call to `std::env::var`"), "{m}");
     assert!(!ds.iter().any(|m| m.contains("violated")), "nothing known is outside the class: {:?}", ds);
 
+    // A local named like the `const` shadows it: the read is the local's,
+    // not constant, however the const spells.
+    let ds = diags(
+        &LISTENS
+            .replace("birth() { let l = LISTENER; self.n = 1; }", "birth() { let PUBLIC = self.host; let l = LISTENER; self.n = 1; }")
+            .replace("HOST", "\"127.0.0.1\"")
+            .replace("LISTENER", "std::io::tcp::Listener { host: PUBLIC, port: 9 }")
+            .replace("CLAIMS", "shadowed: require listens(all metrics, loopback);"),
+    );
+    let m = ds.iter().find(|m| m.contains("claim `shadowed`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(
+        m.contains("cannot be certified") && m.contains("it reads `PUBLIC`, a local or a parameter, not a `const`"),
+        "a shadowing local is not the const: {m}"
+    );
+
     // A known `0.0.0.0` beside the unknown one: the violation is reported,
     // not the uncertainty.
     let ds = diags(&listens(

@@ -2681,7 +2681,7 @@ pub fn derive_application_model_over(
     // each charged to the function whose body holds it, else its locus.
     {
         let mut rows: Vec<hale_model::Listens> = Vec::new();
-        for site in crate::listens::listen_sites(&programs, &bundle.import_renames) {
+        for site in crate::listens::listen_sites(&programs, &bundle.import_renames, &bundle.snapshot) {
             let owner = match &site.owner {
                 crate::listens::Owner::Fn(n) => match fn_id.get(n) {
                     Some(f) => EntityRef::Function(*f),
