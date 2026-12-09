@@ -53,7 +53,7 @@ def closedFrom (m : Model) (v : Via) (avoid : List Fn) (roots S : List Fn) : Boo
 its callees, and the hooks of every locus its body builds. -/
 def bstepTargets (m : Model) (a : Fn) : List Fn :=
   (m.edges.filter (fun e => e.kind == .calls && e.src == a)).map (·.dst)
-  ++ (m.builtLoci a).flatMap (fun l => m.hooksOf l)
+  ++ (m.builtOf a).flatMap (fun lb => m.hooksOf lb.locus)
 
 /-- `S` holds every root and is closed under construction-walk steps. -/
 def bclosedFrom (m : Model) (roots S : List Fn) : Bool :=
@@ -118,7 +118,7 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
       (m.groupLoci g).all (fun l => m.cleanOwner (.locus l) ty fields)
       && bclosedFrom m (m.groupFns g) S
       && S.all (fun b => m.cleanOwner (.fn b) ty fields
-          && (m.builtLoci b).all (fun l => m.cleanOwner (.locus l) ty fields))
+          && (m.builtOf b).all (fun lb => m.cleanBuilt lb ty fields))
   | .requireAttributed c, .none =>
       m.attribution.all (fun r => !r.classes.contains c || m.userClassed.contains r.fn)
   | .separateDomains a b, .none =>

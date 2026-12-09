@@ -144,6 +144,7 @@ crates/hale-types/tests/claims.rs#44	host_quiet	forbid reaches(program except { 
 crates/hale-types/tests/claims.rs#46	exposed_local	require listens(all program, loopback)	Uncertified	None
 crates/hale-types/tests/claims.rs#47	template_holds	forbid builds(vault_reader, Credential { token })	Holds	None
 crates/hale-types/tests/claims.rs#48	no_cred	forbid builds(hosted_fetch, Reader { bearer })	Holds	None
+crates/hale-types/tests/claims.rs#50	template_holds	forbid builds(poker, Swatch { shade })	Holds	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
 crates/hale-types/tests/claims_bound_adapter.rs#0	c0	forbid reaches(ponger, bad)	Holds	None

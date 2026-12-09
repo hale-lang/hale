@@ -4,6 +4,7 @@ open HaleCore
 
 def cert_0 : Cert := .closure [0, 1]
 def cert_1 : Cert := .closure [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]
-def cert_2 : Cert := .closure [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]
+def cert_2 : Cert := .closure [0, 1]
+def cert_3 : Cert := .closure [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]
 
-def certs : List Cert := [cert_0, cert_1, cert_2]
+def certs : List Cert := [cert_0, cert_1, cert_2, cert_3]

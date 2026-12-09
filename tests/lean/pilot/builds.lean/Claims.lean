@@ -8,10 +8,13 @@ open HaleCore
 def claim_0 : Claim := .forbidBuilds 1 5 [0]
 
 /-- `only_vault_reader_names_vault` (law ordinal 1) -/
-def claim_1 : Claim := .forbidBuilds 0 1 [5]
+def claim_1 : Claim := .forbidBuilds 0 1 [9]
 
-/-- `no_std_reader_with_a_bearer` (law ordinal 2) -/
-def claim_2 : Claim := .forbidBuilds 2 7 [0]
+/-- `fetch_names_no_vault` (law ordinal 2) -/
+def claim_2 : Claim := .forbidBuilds 1 1 [9]
+
+/-- `no_std_reader_with_a_bearer` (law ordinal 3) -/
+def claim_3 : Claim := .forbidBuilds 2 8 [0]
 
 /-- Every claim this package proves, in law ordinal order. -/
-def claims : List Claim := [claim_0, claim_1, claim_2]
+def claims : List Claim := [claim_0, claim_1, claim_2, claim_3]

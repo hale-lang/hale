@@ -2718,7 +2718,7 @@ pub fn derive_application_model_over(
         for site in sites {
             let Some(owner) = owner_of(&site.owner) else { continue };
             let pid = intern_span(&mut records, site.span);
-            rows.push(hale_model::Builds { owner, ty: site.ty, fields: site.fields, how: site.how, provenance: pid });
+            rows.push(hale_model::Builds { owner, ty: site.ty, fields: site.fields, how: site.how, default_of: site.default_of, provenance: pid });
         }
         rows.sort_by(|a, b| (a.owner, a.provenance, a.how).cmp(&(b.owner, b.provenance, b.how)));
         rows.dedup_by(|later, first| {

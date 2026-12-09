@@ -1,34 +1,35 @@
 {
   "schema": 6,
-  "core_version": "98881f420be2b9ff",
+  "core_version": "16c17f6a5db88c81",
   "analysis_semantics_version": 9,
-  "shape_hash": "12f641e3e24a4156",
-  "law_digest": "60624e8b88be9f7c",
+  "shape_hash": "c14149b54d05d58c",
+  "law_digest": "2ffcf574c036f3eb",
   "program": "builds.hl",
   "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.41.0", "inputs_digest": "21a6efec42ebe457"},
   "atoms": ["alloc", "block", "env", "secret_use", "syscall", "time"],
-  "types": ["Builds", "Credential", "HostedFetch", "Http", "OwnFetch", "Reader", "VaultReader", "std::http::BodyReader"],
-  "fields": ["bearer", "n", "timeout", "token", "url", "vault"],
+  "types": ["Builds", "Credential", "HostedFetch", "Http", "OwnFetch", "Reader", "Settings", "VaultReader", "std::http::BodyReader"],
+  "fields": ["bearer", "cred", "hosted", "http", "n", "own", "timeout", "token", "url", "vault"],
   "theorems": [
-    {"ordinal": 0, "name": "fetch_presents_no_credential", "theorem": "c_0", "line": 9, "model": "model", "slice": null, "source": "builds.hl", "start": 2100, "end": 2128, "source_line": 62, "source_column": 9},
-    {"ordinal": 1, "name": "only_vault_reader_names_vault", "theorem": "c_1", "line": 10, "model": "model", "slice": null, "source": "builds.hl", "start": 2257, "end": 2286, "source_line": 64, "source_column": 9},
-    {"ordinal": 2, "name": "no_std_reader_with_a_bearer", "theorem": "c_2", "line": 11, "model": "model", "slice": null, "source": "builds.hl", "start": 2524, "end": 2551, "source_line": 70, "source_column": 9}
+    {"ordinal": 0, "name": "fetch_presents_no_credential", "theorem": "c_0", "line": 9, "model": "model", "slice": null, "source": "builds.hl", "start": 2472, "end": 2500, "source_line": 71, "source_column": 9},
+    {"ordinal": 1, "name": "only_vault_reader_names_vault", "theorem": "c_1", "line": 10, "model": "model", "slice": null, "source": "builds.hl", "start": 2629, "end": 2658, "source_line": 73, "source_column": 9},
+    {"ordinal": 2, "name": "fetch_names_no_vault", "theorem": "c_2", "line": 11, "model": "model", "slice": null, "source": "builds.hl", "start": 2912, "end": 2932, "source_line": 79, "source_column": 9},
+    {"ordinal": 3, "name": "no_std_reader_with_a_bearer", "theorem": "c_3", "line": 12, "model": "model", "slice": null, "source": "builds.hl", "start": 3117, "end": 3144, "source_line": 82, "source_column": 9}
   ],
   "not_emitted": [
 
   ],
   "files": {
-    "Certs.lean": "598d15970f1f8b4f529591435388c1c6704c40a353c89b41d7d1f0e7e7746533",
-    "Claims.lean": "f8c7809d5e565b9d5abea4a6aae0b66afba0a93f138108283b63fc890342e72b",
+    "Certs.lean": "40bcd03290c72ae937fbe4a2692d4cec024385f1173611fc383fa2d422406902",
+    "Claims.lean": "17e1ca69fe11e5b108832725c6ea0ea0789019411f949b83b934475cb5ded8ea",
     "HaleCore.lean": "197869c6407c64f41b3217527ab77019b42f357fce9008741b8a3261f9b1f210",
-    "HaleCore/Check.lean": "883b92f5c8c669852b70e3ad0f0f582f06ab3bdee4c053bdb0917529f878d196",
-    "HaleCore/Claim.lean": "382ed4de81d12994e7c8884b851aa4ac9fd7b7396dfd69778ff926b1c90c2bf8",
-    "HaleCore/Model.lean": "46c10f3a5489ef4dbfd97b8b508cd6e60b74649ad635d151c2ba8d3463cb6628",
+    "HaleCore/Check.lean": "0cf6301ef3ed23b27ea8a1dea0697f75816ab93a291bcd3d865d5e1fc2fa7d76",
+    "HaleCore/Claim.lean": "c235a23514961637cd71018feb44a01133e893613a38a143d30af1a5ba891737",
+    "HaleCore/Model.lean": "2decef07b325d64a4b90f218450dc65cfd0539d03bdb2b10cfc5d44561f365cf",
     "HaleCore/Slice.lean": "e5b3b391e9cea58d6d8f79c425f44f8aa72968d8d3010b9764891f296b60b856",
-    "HaleCore/Version.lean": "18e107ec2b13e167c828129cb2c46fb6984c5fa0e2e060ec460e4e9979c0418c",
+    "HaleCore/Version.lean": "d8bc4635ca7eee3946b2aff61ddcdd10d28a7f353dec5327c95f32ab04d0e16e",
     "Main.lean": "a2f243886118fc80707ab17e6fb4e6e9ef2a70bb968ede89f0c7cc6f79a33092",
-    "Model.lean": "fdefdc081033e5be43d42457be6cfbc0e0bc5142bdcfd6bfbdf99390fc31d504",
-    "Proofs.lean": "3f6b008b43db44d7d421dba6a4fb1dda7616db50cbaabc7a0ee413146ee7446e",
+    "Model.lean": "e844453c7b76c9ecc0d2be3fefa22383eba51236d0da8d54c1413656817e38c6",
+    "Proofs.lean": "95c6e62c6fd4d187980c5550a32f66d35a467a4db40cd3fa3aed08d9b6546ceb",
     "lakefile.toml": "ca4fe02cd734822e330683da6fd4c5767b19e5bb655e743a0267cfe6a01d218e",
     "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
   }

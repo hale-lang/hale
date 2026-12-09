@@ -29,20 +29,21 @@ def routes_0 : List Route := [
 ]
 
 def builds_0 : List BuildRow := [
-  ⟨.locus 0, (some 1), false, []⟩, -- Annotations sets [] of Archive
-  ⟨.locus 0, (some 3), false, []⟩, -- Annotations sets [] of Planner
-  ⟨.locus 0, (some 4), false, []⟩, -- Annotations sets [] of Worker
-  ⟨.fn 1, (some 1), false, [2]⟩, -- Archive::on_done sets [seen] of Archive
-  ⟨.fn 2, (some 2), false, [1]⟩, -- Planner::kick sets [n] of Cmd
-  ⟨.fn 3, (some 2), false, [1]⟩, -- Worker::on_plan sets [n] of Cmd
-  ⟨.fn 3, (some 4), false, [0]⟩, -- Worker::on_plan sets [done] of Worker
-  ⟨.fn 5, (some 0), false, []⟩, -- main sets [] of Annotations
+  ⟨.locus 0, (some 1), false, [], (some 0)⟩, -- Annotations sets [] of Archive in the default of `archive`
+  ⟨.locus 0, (some 3), false, [], (some 3)⟩, -- Annotations sets [] of Planner in the default of `planner`
+  ⟨.locus 0, (some 4), false, [], (some 5)⟩, -- Annotations sets [] of Worker in the default of `worker`
+  ⟨.fn 1, (some 1), false, [4], none⟩, -- Archive::on_done sets [seen] of Archive
+  ⟨.fn 2, (some 2), false, [2], none⟩, -- Planner::kick sets [n] of Cmd
+  ⟨.fn 3, (some 2), false, [2], none⟩, -- Worker::on_plan sets [n] of Cmd
+  ⟨.fn 3, (some 4), false, [1], none⟩, -- Worker::on_plan sets [done] of Worker
+  ⟨.fn 5, (some 0), false, [], none⟩, -- main sets [] of Annotations
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨1, 1⟩, -- L_fn_1 (Archive::on_done) builds L_locus_1 (Archive)
-  ⟨3, 3⟩, -- L_fn_3 (Worker::on_plan) builds L_locus_3 (Worker)
-  ⟨5, 0⟩, -- L_fn_5 (main) builds L_locus_0 (Annotations)
+  ⟨5, 0, []⟩, -- L_fn_5 (main) builds L_locus_0 (Annotations)
+  ⟨5, 1, []⟩, -- L_fn_5 (main) builds L_locus_1 (Archive)
+  ⟨5, 2, []⟩, -- L_fn_5 (main) builds L_locus_2 (Planner)
+  ⟨5, 3, []⟩, -- L_fn_5 (main) builds L_locus_3 (Worker)
 ]
 
 def hooks_0 : List HookRow := [

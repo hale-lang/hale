@@ -2381,3 +2381,107 @@ fn a_literal_in_another_file_of_the_seed_is_the_group_s() {
     assert!(m.contains("`make` builds `Reader` setting `bearer` (reached from `hosted_fetch`: Fetcher::get → make)"), "{m}");
 }
 
+
+/// Review of #2350. What building a locus evaluates is the walk's, all the
+/// way down and no further: a locus a default builds is built too (its
+/// defaults and its hooks run); a literal that supplies a param never
+/// evaluates that param's default; a field assignment builds nothing; and
+/// a locus with no params has no field a law can name.
+const NESTED_BUILDS: &str = r#"
+    type Swatch { shade: Int = 0; }
+
+    locus Brush {
+        params { n: Int = 0; s: Swatch = Swatch { shade: 7 }; }
+        birth() { let w = Swatch { shade: 9 }; self.n = w.shade; }
+    }
+
+    locus Kit {
+        params { n: Int = 0; brush: Brush = Brush { }; }
+    }
+
+    locus Box {
+        params { n: Int = 0; sample: Swatch = Swatch { shade: 4 }; }
+    }
+
+    locus Counter {
+        params { ticks: Int = 0; }
+        birth() { let w = Swatch { shade: 1 }; self.ticks = w.shade; }
+        fn tick() { self.ticks = self.ticks + 1; }
+    }
+
+    locus Empty {
+        params { }
+    }
+
+    locus Assembler {
+        params { n: Int = 0; }
+        fn assemble() { let k = Kit { }; self.n = 1; }
+    }
+
+    locus Packer {
+        params { n: Int = 0; }
+        fn pack() { let b = Box { sample: Swatch { } }; self.n = 1; }
+    }
+
+    locus DefaultPacker {
+        params { n: Int = 0; }
+        fn pack() { let b = Box { }; self.n = 2; }
+    }
+
+    locus Poker {
+        params { n: Int = 0; }
+        fn poke(c: Counter) { c.tick(); self.n = 1; }
+    }
+
+    group assembler = { Assembler };
+    group packer = { Packer };
+    group packer_default = { DefaultPacker };
+    group poker = { Poker };
+
+    main locus App {
+        params {
+            a: Assembler = Assembler { };
+            p: Packer = Packer { };
+            d: DefaultPacker = DefaultPacker { };
+            k: Poker = Poker { };
+            e: Empty = Empty { };
+        }
+        claims {
+            template_holds: forbid builds(poker, Swatch { shade });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn a_build_evaluates_what_it_runs_and_nothing_it_skips() {
+    let ds = diags(&NESTED_BUILDS.replace(
+        "template_holds: forbid builds(poker, Swatch { shade });",
+        "nested: forbid builds(assembler, Swatch { shade });
+         overridden: forbid builds(packer, Swatch { shade });
+         defaulted: forbid builds(packer_default, Swatch { shade });
+         poked: forbid builds(poker, Swatch { shade });
+         no_field: forbid builds(poker, Empty { label });",
+    ));
+    // A locus a default builds is built: its default's literal and its
+    // hook's are both in the reach.
+    let m = ds.iter().find(|m| m.contains("claim `nested` violated")).unwrap_or_else(|| panic!("a locus a default builds is built: {:?}", ds));
+    assert!(m.contains("`Brush` builds `Swatch` setting `shade` (reached from `assembler`: Assembler::assemble builds `Kit { }` builds `Brush { }`)"), "{m}");
+    // With the default clean, the nested locus's hook is the witness.
+    let ds2 = diags(&NESTED_BUILDS.replace("s: Swatch = Swatch { shade: 7 }", "s: Swatch = Swatch { }").replace(
+        "template_holds: forbid builds(poker, Swatch { shade });",
+        "nested: forbid builds(assembler, Swatch { shade });",
+    ));
+    let m = ds2.iter().find(|m| m.contains("claim `nested` violated")).unwrap_or_else(|| panic!("the nested locus's hook runs: {:?}", ds2));
+    assert!(m.contains("`Brush::birth` builds `Swatch` setting `shade` (reached from `assembler`: Assembler::assemble builds `Brush { }` → Brush::birth)"), "{m}");
+    // A supplied param's default never runs; an omitted one does.
+    assert!(!ds.iter().any(|m| m.contains("overridden")), "`Box {{ sample: … }}` never evaluates `sample`'s default: {:?}", ds);
+    let m = ds.iter().find(|m| m.contains("claim `defaulted` violated")).unwrap_or_else(|| panic!("`Box {{ }}` evaluates the default: {:?}", ds));
+    assert!(m.contains("`Box` builds `Swatch` setting `shade`"), "{m}");
+    // A method writing its own field builds nothing: `Counter::birth` is
+    // not run by `c.tick()`.
+    assert!(!ds.iter().any(|m| m.contains("poked")), "a field write is no construction: {:?}", ds);
+    // A paramless locus has no field to name.
+    let m = ds.iter().find(|m| m.contains("claim `no_field`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Empty` has no field `label` — it has no params"), "{m}");
+}

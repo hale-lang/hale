@@ -200,8 +200,8 @@ use crate::symbol::Bundle;
 // the checker resolved it (`type`, with `opaque` for a standard-library
 // locus; or `unknown` with what was written) and the fields it sets. The
 // `forbid builds` law row (`forbid_builds`, with its `type` and `fields`)
-// is judged over these. Absent when the program constructs nothing;
-// shapes are unchanged.
+// is judged over these. Stated when the program has such a law, absent
+// otherwise; shapes are unchanged.
 pub const TOPOLOGY_SCHEMA: &str = "1.24";
 
 /// GH #408 Phase 0: what the rows MEAN, as distinct from their shape.
@@ -885,8 +885,11 @@ pub fn dump_topology_over(
     }
     // F.69, GH #2224 (schema 1.24): the construction sites the program's
     // declarations hold, each with its owner, the type as resolved and the
-    // fields it sets. Absent when there are none; unhashed, as `listens` is.
-    if !vmodel.relations.builds.is_empty() {
+    // fields it sets. Nearly every program constructs something, and the
+    // rows are a fifth again of a large artifact, so they are stated when a
+    // `forbid builds` law reads them and absent otherwise; unhashed, as
+    // `listens` is.
+    if !vmodel.relations.builds.is_empty() && law_table.rows.iter().any(|r| matches!(r.law, hale_model::ClaimIr::ForbidBuilds { .. })) {
         let e = &vmodel.entities;
         let rows: Vec<String> = vmodel
             .relations
@@ -915,12 +918,17 @@ pub fn dump_topology_over(
                         .unwrap_or_default(),
                     _ => String::new(),
                 };
+                let default_of = match &x.default_of {
+                    Some(p) => format!(", \"default_of\": {}", quote(p)),
+                    None => String::new(),
+                };
                 format!(
-                    "{{\"owner\": {}, {}, \"how\": \"{}\", \"fields\": [{}]{}}}",
+                    "{{\"owner\": {}, {}, \"how\": \"{}\", \"fields\": [{}]{}{}}}",
                     quote(&owner),
                     ty,
                     how,
                     x.fields.iter().map(|f| quote(f)).collect::<Vec<_>>().join(", "),
+                    default_of,
                     at
                 )
             })

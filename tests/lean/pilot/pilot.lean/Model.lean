@@ -41,32 +41,32 @@ def routes_0 : List Route := [
 ]
 
 def builds_0 : List BuildRow := [
-  ⟨.locus 1, (some 9), false, []⟩, -- Auditor sets [] of Treasury
-  ⟨.locus 5, (some 0), false, []⟩, -- Shop sets [] of Archive
-  ⟨.locus 5, (some 1), false, []⟩, -- Shop sets [] of Auditor
-  ⟨.locus 5, (some 2), false, []⟩, -- Shop sets [] of Gateway
-  ⟨.locus 5, (some 3), false, []⟩, -- Shop sets [] of Ledger
-  ⟨.locus 5, (some 7), false, []⟩, -- Shop sets [] of Shard
-  ⟨.fn 0, (some 0), false, [4]⟩, -- Archive::on_receipt sets [kept] of Archive
-  ⟨.fn 1, (some 1), false, [2]⟩, -- Auditor::reconcile sets [checks] of Auditor
-  ⟨.fn 2, (some 2), false, [5]⟩, -- Gateway::place sets [placed] of Gateway
-  ⟨.fn 2, (some 5), false, [0, 6]⟩, -- Gateway::place sets [amount, shard] of Order
-  ⟨.fn 3, (some 3), false, [7]⟩, -- Ledger::on_note sets [total] of Ledger
-  ⟨.fn 3, (some 6), false, [0]⟩, -- Ledger::on_note sets [amount] of Receipt
-  ⟨.fn 4, (some 4), false, [0]⟩, -- Shard::on_order sets [amount] of Note
-  ⟨.fn 4, (some 7), false, [3]⟩, -- Shard::on_order sets [handled] of Shard
-  ⟨.fn 6, (some 9), false, [1]⟩, -- Treasury::deposit sets [balance] of Treasury
-  ⟨.fn 7, (some 8), false, []⟩, -- main sets [] of Shop
+  ⟨.locus 1, (some 9), false, [], (some 12)⟩, -- Auditor sets [] of Treasury in the default of `vault`
+  ⟨.locus 5, (some 0), false, [], (some 1)⟩, -- Shop sets [] of Archive in the default of `archive`
+  ⟨.locus 5, (some 1), false, [], (some 2)⟩, -- Shop sets [] of Auditor in the default of `auditor`
+  ⟨.locus 5, (some 2), false, [], (some 5)⟩, -- Shop sets [] of Gateway in the default of `gw`
+  ⟨.locus 5, (some 3), false, [], (some 8)⟩, -- Shop sets [] of Ledger in the default of `ledger`
+  ⟨.locus 5, (some 7), false, [], (some 10)⟩, -- Shop sets [] of Shard in the default of `shard`
+  ⟨.fn 0, (some 0), false, [7], none⟩, -- Archive::on_receipt sets [kept] of Archive
+  ⟨.fn 1, (some 1), false, [4], none⟩, -- Auditor::reconcile sets [checks] of Auditor
+  ⟨.fn 2, (some 2), false, [9], none⟩, -- Gateway::place sets [placed] of Gateway
+  ⟨.fn 2, (some 5), false, [0, 10], none⟩, -- Gateway::place sets [amount, shard] of Order
+  ⟨.fn 3, (some 3), false, [11], none⟩, -- Ledger::on_note sets [total] of Ledger
+  ⟨.fn 3, (some 6), false, [0], none⟩, -- Ledger::on_note sets [amount] of Receipt
+  ⟨.fn 4, (some 4), false, [0], none⟩, -- Shard::on_order sets [amount] of Note
+  ⟨.fn 4, (some 7), false, [6], none⟩, -- Shard::on_order sets [handled] of Shard
+  ⟨.fn 6, (some 9), false, [3], none⟩, -- Treasury::deposit sets [balance] of Treasury
+  ⟨.fn 7, (some 8), false, [], none⟩, -- main sets [] of Shop
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨0, 0⟩, -- L_fn_0 (Archive::on_receipt) builds L_locus_0 (Archive)
-  ⟨1, 1⟩, -- L_fn_1 (Auditor::reconcile) builds L_locus_1 (Auditor)
-  ⟨2, 2⟩, -- L_fn_2 (Gateway::place) builds L_locus_2 (Gateway)
-  ⟨3, 3⟩, -- L_fn_3 (Ledger::on_note) builds L_locus_3 (Ledger)
-  ⟨4, 4⟩, -- L_fn_4 (Shard::on_order) builds L_locus_4 (Shard)
-  ⟨6, 6⟩, -- L_fn_6 (Treasury::deposit) builds L_locus_6 (Treasury)
-  ⟨7, 5⟩, -- L_fn_7 (main) builds L_locus_5 (Shop)
+  ⟨7, 0, []⟩, -- L_fn_7 (main) builds L_locus_0 (Archive)
+  ⟨7, 1, []⟩, -- L_fn_7 (main) builds L_locus_1 (Auditor)
+  ⟨7, 2, []⟩, -- L_fn_7 (main) builds L_locus_2 (Gateway)
+  ⟨7, 3, []⟩, -- L_fn_7 (main) builds L_locus_3 (Ledger)
+  ⟨7, 4, []⟩, -- L_fn_7 (main) builds L_locus_4 (Shard)
+  ⟨7, 5, []⟩, -- L_fn_7 (main) builds L_locus_5 (Shop)
+  ⟨7, 6, []⟩, -- L_fn_7 (main) builds L_locus_6 (Treasury)
 ]
 
 def hooks_0 : List HookRow := [

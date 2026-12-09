@@ -227,21 +227,26 @@ abbrev Field := Nat
 that type is a standard-library locus — an interior whose `params`
 defaults and hooks the walk does not enter — and the fields it sets (an
 explicit field of the literal, or the field an assignment through a typed
-receiver writes). -/
+receiver writes), and — for a row a locus owns in the default of one of its
+params — that param: a literal supplying the param never evaluates it. -/
 structure BuildRow where
   owner : Owner
   ty : Option TypeName
   interior : Bool
   fields : List Field
+  param : Option Field
 deriving DecidableEq, Repr
 
-/-- A function whose body holds a literal of a program locus (F.69,
-GH #2224): building the locus evaluates its `params` defaults — its own
-rows — and runs its hooks, so the construction walk steps from the
-function into both. -/
+/-- Evaluating a function's body builds a program locus (F.69, GH #2224),
+with the params the literal supplies: a literal in the body, or —
+transitively — a literal in a default such a build evaluates. Building
+the locus evaluates its rows but the defaults of the supplied params, and
+runs its hooks, so the construction walk steps from the function into
+both. -/
 structure LocusBuild where
   fn : Fn
   locus : Locus
+  supplied : List Field
 deriving DecidableEq, Repr
 
 /-- A lifecycle hook building a locus runs: its `birth` and `run` at the
@@ -376,9 +381,10 @@ def listensOf (m : Model) (g : Group) : List ListenRow :=
 def buildsOf (m : Model) (o : Owner) : List BuildRow :=
   m.builds.filter (fun r => r.owner == o)
 
-/-- The program loci a function's body builds a literal of. -/
-def builtLoci (m : Model) (f : Fn) : List Locus :=
-  (m.locusBuilds.filter (fun r => r.fn == f)).map (·.locus)
+/-- The program loci evaluating a function's body builds, each with the
+params supplied. -/
+def builtOf (m : Model) (f : Fn) : List LocusBuild :=
+  m.locusBuilds.filter (fun r => r.fn == f)
 
 /-- The hooks building a locus runs. -/
 def hooksOf (m : Model) (l : Locus) : List Fn :=

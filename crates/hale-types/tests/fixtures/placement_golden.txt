@@ -6808,6 +6808,18 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.f	Fetcher	main	default
 
+== crates/hale-types/tests/claims.rs#69e5430c
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.a	Assembler	main	default
+row	App@literal1.d	DefaultPacker	main	default
+row	App@literal1.e	Empty	main	default
+row	App@literal1.k	Poker	main	default
+row	App@literal1.p	Packer	main	default
+-- dynamic	sites in the seed
+dynamic	Box	on main
+dynamic	Kit	on main
+
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
 domain	pinned:Out@binding1

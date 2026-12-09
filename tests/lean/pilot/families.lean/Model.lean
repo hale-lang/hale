@@ -39,30 +39,30 @@ def sealed_0 : List Locus := [
 ]
 
 def builds_0 : List BuildRow := [
-  ⟨.locus 2, (some 0), false, []⟩, -- Families sets [] of Archive
-  ⟨.locus 2, (some 1), false, []⟩, -- Families sets [] of Clock
-  ⟨.locus 2, (some 4), false, []⟩, -- Families sets [] of Pulse
-  ⟨.locus 2, (some 5), false, []⟩, -- Families sets [] of Signer
-  ⟨.locus 2, (some 6), false, []⟩, -- Families sets [] of Vault
-  ⟨.locus 4, (some 6), false, []⟩, -- Signer sets [] of Vault
-  ⟨.fn 0, (some 0), false, [1]⟩, -- Archive::on_signed sets [last] of Archive
-  ⟨.fn 1, (some 1), false, [4]⟩, -- Clock::birth sets [t] of Clock
-  ⟨.fn 2, (some 1), false, [4]⟩, -- Clock::on_tick sets [t] of Clock
-  ⟨.fn 4, (some 4), false, [0]⟩, -- Pulse::on_beat sets [b] of Pulse
-  ⟨.fn 5, (some 3), false, [5]⟩, -- Signer::emit sets [v] of Note
-  ⟨.fn 5, (some 5), false, [3]⟩, -- Signer::emit sets [sent] of Signer
-  ⟨.fn 5, (some 7), false, [2]⟩, -- Signer::emit sets [n] of feed::BeatMsg
-  ⟨.fn 5, (some 8), false, [2]⟩, -- Signer::emit sets [n] of feed::TickMsg
-  ⟨.fn 7, (some 2), false, []⟩, -- main sets [] of Families
+  ⟨.locus 2, (some 0), false, [], (some 0)⟩, -- Families sets [] of Archive in the default of `archive`
+  ⟨.locus 2, (some 1), false, [], (some 2)⟩, -- Families sets [] of Clock in the default of `clock`
+  ⟨.locus 2, (some 4), false, [], (some 5)⟩, -- Families sets [] of Pulse in the default of `pulse`
+  ⟨.locus 2, (some 5), false, [], (some 7)⟩, -- Families sets [] of Signer in the default of `signer`
+  ⟨.locus 2, (some 6), false, [], (some 10)⟩, -- Families sets [] of Vault in the default of `vault`
+  ⟨.locus 4, (some 6), false, [], (some 10)⟩, -- Signer sets [] of Vault in the default of `vault`
+  ⟨.fn 0, (some 0), false, [3], none⟩, -- Archive::on_signed sets [last] of Archive
+  ⟨.fn 1, (some 1), false, [8], none⟩, -- Clock::birth sets [t] of Clock
+  ⟨.fn 2, (some 1), false, [8], none⟩, -- Clock::on_tick sets [t] of Clock
+  ⟨.fn 4, (some 4), false, [1], none⟩, -- Pulse::on_beat sets [b] of Pulse
+  ⟨.fn 5, (some 3), false, [9], none⟩, -- Signer::emit sets [v] of Note
+  ⟨.fn 5, (some 5), false, [6], none⟩, -- Signer::emit sets [sent] of Signer
+  ⟨.fn 5, (some 7), false, [4], none⟩, -- Signer::emit sets [n] of feed::BeatMsg
+  ⟨.fn 5, (some 8), false, [4], none⟩, -- Signer::emit sets [n] of feed::TickMsg
+  ⟨.fn 7, (some 2), false, [], none⟩, -- main sets [] of Families
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨0, 0⟩, -- L_fn_0 (Archive::on_signed) builds L_locus_0 (Archive)
-  ⟨1, 1⟩, -- L_fn_1 (Clock::birth) builds L_locus_1 (Clock)
-  ⟨2, 1⟩, -- L_fn_2 (Clock::on_tick) builds L_locus_1 (Clock)
-  ⟨4, 3⟩, -- L_fn_4 (Pulse::on_beat) builds L_locus_3 (Pulse)
-  ⟨5, 4⟩, -- L_fn_5 (Signer::emit) builds L_locus_4 (Signer)
-  ⟨7, 2⟩, -- L_fn_7 (main) builds L_locus_2 (Families)
+  ⟨7, 0, []⟩, -- L_fn_7 (main) builds L_locus_0 (Archive)
+  ⟨7, 1, []⟩, -- L_fn_7 (main) builds L_locus_1 (Clock)
+  ⟨7, 2, []⟩, -- L_fn_7 (main) builds L_locus_2 (Families)
+  ⟨7, 3, []⟩, -- L_fn_7 (main) builds L_locus_3 (Pulse)
+  ⟨7, 4, []⟩, -- L_fn_7 (main) builds L_locus_4 (Signer)
+  ⟨7, 5, []⟩, -- L_fn_7 (main) builds L_locus_5 (Vault)
 ]
 
 def hooks_0 : List HookRow := [

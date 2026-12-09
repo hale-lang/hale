@@ -65,6 +65,9 @@ pub struct Site {
     /// Sorted and distinct.
     pub fields: Vec<String>,
     pub how: BuildKind,
+    /// The locus param whose default holds the site, when a locus owns it
+    /// there.
+    pub default_of: Option<String>,
     /// The literal, or the assignment.
     pub span: Span,
 }
@@ -244,7 +247,30 @@ pub fn build_sites<'a>(
         let mut lets: BTreeMap<SpanKey, (Option<&TypeExpr>, &Expr)> = BTreeMap::new();
         let mut params: BTreeMap<SpanKey, &TypeExpr> = BTreeMap::new();
         collect_bindings(p, &mut lets, &mut params);
-        let mut at = |owner: &Owner, root: Root<'a>| walk_root(&w, owner, root, &mut lets, &params, &mut sites);
+        // A locus-owned root inside a param's default is that param's: a
+        // literal supplying the param never evaluates it.
+        let mut param_spans: Vec<(String, (usize, usize), String)> = Vec::new();
+        for d in p.items.iter() {
+            let TopDecl::Locus(l) = d else { continue };
+            for m in &l.members {
+                let LocusMember::Params(pb) = m else { continue };
+                for prm in &pb.params {
+                    if let hale_syntax::ast::ParamInit::Value(e) = &prm.init {
+                        param_spans.push((l.name.name.clone(), key(e.span()), prm.name.name.clone()));
+                    }
+                }
+            }
+        }
+        let mut at = |owner: &Owner, root: Root<'a>| {
+            let default_of = match (owner, &root) {
+                (Owner::Locus(l), Root::Expr(e)) => {
+                    let k = key(e.span());
+                    param_spans.iter().find(|(pl, sp, _)| pl == l && *sp == k).map(|(_, _, n)| n.clone())
+                }
+                _ => None,
+            };
+            walk_root(&w, owner, default_of, root, &mut lets, &params, &mut sites)
+        };
         for_each_owned_root(p, &mut at);
     }
     sites
@@ -256,6 +282,7 @@ pub fn build_sites<'a>(
 fn walk_root<'a>(
     w: &Walk<'a>,
     owner: &Owner,
+    default_of: Option<String>,
     root: Root<'a>,
     lets: &mut BTreeMap<SpanKey, (Option<&'a TypeExpr>, &'a Expr)>,
     params: &BTreeMap<SpanKey, &'a TypeExpr>,
@@ -300,6 +327,7 @@ fn walk_root<'a>(
                             )),
                             fields: Vec::new(),
                             how: BuildKind::Literal,
+                            default_of: default_of.clone(),
                             span: *span,
                         });
                     } else {
@@ -307,7 +335,7 @@ fn walk_root<'a>(
                             queue.push((Root::Expr(d), depth + 1));
                         }
                     }
-                    sites.push(Site { owner: owner.clone(), ty, fields, how: BuildKind::Literal, span: *span });
+                    sites.push(Site { owner: owner.clone(), ty, fields, how: BuildKind::Literal, default_of: default_of.clone(), span: *span });
                 }
                 Visited::Stmt(Stmt::Assign { target, span, id, .. }) => {
                     let Some(LValueSeg::Field(field)) = target.tail.last() else { continue };
@@ -360,7 +388,7 @@ fn walk_root<'a>(
                         }
                         Err(why) => BuiltType::Unknown(format!("the receiver of `{}.{}`: {}", text, field.name, why)),
                     };
-                    sites.push(Site { owner: owner.clone(), ty, fields: vec![field.name.clone()], how: BuildKind::Assign, span: *span });
+                    sites.push(Site { owner: owner.clone(), ty, fields: vec![field.name.clone()], how: BuildKind::Assign, default_of: default_of.clone(), span: *span });
                 }
                 _ => {}
             }

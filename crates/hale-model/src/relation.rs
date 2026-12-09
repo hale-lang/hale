@@ -126,6 +126,11 @@ pub struct Builds {
     pub fields: Vec<String>,
     /// How the fields are set.
     pub how: BuildKind,
+    /// For a site a locus owns in the default of one of its params, that
+    /// param: a literal of the locus that supplies the param never
+    /// evaluates the default, so the site is not built through it.
+    /// `None` for every other site.
+    pub default_of: Option<String>,
     /// The literal, or the assignment.
     pub provenance: ProvenanceId,
 }

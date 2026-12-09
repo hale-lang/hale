@@ -50,11 +50,22 @@ def BuildRow.clean (r : BuildRow) (ty : TypeName) (stdTy : Bool) (fields : List 
 def Model.cleanOwner (m : Model) (o : Owner) (ty : TypeName) (fields : List Field) : Bool :=
   (m.buildsOf o).all (fun r => r.clean ty (m.stdTypes.contains ty) fields)
 
+/-- Whether a locus's row is evaluated by a build supplying `supplied`:
+every row but one in the default of a supplied param. -/
+def BuildRow.evaluatedUnder (r : BuildRow) (supplied : List Field) : Bool :=
+  match r.param with
+  | some p => !supplied.contains p
+  | none => true
+
+/-- Every row a build of a locus evaluates is clean. -/
+def Model.cleanBuilt (m : Model) (lb : LocusBuild) (ty : TypeName) (fields : List Field) : Bool :=
+  (m.buildsOf (.locus lb.locus)).all (fun r => !r.evaluatedUnder lb.supplied || r.clean ty (m.stdTypes.contains ty) fields)
+
 /-- One step of the construction walk: a call from `a` to `b`, or `b` a hook
-of a locus `a`'s body builds a literal of. -/
+of a locus evaluating `a`'s body builds. -/
 def BStep (m : Model) (a b : Fn) : Prop :=
   (∃ e ∈ m.edges, e.kind = .calls ∧ e.src = a ∧ e.dst = b)
-  ∨ (∃ l ∈ m.builtLoci a, b ∈ m.hooksOf l)
+  ∨ (∃ lb ∈ m.builtOf a, b ∈ m.hooksOf lb.locus)
 
 /-- Zero or more construction-walk steps. -/
 inductive BReach (m : Model) : Fn → Fn → Prop where
@@ -294,7 +305,7 @@ def Claim.holds (m : Model) : Claim → Prop
       (∀ l ∈ m.groupLoci g, m.cleanOwner (.locus l) ty fields = true)
       ∧ ∀ a ∈ m.groupFns g, ∀ b, BReach m a b →
           m.cleanOwner (.fn b) ty fields = true
-          ∧ ∀ l ∈ m.builtLoci b, m.cleanOwner (.locus l) ty fields = true
+          ∧ ∀ lb ∈ m.builtOf b, m.cleanBuilt lb ty fields = true
   | .requireAttributed c =>
       ∀ r ∈ m.attribution, c ∈ r.classes → r.fn ∈ m.userClassed
   | .separateDomains a b =>

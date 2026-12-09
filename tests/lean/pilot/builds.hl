@@ -19,12 +19,20 @@ locus Http {
     }
 }
 
+// Settings whose default names a vault: a literal that supplies `cred`
+// never evaluates it.
+locus Settings {
+    params { cred: Credential = Credential { vault: "settings" }; }
+}
+
 // The hosted fetch reaches its reader through `Http`: the walk follows
-// the call and finds no `bearer` set.
+// the call and finds no `bearer` set. It builds `Settings` with a
+// credential of its own, so the default naming a vault never runs.
 locus HostedFetch {
     params { n: Int = 0; http: Http = Http { }; }
     fn get(url: String) -> Reader {
         self.n = self.n + 1;
+        let s = Settings { cred: Credential { token: "t" } };
         return self.http.make(url);
     }
 }
@@ -50,6 +58,7 @@ locus OwnFetch {
 
 group hosted_fetch = { HostedFetch };
 group vault_reader = { VaultReader };
+group settings = { Settings };
 
 main locus Builds {
     params {
@@ -62,9 +71,12 @@ main locus Builds {
         fetch_presents_no_credential: forbid builds(hosted_fetch, Reader { bearer });
         // GH #2224's second law: only the vault reader names a vault.
         only_vault_reader_names_vault: forbid builds(
-            program except { vault_reader },
+            program except { vault_reader, settings },
             Credential { vault }
         );
+        // The hosted fetch builds `Settings` supplying `cred`: the default
+        // that names a vault is not evaluated there.
+        fetch_names_no_vault: forbid builds(hosted_fetch, Credential { vault });
         // A standard-library type nothing here builds: the law holds over
         // no row, and the type is still stated.
         no_std_reader_with_a_bearer: forbid builds(program, std::http::BodyReader { bearer });

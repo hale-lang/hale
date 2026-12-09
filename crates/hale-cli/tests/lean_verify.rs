@@ -665,12 +665,12 @@ fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     let pkg = dir.join("pkg");
     let (code, out, err) = run(&["verify", "builds.hl", "--lean", pkg.to_str().unwrap()], &pilot());
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
-    assert!(out.contains("3 theorem(s)"), "{out}");
+    assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
     assert_eq!(m["schema"], 6);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for c in ["fetch_presents_no_credential", "only_vault_reader_names_vault", "no_std_reader_with_a_bearer"] {
+    for c in ["fetch_presents_no_credential", "only_vault_reader_names_vault", "no_std_reader_with_a_bearer", "fetch_names_no_vault"] {
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     // The type table names the program's types and the standard-library
@@ -697,8 +697,13 @@ fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     assert!(model.contains("def locusBuilds_0 : List LocusBuild := ["), "{model}");
     assert!(model.contains("(main) builds L_locus_") && model.contains("(Builds)"), "`main` builds the main locus: {model}");
     assert!(model.contains("std::http::BodyReader"), "the stdlib type is in the stated table: {model}");
-    assert_eq!(claims.matches(".forbidBuilds ").count(), 3, "{claims}");
-    assert_eq!(certs.matches(".closure ").count(), 3, "every builds law carries its closure: {certs}");
+    // `Settings`'s default names a vault, and `HostedFetch::get` builds
+    // `Settings` supplying `cred`: the row carries its param and the build
+    // the params it supplies, so the default is not evaluated there.
+    assert!(model.contains("Settings sets [vault] of Credential in the default of `cred`"), "{model}");
+    assert!(model.contains("(HostedFetch::get) builds L_locus_") && model.contains("(Settings)"), "{model}");
+    assert_eq!(claims.matches(".forbidBuilds ").count(), 4, "{claims}");
+    assert_eq!(certs.matches(".closure ").count(), 4, "every builds law carries its closure: {certs}");
     // The committed package is a fresh emission, and the gate agrees.
     let fresh = files_of(&pkg);
     let kept = files_of(&pilot().join("builds.lean"));
@@ -709,7 +714,7 @@ fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
         let started = std::time::Instant::now();
         let (code, out, err) = run(&["verify", "builds.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
         assert_eq!(code, 0, "Lean refused the builds package:\n{out}\n{err}");
-        assert!(out.contains("Lean checked 3 theorem(s)"), "{out}");
+        assert!(out.contains("Lean checked 4 theorem(s)"), "{out}");
         eprintln!("lake build of the builds pilot took {:.1} s", started.elapsed().as_secs_f64());
     } else {
         eprintln!("skipped the Lean half: `lake` is not installed");

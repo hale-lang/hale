@@ -9,43 +9,48 @@ import HaleCore
 open HaleCore
 
 def groups_0 : List GroupRow := [
-  ⟨0, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33], [0, 1, 2, 3, 5, 6]⟩, -- L_group_0 (program except { vault_reader })
+  ⟨0, [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33], [0, 1, 2, 3, 6, 7]⟩, -- L_group_0 (program except { vault_reader, settings })
   ⟨1, [0], [1]⟩, -- L_group_1 (hosted_fetch)
-  ⟨2, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33], [0, 1, 2, 3, 4, 5, 6]⟩, -- L_group_2 (program)
-  ⟨3, [3], [4]⟩, -- L_group_3 (vault_reader)
+  ⟨2, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33], [0, 1, 2, 3, 4, 5, 6, 7]⟩, -- L_group_2 (program)
+  ⟨3, [], [4]⟩, -- L_group_3 (settings)
+  ⟨4, [3], [5]⟩, -- L_group_4 (vault_reader)
 ]
 
 def groupDefs_0 : List GroupDef := [
-  ⟨0, 2, [3], [4]⟩, -- L_group_0 (program except { vault_reader }) = L_group_2 (program) except …
+  ⟨0, 2, [3], [4, 5]⟩, -- L_group_0 (program except { vault_reader, settings }) = L_group_2 (program) except …
 ]
 
 def builds_0 : List BuildRow := [
-  ⟨.locus 0, (some 2), false, []⟩, -- Builds sets [] of HostedFetch
-  ⟨.locus 0, (some 4), false, []⟩, -- Builds sets [] of OwnFetch
-  ⟨.locus 0, (some 6), false, []⟩, -- Builds sets [] of VaultReader
-  ⟨.locus 1, (some 3), false, []⟩, -- HostedFetch sets [] of Http
-  ⟨.locus 3, (some 1), false, [3]⟩, -- OwnFetch sets [token] of Credential
-  ⟨.fn 0, (some 2), false, [1]⟩, -- HostedFetch::get sets [n] of HostedFetch
-  ⟨.fn 1, (some 1), false, []⟩, -- Http::make sets [] of Credential
-  ⟨.fn 1, (some 3), false, [1]⟩, -- Http::make sets [n] of Http
-  ⟨.fn 1, (some 5), false, [2, 4]⟩, -- Http::make sets [timeout, url] of Reader
-  ⟨.fn 2, (some 4), false, [1]⟩, -- OwnFetch::get sets [n] of OwnFetch
-  ⟨.fn 2, (some 5), false, [0, 4]⟩, -- OwnFetch::get sets [bearer, url] of Reader
-  ⟨.fn 3, (some 1), false, [5]⟩, -- VaultReader::open sets [vault] of Credential
-  ⟨.fn 3, (some 6), false, [1]⟩, -- VaultReader::open sets [n] of VaultReader
-  ⟨.fn 33, (some 0), false, []⟩, -- main sets [] of Builds
+  ⟨.locus 0, (some 2), false, [], (some 2)⟩, -- Builds sets [] of HostedFetch in the default of `hosted`
+  ⟨.locus 0, (some 4), false, [], (some 5)⟩, -- Builds sets [] of OwnFetch in the default of `own`
+  ⟨.locus 0, (some 7), false, [], (some 9)⟩, -- Builds sets [] of VaultReader in the default of `vault`
+  ⟨.locus 1, (some 3), false, [], (some 3)⟩, -- HostedFetch sets [] of Http in the default of `http`
+  ⟨.locus 3, (some 1), false, [7], (some 1)⟩, -- OwnFetch sets [token] of Credential in the default of `cred`
+  ⟨.locus 4, (some 1), false, [9], (some 1)⟩, -- Settings sets [vault] of Credential in the default of `cred`
+  ⟨.fn 0, (some 1), false, [7], none⟩, -- HostedFetch::get sets [token] of Credential
+  ⟨.fn 0, (some 2), false, [4], none⟩, -- HostedFetch::get sets [n] of HostedFetch
+  ⟨.fn 0, (some 6), false, [1], none⟩, -- HostedFetch::get sets [cred] of Settings
+  ⟨.fn 1, (some 1), false, [], none⟩, -- Http::make sets [] of Credential
+  ⟨.fn 1, (some 3), false, [4], none⟩, -- Http::make sets [n] of Http
+  ⟨.fn 1, (some 5), false, [6, 8], none⟩, -- Http::make sets [timeout, url] of Reader
+  ⟨.fn 2, (some 4), false, [4], none⟩, -- OwnFetch::get sets [n] of OwnFetch
+  ⟨.fn 2, (some 5), false, [0, 8], none⟩, -- OwnFetch::get sets [bearer, url] of Reader
+  ⟨.fn 3, (some 1), false, [9], none⟩, -- VaultReader::open sets [vault] of Credential
+  ⟨.fn 3, (some 7), false, [4], none⟩, -- VaultReader::open sets [n] of VaultReader
+  ⟨.fn 33, (some 0), false, [], none⟩, -- main sets [] of Builds
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨0, 1⟩, -- L_fn_0 (HostedFetch::get) builds L_locus_1 (HostedFetch)
-  ⟨1, 2⟩, -- L_fn_1 (Http::make) builds L_locus_2 (Http)
-  ⟨2, 3⟩, -- L_fn_2 (OwnFetch::get) builds L_locus_3 (OwnFetch)
-  ⟨3, 4⟩, -- L_fn_3 (VaultReader::open) builds L_locus_4 (VaultReader)
-  ⟨33, 0⟩, -- L_fn_33 (main) builds L_locus_0 (Builds)
+  ⟨0, 4, [1]⟩, -- L_fn_0 (HostedFetch::get) builds L_locus_4 (Settings)
+  ⟨33, 0, []⟩, -- L_fn_33 (main) builds L_locus_0 (Builds)
+  ⟨33, 1, []⟩, -- L_fn_33 (main) builds L_locus_1 (HostedFetch)
+  ⟨33, 2, []⟩, -- L_fn_33 (main) builds L_locus_2 (Http)
+  ⟨33, 3, []⟩, -- L_fn_33 (main) builds L_locus_3 (OwnFetch)
+  ⟨33, 5, []⟩, -- L_fn_33 (main) builds L_locus_5 (VaultReader)
 ]
 
 def stdTypes_0 : List TypeName := [
-  7, -- std::http::BodyReader
+  8, -- std::http::BodyReader
 ]
 
 def phaseOf_0 : List PhaseRow := [
@@ -75,6 +80,7 @@ def phaseOf_0 : List PhaseRow := [
 ]
 
 def attribution_0 : List AttributionRow := [
+  ⟨0, [0]⟩, -- L_fn_0 (HostedFetch::get) performs alloc
   ⟨1, [0]⟩, -- L_fn_1 (Http::make) performs alloc
   ⟨2, [0]⟩, -- L_fn_2 (OwnFetch::get) performs alloc
   ⟨3, [0]⟩, -- L_fn_3 (VaultReader::open) performs alloc
@@ -103,7 +109,7 @@ def placements_0 : List Placement := [
   ⟨1, 1, 0⟩, -- L_instance_1 (Builds.hosted) of L_locus_1 (HostedFetch) in L_domain_0 (main)
   ⟨2, 2, 0⟩, -- L_instance_2 (Builds.hosted.http) of L_locus_2 (Http) in L_domain_0 (main)
   ⟨3, 3, 0⟩, -- L_instance_3 (Builds.own) of L_locus_3 (OwnFetch) in L_domain_0 (main)
-  ⟨4, 4, 0⟩, -- L_instance_4 (Builds.vault) of L_locus_4 (VaultReader) in L_domain_0 (main)
+  ⟨4, 5, 0⟩, -- L_instance_4 (Builds.vault) of L_locus_5 (VaultReader) in L_domain_0 (main)
 ]
 
 def effects_0 : List LabelRow := [

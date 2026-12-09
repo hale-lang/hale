@@ -32,8 +32,10 @@ Schema 6 (LN3, GH #2224): `Model` gains `builds`, the construction sites
 the program's declarations hold, each by its owner, the type it builds (by
 the package's type table, `none` when unresolved), whether that type is a
 standard-library interior, and the fields it sets (by the package's
-field table); `locusBuilds` and `hooks`, the steps the construction walk
-takes from a function into the loci its body builds; `stdTypes`, the
+field table) and, for a row in a locus param's default, that param;
+`locusBuilds` (each with the params the literal supplies, transitive
+through the defaults a build evaluates) and `hooks`, the steps the
+construction walk takes from a function into the loci it builds; `stdTypes`, the
 types an interior can build; `Claim` gains
 `forbidBuilds`, whose certificate is a `closure` holding the roots. -/
 def packageSchema : Nat := 6
