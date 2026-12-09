@@ -64,6 +64,29 @@ impl Server {
         }
     }
 
+    /// Run `bin` with its hub bound to the IPv6 loopback, `[::1]:0`, and
+    /// read back the port the kernel gave it (GH #2227: the hub reads the
+    /// bind at its last colon, so the host is `::1`, not `[`).
+    pub fn start_v6_loopback(bin: &Path, env: &[(&str, &str)]) -> Server {
+        let mut s = Server::spawn(bin, env, "[::1]:0", harness::unique_dir("wshub6"), 0);
+        let pid = s.child.as_ref().expect("running").id();
+        let start = Instant::now();
+        loop {
+            let on: Vec<std::net::SocketAddrV6> = child::listening_addrs6(pid).into_iter().filter(|a| a.ip().is_loopback()).collect();
+            assert!(on.len() <= 1, "one listener on the IPv6 loopback: {on:?}");
+            if let Some(a) = on.first() {
+                s.port = a.port();
+                return s;
+            }
+            if s.exited() {
+                let done = s.wait(Duration::from_secs(5));
+                panic!("the program never listened on [::1]: {:?}\n{}{}", done.status, done.stdout, done.stderr);
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "the program never listened on [::1] within 60 s");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Run `bin` on exactly `port`, in `dir`.
     pub fn start_on(bin: &Path, env: &[(&str, &str)], port: u16, dir: PathBuf) -> Server {
         Server::spawn(bin, env, &format!("127.0.0.1:{port}"), dir, port)

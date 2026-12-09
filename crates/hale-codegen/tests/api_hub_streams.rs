@@ -369,6 +369,17 @@ fn the_description_from_the_hubs_listener_is_the_fixture_for_the_caller() {
     assert!(done.status.success(), "{}{}", done.stdout, done.stderr);
 }
 
+/// GH #2227: an IPv6 bind is read at its LAST colon, so the hub binds
+/// `::1`, not `[` (which it did when it split at the first colon, and
+/// never listened). The udp hub reads its bind through the same fn.
+#[test]
+fn an_ipv6_loopback_bind_is_read_whole_and_listened_on() {
+    let server = Server::start_v6_loopback(&build(), &[]);
+    assert!(server.port > 0, "the hub listens on [::1] at the port the kernel gave it");
+    let done = server.finish();
+    assert!(done.status.success(), "{}{}", done.stdout, done.stderr);
+}
+
 /// The same scenarios under AddressSanitizer (with the arena's chunk recycling
 /// off, so a use after free reads what the sanitizer can see): a revocation
 /// with events behind it, an expiry, a connection that breaks, and a stop.

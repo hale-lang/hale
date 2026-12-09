@@ -542,3 +542,17 @@ impl CostDimension {
         }
     }
 }
+
+#[cfg(test)]
+mod bind_tests {
+    use super::*;
+    #[test]
+    fn an_ipv6_bind_splits_at_the_last_colon_and_is_loopback_in_brackets() {
+        assert_eq!(bind_host("[::1]:9000"), "[::1]");
+        assert!(is_loopback_host("[::1]"));
+        assert!(is_loopback_host("::1"));
+        assert!(!is_loopback_host("[::]"));
+        assert_eq!(bind_host("127.0.0.1:8080"), "127.0.0.1");
+        assert_eq!(bind_host("9000"), "127.0.0.1");
+    }
+}
