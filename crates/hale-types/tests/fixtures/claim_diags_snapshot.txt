@@ -265,7 +265,7 @@ Claim [81..86] claim `quiet`: the forbidden destination `serve` is declared here
 Claim [86..92] claim `silent` violated: `program except { quiet }` reaches `effects(stdio)` — witness: `noisy`
 Claim [4..9] claim `silent`: the forbidden destination `noisy` is declared here
 --- crates/hale-types/tests/claims.rs#46 ---
-Claim [1209..1222] claim `exposed_local` cannot be certified: `App` builds `api::serve` with an address that is not constant here: it reads `BIND`, a local or a parameter, not a `const`. Write the address as a string literal or a `const`, or state the configurable address in the law || related [1021..1025] the listener
+Claim [1209..1222] claim `exposed_local` cannot be certified: `App` builds `api::serve` with an address that is not constant here: it reads `BIND`, which is no `const` of a string literal. Write the address as a string literal or a `const`, or state the configurable address in the law || related [1021..1025] the listener
 --- crates/hale-types/tests/claims_bound_adapter.rs#2 ---
 Claim [497..498] claim `c` violated: `logs` reaches `bad` — witness: `Logs::log` -> `std::log::Logger::info` -> `std::log::Logger::emit` -(publishes "log.**")-> `Out::send` -> `forbidden`
 Claim [127..138] claim `c`: the boundary into `bad` is crossed by this call
