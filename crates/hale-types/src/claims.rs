@@ -918,6 +918,7 @@ pub(crate) fn enumerate_clauses<'a>(
                 ClaimForm::Bound { from, .. } => Some(&from.name),
                 ClaimForm::Require { group, .. }
                 | ClaimForm::RequireSealed { group }
+                | ClaimForm::RequireListens { group, .. }
                 | ClaimForm::RouteCoverage { group, .. }
                 | ClaimForm::RequireNoSilentLossGroup { group }
                 | ClaimForm::Cover { group, .. } => Some(&group.name),
@@ -963,6 +964,9 @@ fn render_form(f: &ClaimForm) -> String {
     match f {
         ClaimForm::RequireSealed { group } => {
             format!("require sealed(all {})", g(group))
+        }
+        ClaimForm::RequireListens { group, class } => {
+            hale_model::claim_form::require_listens(&g(group), &class.name)
         }
         ClaimForm::RequireAttributed { class_name } => {
             format!("require attributed(all {})", class_name.name)

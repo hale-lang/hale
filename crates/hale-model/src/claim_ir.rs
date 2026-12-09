@@ -273,6 +273,34 @@ impl CountCmpIr {
     }
 }
 
+/// The address class a `require listens` law names (F.69, GH #2227).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ListenClass {
+    /// `127.0.0.0/8`, `::1`, `localhost`, or a Unix socket path.
+    Loopback,
+}
+
+impl ListenClass {
+    /// The class as written, and as the law payload carries it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ListenClass::Loopback => "loopback",
+        }
+    }
+
+    /// The class a written word names; `None` outside the vocabulary.
+    pub fn from_word(word: &str) -> Option<ListenClass> {
+        [ListenClass::Loopback].into_iter().find(|c| c.as_str() == word)
+    }
+
+    /// Whether an address the model read is in the class.
+    pub fn admits(self, address: &crate::relation::ListenAddress) -> bool {
+        match self {
+            ListenClass::Loopback => address.is_loopback(),
+        }
+    }
+}
+
 /// A quantitative budget dimension (`@budget(<dim> = N)`).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum QuantDimIr {
@@ -357,6 +385,9 @@ pub enum ClaimIr {
     },
     /// `require sealed(all G)` (GH #436).
     RequireSealed { group: GroupRef },
+    /// `require listens(all G, <class>)` (F.69, GH #2227): every listener
+    /// a member of `G` builds binds a constant address of the class.
+    RequireListens { group: GroupRef, class: ListenClass },
     /// `require no_silent_loss(topic T)` — no boundary on the route
     /// is configured to discard silently.
     RequireNoSilentLossTopic { topic: TopicIrRef },
@@ -798,6 +829,7 @@ impl ClaimIr {
             ClaimIr::Bound { from, .. } => vec![from],
             ClaimIr::RequireEndpoint { group, .. }
             | ClaimIr::RequireSealed { group }
+            | ClaimIr::RequireListens { group, .. }
             | ClaimIr::RequireNoSilentLossGroup { group }
             | ClaimIr::Cover { group, .. }
             | ClaimIr::RouteCoverage { group, .. } => vec![group],
@@ -1057,6 +1089,11 @@ impl ClaimRow {
                 "{{\"kind\": \"require_sealed\", \"group\": {}}}",
                 gref(group)
             ),
+            ClaimIr::RequireListens { group, class } => format!(
+                "{{\"kind\": \"require_listens\", \"group\": {}, \"class\": \"{}\"}}",
+                gref(group),
+                class.as_str()
+            ),
             ClaimIr::RequireNoSilentLossTopic { topic } => format!(
                 "{{\"kind\": \"require_no_silent_loss_topic\", \
                  \"topic\": {}}}",
@@ -1286,6 +1323,7 @@ impl ClaimRow {
             ClaimIr::RequireSeparateDomains { .. } => JudgmentFamily::Placement,
             ClaimIr::RequireEndpoint { .. }
             | ClaimIr::RequireSealed { .. }
+            | ClaimIr::RequireListens { .. }
             | ClaimIr::RequireAttributed { .. }
             | ClaimIr::RequireNoSilentLossTopic { .. }
             | ClaimIr::RequireNoSilentLossGroup { .. }
@@ -1327,6 +1365,9 @@ impl ClaimRow {
         Some(match &self.law {
             ClaimIr::RequireSealed { group } => {
                 form::require_sealed(&group.name.display)
+            }
+            ClaimIr::RequireListens { group, class } => {
+                form::require_listens(&group.name.display, class.as_str())
             }
             ClaimIr::RequireAttributed { class } => {
                 form::require_attributed(&class.name)
@@ -1873,6 +1914,7 @@ impl ClaimIrTable {
                     topic_ok(topic)?;
                 }
                 ClaimIr::RequireSealed { group } => group_ok(group)?,
+                ClaimIr::RequireListens { group, .. } => group_ok(group)?,
                 ClaimIr::RequireNoSilentLossTopic { topic } => {
                     topic_ok(topic)?
                 }

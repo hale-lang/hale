@@ -465,7 +465,7 @@ Three identity contracts hold the projection, each separately:
 
 ## Relations
 
-`Relations` holds seventeen tables. The invariant that matters is
+`Relations` holds eighteen tables. The invariant that matters is
 **grain**.
 
 Call and publish rows are **site-grained**: they carry an authored
@@ -501,6 +501,7 @@ See below.
 | `supervises` | supervision edges |
 | `group_members`, `group_selectors` | resolved vs authored; a difference's selectors are its base (`Program` or `Base`) at ordinal 0 and one `Except` per exclusion |
 | `group_exclusions` | the entities a difference subtracts (F.69): one `GroupMember`-shaped row per excluded entity, never one the group's `group_members` also list |
+| `listens` | **site**: one row per place a declaration builds a listening transport (F.69, GH #2227), owned by the function whose body holds it or by the locus for a `params` default, with the address as the checker read it — a constant host, a Unix socket path, or `Unknown` with the reason. Complete by construction: an address the checker cannot read is a row, never a hole |
 | `costs` | **mixed**; per-call `alloc` / `block` / `frame_bytes` |
 
 `costs` needs care, because its two grains have different
@@ -1008,11 +1009,12 @@ Absorption: `StdlibAbsorption`, `AbsorbedNode`, `AbsorbedEvent`,
 `SurfaceRow`, `RowType`, and the digest framings
 (`surface_digest_input`, `stream_digest_input`) with their folds.
 
-**`relation`** — the seventeen relation row types. Structure:
+**`relation`** — the eighteen relation row types. Structure:
 `MemberOf`, `PhaseOf`, `DeclaredIn`, `Realizes`, `Owns`. Behaviour:
 `Call`, `DispatchKind`, `DeadInterfaceCall`, `Publish`,
 `Subscribe`, `DeclaresPublish`. Placement: `PlacedIn`, `AffinedTo`,
-`CoreSet`. Wiring: `TopicBinding`. Supervision: `Supervises`,
+`CoreSet`. Wiring: `TopicBinding`; the listeners a declaration builds, `Listens`
+and `ListenAddress` (F.69, GH #2227). Supervision: `Supervises`,
 `SupervisedRef`, `SupervisionPolicy`. Groups: `GroupMember` (the
 `group_members` and `group_exclusions` rows), `GroupSelector`,
 `SelectorForm`. Cost: `CostSite`,

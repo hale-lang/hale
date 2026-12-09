@@ -15,6 +15,7 @@
 //! [`Hole`]: crate::hole::Hole
 
 use crate::ids::{
+    EntityRef,
     BindingId, FunctionId, GroupId, LocusDeclId, LocusInstanceId, PayloadContractId, PhaseId,
     ProvenanceId, SeedId, SubjectId, ThreadDomainId, TopicId,
 };
@@ -29,6 +30,88 @@ pub struct MemberOf {
     pub locus: LocusDeclId,
     /// The member's declaration site.
     pub provenance: ProvenanceId,
+}
+
+/// `listens(owner, transport, address)` (F.69, GH #2227): one site where
+/// a declaration of the program builds a listening transport — a
+/// `std::http::Server`, a `std::io::tcp::Listener` or `Acceptor`, a
+/// `std::io::udp::Reader`, a `std::io::udp::bind` call, or the transport
+/// of an `api::serve` site — with the address it binds, as the checker
+/// could read it at compile time. The owner is the function whose body
+/// holds the site (a method, a hook, a free fn), or the locus itself for
+/// a site in a `params` default or another member no function owns.
+/// `require listens(all G, loopback)` quantifies over these rows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Listens {
+    /// The declaration that builds the listener: a `Function` or a
+    /// `LocusDecl`, never another kind.
+    pub owner: EntityRef,
+    /// The listener as the author names it (`std::http::Server`,
+    /// `api::serve`, `std::io::udp::bind`): display text, never a join key.
+    pub transport: String,
+    /// The address bound, as far as the checker can see it.
+    pub address: ListenAddress,
+    /// The site: the literal, the call or the serve site.
+    pub provenance: ProvenanceId,
+}
+
+/// Where a listener binds, as the checker read it (F.69, GH #2227).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum ListenAddress {
+    /// A TCP or UDP host, a compile-time constant: a string literal, a
+    /// `const` of one, the stdlib's default for a field the literal
+    /// leaves out, or the host half of an `api::serve` transport's
+    /// `bind:`.
+    Host(String),
+    /// A Unix socket path, a compile-time constant: loopback by nature.
+    Unix(String),
+    /// An address the checker cannot prove constant; the text says why
+    /// ("it reads `self.host`"). Fails every address class.
+    Unknown(String),
+}
+
+impl ListenAddress {
+    /// Whether the address is in the `loopback` class: a Unix socket, or
+    /// a constant host that is `localhost`, an IPv4 address in
+    /// `127.0.0.0/8`, `::1`, or the IPv4-mapped form of one of those. An
+    /// unknown address is in no class.
+    pub fn is_loopback(&self) -> bool {
+        match self {
+            ListenAddress::Unix(_) => true,
+            ListenAddress::Host(h) => is_loopback_host(h),
+            ListenAddress::Unknown(_) => false,
+        }
+    }
+}
+
+/// Whether a constant host spelling names the loopback interface:
+/// `localhost` (any case), an IPv4 address whose first octet is 127, the
+/// IPv6 `::1` (bracketed or not, any zero spelling), or an IPv4-mapped
+/// IPv6 address of a loopback IPv4 address. A hostname other than
+/// `localhost` resolves at run time and is not one.
+pub fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim();
+    let h = h.strip_prefix('[').and_then(|r| r.strip_suffix(']')).unwrap_or(h);
+    if h.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    match h.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => v4.is_loopback(),
+        Ok(std::net::IpAddr::V6(v6)) => v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+        Err(_) => false,
+    }
+}
+
+/// The host half of an `api::serve` transport's `bind:` (`host:port`),
+/// as the api runtime reads it (`__api_bind_host`): the text before the
+/// last colon when there is one and it is not the first character, else
+/// the runtime's default, `127.0.0.1`. A bracketed IPv6 host keeps its
+/// brackets, which [`is_loopback_host`] strips.
+pub fn bind_host(bind: &str) -> String {
+    match bind.rfind(':') {
+        Some(colon) if colon > 0 => bind[..colon].to_string(),
+        _ => "127.0.0.1".to_string(),
+    }
 }
 
 /// `phase_of(function, phase)`.

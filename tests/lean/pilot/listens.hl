@@ -1,0 +1,77 @@
+// The fifth pilot of `hale verify --lean` (RFC #2332, LN3): a claim over
+// the addresses a program's listeners bind (F.69, GH #2227). The compiler
+// reads each listener's address where it is built — a literal, a `const`,
+// the standard library's default, a Unix socket path — and states it as a
+// row of the model; Lean re-checks that every listener a group's member
+// builds is on the loopback interface. `crates/hale-cli/tests/lean_verify.rs`
+// emits this program's package and holds every claim below to a theorem.
+
+const LOCAL: String = "127.0.0.1";
+
+// The handler every HTTP request reaches.
+locus Hello {
+    fn handle(req: std::http::Request) -> std::http::Response {
+        return std::http::Response { status: 200, body: "hi" };
+    }
+}
+
+// The node's local API: an HTTP server whose host is a literal.
+locus NodeApi {
+    params {
+        srv: std::http::Server = std::http::Server {
+            host: "127.0.0.1",
+            port: 8080,
+            handler: Hello { },
+        };
+    }
+}
+
+// A TCP listener bound through a `const`, built in a hook.
+locus Gauge {
+    params { up: Int = 0; }
+    birth() {
+        let l = std::io::tcp::Listener { host: LOCAL, port: 0 };
+        self.up = 1;
+    }
+}
+
+// A Unix socket: loopback by nature.
+locus Control {
+    params { up: Int = 0; }
+    birth() {
+        let a = std::io::tcp::Acceptor { path: "/tmp/listens-control.sock" };
+        self.up = 1;
+    }
+}
+
+// Listens nowhere: a member that builds no listener satisfies the law.
+locus Ledger {
+    params { total: Int = 0; }
+    fn add(n: Int) { self.total = self.total + n; }
+}
+
+group node_api = { NodeApi };
+group local_only = { Gauge, Control };
+
+main locus Listens {
+    params {
+        api: NodeApi = NodeApi { };
+        gauge: Gauge = Gauge { };
+        control: Control = Control { };
+        ledger: Ledger = Ledger { };
+    }
+    claims {
+        // GH #2227's first law: the node's local API stays on loopback.
+        node_api_on_loopback: require listens(all node_api, loopback);
+        // A `const` host and a Unix socket path are constants too.
+        local_listeners: require listens(all local_only, loopback);
+        // GH #2227's second law: only the api is exposed — everything else
+        // listens on loopback or not at all.
+        only_api_exposed: require listens(all program except { node_api }, loopback);
+    }
+}
+
+fn main() {
+    let l = Listens { };
+    l.ledger.add(1);
+}

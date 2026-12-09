@@ -140,3 +140,55 @@ fn an_imported_difference_keeps_its_seed_s_base_and_exclusions() {
         out
     );
 }
+
+fn check_listens(rel: &str) -> String {
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/xseed-listens")
+        .join(rel);
+    let out = Command::new(env!("CARGO_BIN_EXE_hale"))
+        .arg("check")
+        .arg(&target)
+        .output()
+        .expect("run hale check");
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// The application alone (F.69, GH #2227): its `Api` binds the `const`
+/// `PUBLIC`, `0.0.0.0`, so `api_local` is violated at the listener, with
+/// the builder, the transport and the value.
+#[test]
+fn a_listens_law_is_violated_in_its_own_world() {
+    let out = check_listens("lib/app");
+    assert!(
+        out.contains("claim `api_local` violated: `Api` builds `std::http::Server` bound to `0.0.0.0`"),
+        "the application's own check refuses it:\n{}",
+        out
+    );
+}
+
+/// CANARY — imported into a host that declares a `PUBLIC` of its own on
+/// loopback, the application's law still reads the application's `const`
+/// and is refused here too, under its alias; the host's law over the
+/// imported locus reads the same address; the host's law over its own
+/// listener holds. A `const` resolved by bare name across seeds would have
+/// made the imported law hold over a stranger's value.
+#[test]
+fn an_imported_listens_law_reads_its_own_seed_s_const() {
+    let out = check_listens("importer");
+    assert!(
+        out.contains("claim `app::api_local` violated: `app::Api` builds `std::http::Server` bound to `0.0.0.0`"),
+        "the imported law must still read the application's own `PUBLIC`:\n{}",
+        out
+    );
+    assert!(
+        out.contains("claim `imported_local` violated: `app::Api` builds `std::http::Server` bound to `0.0.0.0`"),
+        "the host's law over the imported locus reads the same address:\n{}",
+        out
+    );
+    assert!(!out.contains("host_local"), "the host's own loopback listener holds:\n{}", out);
+    assert!(!out.contains("__lib_"), "no mangled name may appear in a law diagnostic:\n{}", out);
+}

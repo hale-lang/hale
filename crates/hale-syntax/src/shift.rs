@@ -245,6 +245,7 @@ impl Shift for ClaimForm {
             }
             ClaimForm::Require { publishers, group, topic } => sh!(d; publishers, group, topic),
             ClaimForm::RequireSealed { group } => sh!(d; group),
+            ClaimForm::RequireListens { group, class } => sh!(d; group, class),
             ClaimForm::RequireAttributed { class_name } => sh!(d; class_name),
             ClaimForm::RequireNoSilentLossTopic { topic } => sh!(d; topic),
             ClaimForm::RequireNoSilentLossGroup { group } => sh!(d; group),

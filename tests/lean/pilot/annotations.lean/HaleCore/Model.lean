@@ -196,6 +196,24 @@ structure GroupDef where
   exLoci : List Locus
 deriving DecidableEq, Repr
 
+/-- The declaration that builds a listener (F.69, GH #2227): the function
+whose body holds the site, or the locus for a site in a member no function
+owns (a `params` default). A function of a group is in `groupFns`, a locus
+in `groupLoci`, so a listener is a group's by the grain its owner has. -/
+inductive Owner where
+  | fn (f : Fn)
+  | locus (l : Locus)
+deriving DecidableEq, Repr
+
+/-- One listener site (F.69, GH #2227): its owner and whether the address
+it binds is a compile-time constant in the loopback class (`127.0.0.0/8`,
+`::1`, `localhost`, a Unix socket path). An address the compiler could not
+read is stated as not loopback: nothing is proved about it. -/
+structure ListenRow where
+  owner : Owner
+  loopback : Bool
+deriving DecidableEq, Repr
+
 /-- The model a package states. -/
 structure Model where
   edges : List Edge := []
@@ -208,6 +226,8 @@ structure Model where
   routes : List Route := []
   /-- The loci declared `@sealed`. -/
   sealed : List Locus := []
+  /-- The listeners the program's declarations build (F.69, GH #2227). -/
+  listens : List ListenRow := []
   phaseOf : List PhaseRow := []
   labels : List LabelRow := []
   attribution : List AttributionRow := []
@@ -294,6 +314,16 @@ def subjectsOf (m : Model) (l : Locus) : List Subject :=
 /-- The placed instances of a group's loci. -/
 def placedOf (m : Model) (g : Group) : List Placement :=
   m.placements.filter (fun p => (m.groupLoci g).contains p.locus)
+
+/-- Whether a listener's owner is a member of a group: a function among the
+group's functions, a locus among its loci. -/
+def ownsIn (m : Model) (g : Group) : Owner → Bool
+  | .fn f => (m.groupFns g).contains f
+  | .locus l => (m.groupLoci g).contains l
+
+/-- The listeners a group's members build. -/
+def listensOf (m : Model) (g : Group) : List ListenRow :=
+  m.listens.filter (fun r => m.ownsIn g r.owner)
 
 end Model
 

@@ -187,7 +187,14 @@ use crate::symbol::Bundle;
 // it (`judgment::group_fn_sets`). A 1.21 decoder refuses the row's new
 // key, and a 1.22 one requires it, so the row layout is a version
 // transition, not an additive field.
-pub const TOPOLOGY_SCHEMA: &str = "1.22";
+// 1.23 (F.69, GH #2227): an unhashed `listens` section — every site where
+// a declaration builds a listening transport (`std::http::Server`, the
+// tcp and udp listeners, an `api::serve` transport), its owner, the address
+// as the checker read it (a constant host, a Unix socket path, or `unknown`
+// with the reason) and whether it is loopback. The `require listens` law
+// row (`require_listens`, with its `class`) reads these. Absent when the
+// program builds none; shapes are unchanged.
+pub const TOPOLOGY_SCHEMA: &str = "1.23";
 
 /// GH #408 Phase 0: what the rows MEAN, as distinct from their shape.
 ///
@@ -824,6 +831,49 @@ pub fn dump_topology_over(
         if !rows.is_empty() {
             out.push_str(&format!(",\n  \"observe\": [{}]", rows.join(", ")));
         }
+    }
+    // F.69, GH #2227 (schema 1.23): the listeners the program's declarations
+    // build, each with its owner, the address as the checker read it and
+    // whether that is loopback. Absent when the program builds none;
+    // unhashed, as `observe` is.
+    if !vmodel.relations.listens.is_empty() {
+        let e = &vmodel.entities;
+        let rows: Vec<String> = vmodel
+            .relations
+            .listens
+            .iter()
+            .map(|x| {
+                let owner = match x.owner {
+                    hale_model::EntityRef::Function(f) => e.functions[f.index()].display.clone(),
+                    hale_model::EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+                    _ => String::new(),
+                };
+                let (key, value) = match &x.address {
+                    hale_model::ListenAddress::Host(h) => ("host", h),
+                    hale_model::ListenAddress::Unix(p) => ("unix", p),
+                    hale_model::ListenAddress::Unknown(w) => ("unknown", w),
+                };
+                let at = match vmodel.provenance.records.get(x.provenance.index()) {
+                    Some(hale_model::Provenance::Source { source, span }) => vmodel
+                        .provenance
+                        .sources
+                        .get(source.index())
+                        .map(|su| format!(", \"file\": {}, \"span\": [{}, {}]", quote(&su.path), span.0, span.1))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                format!(
+                    "{{\"owner\": {}, \"transport\": {}, \"{}\": {}, \"loopback\": {}{}}}",
+                    quote(&owner),
+                    quote(&x.transport),
+                    key,
+                    quote(value),
+                    x.address.is_loopback(),
+                    at
+                )
+            })
+            .collect();
+        out.push_str(&format!(",\n  \"listens\": [{}]", rows.join(", ")));
     }
     out.push_str(",\n  \"claims\": [\n");
     for o in &outcomes {
@@ -1711,6 +1761,7 @@ const CANONICAL_TOP_LEVEL: &[&str] = &[
     "contracts",
     "bindings",
     "observe",
+    "listens",
     "claims",
     "lowered",
     "law",

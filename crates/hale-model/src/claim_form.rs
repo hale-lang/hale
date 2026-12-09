@@ -83,6 +83,11 @@ pub fn require_sealed(group: &str) -> String {
     format!("require sealed(all {})", group)
 }
 
+/// `require listens(all G, <class>)` (F.69, GH #2227).
+pub fn require_listens(group: &str, class: &str) -> String {
+    format!("require listens(all {}, {})", group, class)
+}
+
 /// `require no_silent_loss(topic T)`.
 pub fn require_no_silent_loss_topic(topic: &str) -> String {
     format!("require no_silent_loss(topic {})", topic)

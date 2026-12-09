@@ -1,0 +1,35 @@
+import "lib/app" as app;
+
+// The importer declares a `PUBLIC` of its own, on loopback, and a listener
+// of its own on it. The imported `app::api_local` must still read the
+// application's `PUBLIC` (`0.0.0.0`) and be refused here as it is there,
+// while `host_local`, over this seed's listener, holds — and the host's
+// law over the imported locus reads the application's address too.
+const PUBLIC: String = "127.0.0.1";
+
+locus Hello {
+    fn handle(req: std::http::Request) -> std::http::Response {
+        return std::http::Response { status: 200, body: "hi" };
+    }
+}
+
+locus Gauge {
+    params {
+        srv: std::http::Server = std::http::Server { host: PUBLIC, port: 9100, handler: Hello { } };
+    }
+}
+
+group gauges = { Gauge };
+group imported_api = { app::Api };
+
+main locus Host {
+    params { a: app::App = app::App { }; g: Gauge = Gauge { }; }
+    claims {
+        host_local: require listens(all gauges, loopback);
+        imported_local: require listens(all imported_api, loopback);
+    }
+}
+
+fn main() {
+    Host { };
+}

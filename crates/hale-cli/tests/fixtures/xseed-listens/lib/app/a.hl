@@ -1,0 +1,32 @@
+// An application whose law reads the addresses its listeners bind (F.69,
+// GH #2227). Checked alone, `Api` binds the `const` `PUBLIC`, `0.0.0.0`,
+// so `api_local` is violated at the listener. Imported, the law is judged
+// in the application's own world: its `const`, its `program`, its
+// listener — an importer's same-named `PUBLIC` of `127.0.0.1` must not
+// answer the read, or the imported law would hold over a stranger's value.
+const PUBLIC: String = "0.0.0.0";
+
+locus Hello {
+    fn handle(req: std::http::Request) -> std::http::Response {
+        return std::http::Response { status: 200, body: "hi" };
+    }
+}
+
+locus Api {
+    params {
+        srv: std::http::Server = std::http::Server { host: PUBLIC, port: 8080, handler: Hello { } };
+    }
+}
+
+group api_surface = { Api };
+
+main locus App {
+    params { api: Api = Api { }; }
+    claims {
+        api_local: require listens(all api_surface, loopback);
+    }
+}
+
+fn main() {
+    App { };
+}

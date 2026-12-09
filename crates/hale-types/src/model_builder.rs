@@ -2677,6 +2677,38 @@ pub fn derive_application_model_over(
             provenance: gx_prov[&(*gid, *member)],
         });
     }
+    // F.69 (GH #2227): the listeners the program's declarations build,
+    // each charged to the function whose body holds it, else its locus.
+    {
+        let mut rows: Vec<hale_model::Listens> = Vec::new();
+        for site in crate::listens::listen_sites(&programs, &bundle.import_renames) {
+            let owner = match &site.owner {
+                crate::listens::Owner::Fn(n) => match fn_id.get(n) {
+                    Some(f) => EntityRef::Function(*f),
+                    // a function no row names (a hook of a locus the
+                    // summary never walked): its locus's
+                    None => match n.rsplit_once("::").and_then(|(l, _)| locus_id.get(&l.to_string())) {
+                        Some(l) => EntityRef::LocusDecl(*l),
+                        None => continue,
+                    },
+                },
+                crate::listens::Owner::Locus(n) => match locus_id.get(n) {
+                    Some(l) => EntityRef::LocusDecl(*l),
+                    None => continue,
+                },
+            };
+            let pid = intern_span(&mut records, site.span);
+            rows.push(hale_model::Listens {
+                owner,
+                transport: site.transport.to_string(),
+                address: site.address,
+                provenance: pid,
+            });
+        }
+        rows.sort_by(|a, b| (a.owner, a.provenance, &a.transport).cmp(&(b.owner, b.provenance, &b.transport)));
+        rows.dedup_by(|a, b| a.owner == b.owner && a.provenance == b.provenance);
+        r.listens = rows;
+    }
     for (entity, sid) in &declared_in {
         r.declared_in.push(DeclaredIn {
             entity: *entity,

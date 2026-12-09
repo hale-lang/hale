@@ -1253,11 +1253,13 @@ enumeration), `bound` (path budgets over user classes, plus the
 built-in `secret_use` — the one counted built-in with no `@budget`
 spelling), `require subscribes|publishes` (existence),
 `require sealed(all G)` and `require attributed(all C)` (GH #436 —
-universals over the closed world rather than over a path), `cover`,
+universals over the closed world rather than over a path), `require
+listens(all G, loopback)` (F.69, GH #2227 — every listener a member
+builds binds a constant loopback address), `cover`,
 and `count`. All introducers — `group`, `claims`,
 `domain`, `forbid`, `reaches`, `via`, `may_be_empty`, `edges`,
-`bound`, `require`, `sealed`, `attributed`, `all`, `cover`, `count`,
-`during`, `avoiding`, `seed`, `except`
+`bound`, `require`, `sealed`, `listens`, `loopback`, `attributed`,
+`all`, `cover`, `count`, `during`, `avoiding`, `seed`, `except`
 — are **contextual keywords**, recognized in their positions only,
 so existing identifiers with those names are unaffected. `except` is
 live after a group declaration's base and after a group operand of a

@@ -724,6 +724,22 @@ pub enum ClaimForm {
     /// over its members, so the quantifier is spelled differently on
     /// purpose.
     RequireSealed { group: Ident },
+    /// F.69 (GH #2227): `require listens(all G, loopback);` — every
+    /// listener a member of `G` binds (a `std::http::Server`, a
+    /// `std::io::tcp::Listener` or `Acceptor`, a `std::io::udp::Reader`,
+    /// a `std::io::udp::bind` call, the transport of an `api::serve`
+    /// site) has an address that is a compile-time constant in the
+    /// named class: `loopback` is `127.0.0.0/8`, `::1`, `localhost` or
+    /// a Unix socket path. An address the checker cannot prove constant
+    /// (a parameter, an argument, the environment) leaves the claim
+    /// `uncertified`, naming the listener and why — a program that wants
+    /// a configurable bind address has to say so in its law.
+    ///
+    /// `all`, as `require sealed`: a universal over the group's
+    /// listeners. A member that listens nowhere satisfies it, which is
+    /// what "only the api is exposed" over `program except { api }`
+    /// needs.
+    RequireListens { group: Ident, class: Ident },
     /// GH #436: `require attributed(all syscall);` — every user fn
     /// that DIRECTLY performs an operation of the named built-in class
     /// carries at least one user-declared effect class.
@@ -879,6 +895,7 @@ impl ClaimForm {
             ClaimForm::Bound { from, .. } => vec![from],
             ClaimForm::Require { group, .. }
             | ClaimForm::RequireSealed { group }
+            | ClaimForm::RequireListens { group, .. }
             | ClaimForm::Cover { group, .. }
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
@@ -905,6 +922,7 @@ impl ClaimForm {
             ClaimForm::Bound { from, .. } => vec![from],
             ClaimForm::Require { group, .. }
             | ClaimForm::RequireSealed { group }
+            | ClaimForm::RequireListens { group, .. }
             | ClaimForm::Cover { group, .. }
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
@@ -4204,6 +4222,11 @@ pub fn unbound_group_sentinel(seed_id: &str, name: &str) -> String {
 /// no declaration, and a program may not declare a group of its own
 /// under the name.
 pub const PROGRAM_GROUP: &str = "program";
+
+/// The one address class `require listens(all G, <class>)` takes (F.69,
+/// GH #2227): `loopback` — `127.0.0.0/8`, `::1`, `localhost`, or a Unix
+/// socket path.
+pub const LISTEN_CLASS_LOOPBACK: &str = "loopback";
 
 /// Whether a group operand names a group nobody declares: the built-in
 /// [`PROGRAM_GROUP`], or a stdlib module written inline

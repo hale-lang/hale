@@ -181,6 +181,12 @@ pub enum Law {
     RequireSealed {
         group: Ref,
     },
+    /// `require listens(all G, <class>)` (F.69, GH #2227); the class as
+    /// the row carries it, one of `hale_model::ListenClass`'s words.
+    RequireListens {
+        group: Ref,
+        class: String,
+    },
     RequireSeparateDomains {
         left: Ref,
         right: Ref,
@@ -409,10 +415,10 @@ impl RefContext {
             .collect::<Result<_, _>>()?;
         let cx = RefContext {
             groups: {
-                // Schema 1.22: every group row carries its function-grain
+                // Schema 1.22 on: every group row carries its function-grain
                 // membership (`fns`, by display), each entry a function
                 // of the universe. An older row layout has no such key.
-                let with_fns = v["schema"] == "1.22";
+                let with_fns = matches!(v["schema"].as_str(), Some("1.22" | "1.23"));
                 let rows = v["law"]["groups"].as_array().ok_or("law.groups must be an array")?;
                 let universe: std::collections::BTreeSet<&str> = v["law"]["fn_universe"]
                     .as_array()
@@ -1851,6 +1857,7 @@ pub fn has_unresolved(law: &Law) -> bool {
             r(group) || r(topic)
         }
         Law::RequireSealed { group } => r(group),
+        Law::RequireListens { group, .. } => r(group),
         Law::RequireSeparateDomains { left, right } => r(left) || r(right),
         Law::RequireNoSilentLossTopic { topic } => r(topic),
         Law::RequireNoSilentLossGroup { group } => r(group),
@@ -2054,6 +2061,25 @@ pub fn decode_law(
             )?;
             Ok(Law::RequireSealed {
                 group: cx.group(&law["group"], "group")?,
+            })
+        }
+        Some("require_listens") => {
+            only_keys(
+                law,
+                "require_listens",
+                &["kind", "group", "class"],
+                &[],
+            )?;
+            let class = law["class"].as_str().ok_or("class missing")?;
+            if hale_model::ListenClass::from_word(class).is_none() {
+                return Err(format!(
+                    "require_listens names the address class `{}`, which is not one of the vocabulary's",
+                    class
+                ));
+            }
+            Ok(Law::RequireListens {
+                group: cx.group(&law["group"], "group")?,
+                class: class.to_string(),
             })
         }
         Some("require_separate_domains") => {
@@ -2338,6 +2364,7 @@ pub fn family_of(law: &Law) -> JudgmentFamily {
         Law::RequireSeparateDomains { .. } => JudgmentFamily::Placement,
         Law::RequireEndpoint { .. }
         | Law::RequireSealed { .. }
+        | Law::RequireListens { .. }
         | Law::RequireNoSilentLossTopic { .. }
         | Law::RequireNoSilentLossGroup { .. }
         | Law::RequireAttributed { .. }
@@ -2399,6 +2426,7 @@ pub fn render_claims_form(law: &Law) -> Option<String> {
             form::require_endpoint(*publishers, &group.display, &topic.display)
         }
         Law::RequireSealed { group } => form::require_sealed(&group.display),
+        Law::RequireListens { group, class } => form::require_listens(&group.display, class),
         Law::RequireSeparateDomains { left, right } => {
             form::require_separate_domains(&left.display, &right.display)
         }
@@ -2746,7 +2774,7 @@ pub fn validate_law_account(
             )
         })?;
         let fam = family_of(&decoded);
-        if fam == JF::Placement && v["schema"] != "1.20" && v["schema"] != "1.21" && v["schema"] != "1.22" {
+        if fam == JF::Placement && !matches!(v["schema"].as_str(), Some("1.20" | "1.21" | "1.22" | "1.23")) {
             return Err(format!(
                 "{}: malformed artifact — law.rows[{}] carries \
                  require_separate_domains, which requires schema 1.20 or later",
@@ -3404,8 +3432,9 @@ pub fn validate_law_account(
     let schema = v["schema"].as_str().unwrap_or_default();
     let migrated: &[JF] = match schema {
         // 1.21 added the `observe` section (GH #1592), 1.22 the
-        // `law.groups[*].fns` membership (F.69).
-        "1.22" | "1.21" | "1.20" => MIGRATED_120,
+        // `law.groups[*].fns` membership (F.69), 1.23 the `listens`
+        // section and the `require_listens` law (F.69, GH #2227).
+        "1.23" | "1.22" | "1.21" | "1.20" => MIGRATED_120,
         // 1.18 added the per-locus `contracts` section (GH #527
         // B4), 1.19 the declared `bindings` (GH #528); the family
         // account is 1.17's.

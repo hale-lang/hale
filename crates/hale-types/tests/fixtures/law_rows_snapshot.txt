@@ -38,6 +38,9 @@ crates/hale-cli/tests/fixtures/xseed-difference/lib/app/a.hl	silent	forbid reach
 crates/hale-cli/tests/fixtures/xseed-difference/lib/app/a.hl	silent_inline	forbid reaches(program except { quiet }, effects(stdio))	Violated	None
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl	single_settle	count subscribers(topic Charges) <= 1	Holds	None
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl	wired	require subscribes(some settlers, topic Charges)	Holds	None
+crates/hale-cli/tests/fixtures/xseed-listens/importer/main.hl	host_local	require listens(all gauges, loopback)	Holds	None
+crates/hale-cli/tests/fixtures/xseed-listens/importer/main.hl	imported_local	require listens(all imported_api, loopback)	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-listens/lib/app/a.hl	api_local	require listens(all api_surface, loopback)	Violated	None
 crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	array_never_queries	forbid reaches(by_array, store)	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	inline_never_queries	forbid reaches(by_inline, store)	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-literal-receiver/app/main.hl	let_never_prints	forbid reaches(by_let_print, effects(stdio))	Holds	None
@@ -134,6 +137,7 @@ crates/hale-types/tests/claims.rs#42	confined	forbid reaches(program except { cl
 crates/hale-types/tests/claims.rs#42	quiet	forbid reaches(program except { cli_commands }, effects(stdio))	Violated	None
 crates/hale-types/tests/claims.rs#43	silent	forbid reaches(program except { quiet }, effects(stdio))	Violated	None
 crates/hale-types/tests/claims.rs#44	host_quiet	forbid reaches(program except { quiet }, effects(stdio))	Holds	None
+crates/hale-types/tests/claims.rs#46	exposed_local	require listens(all program, loopback)	Uncertified	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
 crates/hale-types/tests/claims_bound_adapter.rs#0	c0	forbid reaches(ponger, bad)	Holds	None

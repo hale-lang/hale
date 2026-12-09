@@ -542,6 +542,51 @@ The remaining verbs (#382 phases 2–5):
   the reader wants the whole list. Without it, sealing is per-locus
   discipline, and one unsealed member of a vault group is the whole
   hole.
+- **`require listens(all G, loopback)`** (F.69, GH #2227) — every
+  listener a member of `G` builds binds a compile-time constant address
+  in the class. A **listener** is a site in a declaration's own code
+  that builds a listening transport: a `std::http::Server`, a
+  `std::io::tcp::Listener` or `Acceptor`, a `std::io::udp::Reader`, a
+  `std::io::udp::bind` call, or the transport of an `api::serve` site
+  (an `http::Rpc`, `mcp::Rpc` or `grpc::Rpc` `bind:`, a `ws::Hub` or
+  `udp::Hub` `bind:`, a `unix::Rpc` `path:`). Its **address** is the
+  `host` (`addr`) field, the host half of a `bind:` as the api runtime
+  reads it (the text before the last colon; `127.0.0.1` when there is
+  none), or the Unix socket `path` when one is set; a field the literal
+  leaves out is the standard library's default (`127.0.0.1` for the
+  http and tcp listeners, `0.0.0.0` for the udp reader). It is
+  **constant** when it is a string literal or a `const` of one (a
+  locus's or the program's, an imported seed's through its alias);
+  anything else — a parameter (`self.host`), a local, an argument, a
+  call's result, an expression — is not, and the claim is
+  `uncertified`, never held, naming the listener and why ("`Api` builds
+  `std::http::Server` with an address that is not constant here: it
+  reads `self.host`"): a program that wants a configurable bind address
+  has to say so in its law. `loopback` names `127.0.0.0/8`, `::1` (and
+  the IPv4-mapped form of either), `localhost`, and every Unix socket
+  path; it is the one address class, and the parser names it when
+  another word is written. A constant address outside the class is
+  `violated`, every such listener named with its value (`` `Wide::birth`
+  builds `std::io::tcp::Listener` bound to `0.0.0.0` ``), with the site
+  as a related location; a known violation outranks an unproven
+  address. A **universal** over the group's listeners, hence `all`: a
+  member that builds none satisfies it, which is what the second law of
+  the issue needs — `require listens(all program except { api_surface,
+  main }, loopback)` says everything but the api listens on loopback or
+  not at all. A listener's **owner** is the function whose body holds
+  the site (a method, a hook, a free fn — the group's function-grain
+  membership, as `forbid reaches` reads it), or the locus itself for a
+  site in a `params` default or another member no function owns; a
+  listener the serve expansion adds to the main locus is the main
+  locus's, at the serve site's address. A standard-library body
+  appended to the program binds sockets of its own, but as an interior
+  of the program's sites, not a declaration, and is never a row. The
+  model records every site as a `listens` row (owner, transport,
+  address or `Unknown` with its reason) — complete by construction, an
+  unknown address a row and never a hole — the topology artifact's
+  unhashed `listens` section (schema 1.23) states them, and the
+  generated Lean package re-checks the universal over the stated rows
+  (§ Claims as theorems, `requireListens`).
 - **`require separate_domains(all A, all B)`** (GH #1327 § 5) —
   every arranged instance of a locus selected by `A` is assigned an
   execution domain distinct from every arranged instance selected by
@@ -1690,6 +1735,7 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `registrations` | `⟨topic, locus, instance, filter⟩` | for each keyed topic, each covering subscription, each arranged instance of its locus: `any`, `keys [k]` (a literal, or a replica filter's instance index) or `fallback` |
 | `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |
 | `sealed` | `locus` | the loci declared `@sealed` |
+| `listens` | `⟨owner, loopback⟩` | every `listens` row (F.69, GH #2227): its owner, `.fn f` or `.locus l`, and whether its address is a constant in the loopback class — an address the compiler could not read is stated `false`, so nothing is proved about it |
 | `phaseOf` | `⟨fn, phase⟩` | `phase_of`: the hook or method phase a function's body belongs to |
 | `labels` | `⟨fn, atoms⟩` | the `labels` rows at a function: the expanded atoms it carries |
 | `attribution` | `⟨fn, classes⟩` | `Function.attribution`: the built-in classes a function directly performs an operation of |
@@ -1717,6 +1763,7 @@ says `during`:
 | `noSilentLoss t` | `t`'s route is stated and neither swallows, sheds nor discards | — | the route's row exists and is lossless |
 | `noSilentLossGroup g` | `g` has a route, and every route of `g` (a topic a locus of `g` publishes or subscribes, or a function of `g` publishes: `routesOf`) is stated and lossless | — | the routes' rows exist and are lossless. The emitter compares `route_loss::group_routes`'s wire subjects with the stated routes first: a route that is a literal wire subject no topic declares has no row at topic grain, and the row is `not_emitted` rather than proved over the routes that exist |
 | `requireSealed g` | every locus of `g` is in `sealed` | — | the group's loci |
+| `requireListens g cls` | every listener a member of `g` owns (`listensOf`: a `.fn` owner among the group's functions, a `.locus` owner among its loci) is admitted by the class | — | the group's listener rows |
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
 | `coverSeed s g` | every topic of seed `s` (`seedTopicsOf`) has a subscriber among `g`'s loci | `coverWitness [(topic, locus)]` | each topic's witness is in `g` and subscribes it |
@@ -1861,7 +1908,11 @@ in seed`, `forbid reaches … during birth`, an `effects(…)` destination,
 `require no_silent_loss(all G)`) with its committed `families.lean/`;
 `wide.hl`, a 4096-key `cover keys`; `annotations.hl` (two `bound` claims
 over the walked graph, an `@effects(causes: …)` and an `@effects(depends:
-…)`) with its committed `annotations.lean/`. `crates/hale-cli/tests/lean_verify.rs`
+…)`) with its committed `annotations.lean/`; `sets.hl` (groups declared
+as differences, one written inline) with its committed `sets.lean/`;
+`listens.hl` (GH #2227's two laws over a literal host, a `const` host,
+a Unix socket path and members that listen nowhere) with its committed
+`listens.lean/`. `crates/hale-cli/tests/lean_verify.rs`
 emits the packages, holds the committed ones to a fresh emission,
 refuses a hand edit through both gates, holds the broken variant to its
 refusal at the `isolated` claim's line with no theorem for it, and —

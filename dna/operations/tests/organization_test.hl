@@ -401,7 +401,7 @@ locus OrganizationFixture {
             "unexpected value cannot leak via contract arrays",
         );
         self.refused(
-            std::str::replace(artifact, "\"schema\": \"1.22\"", "\"schema\": \"9.99\""),
+            std::str::replace(artifact, "\"schema\": \"1.23\"", "\"schema\": \"9.99\""),
             "unknown schema refused",
         );
         self.refused(

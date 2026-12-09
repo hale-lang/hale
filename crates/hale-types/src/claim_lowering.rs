@@ -508,6 +508,14 @@ pub fn lower_claims_over(
                     group: group_ref(recs, &group.name, group.span),
                 }
             }
+            ClaimForm::RequireListens { group, class } => {
+                ClaimIr::RequireListens {
+                    group: group_ref(recs, &group.name, group.span),
+                    // the parser admits the vocabulary's words alone
+                    class: hale_model::ListenClass::from_word(&class.name)
+                        .unwrap_or(hale_model::ListenClass::Loopback),
+                }
+            }
             ClaimForm::RequireNoSilentLossTopic { topic } => {
                 ClaimIr::RequireNoSilentLossTopic {
                     topic: topic_ref(recs, topic),

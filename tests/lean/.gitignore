@@ -8,3 +8,5 @@ pilot/annotations.lean/.lake/
 pilot/annotations.lean/lake-manifest.json
 pilot/sets.lean/.lake/
 pilot/sets.lean/lake-manifest.json
+pilot/listens.lean/.lake/
+pilot/listens.lean/lake-manifest.json

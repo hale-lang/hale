@@ -58,7 +58,10 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// Schema 3 (LN2b): the walked graph, effects, locus-subject and upstream
 /// tables; the `bound`, `causes` and `depends` claims; every theorem over
 /// a slice `model_<ordinal>` of the model, the shared tables stated once.
-pub(crate) const PACKAGE_SCHEMA: u32 = 4;
+/// Schema 4 (LN3, F.69 set algebra): the `groupDefs` table and the
+/// `groups_defined` theorem. Schema 5 (LN3, GH #2227): the `listens` table
+/// and the `requireListens` claim.
+pub(crate) const PACKAGE_SCHEMA: u32 = 5;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -154,6 +157,9 @@ struct Projection {
     routes: Vec<(usize, bool, Vec<usize>, Vec<usize>)>,
     /// loci declared `@sealed`
     sealed: Vec<usize>,
+    /// F.69 (GH #2227): every listener site — (owner is a function, owner
+    /// index, the address is loopback) — as `HaleCore.ListenRow` states it
+    listens: Vec<(bool, usize, bool)>,
     /// (fn, phase)
     phase_of: Vec<(usize, usize)>,
     /// the package's atom table: every effect-class spelling the model
@@ -442,6 +448,20 @@ impl Projection {
         }
         // The loci declared `@sealed`.
         let sealed: Vec<usize> = e.loci.iter().enumerate().filter(|(_, l)| l.sealed).map(|(i, _)| i).collect();
+        // F.69 (GH #2227): the listeners, each by its owner and whether
+        // its address is a constant in the loopback class; an unknown
+        // address is stated as not loopback.
+        let mut listens: Vec<(bool, usize, bool)> = r
+            .listens
+            .iter()
+            .filter_map(|x| match x.owner {
+                EntityRef::Function(f) => Some((true, f.index(), x.address.is_loopback())),
+                EntityRef::LocusDecl(l) => Some((false, l.index(), x.address.is_loopback())),
+                _ => None,
+            })
+            .collect();
+        listens.sort_unstable();
+        listens.dedup();
         // fn → phase, the `during` filter's relation.
         let mut phase_of: Vec<(usize, usize)> = r.phase_of.iter().map(|po| (po.function.index(), po.phase.index())).collect();
         phase_of.sort_unstable();
@@ -894,6 +914,7 @@ impl Projection {
             opaque_topics,
             routes,
             sealed,
+            listens,
             phase_of,
             atoms,
             labels,
@@ -1240,6 +1261,7 @@ enum Lowered {
     NoSilentLoss { t: usize, whole: Slice },
     NoSilentLossGroup { g: usize, whole: Slice },
     RequireSealed { g: usize, whole: Slice },
+    RequireListens { g: usize, class: hale_model::ListenClass, whole: Slice },
     RequireAttributed { class: String, atom: usize, whole: Slice },
     SeparateDomains { a: usize, b: usize, whole: Slice },
     CoverSeed { seed: usize, g: usize, witnesses: Vec<(usize, usize)>, whole: Slice },
@@ -1265,6 +1287,7 @@ impl Lowered {
             | Lowered::NoSilentLoss { whole, .. }
             | Lowered::NoSilentLossGroup { whole, .. }
             | Lowered::RequireSealed { whole, .. }
+            | Lowered::RequireListens { whole, .. }
             | Lowered::RequireAttributed { whole, .. }
             | Lowered::SeparateDomains { whole, .. }
             | Lowered::CoverSeed { whole, .. } => whole,
@@ -1300,6 +1323,7 @@ impl Lowered {
             Lowered::NoSilentLoss { t, .. } => (format!(".noSilentLoss {}", t), ".none".to_string()),
             Lowered::NoSilentLossGroup { g, .. } => (format!(".noSilentLossGroup {}", g), ".none".to_string()),
             Lowered::RequireSealed { g, .. } => (format!(".requireSealed {}", g), ".none".to_string()),
+            Lowered::RequireListens { g, class, .. } => (format!(".requireListens {} .{}", g, class.as_str()), ".none".to_string()),
             Lowered::RequireAttributed { atom, .. } => (format!(".requireAttributed {}", atom), ".none".to_string()),
             Lowered::SeparateDomains { a, b, .. } => (format!(".separateDomains {} {}", a, b), ".none".to_string()),
             Lowered::CoverSeed { seed, g, witnesses, .. } => {
@@ -1364,6 +1388,7 @@ impl Lowered {
             Lowered::NoSilentLoss { t, .. } => form::require_no_silent_loss_topic(topic(*t)?),
             Lowered::NoSilentLossGroup { g, .. } => form::require_no_silent_loss_group(group(*g)?),
             Lowered::RequireSealed { g, .. } => form::require_sealed(group(*g)?),
+            Lowered::RequireListens { g, class, .. } => form::require_listens(group(*g)?, class.as_str()),
             Lowered::RequireAttributed { class, atom, .. } => {
                 if p.atoms.get(*atom)? != class {
                     return None;
@@ -1546,6 +1571,18 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
                 return Err(format!("the projection finds `{}` unsealed in `{}`, which the judgment did not", p.locus_display[*l], p.group_display[g]));
             }
             Ok(Lowered::RequireSealed { g, whole: Slice::Whole })
+        }
+        ClaimIr::RequireListens { group: g, class } => {
+            let g = group(g)?;
+            let fns = p.group_fns(g);
+            let loci = p.group_loci(g);
+            if let Some((is_fn, owner, _)) = p.listens.iter().find(|(is_fn, owner, loopback)| {
+                !loopback && if *is_fn { fns.contains(owner) } else { loci.contains(owner) }
+            }) {
+                let who = if *is_fn { &p.fn_display[*owner] } else { &p.locus_display[*owner] };
+                return Err(format!("the projection finds a listener of `{}` in `{}` outside the class, which the judgment did not", who, p.group_display[g]));
+            }
+            Ok(Lowered::RequireListens { g, class: *class, whole: Slice::Whole })
         }
         ClaimIr::RequireAttributed { class: c } => {
             let Some(atom) = p.atoms.iter().position(|a| a == &c.name) else {
@@ -2070,6 +2107,13 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         format!("⟨{}, {}, {}, {}⟩, -- L_topic_{} ({})", t, swallow, lean_list(shedding), lean_list(discarding), t, p.topic_display[*t])
     }).collect()));
     tables.push(("sealed", "Locus", p.sealed.iter().map(|l| format!("{}, -- L_locus_{} ({})", l, l, p.locus_display[*l])).collect()));
+    tables.push(("listens", "ListenRow", p.listens.iter().map(|(is_fn, owner, loopback)| {
+        if *is_fn {
+            format!("⟨.fn {}, {}⟩, -- L_fn_{} ({}) listens{}", owner, loopback, owner, p.fn_display[*owner], if *loopback { " on loopback" } else { "" })
+        } else {
+            format!("⟨.locus {}, {}⟩, -- L_locus_{} ({}) listens{}", owner, loopback, owner, p.locus_display[*owner], if *loopback { " on loopback" } else { "" })
+        }
+    }).collect()));
     tables.push(("phaseOf", "PhaseRow", p.phase_of.iter().map(|(f, ph)| {
         format!("⟨{}, {}⟩, -- L_fn_{} ({}) in L_phase_{} ({})", f, ph, f, p.fn_display[*f], ph, p.phase_display[*ph])
     }).collect()));

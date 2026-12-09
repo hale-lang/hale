@@ -98,6 +98,7 @@ def model : Model := {
   registrations := registrations_0,
   routes := routes_0,
   sealed := [],
+  listens := [],
   phaseOf := phaseOf_0,
   labels := [],
   attribution := attribution_0,

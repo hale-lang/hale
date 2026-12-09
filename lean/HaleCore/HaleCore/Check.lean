@@ -32,8 +32,9 @@ inductive Cert where
   locus, itself included. -/
   | loci (s : List Locus)
   /-- `onlyEdges`, `coverKeys`, `noSilentLoss`, `noSilentLossGroup`,
-  `requireSealed`, `requireAttributed`, `separateDomains`: the stated
-  rows are the certificate; the checker evaluates the claim on them. -/
+  `requireSealed`, `requireListens`, `requireAttributed`,
+  `separateDomains`: the stated rows are the certificate; the checker
+  evaluates the claim on them. -/
   | none
 deriving DecidableEq, Repr
 
@@ -98,6 +99,8 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
       !(m.routesOf g).isEmpty && (m.routesOf g).all (fun t => m.routes.any (fun r => r.topic == t && r.lossless))
   | .requireSealed g, .none =>
       (m.groupLoci g).all (fun l => m.sealed.contains l)
+  | .requireListens g cls, .none =>
+      (m.listensOf g).all (fun r => cls.admits r)
   | .requireAttributed c, .none =>
       m.attribution.all (fun r => !r.classes.contains c || m.userClassed.contains r.fn)
   | .separateDomains a b, .none =>
@@ -251,6 +254,13 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
       simp only [check, List.all_eq_true] at h
       intro l hl
       simpa using h l hl
+    | _ => simp [check] at h
+  | requireListens g cls =>
+    cases k with
+    | none =>
+      simp only [check, List.all_eq_true] at h
+      intro r hr
+      exact h r hr
     | _ => simp [check] at h
   | requireAttributed c =>
     cases k with

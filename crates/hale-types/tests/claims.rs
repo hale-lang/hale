@@ -1788,3 +1788,246 @@ fn an_imported_inline_difference_is_its_seed_s_own() {
     assert_eq!(groups[imported.base.unwrap().index()].name, "program@app", "{groups:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ===================== require listens (F.69, GH #2227) =============
+
+/// A program whose listeners are written three ways: a `std::http::Server`
+/// in a param default with a literal host, a `std::io::tcp::Listener` in
+/// a hook with a `const` host, and a `std::io::udp::Reader` in a free fn
+/// with no `addr` (the stdlib's default, `0.0.0.0`). `HOST`, `LISTENER`
+/// and `CLAIMS` are the knobs.
+const LISTENS: &str = r#"
+    const LOCAL: String = "127.0.0.1";
+    const PUBLIC: String = "0.0.0.0";
+
+    locus Hello {
+        fn handle(req: std::http::Request) -> std::http::Response {
+            return std::http::Response { status: 200, body: "hi" };
+        }
+    }
+
+    locus Api {
+        params {
+            host: String = "127.0.0.1";
+            srv: std::http::Server = std::http::Server { host: HOST, port: 8080, handler: Hello { } };
+        }
+    }
+
+    locus Metrics {
+        params { n: Int = 0; host: String = "0.0.0.0"; }
+        birth() { let l = LISTENER; self.n = 1; }
+    }
+
+    fn probe() { let r = std::io::udp::Reader { port: 5000 }; }
+
+    group api_surface = { Api };
+    group metrics = { Metrics };
+    group probes = { probe };
+
+    main locus App {
+        params { api: Api = Api { }; m: Metrics = Metrics { }; }
+        claims {
+            CLAIMS
+        }
+    }
+    fn main() { App { }; probe(); }
+"#;
+
+fn listens(host: &str, listener: &str, claims: &str) -> String {
+    LISTENS.replace("HOST", host).replace("LISTENER", listener).replace("CLAIMS", claims)
+}
+
+/// The canary: a listener bound to `0.0.0.0` violates, and the witness
+/// names the builder, the transport and the value. The `const` is read
+/// as the literal it holds, and a field the literal leaves out is the
+/// standard library's default (`std::io::udp::Reader`'s `addr` is
+/// `0.0.0.0`).
+#[test]
+fn a_listener_outside_loopback_violates_naming_the_site_and_the_value() {
+    let ds = diags(&listens(
+        "\"127.0.0.1\"",
+        "std::io::tcp::Listener { host: PUBLIC, port: 9 }",
+        "metrics_local: require listens(all metrics, loopback);
+         probe_local: require listens(all probes, loopback);",
+    ));
+    let m = ds
+        .iter()
+        .find(|m| m.contains("claim `metrics_local` violated"))
+        .unwrap_or_else(|| panic!("a const of `0.0.0.0` must violate: {:?}", ds));
+    assert!(
+        m.contains("`Metrics::birth` builds `std::io::tcp::Listener` bound to `0.0.0.0`"),
+        "the witness names the hook, the transport and the value: {m}"
+    );
+    assert!(m.contains("not loopback"), "{m}");
+    let p = ds
+        .iter()
+        .find(|m| m.contains("claim `probe_local` violated"))
+        .unwrap_or_else(|| panic!("the udp Reader's default addr is 0.0.0.0: {:?}", ds));
+    assert!(p.contains("`probe` builds `std::io::udp::Reader` bound to `0.0.0.0`"), "{p}");
+}
+
+/// Loopback written four ways holds: a literal `127.0.0.1`, a `const` of
+/// one, `[::1]`, `localhost`, and a Unix socket path on an `Acceptor`.
+/// `program except { … }` over the members that listen nowhere holds too:
+/// the form says where listeners bind, not that one exists, which is what
+/// "only the api is exposed" over the rest of the program needs.
+#[test]
+fn loopback_listeners_hold_and_a_member_that_listens_nowhere_satisfies_it() {
+    for (host, listener) in [
+        ("\"127.0.0.1\"", "std::io::tcp::Listener { host: LOCAL, port: 9 }"),
+        ("LOCAL", "std::io::tcp::Listener { host: \"[::1]\", port: 9 }"),
+        ("\"localhost\"", "std::io::tcp::Listener { host: \"127.0.0.2\" }"),
+        ("\"127.0.0.1\"", "std::io::tcp::Acceptor { host: PUBLIC, port: 9, path: \"/tmp/m.sock\" }"),
+    ] {
+        let ds = diags(&listens(
+            host,
+            listener,
+            "api_local: require listens(all api_surface, loopback);
+             metrics_local: require listens(all metrics, loopback);
+             rest_local: require listens(all program except { probes, App }, loopback);",
+        ));
+        assert!(
+            !ds.iter().any(|m| m.contains("api_local") || m.contains("metrics_local") || m.contains("rest_local")),
+            "{host} / {listener}: every loopback listener must hold: {:?}",
+            ds
+        );
+    }
+}
+
+/// An address the checker cannot prove constant — a param read, a call's
+/// result — leaves the claim `uncertified`, never held, naming the site
+/// and why. A known violation outranks it.
+#[test]
+fn a_non_constant_address_is_uncertified_naming_the_site_and_why() {
+    let ds = diags(&listens(
+        "self.host",
+        "std::io::tcp::Listener { host: std::env::var(\"HOST\"), port: 9 }",
+        "api_local: require listens(all api_surface, loopback);
+         metrics_local: require listens(all metrics, loopback);",
+    ));
+    let a = ds
+        .iter()
+        .find(|m| m.contains("claim `api_local` cannot be certified"))
+        .unwrap_or_else(|| panic!("a param-read host is not constant: {:?}", ds));
+    assert!(
+        a.contains("`Api` builds `std::http::Server` with an address that is not constant here: it reads `self.host`"),
+        "the refusal names the site and the read: {a}"
+    );
+    assert!(a.contains("string literal or a `const`"), "and says how to fix it: {a}");
+    let m = ds
+        .iter()
+        .find(|m| m.contains("claim `metrics_local` cannot be certified"))
+        .unwrap_or_else(|| panic!("a call's result is not constant: {:?}", ds));
+    assert!(m.contains("it is the result of a call to `std::env::var`"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("violated")), "nothing known is outside the class: {:?}", ds);
+
+    // A known `0.0.0.0` beside the unknown one: the violation is reported,
+    // not the uncertainty.
+    let ds = diags(&listens(
+        "\"127.0.0.1\"",
+        "std::io::tcp::Listener { host: self.host, port: 9 }",
+        "mixed: require listens(all program except { App }, loopback);",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `mixed`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("violated") && m.contains("`probe` builds `std::io::udp::Reader` bound to `0.0.0.0`"), "{m}");
+    assert!(!m.contains("cannot be certified"), "a violation outranks an unproven address: {m}");
+}
+
+/// The form takes `all` and an address class of the vocabulary; `some`,
+/// a missing class and an unknown one are parse errors that name what is
+/// expected.
+#[test]
+fn the_listens_form_takes_all_and_a_class_of_the_vocabulary() {
+    let bad = |claim: &str| {
+        let src = listens("\"127.0.0.1\"", "std::io::tcp::Listener { }", claim);
+        match hale_syntax::parse_source(&src) {
+            Ok(_) => panic!("`{claim}` must not parse"),
+            Err(ds) => ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("\n"),
+        }
+    };
+    let m = bad("x: require listens(some api_surface, loopback);");
+    assert!(m.contains("expected `all` before the group in `require listens(all G, loopback)`"), "{m}");
+    let m = bad("x: require listens(all api_surface, public);");
+    assert!(m.contains("`loopback`") && m.contains("is the one there is"), "{m}");
+    let m = bad("x: require listens(all api_surface);");
+    assert!(m.contains("an address class after the group"), "the class is not optional: {m}");
+    let m = bad("x: require listening(all api_surface, loopback);");
+    assert!(m.contains("`listens`"), "the predicate list names it: {m}");
+}
+
+/// `hale check`'s model states one `listens` row per site, owned by the
+/// function whose body holds it or by the locus for a param default, with
+/// the address as read; an unknown one is a row, never a hole.
+#[test]
+fn the_model_states_every_listener_with_its_owner_and_address() {
+    let (_, m) = check_src(&listens(
+        "self.host",
+        "std::io::tcp::Listener { host: LOCAL, port: 9 }",
+        "api_local: require listens(all api_surface, loopback);",
+    ));
+    let e = &m.entities;
+    let rows: Vec<(String, String, hale_model::ListenAddress)> = m
+        .relations
+        .listens
+        .iter()
+        .map(|x| {
+            let owner = match x.owner {
+                hale_model::EntityRef::Function(f) => e.functions[f.index()].display.clone(),
+                hale_model::EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+                _ => unreachable!(),
+            };
+            (owner, x.transport.clone(), x.address.clone())
+        })
+        .collect();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows.contains(&("Api".to_string(), "std::http::Server".to_string(), hale_model::ListenAddress::Unknown("it reads `self.host`".to_string()))), "{rows:?}");
+    assert!(rows.contains(&("Metrics::birth".to_string(), "std::io::tcp::Listener".to_string(), hale_model::ListenAddress::Host("127.0.0.1".to_string()))), "{rows:?}");
+    assert!(rows.contains(&("probe".to_string(), "std::io::udp::Reader".to_string(), hale_model::ListenAddress::Host("0.0.0.0".to_string()))), "{rows:?}");
+    assert!(!m.holes.iter().any(|h| format!("{h:?}").contains("listen")), "an unknown address is a row, not a hole");
+}
+
+/// The listeners `api::serve` adds to the main locus are the main locus's
+/// sites, at the serve site's address: an `http::Rpc { bind: "host:port" }`
+/// by the host half of its bind, a `unix::Rpc { path }` as a Unix socket
+/// (loopback by nature), a `ws::Hub { bind }` by its bind. A bind read off
+/// a param is not constant.
+#[test]
+fn serve_sites_are_the_main_locus_s_listeners() {
+    const API: &str = r#"
+        type Ping { n: Int; }
+        type Pong { n: Int; }
+        locus Shop {
+            fn on_ping(req: Ping, ctx: std::api::Context) -> Pong { return Pong { n: req.n }; }
+        }
+        api Counter { rpc Shop::on_ping; }
+        locus Tokens {
+            fn principal(token: String) -> std::api::Principal {
+                return std::api::Principal { mode: "bearer", name: "front-desk" };
+            }
+            fn refused() -> String { return "no such token"; }
+        }
+        main locus App {
+            params {
+                shop: Shop = Shop { };
+                tokens: Tokens = Tokens { };
+                staff: std::api::StaticRoles = std::api::StaticRoles { known: "clerk" };
+                addr: String = "0.0.0.0:8794";
+                sock: api::Exposure = api::serve(Counter, unix::Rpc { path: "/tmp/shop.sock", roles: self.staff }, as: "counter", receivers: { Shop: self.shop }, bound: 64, on_full: refuse);
+                web: api::Exposure = api::serve(Counter, http::Rpc { bind: BIND, codec: json, principals: self.tokens, roles: self.staff }, as: "web", receivers: { Shop: self.shop }, bound: 64, on_full: refuse);
+            }
+            claims {
+                exposed_local: require listens(all program, loopback);
+            }
+            run() { self.sock.wait(); self.sock.stop(); self.web.stop(); }
+        }
+        fn main() { App { }; }
+    "#;
+    let ds = diags(&API.replace("BIND", "\"127.0.0.1:8794\""));
+    assert!(!ds.iter().any(|m| m.contains("exposed_local")), "loopback binds hold: {:?}", ds);
+    let ds = diags(&API.replace("BIND", "\"[::]:8794\""));
+    let m = ds.iter().find(|m| m.contains("claim `exposed_local` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`App` builds `api::serve` bound to `[::]`"), "the host half of the bind: {m}");
+    let ds = diags(&API.replace("BIND", "self.addr"));
+    let m = ds.iter().find(|m| m.contains("claim `exposed_local` cannot be certified")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`App` builds `api::serve` with an address that is not constant here: it reads `self.addr`"), "{m}");
+}

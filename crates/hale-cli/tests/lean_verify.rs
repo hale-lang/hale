@@ -126,7 +126,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 4);
+    assert_eq!(m["schema"], 5);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line, and the model it is
     // proved over: a slice for the edge-consuming claims, the shared model
@@ -516,7 +516,7 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 4);
+    assert_eq!(m["schema"], 5);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let rows = m["theorems"].as_array().unwrap();
     let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
@@ -569,7 +569,7 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 4);
+    assert_eq!(m["schema"], 5);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["server_quiet", "audited", "two_readers", "books_kept"] {
@@ -600,6 +600,54 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
         assert_eq!(code, 0, "Lean refused the sets package:\n{out}\n{err}");
         assert!(out.contains("Lean checked 4 theorem(s)"), "{out}");
         eprintln!("lake build of the sets pilot took {:.1} s", started.elapsed().as_secs_f64());
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_listens_pilot_proves_every_listener_on_loopback() {
+    // `listens.hl` (F.69, GH #2227): three `require listens(all G,
+    // loopback)` laws over a literal host, a `const` host, a Unix socket
+    // path and members that listen nowhere; the model states every
+    // listener with its owner, and the package proves each law over the
+    // stated rows.
+    let dir = scratch("listens");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "listens.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    assert!(out.contains("3 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    assert_eq!(m["schema"], 5);
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
+    let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for c in ["node_api_on_loopback", "local_listeners", "only_api_exposed"] {
+        assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
+    }
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    // Three listeners: the http server in `NodeApi`'s param default (the
+    // locus's), the tcp listener in `Gauge::birth` and the Unix acceptor in
+    // `Control::birth` (each its hook's), every one on loopback.
+    assert!(model.contains("def listens_0 : List ListenRow := ["), "{model}");
+    assert_eq!(model.matches("listens on loopback").count(), 3, "{model}");
+    assert!(model.contains("(NodeApi) listens on loopback") && model.contains("⟨.locus "), "{model}");
+    assert!(model.contains("(Gauge::birth) listens on loopback") && model.contains("(Control::birth) listens on loopback"), "{model}");
+    assert_eq!(claims.matches(".requireListens ").count(), 3, "{claims}");
+    assert!(claims.contains(".loopback"), "{claims}");
+    // The committed package is a fresh emission, and the gate agrees.
+    let fresh = files_of(&pkg);
+    let kept = files_of(&pilot().join("listens.lean"));
+    same_emission(&fresh, &kept, "listens");
+    let (code, out, err) = run(&["verify", "listens.hl", "--lean-check", "listens.lean"], &pilot());
+    assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
+    if lake().is_some() {
+        let started = std::time::Instant::now();
+        let (code, out, err) = run(&["verify", "listens.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "Lean refused the listens package:\n{out}\n{err}");
+        assert!(out.contains("Lean checked 3 theorem(s)"), "{out}");
+        eprintln!("lake build of the listens pilot took {:.1} s", started.elapsed().as_secs_f64());
     } else {
         eprintln!("skipped the Lean half: `lake` is not installed");
     }
