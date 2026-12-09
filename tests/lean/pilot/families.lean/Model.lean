@@ -57,17 +57,23 @@ def builds_0 : List BuildRow := [
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨7, 0, []⟩, -- L_fn_7 (main) builds L_locus_0 (Archive)
-  ⟨7, 1, []⟩, -- L_fn_7 (main) builds L_locus_1 (Clock)
-  ⟨7, 2, []⟩, -- L_fn_7 (main) builds L_locus_2 (Families)
-  ⟨7, 3, []⟩, -- L_fn_7 (main) builds L_locus_3 (Pulse)
-  ⟨7, 4, []⟩, -- L_fn_7 (main) builds L_locus_4 (Signer)
-  ⟨7, 5, []⟩, -- L_fn_7 (main) builds L_locus_5 (Vault)
+  ⟨.locus 2, 0, []⟩, -- L_locus_2 (Families) builds L_locus_0 (Archive)
+  ⟨.locus 2, 1, []⟩, -- L_locus_2 (Families) builds L_locus_1 (Clock)
+  ⟨.locus 2, 3, []⟩, -- L_locus_2 (Families) builds L_locus_3 (Pulse)
+  ⟨.locus 2, 4, []⟩, -- L_locus_2 (Families) builds L_locus_4 (Signer)
+  ⟨.locus 2, 5, []⟩, -- L_locus_2 (Families) builds L_locus_5 (Vault)
+  ⟨.locus 4, 5, []⟩, -- L_locus_4 (Signer) builds L_locus_5 (Vault)
+  ⟨.fn 7, 0, []⟩, -- L_fn_7 (main) builds L_locus_0 (Archive)
+  ⟨.fn 7, 1, []⟩, -- L_fn_7 (main) builds L_locus_1 (Clock)
+  ⟨.fn 7, 2, []⟩, -- L_fn_7 (main) builds L_locus_2 (Families)
+  ⟨.fn 7, 3, []⟩, -- L_fn_7 (main) builds L_locus_3 (Pulse)
+  ⟨.fn 7, 4, []⟩, -- L_fn_7 (main) builds L_locus_4 (Signer)
+  ⟨.fn 7, 5, []⟩, -- L_fn_7 (main) builds L_locus_5 (Vault)
 ]
 
-def hooks_0 : List HookRow := [
-  ⟨1, 1⟩, -- building L_locus_1 (Clock) runs L_fn_1 (Clock::birth)
-  ⟨2, 3⟩, -- building L_locus_2 (Families) runs L_fn_3 (Families::run)
+def runs_0 : List RunRow := [
+  ⟨.locus 1, 1, none⟩, -- L_locus_1 (Clock) runs L_fn_1 (Clock::birth)
+  ⟨.locus 2, 3, none⟩, -- L_locus_2 (Families) runs L_fn_3 (Families::run)
 ]
 
 def phaseOf_0 : List PhaseRow := [
@@ -140,7 +146,7 @@ def model : Model := {
   listens := [],
   builds := builds_0,
   locusBuilds := locusBuilds_0,
-  hooks := hooks_0,
+  runs := runs_0,
   stdTypes := [],
   phaseOf := phaseOf_0,
   labels := labels_0,

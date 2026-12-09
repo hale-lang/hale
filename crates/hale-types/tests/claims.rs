@@ -2328,6 +2328,7 @@ fn the_model_states_every_construction_with_its_owner_type_and_fields() {
             let how = match x.how {
                 hale_model::BuildKind::Literal => "literal",
                 hale_model::BuildKind::Assign => "assign",
+                hale_model::BuildKind::Call => "call",
             };
             (owner, ty, opaque, how, x.fields.clone())
         })
@@ -2484,4 +2485,106 @@ fn a_build_evaluates_what_it_runs_and_nothing_it_skips() {
     // A paramless locus has no field to name.
     let m = ds.iter().find(|m| m.contains("claim `no_field`")).unwrap_or_else(|| panic!("{:?}", ds));
     assert!(m.contains("`Empty` has no field `label` — it has no params"), "{m}");
+}
+
+/// Review of #2350, round 2. Two params whose defaults leave one record
+/// default each keep its rows; a group locus's defaults are followed into
+/// the loci they build; a helper a default calls is walked; an argument
+/// default runs only at a call that leaves the argument out, by the caller.
+const EVALUATED_DEFAULTS: &str = r#"
+    type Swatch { shade: Int = 0; }
+    type Wrap { n: Int = 0; s: Swatch = Swatch { shade: 3 }; }
+
+    locus Two {
+        params { a: Wrap = Wrap { }; b: Wrap = Wrap { }; }
+    }
+
+    locus Brush {
+        params { n: Int = 0; s: Swatch = Swatch { shade: 7 }; }
+    }
+
+    locus Kit {
+        params { n: Int = 0; brush: Brush = Brush { }; }
+    }
+
+    locus Holder {
+        params { n: Int = 0; s: Swatch = make_swatch(); }
+    }
+
+    fn make_swatch() -> Swatch { return Swatch { shade: 2 }; }
+
+    fn paint(n: Int, s: Swatch = Swatch { shade: 5 }) -> Int { return n + s.shade; }
+
+    locus TwoBuilder {
+        params { n: Int = 0; }
+        fn go() { let t = Two { a: Wrap { s: Swatch { } } }; self.n = 1; }
+    }
+
+    locus Maker {
+        params { n: Int = 0; }
+        fn go() { let h = Holder { }; self.n = 1; }
+    }
+
+    locus SuppliedMaker {
+        params { n: Int = 0; }
+        fn go() { let h = Holder { s: Swatch { } }; self.n = 1; }
+    }
+
+    locus Painter {
+        params { n: Int = 0; }
+        fn go() { self.n = paint(1); }
+    }
+
+    locus SuppliedPainter {
+        params { n: Int = 0; }
+        fn go() { self.n = paint(1, Swatch { }); }
+    }
+
+    group two_builder = { TwoBuilder };
+    group kit = { Kit };
+    group maker = { Maker };
+    group supplied_maker = { SuppliedMaker };
+    group painter = { Painter };
+    group supplied_painter = { SuppliedPainter };
+
+    main locus App {
+        params {
+            t: TwoBuilder = TwoBuilder { };
+            m: Maker = Maker { };
+            s: SuppliedMaker = SuppliedMaker { };
+            p: Painter = Painter { };
+            q: SuppliedPainter = SuppliedPainter { };
+        }
+        claims {
+            template_holds: forbid builds(supplied_painter, Swatch { shade });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn every_default_a_build_or_a_call_evaluates_is_walked_and_no_other() {
+    let ds = diags(&EVALUATED_DEFAULTS.replace(
+        "template_holds: forbid builds(supplied_painter, Swatch { shade });",
+        "two: forbid builds(two_builder, Swatch { shade });
+         nested: forbid builds(kit, Swatch { shade });
+         helper: forbid builds(maker, Swatch { shade });
+         helper_supplied: forbid builds(supplied_maker, Swatch { shade });
+         arg_default: forbid builds(painter, Swatch { shade });
+         arg_supplied: forbid builds(supplied_painter, Swatch { shade });",
+    ));
+    // `b`'s default still leaves `Wrap`'s default to run.
+    let m = ds.iter().find(|m| m.contains("claim `two` violated")).unwrap_or_else(|| panic!("the other param's default still runs: {:?}", ds));
+    assert!(m.contains("`Two` builds `Swatch` setting `shade`"), "{m}");
+    // A group locus's default builds a locus whose default sets the field.
+    let m = ds.iter().find(|m| m.contains("claim `nested` violated")).unwrap_or_else(|| panic!("a group locus's builds are followed: {:?}", ds));
+    assert!(m.contains("`Brush` builds `Swatch` setting `shade` (reached from `kit`: Kit builds `Brush { }`)"), "{m}");
+    // A helper a default calls.
+    let m = ds.iter().find(|m| m.contains("claim `helper` violated")).unwrap_or_else(|| panic!("a helper a default calls is walked: {:?}", ds));
+    assert!(m.contains("`make_swatch` builds `Swatch` setting `shade` (reached from `maker`: Maker::go builds `Holder { }` → make_swatch)"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("helper_supplied")), "a supplied param's default calls nothing: {:?}", ds);
+    // An argument default runs at the call that leaves it out, by the caller.
+    let m = ds.iter().find(|m| m.contains("claim `arg_default` violated")).unwrap_or_else(|| panic!("an omitted argument's default runs: {:?}", ds));
+    assert!(m.contains("`Painter::go` builds `Swatch` setting `shade`"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("arg_supplied")), "a supplied argument's default never runs: {:?}", ds);
 }

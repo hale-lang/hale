@@ -61,7 +61,7 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// Schema 4 (LN3, F.69 set algebra): the `groupDefs` table and the
 /// `groups_defined` theorem. Schema 5 (LN3, GH #2227): the `listens` table
 /// and the `requireListens` claim. Schema 6 (LN3, GH #2224): the `builds`,
-/// `locusBuilds` and `hooks` tables, the manifest's `types` and `fields`
+/// `locusBuilds` and `runs` tables, the manifest's `types` and `fields`
 /// tables, and the `forbidBuilds` claim.
 pub(crate) const PACKAGE_SCHEMA: u32 = 6;
 
@@ -168,12 +168,14 @@ struct Projection {
     /// indices in `field_names`, the param whose default holds it) — as
     /// `HaleCore.BuildRow` states it
     builds: Vec<(bool, usize, Option<usize>, bool, Vec<usize>, Option<usize>)>,
-    /// (fn, locus, supplied fields) for every program locus evaluating a
-    /// function's body builds, directly or through the defaults a build
-    /// evaluates
-    locus_builds: Vec<(usize, usize, Vec<usize>)>,
-    /// (locus, hook fn) for every built locus: the hooks building it runs
-    hooks: Vec<(usize, usize)>,
+    /// (source is a function, source index, locus, supplied fields) for
+    /// every program locus evaluating an owner's code builds, directly or
+    /// through the defaults a build evaluates
+    locus_builds: Vec<(bool, usize, usize, Vec<usize>)>,
+    /// (source is a function, source index, fn, param) for everything
+    /// evaluating an owner runs beyond its call edges: a built locus's
+    /// hooks, a function an evaluated default calls
+    runs: Vec<(bool, usize, usize, Option<usize>)>,
     /// the package's type table: every resolved type a construction row
     /// builds, by canonical name, with its display spelling
     type_names: Vec<(String, String)>,
@@ -495,6 +497,7 @@ impl Projection {
         let mut type_names: Vec<(String, String)> = r
             .builds
             .iter()
+            .filter(|b| b.how != hale_model::BuildKind::Call)
             .filter_map(|b| match &b.ty {
                 hale_model::BuiltType::Known { name, display, .. } => Some((name.clone(), display.clone())),
                 hale_model::BuiltType::Unknown(_) => None,
@@ -523,12 +526,19 @@ impl Projection {
                 _ => None,
             }
         };
+        let owner_of = |o: EntityRef| -> Option<(bool, usize)> {
+            match o {
+                EntityRef::Function(f) => Some((true, f.index())),
+                EntityRef::LocusDecl(l) => Some((false, l.index())),
+                _ => None,
+            }
+        };
         for b in &r.builds {
-            let (is_fn, owner) = match b.owner {
-                EntityRef::Function(f) => (true, f.index()),
-                EntityRef::LocusDecl(l) => (false, l.index()),
-                _ => continue,
-            };
+            // A call row is a step of the walk (`runs`), not a construction.
+            if b.how == hale_model::BuildKind::Call {
+                continue;
+            }
+            let Some((is_fn, owner)) = owner_of(b.owner) else { continue };
             let (ty, interior) = match &b.ty {
                 hale_model::BuiltType::Known { name, opaque, .. } => (type_id(name), *opaque),
                 hale_model::BuiltType::Unknown(_) => (None, false),
@@ -538,13 +548,14 @@ impl Projection {
         }
         builds.sort_unstable();
         builds.dedup();
-        // The loci each function builds, transitively through the defaults a
-        // build evaluates (`judge_forbid_builds`'s `built_by`, every locus
-        // included: a group's own locus is read whole there, and stating it
-        // here too only adds rows the claim checks).
-        let mut locus_builds: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+        // The loci each owner's code builds, transitively through the defaults
+        // a build evaluates (`judge_forbid_builds`'s `built_from`), and what
+        // evaluating each owner runs: the hooks of every locus built, the
+        // functions an evaluated default calls.
+        let fn_index: BTreeMap<&str, usize> = e.functions.iter().enumerate().map(|(i, f)| (f.name.as_str(), i)).collect();
+        let mut locus_builds: Vec<(bool, usize, usize, Vec<usize>)> = Vec::new();
         for b in &r.builds {
-            let (EntityRef::Function(f), Some(l0)) = (b.owner, built_locus(b)) else { continue };
+            let (Some((is_fn, src)), Some(l0)) = (owner_of(b.owner), built_locus(b)) else { continue };
             let mut queue: Vec<(usize, Vec<String>)> = vec![(l0, b.fields.clone())];
             let mut seen: Vec<(usize, Vec<String>)> = Vec::new();
             while let Some((l, supplied)) = queue.pop() {
@@ -560,21 +571,25 @@ impl Projection {
                     }
                 }
                 let ids: Vec<usize> = supplied.iter().filter_map(|n| field_id(n)).collect();
-                locus_builds.push((f.index(), l, ids));
+                locus_builds.push((is_fn, src, l, ids));
                 seen.push((l, supplied));
             }
         }
         locus_builds.sort_unstable();
         locus_builds.dedup();
-        let built: BTreeSet<usize> = locus_builds.iter().map(|(_, l, _)| *l).collect();
-        let mut hooks: Vec<(usize, usize)> = r
+        let built: BTreeSet<usize> = locus_builds.iter().map(|(_, _, l, _)| *l).collect();
+        let mut runs: Vec<(bool, usize, usize, Option<usize>)> = r
             .member_of
             .iter()
             .filter(|mo| built.contains(&mo.locus.index()) && hale_types::builds::is_hook_a_build_runs(&e.functions[mo.function.index()].name))
-            .map(|mo| (mo.locus.index(), mo.function.index()))
+            .map(|mo| (false, mo.locus.index(), mo.function.index(), None))
             .collect();
-        hooks.sort_unstable();
-        hooks.dedup();
+        for b in r.builds.iter().filter(|b| b.how == hale_model::BuildKind::Call) {
+            let (Some((is_fn, src)), Some(f)) = (owner_of(b.owner), b.ty.name().and_then(|n| fn_index.get(n).copied())) else { continue };
+            runs.push((is_fn, src, f, b.default_of.as_deref().and_then(field_id)));
+        }
+        runs.sort_unstable();
+        runs.dedup();
         // fn → phase, the `during` filter's relation.
         let mut phase_of: Vec<(usize, usize)> = r.phase_of.iter().map(|po| (po.function.index(), po.phase.index())).collect();
         phase_of.sort_unstable();
@@ -1030,7 +1045,7 @@ impl Projection {
             listens,
             builds,
             locus_builds,
-            hooks,
+            runs,
             type_names,
             field_names,
             std_types,
@@ -1725,14 +1740,29 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
             let Some(field_ix) = fields.iter().map(|f| p.field_names.binary_search(f).ok()).collect::<Option<Vec<usize>>>() else {
                 return Err(format!("a field of `{}` has no entry in the field table", ty.name.display));
             };
-            let roots = p.group_fns(g).to_vec();
-            let succ = |a: usize| -> Vec<usize> {
-                let mut out: Vec<usize> = p.edges.iter().filter(|(k, s, _, _)| *k == EdgeKind::Calls && *s == a).map(|(_, _, d, _)| *d).collect();
-                for (f, l, _) in &p.locus_builds {
-                    if *f == a {
-                        out.extend(p.hooks.iter().filter(|(hl, _)| hl == l).map(|(_, h)| *h));
+            // `HaleCore.Model.runTargets`: what evaluating an owner runs.
+            let run_targets = |is_fn: bool, o: usize| -> Vec<usize> {
+                let mut out: Vec<usize> = p.runs.iter().filter(|(rf, rs, _, _)| *rf == is_fn && *rs == o).map(|(_, _, f, _)| *f).collect();
+                for (bf, bs, l, supplied) in &p.locus_builds {
+                    if *bf == is_fn && *bs == o {
+                        out.extend(
+                            p.runs
+                                .iter()
+                                .filter(|(rf, rs, _, param)| !*rf && rs == l && !param.is_some_and(|q| supplied.contains(&q)))
+                                .map(|(_, _, f, _)| *f),
+                        );
                     }
                 }
+                out
+            };
+            // `HaleCore.Model.buildRoots`.
+            let mut roots = p.group_fns(g).to_vec();
+            for l in p.group_loci(g) {
+                roots.extend(run_targets(false, *l));
+            }
+            let succ = |a: usize| -> Vec<usize> {
+                let mut out: Vec<usize> = p.edges.iter().filter(|(k, s, _, _)| *k == EdgeKind::Calls && *s == a).map(|(_, _, d, _)| *d).collect();
+                out.extend(run_targets(true, a));
                 out
             };
             let mut closure: Vec<usize> = roots.clone();
@@ -1757,21 +1787,18 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
                 }
                 None
             };
+            let refused = |who: String| format!("the projection finds a construction in `{}` the law forbids, which the judgment did not", who);
+            let built_clean = |is_fn: bool, o: usize| -> Option<String> {
+                p.locus_builds.iter().filter(|(bf, bs, _, _)| *bf == is_fn && *bs == o).find_map(|(_, _, l, supplied)| clean(false, *l, supplied))
+            };
             for l in p.group_loci(g) {
-                if let Some(who) = clean(false, *l, &[]) {
-                    return Err(format!("the projection finds a construction in `{}` the law forbids, which the judgment did not", who));
+                if let Some(who) = clean(false, *l, &[]).or_else(|| built_clean(false, *l)) {
+                    return Err(refused(who));
                 }
             }
             for f in &closure {
-                if let Some(who) = clean(true, *f, &[]) {
-                    return Err(format!("the projection finds a construction in `{}` the law forbids, which the judgment did not", who));
-                }
-                for (bf, l, supplied) in &p.locus_builds {
-                    if bf == f {
-                        if let Some(who) = clean(false, *l, supplied) {
-                            return Err(format!("the projection finds a construction in `{}` the law forbids, which the judgment did not", who));
-                        }
-                    }
+                if let Some(who) = clean(true, *f, &[]).or_else(|| built_clean(true, *f)) {
+                    return Err(refused(who));
                 }
             }
             Ok(Lowered::ForbidBuilds { g, ty: ty_ix, fields: field_ix, closure, whole: Slice::Whole })
@@ -2326,11 +2353,24 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         };
         format!("⟨{}, {}, {}, {}, {}⟩, -- {} sets [{}] of {}{}{}", who, opt(*ty), interior, lean_list(fields), opt(*param), who_display, names.join(", "), ty_display, if *interior { " (an interior)" } else { "" }, in_default)
     }).collect()));
-    tables.push(("locusBuilds", "LocusBuild", p.locus_builds.iter().map(|(f, l, supplied)| {
-        format!("⟨{}, {}, {}⟩, -- L_fn_{} ({}) builds L_locus_{} ({})", f, l, lean_list(supplied), f, p.fn_display[*f], l, p.locus_display[*l])
+    let owner_text = |is_fn: bool, o: usize| -> (String, String) {
+        if is_fn {
+            (format!(".fn {}", o), format!("L_fn_{} ({})", o, p.fn_display[o]))
+        } else {
+            (format!(".locus {}", o), format!("L_locus_{} ({})", o, p.locus_display[o]))
+        }
+    };
+    tables.push(("locusBuilds", "LocusBuild", p.locus_builds.iter().map(|(is_fn, src, l, supplied)| {
+        let (src_lean, src_text) = owner_text(*is_fn, *src);
+        format!("⟨{}, {}, {}⟩, -- {} builds L_locus_{} ({})", src_lean, l, lean_list(supplied), src_text, l, p.locus_display[*l])
     }).collect()));
-    tables.push(("hooks", "HookRow", p.hooks.iter().map(|(l, f)| {
-        format!("⟨{}, {}⟩, -- building L_locus_{} ({}) runs L_fn_{} ({})", l, f, l, p.locus_display[*l], f, p.fn_display[*f])
+    tables.push(("runs", "RunRow", p.runs.iter().map(|(is_fn, src, f, param)| {
+        let (src_lean, src_text) = owner_text(*is_fn, *src);
+        let in_default = match param {
+            Some(q) => format!(" in the default of `{}`", p.field_names[*q]),
+            None => String::new(),
+        };
+        format!("⟨{}, {}, {}⟩, -- {} runs L_fn_{} ({}){}", src_lean, f, opt(*param), src_text, f, p.fn_display[*f], in_default)
     }).collect()));
     tables.push(("stdTypes", "TypeName", p.std_types.iter().map(|t| format!("{}, -- {}", t, p.type_names[*t].1)).collect()));
     tables.push(("phaseOf", "PhaseRow", p.phase_of.iter().map(|(f, ph)| {

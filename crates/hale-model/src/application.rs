@@ -2141,7 +2141,7 @@ impl ApplicationModel {
         }
         check_sorted_keys(
             "builds",
-            r.builds.iter().map(|x| (x.owner, x.provenance, x.how)),
+            r.builds.iter().map(|x| (x.owner, x.provenance, x.how, x.default_of.clone())),
         )?;
         for (i, x) in r.builds.iter().enumerate() {
             // A construction site is owned by a function or a locus

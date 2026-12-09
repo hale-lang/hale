@@ -60,17 +60,24 @@ def builds_0 : List BuildRow := [
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨7, 0, []⟩, -- L_fn_7 (main) builds L_locus_0 (Archive)
-  ⟨7, 1, []⟩, -- L_fn_7 (main) builds L_locus_1 (Auditor)
-  ⟨7, 2, []⟩, -- L_fn_7 (main) builds L_locus_2 (Gateway)
-  ⟨7, 3, []⟩, -- L_fn_7 (main) builds L_locus_3 (Ledger)
-  ⟨7, 4, []⟩, -- L_fn_7 (main) builds L_locus_4 (Shard)
-  ⟨7, 5, []⟩, -- L_fn_7 (main) builds L_locus_5 (Shop)
-  ⟨7, 6, []⟩, -- L_fn_7 (main) builds L_locus_6 (Treasury)
+  ⟨.locus 1, 6, []⟩, -- L_locus_1 (Auditor) builds L_locus_6 (Treasury)
+  ⟨.locus 5, 0, []⟩, -- L_locus_5 (Shop) builds L_locus_0 (Archive)
+  ⟨.locus 5, 1, []⟩, -- L_locus_5 (Shop) builds L_locus_1 (Auditor)
+  ⟨.locus 5, 2, []⟩, -- L_locus_5 (Shop) builds L_locus_2 (Gateway)
+  ⟨.locus 5, 3, []⟩, -- L_locus_5 (Shop) builds L_locus_3 (Ledger)
+  ⟨.locus 5, 4, []⟩, -- L_locus_5 (Shop) builds L_locus_4 (Shard)
+  ⟨.locus 5, 6, []⟩, -- L_locus_5 (Shop) builds L_locus_6 (Treasury)
+  ⟨.fn 7, 0, []⟩, -- L_fn_7 (main) builds L_locus_0 (Archive)
+  ⟨.fn 7, 1, []⟩, -- L_fn_7 (main) builds L_locus_1 (Auditor)
+  ⟨.fn 7, 2, []⟩, -- L_fn_7 (main) builds L_locus_2 (Gateway)
+  ⟨.fn 7, 3, []⟩, -- L_fn_7 (main) builds L_locus_3 (Ledger)
+  ⟨.fn 7, 4, []⟩, -- L_fn_7 (main) builds L_locus_4 (Shard)
+  ⟨.fn 7, 5, []⟩, -- L_fn_7 (main) builds L_locus_5 (Shop)
+  ⟨.fn 7, 6, []⟩, -- L_fn_7 (main) builds L_locus_6 (Treasury)
 ]
 
-def hooks_0 : List HookRow := [
-  ⟨5, 5⟩, -- building L_locus_5 (Shop) runs L_fn_5 (Shop::run)
+def runs_0 : List RunRow := [
+  ⟨.locus 5, 5, none⟩, -- L_locus_5 (Shop) runs L_fn_5 (Shop::run)
 ]
 
 def phaseOf_0 : List PhaseRow := [
@@ -134,7 +141,7 @@ def model : Model := {
   listens := [],
   builds := builds_0,
   locusBuilds := locusBuilds_0,
-  hooks := hooks_0,
+  runs := runs_0,
   stdTypes := [],
   phaseOf := phaseOf_0,
   labels := [],

@@ -6669,6 +6669,14 @@ pub fn judge_forbid_builds(
     let fn_disp = |f: FunctionId| e.functions[f.index()].display.clone();
     let locus_disp = |l: u32| e.loci[l as usize].display.clone();
     let group_decl_names: Vec<&str> = e.groups.iter().map(|g| g.display.as_str()).collect();
+    let fn_by_name: BTreeMap<&str, FunctionId> = e.functions.iter().enumerate().map(|(i, f)| (f.name.as_str(), FunctionId(i as u32))).collect();
+    // The functions an evaluated default runs: the call rows among `rows`.
+    let runs = |rows: &[&hale_model::Builds]| -> Vec<FunctionId> {
+        rows.iter()
+            .filter(|b| b.how == hale_model::BuildKind::Call)
+            .filter_map(|b| b.ty.name().and_then(|n| fn_by_name.get(n).copied()))
+            .collect()
+    };
 
     let mut out = Vec::new();
     for row in &table.rows {
@@ -6770,21 +6778,17 @@ pub fn judge_forbid_builds(
                 _ => None,
             }
         };
-        // The loci evaluating a fn's body builds: the loci of its literals,
-        // each with the params the literal supplies, and transitively the
-        // loci the defaults they evaluate build — with the chain of loci the
-        // walk took. A locus of the group is the group's own, read whole.
-        let built_by = |f: FunctionId| -> Vec<(u32, Vec<String>, Vec<u32>)> {
+        // The rows an owner holds, whole.
+        let whole = |o: EntityRef| -> Vec<&hale_model::Builds> { rows_of.get(&o).map(|v| v.to_vec()).unwrap_or_default() };
+        // The loci evaluating `rows` builds: the loci of their literals, each
+        // with the params the literal supplies, and transitively the loci the
+        // defaults they evaluate build — with the chain of loci the walk took.
+        let built_from = |rows: &[&hale_model::Builds]| -> Vec<(u32, Vec<String>, Vec<u32>)> {
             let mut out: Vec<(u32, Vec<String>, Vec<u32>)> = Vec::new();
-            let mut queue: Vec<(u32, Vec<String>, Vec<u32>)> = rows_of
-                .get(&EntityRef::Function(f))
-                .map(|v| v.as_slice())
-                .unwrap_or(&[])
-                .iter()
-                .filter_map(|b| built_locus(b).map(|l| (l, b.fields.clone(), vec![l])))
-                .collect();
+            let mut queue: Vec<(u32, Vec<String>, Vec<u32>)> =
+                rows.iter().filter_map(|b| built_locus(b).map(|l| (l, b.fields.clone(), vec![l]))).collect();
             while let Some((l, supplied, chain)) = queue.pop() {
-                if group_loci.contains(&l) || out.iter().any(|(ol, os, _)| *ol == l && *os == supplied) {
+                if out.iter().any(|(ol, os, _)| *ol == l && *os == supplied) {
                     continue;
                 }
                 for b in evaluated(l, &supplied) {
@@ -6797,6 +6801,21 @@ pub fn judge_forbid_builds(
                 out.push((l, supplied, chain));
             }
             out.sort();
+            out
+        };
+        let built_by = |f: FunctionId| built_from(&whole(EntityRef::Function(f)));
+        // What building each of `built` runs: its hooks, and the functions
+        // the defaults it evaluates call.
+        let runs_of_builds = |built: &[(u32, Vec<String>, Vec<u32>)]| -> Vec<(FunctionId, u32)> {
+            let mut out: Vec<(FunctionId, u32)> = Vec::new();
+            for (l, supplied, _) in built {
+                for h in hooks_of.get(l).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    out.push((*h, *l));
+                }
+                for g in runs(&evaluated(*l, supplied)) {
+                    out.push((g, *l));
+                }
+            }
             out
         };
         let named = |set: &[String]| -> Vec<String> { set.iter().filter(|f| fields.contains(f)).cloned().collect() };
@@ -6836,8 +6855,17 @@ pub fn judge_forbid_builds(
             owner_has(&EntityRef::Function(f), k)
                 || built_by(f).iter().any(|(l, supplied, _)| evaluated(*l, supplied).iter().any(|b| kind_of(b) == Some(k)))
         };
+        // The walk's roots: the group's functions, and what the group's own
+        // loci run when built — the functions their defaults call, the hooks
+        // and the calls of every locus those defaults build.
+        let mut all_roots: BTreeSet<FunctionId> = roots.clone();
+        for l in &group_loci {
+            let own = whole(EntityRef::LocusDecl(hale_model::LocusDeclId(*l)));
+            all_roots.extend(runs(&own));
+            all_roots.extend(runs_of_builds(&built_from(&own)).into_iter().map(|(g, _)| g));
+        }
         let ordered_roots: Vec<FunctionId> = {
-            let mut v: Vec<FunctionId> = roots.iter().copied().collect();
+            let mut v: Vec<FunctionId> = all_roots.iter().copied().collect();
             v.sort_by_key(|f| {
                 let raw = &e.functions[f.index()].name;
                 match raw.rsplit_once("::") {
@@ -6858,10 +6886,12 @@ pub fn judge_forbid_builds(
                         }
                         edges.push((*to, BuildStep::Call));
                     }
-                    for (l, _, _) in built_by(*f) {
-                        for h in hooks_of.get(&l).map(|v| v.as_slice()).unwrap_or(&[]) {
-                            edges.push((*h, BuildStep::Build(l)));
-                        }
+                    // The functions the defaults this body evaluates call.
+                    for g in runs(&whole(EntityRef::Function(*f))) {
+                        edges.push((g, BuildStep::Call));
+                    }
+                    for (g, l) in runs_of_builds(&built_by(*f)) {
+                        edges.push((g, BuildStep::Build(l)));
                     }
                     match hole_of.get(f) {
                         Some((_, what)) => model_graph::Visit::partial(edges, what.clone()),
@@ -6932,9 +6962,8 @@ pub fn judge_forbid_builds(
         };
         // A fn's own rows, and the rows of the loci it builds.
         let describe_fn = |parent: &BTreeMap<FunctionId, (FunctionId, BuildStep)>, f: FunctionId, k: Kind, out: &mut Vec<(String, Span)>| {
-            let via = if roots.contains(&f) { String::new() } else { format!(" (reached from `{}`: {})", group.name.display, path_to(parent, f)) };
-            let own: Vec<&hale_model::Builds> = rows_of.get(&EntityRef::Function(f)).map(|v| v.to_vec()).unwrap_or_default();
-            describe(&EntityRef::Function(f), &own, &via, k, out);
+            let via = if all_roots.contains(&f) && !parent.contains_key(&f) { String::new() } else { format!(" (reached from `{}`: {})", group.name.display, path_to(parent, f)) };
+            describe(&EntityRef::Function(f), &whole(EntityRef::Function(f)), &via, k, out);
             for (l, supplied, chain) in built_by(f) {
                 let builds = chain.iter().map(|c| format!(" builds `{} {{ }}`", locus_disp(*c))).collect::<String>();
                 let via = format!(" (reached from `{}`: {}{})", group.name.display, path_to(parent, f), builds);
@@ -6944,9 +6973,19 @@ pub fn judge_forbid_builds(
         let mut outside_rows: Vec<(String, Span)> = Vec::new();
         let mut unknown: Vec<(String, Span)> = Vec::new();
         // The group's own loci first: their rows need no walk.
-        let whole = |l: u32| -> Vec<&hale_model::Builds> { rows_of.get(&EntityRef::LocusDecl(hale_model::LocusDeclId(l))).map(|v| v.to_vec()).unwrap_or_default() };
+        // A group locus's rows, whole, and the rows of every locus they
+        // build, as building them evaluates them.
+        let describe_locus = |l: u32, k: Kind, out: &mut Vec<(String, Span)>| {
+            let own = whole(EntityRef::LocusDecl(hale_model::LocusDeclId(l)));
+            describe(&EntityRef::LocusDecl(hale_model::LocusDeclId(l)), &own, "", k, out);
+            for (m, supplied, chain) in built_from(&own) {
+                let builds = chain.iter().map(|c| format!(" builds `{} {{ }}`", locus_disp(*c))).collect::<String>();
+                let via = format!(" (reached from `{}`: {}{})", group.name.display, locus_disp(l), builds);
+                describe(&EntityRef::LocusDecl(hale_model::LocusDeclId(m)), &evaluated(m, &supplied), &via, k, out);
+            }
+        };
         for l in &group_loci {
-            describe(&EntityRef::LocusDecl(hale_model::LocusDeclId(*l)), &whole(*l), "", Kind::Violation, &mut outside_rows);
+            describe_locus(*l, Kind::Violation, &mut outside_rows);
         }
         // Then the first function the walk finds a witness in, with the
         // path it took there.
@@ -6957,7 +6996,7 @@ pub fn judge_forbid_builds(
         }
         if outside_rows.is_empty() {
             for l in &group_loci {
-                describe(&EntityRef::LocusDecl(hale_model::LocusDeclId(*l)), &whole(*l), "", Kind::Unknown, &mut unknown);
+                describe_locus(*l, Kind::Unknown, &mut unknown);
             }
             match walk(Kind::Unknown) {
                 model_graph::Search::Found { hit, parent } => describe_fn(&parent, hit, Kind::Unknown, &mut unknown),

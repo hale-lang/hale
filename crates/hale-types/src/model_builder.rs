@@ -2720,9 +2720,12 @@ pub fn derive_application_model_over(
             let pid = intern_span(&mut records, site.span);
             rows.push(hale_model::Builds { owner, ty: site.ty, fields: site.fields, how: site.how, default_of: site.default_of, provenance: pid });
         }
-        rows.sort_by(|a, b| (a.owner, a.provenance, a.how).cmp(&(b.owner, b.provenance, b.how)));
+        // `default_of` is part of the key: two params whose defaults leave
+        // one record default hold its rows each, so supplying one keeps
+        // the other's.
+        rows.sort_by(|a, b| (a.owner, a.provenance, a.how, &a.default_of).cmp(&(b.owner, b.provenance, b.how, &b.default_of)));
         rows.dedup_by(|later, first| {
-            if later.owner == first.owner && later.provenance == first.provenance && later.how == first.how {
+            if later.owner == first.owner && later.provenance == first.provenance && later.how == first.how && later.default_of == first.default_of {
                 let mut fields = std::mem::take(&mut first.fields);
                 fields.append(&mut later.fields);
                 fields.sort();

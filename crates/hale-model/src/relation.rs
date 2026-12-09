@@ -182,6 +182,13 @@ pub enum BuildKind {
     /// An assignment after construction, `x.f = …`, through a receiver
     /// the walk typed as `T`.
     Assign,
+    /// A call an evaluated default makes (a locus param's default, or a
+    /// default a literal or a call leaves, evaluated by its builder or its
+    /// caller), which no call row of a function states: `ty` is the
+    /// function called (`Known` by its raw name) or `Unknown` with why the
+    /// walk cannot follow it, and `fields` is empty. The construction walk
+    /// steps into the function.
+    Call,
 }
 
 impl BuildKind {
@@ -190,6 +197,7 @@ impl BuildKind {
         match self {
             BuildKind::Literal => "builds",
             BuildKind::Assign => "assigns",
+            BuildKind::Call => "calls",
         }
     }
 }

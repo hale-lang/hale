@@ -40,14 +40,17 @@ def builds_0 : List BuildRow := [
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨5, 0, []⟩, -- L_fn_5 (main) builds L_locus_0 (Annotations)
-  ⟨5, 1, []⟩, -- L_fn_5 (main) builds L_locus_1 (Archive)
-  ⟨5, 2, []⟩, -- L_fn_5 (main) builds L_locus_2 (Planner)
-  ⟨5, 3, []⟩, -- L_fn_5 (main) builds L_locus_3 (Worker)
+  ⟨.locus 0, 1, []⟩, -- L_locus_0 (Annotations) builds L_locus_1 (Archive)
+  ⟨.locus 0, 2, []⟩, -- L_locus_0 (Annotations) builds L_locus_2 (Planner)
+  ⟨.locus 0, 3, []⟩, -- L_locus_0 (Annotations) builds L_locus_3 (Worker)
+  ⟨.fn 5, 0, []⟩, -- L_fn_5 (main) builds L_locus_0 (Annotations)
+  ⟨.fn 5, 1, []⟩, -- L_fn_5 (main) builds L_locus_1 (Archive)
+  ⟨.fn 5, 2, []⟩, -- L_fn_5 (main) builds L_locus_2 (Planner)
+  ⟨.fn 5, 3, []⟩, -- L_fn_5 (main) builds L_locus_3 (Worker)
 ]
 
-def hooks_0 : List HookRow := [
-  ⟨0, 0⟩, -- building L_locus_0 (Annotations) runs L_fn_0 (Annotations::run)
+def runs_0 : List RunRow := [
+  ⟨.locus 0, 0, none⟩, -- L_locus_0 (Annotations) runs L_fn_0 (Annotations::run)
 ]
 
 def phaseOf_0 : List PhaseRow := [
@@ -107,7 +110,7 @@ def model : Model := {
   listens := [],
   builds := builds_0,
   locusBuilds := locusBuilds_0,
-  hooks := hooks_0,
+  runs := runs_0,
   stdTypes := [],
   phaseOf := phaseOf_0,
   labels := labels_0,

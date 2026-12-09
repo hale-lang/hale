@@ -48,10 +48,13 @@ def builds_0 : List BuildRow := [
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨3, 0, []⟩, -- L_fn_3 (main) builds L_locus_0 (Audit)
-  ⟨3, 1, []⟩, -- L_fn_3 (main) builds L_locus_1 (Intake)
-  ⟨3, 2, []⟩, -- L_fn_3 (main) builds L_locus_2 (Ledger)
-  ⟨3, 3, []⟩, -- L_fn_3 (main) builds L_locus_3 (Sets)
+  ⟨.locus 3, 0, []⟩, -- L_locus_3 (Sets) builds L_locus_0 (Audit)
+  ⟨.locus 3, 1, []⟩, -- L_locus_3 (Sets) builds L_locus_1 (Intake)
+  ⟨.locus 3, 2, []⟩, -- L_locus_3 (Sets) builds L_locus_2 (Ledger)
+  ⟨.fn 3, 0, []⟩, -- L_fn_3 (main) builds L_locus_0 (Audit)
+  ⟨.fn 3, 1, []⟩, -- L_fn_3 (main) builds L_locus_1 (Intake)
+  ⟨.fn 3, 2, []⟩, -- L_fn_3 (main) builds L_locus_2 (Ledger)
+  ⟨.fn 3, 3, []⟩, -- L_fn_3 (main) builds L_locus_3 (Sets)
 ]
 
 def phaseOf_0 : List PhaseRow := [
@@ -99,7 +102,7 @@ def model : Model := {
   listens := [],
   builds := builds_0,
   locusBuilds := locusBuilds_0,
-  hooks := [],
+  runs := [],
   stdTypes := [],
   phaseOf := phaseOf_0,
   labels := [],

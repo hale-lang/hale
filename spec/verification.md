@@ -601,7 +601,12 @@ The remaining verbs (#382 phases 2–5):
   locus's `params` defaults — the locus's own rows, less the default of
   every param the literal supplies, which never runs — and the hooks
   building it runs (`birth`, `run`, `drain`, `dissolve`), transitively: a
-  locus a default it evaluates builds is built too. A field assignment
+  locus a default it evaluates builds is built too, and a function an
+  evaluated default calls is walked (a call no function's call rows state,
+  so the model records it as a `Call` row of the default's owner). The
+  group's own loci are read whole and followed the same way. An argument
+  default runs at a call that leaves the argument out, by the caller, and
+  is the caller's site; one a call supplies never runs. A field assignment
   builds nothing (it is a set, not a construction); a literal of a
   program record type evaluates the defaults of the fields it leaves out,
   so a literal a default holds is the builder's site. **Fail-closed**: a
@@ -1785,8 +1790,8 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `sealed` | `locus` | the loci declared `@sealed` |
 | `listens` | `⟨owner, loopback⟩` | every `listens` row (F.69, GH #2227): its owner, `.fn f` or `.locus l`, and whether its address is a constant in the loopback class — an address the compiler could not read is stated `false`, so nothing is proved about it |
 | `builds` | `⟨owner, ty, interior, fields, param⟩` | every `builds` row (F.69, GH #2224): its owner, the type it builds by the manifest's `types` table (`none` for one the compiler could not resolve), whether that type is a standard-library locus (an interior), the fields it sets by the manifest's `fields` table, and for a row in a locus param's default that param |
-| `locusBuilds` | `⟨fn, locus, supplied⟩` | every program locus evaluating a function's body builds — a literal in the body, or transitively one in a default such a build evaluates — with the params the literal supplies: the construction walk's step into the locus's evaluated rows and its hooks |
-| `hooks` | `⟨locus, fn⟩` | for each built locus, the hooks building it runs (`birth`, `run`, `drain`, `dissolve`) |
+| `locusBuilds` | `⟨src, locus, supplied⟩` | every program locus evaluating an owner's code builds — a literal in a function's body or a locus's rows, or transitively one in a default such a build evaluates — with the params the literal supplies |
+| `runs` | `⟨src, fn, param⟩` | what evaluating an owner runs beyond its call edges: the hooks building a locus runs (`birth`, `run`, `drain`, `dissolve`), and the functions an evaluated default calls, with the locus param whose default calls it |
 | `stdTypes` | `ty` | the types of the type table that are the standard library's: the ones an interior can build |
 | `phaseOf` | `⟨fn, phase⟩` | `phase_of`: the hook or method phase a function's body belongs to |
 | `labels` | `⟨fn, atoms⟩` | the `labels` rows at a function: the expanded atoms it carries |
@@ -1816,7 +1821,7 @@ says `during`:
 | `noSilentLossGroup g` | `g` has a route, and every route of `g` (a topic a locus of `g` publishes or subscribes, or a function of `g` publishes: `routesOf`) is stated and lossless | — | the routes' rows exist and are lossless. The emitter compares `route_loss::group_routes`'s wire subjects with the stated routes first: a route that is a literal wire subject no topic declares has no row at topic grain, and the row is `not_emitted` rather than proved over the routes that exist |
 | `requireSealed g` | every locus of `g` is in `sealed` | — | the group's loci |
 | `requireListens g cls` | every listener a member of `g` owns (`listensOf`: a `.fn` owner among the group's functions, a `.locus` owner among its loci) is admitted by the class | — | the group's listener rows |
-| `forbidBuilds g ty fields` | every row of a locus of `g` is clean, and for every function `b` the construction walk reaches from a function of `g` (`BReach`: a `calls` edge, or a hook of a locus `b` builds), every row of `b`, and every row a build of `b`'s evaluates (`cleanBuilt`: all but those in the default of a supplied param), is clean — a row is clean when it builds a known type other than `ty` that is not an interior able to build `ty` (`stdTypes`), or sets none of `fields` | `closure S` | `S` holds the roots and is closed under `bstepTargets`; every row of the group's loci, of a member of `S` and of a locus a member builds is clean |
+| `forbidBuilds g ty fields` | every row of a locus of `g`, and every row a build of its evaluates, is clean; and for every function `b` the construction walk reaches from `buildRoots g` (`g`'s functions and what its loci run; `BReach`: a `calls` edge, or `runTargets`: a run row of `b`, or of a locus `b` builds, under the params supplied), every row of `b`, and every row a build of `b`'s evaluates (`cleanBuilt`: all but those in the default of a supplied param), is clean — a row is clean when it builds a known type other than `ty` that is not an interior able to build `ty` (`stdTypes`), or sets none of `fields` | `closure S` | `S` holds the roots and is closed under `bstepTargets`; every row of the group's loci, of a member of `S` and of a locus a member builds is clean |
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
 | `coverSeed s g` | every topic of seed `s` (`seedTopicsOf`) has a subscriber among `g`'s loci | `coverWitness [(topic, locus)]` | each topic's witness is in `g` and subscribes it |

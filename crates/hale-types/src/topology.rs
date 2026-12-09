@@ -908,6 +908,7 @@ pub fn dump_topology_over(
                 let how = match x.how {
                     hale_model::BuildKind::Literal => "literal",
                     hale_model::BuildKind::Assign => "assign",
+                    hale_model::BuildKind::Call => "call",
                 };
                 let at = match vmodel.provenance.records.get(x.provenance.index()) {
                     Some(hale_model::Provenance::Source { source, span }) => vmodel

@@ -45,7 +45,7 @@
 use std::collections::BTreeMap;
 
 use hale_model::{BuildKind, BuiltType};
-use hale_syntax::ast::{Expr, LValueSeg, LocusDecl, LocusMember, Program, Stmt, StructField, TopDecl, TypeDeclBody, TypeExpr};
+use hale_syntax::ast::{Expr, LValueSeg, LocusDecl, LocusMember, Param, Program, Stmt, StructField, TopDecl, TypeDeclBody, TypeExpr};
 use hale_syntax::Span;
 
 use crate::listener_window::{visit_block, visit_expr, Root, Visited};
@@ -85,6 +85,21 @@ struct Walk<'a> {
     /// Every declaration by its raw name, with whether it is the standard
     /// library's.
     decls: BTreeMap<&'a str, Decl<'a>>,
+    /// The program's free functions by raw name, with their params.
+    fns: BTreeMap<&'a str, &'a [Param]>,
+}
+
+/// What a call's callee is, to the walk.
+enum Callee<'a> {
+    /// A function of the program, by raw name (`f`, `Locus::m`), with its
+    /// params.
+    Program(String, &'a [Param]),
+    /// A builtin, a standard-library function, an enum constructor, a
+    /// method of a standard-library or record type: nothing of the
+    /// program's runs.
+    Outside,
+    /// A callee the walk cannot resolve, and why.
+    Unknown(String),
 }
 
 impl<'a> Walk<'a> {
@@ -170,6 +185,110 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// The type of an expression as far as the walk follows types: `self`
+    /// is the enclosing locus, a local its `let`'s annotation or the literal
+    /// it is bound to, a parameter its declared type, a field its declared
+    /// type, a literal its path.
+    fn expr_type(
+        &self,
+        owner: &Owner,
+        e: &Expr,
+        lets: &BTreeMap<SpanKey, (Option<&'a TypeExpr>, &'a Expr)>,
+        params: &BTreeMap<SpanKey, &'a TypeExpr>,
+    ) -> Result<String, String> {
+        match e {
+            Expr::KwSelf(_) => owner_locus(owner).ok_or_else(|| "`self` names no locus here".to_string()),
+            Expr::Ident(id) => self.binding_type(&id.name, id.id, lets, params),
+            Expr::Field { receiver, name, .. } => {
+                let t = self.expr_type(owner, receiver, lets, params)?;
+                self.field_type(&t, &name.name).ok_or_else(|| format!("its field `{}` has a type the walk cannot follow", name.name))
+            }
+            Expr::Struct { path, .. } => {
+                let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+                self.canonical(&segs).ok_or_else(|| "it is a literal of a type the walk cannot resolve".to_string())
+            }
+            _ => Err("it is a value whose type the walk cannot see".to_string()),
+        }
+    }
+
+    /// The type of the local or parameter a use names.
+    fn binding_type(
+        &self,
+        name: &str,
+        id: hale_syntax::ast::NodeId,
+        lets: &BTreeMap<SpanKey, (Option<&'a TypeExpr>, &'a Expr)>,
+        params: &BTreeMap<SpanKey, &'a TypeExpr>,
+    ) -> Result<String, String> {
+        match self.snapshot.declaration_of(id).and_then(|sid| self.snapshot.site(sid)).map(|s| key(s.span)) {
+            Some(sp) => {
+                if let Some((ty, value)) = lets.get(&sp) {
+                    match ty {
+                        Some(t) => self.type_of_expr(t).ok_or_else(|| format!("`{name}` is declared with a type the walk cannot follow fields through")),
+                        None => match value {
+                            Expr::Struct { path, .. } => {
+                                let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+                                self.canonical(&segs).ok_or_else(|| format!("`{name}` is bound to a literal of a type the walk cannot resolve"))
+                            }
+                            _ => Err(format!("`{name}` is a local bound to a value whose type the walk cannot see (write `let {name}: T = …`)")),
+                        },
+                    }
+                } else if let Some(t) = params.get(&sp) {
+                    self.type_of_expr(t).ok_or_else(|| format!("`{name}` is a parameter of a type the walk cannot follow fields through"))
+                } else {
+                    Err(format!("`{name}` is bound by a loop or a pattern, which the walk cannot type"))
+                }
+            }
+            None => Err(format!("`{name}` is no local, parameter or `self` the walk can type")),
+        }
+    }
+
+    /// What a call's callee is: a free function of the program (an
+    /// imported one through the renames), `self.m()` or `x.m()` on a
+    /// receiver the walk types as a program locus, else outside the
+    /// program or unknown.
+    fn callee(
+        &self,
+        owner: &Owner,
+        callee: &Expr,
+        lets: &BTreeMap<SpanKey, (Option<&'a TypeExpr>, &'a Expr)>,
+        params: &BTreeMap<SpanKey, &'a TypeExpr>,
+    ) -> Callee<'a> {
+        match callee {
+            Expr::Ident(id) if self.snapshot.declaration_of(id.id).is_some() => {
+                Callee::Unknown(format!("`{}` is a function value, whose target is not knowable statically", id.name))
+            }
+            Expr::Ident(id) => match self.fns.get(id.name.as_str()) {
+                Some(ps) => Callee::Program(id.name.clone(), ps),
+                None => Callee::Outside,
+            },
+            Expr::Path(qn) => {
+                let segs: Vec<String> = qn.segments.iter().map(|s| s.name.clone()).collect();
+                let mangled = self.renames.iter().find(|(p, _)| *p == segs).map(|(_, m)| m.as_str());
+                match mangled.and_then(|m| self.fns.get_key_value(m)) {
+                    Some((k, ps)) => Callee::Program(k.to_string(), ps),
+                    None => Callee::Outside,
+                }
+            }
+            Expr::Field { receiver, name, .. } => match self.expr_type(owner, receiver, lets, params) {
+                Ok(t) => match self.decls.get(t.as_str()) {
+                    Some(Decl::Locus(l, false)) => {
+                        let m = l.members.iter().find_map(|m| match m {
+                            LocusMember::Fn(f) if f.name.name == name.name => Some(&f.params[..]),
+                            _ => None,
+                        });
+                        match m {
+                            Some(ps) => Callee::Program(format!("{t}::{}", name.name), ps),
+                            None => Callee::Outside,
+                        }
+                    }
+                    _ => Callee::Outside,
+                },
+                Err(why) => Callee::Unknown(format!("the receiver of `.{}()`: {why}", name.name)),
+            },
+            _ => Callee::Unknown("the callee is computed".to_string()),
+        }
+    }
+
     /// The defaults a literal of a record type leaves to the type: the
     /// default expressions of the fields the literal does not set.
     fn omitted_defaults(&self, segs: &[&str], set: &[&str]) -> Vec<&'a Expr> {
@@ -182,6 +301,14 @@ impl<'a> Walk<'a> {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+}
+
+/// The locus an owner belongs to: a locus, or a method's or hook's.
+fn owner_locus(owner: &Owner) -> Option<String> {
+    match owner {
+        Owner::Fn(f) => f.rsplit_once("::").map(|(l, _)| l.to_string()),
+        Owner::Locus(l) => Some(l.clone()),
     }
 }
 
@@ -239,7 +366,19 @@ pub fn build_sites<'a>(
             }
         }
     }
-    let w = Walk { renames, snapshot, decls };
+    // The program's functions a call can reach: its free functions (not
+    // the standard library's appended ones, which are interiors).
+    let mut fns: BTreeMap<&str, &[Param]> = BTreeMap::new();
+    for p in programs {
+        for d in p.items.iter() {
+            if let TopDecl::Fn(f) = d {
+                if !is_stdlib_pos(f.name.span.start.as_usize() as u32) {
+                    fns.insert(f.name.name.as_str(), &f.params[..]);
+                }
+            }
+        }
+    }
+    let w = Walk { renames, snapshot, decls, fns };
     let mut sites: Vec<Site> = Vec::new();
     for p in programs {
         // The `let`s and parameters in scope of this program's roots, by
@@ -261,7 +400,32 @@ pub fn build_sites<'a>(
                 }
             }
         }
+        // A function's argument defaults are evaluated at a call that leaves
+        // the argument out, by the caller: never as the callee's own roots.
+        let mut arg_defaults: Vec<SpanKey> = Vec::new();
+        for d in p.items.iter() {
+            let mut add = |ps: &[Param]| arg_defaults.extend(ps.iter().filter_map(|prm| prm.default.as_ref().map(|e| key(e.span()))));
+            match d {
+                TopDecl::Fn(f) => add(&f.params),
+                TopDecl::Locus(l) => {
+                    for m in &l.members {
+                        match m {
+                            LocusMember::Fn(f) => add(&f.params),
+                            LocusMember::Lifecycle(lc) => add(&lc.params),
+                            LocusMember::Failure(fd) => add(&fd.params),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let mut at = |owner: &Owner, root: Root<'a>| {
+            if let (Owner::Fn(_), Root::Expr(e)) = (owner, &root) {
+                if arg_defaults.contains(&key(e.span())) {
+                    return;
+                }
+            }
             let default_of = match (owner, &root) {
                 (Owner::Locus(l), Root::Expr(e)) => {
                     let k = key(e.span());
@@ -337,6 +501,53 @@ fn walk_root<'a>(
                     }
                     sites.push(Site { owner: owner.clone(), ty, fields, how: BuildKind::Literal, default_of: default_of.clone(), span: *span });
                 }
+                // A call: the functions an evaluated default runs, which no
+                // call row of a function states (a locus's default, or a
+                // default a literal or a call leaves, evaluated here), and
+                // the argument defaults the call leaves out, evaluated here
+                // by this caller.
+                Visited::Expr(Expr::Call { callee, args, span, .. }) => {
+                    let stated = matches!(owner, Owner::Locus(_)) || depth > 0;
+                    match w.callee(owner, callee, lets, params) {
+                        Callee::Program(name, ps) => {
+                            if stated {
+                                let display = w.display(&name);
+                                sites.push(Site {
+                                    owner: owner.clone(),
+                                    ty: BuiltType::Known { name, display, opaque: false },
+                                    fields: Vec::new(),
+                                    how: BuildKind::Call,
+                                    default_of: default_of.clone(),
+                                    span: *span,
+                                });
+                            }
+                            let left: Vec<&'a Expr> = ps.iter().skip(args.len()).filter_map(|prm| prm.default.as_ref()).collect();
+                            if !left.is_empty() && depth >= MAX_DEPTH {
+                                sites.push(Site {
+                                    owner: owner.clone(),
+                                    ty: BuiltType::Unknown("a call whose argument defaults nest deeper than the walk follows".to_string()),
+                                    fields: Vec::new(),
+                                    how: BuildKind::Call,
+                                    default_of: default_of.clone(),
+                                    span: *span,
+                                });
+                            } else {
+                                for d in left {
+                                    queue.push((Root::Expr(d), depth + 1));
+                                }
+                            }
+                        }
+                        Callee::Unknown(why) if stated => sites.push(Site {
+                            owner: owner.clone(),
+                            ty: BuiltType::Unknown(format!("a call the walk cannot follow: {why}")),
+                            fields: Vec::new(),
+                            how: BuildKind::Call,
+                            default_of: default_of.clone(),
+                            span: *span,
+                        }),
+                        Callee::Unknown(_) | Callee::Outside => {}
+                    }
+                }
                 Visited::Stmt(Stmt::Assign { target, span, id, .. }) => {
                     let Some(LValueSeg::Field(field)) = target.tail.last() else { continue };
                     let receiver = &target.tail[..target.tail.len() - 1];
@@ -345,32 +556,9 @@ fn walk_root<'a>(
                     // a local is its `let`'s annotation or the literal
                     // it is bound to; a parameter its declared type.
                     let head_ty: Result<String, String> = if target.head.name == "self" {
-                        match owner {
-                            Owner::Fn(f) => f.rsplit_once("::").map(|(l, _)| l.to_string()).ok_or_else(|| "`self` names no locus here".to_string()),
-                            Owner::Locus(l) => Ok(l.clone()),
-                        }
+                        owner_locus(owner).ok_or_else(|| "`self` names no locus here".to_string())
                     } else {
-                        match w.snapshot.declaration_of(*id).and_then(|sid| w.snapshot.site(sid)).map(|s| key(s.span)) {
-                            Some(sp) => {
-                                if let Some((ty, value)) = lets.get(&sp) {
-                                    match ty {
-                                        Some(t) => w.type_of_expr(t).ok_or_else(|| format!("`{}` is declared with a type the walk cannot follow fields through", target.head.name)),
-                                        None => match value {
-                                            Expr::Struct { path, .. } => {
-                                                let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
-                                                w.canonical(&segs).ok_or_else(|| format!("`{}` is bound to a literal of a type the walk cannot resolve", target.head.name))
-                                            }
-                                            _ => Err(format!("`{}` is a local bound to a value whose type the walk cannot see (write `let {}: T = …`)", target.head.name, target.head.name)),
-                                        },
-                                    }
-                                } else if let Some(t) = params.get(&sp) {
-                                    w.type_of_expr(t).ok_or_else(|| format!("`{}` is a parameter of a type the walk cannot follow fields through", target.head.name))
-                                } else {
-                                    Err(format!("`{}` is bound by a loop or a pattern, which the walk cannot type", target.head.name))
-                                }
-                            }
-                            None => Err(format!("`{}` is no local, parameter or `self` the walk can type", target.head.name)),
-                        }
+                        w.binding_type(&target.head.name, *id, lets, params)
                     };
                     let mut cur = head_ty;
                     for seg in receiver {

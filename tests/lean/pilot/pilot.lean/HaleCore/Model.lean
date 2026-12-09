@@ -237,23 +237,26 @@ structure BuildRow where
   param : Option Field
 deriving DecidableEq, Repr
 
-/-- Evaluating a function's body builds a program locus (F.69, GH #2224),
-with the params the literal supplies: a literal in the body, or —
-transitively — a literal in a default such a build evaluates. Building
-the locus evaluates its rows but the defaults of the supplied params, and
-runs its hooks, so the construction walk steps from the function into
-both. -/
+/-- Evaluating an owner's code builds a program locus (F.69, GH #2224),
+with the params the literal supplies: a literal in a function's body or in
+a locus's rows, or — transitively — a literal in a default such a build
+evaluates. Building the locus evaluates its rows but the defaults of the
+supplied params, and runs what its `runs` rows name. -/
 structure LocusBuild where
-  fn : Fn
+  src : Owner
   locus : Locus
   supplied : List Field
 deriving DecidableEq, Repr
 
-/-- A lifecycle hook building a locus runs: its `birth` and `run` at the
-literal, its `drain` and `dissolve` when it goes. -/
-structure HookRow where
-  locus : Locus
+/-- Evaluating an owner runs a function no call edge states (F.69,
+GH #2224): a lifecycle hook building a locus runs (`birth` and `run` at
+the literal, `drain` and `dissolve` when it goes), or a function a default
+the owner evaluates calls — in a locus param's default (`param`), or in a
+default a function's body leaves to a literal or a call. -/
+structure RunRow where
+  src : Owner
   fn : Fn
+  param : Option Field
 deriving DecidableEq, Repr
 
 /-- The model a package states. -/
@@ -273,10 +276,10 @@ structure Model where
   /-- The construction sites the program's declarations hold (F.69,
   GH #2224). -/
   builds : List BuildRow := []
-  /-- The program loci each function's body builds a literal of. -/
+  /-- The program loci each owner's code builds. -/
   locusBuilds : List LocusBuild := []
-  /-- The hooks building each built locus runs. -/
-  hooks : List HookRow := []
+  /-- What evaluating each owner runs beyond its call edges. -/
+  runs : List RunRow := []
   /-- The types of the type table that are the standard library's: the
   ones an interior (a standard-library locus) can build. -/
   stdTypes : List TypeName := []
@@ -381,14 +384,14 @@ def listensOf (m : Model) (g : Group) : List ListenRow :=
 def buildsOf (m : Model) (o : Owner) : List BuildRow :=
   m.builds.filter (fun r => r.owner == o)
 
-/-- The program loci evaluating a function's body builds, each with the
-params supplied. -/
-def builtOf (m : Model) (f : Fn) : List LocusBuild :=
-  m.locusBuilds.filter (fun r => r.fn == f)
+/-- The program loci evaluating an owner builds, each with the params
+supplied. -/
+def builtFrom (m : Model) (o : Owner) : List LocusBuild :=
+  m.locusBuilds.filter (fun r => r.src == o)
 
-/-- The hooks building a locus runs. -/
-def hooksOf (m : Model) (l : Locus) : List Fn :=
-  (m.hooks.filter (fun r => r.locus == l)).map (·.fn)
+/-- What evaluating an owner runs beyond its call edges. -/
+def runsOf (m : Model) (o : Owner) : List RunRow :=
+  m.runs.filter (fun r => r.src == o)
 
 end Model
 

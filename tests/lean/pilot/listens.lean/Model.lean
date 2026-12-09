@@ -60,17 +60,23 @@ def builds_0 : List BuildRow := [
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨58, 0, []⟩, -- L_fn_58 (main) builds L_locus_0 (Control)
-  ⟨58, 1, []⟩, -- L_fn_58 (main) builds L_locus_1 (Gauge)
-  ⟨58, 2, []⟩, -- L_fn_58 (main) builds L_locus_2 (Hello)
-  ⟨58, 3, []⟩, -- L_fn_58 (main) builds L_locus_3 (Ledger)
-  ⟨58, 4, []⟩, -- L_fn_58 (main) builds L_locus_4 (Listens)
-  ⟨58, 5, []⟩, -- L_fn_58 (main) builds L_locus_5 (NodeApi)
+  ⟨.locus 4, 0, []⟩, -- L_locus_4 (Listens) builds L_locus_0 (Control)
+  ⟨.locus 4, 1, []⟩, -- L_locus_4 (Listens) builds L_locus_1 (Gauge)
+  ⟨.locus 4, 2, []⟩, -- L_locus_4 (Listens) builds L_locus_2 (Hello)
+  ⟨.locus 4, 3, []⟩, -- L_locus_4 (Listens) builds L_locus_3 (Ledger)
+  ⟨.locus 4, 5, []⟩, -- L_locus_4 (Listens) builds L_locus_5 (NodeApi)
+  ⟨.locus 5, 2, []⟩, -- L_locus_5 (NodeApi) builds L_locus_2 (Hello)
+  ⟨.fn 58, 0, []⟩, -- L_fn_58 (main) builds L_locus_0 (Control)
+  ⟨.fn 58, 1, []⟩, -- L_fn_58 (main) builds L_locus_1 (Gauge)
+  ⟨.fn 58, 2, []⟩, -- L_fn_58 (main) builds L_locus_2 (Hello)
+  ⟨.fn 58, 3, []⟩, -- L_fn_58 (main) builds L_locus_3 (Ledger)
+  ⟨.fn 58, 4, []⟩, -- L_fn_58 (main) builds L_locus_4 (Listens)
+  ⟨.fn 58, 5, []⟩, -- L_fn_58 (main) builds L_locus_5 (NodeApi)
 ]
 
-def hooks_0 : List HookRow := [
-  ⟨0, 0⟩, -- building L_locus_0 (Control) runs L_fn_0 (Control::birth)
-  ⟨1, 1⟩, -- building L_locus_1 (Gauge) runs L_fn_1 (Gauge::birth)
+def runs_0 : List RunRow := [
+  ⟨.locus 0, 0, none⟩, -- L_locus_0 (Control) runs L_fn_0 (Control::birth)
+  ⟨.locus 1, 1, none⟩, -- L_locus_1 (Gauge) runs L_fn_1 (Gauge::birth)
 ]
 
 def stdTypes_0 : List TypeName := [
@@ -247,7 +253,7 @@ def model : Model := {
   listens := listens_0,
   builds := builds_0,
   locusBuilds := locusBuilds_0,
-  hooks := hooks_0,
+  runs := runs_0,
   stdTypes := stdTypes_0,
   phaseOf := phaseOf_0,
   labels := [],

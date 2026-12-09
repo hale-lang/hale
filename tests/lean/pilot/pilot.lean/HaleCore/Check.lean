@@ -50,10 +50,10 @@ def closedFrom (m : Model) (v : Via) (avoid : List Fn) (roots S : List Fn) : Boo
   && S.all (fun a => (stepTargets m v avoid a).all (fun b => S.contains b))
 
 /-- The functions one construction-walk step from `a` (F.69, GH #2224):
-its callees, and the hooks of every locus its body builds. -/
+its callees, and what evaluating its body runs. -/
 def bstepTargets (m : Model) (a : Fn) : List Fn :=
   (m.edges.filter (fun e => e.kind == .calls && e.src == a)).map (·.dst)
-  ++ (m.builtOf a).flatMap (fun lb => m.hooksOf lb.locus)
+  ++ m.runTargets (.fn a)
 
 /-- `S` holds every root and is closed under construction-walk steps. -/
 def bclosedFrom (m : Model) (roots S : List Fn) : Bool :=
@@ -115,10 +115,11 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
   | .requireListens g cls, .none =>
       (m.listensOf g).all (fun r => cls.admits r)
   | .forbidBuilds g ty fields, .closure S =>
-      (m.groupLoci g).all (fun l => m.cleanOwner (.locus l) ty fields)
-      && bclosedFrom m (m.groupFns g) S
+      (m.groupLoci g).all (fun l => m.cleanOwner (.locus l) ty fields
+          && (m.builtFrom (.locus l)).all (fun lb => m.cleanBuilt lb ty fields))
+      && bclosedFrom m (m.buildRoots g) S
       && S.all (fun b => m.cleanOwner (.fn b) ty fields
-          && (m.builtOf b).all (fun lb => m.cleanBuilt lb ty fields))
+          && (m.builtFrom (.fn b)).all (fun lb => m.cleanBuilt lb ty fields))
   | .requireAttributed c, .none =>
       m.attribution.all (fun r => !r.classes.contains c || m.userClassed.contains r.fn)
   | .separateDomains a b, .none =>

@@ -41,12 +41,17 @@ def builds_0 : List BuildRow := [
 ]
 
 def locusBuilds_0 : List LocusBuild := [
-  ⟨0, 4, [1]⟩, -- L_fn_0 (HostedFetch::get) builds L_locus_4 (Settings)
-  ⟨33, 0, []⟩, -- L_fn_33 (main) builds L_locus_0 (Builds)
-  ⟨33, 1, []⟩, -- L_fn_33 (main) builds L_locus_1 (HostedFetch)
-  ⟨33, 2, []⟩, -- L_fn_33 (main) builds L_locus_2 (Http)
-  ⟨33, 3, []⟩, -- L_fn_33 (main) builds L_locus_3 (OwnFetch)
-  ⟨33, 5, []⟩, -- L_fn_33 (main) builds L_locus_5 (VaultReader)
+  ⟨.locus 0, 1, []⟩, -- L_locus_0 (Builds) builds L_locus_1 (HostedFetch)
+  ⟨.locus 0, 2, []⟩, -- L_locus_0 (Builds) builds L_locus_2 (Http)
+  ⟨.locus 0, 3, []⟩, -- L_locus_0 (Builds) builds L_locus_3 (OwnFetch)
+  ⟨.locus 0, 5, []⟩, -- L_locus_0 (Builds) builds L_locus_5 (VaultReader)
+  ⟨.locus 1, 2, []⟩, -- L_locus_1 (HostedFetch) builds L_locus_2 (Http)
+  ⟨.fn 0, 4, [1]⟩, -- L_fn_0 (HostedFetch::get) builds L_locus_4 (Settings)
+  ⟨.fn 33, 0, []⟩, -- L_fn_33 (main) builds L_locus_0 (Builds)
+  ⟨.fn 33, 1, []⟩, -- L_fn_33 (main) builds L_locus_1 (HostedFetch)
+  ⟨.fn 33, 2, []⟩, -- L_fn_33 (main) builds L_locus_2 (Http)
+  ⟨.fn 33, 3, []⟩, -- L_fn_33 (main) builds L_locus_3 (OwnFetch)
+  ⟨.fn 33, 5, []⟩, -- L_fn_33 (main) builds L_locus_5 (VaultReader)
 ]
 
 def stdTypes_0 : List TypeName := [
@@ -156,7 +161,7 @@ def model : Model := {
   listens := [],
   builds := builds_0,
   locusBuilds := locusBuilds_0,
-  hooks := [],
+  runs := [],
   stdTypes := stdTypes_0,
   phaseOf := phaseOf_0,
   labels := [],

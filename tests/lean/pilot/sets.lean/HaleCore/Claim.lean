@@ -57,15 +57,33 @@ def BuildRow.evaluatedUnder (r : BuildRow) (supplied : List Field) : Bool :=
   | some p => !supplied.contains p
   | none => true
 
+/-- Whether a run row is evaluated by a build supplying `supplied`. -/
+def RunRow.evaluatedUnder (r : RunRow) (supplied : List Field) : Bool :=
+  match r.param with
+  | some p => !supplied.contains p
+  | none => true
+
 /-- Every row a build of a locus evaluates is clean. -/
 def Model.cleanBuilt (m : Model) (lb : LocusBuild) (ty : TypeName) (fields : List Field) : Bool :=
   (m.buildsOf (.locus lb.locus)).all (fun r => !r.evaluatedUnder lb.supplied || r.clean ty (m.stdTypes.contains ty) fields)
 
-/-- One step of the construction walk: a call from `a` to `b`, or `b` a hook
-of a locus evaluating `a`'s body builds. -/
+/-- What evaluating an owner runs: its run rows, and the run rows every
+build of its evaluates. -/
+def Model.runTargets (m : Model) (o : Owner) : List Fn :=
+  (m.runsOf o).map (·.fn)
+  ++ (m.builtFrom o).flatMap (fun lb =>
+      ((m.runsOf (.locus lb.locus)).filter (fun r => r.evaluatedUnder lb.supplied)).map (·.fn))
+
+/-- The roots of the construction walk for a group: its functions, and what
+its own loci run. -/
+def Model.buildRoots (m : Model) (g : Group) : List Fn :=
+  m.groupFns g ++ (m.groupLoci g).flatMap (fun l => m.runTargets (.locus l))
+
+/-- One step of the construction walk: a call from `a` to `b`, or `b` run
+by evaluating `a`'s body. -/
 def BStep (m : Model) (a b : Fn) : Prop :=
   (∃ e ∈ m.edges, e.kind = .calls ∧ e.src = a ∧ e.dst = b)
-  ∨ (∃ lb ∈ m.builtOf a, b ∈ m.hooksOf lb.locus)
+  ∨ b ∈ m.runTargets (.fn a)
 
 /-- Zero or more construction-walk steps. -/
 inductive BReach (m : Model) : Fn → Fn → Prop where
@@ -302,10 +320,11 @@ def Claim.holds (m : Model) : Claim → Prop
   | .requireListens g cls =>
       ∀ r ∈ m.listensOf g, cls.admits r = true
   | .forbidBuilds g ty fields =>
-      (∀ l ∈ m.groupLoci g, m.cleanOwner (.locus l) ty fields = true)
-      ∧ ∀ a ∈ m.groupFns g, ∀ b, BReach m a b →
+      (∀ l ∈ m.groupLoci g, m.cleanOwner (.locus l) ty fields = true
+          ∧ ∀ lb ∈ m.builtFrom (.locus l), m.cleanBuilt lb ty fields = true)
+      ∧ ∀ a ∈ m.buildRoots g, ∀ b, BReach m a b →
           m.cleanOwner (.fn b) ty fields = true
-          ∧ ∀ lb ∈ m.builtOf b, m.cleanBuilt lb ty fields = true
+          ∧ ∀ lb ∈ m.builtFrom (.fn b), m.cleanBuilt lb ty fields = true
   | .requireAttributed c =>
       ∀ r ∈ m.attribution, c ∈ r.classes → r.fn ∈ m.userClassed
   | .separateDomains a b =>
