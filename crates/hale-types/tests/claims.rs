@@ -2650,3 +2650,67 @@ fn an_argument_default_is_the_checker_s_callee_s_and_a_const_read_is_evaluated()
     let m = ds.iter().find(|m| m.contains("claim `tinted` violated")).unwrap_or_else(|| panic!("a const a default reads is evaluated: {:?}", ds));
     assert!(m.contains("`make_swatch` builds `Swatch` setting `shade` (reached from `tinter`: Tinter::go → make_swatch)"), "{m}");
 }
+
+/// Review of #2350, round 4. A name is a const read when the checker says
+/// so on that evaluation path: an `or` handler's `err` is the error, never
+/// a const of the same spelling. And a method a record field's default
+/// calls on an inferred receiver is the checker's callee there, its
+/// argument defaults expanded, as an annotated receiver's are.
+const CHECKER_READS: &str = r#"
+    type Swatch { shade: Int = 0; }
+    type E { k: Int = 0; }
+
+    const err: Swatch = Swatch { shade: 1 };
+
+    fn risky(n: Int) -> Int fallible(E) { if n > 0 { fail E { k: n }; } return n; }
+
+    locus Handler {
+        params { n: Int = 0; }
+        fn go() { let x = risky(1) or { err.k }; self.n = x; }
+    }
+
+    locus Painter {
+        params { n: Int = 0; }
+        fn choose(k: Int, s: Swatch = Swatch { shade: 8 }) -> Int { return k + s.shade; }
+    }
+
+    fn make_painter() -> Painter { return Painter { }; }
+
+    type Pick { v: Int = make_painter().choose(1); w: Int = 0; }
+
+    locus Easel {
+        params { n: Int = 0; }
+        fn go() { let k = Pick { }; self.n = k.v; }
+    }
+
+    group handler = { Handler };
+    group easel = { Easel };
+
+    main locus App {
+        params { h: Handler = Handler { }; e: Easel = Easel { }; }
+        claims {
+            template_holds: forbid builds(handler, Swatch { shade });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn a_const_read_and_a_callee_are_the_checker_s_on_their_evaluation_path() {
+    let ds = diags(CHECKER_READS);
+    assert!(!ds.iter().any(|m| m.contains("template_holds")), "`err` in a handler is the error, not the const: {:?}", ds);
+    // The same program with the const renamed holds too: the verdict never
+    // depended on the spelling.
+    let ds = diags(&CHECKER_READS.replace("const err: Swatch", "const other: Swatch"));
+    assert!(!ds.iter().any(|m| m.contains("template_holds")), "{:?}", ds);
+    // `Pick { }` evaluates `v`'s default, whose call on a receiver the walk
+    // cannot type by syntax (a call's result) is the checker's
+    // `Painter::choose`, leaving `s`: its default runs, by the builder.
+    let ds = diags(&CHECKER_READS.replace(
+        "template_holds: forbid builds(handler, Swatch { shade });",
+        "picked: forbid builds(easel, Swatch { shade });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `picked` violated")).unwrap_or_else(|| panic!("the checker's callee leaves `s`: {:?}", ds));
+    assert!(m.contains("`Easel::go` builds `Swatch` setting `shade`"), "{m}");
+    assert!(!m.contains("cannot be certified"), "{m}");
+}

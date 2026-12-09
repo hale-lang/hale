@@ -6843,6 +6843,12 @@ row	~.brushes	Brushes	main	inherited
 row	~	Inferred	main	default
 row	~.brushes	Brushes	main	inherited
 
+== crates/hale-types/tests/claims.rs#c4486818
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.e	Easel	main	default
+row	App@literal1.h	Handler	main	default
+
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
 domain	pinned:Out@binding1

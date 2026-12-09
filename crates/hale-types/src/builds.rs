@@ -493,8 +493,12 @@ fn walk_root<'a>(
 ) {
     // Breadth over the root and the defaults its literals leave,
     // each a root of its own, bounded in depth.
-    let mut queue: Vec<(Root<'a>, usize)> = vec![(root, 0)];
-    while let Some((r, depth)) = queue.pop() {
+    // Each root with its depth and the evaluation path the checker typed it
+    // on (`typed_bodies`' `default_evaluation`: the literal or call that
+    // leaves each default, outermost first; empty in a body, a
+    // declaration's own default and a const's initializer).
+    let mut queue: Vec<(Root<'a>, usize, Vec<u32>)> = vec![(root, 0, Vec::new())];
+    while let Some((r, depth, eval_path)) = queue.pop() {
         let mut seen: Vec<Visited<'a>> = Vec::new();
         let mut on = |v: Visited<'a>| seen.push(v);
         match r {
@@ -511,7 +515,7 @@ fn walk_root<'a>(
         }
         for v in &seen {
             match v {
-                Visited::Expr(Expr::Struct { path, inits, span, .. }) => {
+                Visited::Expr(Expr::Struct { path, inits, span, id }) => {
                     let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
                     let mut fields: Vec<String> = inits.iter().map(|i| i.name.name.clone()).collect();
                     fields.sort();
@@ -534,8 +538,10 @@ fn walk_root<'a>(
                             span: *span,
                         });
                     } else {
+                        let mut at = eval_path.clone();
+                        at.push(id.0);
                         for d in defaults {
-                            queue.push((Root::Expr(d), depth + 1));
+                            queue.push((Root::Expr(d), depth + 1, at.clone()));
                         }
                     }
                     sites.push(Site { owner: owner.clone(), ty, fields, how: BuildKind::Literal, default_of: default_of.clone(), span: *span });
@@ -546,22 +552,28 @@ fn walk_root<'a>(
                 // the argument defaults the call leaves out, evaluated here
                 // by this caller.
                 // A const read: its initializer is evaluated here, by this
-                // owner (a local of the same spelling is that local).
-                Visited::Expr(Expr::Ident(id)) if w.snapshot.declaration_of(id.id).is_none() => {
+                // owner. Whether a name reads a const is the checker's on
+                // this evaluation path (an `or` handler's `err`, a local, a
+                // parameter of the same spelling is that binding); a site it
+                // never typed is read by the use resolution and the spelling.
+                Visited::Expr(Expr::Ident(id)) => {
+                    let reads_const = match w.typed.and_then(|t| t.reads_const(id.id, &eval_path)) {
+                        Some(c) => c,
+                        None => w.snapshot.declaration_of(id.id).is_none(),
+                    };
+                    if !reads_const {
+                        continue;
+                    }
                     let local = owner_locus(owner).and_then(|l| w.consts.get(&(Some(l), id.name.clone())));
                     if let Some(value) = local.or_else(|| w.consts.get(&(None, id.name.clone()))) {
-                        if depth < MAX_DEPTH {
-                            queue.push((Root::Expr(value), depth + 1));
-                        }
+                        const_read(owner, &default_of, value, &id.name, id.span, depth, &mut queue, sites);
                     }
                 }
                 Visited::Expr(Expr::Path(qn)) => {
                     let segs: Vec<String> = qn.segments.iter().map(|s| s.name.clone()).collect();
                     let mangled = w.renames.iter().find(|(p, _)| *p == segs).map(|(_, m)| m.clone());
                     if let Some(value) = mangled.and_then(|m| w.consts.get(&(None, m))) {
-                        if depth < MAX_DEPTH {
-                            queue.push((Root::Expr(value), depth + 1));
-                        }
+                        const_read(owner, &default_of, value, &segs.join("::"), qn.span, depth, &mut queue, sites);
                     }
                 }
                 Visited::Expr(Expr::Call { callee, args, span, id }) => {
@@ -571,15 +583,30 @@ fn walk_root<'a>(
                     // however the receiver is written. A call the checker
                     // recorded none for falls back to the walk's own reading
                     // of the callee.
-                    let typed_left: Vec<&'a Expr> = w
-                        .typed
-                        .map(|t| t.omitted_args().at(id.0, None))
-                        .unwrap_or_default()
+                    // On this evaluation path first: the checker's callee and
+                    // the first argument it leaves; else every evaluation's.
+                    let on_path = w.typed.and_then(|t| t.omitted_args().calls_at(id.0, &eval_path));
+                    let omitted: Vec<(u32, usize)> = match on_path {
+                        Some(rows) => rows.iter().filter_map(|r| Some((r.callee?, r.from?))).collect(),
+                        None => w.typed.map(|t| t.omitted_args().at(id.0, None)).unwrap_or_default().iter().map(|o| (o.callee, o.from)).collect(),
+                    };
+                    let typed_left: Vec<&'a Expr> = omitted
                         .iter()
-                        .filter_map(|o| w.fn_ids.get(&o.callee).map(|(_, ps)| (ps, o.from)))
+                        .filter_map(|(c, from)| w.fn_ids.get(c).map(|(_, ps)| (*ps, *from)))
                         .flat_map(|(ps, from)| ps.iter().skip(from).filter_map(|prm| prm.default.as_ref()))
                         .collect();
-                    let resolved = w.callee(owner, callee, lets, params);
+                    // The call's target: the checker's on this path, however
+                    // the receiver is written; else the walk's own reading.
+                    let typed_callees: Vec<String> = on_path
+                        .map(|rows| rows.iter().filter_map(|r| r.callee).filter_map(|c| w.fn_ids.get(&c).map(|(n, _)| n.clone())).collect())
+                        .unwrap_or_default();
+                    let resolved = match typed_callees.first() {
+                        Some(name) => {
+                            let ps = w.fn_ids.values().find(|(n, _)| n == name).map(|(_, ps)| *ps).unwrap_or(&[]);
+                            Callee::Program(name.clone(), ps)
+                        }
+                        None => w.callee(owner, callee, lets, params),
+                    };
                     let syntactic_left: Vec<&'a Expr> = match &resolved {
                         Callee::Program(_, ps) => ps.iter().skip(args.len()).filter_map(|prm| prm.default.as_ref()).collect(),
                         _ => Vec::new(),
@@ -595,8 +622,10 @@ fn walk_root<'a>(
                             span: *span,
                         });
                     } else {
+                        let mut at = eval_path.clone();
+                        at.push(id.0);
                         for d in left {
-                            queue.push((Root::Expr(d), depth + 1));
+                            queue.push((Root::Expr(d), depth + 1, at.clone()));
                         }
                     }
                     match resolved {
@@ -657,6 +686,35 @@ fn walk_root<'a>(
                 _ => {}
             }
         }
+    }
+}
+
+/// A const read at `span`: its initializer is evaluated here, by `owner`,
+/// on no evaluation path (a const is typed where it is declared); past the
+/// depth the walk follows, an unknown row at the read, so a law that needs
+/// what was not examined is uncertified rather than held.
+#[allow(clippy::too_many_arguments)]
+fn const_read<'a>(
+    owner: &Owner,
+    default_of: &Option<String>,
+    value: &'a Expr,
+    name: &str,
+    span: Span,
+    depth: usize,
+    queue: &mut Vec<(Root<'a>, usize, Vec<u32>)>,
+    sites: &mut Vec<Site>,
+) {
+    if depth < MAX_DEPTH {
+        queue.push((Root::Expr(value), depth + 1, Vec::new()));
+    } else {
+        sites.push(Site {
+            owner: owner.clone(),
+            ty: BuiltType::Unknown(format!("the const `{name}`, whose initializer nests deeper than the walk follows ({MAX_DEPTH})")),
+            fields: Vec::new(),
+            how: BuildKind::Literal,
+            default_of: default_of.clone(),
+            span,
+        });
     }
 }
 
@@ -746,6 +804,23 @@ mod tests {
         for h in ["Api::accept", "Api::release", "Api::handle", "birthday", "free"] {
             assert!(!is_hook_a_build_runs(h), "{h}");
         }
+    }
+
+    /// A const read past the depth the walk follows is an unknown row at
+    /// the read, never a silently skipped initializer (review of #2350).
+    #[test]
+    fn a_const_past_the_depth_bound_is_an_unknown_row() {
+        let prog = hale_syntax::parse_source("const X: Int = 1;").expect("parses");
+        let TopDecl::Const(c) = &prog.items[0] else { panic!("a const") };
+        let owner = Owner::Fn("f".to_string());
+        let mut queue = Vec::new();
+        let mut sites = Vec::new();
+        const_read(&owner, &None, &c.value, "X", c.name.span, MAX_DEPTH - 1, &mut queue, &mut sites);
+        assert_eq!((queue.len(), sites.len()), (1, 0), "within the bound the initializer is walked");
+        queue.clear();
+        const_read(&owner, &None, &c.value, "X", c.name.span, MAX_DEPTH, &mut queue, &mut sites);
+        assert!(queue.is_empty());
+        assert!(matches!(&sites[..], [Site { ty: BuiltType::Unknown(w), .. }] if w.contains("the const `X`")), "{sites:?}");
     }
 
     #[test]

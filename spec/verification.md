@@ -610,7 +610,11 @@ The remaining verbs (#382 phases 2–5):
   call resolved to and which arguments it leaves are the checker's
   (`omitted_args`), however the receiver is written. A const an evaluated
   expression reads is evaluated there: its initializer's literals and
-  calls are the reader's. A field assignment
+  calls are the reader's; whether a name reads a const is the checker's
+  too (an `or` handler's `err` is the error), and a const past the depth
+  the walk follows is an unknown row at the read. Each default is read on
+  the evaluation path the checker typed it on, so a call in a record
+  field's default resolves as the checker resolved it there. A field assignment
   builds nothing (it is a set, not a construction); a literal of a
   program record type evaluates the defaults of the fields it leaves out,
   so a literal a default holds is the builder's site. **Fail-closed**: a
