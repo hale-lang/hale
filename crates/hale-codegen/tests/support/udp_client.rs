@@ -63,6 +63,14 @@ impl Udp {
         Udp { s, port }
     }
 
+    /// A client socket on the IPv6 loopback, sending to a hub bound at
+    /// `[::1]:<port>` (GH #2227).
+    pub fn to_v6(port: u16) -> Udp {
+        let s = UdpSocket::bind("[::1]:0").expect("bind a client socket on ::1");
+        s.connect(("::1", port)).expect("connect");
+        Udp { s, port }
+    }
+
     pub fn send(&self, text: &str) {
         self.s.send(text.as_bytes()).expect("send a datagram");
     }

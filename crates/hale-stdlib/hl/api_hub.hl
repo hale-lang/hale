@@ -154,6 +154,9 @@ fn __api_bind_parts(bind: String) -> __ApiBindParts {
     if len(host) >= 2 && std::str::starts_with(host, "[") && std::str::ends_with(host, "]") {
         host = host[1..(len(host) - 1)];
     }
+    // `:9000`, no host: the loopback, as the model reads it (`bind_host`),
+    // never the wildcard an empty host means to a socket
+    if len(host) == 0 { host = "127.0.0.1"; }
     return __ApiBindParts {
         host: host,
         port: std::str::parse_int(bind[(colon + 1)..len(bind)]) or 0,
@@ -1140,7 +1143,10 @@ locus __StdApiUdpEndpoint {
             __std_log_diag("api: udp::Hub could not listen on " + self.bind);
             std::process::exit(2);
         }
-        self.address = host + ":" + to_string(std::io::tcp::__local_port(self.fd));
+        // the address as a client parses one: an IPv6 host in brackets, as
+        // `__tcp_listener_name` writes the ws hub's
+        let shown = if std::str::index_of(host, ":") >= 0 { "[" + host + "]" } else { host };
+        self.address = shown + ":" + to_string(std::io::tcp::__local_port(self.fd));
         // a read that gives up now and then, so the loop sees a stop
         std::io::udp::set_recv_timeout(self.fd, 50ms) or discard;
     }

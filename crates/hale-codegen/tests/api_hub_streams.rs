@@ -380,6 +380,18 @@ fn an_ipv6_loopback_bind_is_read_whole_and_listened_on() {
     assert!(done.status.success(), "{}{}", done.stdout, done.stderr);
 }
 
+/// GH #2227: a bind with no host before its port, `:0`, is the loopback to
+/// the hub as it is to the model's reading (`bind_host`), never the
+/// wildcard an empty host means to a socket: the certified interface is the
+/// one bound.
+#[test]
+fn a_bind_with_no_host_is_the_loopback() {
+    let server = Server::start_with_bind(&build(), &[], ":0");
+    assert!(server.port > 0, "the hub listens on 127.0.0.1 at the port the kernel gave it");
+    let done = server.finish();
+    assert!(done.status.success(), "{}{}", done.stdout, done.stderr);
+}
+
 /// The same scenarios under AddressSanitizer (with the arena's chunk recycling
 /// off, so a use after free reads what the sanitizer can see): a revocation
 /// with events behind it, an expiry, a connection that breaks, and a stop.

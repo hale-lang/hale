@@ -44,7 +44,14 @@ impl Server {
     /// not reserved: another test of a parallel run could bind it first,
     /// and a test that then connected would be talking to that one.)
     pub fn start(bin: &Path, env: &[(&str, &str)]) -> Server {
-        let mut s = Server::spawn(bin, env, "127.0.0.1:0", harness::unique_dir("wshub"), 0);
+        Server::start_with_bind(bin, env, "127.0.0.1:0")
+    }
+
+    /// Run `bin` with its hub bound to `bind`, an address on the IPv4
+    /// loopback or one with no host (`:0`, which the hub reads as the
+    /// loopback, GH #2227), and read back the port the kernel gave it.
+    pub fn start_with_bind(bin: &Path, env: &[(&str, &str)], bind: &str) -> Server {
+        let mut s = Server::spawn(bin, env, bind, harness::unique_dir("wshub"), 0);
         let pid = s.child.as_ref().expect("running").id();
         // the hub binds in the program's birth: it is listening, or it has failed
         let start = Instant::now();

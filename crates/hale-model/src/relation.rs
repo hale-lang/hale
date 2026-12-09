@@ -554,5 +554,7 @@ mod bind_tests {
         assert!(!is_loopback_host("[::]"));
         assert_eq!(bind_host("127.0.0.1:8080"), "127.0.0.1");
         assert_eq!(bind_host("9000"), "127.0.0.1");
+        // no host before the port: the loopback, as the hubs bind it
+        assert_eq!(bind_host(":9000"), "127.0.0.1");
     }
 }
