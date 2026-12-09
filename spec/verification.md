@@ -606,7 +606,11 @@ The remaining verbs (#382 phases 2–5):
   so the model records it as a `Call` row of the default's owner). The
   group's own loci are read whole and followed the same way. An argument
   default runs at a call that leaves the argument out, by the caller, and
-  is the caller's site; one a call supplies never runs. A field assignment
+  is the caller's site; one a call supplies never runs. Which function a
+  call resolved to and which arguments it leaves are the checker's
+  (`omitted_args`), however the receiver is written. A const an evaluated
+  expression reads is evaluated there: its initializer's literals and
+  calls are the reader's. A field assignment
   builds nothing (it is a set, not a construction); a literal of a
   program record type evaluates the defaults of the fields it leaves out,
   so a literal a default holds is the builder's site. **Fail-closed**: a

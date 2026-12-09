@@ -87,6 +87,16 @@ struct Walk<'a> {
     decls: BTreeMap<&'a str, Decl<'a>>,
     /// The program's free functions by raw name, with their params.
     fns: BTreeMap<&'a str, &'a [Param]>,
+    /// Every function of the program by its declaration's id: its raw name
+    /// and params, what the checker's `omitted_args` names a callee by.
+    fn_ids: BTreeMap<u32, (String, &'a [Param])>,
+    /// The top-level consts by raw name, and a locus's by (locus, name):
+    /// their initializers, evaluated where a read of them is.
+    consts: BTreeMap<(Option<String>, String), &'a Expr>,
+    /// The checker's typed bodies, whose `omitted_args` column says which
+    /// function a call resolved to and which arguments it leaves, however
+    /// its receiver is written.
+    typed: Option<&'a crate::typed_bodies::TypedBodies>,
 }
 
 /// What a call's callee is, to the walk.
@@ -342,6 +352,7 @@ pub fn build_sites<'a>(
     programs: &[&'a Program],
     renames: &'a [(Vec<String>, String)],
     snapshot: &'a crate::snapshot::Snapshot,
+    typed: Option<&'a crate::typed_bodies::TypedBodies>,
 ) -> Vec<Site> {
     // The declarations a literal can name: the standard library's first
     // (its parsed analysis copy, whose loci are interiors and whose record
@@ -378,7 +389,35 @@ pub fn build_sites<'a>(
             }
         }
     }
-    let w = Walk { renames, snapshot, decls, fns };
+    let mut fn_ids: BTreeMap<u32, (String, &[Param])> = BTreeMap::new();
+    let mut consts: BTreeMap<(Option<String>, String), &Expr> = BTreeMap::new();
+    for p in programs {
+        for d in p.items.iter() {
+            match d {
+                TopDecl::Fn(f) => {
+                    fn_ids.insert(f.id.0, (f.name.name.clone(), &f.params[..]));
+                }
+                TopDecl::Const(c) => {
+                    consts.insert((None, c.name.name.clone()), &c.value);
+                }
+                TopDecl::Locus(l) => {
+                    for m in &l.members {
+                        match m {
+                            LocusMember::Fn(f) => {
+                                fn_ids.insert(f.id.0, (format!("{}::{}", l.name.name, f.name.name), &f.params[..]));
+                            }
+                            LocusMember::Const(c) => {
+                                consts.insert((Some(l.name.name.clone()), c.name.name.clone()), &c.value);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let w = Walk { renames, snapshot, decls, fns, fn_ids, consts, typed };
     let mut sites: Vec<Site> = Vec::new();
     for p in programs {
         // The `let`s and parameters in scope of this program's roots, by
@@ -506,10 +545,62 @@ fn walk_root<'a>(
                 // default a literal or a call leaves, evaluated here), and
                 // the argument defaults the call leaves out, evaluated here
                 // by this caller.
-                Visited::Expr(Expr::Call { callee, args, span, .. }) => {
+                // A const read: its initializer is evaluated here, by this
+                // owner (a local of the same spelling is that local).
+                Visited::Expr(Expr::Ident(id)) if w.snapshot.declaration_of(id.id).is_none() => {
+                    let local = owner_locus(owner).and_then(|l| w.consts.get(&(Some(l), id.name.clone())));
+                    if let Some(value) = local.or_else(|| w.consts.get(&(None, id.name.clone()))) {
+                        if depth < MAX_DEPTH {
+                            queue.push((Root::Expr(value), depth + 1));
+                        }
+                    }
+                }
+                Visited::Expr(Expr::Path(qn)) => {
+                    let segs: Vec<String> = qn.segments.iter().map(|s| s.name.clone()).collect();
+                    let mangled = w.renames.iter().find(|(p, _)| *p == segs).map(|(_, m)| m.clone());
+                    if let Some(value) = mangled.and_then(|m| w.consts.get(&(None, m))) {
+                        if depth < MAX_DEPTH {
+                            queue.push((Root::Expr(value), depth + 1));
+                        }
+                    }
+                }
+                Visited::Expr(Expr::Call { callee, args, span, id }) => {
                     let stated = matches!(owner, Owner::Locus(_)) || depth > 0;
-                    match w.callee(owner, callee, lets, params) {
-                        Callee::Program(name, ps) => {
+                    // The arguments this call leaves, as the checker resolved
+                    // the call: its callee and the first argument it leaves,
+                    // however the receiver is written. A call the checker
+                    // recorded none for falls back to the walk's own reading
+                    // of the callee.
+                    let typed_left: Vec<&'a Expr> = w
+                        .typed
+                        .map(|t| t.omitted_args().at(id.0, None))
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|o| w.fn_ids.get(&o.callee).map(|(_, ps)| (ps, o.from)))
+                        .flat_map(|(ps, from)| ps.iter().skip(from).filter_map(|prm| prm.default.as_ref()))
+                        .collect();
+                    let resolved = w.callee(owner, callee, lets, params);
+                    let syntactic_left: Vec<&'a Expr> = match &resolved {
+                        Callee::Program(_, ps) => ps.iter().skip(args.len()).filter_map(|prm| prm.default.as_ref()).collect(),
+                        _ => Vec::new(),
+                    };
+                    let left = if typed_left.is_empty() { syntactic_left } else { typed_left };
+                    if !left.is_empty() && depth >= MAX_DEPTH {
+                        sites.push(Site {
+                            owner: owner.clone(),
+                            ty: BuiltType::Unknown("a call whose argument defaults nest deeper than the walk follows".to_string()),
+                            fields: Vec::new(),
+                            how: BuildKind::Call,
+                            default_of: default_of.clone(),
+                            span: *span,
+                        });
+                    } else {
+                        for d in left {
+                            queue.push((Root::Expr(d), depth + 1));
+                        }
+                    }
+                    match resolved {
+                        Callee::Program(name, _) => {
                             if stated {
                                 let display = w.display(&name);
                                 sites.push(Site {
@@ -520,21 +611,6 @@ fn walk_root<'a>(
                                     default_of: default_of.clone(),
                                     span: *span,
                                 });
-                            }
-                            let left: Vec<&'a Expr> = ps.iter().skip(args.len()).filter_map(|prm| prm.default.as_ref()).collect();
-                            if !left.is_empty() && depth >= MAX_DEPTH {
-                                sites.push(Site {
-                                    owner: owner.clone(),
-                                    ty: BuiltType::Unknown("a call whose argument defaults nest deeper than the walk follows".to_string()),
-                                    fields: Vec::new(),
-                                    how: BuildKind::Call,
-                                    default_of: default_of.clone(),
-                                    span: *span,
-                                });
-                            } else {
-                                for d in left {
-                                    queue.push((Root::Expr(d), depth + 1));
-                                }
                             }
                         }
                         Callee::Unknown(why) if stated => sites.push(Site {

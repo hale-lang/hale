@@ -2588,3 +2588,65 @@ fn every_default_a_build_or_a_call_evaluates_is_walked_and_no_other() {
     assert!(m.contains("`Painter::go` builds `Swatch` setting `shade`"), "{m}");
     assert!(!ds.iter().any(|m| m.contains("arg_supplied")), "a supplied argument's default never runs: {:?}", ds);
 }
+
+/// Review of #2350, round 3. An argument default is expanded at the call by
+/// the checker's own resolution of the callee, however the receiver is
+/// written (an inferred local is the annotated one); a const an evaluated
+/// default reads is evaluated there, its initializer's calls walked.
+const TYPED_DEFAULTS: &str = r#"
+    type Swatch { shade: Int = 0; }
+
+    fn make_swatch() -> Swatch { return Swatch { shade: 2 }; }
+
+    const HOUSE: Swatch = make_swatch();
+
+    fn tint(n: Int, s: Swatch = HOUSE) -> Int { return n + s.shade; }
+
+    locus Brushes {
+        params { n: Int = 0; }
+        fn paint(k: Int, s: Swatch = Swatch { shade: 6 }) -> Int { return k + s.shade; }
+    }
+
+    locus Inferred {
+        params { n: Int = 0; brushes: Brushes = Brushes { }; }
+        fn go() { let b = self.brushes; self.n = b.paint(1); }
+    }
+
+    locus Annotated {
+        params { n: Int = 0; brushes: Brushes = Brushes { }; }
+        fn go() { let b: Brushes = self.brushes; self.n = b.paint(1); }
+    }
+
+    locus Tinter {
+        params { n: Int = 0; }
+        fn go() { self.n = tint(1); }
+    }
+
+    group inferred = { Inferred };
+    group annotated = { Annotated };
+    group tinter = { Tinter };
+
+    main locus App {
+        params { i: Inferred = Inferred { }; a: Annotated = Annotated { }; t: Tinter = Tinter { }; }
+        claims {
+            template_holds: forbid builds(tinter, Swatch { n });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn an_argument_default_is_the_checker_s_callee_s_and_a_const_read_is_evaluated() {
+    let ds = diags(&TYPED_DEFAULTS.replace(
+        "template_holds: forbid builds(tinter, Swatch { n });",
+        "inferred_paint: forbid builds(inferred, Swatch { shade });
+         annotated_paint: forbid builds(annotated, Swatch { shade });
+         tinted: forbid builds(tinter, Swatch { shade });",
+    ));
+    for (claim, who) in [("inferred_paint", "Inferred::go"), ("annotated_paint", "Annotated::go")] {
+        let m = ds.iter().find(|m| m.contains(&format!("claim `{claim}` violated"))).unwrap_or_else(|| panic!("`{claim}`: the omitted argument's default runs: {:?}", ds));
+        assert!(m.contains(&format!("`{who}` builds `Swatch` setting `shade`")), "{m}");
+    }
+    let m = ds.iter().find(|m| m.contains("claim `tinted` violated")).unwrap_or_else(|| panic!("a const a default reads is evaluated: {:?}", ds));
+    assert!(m.contains("`make_swatch` builds `Swatch` setting `shade` (reached from `tinter`: Tinter::go → make_swatch)"), "{m}");
+}

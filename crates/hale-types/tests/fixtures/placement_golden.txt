@@ -6832,6 +6832,17 @@ row	App@literal1.t	TwoBuilder	main	default
 dynamic	Holder	on main
 dynamic	Two	on main
 
+== crates/hale-types/tests/claims.rs#770c4043
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.t	Tinter	main	default
+-- App@literal1.a	Annotated
+row	~	Annotated	main	default
+row	~.brushes	Brushes	main	inherited
+-- App@literal1.i	Inferred
+row	~	Inferred	main	default
+row	~.brushes	Brushes	main	inherited
+
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
 domain	pinned:Out@binding1

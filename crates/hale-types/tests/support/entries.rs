@@ -336,6 +336,7 @@ pub fn model_of(snap: &Snapshot, sources: &[SourceFile]) -> ApplicationModel {
         arrangement: snap.demand_arrangement().unwrap_or_else(|b| blocked(b)),
         dispatch_plan: snap.demand_dispatch_plan().unwrap_or_else(|b| blocked(b)),
         surfaces: snap.demand_surface_rows().unwrap_or_else(|b| blocked(b)),
+        typed_bodies: snap.demand_typed_bodies().unwrap_or_else(|b| blocked(b)),
     };
     hale_types::model_builder::derive_application_model_over(&view, &inputs)
 }

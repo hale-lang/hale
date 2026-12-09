@@ -237,6 +237,10 @@ pub struct ModelInputs<'a> {
     /// surfaces and their rows projected; serve sites and hubs are the
     /// description's, not the model's, until R2 and R5 make them rows.
     pub surfaces: &'a crate::surfaces::SurfaceRows,
+    /// The typed bodies (F.69, GH #2224): the `omitted_args` column, which
+    /// function each call resolved to and which arguments it leaves, for the
+    /// argument defaults a construction site's caller evaluates.
+    pub typed_bodies: &'a crate::typed_bodies::TypedBodies,
 }
 
 /// The application model of `bundle`, over the families `inputs` holds.
@@ -2713,7 +2717,7 @@ pub fn derive_application_model_over(
     // of one owner (a default two literals leave) are one row, their
     // fields joined.
     {
-        let sites = crate::builds::build_sites(&programs, &bundle.import_renames, &bundle.snapshot);
+        let sites = crate::builds::build_sites(&programs, &bundle.import_renames, &bundle.snapshot, Some(inputs.typed_bodies));
         let mut rows: Vec<hale_model::Builds> = Vec::new();
         for site in sites {
             let Some(owner) = owner_of(&site.owner) else { continue };
