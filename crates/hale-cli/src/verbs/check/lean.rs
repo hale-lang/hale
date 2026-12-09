@@ -60,8 +60,10 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// a slice `model_<ordinal>` of the model, the shared tables stated once.
 /// Schema 4 (LN3, F.69 set algebra): the `groupDefs` table and the
 /// `groups_defined` theorem. Schema 5 (LN3, GH #2227): the `listens` table
-/// and the `requireListens` claim.
-pub(crate) const PACKAGE_SCHEMA: u32 = 5;
+/// and the `requireListens` claim. Schema 6 (LN3, GH #2224): the `builds`,
+/// `locusBuilds` and `hooks` tables, the manifest's `types` and `fields`
+/// tables, and the `forbidBuilds` claim.
+pub(crate) const PACKAGE_SCHEMA: u32 = 6;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -160,6 +162,22 @@ struct Projection {
     /// F.69 (GH #2227): every listener site — (owner is a function, owner
     /// index, the address is loopback) — as `HaleCore.ListenRow` states it
     listens: Vec<(bool, usize, bool)>,
+    /// F.69 (GH #2224): every construction site — (owner is a function,
+    /// owner index, the type's index in `type_names` or `None` when
+    /// unresolved, the type is a standard-library interior, the fields'
+    /// indices in `field_names`) — as `HaleCore.BuildRow` states it
+    builds: Vec<(bool, usize, Option<usize>, bool, Vec<usize>)>,
+    /// (fn, locus) for every program-locus literal a function's body holds
+    locus_builds: Vec<(usize, usize)>,
+    /// (locus, hook fn) for every built locus: the hooks building it runs
+    hooks: Vec<(usize, usize)>,
+    /// the package's type table: every resolved type a construction row
+    /// builds, by canonical name, with its display spelling
+    type_names: Vec<(String, String)>,
+    /// the package's field table: every field a construction row sets
+    field_names: Vec<String>,
+    /// the types of the type table that are the standard library's
+    std_types: Vec<usize>,
     /// (fn, phase)
     phase_of: Vec<(usize, usize)>,
     /// the package's atom table: every effect-class spelling the model
@@ -224,8 +242,12 @@ impl Projection {
     /// `claim_classes`: every effect class a law row names (`require
     /// attributed(all C)`, `effects(C)`, `bound C`), so each has an atom id
     /// of its own whether or not a function carries or performs it; two
-    /// claims over two classes are never one proposition.
-    fn of(model: &ApplicationModel, claim_classes: &[String]) -> Projection {
+    /// claims over two classes are never one proposition. `claim_types`
+    /// and `claim_fields` (F.69, GH #2224): every type (canonical name,
+    /// display) and every field a `forbid builds` law names, so a law over
+    /// a type nothing builds, or a field nothing sets, still has indices to
+    /// be stated with.
+    fn of(model: &ApplicationModel, claim_classes: &[String], claim_types: &[(String, String)], claim_fields: &[String]) -> Projection {
         let e = &model.entities;
         let r = &model.relations;
         let summarized: BTreeSet<usize> = model.summarized_fns().map(|f| f.index()).collect();
@@ -462,6 +484,62 @@ impl Projection {
             .collect();
         listens.sort_unstable();
         listens.dedup();
+        // F.69 (GH #2224): the construction sites, each by its owner, the
+        // type it builds (by the package's type table), whether that type
+        // is a standard-library interior, and the fields it sets (by the
+        // field table); the loci each function builds and the hooks
+        // building them runs, the construction walk's steps.
+        let mut type_names: Vec<(String, String)> = r
+            .builds
+            .iter()
+            .filter_map(|b| match &b.ty {
+                hale_model::BuiltType::Known { name, display, .. } => Some((name.clone(), display.clone())),
+                hale_model::BuiltType::Unknown(_) => None,
+            })
+            .chain(claim_types.iter().cloned())
+            .collect();
+        type_names.sort_unstable();
+        type_names.dedup_by(|a, b| a.0 == b.0);
+        let type_id = |name: &str| type_names.binary_search_by(|(n, _)| n.as_str().cmp(name)).ok();
+        let mut field_names: Vec<String> = r.builds.iter().flat_map(|b| b.fields.iter().cloned()).chain(claim_fields.iter().cloned()).collect();
+        field_names.sort_unstable();
+        field_names.dedup();
+        let field_id = |name: &str| field_names.binary_search_by(|n| n.as_str().cmp(name)).ok();
+        let std_types: Vec<usize> = type_names.iter().enumerate().filter(|(_, (n, _))| hale_types::builds::is_stdlib_type(n)).map(|(i, _)| i).collect();
+        let mut builds: Vec<(bool, usize, Option<usize>, bool, Vec<usize>)> = Vec::new();
+        let mut locus_builds: Vec<(usize, usize)> = Vec::new();
+        let locus_index: BTreeMap<&str, usize> = e.loci.iter().enumerate().map(|(i, l)| (l.name.as_str(), i)).collect();
+        for b in &r.builds {
+            let (is_fn, owner) = match b.owner {
+                EntityRef::Function(f) => (true, f.index()),
+                EntityRef::LocusDecl(l) => (false, l.index()),
+                _ => continue,
+            };
+            let (ty, interior) = match &b.ty {
+                hale_model::BuiltType::Known { name, opaque, .. } => (type_id(name), *opaque),
+                hale_model::BuiltType::Unknown(_) => (None, false),
+            };
+            let fields: Vec<usize> = b.fields.iter().filter_map(|f| field_id(f)).collect();
+            builds.push((is_fn, owner, ty, interior, fields));
+            if let (true, hale_model::BuiltType::Known { name, opaque: false, .. }) = (is_fn, &b.ty) {
+                if let Some(l) = locus_index.get(name.as_str()) {
+                    locus_builds.push((owner, *l));
+                }
+            }
+        }
+        builds.sort_unstable();
+        builds.dedup();
+        locus_builds.sort_unstable();
+        locus_builds.dedup();
+        let built: BTreeSet<usize> = locus_builds.iter().map(|(_, l)| *l).collect();
+        let mut hooks: Vec<(usize, usize)> = r
+            .member_of
+            .iter()
+            .filter(|mo| built.contains(&mo.locus.index()) && hale_types::builds::is_hook_a_build_runs(&e.functions[mo.function.index()].name))
+            .map(|mo| (mo.locus.index(), mo.function.index()))
+            .collect();
+        hooks.sort_unstable();
+        hooks.dedup();
         // fn → phase, the `during` filter's relation.
         let mut phase_of: Vec<(usize, usize)> = r.phase_of.iter().map(|po| (po.function.index(), po.phase.index())).collect();
         phase_of.sort_unstable();
@@ -915,6 +993,12 @@ impl Projection {
             routes,
             sealed,
             listens,
+            builds,
+            locus_builds,
+            hooks,
+            type_names,
+            field_names,
+            std_types,
             phase_of,
             atoms,
             labels,
@@ -1262,6 +1346,9 @@ enum Lowered {
     NoSilentLossGroup { g: usize, whole: Slice },
     RequireSealed { g: usize, whole: Slice },
     RequireListens { g: usize, class: hale_model::ListenClass, whole: Slice },
+    /// F.69 (GH #2224): the closure holds the roots and everything the
+    /// construction walk reaches from them.
+    ForbidBuilds { g: usize, ty: usize, fields: Vec<usize>, closure: Vec<usize>, whole: Slice },
     RequireAttributed { class: String, atom: usize, whole: Slice },
     SeparateDomains { a: usize, b: usize, whole: Slice },
     CoverSeed { seed: usize, g: usize, witnesses: Vec<(usize, usize)>, whole: Slice },
@@ -1288,6 +1375,7 @@ impl Lowered {
             | Lowered::NoSilentLossGroup { whole, .. }
             | Lowered::RequireSealed { whole, .. }
             | Lowered::RequireListens { whole, .. }
+            | Lowered::ForbidBuilds { whole, .. }
             | Lowered::RequireAttributed { whole, .. }
             | Lowered::SeparateDomains { whole, .. }
             | Lowered::CoverSeed { whole, .. } => whole,
@@ -1324,6 +1412,7 @@ impl Lowered {
             Lowered::NoSilentLossGroup { g, .. } => (format!(".noSilentLossGroup {}", g), ".none".to_string()),
             Lowered::RequireSealed { g, .. } => (format!(".requireSealed {}", g), ".none".to_string()),
             Lowered::RequireListens { g, class, .. } => (format!(".requireListens {} .{}", g, class.as_str()), ".none".to_string()),
+            Lowered::ForbidBuilds { g, ty, fields, closure, .. } => (format!(".forbidBuilds {} {} {}", g, ty, lean_list(fields)), format!(".closure {}", lean_list(closure))),
             Lowered::RequireAttributed { atom, .. } => (format!(".requireAttributed {}", atom), ".none".to_string()),
             Lowered::SeparateDomains { a, b, .. } => (format!(".separateDomains {} {}", a, b), ".none".to_string()),
             Lowered::CoverSeed { seed, g, witnesses, .. } => {
@@ -1389,6 +1478,10 @@ impl Lowered {
             Lowered::NoSilentLossGroup { g, .. } => form::require_no_silent_loss_group(group(*g)?),
             Lowered::RequireSealed { g, .. } => form::require_sealed(group(*g)?),
             Lowered::RequireListens { g, class, .. } => form::require_listens(group(*g)?, class.as_str()),
+            Lowered::ForbidBuilds { g, ty, fields, .. } => {
+                let names: Vec<String> = fields.iter().map(|f| p.field_names.get(*f).cloned()).collect::<Option<Vec<_>>>()?;
+                form::forbid_builds(group(*g)?, &p.type_names.get(*ty)?.1, &names)
+            }
             Lowered::RequireAttributed { class, atom, .. } => {
                 if p.atoms.get(*atom)? != class {
                     return None;
@@ -1583,6 +1676,67 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
                 return Err(format!("the projection finds a listener of `{}` in `{}` outside the class, which the judgment did not", who, p.group_display[g]));
             }
             Ok(Lowered::RequireListens { g, class: *class, whole: Slice::Whole })
+        }
+        // F.69 (GH #2224): the closure is the roots and everything the
+        // construction walk reaches — callees, and the hooks of every locus
+        // a reached body builds — and every row it owns, every built locus's
+        // and every root locus's, is clean as `HaleCore.BuildRow.clean`
+        // reads it; a dirty row is the judgment's to have refused.
+        ClaimIr::ForbidBuilds { group: g, ty, fields } => {
+            let g = group(g)?;
+            let Some(ty_ix) = p.type_names.binary_search_by(|(n, _)| n.as_str().cmp(&ty.name.raw)).ok() else {
+                return Err(format!("type `{}` has no entry in the type table: nothing builds it", ty.name.display));
+            };
+            let Some(field_ix) = fields.iter().map(|f| p.field_names.binary_search(f).ok()).collect::<Option<Vec<usize>>>() else {
+                return Err(format!("a field of `{}` has no entry in the field table", ty.name.display));
+            };
+            let roots = p.group_fns(g).to_vec();
+            let succ = |a: usize| -> Vec<usize> {
+                let mut out: Vec<usize> = p.edges.iter().filter(|(k, s, _, _)| *k == EdgeKind::Calls && *s == a).map(|(_, _, d, _)| *d).collect();
+                for (f, l) in &p.locus_builds {
+                    if *f == a {
+                        out.extend(p.hooks.iter().filter(|(hl, _)| hl == l).map(|(_, h)| *h));
+                    }
+                }
+                out
+            };
+            let mut closure: Vec<usize> = roots.clone();
+            closure.extend(Projection::closure_over(&roots, &succ));
+            closure.sort_unstable();
+            closure.dedup();
+            let std_ty = p.std_types.contains(&ty_ix);
+            let clean = |is_fn: bool, owner: usize| -> Option<String> {
+                for (bf, bo, bty, interior, bfields) in &p.builds {
+                    if *bf != is_fn || *bo != owner {
+                        continue;
+                    }
+                    let other = matches!(bty, Some(t) if *t != ty_ix) && !(*interior && std_ty);
+                    let disjoint = bfields.iter().all(|f| !field_ix.contains(f));
+                    if !(other || disjoint) {
+                        let who = if is_fn { &p.fn_display[owner] } else { &p.locus_display[owner] };
+                        return Some(who.clone());
+                    }
+                }
+                None
+            };
+            for l in p.group_loci(g) {
+                if let Some(who) = clean(false, *l) {
+                    return Err(format!("the projection finds a construction in `{}` the law forbids, which the judgment did not", who));
+                }
+            }
+            for f in &closure {
+                if let Some(who) = clean(true, *f) {
+                    return Err(format!("the projection finds a construction in `{}` the law forbids, which the judgment did not", who));
+                }
+                for (bf, l) in &p.locus_builds {
+                    if bf == f {
+                        if let Some(who) = clean(false, *l) {
+                            return Err(format!("the projection finds a construction in `{}` the law forbids, which the judgment did not", who));
+                        }
+                    }
+                }
+            }
+            Ok(Lowered::ForbidBuilds { g, ty: ty_ix, fields: field_ix, closure, whole: Slice::Whole })
         }
         ClaimIr::RequireAttributed { class: c } => {
             let Some(atom) = p.atoms.iter().position(|a| a == &c.name) else {
@@ -1975,16 +2129,22 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         })
         .unwrap_or_default();
     let mut claim_classes: Vec<String> = Vec::new();
+    let mut claim_types: Vec<(String, String)> = Vec::new();
+    let mut claim_fields: Vec<String> = Vec::new();
     for row in &table.rows {
         match &row.law {
             ClaimIr::RequireAttributed { class } => claim_classes.push(class.name.clone()),
             ClaimIr::ForbidReaches { dst: SetIr::EffectCarriers(c), .. } => claim_classes.push(c.name.clone()),
             ClaimIr::Bound { class, .. } => claim_classes.push(class.name.clone()),
             ClaimIr::EffectCauses { classes, .. } => claim_classes.extend(classes.iter().map(|c| c.name.clone())),
+            ClaimIr::ForbidBuilds { ty, fields, .. } if ty.resolved => {
+                claim_types.push((ty.name.raw.clone(), ty.name.display.clone()));
+                claim_fields.extend(fields.iter().cloned());
+            }
             _ => {}
         }
     }
-    let p = Projection::of(model, &claim_classes);
+    let p = Projection::of(model, &claim_classes, &claim_types, &claim_fields);
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     for row in &law_rows {
@@ -2114,6 +2274,23 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
             format!("⟨.locus {}, {}⟩, -- L_locus_{} ({}) listens{}", owner, loopback, owner, p.locus_display[*owner], if *loopback { " on loopback" } else { "" })
         }
     }).collect()));
+    tables.push(("builds", "BuildRow", p.builds.iter().map(|(is_fn, owner, ty, interior, fields)| {
+        let who = if *is_fn { format!(".fn {}", owner) } else { format!(".locus {}", owner) };
+        let who_display = if *is_fn { &p.fn_display[*owner] } else { &p.locus_display[*owner] };
+        let ty_display = match ty {
+            Some(t) => p.type_names[*t].1.as_str(),
+            None => "an unresolved type",
+        };
+        let names: Vec<&str> = fields.iter().map(|f| p.field_names[*f].as_str()).collect();
+        format!("⟨{}, {}, {}, {}⟩, -- {} sets [{}] of {}{}", who, opt(*ty), interior, lean_list(fields), who_display, names.join(", "), ty_display, if *interior { " (an interior)" } else { "" })
+    }).collect()));
+    tables.push(("locusBuilds", "LocusBuild", p.locus_builds.iter().map(|(f, l)| {
+        format!("⟨{}, {}⟩, -- L_fn_{} ({}) builds L_locus_{} ({})", f, l, f, p.fn_display[*f], l, p.locus_display[*l])
+    }).collect()));
+    tables.push(("hooks", "HookRow", p.hooks.iter().map(|(l, f)| {
+        format!("⟨{}, {}⟩, -- building L_locus_{} ({}) runs L_fn_{} ({})", l, f, l, p.locus_display[*l], f, p.fn_display[*f])
+    }).collect()));
+    tables.push(("stdTypes", "TypeName", p.std_types.iter().map(|t| format!("{}, -- {}", t, p.type_names[*t].1)).collect()));
     tables.push(("phaseOf", "PhaseRow", p.phase_of.iter().map(|(f, ph)| {
         format!("⟨{}, {}⟩, -- L_fn_{} ({}) in L_phase_{} ({})", f, ph, f, p.fn_display[*f], ph, p.phase_display[*ph])
     }).collect()));
@@ -2253,8 +2430,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         digests.push(format!("    {}: \"{}\"", json_str(path), hex));
     }
     let atoms: Vec<String> = p.atoms.iter().map(|a| json_str(a)).collect();
+    // F.69 (GH #2224): the type and field tables a `builds` row indexes.
+    let types: Vec<String> = p.type_names.iter().map(|(_, d)| json_str(d)).collect();
+    let field_names: Vec<String> = p.field_names.iter().map(|f| json_str(f)).collect();
     let manifest = format!(
-        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"program\": {},\n  \"toolchain\": {{\"lean\": {}, \"compiler\": {}, \"inputs_digest\": \"{}\"}},\n  \"atoms\": [{}],\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
+        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"program\": {},\n  \"toolchain\": {{\"lean\": {}, \"compiler\": {}, \"inputs_digest\": \"{}\"}},\n  \"atoms\": [{}],\n  \"types\": [{}],\n  \"fields\": [{}],\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
         PACKAGE_SCHEMA,
         core_version(),
         compiler_semantics,
@@ -2265,6 +2445,8 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         json_str(env!("CARGO_PKG_VERSION")),
         inputs_digest,
         atoms.join(", "),
+        types.join(", "),
+        field_names.join(", "),
         manifest_theorems.join(",\n"),
         not.join(",\n"),
         digests.join(",\n"),

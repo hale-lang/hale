@@ -1,0 +1,78 @@
+// The sixth pilot of `hale verify --lean` (RFC #2332, LN3): a claim over
+// what a body writes into a value, not what it reaches (F.69, GH #2224).
+// The compiler states every construction site — each literal and each
+// field assignment, with the type it builds and the fields it sets — and
+// Lean re-checks that nothing a group's bodies reach, through calls and
+// through the loci they build, sets a forbidden field of the named type.
+// `crates/hale-cli/tests/lean_verify.rs` emits this program's package and
+// holds every claim below to a theorem.
+
+type Credential { token: String = ""; vault: String = ""; }
+type Reader { url: String; bearer: Credential = Credential { }; timeout: Int = 30; }
+
+// Builds the readers: a URL and a timeout, never a credential.
+locus Http {
+    params { n: Int = 0; }
+    fn make(url: String) -> Reader {
+        self.n = self.n + 1;
+        return Reader { url: url, timeout: 5 };
+    }
+}
+
+// The hosted fetch reaches its reader through `Http`: the walk follows
+// the call and finds no `bearer` set.
+locus HostedFetch {
+    params { n: Int = 0; http: Http = Http { }; }
+    fn get(url: String) -> Reader {
+        self.n = self.n + 1;
+        return self.http.make(url);
+    }
+}
+
+// The one body that names a credential's vault.
+locus VaultReader {
+    params { n: Int = 0; }
+    fn open() -> Credential {
+        self.n = self.n + 1;
+        return Credential { vault: "main" };
+    }
+}
+
+// A reader with a credential, outside the hosted fetch: the law over
+// `hosted_fetch` is not about it.
+locus OwnFetch {
+    params { n: Int = 0; cred: Credential = Credential { token: "k" }; }
+    fn get(url: String) -> Reader {
+        self.n = self.n + 1;
+        return Reader { url: url, bearer: self.cred };
+    }
+}
+
+group hosted_fetch = { HostedFetch };
+group vault_reader = { VaultReader };
+
+main locus Builds {
+    params {
+        hosted: HostedFetch = HostedFetch { };
+        vault: VaultReader = VaultReader { };
+        own: OwnFetch = OwnFetch { };
+    }
+    claims {
+        // GH #2224's first law: the hosted fetch presents no credential.
+        fetch_presents_no_credential: forbid builds(hosted_fetch, Reader { bearer });
+        // GH #2224's second law: only the vault reader names a vault.
+        only_vault_reader_names_vault: forbid builds(
+            program except { vault_reader },
+            Credential { vault }
+        );
+        // A standard-library type nothing here builds: the law holds over
+        // no row, and the type is still stated.
+        no_std_reader_with_a_bearer: forbid builds(program, std::http::BodyReader { bearer });
+    }
+}
+
+fn main() {
+    let b = Builds { };
+    b.hosted.get("http://127.0.0.1/x");
+    b.own.get("http://127.0.0.1/y");
+}

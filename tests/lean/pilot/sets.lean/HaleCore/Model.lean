@@ -214,6 +214,43 @@ structure ListenRow where
   loopback : Bool
 deriving DecidableEq, Repr
 
+/-- A type a construction site builds (F.69, GH #2224), by its index in
+the package's type table (`MANIFEST.json` `types`, which lists the
+spellings once). -/
+abbrev TypeName := Nat
+/-- A field of a constructed value, by its index in the package's field
+table (`MANIFEST.json` `fields`). -/
+abbrev Field := Nat
+
+/-- One construction site (F.69, GH #2224): its owner, the type it builds
+(`none` for a literal whose type the compiler could not resolve), whether
+that type is a standard-library locus — an interior whose `params`
+defaults and hooks the walk does not enter — and the fields it sets (an
+explicit field of the literal, or the field an assignment through a typed
+receiver writes). -/
+structure BuildRow where
+  owner : Owner
+  ty : Option TypeName
+  interior : Bool
+  fields : List Field
+deriving DecidableEq, Repr
+
+/-- A function whose body holds a literal of a program locus (F.69,
+GH #2224): building the locus evaluates its `params` defaults — its own
+rows — and runs its hooks, so the construction walk steps from the
+function into both. -/
+structure LocusBuild where
+  fn : Fn
+  locus : Locus
+deriving DecidableEq, Repr
+
+/-- A lifecycle hook building a locus runs: its `birth` and `run` at the
+literal, its `drain` and `dissolve` when it goes. -/
+structure HookRow where
+  locus : Locus
+  fn : Fn
+deriving DecidableEq, Repr
+
 /-- The model a package states. -/
 structure Model where
   edges : List Edge := []
@@ -228,6 +265,16 @@ structure Model where
   sealed : List Locus := []
   /-- The listeners the program's declarations build (F.69, GH #2227). -/
   listens : List ListenRow := []
+  /-- The construction sites the program's declarations hold (F.69,
+  GH #2224). -/
+  builds : List BuildRow := []
+  /-- The program loci each function's body builds a literal of. -/
+  locusBuilds : List LocusBuild := []
+  /-- The hooks building each built locus runs. -/
+  hooks : List HookRow := []
+  /-- The types of the type table that are the standard library's: the
+  ones an interior (a standard-library locus) can build. -/
+  stdTypes : List TypeName := []
   phaseOf : List PhaseRow := []
   labels : List LabelRow := []
   attribution : List AttributionRow := []
@@ -324,6 +371,18 @@ def ownsIn (m : Model) (g : Group) : Owner → Bool
 /-- The listeners a group's members build. -/
 def listensOf (m : Model) (g : Group) : List ListenRow :=
   m.listens.filter (fun r => m.ownsIn g r.owner)
+
+/-- The construction sites an owner holds (F.69, GH #2224). -/
+def buildsOf (m : Model) (o : Owner) : List BuildRow :=
+  m.builds.filter (fun r => r.owner == o)
+
+/-- The program loci a function's body builds a literal of. -/
+def builtLoci (m : Model) (f : Fn) : List Locus :=
+  (m.locusBuilds.filter (fun r => r.fn == f)).map (·.locus)
+
+/-- The hooks building a locus runs. -/
+def hooksOf (m : Model) (l : Locus) : List Fn :=
+  (m.hooks.filter (fun r => r.locus == l)).map (·.fn)
 
 end Model
 

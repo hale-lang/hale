@@ -15,7 +15,9 @@ about the program. -/
 inductive Cert where
   /-- `forbidReaches`, `forbidReachesEffects`: a set of functions
   containing every function one step from a root and closed under
-  steps, disjoint from the destination. -/
+  steps, disjoint from the destination. `forbidBuilds`: a set containing
+  every root and closed under construction-walk steps, every member of
+  which is clean. -/
   | closure (s : List Fn)
   /-- `requireEndpoint`: the locus of the group at that end. -/
   | witness (locus : Locus)
@@ -46,6 +48,17 @@ def stepTargets (m : Model) (v : Via) (avoid : List Fn) (a : Fn) : List Fn :=
 def closedFrom (m : Model) (v : Via) (avoid : List Fn) (roots S : List Fn) : Bool :=
   roots.all (fun a => (stepTargets m v avoid a).all (fun b => S.contains b))
   && S.all (fun a => (stepTargets m v avoid a).all (fun b => S.contains b))
+
+/-- The functions one construction-walk step from `a` (F.69, GH #2224):
+its callees, and the hooks of every locus its body builds. -/
+def bstepTargets (m : Model) (a : Fn) : List Fn :=
+  (m.edges.filter (fun e => e.kind == .calls && e.src == a)).map (·.dst)
+  ++ (m.builtLoci a).flatMap (fun l => m.hooksOf l)
+
+/-- `S` holds every root and is closed under construction-walk steps. -/
+def bclosedFrom (m : Model) (roots S : List Fn) : Bool :=
+  roots.all (fun a => S.contains a)
+  && S.all (fun a => (bstepTargets m a).all (fun b => S.contains b))
 
 /-- F.69 (GH #2223): a difference's stated members are its base's members
 less its exclusions, functions and loci alike. -/
@@ -101,6 +114,11 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
       (m.groupLoci g).all (fun l => m.sealed.contains l)
   | .requireListens g cls, .none =>
       (m.listensOf g).all (fun r => cls.admits r)
+  | .forbidBuilds g ty fields, .closure S =>
+      (m.groupLoci g).all (fun l => m.cleanOwner (.locus l) ty fields)
+      && bclosedFrom m (m.groupFns g) S
+      && S.all (fun b => m.cleanOwner (.fn b) ty fields
+          && (m.builtLoci b).all (fun l => m.cleanOwner (.locus l) ty fields))
   | .requireAttributed c, .none =>
       m.attribution.all (fun r => !r.classes.contains c || m.userClassed.contains r.fn)
   | .separateDomains a b, .none =>
@@ -151,6 +169,35 @@ theorem closedFrom_sound {m : Model} {v : Via} {avoid : List Fn} {roots S : List
   intro a ha b ⟨c, hac, hcb⟩
   have hc : c ∈ S := by simpa using hroots a ha c (mem_stepTargets.mpr hac)
   exact reach_in_closure closed hcb hc
+
+theorem mem_bstepTargets {m : Model} {a b : Fn} :
+    b ∈ bstepTargets m a ↔ BStep m a b := by
+  simp [bstepTargets, BStep]
+  grind
+
+/-- A set closed under construction-walk steps holds everything the walk
+reaches from its members. -/
+theorem breach_in_closure {m : Model} {S : List Fn}
+    (closed : ∀ a ∈ S, ∀ b, BStep m a b → b ∈ S) :
+    ∀ {c b : Fn}, BReach m c b → c ∈ S → b ∈ S := by
+  intro c b h
+  induction h with
+  | refl => exact id
+  | step _ hstep ih => intro hc; exact closed _ (ih hc) _ hstep
+
+/-- Whatever a root reaches along the construction walk is in a set that
+holds the roots and is closed under its steps. -/
+theorem bclosedFrom_sound {m : Model} {roots S : List Fn}
+    (h : bclosedFrom m roots S = true) :
+    ∀ a ∈ roots, ∀ b, BReach m a b → b ∈ S := by
+  simp only [bclosedFrom, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hroots, hclosed⟩ := h
+  have closed : ∀ a ∈ S, ∀ b, BStep m a b → b ∈ S := by
+    intro a ha b hb
+    have := hclosed a ha b (mem_bstepTargets.mpr hb)
+    simpa using this
+  intro a ha b hr
+  exact breach_in_closure closed hr (by simpa using hroots a ha)
 
 theorem Cmp.decide_sound {c : Cmp} {a b : Nat} (h : c.decide a b = true) : c.holds a b := by
   cases c <;> simp [Cmp.decide, Cmp.holds] at h ⊢ <;> omega
@@ -261,6 +308,17 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
       simp only [check, List.all_eq_true] at h
       intro r hr
       exact h r hr
+    | _ => simp [check] at h
+  | forbidBuilds g ty fields =>
+    cases k with
+    | closure S =>
+      simp only [check, Bool.and_eq_true, List.all_eq_true] at h
+      obtain ⟨⟨hloci, hclosed⟩, hclean⟩ := h
+      refine ⟨hloci, ?_⟩
+      intro a ha b hr
+      have hb : b ∈ S := bclosedFrom_sound hclosed a ha b hr
+      have hh := hclean b hb
+      exact hh
     | _ => simp [check] at h
   | requireAttributed c =>
     cases k with

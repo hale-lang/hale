@@ -194,7 +194,15 @@ use crate::symbol::Bundle;
 // with the reason) and whether it is loopback. The `require listens` law
 // row (`require_listens`, with its `class`) reads these. Absent when the
 // program builds none; shapes are unchanged.
-pub const TOPOLOGY_SCHEMA: &str = "1.23";
+// 1.24 (F.69, GH #2224): an unhashed `builds` section — every site where a
+// declaration constructs a struct or locus value (a literal, or a field
+// assignment through a receiver the walk typed), its owner, the type as
+// the checker resolved it (`type`, with `opaque` for a standard-library
+// locus; or `unknown` with what was written) and the fields it sets. The
+// `forbid builds` law row (`forbid_builds`, with its `type` and `fields`)
+// is judged over these. Absent when the program constructs nothing;
+// shapes are unchanged.
+pub const TOPOLOGY_SCHEMA: &str = "1.24";
 
 /// GH #408 Phase 0: what the rows MEAN, as distinct from their shape.
 ///
@@ -874,6 +882,50 @@ pub fn dump_topology_over(
             })
             .collect();
         out.push_str(&format!(",\n  \"listens\": [{}]", rows.join(", ")));
+    }
+    // F.69, GH #2224 (schema 1.24): the construction sites the program's
+    // declarations hold, each with its owner, the type as resolved and the
+    // fields it sets. Absent when there are none; unhashed, as `listens` is.
+    if !vmodel.relations.builds.is_empty() {
+        let e = &vmodel.entities;
+        let rows: Vec<String> = vmodel
+            .relations
+            .builds
+            .iter()
+            .map(|x| {
+                let owner = match x.owner {
+                    hale_model::EntityRef::Function(f) => e.functions[f.index()].display.clone(),
+                    hale_model::EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+                    _ => String::new(),
+                };
+                let ty = match &x.ty {
+                    hale_model::BuiltType::Known { display, opaque, .. } => format!("\"type\": {}, \"opaque\": {}", quote(display), opaque),
+                    hale_model::BuiltType::Unknown(w) => format!("\"unknown\": {}", quote(w)),
+                };
+                let how = match x.how {
+                    hale_model::BuildKind::Literal => "literal",
+                    hale_model::BuildKind::Assign => "assign",
+                };
+                let at = match vmodel.provenance.records.get(x.provenance.index()) {
+                    Some(hale_model::Provenance::Source { source, span }) => vmodel
+                        .provenance
+                        .sources
+                        .get(source.index())
+                        .map(|su| format!(", \"file\": {}, \"span\": [{}, {}]", quote(&su.path), span.0, span.1))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                format!(
+                    "{{\"owner\": {}, {}, \"how\": \"{}\", \"fields\": [{}]{}}}",
+                    quote(&owner),
+                    ty,
+                    how,
+                    x.fields.iter().map(|f| quote(f)).collect::<Vec<_>>().join(", "),
+                    at
+                )
+            })
+            .collect();
+        out.push_str(&format!(",\n  \"builds\": [{}]", rows.join(", ")));
     }
     out.push_str(",\n  \"claims\": [\n");
     for o in &outcomes {
@@ -1762,6 +1814,7 @@ const CANONICAL_TOP_LEVEL: &[&str] = &[
     "bindings",
     "observe",
     "listens",
+    "builds",
     "claims",
     "lowered",
     "law",

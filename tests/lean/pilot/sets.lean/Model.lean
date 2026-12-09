@@ -36,6 +36,24 @@ def routes_0 : List Route := [
   ⟨0, false, [], []⟩, -- L_topic_0 (Orders)
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 3, (some 0), false, []⟩, -- Sets sets [] of Audit
+  ⟨.locus 3, (some 1), false, []⟩, -- Sets sets [] of Intake
+  ⟨.locus 3, (some 2), false, []⟩, -- Sets sets [] of Ledger
+  ⟨.fn 0, (some 0), false, [1]⟩, -- Audit::on_order sets [rows] of Audit
+  ⟨.fn 1, (some 1), false, [2]⟩, -- Intake::take sets [seen] of Intake
+  ⟨.fn 1, (some 3), false, [0]⟩, -- Intake::take sets [id] of Order
+  ⟨.fn 2, (some 2), false, [3]⟩, -- Ledger::on_order sets [total] of Ledger
+  ⟨.fn 3, (some 4), false, []⟩, -- main sets [] of Sets
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨0, 0⟩, -- L_fn_0 (Audit::on_order) builds L_locus_0 (Audit)
+  ⟨1, 1⟩, -- L_fn_1 (Intake::take) builds L_locus_1 (Intake)
+  ⟨2, 2⟩, -- L_fn_2 (Ledger::on_order) builds L_locus_2 (Ledger)
+  ⟨3, 3⟩, -- L_fn_3 (main) builds L_locus_3 (Sets)
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 0⟩, -- L_fn_0 (Audit::on_order) in L_phase_0 (on_order)
   ⟨1, 1⟩, -- L_fn_1 (Intake::take) in L_phase_1 (take)
@@ -79,6 +97,10 @@ def model : Model := {
   routes := routes_0,
   sealed := [],
   listens := [],
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  hooks := [],
+  stdTypes := [],
   phaseOf := phaseOf_0,
   labels := [],
   attribution := attribution_0,

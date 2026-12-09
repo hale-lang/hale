@@ -40,6 +40,39 @@ def routes_0 : List Route := [
   ⟨2, false, [], []⟩, -- L_topic_2 (Receipts)
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 1, (some 9), false, []⟩, -- Auditor sets [] of Treasury
+  ⟨.locus 5, (some 0), false, []⟩, -- Shop sets [] of Archive
+  ⟨.locus 5, (some 1), false, []⟩, -- Shop sets [] of Auditor
+  ⟨.locus 5, (some 2), false, []⟩, -- Shop sets [] of Gateway
+  ⟨.locus 5, (some 3), false, []⟩, -- Shop sets [] of Ledger
+  ⟨.locus 5, (some 7), false, []⟩, -- Shop sets [] of Shard
+  ⟨.fn 0, (some 0), false, [4]⟩, -- Archive::on_receipt sets [kept] of Archive
+  ⟨.fn 1, (some 1), false, [2]⟩, -- Auditor::reconcile sets [checks] of Auditor
+  ⟨.fn 2, (some 2), false, [5]⟩, -- Gateway::place sets [placed] of Gateway
+  ⟨.fn 2, (some 5), false, [0, 6]⟩, -- Gateway::place sets [amount, shard] of Order
+  ⟨.fn 3, (some 3), false, [7]⟩, -- Ledger::on_note sets [total] of Ledger
+  ⟨.fn 3, (some 6), false, [0]⟩, -- Ledger::on_note sets [amount] of Receipt
+  ⟨.fn 4, (some 4), false, [0]⟩, -- Shard::on_order sets [amount] of Note
+  ⟨.fn 4, (some 7), false, [3]⟩, -- Shard::on_order sets [handled] of Shard
+  ⟨.fn 6, (some 9), false, [1]⟩, -- Treasury::deposit sets [balance] of Treasury
+  ⟨.fn 7, (some 8), false, []⟩, -- main sets [] of Shop
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨0, 0⟩, -- L_fn_0 (Archive::on_receipt) builds L_locus_0 (Archive)
+  ⟨1, 1⟩, -- L_fn_1 (Auditor::reconcile) builds L_locus_1 (Auditor)
+  ⟨2, 2⟩, -- L_fn_2 (Gateway::place) builds L_locus_2 (Gateway)
+  ⟨3, 3⟩, -- L_fn_3 (Ledger::on_note) builds L_locus_3 (Ledger)
+  ⟨4, 4⟩, -- L_fn_4 (Shard::on_order) builds L_locus_4 (Shard)
+  ⟨6, 6⟩, -- L_fn_6 (Treasury::deposit) builds L_locus_6 (Treasury)
+  ⟨7, 5⟩, -- L_fn_7 (main) builds L_locus_5 (Shop)
+]
+
+def hooks_0 : List HookRow := [
+  ⟨5, 5⟩, -- building L_locus_5 (Shop) runs L_fn_5 (Shop::run)
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 3⟩, -- L_fn_0 (Archive::on_receipt) in L_phase_3 (on_receipt)
   ⟨1, 5⟩, -- L_fn_1 (Auditor::reconcile) in L_phase_5 (reconcile)
@@ -99,6 +132,10 @@ def model : Model := {
   routes := routes_0,
   sealed := [],
   listens := [],
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  hooks := hooks_0,
+  stdTypes := [],
   phaseOf := phaseOf_0,
   labels := [],
   attribution := attribution_0,

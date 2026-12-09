@@ -134,6 +134,23 @@ pub struct GroupRef {
     pub provenance: ProvenanceId,
 }
 
+/// A type reference of `forbid builds(G, T { … })` (F.69, GH #2224):
+/// the locus or struct type whose literals the law is about. `name.raw`
+/// is the canonical post-merge symbol a construction row's `BuiltType`
+/// carries (a program type's or locus's raw name, an imported seed's
+/// mangled name, a stdlib locus's runtime name), `name.display` the
+/// author's spelling.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct TypeIrRef {
+    /// Whether the name resolves: a type or locus the model declares, or a
+    /// standard-library path. An unresolved type makes its law `Invalid`.
+    pub resolved: bool,
+    /// The type as written and as the model keys it.
+    pub name: NameRef,
+    /// The type path's position in the claim.
+    pub provenance: ProvenanceId,
+}
+
 /// A topic reference (`T` / `alias::T`, canonicalized at mangle).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct TopicIrRef {
@@ -388,6 +405,10 @@ pub enum ClaimIr {
     /// `require listens(all G, <class>)` (F.69, GH #2227): every listener
     /// a member of `G` builds binds a constant address of the class.
     RequireListens { group: GroupRef, class: ListenClass },
+    /// `forbid builds(G, T { f, … })` (F.69, GH #2224): no construction
+    /// site a body of `G` reaches — its own, a callee's, a built locus's —
+    /// sets a named field of `T`. `fields` is sorted and distinct.
+    ForbidBuilds { group: GroupRef, ty: TypeIrRef, fields: Vec<String> },
     /// `require no_silent_loss(topic T)` — no boundary on the route
     /// is configured to discard silently.
     RequireNoSilentLossTopic { topic: TopicIrRef },
@@ -830,6 +851,7 @@ impl ClaimIr {
             ClaimIr::RequireEndpoint { group, .. }
             | ClaimIr::RequireSealed { group }
             | ClaimIr::RequireListens { group, .. }
+            | ClaimIr::ForbidBuilds { group, .. }
             | ClaimIr::RequireNoSilentLossGroup { group }
             | ClaimIr::Cover { group, .. }
             | ClaimIr::RouteCoverage { group, .. } => vec![group],
@@ -1094,6 +1116,12 @@ impl ClaimRow {
                 gref(group),
                 class.as_str()
             ),
+            ClaimIr::ForbidBuilds { group, ty, fields } => format!(
+                "{{\"kind\": \"forbid_builds\", \"group\": {}, \"type\": {}, \"fields\": [{}]}}",
+                gref(group),
+                name_ref(&ty.name, ty.resolved, ty.provenance),
+                fields.iter().map(|f| json_str(f)).collect::<Vec<_>>().join(", ")
+            ),
             ClaimIr::RequireNoSilentLossTopic { topic } => format!(
                 "{{\"kind\": \"require_no_silent_loss_topic\", \
                  \"topic\": {}}}",
@@ -1324,6 +1352,7 @@ impl ClaimRow {
             ClaimIr::RequireEndpoint { .. }
             | ClaimIr::RequireSealed { .. }
             | ClaimIr::RequireListens { .. }
+            | ClaimIr::ForbidBuilds { .. }
             | ClaimIr::RequireAttributed { .. }
             | ClaimIr::RequireNoSilentLossTopic { .. }
             | ClaimIr::RequireNoSilentLossGroup { .. }
@@ -1368,6 +1397,9 @@ impl ClaimRow {
             }
             ClaimIr::RequireListens { group, class } => {
                 form::require_listens(&group.name.display, class.as_str())
+            }
+            ClaimIr::ForbidBuilds { group, ty, fields } => {
+                form::forbid_builds(&group.name.display, &ty.name.display, fields)
             }
             ClaimIr::RequireAttributed { class } => {
                 form::require_attributed(&class.name)
@@ -1915,6 +1947,17 @@ impl ClaimIrTable {
                 }
                 ClaimIr::RequireSealed { group } => group_ok(group)?,
                 ClaimIr::RequireListens { group, .. } => group_ok(group)?,
+                ClaimIr::ForbidBuilds { group, ty, fields } => {
+                    group_ok(group)?;
+                    if !pr(ty.provenance) {
+                        return Err(ClaimIrError::DanglingProvenance { index: i });
+                    }
+                    // The fields are a non-empty sorted set: the law's
+                    // rendering and its judgment read one list.
+                    if fields.is_empty() || !fields.windows(2).all(|w| w[0] < w[1]) {
+                        return Err(dis("builds fields"));
+                    }
+                }
                 ClaimIr::RequireNoSilentLossTopic { topic } => {
                     topic_ok(topic)?
                 }

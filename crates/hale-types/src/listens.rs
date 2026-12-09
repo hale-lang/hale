@@ -145,7 +145,7 @@ fn listener_of(segs: &[&str]) -> Option<&'static Listener> {
 
 /// Whether a declaration is the standard library's, appended to the program
 /// or the api runtime's: its bodies are interiors, not the program's sites.
-fn is_stdlib_pos(pos: u32) -> bool {
+pub(crate) fn is_stdlib_pos(pos: u32) -> bool {
     crate::rpc_expand::runtime_source_at(pos).is_some()
         || crate::rpc_expand::is_appended_stdlib_pos(pos)
         || crate::rpc_expand::is_tcp_serve_appended_pos(pos)
@@ -290,7 +290,7 @@ pub fn listen_sites(programs: &[&Program], renames: &[(Vec<String>, String)], sn
 /// library's appended declarations (interiors, not the program's sites).
 /// A locus's members are the locus's but its methods and hooks, which are
 /// their own function's.
-fn for_each_owned_root<'a>(p: &'a Program, f: &mut dyn FnMut(&Owner, Root<'a>)) {
+pub(crate) fn for_each_owned_root<'a>(p: &'a Program, f: &mut dyn FnMut(&Owner, Root<'a>)) {
     use hale_syntax::ast::{Param, ParamInit};
     let defaults = |params: &'a [Param], owner: &Owner, f: &mut dyn FnMut(&Owner, Root<'a>)| {
         for prm in params {

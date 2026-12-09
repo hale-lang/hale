@@ -28,6 +28,27 @@ def routes_0 : List Route := [
   ⟨1, false, [], []⟩, -- L_topic_1 (Plan)
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 0, (some 1), false, []⟩, -- Annotations sets [] of Archive
+  ⟨.locus 0, (some 3), false, []⟩, -- Annotations sets [] of Planner
+  ⟨.locus 0, (some 4), false, []⟩, -- Annotations sets [] of Worker
+  ⟨.fn 1, (some 1), false, [2]⟩, -- Archive::on_done sets [seen] of Archive
+  ⟨.fn 2, (some 2), false, [1]⟩, -- Planner::kick sets [n] of Cmd
+  ⟨.fn 3, (some 2), false, [1]⟩, -- Worker::on_plan sets [n] of Cmd
+  ⟨.fn 3, (some 4), false, [0]⟩, -- Worker::on_plan sets [done] of Worker
+  ⟨.fn 5, (some 0), false, []⟩, -- main sets [] of Annotations
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨1, 1⟩, -- L_fn_1 (Archive::on_done) builds L_locus_1 (Archive)
+  ⟨3, 3⟩, -- L_fn_3 (Worker::on_plan) builds L_locus_3 (Worker)
+  ⟨5, 0⟩, -- L_fn_5 (main) builds L_locus_0 (Annotations)
+]
+
+def hooks_0 : List HookRow := [
+  ⟨0, 0⟩, -- building L_locus_0 (Annotations) runs L_fn_0 (Annotations::run)
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 3⟩, -- L_fn_0 (Annotations::run) in L_phase_3 (run)
   ⟨1, 1⟩, -- L_fn_1 (Archive::on_done) in L_phase_1 (on_done)
@@ -83,6 +104,10 @@ def model : Model := {
   routes := routes_0,
   sealed := [],
   listens := [],
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  hooks := hooks_0,
+  stdTypes := [],
   phaseOf := phaseOf_0,
   labels := labels_0,
   attribution := attribution_0,

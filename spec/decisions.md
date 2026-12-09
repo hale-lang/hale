@@ -5418,8 +5418,14 @@ a claim form takes a group operand (2026-12-08); then a claim over
 values the claims never saw, the address a listener binds: `require
 listens(all G, loopback)` (GH #2227, 2026-12-09), the model's `listens`
 rows read where each listener is built, proven constant or refused at
-the listener, and re-checked by the package's `requireListens` theorem.
-The rest of the vocabulary and the temporal tier are its later phases.
+the listener, and re-checked by the package's `requireListens` theorem;
+then a claim over what a body writes into a value, `forbid builds(G, T {
+f })` (GH #2224, 2026-12-09), the model's `builds` rows read at every
+literal and typed field assignment, the walk following calls and locus
+builds as `reaches` does, refusing at a site it cannot see through, and
+re-checked by the package's `forbidBuilds` theorem over a closure
+certificate. The rest of the vocabulary and the temporal tier are its
+later phases.
 
 **Problem.** Every claim is judged by one evaluator over one model,
 and the artifact replays its rows — but nothing checks the evaluator.

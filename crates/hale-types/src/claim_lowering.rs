@@ -516,6 +516,44 @@ pub fn lower_claims_over(
                         .unwrap_or(hale_model::ListenClass::Loopback),
                 }
             }
+            // F.69 (GH #2224): the type path resolves as a literal's does —
+            // a single segment is a post-merge raw name (the mangler has
+            // already rewritten this seed's own and an alias's), a path an
+            // imported seed's through the renames or a standard-library
+            // locus's through its public path. Resolved when the model
+            // declares it or the standard library offers it.
+            ClaimForm::ForbidBuilds { group, ty, fields } => {
+                let segs: Vec<&str> = ty.segments.iter().map(|s| s.name.as_str()).collect();
+                let written = segs.join("::");
+                let raw: String = match segs.as_slice() {
+                    [one] => one.to_string(),
+                    _ => bundle
+                        .import_renames
+                        .iter()
+                        .find(|(p, _)| p.join("::") == written)
+                        .map(|(_, m)| m.clone())
+                        .or_else(|| crate::stdlib_bodies::mangled_locus_name(&segs).map(|m| m.to_string()))
+                        .unwrap_or_else(|| written.clone()),
+                };
+                let resolved = locus_id.contains_key(raw.as_str())
+                    || e.types.iter().any(|t| t.name == raw)
+                    || hale_stdlib::PATH_RENAMES.iter().any(|(_, m)| *m == raw);
+                // The author's spelling: an imported seed's through its
+                // alias, a standard-library locus's by its public path.
+                let display = if raw == written { written.clone() } else { crate::stdlib_bodies::demangle_str(&raw, &bundle.import_renames) };
+                let mut fs: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+                fs.sort();
+                fs.dedup();
+                ClaimIr::ForbidBuilds {
+                    group: group_ref(recs, &group.name, group.span),
+                    ty: hale_model::TypeIrRef {
+                        resolved,
+                        name: NameRef { raw, display },
+                        provenance: intern(recs, ty.span),
+                    },
+                    fields: fs,
+                }
+            }
             ClaimForm::RequireNoSilentLossTopic { topic } => {
                 ClaimIr::RequireNoSilentLossTopic {
                     topic: topic_ref(recs, topic),

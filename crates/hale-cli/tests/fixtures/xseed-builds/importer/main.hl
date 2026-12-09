@@ -1,0 +1,35 @@
+import "lib/app" as app;
+
+// The importer declares a `Reader` of its own, with a `bearer` of its own,
+// and a fetch that never sets it. The imported `app::fetch_clean` must still
+// be violated here, over the application's `Reader` (`app::Reader`); the
+// host's law over the imported locus names that type through the alias and
+// is violated too; the host's laws over its own `Reader` hold — the
+// imported fetch builds `app::Reader`, which is not this seed's `Reader`.
+type Credential { token: String = ""; }
+type Reader { url: String; bearer: Credential = Credential { }; }
+
+locus HostFetch {
+    params { n: Int = 0; }
+    fn get(url: String) -> Reader {
+        self.n = self.n + 1;
+        return Reader { url: url };
+    }
+}
+
+group host_fetch = { HostFetch };
+group imported_fetch = { app::HostedFetch };
+
+main locus Host {
+    params { a: app::App = app::App { }; h: HostFetch = HostFetch { }; }
+    claims {
+        host_clean: forbid builds(host_fetch, Reader { bearer });
+        imported_clean: forbid builds(imported_fetch, app::Reader { bearer });
+        imported_builds_no_host_reader: forbid builds(imported_fetch, Reader { bearer });
+    }
+}
+
+fn main() {
+    let h = Host { };
+    h.h.get("http://127.0.0.1/x");
+}

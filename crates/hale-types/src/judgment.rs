@@ -6596,3 +6596,376 @@ pub fn judge_depends_witnessed(
     }
     out
 }
+
+/// F.69 (GH #2224): `forbid builds(G, T { f, … })` — no construction site
+/// a body of `G` reaches sets a named field of `T`. The walk starts at the
+/// group's functions and its loci, follows every call row (direct and
+/// interface dispatch; a `ViaStdlib` contraction is the absorption's, not a
+/// step) and every program-locus literal a reached body holds into the
+/// built locus's own rows and the hooks building it runs
+/// (`builds::HOOKS_A_BUILD_RUNS`), and reads the `builds` rows of
+/// everything reached. A row of `T` setting a named field is the
+/// violation's witness, with the path the walk took; a row the walk
+/// cannot see through — an unknown type, an opaque standard-library
+/// locus setting a named field, an assignment through an untypable
+/// receiver — or a call the walk cannot follow (an indirect call, an
+/// untyped receiver) leaves the claim `uncertified`, naming the site and
+/// why. A known violation outranks an unknown.
+pub fn judge_forbid_builds(
+    table: &ClaimIrTable,
+    model: &ApplicationModel,
+    source_bases: &[u32],
+) -> Vec<Judged> {
+    let e = &model.entities;
+    let r = &model.relations;
+    let claim_span = |pid: ProvenanceId| -> Span { span_of(&table.provenance, source_bases, pid) };
+    let model_span = |pid: ProvenanceId| -> Span { span_of(&model.provenance, source_bases, pid) };
+    let group_fns = group_fn_sets(model).fns;
+    let locus_by_name: BTreeMap<&str, hale_model::LocusDeclId> =
+        e.loci.iter().enumerate().map(|(i, l)| (l.name.as_str(), hale_model::LocusDeclId(i as u32))).collect();
+    // The hooks building a locus runs, by locus.
+    let mut hooks_of: BTreeMap<u32, Vec<FunctionId>> = BTreeMap::new();
+    for mo in &r.member_of {
+        if crate::builds::is_hook_a_build_runs(&e.functions[mo.function.index()].name) {
+            hooks_of.entry(mo.locus.0).or_default().push(mo.function);
+        }
+    }
+    // Per-fn call targets by authored site.
+    let mut calls_of: BTreeMap<FunctionId, Vec<(u32, FunctionId, bool)>> = BTreeMap::new();
+    for c in &r.calls {
+        let dispatch = match &c.dispatch {
+            DispatchKind::Direct => false,
+            DispatchKind::Interface { .. } => true,
+            DispatchKind::ViaStdlib => continue,
+        };
+        calls_of.entry(c.from).or_default().push((c.site, c.to, dispatch));
+    }
+    for v in calls_of.values_mut() {
+        v.sort();
+    }
+    // The earliest call hole of a fn, by authored site: what the walk
+    // cannot follow out of it.
+    let mut hole_of: BTreeMap<FunctionId, (u32, String)> = BTreeMap::new();
+    for h in &model.holes {
+        let EntityRef::Function(f) = h.at else { continue };
+        if !h.hides.intersects(hale_model::RelationSet::CALLS) {
+            continue;
+        }
+        let what = match &h.kind {
+            HoleKind::IndirectCall => "calls through a function value, whose target is not knowable statically".to_string(),
+            HoleKind::UntypedReceiver { callee } => format!("calls `{callee}` on a receiver the compiler cannot type, so the walk cannot follow the edge"),
+            _ => h.reason.clone(),
+        };
+        let site = h.authored_site.unwrap_or(u32::MAX);
+        let slot = hole_of.entry(f).or_insert((site, what.clone()));
+        if site < slot.0 {
+            *slot = (site, what);
+        }
+    }
+    let mut rows_of: BTreeMap<EntityRef, Vec<&hale_model::Builds>> = BTreeMap::new();
+    for b in &r.builds {
+        rows_of.entry(b.owner).or_default().push(b);
+    }
+    let fn_disp = |f: FunctionId| e.functions[f.index()].display.clone();
+    let locus_disp = |l: u32| e.loci[l as usize].display.clone();
+    let group_decl_names: Vec<&str> = e.groups.iter().map(|g| g.display.as_str()).collect();
+
+    let mut out = Vec::new();
+    for row in &table.rows {
+        let ClaimIr::ForbidBuilds { group, ty, fields } = &row.law else { continue };
+        let mut diags: Vec<Diag> = Vec::new();
+        let row_span = claim_span(row.provenance);
+        let outside = outside_world(model, row);
+        let judged = |verdict: Verdict, diags: Vec<Diag>| Judged { ordinal: row.ordinal, verdict, diags, foreign: Vec::new() };
+        // ---- validation ----
+        let mut ok = true;
+        if group.group.is_none() {
+            let mut near: Vec<&&str> = group_decl_names.iter().filter(|g| crate::effects::close(g, &group.name.display)).collect();
+            near.sort();
+            let hint = match near.first() {
+                Some(n) => format!(" Did you mean `{}`?", n),
+                None => String::new(),
+            };
+            diags.push(Diag::ty(
+                claim_span(group.provenance),
+                format!(
+                    "claim `{}` names group `{}`, which is never declared. Add `group {} = {{ … }};` at the top level.{}",
+                    row.name, group.name.display, group.name.display, hint
+                ),
+            ));
+            ok = false;
+        }
+        if !ty.resolved {
+            diags.push(Diag::ty(
+                claim_span(ty.provenance),
+                format!(
+                    "claim `{}` names type `{}`, which is never declared: name a locus or struct type of the program, an imported seed's through its alias, or a standard-library path (`std::http::BodyReader`)",
+                    row.name, ty.name.display
+                ),
+            ));
+            ok = false;
+        } else if let Some(l) = locus_by_name.get(ty.name.raw.as_str()) {
+            // A locus the model declares: the named fields are its params.
+            let params = &e.loci[l.index()].params;
+            if !params.is_empty() {
+                for f in fields {
+                    if !params.iter().any(|p| &p.name == f) {
+                        diags.push(Diag::ty(
+                            claim_span(ty.provenance),
+                            format!("claim `{}`: `{}` has no field `{}` — its params are {}", row.name, ty.name.display, f, params.iter().map(|p| format!("`{}`", p.name)).collect::<Vec<_>>().join(", ")),
+                        ));
+                        ok = false;
+                    }
+                }
+            }
+        }
+        if !ok || !domain_is_judgable(table, group) {
+            out.push(judged(Verdict::Invalid, diags));
+            continue;
+        }
+        let gid = group.group.unwrap();
+        let roots: &BTreeSet<FunctionId> = group_fns.get(&gid).unwrap_or(&EMPTY_FNS);
+        let group_loci: BTreeSet<u32> = r
+            .group_members
+            .iter()
+            .filter(|gm| gm.group == gid)
+            .filter_map(|gm| match gm.member {
+                EntityRef::LocusDecl(l) => Some(l.0),
+                _ => None,
+            })
+            .collect();
+        // ---- the walk: the shared engine, over fns by call and by build ----
+        // A step is a call row, or a hook of a locus the body builds a
+        // literal of (the step into what building the locus runs).
+        #[derive(Clone, Debug)]
+        enum BuildStep {
+            Call,
+            Build(u32),
+        }
+        // The loci a fn's body builds literals of (program loci the model
+        // declares; an interior is opaque and not a step).
+        let built_by = |f: FunctionId| -> Vec<u32> {
+            let mut out: Vec<u32> = rows_of
+                .get(&EntityRef::Function(f))
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|b| match &b.ty {
+                    hale_model::BuiltType::Known { name, opaque: false, .. } => locus_by_name.get(name.as_str()).map(|l| l.0),
+                    _ => None,
+                })
+                .filter(|l| !group_loci.contains(l))
+                .collect();
+            out.sort_unstable();
+            out.dedup();
+            out
+        };
+        let named = |set: &[String]| -> Vec<String> { set.iter().filter(|f| fields.contains(f)).cloned().collect() };
+        // An interior can build a standard-library type, never a program's
+        // own: an opaque row matters to a law over the former alone.
+        let std_ty = crate::builds::is_stdlib_type(&ty.name.raw);
+        // What a row is to this law: the violation's witness, a site the
+        // walk cannot see through, or nothing.
+        #[derive(PartialEq, Eq, Clone, Copy)]
+        enum Kind {
+            Violation,
+            Unknown,
+        }
+        let kind_of = |b: &hale_model::Builds| -> Option<Kind> {
+            if named(&b.fields).is_empty() {
+                // A literal the walk could not see into at all (its
+                // defaults nest past the depth it follows) sets fields it
+                // cannot name: unknown to every law.
+                return match &b.ty {
+                    hale_model::BuiltType::Unknown(_) if b.fields.is_empty() => Some(Kind::Unknown),
+                    _ => None,
+                };
+            }
+            match &b.ty {
+                hale_model::BuiltType::Known { name, .. } if *name == ty.name.raw => Some(Kind::Violation),
+                hale_model::BuiltType::Known { opaque: true, .. } if std_ty => Some(Kind::Unknown),
+                hale_model::BuiltType::Known { .. } => None,
+                hale_model::BuiltType::Unknown(_) => Some(Kind::Unknown),
+            }
+        };
+        // Whether an owner's rows, or the rows of the loci a fn builds,
+        // hold a row of the kind.
+        let owner_has = |owner: &EntityRef, k: Kind| -> bool {
+            rows_of.get(owner).map(|v| v.as_slice()).unwrap_or(&[]).iter().any(|b| kind_of(b) == Some(k))
+        };
+        let fn_has = |f: FunctionId, k: Kind| -> bool {
+            owner_has(&EntityRef::Function(f), k) || built_by(f).iter().any(|l| owner_has(&EntityRef::LocusDecl(hale_model::LocusDeclId(*l)), k))
+        };
+        let ordered_roots: Vec<FunctionId> = {
+            let mut v: Vec<FunctionId> = roots.iter().copied().collect();
+            v.sort_by_key(|f| {
+                let raw = &e.functions[f.index()].name;
+                match raw.rsplit_once("::") {
+                    Some((l, m)) => (1u8, l.to_string(), m.to_string()),
+                    None => (0u8, String::new(), raw.clone()),
+                }
+            });
+            v
+        };
+        let walk = |k: Kind| -> model_graph::Search<FunctionId, BuildStep, String> {
+            model_graph::search(
+                ordered_roots.iter().copied(),
+                |f: &FunctionId| {
+                    let mut edges: Vec<(FunctionId, BuildStep)> = Vec::new();
+                    for (_, to, dispatch) in calls_of.get(f).map(|v| v.as_slice()).unwrap_or(&[]) {
+                        if *dispatch && outside.contains(to) {
+                            continue;
+                        }
+                        edges.push((*to, BuildStep::Call));
+                    }
+                    for l in built_by(*f) {
+                        for h in hooks_of.get(&l).map(|v| v.as_slice()).unwrap_or(&[]) {
+                            edges.push((*h, BuildStep::Build(l)));
+                        }
+                    }
+                    match hole_of.get(f) {
+                        Some((_, what)) => model_graph::Visit::partial(edges, what.clone()),
+                        None => model_graph::Visit::edges(edges),
+                    }
+                },
+                |f: &FunctionId| fn_has(*f, k),
+                |_| false,
+                None,
+                // A known counterexample beats a refusal: the hole decides
+                // only when no witness is found.
+                HolePolicy::PathWins,
+            )
+        };
+        // The path the walk took to a fn, from a root.
+        let path_to = |parent: &BTreeMap<FunctionId, (FunctionId, BuildStep)>, f: FunctionId| -> String {
+            let mut chain: Vec<String> = vec![fn_disp(f)];
+            let mut cur = f;
+            while let Some((p, step)) = parent.get(&cur) {
+                match step {
+                    BuildStep::Call => chain.push(fn_disp(*p)),
+                    BuildStep::Build(l) => chain.push(format!("{} builds `{} {{ }}`", fn_disp(*p), locus_disp(*l))),
+                }
+                cur = *p;
+            }
+            chain.reverse();
+            chain.join(" → ")
+        };
+        let list = |fs: &[String]| fs.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ");
+        let owner_disp = |owner: &EntityRef| -> String {
+            match owner {
+                EntityRef::Function(f) => fn_disp(*f),
+                EntityRef::LocusDecl(l) => locus_disp(l.0),
+                _ => String::new(),
+            }
+        };
+        // The rows of an owner that are of the kind, each rendered with how
+        // it was reached.
+        let describe = |owner: &EntityRef, via: &str, k: Kind, out: &mut Vec<(String, Span)>| {
+            for b in rows_of.get(owner).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if kind_of(b) != Some(k) {
+                    continue;
+                }
+                let hit = named(&b.fields);
+                let who = owner_disp(owner);
+                let sp = model_span(b.provenance);
+                let text = match (&b.ty, b.how) {
+                    (hale_model::BuiltType::Known { name, .. }, hale_model::BuildKind::Literal) if *name == ty.name.raw => {
+                        format!("`{who}` builds `{}` setting {}{via}", ty.name.display, list(&hit))
+                    }
+                    (hale_model::BuiltType::Known { name, .. }, hale_model::BuildKind::Assign) if *name == ty.name.raw => {
+                        format!("`{who}` assigns {} of a `{}`{via}", list(&hit), ty.name.display)
+                    }
+                    (hale_model::BuiltType::Known { display, .. }, how) => format!(
+                        "`{who}` {} `{display}` setting {}{via}, a standard-library locus whose defaults and hooks the walk does not enter",
+                        how.verb(),
+                        list(&hit)
+                    ),
+                    (hale_model::BuiltType::Unknown(what), _) if hit.is_empty() => {
+                        format!("`{who}` builds a literal the walk cannot see into{via}: {what}")
+                    }
+                    (hale_model::BuiltType::Unknown(what), how) => {
+                        format!("`{who}` {} {} on a type the walk cannot resolve{via}: {what}", how.verb(), list(&hit))
+                    }
+                };
+                out.push((text, sp));
+            }
+        };
+        // A fn's own rows, and the rows of the loci it builds.
+        let describe_fn = |parent: &BTreeMap<FunctionId, (FunctionId, BuildStep)>, f: FunctionId, k: Kind, out: &mut Vec<(String, Span)>| {
+            let via = if roots.contains(&f) { String::new() } else { format!(" (reached from `{}`: {})", group.name.display, path_to(parent, f)) };
+            describe(&EntityRef::Function(f), &via, k, out);
+            for l in built_by(f) {
+                let via = format!(" (reached from `{}`: {} builds `{} {{ }}`)", group.name.display, path_to(parent, f), locus_disp(l));
+                describe(&EntityRef::LocusDecl(hale_model::LocusDeclId(l)), &via, k, out);
+            }
+        };
+        let mut outside_rows: Vec<(String, Span)> = Vec::new();
+        let mut unknown: Vec<(String, Span)> = Vec::new();
+        // The group's own loci first: their rows need no walk.
+        for l in &group_loci {
+            describe(&EntityRef::LocusDecl(hale_model::LocusDeclId(*l)), "", Kind::Violation, &mut outside_rows);
+        }
+        // Then the first function the walk finds a witness in, with the
+        // path it took there.
+        match walk(Kind::Violation) {
+            model_graph::Search::Found { hit, parent } => describe_fn(&parent, hit, Kind::Violation, &mut outside_rows),
+            model_graph::Search::Saturated { .. } => unknown.push((format!("the walk from `{}` was abandoned at its step ceiling", group.name.display), row_span)),
+            model_graph::Search::NotFound | model_graph::Search::Uncertified { .. } => {}
+        }
+        if outside_rows.is_empty() {
+            for l in &group_loci {
+                describe(&EntityRef::LocusDecl(hale_model::LocusDeclId(*l)), "", Kind::Unknown, &mut unknown);
+            }
+            match walk(Kind::Unknown) {
+                model_graph::Search::Found { hit, parent } => describe_fn(&parent, hit, Kind::Unknown, &mut unknown),
+                model_graph::Search::Uncertified { at, hole, parent } => {
+                    let via = if roots.contains(&at) { String::new() } else { format!(" (reached from `{}`: {})", group.name.display, path_to(&parent, at)) };
+                    unknown.push((format!("`{}`{via} {hole}", fn_disp(at)), row_span));
+                }
+                model_graph::Search::Saturated { .. } => unknown.push((format!("the walk from `{}` was abandoned at its step ceiling", group.name.display), row_span)),
+                model_graph::Search::NotFound => {}
+            }
+        }
+        if !outside_rows.is_empty() {
+            let mut d = Diag::ty(
+                row_span,
+                format!(
+                    "claim `{}` violated: {} — no literal of `{}` in a body of `{}` may set {}",
+                    row.name,
+                    outside_rows.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>().join("; "),
+                    ty.name.display,
+                    group.name.display,
+                    list(fields)
+                ),
+            );
+            d.related.extend(outside_rows.iter().map(|(_, sp)| hale_syntax::Related {
+                span: *sp,
+                label: "the construction".to_string(),
+                origin: hale_syntax::SpanOrigin::Seed,
+            }));
+            diags.push(d);
+            out.push(judged(Verdict::Violated, diags));
+            continue;
+        }
+        if !unknown.is_empty() {
+            let mut d = Diag::ty(
+                row_span,
+                format!(
+                    "claim `{}` cannot be certified: {}. An unresolvable site fails closed — resolve the call, type the receiver, or name the type the literal builds",
+                    row.name,
+                    unknown.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>().join("; ")
+                ),
+            );
+            d.related.extend(unknown.iter().filter(|(_, sp)| *sp != row_span).map(|(_, sp)| hale_syntax::Related {
+                span: *sp,
+                label: "the site".to_string(),
+                origin: hale_syntax::SpanOrigin::Seed,
+            }));
+            diags.push(d);
+            out.push(judged(Verdict::Uncertified, diags));
+            continue;
+        }
+        out.push(judged(Verdict::Holds, diags));
+    }
+    out
+}

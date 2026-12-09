@@ -308,6 +308,11 @@ fn claim<'a>(c: &'a ClaimDecl, f: &mut Visit<'_, 'a>) {
             name(group, f);
             f(Spelled::Name(&class.name));
         }
+        ClaimForm::ForbidBuilds { group, ty, fields } => {
+            name(group, f);
+            qualified(ty, f);
+            names(fields, f);
+        }
         ClaimForm::RequireAttributed { class_name } => name(class_name, f),
         ClaimForm::RequireNoSilentLossTopic { topic } => topic_ref(topic, f),
         ClaimForm::RequireNoSilentLossGroup { group } => name(group, f),

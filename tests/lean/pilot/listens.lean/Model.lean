@@ -43,6 +43,41 @@ def listens_0 : List ListenRow := [
   ⟨.fn 1, true⟩, -- L_fn_1 (Gauge::birth) listens on loopback
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 4, (some 0), false, []⟩, -- Listens sets [] of Control
+  ⟨.locus 4, (some 1), false, []⟩, -- Listens sets [] of Gauge
+  ⟨.locus 4, (some 3), false, []⟩, -- Listens sets [] of Ledger
+  ⟨.locus 4, (some 5), false, []⟩, -- Listens sets [] of NodeApi
+  ⟨.locus 5, (some 2), false, []⟩, -- NodeApi sets [] of Hello
+  ⟨.locus 5, (some 7), true, [1, 2, 4]⟩, -- NodeApi sets [handler, host, port] of std::http::Server (an interior)
+  ⟨.fn 0, (some 0), false, [7]⟩, -- Control::birth sets [up] of Control
+  ⟨.fn 0, (some 8), true, [3]⟩, -- Control::birth sets [path] of std::io::tcp::Acceptor (an interior)
+  ⟨.fn 1, (some 1), false, [7]⟩, -- Gauge::birth sets [up] of Gauge
+  ⟨.fn 1, (some 9), true, [2, 4]⟩, -- Gauge::birth sets [host, port] of std::io::tcp::Listener (an interior)
+  ⟨.fn 2, (some 6), false, [0, 5]⟩, -- Hello::handle sets [body, status] of std::http::Response
+  ⟨.fn 3, (some 3), false, [6]⟩, -- Ledger::add sets [total] of Ledger
+  ⟨.fn 58, (some 4), false, []⟩, -- main sets [] of Listens
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨0, 0⟩, -- L_fn_0 (Control::birth) builds L_locus_0 (Control)
+  ⟨1, 1⟩, -- L_fn_1 (Gauge::birth) builds L_locus_1 (Gauge)
+  ⟨3, 3⟩, -- L_fn_3 (Ledger::add) builds L_locus_3 (Ledger)
+  ⟨58, 4⟩, -- L_fn_58 (main) builds L_locus_4 (Listens)
+]
+
+def hooks_0 : List HookRow := [
+  ⟨0, 0⟩, -- building L_locus_0 (Control) runs L_fn_0 (Control::birth)
+  ⟨1, 1⟩, -- building L_locus_1 (Gauge) runs L_fn_1 (Gauge::birth)
+]
+
+def stdTypes_0 : List TypeName := [
+  6, -- std::http::Response
+  7, -- std::http::Server
+  8, -- std::io::tcp::Acceptor
+  9, -- std::io::tcp::Listener
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 6⟩, -- L_fn_0 (Control::birth) in L_phase_6 (birth)
   ⟨1, 6⟩, -- L_fn_1 (Gauge::birth) in L_phase_6 (birth)
@@ -208,6 +243,10 @@ def model : Model := {
   routes := routes_0,
   sealed := [],
   listens := listens_0,
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  hooks := hooks_0,
+  stdTypes := stdTypes_0,
   phaseOf := phaseOf_0,
   labels := [],
   attribution := attribution_0,

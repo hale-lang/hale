@@ -242,7 +242,7 @@ pub use application::{
 pub use capability::Capabilities;
 pub use claim_ir::{
     bus_ref_matches, bus_topic_tail, is_builtin_effect_class, ClaimIr, ClaimIrError, ClaimIrTable, ClaimOrigin, ClaimRow, JudgmentFamily,
-    CountCmpIr, EffectClassRef, GrantIr, GroupRef, GroupSelection, ListenClass,
+    CountCmpIr, EffectClassRef, GrantIr, GroupRef, GroupSelection, ListenClass, TypeIrRef,
     LoweringIssue,
     NameRef, PhaseIrRef, QuantDimIr, SeedIrRef, SetIr,
     BusSelector, TopicIrRef,
@@ -265,7 +265,7 @@ pub use keys::{
 pub use provenance::{Provenance, ProvenanceTable};
 pub use surface::{RowType, Surface, SurfaceRow};
 pub use relation::{CostDimension, CostSite,
-    AffinedTo, Call, CoreSet, DeadInterfaceCall, DeclaredIn, DeclaresPublish, DispatchKind, GroupMember,
+    AffinedTo, BuildKind, Builds, BuiltType, Call, CoreSet, DeadInterfaceCall, DeclaredIn, DeclaresPublish, DispatchKind, GroupMember,
     GroupSelector, ListenAddress, Listens, MemberOf, Owns, PhaseOf, PlacedIn, Publish, Realizes, SelectorForm, Subscribe,
     bind_host, is_loopback_host,
     Supervises, SupervisedRef, SupervisionPolicy, TopicBinding,

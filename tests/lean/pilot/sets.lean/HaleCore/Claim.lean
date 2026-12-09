@@ -32,6 +32,35 @@ deriving DecidableEq, Repr
 def AddressClass.admits : AddressClass → ListenRow → Bool
   | .loopback, r => r.loopback
 
+/-- Whether a construction row is clean of `forbid builds(G, ty { fields })`
+(F.69, GH #2224): it builds a known type other than `ty` that is not an
+interior able to build `ty`, or it sets none of the named fields. A row of
+`ty` itself, of a type the compiler could not resolve, or — when `ty` is the
+standard library's (`stdTy`) — of a standard-library locus (an interior,
+whose defaults may hand a field on to a `ty` it builds) is clean only when
+its fields are disjoint from the law's: the walk cannot see what such a type
+does with a field it is handed, so it fails closed. -/
+def BuildRow.clean (r : BuildRow) (ty : TypeName) (stdTy : Bool) (fields : List Field) : Bool :=
+  (match r.ty with
+    | some t => t != ty && !(r.interior && stdTy)
+    | none => false)
+  || r.fields.all (fun f => !fields.contains f)
+
+/-- Every construction row of an owner is clean. -/
+def Model.cleanOwner (m : Model) (o : Owner) (ty : TypeName) (fields : List Field) : Bool :=
+  (m.buildsOf o).all (fun r => r.clean ty (m.stdTypes.contains ty) fields)
+
+/-- One step of the construction walk: a call from `a` to `b`, or `b` a hook
+of a locus `a`'s body builds a literal of. -/
+def BStep (m : Model) (a b : Fn) : Prop :=
+  (∃ e ∈ m.edges, e.kind = .calls ∧ e.src = a ∧ e.dst = b)
+  ∨ (∃ l ∈ m.builtLoci a, b ∈ m.hooksOf l)
+
+/-- Zero or more construction-walk steps. -/
+inductive BReach (m : Model) : Fn → Fn → Prop where
+  | refl (a : Fn) : BReach m a a
+  | step {a b c : Fn} : BReach m a b → BStep m b c → BReach m a c
+
 /-- The comparison of a `count` claim. -/
 inductive Cmp where
   | eq
@@ -95,6 +124,11 @@ inductive Claim where
   /-- `require listens(all G, loopback)`: every listener a member of the
   group builds binds a constant address of the class. -/
   | requireListens (group : Group) (cls : AddressClass)
+  /-- `forbid builds(G, T { f, … })`: no construction site a body of the
+  group reaches — the group's own functions and loci, every function those
+  call, every locus they build and the hooks building it runs — sets a
+  named field of `T`. -/
+  | forbidBuilds (group : Group) (ty : TypeName) (fields : List Field)
   /-- `require attributed(all C)`: every function that directly performs
   an operation of the built-in class carries a user-declared class. -/
   | requireAttributed (cls : Atom)
@@ -256,6 +290,11 @@ def Claim.holds (m : Model) : Claim → Prop
       ∀ l ∈ m.groupLoci g, l ∈ m.sealed
   | .requireListens g cls =>
       ∀ r ∈ m.listensOf g, cls.admits r = true
+  | .forbidBuilds g ty fields =>
+      (∀ l ∈ m.groupLoci g, m.cleanOwner (.locus l) ty fields = true)
+      ∧ ∀ a ∈ m.groupFns g, ∀ b, BReach m a b →
+          m.cleanOwner (.fn b) ty fields = true
+          ∧ ∀ l ∈ m.builtLoci b, m.cleanOwner (.locus l) ty fields = true
   | .requireAttributed c =>
       ∀ r ∈ m.attribution, c ∈ r.classes → r.fn ∈ m.userClassed
   | .separateDomains a b =>

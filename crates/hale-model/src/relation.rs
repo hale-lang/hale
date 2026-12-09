@@ -102,6 +102,93 @@ pub fn is_loopback_host(host: &str) -> bool {
     }
 }
 
+/// `builds(owner, type, fields)` (F.69, GH #2224): one site where a
+/// declaration of the program constructs a value of a struct or locus
+/// type and sets fields of it — a literal `T { f: … }` by the fields it
+/// writes, or a later assignment `x.f = …` through a receiver the walk can
+/// type (`how`). The owner is the function whose body holds the site (a
+/// method, a hook, a free fn), or the locus itself for a site in a
+/// `params` default or another member no function owns. A literal of a
+/// program record type evaluates the defaults of the fields it leaves
+/// out, so the literals those defaults hold are the builder's sites too.
+/// `forbid builds(G, T { f })` quantifies over these rows, transitively
+/// through the calls and the locus builds the group's bodies make.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Builds {
+    /// The declaration that holds the site: a `Function` or a
+    /// `LocusDecl`, never another kind.
+    pub owner: EntityRef,
+    /// The type constructed, as far as the checker resolved it.
+    pub ty: BuiltType,
+    /// The fields the site sets, sorted and distinct. Empty for a literal
+    /// that sets none (`L { }`), stated for the locus build the walk
+    /// follows into `L`'s defaults and hooks.
+    pub fields: Vec<String>,
+    /// How the fields are set.
+    pub how: BuildKind,
+    /// The literal, or the assignment.
+    pub provenance: ProvenanceId,
+}
+
+/// The type a construction site builds (F.69, GH #2224).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum BuiltType {
+    /// A type the checker resolved: `name` is the canonical post-merge
+    /// symbol (a program type's or locus's raw name, an imported seed's
+    /// mangled name, a stdlib locus's runtime name) and `display` the
+    /// author's spelling. `opaque` marks a standard-library locus: an
+    /// interior whose `params` defaults and hooks the walk does not enter,
+    /// so what it does with a field it is handed is unseen.
+    Known {
+        name: String,
+        display: String,
+        opaque: bool,
+    },
+    /// A literal whose type path the checker could not resolve to a
+    /// declaration; the text says what was written. Its fields are set
+    /// on a type the walk cannot see: a law naming any of them is
+    /// uncertified.
+    Unknown(String),
+}
+
+impl BuiltType {
+    /// The canonical name, when the type is known.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            BuiltType::Known { name, .. } => Some(name),
+            BuiltType::Unknown(_) => None,
+        }
+    }
+
+    /// The author's spelling, or what was written.
+    pub fn display(&self) -> &str {
+        match self {
+            BuiltType::Known { display, .. } => display,
+            BuiltType::Unknown(w) => w,
+        }
+    }
+}
+
+/// How a construction site sets its fields (F.69, GH #2224).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum BuildKind {
+    /// An explicit field of a literal, `T { f: … }`.
+    Literal,
+    /// An assignment after construction, `x.f = …`, through a receiver
+    /// the walk typed as `T`.
+    Assign,
+}
+
+impl BuildKind {
+    /// The verb a diagnostic uses.
+    pub fn verb(self) -> &'static str {
+        match self {
+            BuildKind::Literal => "builds",
+            BuildKind::Assign => "assigns",
+        }
+    }
+}
+
 /// The host half of an `api::serve` transport's `bind:` (`host:port`),
 /// as the api runtime reads it (`__api_bind_host`): the text before the
 /// last colon when there is one and it is not the first character, else

@@ -38,6 +38,38 @@ def sealed_0 : List Locus := [
   5, -- L_locus_5 (Vault)
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 2, (some 0), false, []⟩, -- Families sets [] of Archive
+  ⟨.locus 2, (some 1), false, []⟩, -- Families sets [] of Clock
+  ⟨.locus 2, (some 4), false, []⟩, -- Families sets [] of Pulse
+  ⟨.locus 2, (some 5), false, []⟩, -- Families sets [] of Signer
+  ⟨.locus 2, (some 6), false, []⟩, -- Families sets [] of Vault
+  ⟨.locus 4, (some 6), false, []⟩, -- Signer sets [] of Vault
+  ⟨.fn 0, (some 0), false, [1]⟩, -- Archive::on_signed sets [last] of Archive
+  ⟨.fn 1, (some 1), false, [4]⟩, -- Clock::birth sets [t] of Clock
+  ⟨.fn 2, (some 1), false, [4]⟩, -- Clock::on_tick sets [t] of Clock
+  ⟨.fn 4, (some 4), false, [0]⟩, -- Pulse::on_beat sets [b] of Pulse
+  ⟨.fn 5, (some 3), false, [5]⟩, -- Signer::emit sets [v] of Note
+  ⟨.fn 5, (some 5), false, [3]⟩, -- Signer::emit sets [sent] of Signer
+  ⟨.fn 5, (some 7), false, [2]⟩, -- Signer::emit sets [n] of feed::BeatMsg
+  ⟨.fn 5, (some 8), false, [2]⟩, -- Signer::emit sets [n] of feed::TickMsg
+  ⟨.fn 7, (some 2), false, []⟩, -- main sets [] of Families
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨0, 0⟩, -- L_fn_0 (Archive::on_signed) builds L_locus_0 (Archive)
+  ⟨1, 1⟩, -- L_fn_1 (Clock::birth) builds L_locus_1 (Clock)
+  ⟨2, 1⟩, -- L_fn_2 (Clock::on_tick) builds L_locus_1 (Clock)
+  ⟨4, 3⟩, -- L_fn_4 (Pulse::on_beat) builds L_locus_3 (Pulse)
+  ⟨5, 4⟩, -- L_fn_5 (Signer::emit) builds L_locus_4 (Signer)
+  ⟨7, 2⟩, -- L_fn_7 (main) builds L_locus_2 (Families)
+]
+
+def hooks_0 : List HookRow := [
+  ⟨1, 1⟩, -- building L_locus_1 (Clock) runs L_fn_1 (Clock::birth)
+  ⟨2, 3⟩, -- building L_locus_2 (Families) runs L_fn_3 (Families::run)
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 3⟩, -- L_fn_0 (Archive::on_signed) in L_phase_3 (on_signed)
   ⟨1, 0⟩, -- L_fn_1 (Clock::birth) in L_phase_0 (birth)
@@ -106,6 +138,10 @@ def model : Model := {
   routes := routes_0,
   sealed := sealed_0,
   listens := [],
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  hooks := hooks_0,
+  stdTypes := [],
   phaseOf := phaseOf_0,
   labels := labels_0,
   attribution := attribution_0,

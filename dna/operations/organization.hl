@@ -265,6 +265,7 @@ locus Organization {
                 && schema != "\"1.21\""
                 && schema != "\"1.22\""
                 && schema != "\"1.23\""
+                && schema != "\"1.24\""
         )
             || std::json::find_field_raw(self.artifact, "semantics") != "2"
         {

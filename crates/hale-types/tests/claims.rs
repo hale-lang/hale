@@ -2046,3 +2046,332 @@ fn serve_sites_are_the_main_locus_s_listeners() {
     let m = ds.iter().find(|m| m.contains("claim `exposed_local` cannot be certified")).unwrap_or_else(|| panic!("{:?}", ds));
     assert!(m.contains("`App` builds `api::serve` with an address that is not constant here: it reads `self.addr`"), "{m}");
 }
+
+// ===================== forbid builds (F.69, GH #2224) ==================
+
+/// A program whose fetch path constructs a `Reader`: in `Fetcher::get`'s
+/// own body (`BODY`), in `Http::make`, a callee outside the group
+/// (`MAKE_FIELDS`), in `Side`'s param default and hook (built by `get` when
+/// `BODY` says so), and through a record type's own default (`Wrapper`).
+/// `Vault::open` is the one body that names a credential's `vault`.
+/// `BODY`, `MAKE_FIELDS` and `CLAIMS` are the knobs.
+const BUILDS: &str = r#"
+    type Credential { token: String = ""; vault: String = ""; }
+    type Reader { url: String; bearer: Credential = Credential { }; timeout: Int = 30; }
+    type Wrapper { n: Int = 0; r: Reader = Reader { url: "wrapped", bearer: Credential { token: "t" } }; }
+
+    locus Http {
+        params { n: Int = 0; }
+        fn make(url: String) -> Reader { return Reader { url: url, MAKE_FIELDS }; }
+    }
+
+    locus Side {
+        params { n: Int = 0; r: Reader = Reader { url: "side", bearer: Credential { token: "s" } }; }
+        birth() { self.n = 1; }
+    }
+
+    locus Fetcher {
+        params { n: Int = 0; cred: Credential = Credential { token: "k" }; http: Http = Http { }; }
+        fn get(url: String) -> Reader { BODY }
+    }
+
+    locus Vault {
+        params { n: Int = 0; }
+        fn open() -> Credential { return Credential { vault: "main" }; }
+    }
+
+    locus Plain {
+        params { n: Int = 0; }
+        fn ping() { self.n = self.n + 1; }
+    }
+
+    group hosted_fetch = { Fetcher };
+    group vault_reader = { Vault };
+
+    main locus App {
+        params { f: Fetcher = Fetcher { }; v: Vault = Vault { }; p: Plain = Plain { }; }
+        claims {
+            CLAIMS
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+fn builds(body: &str, make_fields: &str, claims: &str) -> String {
+    BUILDS.replace("BODY", body).replace("MAKE_FIELDS", make_fields).replace("CLAIMS", claims)
+}
+
+/// The canary: a literal of the type in a body of the group that sets the
+/// named field violates, and the witness names the builder, the type and
+/// the field. A literal that sets another field, or a literal of another
+/// type setting a field of the same name, is no witness.
+#[test]
+fn a_literal_setting_the_forbidden_field_violates_naming_the_site() {
+    let ds = diags(&builds(
+        "return Reader { url: url, bearer: self.cred };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });
+         no_timeout: forbid builds(hosted_fetch, Reader { timeout });
+         no_token: forbid builds(vault_reader, Credential { token });",
+    ));
+    let m = ds
+        .iter()
+        .find(|m| m.contains("claim `no_cred` violated"))
+        .unwrap_or_else(|| panic!("a literal setting `bearer` must violate: {:?}", ds));
+    assert!(m.contains("`Fetcher::get` builds `Reader` setting `bearer`"), "the witness names the builder, the type and the field: {m}");
+    assert!(m.contains("no literal of `Reader` in a body of `hosted_fetch` may set `bearer`"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("no_timeout")), "`timeout` is set by `Http::make`, outside the group's reach here: {:?}", ds);
+    assert!(!ds.iter().any(|m| m.contains("no_token")), "`Vault::open` sets `vault`, not `token`: {:?}", ds);
+}
+
+/// The walk is transitive, as `reaches` is: a literal in a callee outside
+/// the group is the group's when a member calls it, and the witness says
+/// how it was reached. A literal of a program locus is a step too: into the
+/// locus's `params` defaults (its own rows) and the hooks building it runs.
+/// A record type's default is evaluated by the literal that leaves it, so
+/// `Wrapper { }` sets `bearer` here and `Wrapper { r: … }` does not.
+#[test]
+fn the_walk_follows_calls_locus_builds_and_record_defaults() {
+    // Through a call.
+    let ds = diags(&builds(
+        "return self.http.make(url);",
+        "bearer: Credential { token: \"m\" }",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Http::make` builds `Reader` setting `bearer` (reached from `hosted_fetch`: Fetcher::get → Http::make)"), "the path is the witness: {m}");
+    // Through a locus build: `Side`'s default is `Side`'s own row, reached
+    // because `get` builds `Side { }`.
+    let ds = diags(&builds(
+        "let s = Side { }; return Reader { url: url };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Side` builds `Reader` setting `bearer` (reached from `hosted_fetch`: Fetcher::get builds `Side { }`)"), "{m}");
+    // Through a record type's default the literal leaves.
+    let ds = diags(&builds(
+        "let w = Wrapper { }; return Reader { url: url };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("a default the literal leaves is evaluated here: {:?}", ds));
+    assert!(m.contains("`Fetcher::get` builds `Reader` setting `bearer`"), "the builder owns the default's literal: {m}");
+    let ds = diags(&builds(
+        "let w = Wrapper { r: Reader { url: url } }; return Reader { url: url };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    assert!(!ds.iter().any(|m| m.contains("no_cred")), "a default the literal sets is never evaluated: {:?}", ds);
+}
+
+/// Holds: a body that sets other fields, a group whose reach never builds
+/// the type, and the issue's second law — only the vault reader names
+/// `vault` — over `program except { vault_reader }`; the same law over
+/// `program` is violated at `Vault::open`. A type nothing in the program
+/// builds holds too.
+#[test]
+fn a_group_whose_reach_sets_no_named_field_holds() {
+    let ds = diags(&builds(
+        "return Reader { url: url, timeout: 1 };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });
+         only_vault_reader_names_vault: forbid builds(program except { vault_reader, App }, Credential { vault });
+         nobody_names_vault: forbid builds(program, Credential { vault });
+         never_built: forbid builds(program, std::http::BodyReader { bearer });",
+    ));
+    assert!(!ds.iter().any(|m| m.contains("no_cred")), "{:?}", ds);
+    assert!(!ds.iter().any(|m| m.contains("only_vault_reader_names_vault")), "the vault reader is excluded: {:?}", ds);
+    let m = ds.iter().find(|m| m.contains("claim `nobody_names_vault` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Vault::open` builds `Credential` setting `vault`"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("never_built")), "a standard-library type nothing builds holds: {:?}", ds);
+}
+
+/// Fail-closed: a callee the walk cannot resolve (a call through a function
+/// value), an assignment through a receiver it cannot type, and a
+/// standard-library locus literal setting the named field (an interior
+/// whose defaults it cannot see — `SseReader` hands its `bearer` to the
+/// `BodyReader` it builds) each leave the claim `uncertified`, naming the
+/// site and why. An assignment through a receiver it can type is a set,
+/// and a known violation outranks an unknown.
+#[test]
+fn an_unresolvable_site_in_the_reach_is_uncertified_naming_it() {
+    // An indirect call: a member calls through a function value no caller
+    // of it fixes, so the walk cannot know what runs there.
+    let ds = diags(&builds(
+        "return Reader { url: url };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ).replace("fn get(url: String) -> Reader { ", "fn via(url: String, f: fn(String) -> Reader) -> Reader { return f(url); }\n        fn get(url: String) -> Reader { "));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` cannot be certified")).unwrap_or_else(|| panic!("an indirect call fails closed: {:?}", ds));
+    assert!(m.contains("`Fetcher::via` calls through a function value"), "{m}");
+    assert!(m.contains("An unresolvable site fails closed"), "{m}");
+
+    // An assignment through an untypable receiver, and one the walk types.
+    let ds = diags(&builds(
+        "let mut r = self.http.make(url); r.bearer = self.cred; return r;",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` cannot be certified")).unwrap_or_else(|| panic!("an untypable receiver fails closed: {:?}", ds));
+    assert!(
+        m.contains("`Fetcher::get` assigns `bearer` on a type the walk cannot resolve: the receiver of `r.bearer`: `r` is a local bound to a value whose type the walk cannot see"),
+        "the site and why: {m}"
+    );
+    let ds = diags(&builds(
+        "let mut r: Reader = self.http.make(url); r.bearer = self.cred; return r;",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("an annotated local is typed: {:?}", ds));
+    assert!(m.contains("`Fetcher::get` assigns `bearer` of a `Reader`"), "{m}");
+    let ds = diags(&builds(
+        "self.cred.token = url; return Reader { url: url };",
+        "timeout: 5",
+        "no_token: forbid builds(hosted_fetch, Credential { token });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_token` violated")).unwrap_or_else(|| panic!("a `self` field chain is typed through the locus's params: {:?}", ds));
+    assert!(m.contains("`Fetcher::get` assigns `token` of a `Credential`"), "{m}");
+
+    // A standard-library locus literal setting the named field: the
+    // interior's defaults are unseen.
+    let ds = diags(&builds(
+        "let up = std::http::SseReader { req: std::http::ClientRequest { url: std::http::Url { }, body: b\"\" }, bearer: std::secret::Credential { } }; return Reader { url: url };",
+        "timeout: 5",
+        "no_bearer: forbid builds(hosted_fetch, std::http::BodyReader { bearer });
+         no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_bearer` cannot be certified")).unwrap_or_else(|| panic!("an interior setting the field fails closed: {:?}", ds));
+    assert!(
+        m.contains("`Fetcher::get` builds `std::http::SseReader` setting `bearer`, a standard-library locus whose defaults and hooks the walk does not enter"),
+        "{m}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("no_cred")), "a `Reader`'s law is untouched by a stdlib literal of another type: {:?}", ds);
+
+    // A known violation outranks an unknown.
+    let ds = diags(&builds(
+        "let mut r = self.http.make(url); r.bearer = self.cred; return Reader { url: url, bearer: self.cred };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("violated") && !m.contains("cannot be certified"), "{m}");
+}
+
+/// The form's shape: `builds` after `forbid`, a group, a type path and a
+/// non-empty field list; each refusal names what is expected. A type never
+/// declared, or a field a locus has not, is `invalid`.
+#[test]
+fn the_builds_form_names_what_it_expects() {
+    let bad = |claim: &str| {
+        let src = builds("return Reader { url: url };", "timeout: 5", claim);
+        match hale_syntax::parse_source(&src) {
+            Ok(_) => panic!("`{claim}` must not parse"),
+            Err(ds) => ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("\n"),
+        }
+    };
+    let m = bad("x: forbid build(hosted_fetch, Reader { bearer });");
+    assert!(m.contains("expected `reaches` or `builds` after `forbid`"), "{m}");
+    let m = bad("x: forbid builds(hosted_fetch, Reader);");
+    assert!(m.contains("expected `{` and the fields a literal of `Reader` must not set"), "{m}");
+    let m = bad("x: forbid builds(hosted_fetch, Reader { });");
+    assert!(m.contains("`{ }` names no field"), "{m}");
+    let m = bad("x: forbid builds(hosted_fetch, { bearer });");
+    assert!(m.contains("expected a type path after the group"), "{m}");
+    let ds = diags(&builds(
+        "return Reader { url: url };",
+        "timeout: 5",
+        "unknown_type: forbid builds(hosted_fetch, Nope { bearer });
+         unknown_field: forbid builds(hosted_fetch, Fetcher { zzz });
+         unknown_group: forbid builds(nobody, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `unknown_type`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("names type `Nope`, which is never declared"), "{m}");
+    let m = ds.iter().find(|m| m.contains("claim `unknown_field`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Fetcher` has no field `zzz`") && m.contains("`cred`"), "{m}");
+    let m = ds.iter().find(|m| m.contains("claim `unknown_group`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("names group `nobody`, which is never declared"), "{m}");
+}
+
+/// `hale check`'s model states one `builds` row per construction site —
+/// owned by the function whose body holds it or by the locus for a param
+/// default — with the type as resolved (a standard-library locus marked
+/// opaque), how the fields are set and which; a row is never a hole.
+#[test]
+fn the_model_states_every_construction_with_its_owner_type_and_fields() {
+    let (_, m) = check_src(&builds(
+        "let mut r: Reader = self.http.make(url); r.bearer = self.cred; let up = std::http::SseReader { req: std::http::ClientRequest { url: std::http::Url { }, body: b\"\" }, bearer: std::secret::Credential { } }; return r;",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let e = &m.entities;
+    let rows: Vec<(String, String, bool, &str, Vec<String>)> = m
+        .relations
+        .builds
+        .iter()
+        .map(|x| {
+            let owner = match x.owner {
+                hale_model::EntityRef::Function(f) => e.functions[f.index()].display.clone(),
+                hale_model::EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+                _ => unreachable!(),
+            };
+            let (ty, opaque) = match &x.ty {
+                hale_model::BuiltType::Known { display, opaque, .. } => (display.clone(), *opaque),
+                hale_model::BuiltType::Unknown(w) => (format!("?{w}"), false),
+            };
+            let how = match x.how {
+                hale_model::BuildKind::Literal => "literal",
+                hale_model::BuildKind::Assign => "assign",
+            };
+            (owner, ty, opaque, how, x.fields.clone())
+        })
+        .collect();
+    let has = |o: &str, t: &str, op: bool, how: &str, fs: &[&str]| {
+        assert!(
+            rows.iter().any(|(ro, rt, rop, rh, rf)| ro == o && rt == t && *rop == op && *rh == how && rf.iter().map(String::as_str).eq(fs.iter().copied())),
+            "no row ({o}, {t}, {op}, {how}, {fs:?}) in {rows:?}"
+        );
+    };
+    has("Fetcher::get", "Reader", false, "assign", &["bearer"]);
+    has("Fetcher::get", "std::http::SseReader", true, "literal", &["bearer", "req"]);
+    has("Fetcher::get", "std::http::ClientRequest", false, "literal", &["body", "url"]);
+    has("Fetcher::get", "std::secret::Credential", true, "literal", &[]);
+    has("Plain::ping", "Plain", false, "assign", &["n"]);
+    has("Fetcher", "Credential", false, "literal", &["token"]);
+    has("Http::make", "Reader", false, "literal", &["timeout", "url"]);
+    has("Side", "Reader", false, "literal", &["bearer", "url"]);
+    has("Side", "Credential", false, "literal", &["token"]);
+    has("Vault::open", "Credential", false, "literal", &["vault"]);
+    has("App", "Fetcher", false, "literal", &[]);
+    assert!(!rows.iter().any(|(_, t, ..)| t.starts_with('?')), "every literal here resolves: {rows:?}");
+    assert!(!m.holes.iter().any(|h| format!("{h:?}").contains("build")), "a construction is a row, not a hole");
+}
+
+/// One seed in two files: the group and the law in one, the literal in the
+/// other. A spelling is one declaration across a seed's files, so the walk
+/// finds the literal and the law is judged over both.
+#[test]
+fn a_literal_in_another_file_of_the_seed_is_the_group_s() {
+    let a = r#"
+        type Credential { token: String = ""; }
+        type Reader { url: String; bearer: Credential = Credential { }; }
+        locus Fetcher {
+            params { n: Int = 0; }
+            fn get(url: String) -> Reader { return make(url); }
+        }
+        group hosted_fetch = { Fetcher };
+        main locus App {
+            params { f: Fetcher = Fetcher { }; }
+            claims { no_cred: forbid builds(hosted_fetch, Reader { bearer }); }
+        }
+        fn main() { App { }; }
+    "#;
+    let b = r#"
+        fn make(url: String) -> Reader { return Reader { url: url, bearer: Credential { token: "b" } }; }
+    "#;
+    let snap = entries::load_files(&[("a.hl", a), ("b.hl", b)], hale_frontend::snapshot::Config::check(true, false));
+    let ds: Vec<String> = entries::checked(&snap).into_iter().map(|d| d.message).collect();
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`make` builds `Reader` setting `bearer` (reached from `hosted_fetch`: Fetcher::get → make)"), "{m}");
+}
+

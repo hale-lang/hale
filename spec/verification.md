@@ -588,6 +588,47 @@ The remaining verbs (#382 phases 2–5):
   unhashed `listens` section (schema 1.23) states them, and the
   generated Lean package re-checks the universal over the stated rows
   (§ Claims as theorems, `requireListens`).
+- **`forbid builds(G, T { f, … })`** (F.69, GH #2224) — no
+  construction site a body of `G` reaches sets a named field of `T`. A
+  **construction site** is a literal `T { f: … }`, by the explicit fields
+  it writes, or a later assignment `x.f = …` through a receiver the walk
+  can type as `T` (`self` is the enclosing locus, a field is its declared
+  type, a local is its `let`'s annotation or the literal it is bound to, a
+  parameter its declared type); `T`'s own defaults are `T`'s, never the
+  literal's. The walk is the reachability walk's: it starts at the
+  group's functions and its loci, follows every call row (direct and
+  interface dispatch), and follows a literal of a program locus into the
+  locus's `params` defaults — the locus's own rows — and the hooks
+  building it runs (`birth`, `run`, `drain`, `dissolve`); a literal of a
+  program record type evaluates the defaults of the fields it leaves out,
+  so a literal a default holds is the builder's site. **Fail-closed**: a
+  call the walk cannot follow (through a function value, on an untyped
+  receiver), an assignment through a receiver it cannot type, a literal
+  whose type it cannot resolve, and — when `T` is the standard library's —
+  a standard-library locus literal setting a named field (an interior
+  whose defaults and hooks the walk does not enter, which may hand the
+  field on to a `T` it builds: `SseReader`'s `bearer` becomes its
+  `BodyReader`'s) each leave the law `uncertified`, never held, naming the
+  site and why ("`Fetcher::get` builds `std::http::SseReader` setting
+  `bearer`, a standard-library locus whose defaults and hooks the walk
+  does not enter"). A row of `T` setting a named field is `violated`, the
+  witness naming the builder, the type, the field and the path the walk
+  took (`` `Http::make` builds `Reader` setting `bearer` (reached from
+  `hosted_fetch`: Fetcher::get → Http::make) ``), with the site as a
+  related location; a known violation outranks an unknown. A standard-
+  library body appended to the program constructs values of its own, but
+  as an interior of the program's sites, not a declaration, and is never a
+  row. The type resolves as a literal's path does: a program type or locus
+  by its name, an imported seed's through its alias (the mangler's rename
+  table), a standard-library locus or type through its public path; a type
+  never declared, or a field a locus has no param of, is `invalid`. The
+  model records every site as a `builds` row (owner, type as resolved —
+  `Known` with its `opaque` interior mark, or `Unknown` with what was
+  written — the fields set, and how) — complete by construction, a type
+  the checker cannot resolve a row and never a hole — the topology
+  artifact's unhashed `builds` section (schema 1.24) states them, and the
+  generated Lean package re-checks the law over the stated rows with a
+  closure certificate (§ Claims as theorems, `forbidBuilds`).
 - **`require separate_domains(all A, all B)`** (GH #1327 § 5) —
   every arranged instance of a locus selected by `A` is assigned an
   execution domain distinct from every arranged instance selected by
@@ -1737,6 +1778,10 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `routes` | `⟨topic, swallow, shedding, discarding⟩` | `route_loss::judge`'s three findings: `on_unmatched: swallow`, subscribers that shed, sends that may discard |
 | `sealed` | `locus` | the loci declared `@sealed` |
 | `listens` | `⟨owner, loopback⟩` | every `listens` row (F.69, GH #2227): its owner, `.fn f` or `.locus l`, and whether its address is a constant in the loopback class — an address the compiler could not read is stated `false`, so nothing is proved about it |
+| `builds` | `⟨owner, ty, interior, fields⟩` | every `builds` row (F.69, GH #2224): its owner, the type it builds by the manifest's `types` table (`none` for one the compiler could not resolve), whether that type is a standard-library locus (an interior), and the fields it sets by the manifest's `fields` table |
+| `locusBuilds` | `⟨fn, locus⟩` | every program-locus literal a function's body holds: the construction walk's step into the locus's rows and hooks |
+| `hooks` | `⟨locus, fn⟩` | for each built locus, the hooks building it runs (`birth`, `run`, `drain`, `dissolve`) |
+| `stdTypes` | `ty` | the types of the type table that are the standard library's: the ones an interior can build |
 | `phaseOf` | `⟨fn, phase⟩` | `phase_of`: the hook or method phase a function's body belongs to |
 | `labels` | `⟨fn, atoms⟩` | the `labels` rows at a function: the expanded atoms it carries |
 | `attribution` | `⟨fn, classes⟩` | `Function.attribution`: the built-in classes a function directly performs an operation of |
@@ -1765,6 +1810,7 @@ says `during`:
 | `noSilentLossGroup g` | `g` has a route, and every route of `g` (a topic a locus of `g` publishes or subscribes, or a function of `g` publishes: `routesOf`) is stated and lossless | — | the routes' rows exist and are lossless. The emitter compares `route_loss::group_routes`'s wire subjects with the stated routes first: a route that is a literal wire subject no topic declares has no row at topic grain, and the row is `not_emitted` rather than proved over the routes that exist |
 | `requireSealed g` | every locus of `g` is in `sealed` | — | the group's loci |
 | `requireListens g cls` | every listener a member of `g` owns (`listensOf`: a `.fn` owner among the group's functions, a `.locus` owner among its loci) is admitted by the class | — | the group's listener rows |
+| `forbidBuilds g ty fields` | every row of a locus of `g` is clean, and for every function `b` the construction walk reaches from a function of `g` (`BReach`: a `calls` edge, or a hook of a locus the body builds), every row of `b` and of every locus `b` builds is clean — a row is clean when it builds a known type other than `ty` that is not an interior able to build `ty` (`stdTypes`), or sets none of `fields` | `closure S` | `S` holds the roots and is closed under `bstepTargets`; every row of the group's loci, of a member of `S` and of a locus a member builds is clean |
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
 | `coverSeed s g` | every topic of seed `s` (`seedTopicsOf`) has a subscriber among `g`'s loci | `coverWitness [(topic, locus)]` | each topic's witness is in `g` and subscribes it |
@@ -1913,7 +1959,10 @@ over the walked graph, an `@effects(causes: …)` and an `@effects(depends:
 as differences, one written inline) with its committed `sets.lean/`;
 `listens.hl` (GH #2227's two laws over a literal host, a `const` host,
 a Unix socket path and members that listen nowhere) with its committed
-`listens.lean/`. `crates/hale-cli/tests/lean_verify.rs`
+`listens.lean/`; `builds.hl` (GH #2224's two laws — a hosted fetch that
+reaches its reader through a callee and sets no credential, a vault named
+by one body — and a law over a standard-library type nothing builds) with
+its committed `builds.lean/`. `crates/hale-cli/tests/lean_verify.rs`
 emits the packages, holds the committed ones to a fresh emission,
 refuses a hand edit through both gates, holds the broken variant to its
 refusal at the `isolated` claim's line with no theorem for it, and —

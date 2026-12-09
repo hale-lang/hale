@@ -126,7 +126,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 5);
+    assert_eq!(m["schema"], 6);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line, and the model it is
     // proved over: a slice for the edge-consuming claims, the shared model
@@ -216,7 +216,7 @@ fn a_toolchain_change_leaves_the_emission_fresh_and_only_the_program_binding_mov
     let keys: Vec<&str> = m.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(
         keys,
-        ["analysis_semantics_version", "atoms", "core_version", "files", "law_digest", "not_emitted", "program", "schema", "shape_hash", "theorems", "toolchain"],
+        ["analysis_semantics_version", "atoms", "core_version", "fields", "files", "law_digest", "not_emitted", "program", "schema", "shape_hash", "theorems", "toolchain", "types"],
         "a new manifest field must be classified: the program's (compared by the fresh-emission gate) or the toolchain's (inside `toolchain`)"
     );
     for key in ["lean", "compiler", "inputs_digest"] {
@@ -516,7 +516,7 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 5);
+    assert_eq!(m["schema"], 6);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let rows = m["theorems"].as_array().unwrap();
     let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
@@ -569,7 +569,7 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 5);
+    assert_eq!(m["schema"], 6);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["server_quiet", "audited", "two_readers", "books_kept"] {
@@ -619,7 +619,7 @@ fn the_listens_pilot_proves_every_listener_on_loopback() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 5);
+    assert_eq!(m["schema"], 6);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["node_api_on_loopback", "local_listeners", "only_api_exposed"] {
@@ -648,6 +648,69 @@ fn the_listens_pilot_proves_every_listener_on_loopback() {
         assert_eq!(code, 0, "Lean refused the listens package:\n{out}\n{err}");
         assert!(out.contains("Lean checked 3 theorem(s)"), "{out}");
         eprintln!("lake build of the listens pilot took {:.1} s", started.elapsed().as_secs_f64());
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
+    // `builds.hl` (F.69, GH #2224): GH #2224's two laws — the hosted fetch
+    // presents no credential, only the vault reader names a vault — and a
+    // law over a standard-library type nothing builds; the model states
+    // every construction site, the walk's steps into built loci, and the
+    // package proves each law over them with a closure certificate.
+    let dir = scratch("builds");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "builds.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    assert!(out.contains("3 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    assert_eq!(m["schema"], 6);
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
+    let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for c in ["fetch_presents_no_credential", "only_vault_reader_names_vault", "no_std_reader_with_a_bearer"] {
+        assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
+    }
+    // The type table names the program's types and the standard-library
+    // type the third law is about; the field table every field a row sets
+    // or a law names.
+    let types: Vec<&str> = m["types"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
+    for t in ["Reader", "Credential", "std::http::BodyReader", "Http"] {
+        assert!(types.contains(&t), "no type `{t}` in {types:?}");
+    }
+    let fields: Vec<&str> = m["fields"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
+    for f in ["bearer", "vault", "url", "timeout", "token", "n"] {
+        assert!(fields.contains(&f), "no field `{f}` in {fields:?}");
+    }
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    // The rows: `OwnFetch::get` sets `bearer`, `VaultReader::open` sets
+    // `vault`, `Http::make` sets `url` and `timeout`; `HostedFetch::get`
+    // and `Http::make` assign their own `n`.
+    assert!(model.contains("def builds_0 : List BuildRow := ["), "{model}");
+    assert!(model.contains("OwnFetch::get sets [bearer, url] of Reader"), "{model}");
+    assert!(model.contains("VaultReader::open sets [vault] of Credential"), "{model}");
+    assert!(model.contains("Http::make sets [timeout, url] of Reader"), "{model}");
+    assert!(model.contains("def locusBuilds_0 : List LocusBuild := ["), "{model}");
+    assert!(model.contains("(main) builds L_locus_") && model.contains("(Builds)"), "`main` builds the main locus: {model}");
+    assert!(model.contains("std::http::BodyReader"), "the stdlib type is in the stated table: {model}");
+    assert_eq!(claims.matches(".forbidBuilds ").count(), 3, "{claims}");
+    assert_eq!(certs.matches(".closure ").count(), 3, "every builds law carries its closure: {certs}");
+    // The committed package is a fresh emission, and the gate agrees.
+    let fresh = files_of(&pkg);
+    let kept = files_of(&pilot().join("builds.lean"));
+    same_emission(&fresh, &kept, "builds");
+    let (code, out, err) = run(&["verify", "builds.hl", "--lean-check", "builds.lean"], &pilot());
+    assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
+    if lake().is_some() {
+        let started = std::time::Instant::now();
+        let (code, out, err) = run(&["verify", "builds.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "Lean refused the builds package:\n{out}\n{err}");
+        assert!(out.contains("Lean checked 3 theorem(s)"), "{out}");
+        eprintln!("lake build of the builds pilot took {:.1} s", started.elapsed().as_secs_f64());
     } else {
         eprintln!("skipped the Lean half: `lake` is not installed");
     }

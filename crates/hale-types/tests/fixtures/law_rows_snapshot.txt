@@ -27,6 +27,10 @@ crates/hale-cli/tests/fixtures/imported-main-world/aparam/main.hl	a_touches_noth
 crates/hale-cli/tests/fixtures/imported-main-world/awith/main.hl	a_touches_nothing	bound touching <= 0 on paths from program	Invalid	None
 crates/hale-cli/tests/fixtures/topology/pipeline.hl	apart	forbid reaches(stores, workers) via { calls }	Holds	None
 crates/hale-cli/tests/fixtures/topology/pipeline.hl	one_writer	count publishers(topic Readings) <= 1	Holds	None
+crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	host_clean	forbid builds(host_fetch, Reader { bearer })	Holds	None
+crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	imported_builds_no_host_reader	forbid builds(imported_fetch, Reader { bearer })	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl	imported_clean	forbid builds(imported_fetch, app::Reader { bearer })	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-builds/lib/app/a.hl	fetch_clean	forbid builds(hosted_fetch, Reader { bearer })	Violated	None
 crates/hale-cli/tests/fixtures/xseed-claims-cover-ok/app/main.hl	no_orphans	cover topic in seed(t): subscribed_by(some positions)	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-claims-verbs/app/main.hl	data_iso	forbid reaches(staff, effects(knowledge(delta)))	Invalid	None
 crates/hale-cli/tests/fixtures/xseed-claims-verbs/app/main.hl	no_orphans	cover topic in seed(t): subscribed_by(some staff)	Invalid	None
@@ -138,6 +142,7 @@ crates/hale-types/tests/claims.rs#42	quiet	forbid reaches(program except { cli_c
 crates/hale-types/tests/claims.rs#43	silent	forbid reaches(program except { quiet }, effects(stdio))	Violated	None
 crates/hale-types/tests/claims.rs#44	host_quiet	forbid reaches(program except { quiet }, effects(stdio))	Holds	None
 crates/hale-types/tests/claims.rs#46	exposed_local	require listens(all program, loopback)	Uncertified	None
+crates/hale-types/tests/claims.rs#48	no_cred	forbid builds(hosted_fetch, Reader { bearer })	Holds	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
 crates/hale-types/tests/claims_bound_adapter.rs#0	c0	forbid reaches(ponger, bad)	Holds	None

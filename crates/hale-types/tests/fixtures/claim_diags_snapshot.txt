@@ -60,6 +60,12 @@ Claim [408..411] unknown constitution `App` — nothing declares it
 --- crates/hale-cli/tests/fixtures/xseed-bound-adapter/lib/law/law.hl ---
 Claim [47..62] group member `sink::forbidden` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
 Claim [27..65] group `forbidden` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+--- crates/hale-cli/tests/fixtures/xseed-builds/importer/main.hl ---
+Claim [797..813] group member `app::HostedFetch` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [772..816] group `imported_fetch` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+Claim [1042..1053] claim `imported_clean` names type `app::Reader`, which is never declared: name a locus or struct type of the program, an imported seed's through its alias, or a standard-library path (`std::http::BodyReader`)
+--- crates/hale-cli/tests/fixtures/xseed-builds/lib/app/a.hl ---
+Claim [876..887] claim `fetch_clean` violated: `HostedFetch::get` builds `Reader` setting `bearer` — no literal of `Reader` in a body of `hosted_fetch` may set `bearer` || related [697..735] the construction
 --- crates/hale-cli/tests/fixtures/xseed-claims/app/main.hl ---
 Claim [204..212] group member `delta::*` names no import alias — the glob form expands `import "…" as delta`, which this bundle does not declare. Unknown names are errors, never empty sets
 Claim [183..215] group `delta_wing` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`

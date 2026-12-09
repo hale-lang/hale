@@ -919,6 +919,7 @@ pub(crate) fn enumerate_clauses<'a>(
                 ClaimForm::Require { group, .. }
                 | ClaimForm::RequireSealed { group }
                 | ClaimForm::RequireListens { group, .. }
+                | ClaimForm::ForbidBuilds { group, .. }
                 | ClaimForm::RouteCoverage { group, .. }
                 | ClaimForm::RequireNoSilentLossGroup { group }
                 | ClaimForm::Cover { group, .. } => Some(&group.name),
@@ -967,6 +968,18 @@ fn render_form(f: &ClaimForm) -> String {
         }
         ClaimForm::RequireListens { group, class } => {
             hale_model::claim_form::require_listens(&g(group), &class.name)
+        }
+        ClaimForm::ForbidBuilds { group, ty, fields } => {
+            // The type as written, the fields as a sorted set: one
+            // sentence for one law, however the author ordered them.
+            let mut fs: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+            fs.sort();
+            fs.dedup();
+            hale_model::claim_form::forbid_builds(
+                &g(group),
+                &ty.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::"),
+                &fs,
+            )
         }
         ClaimForm::RequireAttributed { class_name } => {
             format!("require attributed(all {})", class_name.name)
