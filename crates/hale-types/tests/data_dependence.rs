@@ -476,3 +476,41 @@ fn a_read_through_a_selected_locus_depends_on_the_selection() {
     let EntityRef::Function(at) = function(&m, "Bank::at") else { unreachable!() };
     assert!(sums[&at].to_ret.contains(&FlowNode::Param(0)), "`k` selects the counter whose `n` is returned: {:?}", sums[&at]);
 }
+
+/// A call through a function-valued field reads the field (review of
+/// #2351): `self.by(n)` and `let f = self.by; f(n)` both return a value of
+/// the read of `Scaler.by`.
+#[test]
+fn a_call_through_a_function_valued_field_reads_the_field() {
+    let m = model(&program(
+        "stream_publish(\"s\", req.model);",
+        "fn shout(x: String) -> String { return x + \"!\"; }
+         locus Scaler {
+             params { by: fn(String) -> String = shout; }
+             fn direct(n: String) -> String { return self.by(n); }
+             fn bound(n: String) -> String { let f = self.by; return f(n); }
+         }",
+    ));
+    let reach = reach_from(&m, reads_of(&m, "Scaler", "by"));
+    for f in ["Scaler::direct", "Scaler::bound"] {
+        assert!(reach.reached.contains_key(&(function(&m, f), FlowNode::Ret)), "{f}'s return is a value of the read of `by`");
+    }
+}
+
+/// A specialization of a generic locus holds itself alone (review of
+/// #2351): `Cache<Credential, String>` holding only a capacity holds no
+/// credential, so its capacity is no value of one.
+#[test]
+fn a_generic_locus_s_type_arguments_are_no_data_of_it() {
+    let m = model(&program(
+        "stream_publish(\"s\", req.model);",
+        "type Credential { token: String; }
+         locus Cache<K, V> { params { cap: Int = 1; } }
+         fn size(c: Cache<Credential, String>) { stream_publish(\"cap\", to_string(c.cap)); }",
+    ));
+    let size = function(&m, "size");
+    let param = m.relations.flow_nodes.iter().find(|n| n.owner == size && n.node == FlowNode::Param(0)).expect("size's parameter");
+    assert!(matches!(&param.ty, Some(FlowType::Typed(ts)) if !ts.iter().any(|t| t == "Credential")), "{:?}", param.ty);
+    let reach = reach_from(&m, values_of(&m, "Credential"));
+    assert!(sink_args(&m, &reach, "stream_publish").is_empty(), "the capacity is no value of a credential");
+}

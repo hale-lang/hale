@@ -198,7 +198,15 @@ impl<'a> World<'a> {
         self.holds.borrow_mut().insert(n.to_string(), Some(BTreeSet::from([n.to_string()])));
         let mut out = BTreeSet::from([n.to_string()]);
         let mut ok = true;
-        if let Some(m) = self.typed.monomorphs().named(n) {
+        let mono = self.typed.monomorphs().named(n);
+        // A locus — a specialization of a generic one too — is a handle on
+        // its state and holds itself alone: its type arguments are no data
+        // of it (`Cache<Credential, String>` holding only a capacity holds
+        // no credential), and its params are read out of it one by one.
+        if mono.is_some_and(|m| matches!(m.kind, crate::typed_bodies::TemplateKind::Locus)) || matches!(self.top.lookup(n), Some(TopSymbol::Locus(_))) {
+            return Some(out);
+        }
+        if let Some(m) = mono {
             for a in &m.args {
                 ok &= self.collect(a, &mut out);
             }
@@ -814,16 +822,15 @@ impl<'a, 'w> Body<'a, 'w> {
         let mut callee_deps = Deps::new();
         let by_value = matches!(self.views.callee(e), Some(CalleeRef::Value));
         match callee {
+            // A function-valued field is read, as any field is: the call's
+            // value depends on the read (`self.by(n)` reads `Scaler.by`).
+            Expr::Field { .. } if by_value => callee_deps = self.expr(callee),
             Expr::Field { receiver, .. } => {
                 let v = self.expr(receiver);
-                if by_value {
-                    callee_deps = v;
-                } else {
-                    let n = self.typed_node(FlowNode::Receiver { call }, receiver, "the receiver");
-                    self.flow(&v, &n);
-                    recv_node = Some(n);
-                    recv_place = Some(receiver.as_ref());
-                }
+                let n = self.typed_node(FlowNode::Receiver { call }, receiver, "the receiver");
+                self.flow(&v, &n);
+                recv_node = Some(n);
+                recv_place = Some(receiver.as_ref());
             }
             // A name is a function the call names, or a value it holds.
             Expr::Ident(_) if by_value => callee_deps = self.expr(callee),
