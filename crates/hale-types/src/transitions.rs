@@ -236,6 +236,7 @@ pub fn derive(
             }
         }
     }
+    let settle_spawns = settle_spawns(m, &locus_by_name);
     let mut hidden: Vec<Option<String>> = hidden_defaults;
     for h in &m.holes {
         let EntityRef::Function(f) = h.at else { continue };
@@ -417,10 +418,17 @@ pub fn derive(
         let hook = |name: &str| members.iter().copied().find(|f| e.functions[f.index()].kind == FunctionKind::Hook && phase_name(*f) == Some(name));
         // The defaults' calls run while the params settle, before a later
         // field exists; the `birth` hook runs once they are all built.
-        if let Some((defaults, why)) = birth_runs.get(&lid) {
-            let mut settle = row(Some(lid), Trigger::Settle, Vec::new(), defaults, l.provenance);
+        let built = settle_spawns.get(&lid);
+        if birth_runs.contains_key(&lid) || built.is_some() {
+            let (defaults, why) = birth_runs.get(&lid).cloned().unwrap_or_default();
+            let mut settle = row(Some(lid), Trigger::Settle, Vec::new(), &defaults, l.provenance);
             if settle.unknown.is_none() {
-                settle.unknown = why.clone();
+                settle.unknown = why;
+            }
+            if let Some(b) = built {
+                settle.spawns.extend(b.iter().copied());
+                settle.spawns.sort();
+                settle.spawns.dedup();
             }
             out.push(settle);
         }
@@ -549,6 +557,63 @@ fn components(n: usize, sites: &[BTreeMap<u32, Vec<(FunctionId, Count)>>]) -> Ve
                     let cyclic = members.len() > 1 || succ[v].contains(&v);
                     out.push(Component { members, cyclic });
                 }
+            }
+        }
+    }
+    out
+}
+
+/// The loci a locus's params' defaults build that the static tower does
+/// not hold (F.69, LN4): a locus literal in a default — one an omitted
+/// argument evaluates, one passed to a helper — is a spawn of the locus's
+/// settle row, unless the tower holds an instance for it. Per (locus,
+/// param, built locus), the literals the locus's code holds are counted
+/// against the tower's instances of that locus at the param's slot and
+/// below it through the fields those literals set (`Reader { inner:
+/// Pinger { } }` is `App.reader.inner`), the fewest over the locus's
+/// instances; a locus with none holds no slot, so every literal of its
+/// defaults is a spawn.
+fn settle_spawns(m: &ApplicationModel, locus_by_name: &BTreeMap<&str, LocusDeclId>) -> BTreeMap<LocusDeclId, BTreeSet<LocusDeclId>> {
+    let e = &m.entities;
+    let r = &m.relations;
+    // (locus, param) -> literals of each locus, and the fields they set.
+    let mut lits: BTreeMap<(LocusDeclId, Option<&str>), (BTreeMap<LocusDeclId, usize>, BTreeSet<&str>)> = BTreeMap::new();
+    for b in &r.builds {
+        let EntityRef::LocusDecl(l) = b.owner else { continue };
+        if b.how != BuildKind::Literal {
+            continue;
+        }
+        let BuiltType::Known { name, .. } = &b.ty else { continue };
+        let Some(t) = locus_by_name.get(name.as_str()) else { continue };
+        let slot = lits.entry((l, b.default_of.as_deref())).or_default();
+        *slot.0.entry(*t).or_insert(0) += 1;
+        slot.1.extend(b.fields.iter().map(String::as_str));
+    }
+    let segment = |s: &str| -> String { s.split('[').next().unwrap_or(s).to_string() };
+    let mut out: BTreeMap<LocusDeclId, BTreeSet<LocusDeclId>> = BTreeMap::new();
+    for ((l, param), (counts, fields)) in &lits {
+        let insts: Vec<&str> = e.locus_instances.iter().filter(|i| i.decl == *l).map(|i| i.path.as_str()).collect();
+        for (t, n) in counts {
+            let held = match param {
+                None => 0,
+                Some(p) => insts
+                    .iter()
+                    .map(|base| {
+                        e.locus_instances
+                            .iter()
+                            .filter(|j| j.decl == *t)
+                            .filter(|j| {
+                                let Some(rest) = j.path.strip_prefix(base).and_then(|x| x.strip_prefix('.')) else { return false };
+                                let mut segs = rest.split('.');
+                                segs.next().map(segment).as_deref() == Some(*p) && segs.all(|s| fields.contains(segment(s).as_str()))
+                            })
+                            .count()
+                    })
+                    .min()
+                    .unwrap_or(0),
+            };
+            if *n > held {
+                out.entry(*l).or_default().insert(*t);
             }
         }
     }

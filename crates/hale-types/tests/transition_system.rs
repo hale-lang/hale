@@ -721,3 +721,89 @@ fn main() { App { }; }
     assert_eq!(s.effect(send, pending).0, 0, "zero copies allowed for the unregistered reader");
     assert_eq!(at[born], 0);
 }
+
+/// Review: a locus literal a default builds outside the static tower — an
+/// omitted argument's, as a factory's — is a spawn of the settle row, so
+/// its birth is reachable; the tower's own children (a param's literal and
+/// the fields it sets) are not.
+#[test]
+fn a_default_s_locus_literal_outside_the_tower_is_a_settle_spawn() {
+    let program = |first: &str| {
+        format!(
+            r#"
+type Note {{ n: Int = 0; }}
+topic Notes {{ payload: Note; subject: "p.notes"; }}
+locus Pinger {{
+    bus {{ publish Notes; }}
+    birth() {{ Notes <- Note {{ n: 1 }}; }}
+    fn value() -> Int {{ return 1; }}
+}}
+fn wrap(p: Pinger = Pinger {{ }}) -> Int {{ return p.value(); }}
+fn make() -> Pinger {{ return Pinger {{ }}; }}
+locus Reader {{
+    params {{ inner: Pinger = Pinger {{ }}; }}
+    bus {{ subscribe Notes as on_note; }}
+    fn on_note(n: Note) {{ }}
+}}
+main locus App {{
+    params {{ reader: Reader = Reader {{ inner: Pinger {{ }} }}; {first} }}
+}}
+fn main() {{ App {{ }}; }}
+"#
+        )
+    };
+    for first in ["first: Int = wrap();", "spare: Pinger = make();"] {
+        let m = model(&program(first));
+        let e = &m.entities;
+        let name = |l: &hale_model::LocusDeclId| e.loci[l.index()].display.clone();
+        let settle = m
+            .relations
+            .transitions
+            .iter()
+            .find(|t| t.trigger == Trigger::Settle && t.locus.map(|l| name(&l)) == Some("App".into()))
+            .unwrap_or_else(|| panic!("{first}: no settle row"));
+        let spawns: Vec<String> = settle.spawns.iter().map(name).collect();
+        assert_eq!(spawns, vec!["Pinger".to_string()], "{first}");
+        // The tower's children are no spawns.
+        for t in &m.relations.transitions {
+            assert!(!t.spawns.iter().any(|l| name(l) == "Reader"), "{first}: {t:?}");
+        }
+        // And the spawned Pinger's birth is a step its settle enables.
+        let s = sys::derive(&m);
+        let pinger = hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == "Pinger").unwrap() as u32);
+        let spawned = s.index(&Var::Spawned(pinger)).unwrap();
+        assert!(
+            s.steps.iter().any(|st| st.effect.iter().any(|ef| ef.var == spawned && ef.hi.is_none())
+                && sys::describe_transition(&m, st.transition) == "the evaluation of `App`'s params"),
+            "{first}"
+        );
+    }
+}
+
+/// A locus built outside the tower holds no slot: its own defaults'
+/// locus literals are spawns too.
+#[test]
+fn a_spawned_locus_s_param_children_are_spawns() {
+    let src = r#"
+type Go { n: Int = 0; }
+topic Gos { payload: Go; subject: "s.gos"; }
+locus Child { }
+locus Worker { params { c: Child = Child { }; } }
+main locus App {
+    bus { subscribe Gos as on_go; publish Gos; }
+    run() { Gos <- Go { n: 1 }; }
+    fn on_go(g: Go) { let w = Worker { }; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let e = &m.entities;
+    let settle = m
+        .relations
+        .transitions
+        .iter()
+        .find(|t| t.trigger == Trigger::Settle && t.locus.map(|l| e.loci[l.index()].display.clone()) == Some("Worker".into()))
+        .expect("Worker's settle row");
+    let spawns: Vec<String> = settle.spawns.iter().map(|l| e.loci[l.index()].display.clone()).collect();
+    assert_eq!(spawns, vec!["Child".to_string()]);
+}

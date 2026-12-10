@@ -2136,7 +2136,12 @@ fields of its locus it writes.
   reaches every callee of a call its defaults' code makes (in the
   data-dependence graphs: an interface call by each conforming method; a
   call the graphs cannot follow makes the row `unknown`) and of a call an
-  omitted argument there makes, and its sends
+  omitted argument there makes; it spawns every locus a literal in its
+  defaults builds that the static tower holds no instance for (counted
+  per param against the tower's instances at the param's slot and below
+  it through the fields those literals set — `Reader { inner: Pinger { }
+  }` is the tower's `App.reader.inner`, and a locus with no instance in
+  the tower holds no slot); and its sends
   are without bound and never definite: a default may call a helper any
   number of times, through omitted arguments of the helper's own, and a
   literal that supplies the param calls it never. A count past the row's
@@ -2218,9 +2223,9 @@ them), and time. A subscription holds what was published to it from its
 instance's birth (the lifecycle's readiness rule retains a message
 published before its instance is ready).
 
-`Sys` is derived for every model (on `dna/host`: 412 rows, 679 steps,
-1,993 counters, in about 13 ms; `dna/core`: 295 rows, 483 steps, 1,376
-counters, 8 ms).
+`Sys` is derived for every model (on `dna/host`: 485 rows, 752 steps,
+1,993 counters, in about 15 ms; `dna/core`: 362 rows, 550 steps, 1,376
+counters, 10 ms).
 HaleCore defines it for the generated package (`HaleCore.Sys`, package
 schema 8: counters by index, linear atoms, steps with their guard,
 bounds and teardown mark, and `Sys.Reach`, the states reached from the
