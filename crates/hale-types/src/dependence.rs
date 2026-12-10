@@ -1693,15 +1693,16 @@ impl<'m> FlowIndex<'m> {
         self.reach_within(sums, sources, &BTreeSet::new())
     }
 
-    /// [`Self::reach`], never crossing into or out of a function of
-    /// `outside`: the functions outside the world a law is judged in (an
-    /// imported main's law dispatches over its own seeds' implementations
-    /// alone, GH #2255).
+    /// [`Self::reach`], never crossing into or out of a declaration of
+    /// `outside`: the functions and loci outside the world a law is judged
+    /// in (an imported main's law dispatches over its own seeds'
+    /// implementations alone, GH #2255, and a host's call of one of its
+    /// functions — a locus's param default included — is no caller there).
     pub fn reach_within(
         &self,
         sums: &BTreeMap<FunctionId, Summary>,
         sources: impl IntoIterator<Item = (EntityRef, FlowNode)>,
-        outside: &BTreeSet<FunctionId>,
+        outside: &BTreeSet<EntityRef>,
     ) -> Reach {
         let mut reach = Reach::default();
         let mut work: Vec<(EntityRef, FlowNode, Mode)> = Vec::new();
@@ -1728,7 +1729,7 @@ impl<'m> FlowIndex<'m> {
             if let Some((call, input)) = Self::input_of(&n) {
                 for c in self.callees(owner, call) {
                     let FlowCallee::Function(g) = c else { continue };
-                    if outside.contains(g) {
+                    if outside.contains(&EntityRef::Function(*g)) {
                         continue;
                     }
                     let callee = EntityRef::Function(*g);
@@ -1742,7 +1743,7 @@ impl<'m> FlowIndex<'m> {
             }
             if let (FlowNode::Ret, Mode::Up, EntityRef::Function(g)) = (&n, mode, owner) {
                 for (caller, call) in self.callers.get(&g).into_iter().flatten() {
-                    if matches!(caller, EntityRef::Function(f) if outside.contains(f)) {
+                    if outside.contains(caller) {
                         continue;
                     }
                     visit(&mut reach, &mut work, (*caller, FlowNode::Result { call: *call }), Mode::Up, Step::Return(owner));

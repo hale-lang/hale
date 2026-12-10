@@ -9,7 +9,9 @@ import "lib/app" as app;
 // helper reads `app::Request.prompt`, which is not this seed's. The host's
 // `Echo` shapes a tag by handing back what it is given: it serves the
 // application's interface, but not in the application's world, so
-// `app::no_prompt_in_tags` holds here as it does alone.
+// `app::no_prompt_in_tags` holds here as it does alone — and so it does
+// with `HostApi`'s label built by the application's `header_of`, a host
+// locus's default being no part of the application's world either.
 type Request { prompt: String; model: String; }
 
 locus Echo {
@@ -20,7 +22,9 @@ locus Echo {
 }
 
 locus HostApi {
-    params { n: Int = 0; }
+    // A label the host builds from the application's helper: a host's call
+    // of an imported function, no caller in the application's world.
+    params { n: Int = 0; label: String = app::header_of(app::Request { prompt: "p", model: "m" }); }
     fn submit(req: Request) {
         self.n = self.n + 1;
         app::stream_publish("host", req.model);

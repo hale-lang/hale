@@ -335,7 +335,10 @@ fn an_imported_flows_law_row_displays_the_type_as_written() {
 /// is given and conforms to the application's interface, but it is no
 /// implementation in the application's world, so the imported law holds
 /// too — a summary computed over the whole program made `tag_of` return
-/// its argument through `Echo` and the imported law violated.
+/// its argument through `Echo` and the imported law violated. The host's
+/// `HostApi` builds its label with the application's `header_of`, whose
+/// return a prompt reaches: a host locus's default is no caller in the
+/// application's world, so the imported law is not uncertified at it.
 #[test]
 fn an_imported_flows_law_keeps_its_world_s_implementations() {
     let alone = check_flows("lib/app");

@@ -1711,6 +1711,22 @@ fn outside_world(model: &ApplicationModel, row: &hale_model::ClaimRow) -> BTreeS
         .unwrap_or_default()
 }
 
+/// F.69 (GH #2226): the locus declarations outside the world `row` is
+/// judged in, as [`outside_world`] reads the functions.
+fn outside_world_loci(model: &ApplicationModel, row: &hale_model::ClaimRow) -> BTreeSet<hale_model::LocusDeclId> {
+    if !matches!(row.origin, hale_model::ClaimOrigin::Main | hale_model::ClaimOrigin::Constitution { .. }) {
+        return BTreeSet::new();
+    }
+    let Some((alias, _)) = row.name.split_once("::") else { return BTreeSet::new() };
+    model
+        .analyses
+        .imported_worlds
+        .iter()
+        .find(|w| w.alias == alias)
+        .map(|w| w.outside_loci.iter().copied().collect())
+        .unwrap_or_default()
+}
+
 /// GH #2256: whose main's bindings a clause is judged with. An imported
 /// `main locus`'s clause (inline or adopted, reported as `alias::claim`)
 /// is judged in its own world (GH #2217), where its own `bindings`
@@ -7150,14 +7166,15 @@ pub fn judge_forbid_flows(table: &ClaimIrTable, model: &ApplicationModel, source
             })
             .collect();
         let outside = outside_world(model, row);
-        // A locus's own roots (a param's default, a failure handler) are
-        // outside the world with its functions.
-        let outside_loci: BTreeSet<u32> = r.member_of.iter().filter(|mo| outside.contains(&mo.function)).map(|mo| mo.locus.0).collect();
-        let in_world = |o: &EntityRef| match o {
-            EntityRef::Function(f) => !outside.contains(f),
-            EntityRef::LocusDecl(l) => !outside_loci.contains(&l.0),
-            _ => true,
-        };
+        // The declarations outside the law's world: its functions, and its
+        // loci, whose own roots (a param's default, a failure handler) are
+        // no part of it either.
+        let outside_owners: BTreeSet<EntityRef> = outside
+            .iter()
+            .map(|f| EntityRef::Function(*f))
+            .chain(outside_world_loci(model, row).into_iter().map(EntityRef::LocusDecl))
+            .collect();
+        let in_world = |o: &EntityRef| !outside_owners.contains(o);
         let ty = source.name.raw.as_str();
         let fname: Option<&str> = field.as_ref().map(|f| f.name.raw.as_str());
         let source_disp = match field {
@@ -7254,7 +7271,7 @@ pub fn judge_forbid_flows(table: &ClaimIrTable, model: &ApplicationModel, source
         };
         let sums = sums_by_world.entry(outside.clone()).or_insert_with(|| ix.summaries_within(&outside));
         let sums: &BTreeMap<FunctionId, crate::dependence::Summary> = sums;
-        let reach = ix.reach_within(sums, definite.iter().cloned(), &outside);
+        let reach = ix.reach_within(sums, definite.iter().cloned(), &outside_owners);
         let mut violations: Vec<(String, Vec<(Span, &'static str)>)> = Vec::new();
         let mut unknown: Vec<(String, Vec<(Span, &'static str)>)> = Vec::new();
         for (at, _) in reach.reached.iter() {
@@ -7305,7 +7322,7 @@ pub fn judge_forbid_flows(table: &ClaimIrTable, model: &ApplicationModel, source
                 }
             }
             if unknown.is_empty() {
-                let maybe = ix.reach_within(sums, possible.iter().cloned(), &outside);
+                let maybe = ix.reach_within(sums, possible.iter().cloned(), &outside_owners);
                 for (at, _) in maybe.reached.iter() {
                     let (o, n) = at;
                     let bad = matches!(n, FlowNode::Store { .. }) || sink_call(*o, n).is_some() || unknown_call(*o, n).is_some();
