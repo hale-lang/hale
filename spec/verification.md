@@ -2128,7 +2128,10 @@ fields of its locus it writes.
   field path or a literal, with no `or` disposition, that is a top-level
   statement of the body after statements that are themselves such sends
   or `let` bindings of such values — nothing before it can leave the
-  body. Any other send counts toward `hi` only.
+  body. Any other send counts toward `hi` only, and so does every call an
+  evaluated default makes at a birth (each call once: two defaults
+  calling one helper run it twice; a literal that supplies the param
+  evaluates no default). A count past the row's range is unbounded.
 - A step that reaches a function whose calls or publishes a hole hides
   (a computed subject, a call through a function value or an untyped
   receiver, an `on_failure` body, an open interface) is a row whose
@@ -2162,16 +2165,18 @@ step:
   load-bearing) and adds one to `born(L)`; a locus built elsewhere is
   born once per spawn (`born(L) ≤ n − 1 + spawned(L)`, `n` its exact
   instances);
-- a `run`, a teardown, a hook, a failure handler and a served call need
-  an instance born and not torn down; a teardown and a failure handler
-  set `torn`; `fn main` runs once;
+- a `run`, a teardown and a served call need an instance born and not
+  torn down; an `accept`, a `release` and a failure handler need
+  nothing — a child is accepted, and can fail, while its owner is still
+  being built (its params settle before its `birth`); a teardown and a
+  failure handler set `torn`; `fn main` runs once;
 - a delivery of `j` needs an instance of its locus born and not torn
   down and a pending message, and moves `pending(j)` by −1 and
   `delivered(j)` by +1;
 - what a row sends is **owed**: `owed(t, s)` grows by the row's
   `lo..=hi`, and the loci it builds add to `spawned`;
-- a row whose outputs are `unknown` moves every `published`, `pending`
-  and `spawned` counter by any amount itself.
+- a row whose outputs are `unknown` owes every subject any number of
+  sends, and may spawn any locus.
 
 **Each send is a step of its own.** It needs one owed send and pays it,
 adds one to `published(s)`, and adds to `pending(j)` of each
@@ -2196,9 +2201,9 @@ them), and time. A subscription holds what was published to it from its
 instance's birth (the lifecycle's readiness rule retains a message
 published before its instance is ready).
 
-`Sys` is derived for every model (on `dna/host`: 410 rows, 559 steps,
-1,570 counters, in about 12 ms; `dna/core`: 295 rows, 426 steps, 1,120
-counters, 7 ms).
+`Sys` is derived for every model (on `dna/host`: 410 rows, 677 steps,
+1,688 counters, in about 13 ms; `dna/core`: 295 rows, 483 steps, 1,177
+counters, 8 ms).
 HaleCore defines it for the generated package (`HaleCore.Sys`, package
 schema 8: counters by index, linear atoms, steps with their guard,
 bounds and teardown mark, and `Sys.Reach`, the states reached from the

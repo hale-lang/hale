@@ -4329,8 +4329,8 @@ pub fn derive_application_model_over(
     }
     // F.69 (LN4): what the transitions read off the bodies — each
     // function's definite sends (by the publish rows' provenance) and its
-    // writes to `self` — and the functions a locus's evaluated defaults
-    // call at its birth.
+    // writes to `self` — and the calls a locus's evaluated defaults make at
+    // its birth, one entry per call.
     let mut definite_sends: BTreeSet<ProvenanceId> = BTreeSet::new();
     let mut fn_writes: BTreeMap<FunctionId, BTreeSet<String>> = BTreeMap::new();
     {
@@ -4381,11 +4381,10 @@ pub fn derive_application_model_over(
             if b.how != hale_model::BuildKind::Call {
                 continue;
             }
+            // Every call a default makes, once per call: two defaults
+            // calling one helper run it twice.
             if let Some(f) = b.ty.name().and_then(|n| fn_by_name.get(n)) {
-                let v = birth_runs.entry(l).or_default();
-                if !v.contains(f) {
-                    v.push(*f);
-                }
+                birth_runs.entry(l).or_default().push(*f);
             }
         }
         for v in birth_runs.values_mut() {

@@ -150,8 +150,10 @@ struct Reach {
 
 /// The transitions of `m`: one row per step (see the module doc).
 /// `definite` is the publish rows' provenance a definite send has;
-/// `writes` each function's assignments to `self`; `entry` the program's
-/// `fn main`, if it has one.
+/// `writes` each function's assignments to `self`; `birth_runs` the calls
+/// a locus's evaluated defaults make, one entry per call — counted toward
+/// a birth's `hi` only, since a literal that supplies the param evaluates
+/// no default.
 pub fn derive(
     m: &ApplicationModel,
     definite: &BTreeSet<ProvenanceId>,
@@ -286,7 +288,7 @@ pub fn derive(
         }
     }
 
-    let row = |locus: Option<LocusDeclId>, trigger: Trigger, functions: Vec<FunctionId>, provenance: ProvenanceId| -> Transition {
+    let row = |locus: Option<LocusDeclId>, trigger: Trigger, functions: Vec<FunctionId>, may: &[FunctionId], provenance: ProvenanceId| -> Transition {
         let mut sends: BTreeMap<SubjectId, Count> = BTreeMap::new();
         let mut spawns: BTreeSet<LocusDeclId> = BTreeSet::new();
         let mut written: BTreeSet<String> = BTreeSet::new();
@@ -309,10 +311,33 @@ pub fn derive(
                 *lo.entry(*s).or_insert(0) += n;
             }
         }
+        // What may run (an evaluated default's call): toward `hi` only.
+        for f in may {
+            let x = reach[comp_of[f.index()]].clone();
+            for (s, c) in x.sends {
+                let slot = sends.entry(s).or_insert(Some(0));
+                *slot = add(*slot, c);
+            }
+            spawns.extend(x.spawns);
+            if let Some(w) = x.writes.get(&locus) {
+                written.extend(w.iter().cloned());
+            }
+            if unknown.is_none() {
+                unknown = x.unknown;
+            }
+        }
+        let mut functions = functions;
+        for f in may {
+            if !functions.contains(f) {
+                functions.push(*f);
+            }
+        }
         let outputs = sends
             .into_iter()
             .map(|(subject, hi)| {
-                let hi = hi.map(|h| h.min(u64::from(u32::MAX)) as u32);
+                // A count past the field's range is no bound the row can
+                // state: unbounded, never rounded down.
+                let hi = hi.and_then(|h| u32::try_from(h).ok());
                 let lo = lo.get(&subject).copied().unwrap_or(0).min(hi.unwrap_or(u32::MAX));
                 TransitionOutput { subject, lo, hi }
             })
@@ -336,7 +361,7 @@ pub fn derive(
         if f.kind == FunctionKind::Free && f.name == "main" {
             let fid = FunctionId(i as u32);
             let p = fn_prov(m, fid);
-            out.push(row(None, Trigger::Main, vec![fid], p));
+            out.push(row(None, Trigger::Main, vec![fid], &[], p));
         }
     }
     // Ingress: a bound topic's subject may arrive from outside.
@@ -363,22 +388,20 @@ pub fn derive(
         let lid = LocusDeclId(li as u32);
         let members: Vec<FunctionId> = r.member_of.iter().filter(|x| x.locus == lid).map(|x| x.function).collect();
         let hook = |name: &str| members.iter().copied().find(|f| e.functions[f.index()].kind == FunctionKind::Hook && phase_name(*f) == Some(name));
-        let mut birth: Vec<FunctionId> = birth_runs.get(&lid).cloned().unwrap_or_default();
-        if let Some(b) = hook("birth") {
-            birth.push(b);
-        }
-        out.push(row(Some(lid), Trigger::Birth, birth, l.provenance));
+        let birth: Vec<FunctionId> = hook("birth").into_iter().collect();
+        let defaults: Vec<FunctionId> = birth_runs.get(&lid).cloned().unwrap_or_default();
+        out.push(row(Some(lid), Trigger::Birth, birth, &defaults, l.provenance));
         if let Some(f) = hook("run") {
-            out.push(row(Some(lid), Trigger::Run, vec![f], fn_prov(m, f)));
+            out.push(row(Some(lid), Trigger::Run, vec![f], &[], fn_prov(m, f)));
         }
         let teardown: Vec<FunctionId> = ["drain", "dissolve"].iter().filter_map(|n| hook(n)).collect();
         if !teardown.is_empty() {
             let p = fn_prov(m, teardown[0]);
-            out.push(row(Some(lid), Trigger::Teardown, teardown, p));
+            out.push(row(Some(lid), Trigger::Teardown, teardown, &[], p));
         }
         for name in ["accept", "release"] {
             if let Some(f) = hook(name) {
-                out.push(row(Some(lid), Trigger::Hook { phase: name.to_string() }, vec![f], fn_prov(m, f)));
+                out.push(row(Some(lid), Trigger::Hook { phase: name.to_string() }, vec![f], &[], fn_prov(m, f)));
             }
         }
         for s in r.subscribes.iter().filter(|s| locus_of.get(&s.handler) == Some(&lid)) {
@@ -386,17 +409,18 @@ pub fn derive(
                 Some(lid),
                 Trigger::Deliver { subject: s.subject, handler: s.handler, site: s.site },
                 vec![s.handler],
+                &[],
                 s.provenance,
             ));
         }
         for f in members.iter().copied().filter(|f| e.functions[f.index()].kind == FunctionKind::FailureHandler) {
-            out.push(row(Some(lid), Trigger::Failure { handler: f }, vec![f], fn_prov(m, f)));
+            out.push(row(Some(lid), Trigger::Failure { handler: f }, vec![f], &[], fn_prov(m, f)));
         }
         let mut served: BTreeSet<FunctionId> = BTreeSet::new();
         for sr in &e.surface_rows {
             if let Some(h) = sr.handler {
                 if locus_of.get(&h) == Some(&lid) && served.insert(h) {
-                    out.push(row(Some(lid), Trigger::Serve { handler: h }, vec![h], fn_prov(m, h)));
+                    out.push(row(Some(lid), Trigger::Serve { handler: h }, vec![h], &[], fn_prov(m, h)));
                 }
             }
         }

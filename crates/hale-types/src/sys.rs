@@ -38,8 +38,8 @@
 //! instance of the sender, or the sender's own single instance; and
 //! nothing torn yet: the send splits into a `torn ≤ 0` and a `torn ≥ 1`
 //! step), anywhere from none to that many otherwise. A row whose outputs
-//! are `unknown` moves every `published`, `pending` and `spawned` counter
-//! by any amount itself.
+//! are `unknown` owes every subject any number of sends, each a step of
+//! its own, and may spawn any locus.
 //!
 //! **Why sends are steps.** A handler's sends happen while it runs, and
 //! another thread's steps interleave with them; one step per send makes
@@ -292,7 +292,11 @@ pub fn derive(m: &ApplicationModel) -> Sys {
     vars.push(Var::Main);
     vars.push(Var::Torn);
     for (ti, t) in r.transitions.iter().enumerate() {
-        if t.unknown.is_none() {
+        if t.unknown.is_some() {
+            for i in 0..e.subjects.len() {
+                vars.push(Var::Owed(ti, SubjectId(i as u32)));
+            }
+        } else {
             for o in &t.outputs {
                 vars.push(Var::Owed(ti, o.subject));
             }
@@ -382,7 +386,7 @@ pub fn derive(m: &ApplicationModel) -> Sys {
 
     let torn = idx(&Var::Torn);
     let mut steps: Vec<Step> = Vec::new();
-    let mut push = |steps: &mut Vec<Step>, step: Step| {
+    let push = |steps: &mut Vec<Step>, step: Step| {
         if !steps.contains(&step) {
             steps.push(step);
         }
@@ -415,25 +419,31 @@ pub fn derive(m: &ApplicationModel) -> Sys {
                 let l = t.locus.expect("a birth has a locus");
                 let born = idx(&Var::Born(l));
                 let ordered = |d: LocusDeclId| !open.contains(&d) && span_of(d).is_some();
-                let mut rank = 0i64;
+                // An instance's rank among its locus's is its place in the
+                // birth order, never in the instance table (sorted by path).
+                let rank_of = |i: usize| -> Option<i64> {
+                    let (c, p) = *order.at.get(&i)?;
+                    let d = e.locus_instances[i].decl;
+                    Some(order.chains[c][..=p].iter().filter(|x| e.locus_instances[**x].decl == d).count() as i64)
+                };
                 for (i, inst) in e.locus_instances.iter().enumerate() {
                     if inst.decl != l {
                         continue;
                     }
-                    rank += 1;
                     let mut guard = Vec::new();
-                    if ordered(l) {
+                    match rank_of(i).filter(|_| ordered(l)) {
                         // This instance is the `rank`-th of its locus to be born.
-                        guard.push(Lin { terms: vec![(born, -1)], konst: rank - 1 });
-                    } else {
-                        guard.push(Lin { terms: vec![(born, -1), (idx(&Var::Spawned(l)), 1)], konst: exact.get(&l).copied().unwrap_or(0) - 1 });
+                        Some(rank) => guard.push(Lin { terms: vec![(born, -1)], konst: rank - 1 }),
+                        None => guard.push(Lin {
+                            terms: vec![(born, -1), (idx(&Var::Spawned(l)), 1)],
+                            konst: exact.get(&l).copied().unwrap_or(0) - 1,
+                        }),
                     }
                     if let Some(&(c, p)) = order.at.get(&i) {
                         if p > 0 {
                             let prev = order.chains[c][p - 1];
                             let d = e.locus_instances[prev].decl;
-                            if ordered(d) {
-                                let prank = e.locus_instances[..=prev].iter().filter(|x| x.decl == d).count() as i64;
+                            if let Some(prank) = rank_of(prev).filter(|_| ordered(d)) {
                                 guard.push(Lin { terms: vec![(idx(&Var::Born(d)), 1)], konst: -prank });
                             }
                         }
@@ -474,29 +484,38 @@ pub fn derive(m: &ApplicationModel) -> Sys {
                     vec![(p, -1, Some(-1)), (idx(&Var::Delivered(j)), 1, Some(1))],
                 ));
             }
-            Trigger::Failure { .. } => {
-                let l = t.locus.expect("a failure handler has a locus");
-                shapes.push((vec![alive(l)], vec![(torn, 1, Some(1))]));
-            }
-            Trigger::Hook { .. } | Trigger::Serve { .. } => {
-                let l = t.locus.expect("a hook has a locus");
+            // A child can fail, and be accepted or released, while its
+            // owner is still being built (its params settle before its
+            // `birth`): no guard.
+            Trigger::Failure { .. } => shapes.push((Vec::new(), vec![(torn, 1, Some(1))])),
+            Trigger::Hook { .. } => shapes.push((Vec::new(), Vec::new())),
+            Trigger::Serve { .. } => {
+                let l = t.locus.expect("a served handler has a locus");
                 shapes.push((vec![alive(l)], Vec::new()));
             }
             Trigger::Ingress { .. } => shapes.push((Vec::new(), Vec::new())),
         }
         // What the row owes, builds, or — its outputs unknown — may do to
         // any counter.
+        // What the row may send: its outputs, or — its outputs unknown —
+        // any subject, any number of times. Each send is a step of its own
+        // either way, so another thread's steps fall between them.
+        let sent: Vec<(SubjectId, i64, Option<i64>)> = if t.unknown.is_some() {
+            (0..e.subjects.len()).map(|i| (SubjectId(i as u32), 0, None)).collect()
+        } else {
+            t.outputs.iter().map(|o| (o.subject, i64::from(o.lo), o.hi.map(i64::from))).collect()
+        };
         let mut owes: Vec<(usize, i64, Option<i64>)> = Vec::new();
+        for (sub, lo, hi) in &sent {
+            owes.push((idx(&Var::Owed(ti, *sub)), *lo, *hi));
+        }
         if t.unknown.is_some() {
             for (v, var) in vars.iter().enumerate() {
-                if matches!(var, Var::Published(_) | Var::Pending(_) | Var::Spawned(_)) {
+                if matches!(var, Var::Spawned(_)) {
                     owes.push((v, 0, None));
                 }
             }
         } else {
-            for o in &t.outputs {
-                owes.push((idx(&Var::Owed(ti, o.subject)), i64::from(o.lo), o.hi.map(i64::from)));
-            }
             for l in &t.spawns {
                 owes.push((idx(&Var::Spawned(*l)), 0, None));
             }
@@ -509,13 +528,13 @@ pub fn derive(m: &ApplicationModel) -> Sys {
             push(&mut steps, Step { transition: ti, guard: g, effect, teardown, send: None });
         }
         // Each send, a step of its own.
-        if t.unknown.is_none() {
-            for o in &t.outputs {
-                let owed = idx(&Var::Owed(ti, o.subject));
+        {
+            for (subject, _, _) in &sent {
+                let owed = idx(&Var::Owed(ti, *subject));
                 let pay = Lin { terms: vec![(owed, 1)], konst: -1 };
                 let sends = |exact_ok: bool| -> Vec<(usize, i64, Option<i64>)> {
-                    let mut out = vec![(owed, -1, Some(-1)), (idx(&Var::Published(o.subject)), 1, Some(1))];
-                    for (j, copies) in recipients(o.subject, t.locus) {
+                    let mut out = vec![(owed, -1, Some(-1)), (idx(&Var::Published(*subject)), 1, Some(1))];
+                    for (j, copies) in recipients(*subject, t.locus) {
                         let v = idx(&Var::Pending(j));
                         match copies {
                             Copies::Exact(n) if exact_ok => out.push((v, n, Some(n))),
@@ -527,14 +546,14 @@ pub fn derive(m: &ApplicationModel) -> Sys {
                 };
                 let (exact_sends, loose_sends) = (sends(true), sends(false));
                 if exact_sends == loose_sends || teardown {
-                    push(&mut steps, Step { transition: ti, guard: vec![pay], effect: effect_of(loose_sends), teardown, send: Some(o.subject) });
+                    push(&mut steps, Step { transition: ti, guard: vec![pay], effect: effect_of(loose_sends), teardown, send: Some(*subject) });
                 } else {
                     let mut g1 = vec![pay.clone(), Lin { terms: vec![(torn, -1)], konst: 0 }];
                     g1.sort();
                     let mut g2 = vec![pay, Lin { terms: vec![(torn, 1)], konst: -1 }];
                     g2.sort();
-                    push(&mut steps, Step { transition: ti, guard: g1, effect: effect_of(exact_sends), teardown, send: Some(o.subject) });
-                    push(&mut steps, Step { transition: ti, guard: g2, effect: effect_of(loose_sends), teardown, send: Some(o.subject) });
+                    push(&mut steps, Step { transition: ti, guard: g1, effect: effect_of(exact_sends), teardown, send: Some(*subject) });
+                    push(&mut steps, Step { transition: ti, guard: g2, effect: effect_of(loose_sends), teardown, send: Some(*subject) });
                 }
             }
         }

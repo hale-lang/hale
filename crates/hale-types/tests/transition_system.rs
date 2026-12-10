@@ -167,17 +167,6 @@ fn main() { App { }; }
     let rows = rows(&m);
     let failure = rows.iter().find(|r| r.starts_with("the failure handler")).unwrap_or_else(|| panic!("{rows:#?}"));
     assert!(failure.contains("unknown ("), "{failure}");
-    // The system reads it as sending anything: every published counter
-    // moves by any amount.
-    let sys = sys::derive(&m);
-    let step = sys
-        .steps
-        .iter()
-        .find(|s| m.relations.transitions[s.transition].unknown.is_some())
-        .expect("the unknown step");
-    let notes = m.entities.subjects.iter().position(|s| s.pattern == "n.notes").expect("the subject");
-    let v = sys.index(&Var::Published(hale_model::SubjectId(notes as u32))).expect("published(Notes)");
-    assert!(step.effect.iter().any(|e| e.var == v && e.lo == 0 && e.hi.is_none()));
 }
 
 #[test]
@@ -421,4 +410,138 @@ fn the_parser_reads_the_principal_forms() {
     assert_eq!(decls, vec!["operator [reviewer]", "reviewer [auditor]", "auditor []"]);
     let twice = hale_syntax::parse_source("principal a;\n@runs_under(a)\n@runs_under(a)\nlocus L { }\n").unwrap_err();
     assert!(format!("{twice:?}").contains("a locus runs under one principal"), "{twice:?}");
+}
+
+/// Review: an instance's rank among its locus's births is its place in
+/// the birth order, not in the path-sorted instance table — `z` is the
+/// first `Leaf` born though `a` sorts first, so `Middle` is born after one.
+#[test]
+fn a_birth_follows_one_birth_of_its_predecessor_s_locus_in_birth_order() {
+    let src = r#"
+locus Leaf { params { n: Int = 0; } }
+locus Middle { params { n: Int = 0; } }
+main locus App {
+    params { z: Leaf = Leaf { }; m: Middle = Middle { }; a: Leaf = Leaf { }; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let s = sys::derive(&m);
+    let e = &m.entities;
+    let locus = |n: &str| hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == n).unwrap() as u32);
+    let leaf = s.index(&Var::Born(locus("Leaf"))).unwrap();
+    let middle = s.index(&Var::Born(locus("Middle"))).unwrap();
+    let mb = (0..s.steps.len()).find(|i| sys::describe_step(&m, &s, *i) == "the birth of `Middle`").unwrap();
+    let mut at = vec![0i64; s.vars.len()];
+    at[leaf] = 1;
+    assert!(s.steps[mb].guard.iter().all(|g| g.eval(&at) >= 0), "Middle is born after one Leaf: {:?}", s.steps[mb].guard);
+    at[leaf] = 0;
+    assert!(s.steps[mb].guard.iter().any(|g| g.eval(&at) < 0), "and not before");
+    at[middle] = 1;
+    at[leaf] = 1;
+    let lbs: Vec<usize> = (0..s.steps.len()).filter(|i| sys::describe_step(&m, &s, *i) == "the birth of `Leaf`").collect();
+    assert!(lbs.iter().any(|i| s.steps[*i].guard.iter().all(|g| g.eval(&at) >= 0)), "the second Leaf follows Middle");
+}
+
+/// Review: two defaults calling one helper run it twice, and a default a
+/// literal may supply counts toward the birth's upper bound only.
+#[test]
+fn a_birth_counts_each_default_call_and_none_toward_its_lower_bound() {
+    let src = r#"
+type Tick { n: Int = 0; }
+topic Ticks { payload: Tick; subject: "t.ticks"; }
+locus Pinger {
+    bus { publish Ticks; }
+    fn ping() { Ticks <- Tick { n: 1 }; }
+}
+locus Sink {
+    bus { subscribe Ticks as on_tick; }
+    fn on_tick(t: Tick) { }
+}
+main locus App {
+    params { s: Sink = Sink { }; p: Pinger = Pinger { }; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let e = &m.entities;
+    let ping = hale_model::FunctionId(e.functions.iter().position(|f| f.display == "Pinger::ping").unwrap() as u32);
+    let sink = hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == "Sink").unwrap() as u32);
+    // `ping`'s send is definite in its own body ...
+    let definite: std::collections::BTreeSet<_> = m.relations.publishes.iter().map(|p| p.provenance).collect();
+    // ... and a locus whose two defaults each call it runs it twice at its
+    // birth — when neither default is supplied, which a literal decides.
+    let runs: std::collections::BTreeMap<_, _> = [(sink, vec![ping, ping])].into_iter().collect();
+    let rows = hale_types::transitions::derive(&m, &definite, &Default::default(), &runs);
+    let birth = rows.iter().find(|t| t.trigger == Trigger::Birth && t.locus == Some(sink)).unwrap();
+    let ticks: Vec<(u32, Option<u32>)> = birth.outputs.iter().map(|o| (o.lo, o.hi)).collect();
+    assert_eq!(ticks, vec![(0, Some(2))]);
+}
+
+/// Review: a count past `u32`'s range is unbounded, never rounded down.
+#[test]
+fn a_send_count_past_the_field_s_range_is_unbounded() {
+    let mut fns = String::from("    fn f0() { Ticks <- Tick { n: 1 }; }\n");
+    for k in 1..=32 {
+        fns.push_str(&format!("    fn f{k}() {{\n        self.f{}();\n        self.f{}();\n    }}\n", k - 1, k - 1));
+    }
+    let src = format!(
+        r#"
+type Tick {{ n: Int = 0; }}
+topic Ticks {{ payload: Tick; subject: "t.ticks"; }}
+locus Pump {{
+    bus {{ publish Ticks; }}
+{fns}    run() {{ self.f32(); }}
+}}
+locus Sink {{
+    bus {{ subscribe Ticks as on_tick; }}
+    fn on_tick(t: Tick) {{ }}
+}}
+main locus App {{ params {{ p: Pump = Pump {{ }}; s: Sink = Sink {{ }}; }} }}
+fn main() {{ App {{ }}; }}
+"#
+    );
+    let m = model(&src);
+    let rows = rows(&m);
+    assert!(rows.contains(&"`Pump`'s `run` => Ticks 0..*".to_string()), "{rows:#?}");
+}
+
+/// Review: a row whose outputs are unknown sends each message as a step
+/// of its own, so a delivery can fall between two of its sends; and a
+/// failure handler can run before its owner's birth.
+#[test]
+fn an_unknown_row_s_sends_are_steps_and_a_failure_handler_has_no_guard() {
+    let src = r#"
+type Note { n: Int = 0; }
+topic Notes { payload: Note; subject: "n.notes"; }
+locus Worker {
+    bus { publish Notes; }
+    run() { Notes <- Note { n: 1 }; }
+}
+locus Reader {
+    bus { subscribe Notes as on_note; }
+    fn on_note(n: Note) { }
+}
+main locus App {
+    params { r: Reader = Reader { }; w: Worker = Worker { }; failed: Int = 0; }
+    on_failure(c: Worker, err: ClosureViolation) { self.failed = self.failed + 1; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let s = sys::derive(&m);
+    let notes = hale_model::SubjectId(m.entities.subjects.iter().position(|x| x.pattern == "n.notes").unwrap() as u32);
+    let published = s.index(&Var::Published(notes)).unwrap();
+    let row = m.relations.transitions.iter().position(|t| t.unknown.is_some()).expect("the unknown row");
+    let step = s.steps.iter().position(|x| x.transition == row && x.send.is_none()).unwrap();
+    assert!(s.steps[step].guard.is_empty(), "a failure handler can run while its owner is still being built");
+    assert_eq!(s.effect(step, published), (0, Some(0)), "the row sends nothing itself");
+    let owed = s.index(&Var::Owed(row, notes)).unwrap();
+    assert_eq!(s.effect(step, owed), (0, None), "it owes any number of sends");
+    let sends: Vec<usize> = (0..s.steps.len()).filter(|i| s.steps[*i].transition == row && s.steps[*i].send == Some(notes)).collect();
+    assert!(!sends.is_empty());
+    for i in sends {
+        assert_eq!(s.effect(i, published), (1, Some(1)), "each send is one");
+        assert_eq!(s.effect(i, owed), (-1, Some(-1)));
+    }
 }
