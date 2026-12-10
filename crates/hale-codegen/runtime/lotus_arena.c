@@ -6314,7 +6314,14 @@ static int re_single(re_parser *ps) {
                  * classes, inside a class as outside one; any other
                  * escaped byte is that byte */
                 unsigned char e = (unsigned char)*ps->p;
-                if (re_shorthand(e, s->set)) { ps->p++; continue; }
+                if (re_shorthand(e, s->set)) {
+                    ps->p++;
+                    /* a shorthand is no range endpoint on this side
+                     * either: `[\d-A]` is refused as `[A-\d]` is, while
+                     * `[\d-]` keeps the digits and a literal hyphen */
+                    if (*ps->p == '-' && ps->p[1] && ps->p[1] != ']') { ps->failed = 1; return i; }
+                    continue;
+                }
                 lo = (unsigned char)*ps->p++;
             }
             unsigned char hi = lo;

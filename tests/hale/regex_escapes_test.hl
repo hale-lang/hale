@@ -60,6 +60,16 @@ main locus App {
             "escaped punctuation stays legal at either end",
         );
         std::test::assert(
+            !std::regex::valid(r"[\d-A]"),
+            "nor on the lower side: the mirror is invalid too",
+        );
+        std::test::assert(
+            std::regex::valid(r"[\d-]")
+                && std::regex::matches(r"[\d-]", "-")
+                && std::regex::matches(r"[\d-]", "7"),
+            "a trailing hyphen after a shorthand is a literal hyphen",
+        );
+        std::test::assert(
             std::regex::valid(r"a\.b") && std::regex::valid(r"\d"),
             "every one is valid",
         );
