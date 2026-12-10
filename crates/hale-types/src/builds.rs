@@ -500,11 +500,13 @@ fn walk_root<'a>(
     let mut queue: Vec<(Root<'a>, usize, Vec<u32>)> = vec![(root, 0, Vec::new())];
     // The const initializers already queued in this root, by declaration
     // (the initializer's address) and the depth they were queued at: a
-    // const read again at that depth or deeper adds nothing (its
-    // initializer is typed on no evaluation path, so the rows are the
-    // same), and re-queuing it made constants that share dependencies cost
-    // a visit per path to them.
-    let mut consts_queued: BTreeMap<usize, usize> = BTreeMap::new();
+    // const read again at the same depth adds nothing (its initializer is
+    // typed on no evaluation path, so the rows are the same), and
+    // re-queuing it made constants that share dependencies cost a visit per
+    // path to them. A read at another depth has another budget, so it can
+    // reach the depth bound where the first did not: it is its own entry,
+    // and the rows never depend on the order the reads are met in.
+    let mut consts_queued: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
     while let Some((r, depth, eval_path)) = queue.pop() {
         let mut seen: Vec<Visited<'a>> = Vec::new();
         let mut on = |v: Visited<'a>| seen.push(v);
@@ -719,15 +721,14 @@ fn const_read<'a>(
     span: Span,
     depth: usize,
     queue: &mut Vec<(Root<'a>, usize, Vec<u32>)>,
-    queued: &mut BTreeMap<usize, usize>,
+    queued: &mut std::collections::BTreeSet<(usize, usize)>,
     sites: &mut Vec<Site>,
 ) {
     if depth < MAX_DEPTH {
         let at = value as *const Expr as usize;
-        if queued.get(&at).is_some_and(|d| *d <= depth + 1) {
+        if !queued.insert((at, depth + 1)) {
             return;
         }
-        queued.insert(at, depth + 1);
         CONST_EXPANSIONS.with(|c| c.set(c.get() + 1));
         queue.push((Root::Expr(value), depth + 1, Vec::new()));
     } else {
@@ -839,7 +840,7 @@ mod tests {
         let owner = Owner::Fn("f".to_string());
         let mut queue = Vec::new();
         let mut sites = Vec::new();
-        let mut queued = BTreeMap::new();
+        let mut queued = std::collections::BTreeSet::new();
         const_read(&owner, &None, &c.value, "X", c.name.span, MAX_DEPTH - 1, &mut queue, &mut queued, &mut sites);
         assert_eq!((queue.len(), sites.len()), (1, 0), "within the bound the initializer is walked");
         queue.clear();

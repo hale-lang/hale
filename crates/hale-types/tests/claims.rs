@@ -2747,3 +2747,63 @@ fn shared_const_initializers_are_expanded_once_per_root() {
     assert!(expanded >= 13, "the walk read every const: {expanded}");
     assert!(expanded <= 64, "the walk expanded {expanded} const initializers for 13 consts");
 }
+
+/// Review of #2350, round 5 (second). The const cache keys an initializer
+/// by its depth too: a read met first at a shallow depth must not hide a
+/// deeper read of the same const that reaches the depth bound, so the rows
+/// — the unknown row at the bound among them — are the same in either
+/// operand order.
+#[test]
+fn the_const_rows_never_depend_on_the_order_reads_are_met_in() {
+    let mut consts = String::from("const Y0: Int = 1;\n");
+    for i in 1..=20 {
+        consts.push_str(&format!("const Y{i}: Int = Y{} + 1;\n", i - 1));
+    }
+    consts.push_str("const D0: Int = Y20;\n");
+    for i in 1..=20 {
+        consts.push_str(&format!("const D{i}: Int = D{} + 1;\n", i - 1));
+    }
+    let program = |sum: &str| {
+        format!(
+            r#"
+            type Swatch {{ shade: Int = 0; }}
+            {consts}
+            locus Reader {{
+                params {{ n: Int = 0; }}
+                fn go() {{ self.n = {sum}; }}
+            }}
+            group reader = {{ Reader }};
+            main locus App {{
+                params {{ r: Reader = Reader {{ }}; }}
+                claims {{ quiet: forbid builds(reader, Swatch {{ shade }}); }}
+            }}
+            fn main() {{ App {{ }}; }}
+        "#
+        )
+    };
+    let unknown_rows = |src: &str| -> Vec<(String, u32, u32)> {
+        let (_, m) = check_src(src);
+        let mut rows: Vec<(String, u32, u32)> = m
+            .relations
+            .builds
+            .iter()
+            .filter_map(|b| match &b.ty {
+                hale_model::BuiltType::Unknown(w) => match m.provenance.records.get(b.provenance.index()) {
+                    Some(hale_model::Provenance::Source { span, .. }) => Some((w.clone(), span.0, span.1)),
+                    _ => Some((w.clone(), 0, 0)),
+                },
+                _ => None,
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    // The sum is the program's last line but one, so every const's span is
+    // the same in both programs.
+    let a = unknown_rows(&program("Y20 + D20"));
+    let b = unknown_rows(&program("D20 + Y20"));
+    assert!(!a.is_empty(), "the deep path reaches the depth bound: {a:?}");
+    assert_eq!(a, b, "the unknown rows and their sites are the same in both orders");
+    let ds = diags(&program("Y20 + D20"));
+    assert!(ds.iter().any(|m| m.contains("claim `quiet` cannot be certified")), "{:?}", ds);
+}
