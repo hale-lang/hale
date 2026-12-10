@@ -269,10 +269,13 @@ impl<'d> Mapper<'d> {
             return t;
         }
         if let Some(all) = schema.get("allOf").and_then(Value::as_array) {
-            if let [one] = all.as_slice() {
+            // the enclosing schema's own `properties` and `required` are
+            // one more member of the composition (review of GH #2366)
+            let encloses = schema.get("properties").is_some() || schema.get("required").is_some();
+            if let ([one], false) = (all.as_slice(), encloses) {
                 return self.ty(one, hint);
             }
-            return self.all_of(all, hint);
+            return self.all_of(all, encloses.then_some(schema), hint);
         }
         for union in ["oneOf", "anyOf"] {
             if schema.get(union).is_some() {
@@ -374,10 +377,10 @@ impl<'d> Mapper<'d> {
     /// OpenAPI document composes a request or a response from. A member
     /// that is not such an object, or two members that give one key two
     /// different schemas, is still what the codec cannot carry.
-    fn all_of(&mut self, all: &'d [Value], hint: &str) -> Ty {
+    fn all_of(&mut self, all: &'d [Value], enclosing: Option<&'d Value>, hint: &str) -> Ty {
         let mut props: Vec<(&'d String, &'d Value)> = Vec::new();
         let mut required: BTreeSet<&'d str> = BTreeSet::new();
-        for member in all {
+        for member in all.iter().chain(enclosing) {
             let member = match member.get("$ref").and_then(Value::as_str) {
                 Some(r) => match self.deref(r) {
                     Some(t) => t,
