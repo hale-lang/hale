@@ -6321,6 +6321,9 @@ static int re_single(re_parser *ps) {
             if (*ps->p == '-' && ps->p[1] && ps->p[1] != ']') {
                 ps->p++;
                 hi = (unsigned char)*ps->p++;
+                /* the upper endpoint reads its escape as the lower one
+                 * does: `[!-\.]` ends at the dot, not the backslash */
+                if (hi == '\\' && *ps->p) hi = (unsigned char)*ps->p++;
             }
             for (int k = lo; k <= (int)hi; k++) s->set[k >> 3] |= (1u << (k & 7));
         }

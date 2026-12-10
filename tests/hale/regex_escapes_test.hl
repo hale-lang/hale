@@ -28,6 +28,19 @@ main locus App {
             std::regex::matches(r"[\]]", "]"),
             "an escaped bracket in a class is a bracket",
         );
+        std::test::assert(
+            std::regex::matches(r"[!-\.]", "."),
+            "an escaped upper endpoint of a range is the byte",
+        );
+        std::test::assert(
+            !std::regex::matches(r"[!-\.]", "/"),
+            "and the range ends there, not at the backslash",
+        );
+        std::test::assert(
+            std::regex::matches(r"[!-.]", ".") && !std::regex::matches(r"[!-.]", "/"),
+            "as the unescaped range does",
+        );
+        std::test::assert(std::regex::matches(r"[\--\/]", "."), "both endpoints may be escaped");
         std::test::assert(std::regex::matches(r"\(\)", "()"), "escaped parens are parens");
         std::test::assert_eq_int(
             std::regex::find(r"\d+", "abc 42 x"),
