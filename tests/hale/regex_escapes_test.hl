@@ -48,6 +48,18 @@ main locus App {
             "find uses the same reading",
         );
         std::test::assert(
+            !std::regex::valid(r"[A-\d]"),
+            "a shorthand class is no range endpoint: the pattern is invalid",
+        );
+        std::test::assert(
+            !std::regex::matches(r"[A-\d]", "a"),
+            "and it matches nothing, never A through d",
+        );
+        std::test::assert(
+            std::regex::valid(r"[A-\.]") && std::regex::valid(r"[\d\.-]"),
+            "escaped punctuation stays legal at either end",
+        );
+        std::test::assert(
             std::regex::valid(r"a\.b") && std::regex::valid(r"\d"),
             "every one is valid",
         );

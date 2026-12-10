@@ -6322,8 +6322,14 @@ static int re_single(re_parser *ps) {
                 ps->p++;
                 hi = (unsigned char)*ps->p++;
                 /* the upper endpoint reads its escape as the lower one
-                 * does: `[!-\.]` ends at the dot, not the backslash */
-                if (hi == '\\' && *ps->p) hi = (unsigned char)*ps->p++;
+                 * does: `[!-\.]` ends at the dot, not the backslash. A
+                 * shorthand class is no endpoint: `[A-\d]` is refused
+                 * (`valid` false), never read as A through d. */
+                if (hi == '\\' && *ps->p) {
+                    hi = (unsigned char)*ps->p++;
+                    unsigned char probe[32] = { 0 };
+                    if (re_shorthand(hi, probe)) { ps->failed = 1; return i; }
+                }
             }
             for (int k = lo; k <= (int)hi; k++) s->set[k >> 3] |= (1u << (k & 7));
         }
