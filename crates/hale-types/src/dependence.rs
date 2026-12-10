@@ -188,8 +188,8 @@ impl<'a> World<'a> {
 
     /// The named types a named type holds: itself, a monomorph's
     /// arguments, a record's field types, an enum's payloads, an alias's
-    /// target, a locus's params, transitively. `None` when one of them is
-    /// untyped.
+    /// target, transitively; a locus holds itself alone. `None` when one of
+    /// them is untyped.
     fn holds_of(&self, n: &str) -> Option<BTreeSet<String>> {
         if let Some(done) = self.holds.borrow().get(n) {
             return done.clone();
@@ -220,16 +220,13 @@ impl<'a> World<'a> {
                 TypeKind::Alias(t) => ok &= self.collect(t, &mut out),
                 TypeKind::Scalar(_) => {}
             },
-            Some(TopSymbol::Locus(li)) => {
-                for p in &li.params {
-                    // A param written as an interface is typed `Unknown` in
-                    // the checker's slot; the interface is no data of its
-                    // own, and the locus that serves it is its own value.
-                    if !matches!(p.ty, Ty::Unknown) {
-                        ok &= self.collect(&p.ty, &mut out);
-                    }
-                }
-            }
+            // A locus is a handle on its state, which is read out of it
+            // param by param, each read typed as it is (and a value written
+            // into a param is a store the walk stops at): a handle holds
+            // itself, never its params' types. A locus holding a credential
+            // beside its logger does not make the logger read a value of the
+            // credential; the credential's own read is one.
+            Some(TopSymbol::Locus(_)) => {}
             _ => {}
         }
         let res = if ok { Some(out) } else { None };
@@ -689,18 +686,7 @@ impl<'a, 'w> Body<'a, 'w> {
                     let ty = self.w.flow_type(self.expr_ty(e).as_ref(), &format!("the read of `.{}`", name.name));
                     self.node(n.clone(), Some(ty), FlowDetail::Read { receiver: recv, field: name.name.clone() }, *span);
                 }
-                // A locus's state is read field by field: a handle's value
-                // is its params, each read typed as it is (a value written
-                // into one is a store the walk stops at), so a read through
-                // a handle depends on that param alone, never on the rest
-                // of the locus. Any other receiver is followed whole.
-                let through_handle = match receiver.as_ref() {
-                    Expr::KwSelf(_) => self.self_ty.is_some(),
-                    r => self.expr_ty(r).is_some_and(|t| self.is_handle(&t)),
-                };
-                if !through_handle {
-                    self.flow(&r, &n);
-                }
+                self.flow(&r, &n);
                 Deps::from([n])
             }
             Expr::Struct { path, inits, span, .. } => self.literal(e, path, inits, *span),
@@ -820,19 +806,32 @@ impl<'a, 'w> Body<'a, 'w> {
             arg_nodes.insert(n);
         }
         // A method's receiver; a function-typed field read is the callee,
-        // not an argument.
+        // not an argument. A computed callee (`pick()(21)`, a local or a
+        // field holding a function) is walked once, as any expression: its
+        // own calls are sites, and the call's value depends on it too.
         let mut recv_node = None;
         let mut recv_place = None;
-        if let Expr::Field { receiver, .. } = callee {
-            let v = self.expr(receiver);
-            if !matches!(self.views.callee(e), Some(CalleeRef::Value)) {
-                let n = self.typed_node(FlowNode::Receiver { call }, receiver, "the receiver");
-                self.flow(&v, &n);
-                recv_node = Some(n);
-                recv_place = Some(receiver.as_ref());
+        let mut callee_deps = Deps::new();
+        let by_value = matches!(self.views.callee(e), Some(CalleeRef::Value));
+        match callee {
+            Expr::Field { receiver, .. } => {
+                let v = self.expr(receiver);
+                if by_value {
+                    callee_deps = v;
+                } else {
+                    let n = self.typed_node(FlowNode::Receiver { call }, receiver, "the receiver");
+                    self.flow(&v, &n);
+                    recv_node = Some(n);
+                    recv_place = Some(receiver.as_ref());
+                }
             }
+            // A name is a function the call names, or a value it holds.
+            Expr::Ident(_) if by_value => callee_deps = self.expr(callee),
+            Expr::Ident(_) | Expr::Path(_) => {}
+            computed => callee_deps = self.expr(computed),
         }
         let result = self.typed_node(FlowNode::Result { call }, e, "the call's value");
+        self.flow(&callee_deps, &result);
         let entry = self.g.calls.entry(call).or_insert_with(|| (BTreeSet::new(), span));
         entry.0.extend(resolved.iter().cloned());
         // Into the program, the callee's summary carries its arguments; a
@@ -906,10 +905,34 @@ impl<'a, 'w> Body<'a, 'w> {
             Some(CalleeRef::Fn(n)) => vec![program(n)],
             Some(CalleeRef::HandleFn(n)) => vec![Callee::Outside(w.display(n))],
             Some(CalleeRef::Method { owner, name }) => vec![program(&format!("{owner}::{name}"))],
-            Some(CalleeRef::Dispatch(m)) => match w.methods.get(m) {
-                Some(ms) => ms.iter().map(|f| Callee::Program(f.clone())).collect(),
-                None => vec![Callee::Unknown(format!("`.{m}()` through an interface no locus of the program serves"))],
-            },
+            // Through an interface: the methods of the program's loci the
+            // checker admits as conforming to the receiver's interface (a
+            // locus declaring the name but not the rest of the interface
+            // cannot serve the call); a receiver whose interface the walk
+            // cannot name reads every locus declaring the name.
+            Some(CalleeRef::Dispatch(m)) => {
+                let all = w.methods.get(m).cloned().unwrap_or_default();
+                let iface = match callee {
+                    Expr::Field { receiver, .. } => match self.expr_ty(receiver) {
+                        Some(Ty::Named(n)) if matches!(w.top.lookup(&n), Some(TopSymbol::Interface(_))) => Some(n),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let served: Vec<String> = match &iface {
+                    Some(i) => {
+                        let loci: Vec<&str> = all.iter().filter_map(|f| f.rsplit_once("::").map(|(l, _)| l)).collect();
+                        let admitted = crate::check::interface_admits(w.top, i, loci);
+                        all.iter().filter(|f| f.rsplit_once("::").is_some_and(|(l, _)| admitted.contains(l))).cloned().collect()
+                    }
+                    None => all,
+                };
+                if served.is_empty() {
+                    vec![Callee::Unknown(format!("`.{m}()` through an interface no locus of the program serves"))]
+                } else {
+                    served.into_iter().map(Callee::Program).collect()
+                }
+            }
             Some(CalleeRef::FormOp(owner)) => vec![Callee::Outside(format!("{}.{}", w.display(owner), method_name.unwrap_or("?")))],
             Some(CalleeRef::Ctor) => vec![Callee::Outside(callee_text(callee))],
             Some(CalleeRef::Std(p)) => vec![Callee::Outside(p.join("::"))],

@@ -237,8 +237,9 @@ pub enum FlowNode {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum FlowType {
     /// The checker typed the value: every named type it holds — its own,
-    /// a generic's arguments, a record's, enum's or locus's field and
-    /// payload types, transitively — by canonical name, sorted.
+    /// a generic's arguments, a record's or an enum's field and payload
+    /// types, transitively; a locus, a handle on its state, holds itself
+    /// alone — by canonical name, sorted.
     Typed(Vec<String>),
     /// The checker left the value untyped; the text says where. A source
     /// type may be in it, so it fails every law it could break closed.

@@ -411,3 +411,68 @@ fn a_read_through_a_locus_handle_depends_on_that_param_alone() {
     let hit = sink_args(&m, &reach, "stream_publish");
     assert_eq!(hit.iter().map(|(o, _, i)| (o.as_str(), *i)).collect::<Vec<_>>(), vec![("Vault::show", 1)], "only the token is a value of the credential: {hit:?}");
 }
+
+/// A computed callee is walked once, as any expression (review of #2351):
+/// `pick()(x)` is two call sites — the call to `pick`, a function of the
+/// program, and the outer call through the value it returns, unknown — and
+/// a factory handed an argument has that argument's edge into it.
+#[test]
+fn a_computed_callee_is_walked_and_its_own_calls_are_sites() {
+    let m = model(&program(
+        "let s = pick()(req.prompt); stream_publish(\"s\", make(req.prompt)(s));",
+        "fn shout(x: String) -> String { return x + \"!\"; }
+         fn pick() -> fn(String) -> String { return shout; }
+         fn make(p: String) -> fn(String) -> String { println(p); return shout; }",
+    ));
+    let handle = function(&m, "Api::handle");
+    let EntityRef::Function(pick) = function(&m, "pick") else { unreachable!() };
+    let EntityRef::Function(make) = function(&m, "make") else { unreachable!() };
+    let calls: Vec<&FlowCallee> = m.relations.flow_calls.iter().filter(|c| c.owner == handle).map(|c| &c.callee).collect();
+    assert!(calls.contains(&&FlowCallee::Function(pick)), "the call to `pick` is a site: {calls:?}");
+    assert!(calls.contains(&&FlowCallee::Function(make)), "the call to `make` is a site: {calls:?}");
+    assert_eq!(calls.iter().filter(|c| matches!(c, FlowCallee::Unknown(_))).count(), 2, "both outer calls are through a value: {calls:?}");
+    let reach = reach_from(&m, reads_of(&m, "Request", "prompt"));
+    let make_param = (function(&m, "make"), FlowNode::Param(0));
+    assert!(reach.reached.contains_key(&make_param), "the factory's argument enters it");
+    assert!(sink_args(&m, &reach, "stream_publish").iter().any(|(_, _, i)| *i == 1), "the outer call's value depends on its argument");
+}
+
+/// A call through an interface enters the methods of the loci the checker
+/// admits as conforming (review of #2351): a locus that declares `put` but
+/// not the interface's `flush` cannot serve the call, and is no callee.
+#[test]
+fn an_interface_call_enters_only_the_conforming_loci() {
+    let m = model(&program(
+        "let s: Sink = Full { }; s.put(req.prompt);",
+        "interface Sink { fn put(k: String); fn flush(); }
+         locus Full { fn put(k: String) { println(k); } fn flush() { } }
+         locus Half { fn put(k: String) { stream_publish(\"half\", k); } }",
+    ));
+    let handle = function(&m, "Api::handle");
+    let EntityRef::Function(full) = function(&m, "Full::put") else { unreachable!() };
+    let EntityRef::Function(half) = function(&m, "Half::put") else { unreachable!() };
+    let callees: Vec<&FlowCallee> = m.relations.flow_calls.iter().filter(|c| c.owner == handle).map(|c| &c.callee).collect();
+    assert!(callees.contains(&&FlowCallee::Function(full)), "{callees:?}");
+    assert!(!callees.contains(&&FlowCallee::Function(half)), "a locus missing `flush` serves no `Sink` call: {callees:?}");
+    let reach = reach_from(&m, reads_of(&m, "Request", "prompt"));
+    assert!(sink_args(&m, &reach, "stream_publish").is_empty(), "the prompt never enters `Half::put`");
+}
+
+/// The index that selects a locus out of an array is a dependence of what
+/// is read from it (review of #2351): a method returning `self.cs[k].n`
+/// returns a value of `k`.
+#[test]
+fn a_read_through_a_selected_locus_depends_on_the_selection() {
+    let m = model(&program(
+        "stream_publish(\"s\", req.model);",
+        "locus Counter { params { n: Int = 0; } fn bump() { self.n = self.n + 1; } }
+         locus Bank {
+             params { cs: [Counter; 3] = [Counter { }; 3]; }
+             fn at(k: Int) -> Int { return self.cs[k].n; }
+         }",
+    ));
+    let ix = FlowIndex::new(&m);
+    let sums = ix.summaries();
+    let EntityRef::Function(at) = function(&m, "Bank::at") else { unreachable!() };
+    assert!(sums[&at].to_ret.contains(&FlowNode::Param(0)), "`k` selects the counter whose `n` is returned: {:?}", sums[&at]);
+}
