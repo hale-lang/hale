@@ -85,6 +85,12 @@ const SHELF: &str = r##"{
         "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Branching"}}}}}
       }
     },
+    "/forked": {
+      "get": {
+        "operationId": "getForked",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Forked"}}}}}
+      }
+    },
     "/items/{itemId}": {
       "parameters": [{"name": "itemId", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "get": {
@@ -155,6 +161,14 @@ const SHELF: &str = r##"{
           {"type": "object", "required": ["d"], "properties": {"d": {"type": "integer"}}}
         ]
       },
+      "Forked": {
+        "allOf": [
+          {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}},
+          {"type": "object", "required": ["d"], "properties": {"d": {"type": "integer"}}}
+        ],
+        "oneOf": [{"type": "object", "required": ["b"], "properties": {"b": {"type": "integer"}}},
+                  {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}]
+      },
       "Clashing": {
         "allOf": [
           {"$ref": "#/components/schemas/Tag"},
@@ -169,8 +183,13 @@ const MAIN: &str = "main locus App {\n    run { }\n}\n\nfn main() { App { }; }\n
 
 /// A seed holding the import of `doc` as `Shelf`, the document beside it.
 fn imported_seed(tag: &str) -> PathBuf {
+    imported_seed_of(tag, SHELF)
+}
+
+/// A seed holding the import of `doc` as `Shelf`.
+fn imported_seed_of(tag: &str, doc: &str) -> PathBuf {
     let dir = unique_dir(tag);
-    std::fs::write(dir.join("shelf.json"), SHELF).unwrap();
+    std::fs::write(dir.join("shelf.json"), doc).unwrap();
     std::fs::create_dir_all(dir.join("seed")).unwrap();
     std::fs::write(dir.join("seed/main.hl"), MAIN).unwrap();
     let out = run(
@@ -222,8 +241,12 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
         // Middle's allOf member, `b` from Middle, `c` from the outer member
         "rpc get_outer() -> ShelfOuter wire: \"GET /outer\";",
         "type ShelfOuter {\n    a: Int;\n    b: Int;\n    c: Int;\n}",
-        // OpenAPI 3.1: constraints beside a member's `$ref` apply alongside it
-        "type ShelfSibling {\n    tag: String;\n    b: Int;\n    c: Int;\n}",
+        // OpenAPI 3.0: the keywords beside a member's `$ref` are ignored, as
+        // its Reference Object says (a 3.1 document folds them: below)
+        "type ShelfSibling {\n    tag: String;\n    c: Int;\n}",
+        // a union beside the composition is a union
+        "// response: std::json::Value, `oneOf`: the codec has no union of shapes",
+        "rpc get_forked() -> std::json::Value wire: \"GET /forked\";",
         // a union inside a member is no record: the whole composition falls back
         "// response: std::json::Value, a member of the `allOf` is a `oneOf`: the codec has no union of shapes",
         "rpc get_branching() -> std::json::Value wire: \"GET /branching\";",
@@ -255,7 +278,7 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
     assert!(api.status.success(), "check --api: {}", text(&api.stderr));
     assert!(text(&api.stdout).contains("\"name\": \"create_item\""));
     assert!(
-        text(&api.stderr).contains("Shelf: in step with ../shelf.json (9 rows)"),
+        text(&api.stderr).contains("Shelf: in step with ../shelf.json (10 rows)"),
         "{}",
         text(&api.stderr)
     );
@@ -267,7 +290,7 @@ fn drift_names_each_row_the_document_has_changed() {
     let dir = imported_seed("drift");
     let in_step = run(&dir, &["api", "drift", "seed"]);
     assert_eq!(in_step.status.code(), Some(0), "{}", text(&in_step.stderr));
-    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (9 rows)\n");
+    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (10 rows)\n");
 
     // one row renamed, one removed, one shape widened
     let moved = SHELF
@@ -629,7 +652,7 @@ fn check_api_holds_a_dependency_seeds_imported_surface_to_its_source() {
     let in_step = run(&dir, &["check", "--api", "app"]);
     assert!(in_step.status.success(), "{}", text(&in_step.stderr));
     assert!(
-        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (9 rows)"),
+        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (10 rows)"),
         "{}",
         text(&in_step.stderr)
     );
@@ -867,4 +890,20 @@ fn a_yaml_construct_the_reader_refuses_names_its_line() {
     assert!(!out.status.success());
     let err = text(&out.stderr);
     assert!(err.contains("line 2: anchors"), "{err}");
+}
+
+/// OpenAPI 3.1: a Reference Object is a JSON Schema, so the keywords
+/// written beside a member's `$ref` apply alongside it and are folded into
+/// the composition; the same document as 3.0 ignores them (the test
+/// above).
+#[test]
+fn a_3_1_document_folds_the_constraints_beside_a_reference() {
+    let doc = SHELF.replacen("\"openapi\": \"3.0.3\"", "\"openapi\": \"3.1.0\"", 1);
+    assert_ne!(doc, SHELF);
+    let dir = imported_seed_of("openapi31", &doc);
+    let src = std::fs::read_to_string(dir.join("seed/shelf.hl")).unwrap();
+    assert!(
+        src.contains("type ShelfSibling {\n    tag: String;\n    b: Int;\n    c: Int;\n}"),
+        "a 3.1 composition folds `b` beside the reference:\n{src}"
+    );
 }

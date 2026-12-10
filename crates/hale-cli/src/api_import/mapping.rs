@@ -227,6 +227,17 @@ impl<'d> Mapper<'d> {
         self.doc.pointer(pointer)
     }
 
+    /// Whether the keywords written beside a `$ref` apply alongside it: they
+    /// do from OpenAPI 3.1 (a Reference Object is a JSON Schema), and in a
+    /// document with no `openapi` version (an MCP tool list's JSON Schema);
+    /// OpenAPI 3.0 ignores them (its Reference Object allows no siblings).
+    fn ref_siblings_apply(&self) -> bool {
+        match self.doc.get("openapi").and_then(Value::as_str) {
+            Some(v) => !v.starts_with("3.0"),
+            None => true,
+        }
+    }
+
     /// A schema with any `$ref` at its top followed.
     fn resolved(&self, schema: &'d Value) -> &'d Value {
         let mut s = schema;
@@ -269,6 +280,13 @@ impl<'d> Mapper<'d> {
             return t;
         }
         if let Some(all) = schema.get("allOf").and_then(Value::as_array) {
+            // a union beside the composition is a union: the record of the
+            // members alone would admit what neither branch does
+            for union in ["oneOf", "anyOf"] {
+                if schema.get(union).is_some() {
+                    return Ty::Value(format!("`{union}`: the codec has no union of shapes"));
+                }
+            }
             // the enclosing schema's own `properties` and `required` are
             // one more member of the composition (review of GH #2366)
             let encloses = schema.get("properties").is_some() || schema.get("required").is_some();
@@ -416,7 +434,11 @@ impl<'d> Mapper<'d> {
             folded?;
             // OpenAPI 3.1: the constraints written beside a reference apply
             // alongside it, so the member's own members and properties are
-            // folded too (review of GH #2366)
+            // folded too; a 3.0 document ignores them, as its Reference
+            // Object does (review of GH #2366)
+            if !self.ref_siblings_apply() {
+                return Ok(());
+            }
             true
         } else {
             false
