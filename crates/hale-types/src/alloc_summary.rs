@@ -3469,7 +3469,10 @@ pub fn summarize_within(
         }
     }
 
-    // D2: type name → `@form(...)` name, for receiver-form lookup.
+    // D2: type name → `@form(...)` name, for receiver-form lookup
+    // (`form_grows`). A hashmap's `cap` is a sizing hint (the lockfree
+    // discipline's initial size; the map still grows on demand), not a
+    // bound, so a capped hashmap stays a growing form (GH #2367).
     let form_of: BTreeMap<String, String> = locus_shapes
         .iter()
         .filter_map(|(name, shape)| shape.form.as_ref().map(|f| (name.clone(), f.name.clone())))
@@ -5570,6 +5573,28 @@ pub fn unbounded_alloc_diags(
                     );
                 }
             };
+            // GH #2367: a hashmap `set` grows the map by one cell only for a
+            // key it does not hold; a held key's cell is replaced and what
+            // the old cell owned is retired (measured flat downstream). The
+            // survey cannot tell the two apart, so the finding stands, but
+            // it says what grows and names the bounded form.
+            if matches!(&ls.kind, AllocKind::CollectionInsert(f) if f == "hashmap") {
+                return Diag::warn(
+                    ls.span,
+                    format!(
+                        "unbounded allocation: this hashmap-insert {} grows the map by one \
+                         cell for every key it does not yet hold, and the map lives until the \
+                         locus dissolves. A `set` of a key the map holds replaces the cell and \
+                         retires what the old one owned, so a map whose keys are fixed in \
+                         number is bounded in fact; the survey cannot tell the two apart. \
+                         Store under a bound, `@form(lru_cache, cap = N)` (keyed, \
+                         capacity-bounded, not reported); or acknowledge a domain-bounded \
+                         key set with `@unbounded` on `{}`.",
+                        where_,
+                        ls.owner.display()
+                    ),
+                );
+            }
             Diag::warn(
                 ls.span,
                 format!(
@@ -11105,6 +11130,38 @@ pub(crate) mod tests {
         let f = fns(&s, Some("W"), "on_ev");
         assert!(insert_site(&f).is_none(), "ring_buffer push must not flag");
         assert!(s.leak_sites().is_empty());
+    }
+
+    /// GH #2367: a hashmap `set` in a handler stays a finding (a key the
+    /// map does not hold is a new cell), but the finding says what grows
+    /// and what does not (a held key's cell is replaced and its old
+    /// contents retired), and names the keyed bounded form. A lockfree
+    /// `cap` is a sizing hint, so a capped hashmap is judged the same.
+    #[test]
+    fn d2_hashmap_set_in_a_handler_names_the_growth_capped_or_not() {
+        let plain = r#"
+            type Row { key: String; name: String; }
+            @form(hashmap)
+            locus Rows { capacity { pool rows of Row indexed_by key; } }
+            locus W {
+                params { r: Rows = Rows { }; }
+                bus { subscribe "ev" as on_ev of type String; }
+                fn on_ev(x: String) { self.r.set(Row { key: x, name: x }); }
+            }
+            fn main() { }
+        "#;
+        for src in [plain.to_string(), plain.replace("@form(hashmap)", "@form(hashmap, sync = lockfree, cap = 64)")] {
+            let msgs = leak_msgs(&src);
+            assert_eq!(msgs.len(), 1, "a hashmap set in a handler is one finding: {:?}", msgs);
+            assert!(
+                msgs[0].contains("grows the map by one cell for every key it does not yet hold")
+                    && msgs[0].contains("replaces the cell and retires what the old one owned")
+                    && msgs[0].contains("@form(lru_cache, cap = N)")
+                    && !msgs[0].contains("region"),
+                "the finding names what grows, what does not, and the bounded form: {}",
+                msgs[0]
+            );
+        }
     }
 
     #[test]
