@@ -509,7 +509,7 @@ claim_entry       = ( IDENTIFIER , ":" , claim_form , ";" )
                   | ( "adopt" , constitution_ref , ";" ) ;
 claim_form        = forbid_form | only_edges_form | bound_form
                   | require_form | cover_form | route_form | count_form ;
-forbid_form       = forbid_reaches | forbid_builds ;
+forbid_form       = forbid_reaches | forbid_builds | forbid_flows ;
 forbid_reaches    = "forbid" , "reaches" , "(" , claim_set , "," ,
                     claim_set , ")" ,
                     { via_clause | during_clause | avoiding_clause } ;
@@ -527,6 +527,21 @@ forbid_builds     = "forbid" , "builds" , "(" , group_operand , "," ,
                     type_path , "{" , IDENTIFIER , { "," , IDENTIFIER } ,
                     [ "," ] , "}" , ")" ;
 type_path         = IDENTIFIER , { "::" , IDENTIFIER } ;
+(* F.69, GH #2226: `forbid flows(Source, args(G))` — explicit information
+   flow: no value data-dependent on the source (a type's field,
+   `Request.prompt`, or a whole type, `Credential`) is passed as an
+   argument or a receiver to a member of the group (its functions, and the
+   calls into a stdlib module it holds; `args(std::log::*)` names a module
+   inline, the implicit group of that one member). Data dependence is
+   assignment, field read, string building, a call's return of a
+   dependent argument; control dependence and timing are out of scope.
+   Fail-closed: a value reaching locus state, a bus hop or a call the walk
+   cannot follow leaves the law uncertified. `flows` and `args` are
+   contextual words. See `spec/verification.md` § Claims. *)
+forbid_flows      = "forbid" , "flows" , "(" , type_path , [ "." , IDENTIFIER ] ,
+                    "," , "args" , "(" , ( group_operand
+                    | "std" , "::" , IDENTIFIER , { "::" , IDENTIFIER } , "::" , "*" ) ,
+                    ")" , ")" ;
 via_clause        = "via" , "{" , via_relation ,
                     { "," , via_relation } , [ "," ] , "}" ;
 via_relation      = "calls" | "bus" ;

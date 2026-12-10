@@ -1,0 +1,38 @@
+// An application whose law reads where its values go (F.69, GH #2226).
+// Checked alone, `Api::submit` formats the request's prompt into a header
+// and publishes it on the stream, so `no_prompt_in_the_stream` is violated
+// at the publish. Imported, the law is judged in the application's own
+// world — its `Request`, its sink, its helper — and an importer's
+// same-named `Request` is another type: a read of one is never a read of
+// the other.
+type Request { prompt: String; model: String; }
+
+fn stream_publish(subject: String, body: String) {
+    println(subject + " " + body);
+}
+
+fn header_of(r: Request) -> String {
+    return f"x-prompt: {r.prompt}";
+}
+
+locus Api {
+    params { n: Int = 0; }
+    fn submit(req: Request) {
+        self.n = self.n + 1;
+        stream_publish(header_of(req), req.model);
+    }
+}
+
+group stream_publish = { stream_publish };
+
+main locus App {
+    params { api: Api = Api { }; }
+    claims {
+        no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));
+    }
+}
+
+fn main() {
+    let a = App { };
+    a.api.submit(Request { prompt: "p", model: "m" });
+}

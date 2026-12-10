@@ -2277,7 +2277,7 @@ fn the_builds_form_names_what_it_expects() {
         }
     };
     let m = bad("x: forbid build(hosted_fetch, Reader { bearer });");
-    assert!(m.contains("expected `reaches` or `builds` after `forbid`"), "{m}");
+    assert!(m.contains("expected `reaches`, `builds` or `flows` after `forbid`"), "{m}");
     let m = bad("x: forbid builds(hosted_fetch, Reader);");
     assert!(m.contains("expected `{` and the fields a literal of `Reader` must not set"), "{m}");
     let m = bad("x: forbid builds(hosted_fetch, Reader { });");
@@ -2851,4 +2851,198 @@ fn a_literal_at_the_depth_bound_keeps_its_known_write_beside_the_unknown() {
     let ds = diags(&src);
     let d = ds.iter().find(|d| d.contains("claim `deep`")).unwrap_or_else(|| panic!("{:?}", ds));
     assert!(d.contains("violated") && d.contains("builds `T1` setting `n`"), "the known write is the witness: {d}");
+}
+
+// ---- F.69 (GH #2226): `forbid flows(Source, args(Sinks))` ----
+
+/// Voice's first law, shaped as a fixture: a request's prompt never
+/// reaches the stream. The api takes a request, writes a ticket (no
+/// prompt field) and publishes the ticket's JSON; the prompt goes only to
+/// the model call. The template holds as written.
+const FLOWS: &str = r#"
+    type Request { prompt: String; model: String; caller: String; }
+    type Ticket { id: Int; model: String; caller: String; }
+    type PromptMsg { text: String; }
+    topic Prompts { payload: PromptMsg; }
+
+    fn stream_publish(subject: String, body: String) { println(subject + " " + body); }
+    fn ticket_json(t: Ticket) -> String { return f"{t.id}:{t.model}:{t.caller}"; }
+    fn complete(model: String, prompt: String) -> String { return model + prompt; }
+
+    locus Api {
+        bus { publish Prompts; }
+        params { next: Int = 0; last: String = ""; }
+        fn submit(req: Request) -> Int {
+            let t = Ticket { id: self.next, model: req.model, caller: req.caller };
+            self.next = self.next + 1;
+            let answer = complete(req.model, req.prompt);
+            stream_publish("tickets", ticket_json(t));
+            return t.id;
+        }
+    }
+
+    locus Sink {
+        bus { subscribe Prompts as on_prompt; }
+        params { n: Int = 0; }
+        fn on_prompt(m: PromptMsg) { self.n = self.n + 1; }
+    }
+
+    group stream_publish = { stream_publish };
+
+    main locus App {
+        params { api: Api = Api { }; sink: Sink = Sink { }; }
+        claims {
+            no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+/// The template with `submit`'s publish line replaced and the claims block's
+/// law in place of the template's.
+fn flows_prog(publish: &str, extra: &str, claims: &str) -> String {
+    FLOWS
+        .replace("stream_publish(\"tickets\", ticket_json(t));", publish)
+        .replace("fn main() { App { }; }", &format!("fn main() {{ App {{ }}; }}\n{extra}"))
+        .replace("no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));", claims)
+}
+
+/// The template holds: the ticket carries no prompt, and the prompt's one
+/// call is the model's.
+#[test]
+fn a_prompt_kept_out_of_the_stream_holds() {
+    let ds = diags(FLOWS);
+    assert!(!ds.iter().any(|m| m.contains("no_prompt_in_the_stream")), "{ds:#?}");
+}
+
+/// The canary: a helper that formats the prompt into a header, published
+/// beside the ticket, violates — the witness names the caller, the sink,
+/// the argument and the path through the helper.
+#[test]
+fn a_helper_formatting_the_prompt_into_a_header_violates() {
+    let ds = diags(&flows_prog(
+        "stream_publish(header_of(req), ticket_json(t));",
+        "fn header_of(r: Request) -> String { return f\"x-prompt: {r.prompt}\"; }",
+        "no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_prompt_in_the_stream` violated")).unwrap_or_else(|| panic!("{ds:#?}"));
+    assert!(m.contains("`Api::submit` passes a value of `Request.prompt` to `stream_publish` as argument 1"), "{m}");
+    assert!(m.contains("from a read of `.prompt` in `header_of`: header_of → Api::submit"), "{m}");
+}
+
+/// A bus hop's payload is a place the walk does not follow — whoever
+/// subscribes reads it back — so a prompt published on a topic leaves the
+/// law uncertified, naming the hop; so does a prompt kept in the locus's
+/// own state, which another method reads back.
+#[test]
+fn a_prompt_on_a_bus_hop_or_in_locus_state_is_uncertified() {
+    for (publish, note) in [
+        ("Prompts <- PromptMsg { text: req.prompt }; stream_publish(\"tickets\", ticket_json(t));", "a bus hop's payload, published on `Prompts`"),
+        ("self.last = req.prompt; stream_publish(\"tickets\", ticket_json(t));", "`self.last`, a field of the locus, read back by its methods"),
+    ] {
+        let ds = diags(&flows_prog(publish, "", "no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));"));
+        let m = ds.iter().find(|m| m.contains("claim `no_prompt_in_the_stream` cannot be certified")).unwrap_or_else(|| panic!("{publish}: {ds:#?}"));
+        assert!(m.contains(&format!("a value of `Request.prompt` reaches {note} in `Api::submit`")), "{m}");
+        assert!(!ds.iter().any(|m| m.contains("violated")), "{ds:#?}");
+    }
+}
+
+/// A violation outranks an unknown: the prompt on a bus hop and in a
+/// header both, the header is the witness.
+#[test]
+fn a_known_flow_outranks_an_unfollowed_one() {
+    let ds = diags(&flows_prog(
+        "Prompts <- PromptMsg { text: req.prompt }; stream_publish(f\"x-prompt: {req.prompt}\", ticket_json(t));",
+        "",
+        "no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));",
+    ));
+    assert!(ds.iter().any(|m| m.contains("claim `no_prompt_in_the_stream` violated")), "{ds:#?}");
+    assert!(!ds.iter().any(|m| m.contains("cannot be certified")), "{ds:#?}");
+}
+
+/// A whole request handed to the sink hands it the prompt inside: the
+/// argument's type holds the source's type, and that is the witness. A
+/// request handed to a standard-library call (formatting it) makes the
+/// call's value a value of the prompt.
+#[test]
+fn a_value_holding_the_source_type_carries_its_field() {
+    let ds = diags(&flows_prog(
+        "stream_whole(req); stream_publish(\"tickets\", ticket_json(t));",
+        "fn stream_whole(r: Request) { println(r.model); }\ngroup whole_sink = { stream_whole };",
+        "no_whole: forbid flows(Request.prompt, args(whole_sink));",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_whole` violated")).unwrap_or_else(|| panic!("{ds:#?}"));
+    assert!(m.contains("`Api::submit` passes a value holding a `Request` to `stream_whole` as argument 1"), "{m}");
+}
+
+/// A call the walk cannot follow, handed the prompt, is unknown: a function
+/// value could be the sink.
+#[test]
+fn a_prompt_handed_to_a_function_value_is_uncertified() {
+    let ds = diags(&flows_prog(
+        "let f: fn(String, String) -> () = stream_publish; f(\"tickets\", req.prompt);",
+        "",
+        "no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_prompt_in_the_stream` cannot be certified")).unwrap_or_else(|| panic!("{ds:#?}"));
+    assert!(m.contains("to a call the walk cannot follow as argument 2"), "{m}");
+    assert!(m.contains("function value"), "{m}");
+}
+
+/// Voice's second law, shaped as a fixture: a credential never reaches a
+/// log line. A login that logs the user it read off the credential
+/// violates; one that logs a constant holds. The sink is a stdlib module
+/// written inline, the logger's methods its members.
+#[test]
+fn a_credential_in_a_log_line_violates_and_a_constant_holds() {
+    let prog = |line: &str| {
+        format!(
+            r#"
+        type Credential {{ token: String; user: String; }}
+        locus Auth {{
+            params {{ log: std::log::Logger = std::log::Logger {{ name: "auth" }}; n: Int = 0; }}
+            fn login(c: Credential) -> Bool {{
+                {line}
+                return c.token != "";
+            }}
+        }}
+        main locus App {{
+            params {{ auth: Auth = Auth {{ }}; }}
+            claims {{ no_credential_in_logs: forbid flows(Credential, args(std::log::*)); }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let ds = diags(&prog("self.log.info(f\"login {c.user}\");"));
+    let m = ds.iter().find(|m| m.contains("claim `no_credential_in_logs` violated")).unwrap_or_else(|| panic!("{ds:#?}"));
+    assert!(m.contains("`Auth::login` passes a value of `Credential` to `std::log::Logger::info` as argument 1"), "{m}");
+    let ds = diags(&prog("self.log.info(\"login attempt\");"));
+    assert!(!ds.iter().any(|m| m.contains("no_credential_in_logs")), "{ds:#?}");
+}
+
+/// The form names what it expects where it stops, and a type, a field or a
+/// group that does not resolve is `invalid` at its operand — a misspelt
+/// field never holds vacuously.
+#[test]
+fn the_flows_form_names_what_it_expects() {
+    for (law, want) in [
+        ("x: forbid flows(, args(g));", "expected the source after `forbid flows(`"),
+        ("x: forbid flows(Request.prompt stream_publish);", "expected `,` and the sinks after the source"),
+        ("x: forbid flows(Request.prompt, stream_publish);", "expected `args(G)` after the source"),
+        ("x: forbid flows(Request.prompt, args(app::x));", "an inline sink names a stdlib module"),
+    ] {
+        let src = flows_prog("stream_publish(\"tickets\", ticket_json(t));", "", law);
+        let err = hale_syntax::parse_source(&src).err().unwrap_or_else(|| panic!("{law} parses"));
+        assert!(format!("{err:?}").contains(want), "{law}: {err:?}");
+    }
+    for (law, want) in [
+        ("x: forbid flows(Requst.prompt, args(stream_publish));", "names type `Requst`, which is never declared"),
+        ("x: forbid flows(Request.promt, args(stream_publish));", "`Request` has no field `promt`"),
+        ("x: forbid flows(Request.prompt, args(streams));", "names group `streams`, which is never declared"),
+        ("x: forbid flows(Request, args(std::nope::*));", "std::nope"),
+    ] {
+        let ds = diags(&flows_prog("stream_publish(\"tickets\", ticket_json(t));", "", law));
+        assert!(ds.iter().any(|m| m.contains(want)), "{law}: {ds:#?}");
+    }
 }

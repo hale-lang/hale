@@ -2526,6 +2526,79 @@ impl Parser {
         Ok(ClaimForm::ForbidBuilds { group, ty, fields })
     }
 
+    /// F.69 (GH #2226): the rest of `forbid flows(Source, args(Sinks))`
+    /// after `flows` — a type path, optionally `.field`, then `args(…)`
+    /// around a group operand or a stdlib module written inline
+    /// (`args(std::log::*)`). Each refusal names what the form expects
+    /// where it stopped.
+    fn parse_forbid_flows_rest(&mut self) -> Result<ClaimForm, Diag> {
+        self.expect(TokenKind::LParen, "(")?;
+        let ty_tok = self.peek_token().clone();
+        if !matches!(ty_tok.kind, TokenKind::Ident(_)) {
+            return Err(Diag::parse(
+                ty_tok.span,
+                format!(
+                    "expected the source after `forbid flows(` — a type's field \
+                     (`Request.prompt`) or a whole type (`std::secret::Credential`). Got {:?}",
+                    ty_tok.kind
+                ),
+            ));
+        }
+        let ty = self.parse_qualified_name()?;
+        let field = if self.eat(&TokenKind::Dot) {
+            Some(self.expect_ident("field name after `.` in `forbid flows(Type.field, args(G))`")?)
+        } else {
+            None
+        };
+        let comma_tok = self.peek_token().clone();
+        if !matches!(comma_tok.kind, TokenKind::Comma) {
+            return Err(Diag::parse(
+                comma_tok.span,
+                format!(
+                    "expected `,` and the sinks after the source in `forbid flows(Source, args(G))` \
+                     (a field is `Type.field`). Got {:?}",
+                    comma_tok.kind
+                ),
+            ));
+        }
+        self.bump(); // `,`
+        let args_tok = self.peek_token().clone();
+        if !matches!(&args_tok.kind, TokenKind::Ident(s) if s == "args") {
+            return Err(Diag::parse(
+                args_tok.span,
+                format!(
+                    "expected `args(G)` after the source in `forbid flows(Source, args(G))`: the \
+                     law is about the arguments a member of `G` is passed. Got {:?}",
+                    args_tok.kind
+                ),
+            ));
+        }
+        self.bump(); // `args`
+        self.expect(TokenKind::LParen, "( after `args`")?;
+        // A group's name, or a stdlib module inline (`args(std::log::*)`):
+        // the implicit group of that one member, named by its spelling,
+        // as `avoiding` reads one.
+        let sinks = if matches!(self.peek_at(1), TokenKind::ColonColon) {
+            let m = self.parse_group_member()?;
+            if !m.glob || m.segments.first().map(|s| s.name.as_str()) != Some("std") {
+                return Err(Diag::parse(
+                    m.span,
+                    format!(
+                        "`args({})`: an inline sink names a stdlib module (`args(std::log::*)`); \
+                         name any other set as a group (`group sinks = {{ … }};`, `args(sinks)`)",
+                        m.display()
+                    ),
+                ));
+            }
+            Ident::new(m.display(), m.span)
+        } else {
+            self.parse_group_operand("group name in `args(G)` of `forbid flows(Source, args(G))`")?
+        };
+        self.expect(TokenKind::RParen, ") after the sinks")?;
+        self.expect(TokenKind::RParen, ")")?;
+        Ok(ClaimForm::ForbidFlows { ty, field, sinks })
+    }
+
     fn parse_forbid_form(&mut self) -> Result<ClaimForm, Diag> {
         self.bump(); // `forbid`
         let rel_tok = self.peek_token().clone();
@@ -2538,11 +2611,16 @@ impl Parser {
                 self.bump();
                 return self.parse_forbid_builds_rest();
             }
+            // F.69 (GH #2226): `forbid flows(Source, args(Sinks))`.
+            TokenKind::Ident(s) if s == "flows" => {
+                self.bump();
+                return self.parse_forbid_flows_rest();
+            }
             other => {
                 return Err(Diag::parse(
                     rel_tok.span,
                     format!(
-                        "expected `reaches` or `builds` after `forbid`, got {:?}",
+                        "expected `reaches`, `builds` or `flows` after `forbid`, got {:?}",
                         other
                     ),
                 ));

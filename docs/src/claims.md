@@ -71,6 +71,7 @@ For the development workflow of writing architectural claims before implementati
 | **Bus Wiring Existence** | `require subscribes(some G, topic T);`<br>`require publishes(some G, topic T);` | At least one locus in group `G` declares a subscription (or publication) for topic `T` in its `bus { }` block. |
 | **State Encapsulation** | `require sealed(all G);` | Every locus in group `G` is annotated with `@sealed`. |
 | **Construction Fields** | `forbid builds(G, T { f, … });` | No literal of type `T` in a body of group `G` — transitively through calls, and into the loci those bodies build — sets any of the named fields; a later assignment through a receiver the walk can type as `T` counts. A callee or receiver the walk cannot resolve, or a standard-library locus literal setting a named field, leaves the claim `uncertified` at the site. |
+| **Information Flow** | `forbid flows(T.f, args(G));`<br>`forbid flows(T, args(G));` | No value data-dependent on `T`'s field `f` (or on a value of `T`) — through assignment, field reads, string building and formatting, a call's return of a dependent argument — is passed as an argument to a member of `G`. A value kept in locus state, published on the bus, or handed to a call the walk cannot follow leaves the claim `uncertified`. Control dependence and timing are out of scope. |
 | **Listener Address** | `require listens(all G, loopback);` | Every listener a member of `G` builds (`std::http::Server`, the tcp and udp listeners, an `api::serve` transport) binds a compile-time constant address on loopback (`127.0.0.0/8`, `::1`, `localhost`, a Unix socket path). An address that is not a literal or a `const` leaves the claim `uncertified` at the listener. |
 | **Effect Attribution** | `require attributed(all C);` | Every function that directly performs built-in effect class `C` also declares a user-defined purpose class via `@effects(is: {...})`. |
 | **Execution Domain Separation** | `require separate_domains(all G1, all G2);` | Every arranged locus instance in `G1` runs on a distinct execution domain (pool or pinned thread) from every arranged instance in `G2`. |
@@ -108,7 +109,7 @@ claim_form        = forbid_form | only_edges_form | bound_form
                   | require_form | cover_form | route_form
                   | count_form ;
 
-forbid_form       = forbid_reaches | forbid_builds ;
+forbid_form       = forbid_reaches | forbid_builds | forbid_flows ;
 forbid_reaches    = "forbid" , "reaches" , "(" , claim_set , "," ,
                     claim_set , ")" ,
                     { via_clause | during_clause | avoiding_clause } ;
@@ -128,6 +129,9 @@ bound_form        = "bound" , effect_class_ref , "<=" , INT_LIT ,
 forbid_builds     = "forbid" , "builds" , "(" , IDENTIFIER , "," ,
                     type_path , "{" , IDENTIFIER , { "," , IDENTIFIER } , "}" , ")" ;
 type_path         = IDENTIFIER , { "::" , IDENTIFIER } ;
+forbid_flows      = "forbid" , "flows" , "(" , type_path , [ "." , IDENTIFIER ] , "," ,
+                    "args" , "(" , ( IDENTIFIER | "std" , "::" , IDENTIFIER ,
+                    { "::" , IDENTIFIER } , "::" , "*" ) , ")" , ")" ;
 require_form      = require_endpoint | require_sealed
                   | require_listens
                   | require_attributed | require_no_silent_loss
@@ -168,7 +172,7 @@ topic_ref         = IDENTIFIER , { "::" , IDENTIFIER } ;
 effect_class_ref  = IDENTIFIER , [ "(" , ( IDENTIFIER | "*" ) , ")" ] ;
 ```
 
-All claim introducers (`group`, `domain`, `claims`, `forbid`, `reaches`, `builds`, `via`, `during`, `avoiding`, `only`, `edges`, `bound`, `require`, `cover`, `count`, `seed`, `may_be_empty`, `loopback`, and predicate names) are **contextual keywords**: they are recognized only in grammar position and remain valid as ordinary identifiers elsewhere. Only existing language keywords (`bus`, `publish`, `subscribe`, `on`, `in`) are reserved everywhere.
+All claim introducers (`group`, `domain`, `claims`, `forbid`, `reaches`, `builds`, `flows`, `args`, `via`, `during`, `avoiding`, `only`, `edges`, `bound`, `require`, `cover`, `count`, `seed`, `may_be_empty`, `loopback`, and predicate names) are **contextual keywords**: they are recognized only in grammar position and remain valid as ordinary identifiers elsewhere. Only existing language keywords (`bus`, `publish`, `subscribe`, `on`, `in`) are reserved everywhere.
 
 ---
 
@@ -383,6 +387,8 @@ local_api:  require listens(all node_api, loopback);
 only_api:   require listens(all program except { node_api, main }, loopback);
 no_cred:    forbid builds(hosted_fetch, std::http::BodyReader { bearer });
 one_vault:  forbid builds(program except { vault_reader }, std::secret::Credential { vault });
+no_prompt:  forbid flows(Request.prompt, args(stream_publish));
+no_secret:  forbid flows(Credential, args(std::log::*));
 attributed: require attributed(all syscall);
 ```
 
@@ -390,6 +396,7 @@ attributed: require attributed(all syscall);
 - **`require sealed(all G)`**: Verifies that every locus in `G` carries `@sealed` (so its `params` fields cannot be read or mutated outside its own methods).
 - **`require listens(all G, loopback)`**: Verifies that every listener a member of `G` builds — a `std::http::Server`, a `std::io::tcp::Listener` or `Acceptor`, a `std::io::udp::Reader` or `std::io::udp::bind`, the transport of an `api::serve` site — binds an address that is a compile-time constant on the loopback interface: `127.0.0.0/8`, `::1`, `localhost`, or a Unix socket path. The address is the `host` (`addr`) field as written, the host half of a `bind: "host:port"`, or the Unix `path`; a field left out is the standard library's default (`127.0.0.1` for the http and tcp listeners, `0.0.0.0` for the udp reader). A string literal or a `const` of one is constant; a parameter (`self.host`), an argument or a call's result is not, and the claim is `uncertified` at the listener, saying why — a configurable bind address has to be stated in the law. A member that builds no listener satisfies it, so `require listens(all program except { api, main }, loopback)` reads "only the api is exposed". The listener is a site of the function whose body builds it (a method, a hook, a free fn) or of the locus for a `params` default; a listener `api::serve` adds is the main locus's.
 - **`require attributed(all C)`**: Verifies that every function directly performing built-in effect class `C` carries a user-declared effect classification `@effects(is: {...})`.
+- **`forbid flows(T.f, args(G))`** and **`forbid flows(T, args(G))`**: Verifies that no value data-dependent on the source — a read of `T`'s field `f`, or for a whole type any value that holds a `T` (a record holding one holds it too) — is passed as an argument, or as a method's receiver, to a member of `G`: a function of the group, or a call into a standard-library module it holds (`args(std::log::*)` names the module inline). Within a body, a value depends on what it is computed from: an assignment or a `let`, a field read, an operator (`"x-prompt: " + p`, a formatted string), a literal's fields, a loop's element, a `match` arm's binding, a standard-library call's arguments (`p.trim()`), an `or` handler's `err`. Across a call, the walk enters the callee through its parameters and comes back through the callee's summary — which of its parameters its return depends on — so `stream_publish(header_of(req), …)` with a `header_of` that formats `req.prompt` is a violation, while a helper handed the model is not one, even when the same helper is handed the prompt elsewhere. A whole value of the type handed to the sink, or formatted by a standard-library call, carries the field with it. The witness names the caller, the sink, the argument and the path through the functions (`` `Api::submit` passes a value of `Request.prompt` to `stream_publish` as argument 1 (from a read of `.prompt` in `header_of`: header_of → Api::submit) ``). Fail-closed: a value written to a field of the locus (`self.last = req.prompt`, read back by another method), written through a parameter, published on the bus (`Prompts <- …`), kept in a form, or handed to a call through a function value leaves the claim `uncertified` at the site — the walk does not follow it there. Explicit flows only: a branch on the prompt that picks which constant to publish is control dependence, and out of scope. Name the sink group with a group, even of one function (`group stream_publish = { stream_publish };`).
 - **`forbid builds(G, T { f, … })`**: Verifies that no construction site a body of `G` reaches sets a named field of `T`. A construction site is a literal `T { f: … }`, by the fields it writes explicitly (`T`'s own defaults are `T`'s, never the literal's), or a later assignment `x.f = …` through a receiver the walk can type as `T` — `self` and its fields, an annotated local or parameter, a local bound to a literal. The walk is `forbid reaches`'s: the group's functions and loci, every call (direct or dispatched), and every literal of a program locus — into the locus's `params` defaults (less those of the params the literal supplies, which never run) and the hooks building it runs, and on into the loci those defaults build and the functions they call; an argument default runs at a call that leaves the argument out, as the caller's; a field assignment builds nothing; a literal of a record type evaluates the defaults of the fields it leaves out, so a literal a default holds is the builder's. The type is written as a literal's path is: the program's own, an imported seed's through its alias, or a standard-library path. Fail-closed: a call through a function value or on an untyped receiver, an assignment through a receiver the walk cannot type, a literal of a type it cannot resolve, and — for a standard-library `T` — a standard-library locus literal setting a named field (an interior whose defaults may hand the field on to a `T` it builds, as `std::http::SseReader` hands `bearer` to its `BodyReader`) leave the claim `uncertified` at the site, saying why. The witness of a violation names the builder, the type, the field and the path the walk took.
 
 ### 5. Execution-Domain Separation (`require separate_domains`)
@@ -665,6 +672,7 @@ Both `violated`, `uncertified`, and `invalid` fail `hale check`.
 | `require subscribes / publishes / sealed / attributed` | The group or class and the missing declaration or annotation. |
 | `require listens` | Every listener bound outside the class, by its builder, transport and address (`` `Wide::birth` builds `std::io::tcp::Listener` bound to `0.0.0.0` ``), each site a related location. An address that is not a literal or a `const` is `uncertified` instead, naming the site and the read ("it reads `self.host`"). |
 | `forbid builds` | Every construction setting a forbidden field, by its builder, the type, the fields and the path the walk took (`` `Http::make` builds `Reader` setting `bearer` (reached from `hosted_fetch`: Fetcher::get → Http::make) ``), each site a related location. A site the walk cannot see through — an unresolvable call, an untypable receiver, an unresolved type, a standard-library interior setting the field — is `uncertified` instead, naming the site and why. |
+| `forbid flows` | Every argument a source's value reaches, by the caller, the sink, the argument's position and the path through the functions, the argument and the source as related locations. A store, a bus hop or an unresolvable call the value reaches, or an untyped value that may hold the source, is `uncertified` instead, naming the site and why. |
 | `require separate_domains` | Both colliding instance paths, their shared execution domain, and source locations. |
 | `require no_silent_loss` | Every silent boundary setting (topic `on_unmatched`, subscriber queue policy, send `or discard`, binding `drop`). |
 | `cover topic in seed` | Every uncovered topic in the imported seed. |
@@ -848,11 +856,11 @@ law:
   + claim quiet: count publishers(topic Out) == 0  [violated]
 ```
 
-### Topology Artifact Schema (`1.24`)
+### Topology Artifact Schema (`1.25`)
 
 ```json
 {
-  "schema": "1.24",
+  "schema": "1.25",
   "semantics": 1,
   "shape_hash": "<fnv1a-64 over the model half>",
   "sorts":     { "loci": ["..."], "fns": ["..."], "topics": ["..."] },
@@ -881,6 +889,7 @@ law:
   "observe":   [ {"param": "...", "kind": "...", "backend": "...", "host": "...", "port": 0, "path": "..."} ],
   "listens":   [ {"owner": "<fn or locus>", "transport": "std::http::Server", "host": "127.0.0.1", "loopback": true, "file": "...", "span": [0, 0]} ],
   "builds":    [ {"owner": "<fn or locus>", "type": "Reader", "opaque": false, "how": "literal|assign", "fields": ["bearer"], "default_of": "<param, when in a default>", "file": "...", "span": [0, 0]} ],
+  "flows":     { "nodes": [ {"owner": "<fn or locus>", "node": "read 0", "holds": ["Request"], "receiver": "Request", "field": "prompt"} ], "calls": [ {"owner": "...", "call": 0, "fn": "stream_publish"} ], "edges": [ ["<owner>", "read 0", "arg 0.1"] ] },
   "claims":    [ {"name": "...", "form": "...", "result": "holds|violated|uncertified|invalid", "ordinal": 0, "source": "Core"} ],
   "lowered":   [ {"subject": "...", "form": "...", "result": "holds", "ordinal": 0} ],
   "law":       { "law_digest": "...", "inputs_digest": "...", "fn_universe": [], "loci": [], "groups": [ {"name": "...", "display": "...", "fns": ["<members a law is judged over>"]} ], "topics": [], "subjects": [], "effect_classes": [], "legacy": [], "issues": [], "rows": [] },
@@ -898,6 +907,7 @@ Key artifact sections:
 - **`law.groups[*].fns`** (schema 1.22): each group's function-grain membership as the reachability judgment reads it: a locus member's functions, the function members, the functions of a stdlib module loaded on demand, less a set difference's excluded functions. The claim view highlights these.
 - **`listens`** (schema 1.23, unhashed): every site where a declaration builds a listening transport, with its owner, the address as the checker read it — `host`, `unix`, or `unknown` with the reason — and whether that is loopback. Absent when the program builds none. The `require_listens` law row (`"class": "loopback"`) is judged over these.
 - **`builds`** (schema 1.24, unhashed): every site where a declaration constructs a struct or locus value — a literal, or a field assignment through a receiver the walk typed (`how`) — with its owner, the type as resolved (`type`, with `opaque` marking a standard-library locus; or `unknown` with what was written), the fields it sets, and for a site in a locus param's default that param (`default_of`). Stated when the program has a `forbid builds` law, absent otherwise. The `forbid_builds` law row (its `type` and `fields`) is judged over these.
+- **`flows`** (schema 1.25, unhashed): each declaration's data-dependence graph — its values (`nodes`: a `param`, `self`, `ret`, a call's `arg`, `recv` and `result`, a field `read`, a `value`, a `store`; with the named types each holds, or `untyped`, a read's receiver and field, a store's note), its call sites and their callees (`calls`: `fn`, `outside` by its path, or `unknown` with why), and its explicit dependences (`edges`). Stated when the program has a `forbid flows` law, absent otherwise. The `forbid_flows` law row (its `source`, `field` and `sinks`) is judged over these.
 - **`calls_via_stdlib`**: Collapses any user-to-user call path traversing standard library internals into a single contracted edge so external artifact verifiers can replay reachability without stdlib source.
 - **`lowered`**: Records every function-level `@effects`, `@budget`, and `@phase_effects` contract in its equivalent relational claim form alongside top-level `claims`.
 

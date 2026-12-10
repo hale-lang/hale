@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hale_model::{
     AbsorbedEvent, AbsorbedHoleKind, AbsorbedTarget, ApplicationModel,
-    ClaimIr, ClaimIrTable, DispatchKind, EntityRef, FunctionId,
+    ClaimIr, ClaimIrTable, DispatchKind, EntityRef, FlowCallee, FlowDetail, FlowNode, FlowType, FunctionId,
     GroupId, HoleKind, Provenance, ProvenanceId, SetIr,
 };
 use hale_syntax::{Diag, Span};
@@ -7050,4 +7050,329 @@ pub fn judge_forbid_builds(
         out.push(judged(Verdict::Holds, diags));
     }
     out
+}
+
+/// F.69 (GH #2226): `forbid flows(T.f, args(G))` / `forbid flows(T,
+/// args(G))` — explicit information flow of the mediation kind. The
+/// sources are the values of the law's source: for a field, every read of
+/// `T.f`, and every argument or receiver of a call outside the program (or
+/// one the walk cannot follow) whose value holds a `T` — the call may read
+/// the field out of it; for a whole type, every value whose type holds a
+/// `T`. A sink is an argument or a receiver of a call to a member of `G` —
+/// a function of the group, or a call into a standard-library module it
+/// holds. The walk is the model's data dependences (`flow_edges`), crossed
+/// at a call by the callee's summary (`dependence::FlowIndex`): a source
+/// reaching a sink, or a sink handed a value that holds `T` itself, is
+/// `violated`, with the path as the witness; a source reaching a place the
+/// walk does not follow (a `Store`) or a call it cannot (an `Unknown`
+/// callee), or a value the checker left untyped (which may hold the
+/// source) reaching a sink, a store or an unknown call, is `uncertified`,
+/// naming the site and why. A known violation outranks an unknown.
+pub fn judge_forbid_flows(table: &ClaimIrTable, model: &ApplicationModel, source_bases: &[u32]) -> Vec<Judged> {
+    let mut out = Vec::new();
+    if !table.rows.iter().any(|r| matches!(r.law, ClaimIr::ForbidFlows { .. })) {
+        return out;
+    }
+    let e = &model.entities;
+    let r = &model.relations;
+    let claim_span = |pid: ProvenanceId| -> Span { span_of(&table.provenance, source_bases, pid) };
+    let model_span = |pid: ProvenanceId| -> Span { span_of(&model.provenance, source_bases, pid) };
+    let group_fns = group_fn_sets(model).fns;
+    let group_decl_names: Vec<&str> = e.groups.iter().map(|g| g.display.as_str()).collect();
+    let ix = crate::dependence::FlowIndex::new(model);
+    let sums = ix.summaries();
+    let fn_disp = |f: FunctionId| e.functions[f.index()].display.clone();
+    let owner_disp = |o: &EntityRef| -> String {
+        match o {
+            EntityRef::Function(f) => fn_disp(*f),
+            EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+            _ => String::new(),
+        }
+    };
+    for row in &table.rows {
+        let ClaimIr::ForbidFlows { source, field, sinks } = &row.law else { continue };
+        let mut diags: Vec<Diag> = Vec::new();
+        let row_span = claim_span(row.provenance);
+        let judged = |verdict: Verdict, diags: Vec<Diag>| Judged { ordinal: row.ordinal, verdict, diags, foreign: Vec::new() };
+        // ---- validation ----
+        let mut ok = true;
+        if sinks.group.is_none() {
+            let mut near: Vec<&&str> = group_decl_names.iter().filter(|g| crate::effects::close(g, &sinks.name.display)).collect();
+            near.sort();
+            let hint = match near.first() {
+                Some(n) => format!(" Did you mean `{}`?", n),
+                None => String::new(),
+            };
+            diags.push(Diag::ty(
+                claim_span(sinks.provenance),
+                format!(
+                    "claim `{}` names group `{}`, which is never declared. Add `group {} = {{ … }};` at the top level, or name a stdlib module inline (`args(std::log::*)`).{}",
+                    row.name, sinks.name.display, sinks.name.display, hint
+                ),
+            ));
+            ok = false;
+        }
+        if !source.resolved {
+            diags.push(Diag::ty(
+                claim_span(source.provenance),
+                format!(
+                    "claim `{}` names type `{}`, which is never declared: name a type or locus of the program, an imported seed's through its alias, or a standard-library path (`std::secret::Credential`)",
+                    row.name, source.name.display
+                ),
+            ));
+            ok = false;
+        } else if let Some(f) = field.as_ref().filter(|f| !f.resolved) {
+            diags.push(Diag::ty(
+                claim_span(f.provenance),
+                format!(
+                    "claim `{}`: `{}` has no field `{}` — name a field of the record type or a param of the locus, or drop `.{}` to name the whole type",
+                    row.name, source.name.display, f.name.display, f.name.display
+                ),
+            ));
+            ok = false;
+        }
+        if !ok || !domain_is_judgable(table, sinks) {
+            out.push(judged(Verdict::Invalid, diags));
+            continue;
+        }
+        let gid = sinks.group.unwrap();
+        let sink_fns: &BTreeSet<FunctionId> = group_fns.get(&gid).unwrap_or(&EMPTY_FNS);
+        let sink_modules: Vec<&str> = r
+            .group_selectors
+            .iter()
+            .filter(|gs| gs.group == gid)
+            .filter_map(|gs| match &gs.selector {
+                hale_model::SelectorForm::StdModule { module, .. } => Some(module.as_str()),
+                _ => None,
+            })
+            .collect();
+        let outside = outside_world(model, row);
+        // A locus's own roots (a param's default, a failure handler) are
+        // outside the world with its functions.
+        let outside_loci: BTreeSet<u32> = r.member_of.iter().filter(|mo| outside.contains(&mo.function)).map(|mo| mo.locus.0).collect();
+        let in_world = |o: &EntityRef| match o {
+            EntityRef::Function(f) => !outside.contains(f),
+            EntityRef::LocusDecl(l) => !outside_loci.contains(&l.0),
+            _ => true,
+        };
+        let ty = source.name.raw.as_str();
+        let fname: Option<&str> = field.as_ref().map(|f| f.name.raw.as_str());
+        let source_disp = match field {
+            Some(f) => format!("{}.{}", source.name.display, f.name.display),
+            None => source.name.display.clone(),
+        };
+        // ---- what each call is to the law ----
+        let is_sink_callee = |c: &FlowCallee| match c {
+            FlowCallee::Function(f) => sink_fns.contains(f),
+            FlowCallee::Outside(p) => sink_modules.iter().any(|m| p.strip_prefix(m).is_some_and(|rest| rest.starts_with("::"))),
+            FlowCallee::Unknown(_) => false,
+        };
+        let call_of = |n: &FlowNode| -> Option<u32> {
+            match n {
+                FlowNode::Arg { call, .. } | FlowNode::Receiver { call } => Some(*call),
+                _ => None,
+            }
+        };
+        let sink_call = |o: EntityRef, n: &FlowNode| call_of(n).and_then(|c| ix.callees(o, c).iter().find(|x| is_sink_callee(x)).map(|x| (*x).clone()));
+        let unknown_call = |o: EntityRef, n: &FlowNode| -> Option<String> {
+            let c = call_of(n)?;
+            ix.callees(o, c).iter().find_map(|x| match x {
+                FlowCallee::Unknown(w) => Some(w.clone()),
+                _ => None,
+            })
+        };
+        let leaves_program = |o: EntityRef, n: &FlowNode| call_of(n).is_some_and(|c| ix.callees(o, c).iter().any(|x| !matches!(x, FlowCallee::Function(_))));
+        let holds_ty = |t: &Option<FlowType>| matches!(t, Some(FlowType::Typed(ns)) if ns.iter().any(|x| x == ty));
+        let untyped = |t: &Option<FlowType>| matches!(t, Some(FlowType::Untyped(_)));
+        let value_kind = |n: &FlowNode| matches!(n, FlowNode::Param(_) | FlowNode::SelfValue | FlowNode::Result { .. } | FlowNode::Read { .. } | FlowNode::Value { .. });
+        // ---- the sources: definite, and those an untyped value may be ----
+        let mut definite: Vec<(EntityRef, FlowNode)> = Vec::new();
+        let mut possible: Vec<(EntityRef, FlowNode)> = Vec::new();
+        for n in r.flow_nodes.iter().filter(|n| in_world(&n.owner)) {
+            let is_arg = call_of(&n.node).is_some();
+            let at_sink = is_arg && sink_call(n.owner, &n.node).is_some();
+            let read_of = match &n.detail {
+                FlowDetail::Read { receiver, field: f } if Some(f.as_str()) == fname => Some(receiver.as_deref()),
+                _ => None,
+            };
+            let def = match fname {
+                // A read of the field, or a value holding the type handed
+                // to a call outside the program or to a sink.
+                Some(_) => read_of == Some(Some(ty)) || (is_arg && holds_ty(&n.ty) && (at_sink || leaves_program(n.owner, &n.node))),
+                // A value holding the type.
+                None => (value_kind(&n.node) && holds_ty(&n.ty)) || (at_sink && holds_ty(&n.ty)),
+            };
+            let poss = match fname {
+                Some(_) => read_of == Some(None) || (is_arg && untyped(&n.ty) && (at_sink || leaves_program(n.owner, &n.node))),
+                None => (value_kind(&n.node) || at_sink) && untyped(&n.ty),
+            };
+            if def {
+                definite.push((n.owner, n.node.clone()));
+            } else if poss {
+                possible.push((n.owner, n.node.clone()));
+            }
+        }
+        // ---- the walk ----
+        let node_row = |o: EntityRef, n: &FlowNode| ix.node(o, n);
+        let path_text = |reach: &crate::dependence::Reach, at: &(EntityRef, FlowNode)| -> String {
+            let mut owners: Vec<String> = Vec::new();
+            for (o, _) in reach.path(at) {
+                let d = owner_disp(&o);
+                if owners.last() != Some(&d) {
+                    owners.push(d);
+                }
+            }
+            owners.join(" → ")
+        };
+        let origin_text = |reach: &crate::dependence::Reach, at: &(EntityRef, FlowNode)| -> (String, Option<Span>) {
+            let path = reach.path(at);
+            let Some((o, n)) = path.first() else { return (String::new(), None) };
+            let row = node_row(*o, n);
+            let what = match (row.map(|x| &x.detail), n) {
+                (Some(FlowDetail::Read { field: f, .. }), _) => format!("a read of `.{f}` in `{}`", owner_disp(o)),
+                (_, FlowNode::Arg { index, .. }) => format!("argument {} of a call in `{}`, a value holding a `{}`", index + 1, owner_disp(o), source.name.display),
+                (_, FlowNode::Receiver { .. }) => format!("the receiver of a call in `{}`, a value holding a `{}`", owner_disp(o), source.name.display),
+                (_, FlowNode::Param(i)) => format!("parameter {} of `{}`", i + 1, owner_disp(o)),
+                (_, FlowNode::SelfValue) => format!("`self` in `{}`", owner_disp(o)),
+                (_, FlowNode::Result { .. }) => format!("a call's value in `{}`", owner_disp(o)),
+                (Some(FlowDetail::Note(w)), _) => format!("{w} in `{}`", owner_disp(o)),
+                _ => format!("a value in `{}`", owner_disp(o)),
+            };
+            (what, row.map(|x| model_span(x.provenance)))
+        };
+        let arg_text = |n: &FlowNode| match n {
+            FlowNode::Arg { index, .. } => format!("as argument {}", index + 1),
+            _ => "as its receiver".to_string(),
+        };
+        let callee_disp = |c: &FlowCallee| match c {
+            FlowCallee::Function(f) => fn_disp(*f),
+            FlowCallee::Outside(p) => p.clone(),
+            FlowCallee::Unknown(w) => w.clone(),
+        };
+        let reach = ix.reach_within(&sums, definite.iter().cloned(), &outside);
+        let mut violations: Vec<(String, Vec<(Span, &'static str)>)> = Vec::new();
+        let mut unknown: Vec<(String, Vec<(Span, &'static str)>)> = Vec::new();
+        for (at, _) in reach.reached.iter() {
+            let (o, n) = at;
+            if let Some(callee) = sink_call(*o, n) {
+                let (from, from_sp) = origin_text(&reach, at);
+                let mut spans: Vec<(Span, &'static str)> = Vec::new();
+                if let Some(row) = node_row(*o, n) {
+                    spans.push((model_span(row.provenance), "the argument"));
+                }
+                if let Some(sp) = from_sp {
+                    spans.push((sp, "the source"));
+                }
+                let direct = reach.reached.get(at).is_some_and(|(_, s)| matches!(s, crate::dependence::Step::Origin));
+                let text = if direct && read_of_none(node_row(*o, n)) {
+                    format!("`{}` passes a value holding a `{}` to `{}` {}", owner_disp(o), source.name.display, callee_disp(&callee), arg_text(n))
+                } else {
+                    format!("`{}` passes a value of `{source_disp}` to `{}` {} (from {from}: {})", owner_disp(o), callee_disp(&callee), arg_text(n), path_text(&reach, at))
+                };
+                violations.push((text, spans));
+            }
+        }
+        if violations.is_empty() {
+            for (at, _) in reach.reached.iter() {
+                let (o, n) = at;
+                let (from, from_sp) = origin_text(&reach, at);
+                let site = |why: String, label: &'static str| {
+                    let mut spans: Vec<(Span, &'static str)> = Vec::new();
+                    if let Some(row) = node_row(*o, n) {
+                        spans.push((model_span(row.provenance), label));
+                    }
+                    if let Some(sp) = from_sp {
+                        spans.push((sp, "the source"));
+                    }
+                    (why, spans)
+                };
+                if let FlowNode::Store { .. } = n {
+                    let note = match node_row(*o, n).map(|x| &x.detail) {
+                        Some(FlowDetail::Note(w)) => w.clone(),
+                        _ => "a place the walk does not follow".to_string(),
+                    };
+                    unknown.push(site(format!("a value of `{source_disp}` reaches {note} in `{}` (from {from}: {})", owner_disp(o), path_text(&reach, at)), "the store"));
+                } else if let Some(why) = unknown_call(*o, n) {
+                    unknown.push(site(
+                        format!("`{}` passes a value of `{source_disp}` to a call the walk cannot follow {}: {why} (from {from}: {})", owner_disp(o), arg_text(n), path_text(&reach, at)),
+                        "the call",
+                    ));
+                }
+            }
+            if unknown.is_empty() {
+                let maybe = ix.reach_within(&sums, possible.iter().cloned(), &outside);
+                for (at, _) in maybe.reached.iter() {
+                    let (o, n) = at;
+                    let bad = matches!(n, FlowNode::Store { .. }) || sink_call(*o, n).is_some() || unknown_call(*o, n).is_some();
+                    if !bad {
+                        continue;
+                    }
+                    let (from, from_sp) = origin_text(&maybe, at);
+                    let why = match maybe.path(at).first().and_then(|(po, pn)| node_row(*po, pn)).map(|x| (&x.ty, &x.detail)) {
+                        Some((Some(FlowType::Untyped(w)), _)) => w.clone(),
+                        Some((_, FlowDetail::Read { field: f, .. })) => format!("the read of `.{f}` on a receiver the checker did not type"),
+                        _ => "a value the checker left untyped".to_string(),
+                    };
+                    let mut spans: Vec<(Span, &'static str)> = Vec::new();
+                    if let Some(sp) = from_sp {
+                        spans.push((sp, "the untyped value"));
+                    }
+                    let to = match (sink_call(*o, n), n) {
+                        (Some(c), _) => format!("`{}` {}", callee_disp(&c), arg_text(n)),
+                        (None, FlowNode::Store { .. }) => match node_row(*o, n).map(|x| &x.detail) {
+                            Some(FlowDetail::Note(w)) => w.clone(),
+                            _ => "a place the walk does not follow".to_string(),
+                        },
+                        _ => "a call the walk cannot follow".to_string(),
+                    };
+                    unknown.push((format!("{from} — {why}, which may hold `{}` — reaches {to} in `{}` ({})", source.name.display, owner_disp(o), path_text(&maybe, at)), spans));
+                }
+            }
+        }
+        let render = |items: &[(String, Vec<(Span, &'static str)>)]| -> (String, Vec<hale_syntax::Related>) {
+            let shown: Vec<&str> = items.iter().take(3).map(|(t, _)| t.as_str()).collect();
+            let more = if items.len() > 3 { format!("; and {} more", items.len() - 3) } else { String::new() };
+            let related = items
+                .iter()
+                .take(3)
+                .flat_map(|(_, sps)| sps.iter())
+                .filter(|(sp, _)| *sp != row_span)
+                .map(|(sp, label)| hale_syntax::Related { span: *sp, label: label.to_string(), origin: hale_syntax::SpanOrigin::Seed })
+                .collect();
+            (format!("{}{more}", shown.join("; ")), related)
+        };
+        if !violations.is_empty() {
+            let (text, related) = render(&violations);
+            let mut d = Diag::ty(
+                row_span,
+                format!("claim `{}` violated: {text} — no value of `{source_disp}` may be passed to a member of `{}`", row.name, sinks.name.display),
+            );
+            d.related.extend(related);
+            diags.push(d);
+            out.push(judged(Verdict::Violated, diags));
+            continue;
+        }
+        if !unknown.is_empty() {
+            let (text, related) = render(&unknown);
+            let mut d = Diag::ty(
+                row_span,
+                format!(
+                    "claim `{}` cannot be certified: {text}. A value the walk cannot follow fails closed — keep it out of locus state and bus payloads, resolve the call, or type the value",
+                    row.name
+                ),
+            );
+            d.related.extend(related);
+            diags.push(d);
+            out.push(judged(Verdict::Uncertified, diags));
+            continue;
+        }
+        out.push(judged(Verdict::Holds, diags));
+    }
+    out
+}
+
+/// Whether a node is no field read: an argument the law names by its type,
+/// not by a read it carries.
+fn read_of_none(row: Option<&hale_model::FlowNodeRow>) -> bool {
+    !matches!(row.map(|r| &r.detail), Some(FlowDetail::Read { .. }))
 }

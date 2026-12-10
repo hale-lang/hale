@@ -194,6 +194,14 @@ pub enum Law {
         ty: String,
         fields: Vec<String>,
     },
+    /// `forbid flows(T.f, args(G))` / `forbid flows(T, args(G))` (F.69,
+    /// GH #2226); the source type as the row displays it, the field when
+    /// the source is one.
+    ForbidFlows {
+        ty: String,
+        field: Option<String>,
+        sinks: Ref,
+    },
     RequireSeparateDomains {
         left: Ref,
         right: Ref,
@@ -425,7 +433,7 @@ impl RefContext {
                 // Schema 1.22 on: every group row carries its function-grain
                 // membership (`fns`, by display), each entry a function
                 // of the universe. An older row layout has no such key.
-                let with_fns = matches!(v["schema"].as_str(), Some("1.22" | "1.23" | "1.24"));
+                let with_fns = matches!(v["schema"].as_str(), Some("1.22" | "1.23" | "1.24" | "1.25"));
                 let rows = v["law"]["groups"].as_array().ok_or("law.groups must be an array")?;
                 let universe: std::collections::BTreeSet<&str> = v["law"]["fn_universe"]
                     .as_array()
@@ -1866,6 +1874,7 @@ pub fn has_unresolved(law: &Law) -> bool {
         Law::RequireSealed { group } => r(group),
         Law::RequireListens { group, .. } => r(group),
         Law::ForbidBuilds { group, .. } => r(group),
+        Law::ForbidFlows { sinks, .. } => r(sinks),
         Law::RequireSeparateDomains { left, right } => r(left) || r(right),
         Law::RequireNoSilentLossTopic { topic } => r(topic),
         Law::RequireNoSilentLossGroup { group } => r(group),
@@ -2115,6 +2124,23 @@ pub fn decode_law(
                 ty: ty.to_string(),
                 fields,
             })
+        }
+        Some("forbid_flows") => {
+            only_keys(law, "forbid_flows", &["kind", "source", "field", "sinks"], &[])?;
+            let ty = law["source"]["display"].as_str().ok_or("source display missing")?;
+            if !law["source"]["resolved"].as_bool().unwrap_or(false) {
+                return Err("forbid_flows names a type the producer did not resolve".to_string());
+            }
+            let field = match &law["field"] {
+                serde_json::Value::Null => None,
+                f => {
+                    if !f["resolved"].as_bool().unwrap_or(false) {
+                        return Err("forbid_flows names a field the producer did not resolve".to_string());
+                    }
+                    Some(f["display"].as_str().ok_or("field display missing")?.to_string())
+                }
+            };
+            Ok(Law::ForbidFlows { ty: ty.to_string(), field, sinks: cx.group(&law["sinks"], "sinks")? })
         }
         Some("require_separate_domains") => {
             only_keys(
@@ -2400,6 +2426,7 @@ pub fn family_of(law: &Law) -> JudgmentFamily {
         | Law::RequireSealed { .. }
         | Law::RequireListens { .. }
         | Law::ForbidBuilds { .. }
+        | Law::ForbidFlows { .. }
         | Law::RequireNoSilentLossTopic { .. }
         | Law::RequireNoSilentLossGroup { .. }
         | Law::RequireAttributed { .. }
@@ -2463,6 +2490,7 @@ pub fn render_claims_form(law: &Law) -> Option<String> {
         Law::RequireSealed { group } => form::require_sealed(&group.display),
         Law::RequireListens { group, class } => form::require_listens(&group.display, class),
         Law::ForbidBuilds { group, ty, fields } => form::forbid_builds(&group.display, ty, fields),
+        Law::ForbidFlows { ty, field, sinks } => form::forbid_flows(ty, field.as_deref(), &sinks.display),
         Law::RequireSeparateDomains { left, right } => {
             form::require_separate_domains(&left.display, &right.display)
         }
@@ -2810,7 +2838,7 @@ pub fn validate_law_account(
             )
         })?;
         let fam = family_of(&decoded);
-        if fam == JF::Placement && !matches!(v["schema"].as_str(), Some("1.20" | "1.21" | "1.22" | "1.23" | "1.24")) {
+        if fam == JF::Placement && !matches!(v["schema"].as_str(), Some("1.20" | "1.21" | "1.22" | "1.23" | "1.24" | "1.25")) {
             return Err(format!(
                 "{}: malformed artifact — law.rows[{}] carries \
                  require_separate_domains, which requires schema 1.20 or later",
@@ -3470,8 +3498,10 @@ pub fn validate_law_account(
         // 1.21 added the `observe` section (GH #1592), 1.22 the
         // `law.groups[*].fns` membership (F.69), 1.23 the `listens`
         // section and the `require_listens` law (F.69, GH #2227), 1.24 the
-        // `builds` section and the `forbid_builds` law (F.69, GH #2224).
-        "1.24" | "1.23" | "1.22" | "1.21" | "1.20" => MIGRATED_120,
+        // `builds` section and the `forbid_builds` law (F.69, GH #2224),
+        // 1.25 the `flows` section and the `forbid_flows` law (F.69,
+        // GH #2226).
+        "1.25" | "1.24" | "1.23" | "1.22" | "1.21" | "1.20" => MIGRATED_120,
         // 1.18 added the per-locus `contracts` section (GH #527
         // B4), 1.19 the declared `bindings` (GH #528); the family
         // account is 1.17's.

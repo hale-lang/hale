@@ -33,6 +33,11 @@ inductive Cert where
   the reachability certificate); `depends`: the loci upstream of the
   locus, itself included. -/
   | loci (s : List Locus)
+  /-- `forbidFlows`: the summary relation `R`; for each input `R` leaves
+  out, a set of values holding the input, closed under steps and without
+  the function's return; the values the sources reach upward `U`, and the
+  values an argument hands into a callee and what they reach there `D`. -/
+  | flows (R : List (Fn × Nat)) (C : List (Fn × Nat × List Node)) (U D : List Node)
   /-- `onlyEdges`, `coverKeys`, `noSilentLoss`, `noSilentLossGroup`,
   `requireSealed`, `requireListens`, `requireAttributed`,
   `separateDomains`: the stated rows are the certificate; the checker
@@ -59,6 +64,48 @@ def bstepTargets (m : Model) (a : Fn) : List Fn :=
 def bclosedFrom (m : Model) (roots S : List Fn) : Bool :=
   roots.all (fun a => S.contains a)
   && S.all (fun a => (bstepTargets m a).all (fun b => S.contains b))
+
+/-- The values one step from `a` under the summary `R` (F.69, GH #2226):
+its edges' targets, and a call's value when `a` is an argument whose input
+a callee returns. -/
+def fstepTargets (m : Model) (R : List (Fn × Nat)) (a : Node) : List Node :=
+  m.fsucc a
+  ++ (match m.argAt a with
+    | some (s, i) =>
+        if (m.calleesOf s).any (fun | .fn f => R.contains (f, i) | _ => false) then (m.resultOf s).toList else []
+    | none => [])
+
+/-- `S` is closed under steps. -/
+def fcloses (m : Model) (R : List (Fn × Nat)) (S : List Node) : Bool :=
+  S.all (fun a => (fstepTargets m R a).all (fun b => S.contains b))
+
+/-- Every input is in `R`, or has a closed set of values holding it and not
+the function's return. -/
+def summariesOk (m : Model) (R : List (Fn × Nat)) (C : List (Fn × Nat × List Node)) : Bool :=
+  m.fnodes.all (fun r => match r.input with
+    | some (f, i) =>
+        R.contains (f, i)
+        || (match C.find? (fun c => c.1 == f && c.2.1 == i) with
+          | some c => c.2.2.contains r.id && fcloses m R c.2.2
+              && (match m.retOf f with
+                | some x => !c.2.2.contains x
+                | none => true)
+          | none => false)
+    | none => true)
+
+/-- The values of every call of the function whose return `a` is. -/
+def retTargets (m : Model) (a : Node) : List Node :=
+  (m.fcalls.filter (fun c => match c.callee with
+    | .fn f => m.retOf f == some a
+    | _ => false)).filterMap (fun c => m.resultOf c.site)
+
+/-- The callee inputs an argument or a receiver `a` is. -/
+def enterTargets (m : Model) (a : Node) : List Node :=
+  match m.argAt a with
+  | some (s, i) => (m.calleesOf s).filterMap (fun
+      | .fn f => m.inputOf f i
+      | _ => none)
+  | none => []
 
 /-- F.69 (GH #2223): a difference's stated members are its base's members
 less its exclusions, functions and loci alike. -/
@@ -120,6 +167,13 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
       && bclosedFrom m (m.buildRoots g) S
       && S.all (fun b => m.cleanOwner (.fn b) ty fields
           && (m.builtFrom (.fn b)).all (fun lb => m.cleanBuilt lb ty fields))
+  | .forbidFlows ty field sinks mods, .flows R C U D =>
+      summariesOk m R C
+      && m.fnodes.all (fun r => !r.source m ty field sinks mods || U.contains r.id)
+      && U.all (fun a => (fstepTargets m R a ++ retTargets m a).all (fun b => U.contains b))
+      && (U ++ D).all (fun a => (enterTargets m a).all (fun b => D.contains b))
+      && fcloses m R D
+      && m.fnodes.all (fun r => !(U.contains r.id || D.contains r.id) || !r.bad m sinks mods)
   | .requireAttributed c, .none =>
       m.attribution.all (fun r => !r.classes.contains c || m.userClassed.contains r.fn)
   | .separateDomains a b, .none =>
@@ -224,6 +278,104 @@ theorem up_in_closure {m : Model} {S : List Locus}
   | refl => exact id
   | step _ hstep ih => intro hl; exact closed _ (ih hl) _ hstep
 
+theorem mem_calleesOf {m : Model} {s : Site} {c : FCallee} (h : c ∈ m.calleesOf s) :
+    ∃ x ∈ m.fcalls, x.site = s ∧ x.callee = c := by
+  simp only [Model.calleesOf, List.mem_map, List.mem_filter, beq_iff_eq] at h
+  obtain ⟨x, ⟨hx, hs⟩, hc⟩ := h
+  exact ⟨x, hx, hs, hc⟩
+
+theorem mem_fstepTargets {m : Model} {R : List (Fn × Nat)} {a b : Node}
+    (h : FStep m R a b) : b ∈ fstepTargets m R a := by
+  unfold fstepTargets
+  rcases h with he | ⟨s, i, f, harg, hf, hR, hres⟩
+  · apply List.mem_append_left
+    simp only [Model.fsucc, List.mem_map, List.mem_filter, beq_iff_eq]
+    exact ⟨(a, b), ⟨he, rfl⟩, rfl⟩
+  · apply List.mem_append_right
+    rw [harg]
+    have hany : (m.calleesOf s).any (fun | .fn f => R.contains (f, i) | _ => false) = true := by
+      rw [List.any_eq_true]
+      exact ⟨.fn f, hf, by simpa using hR⟩
+    show b ∈ (if (m.calleesOf s).any (fun | .fn f => R.contains (f, i) | _ => false) then (m.resultOf s).toList else [])
+    rw [ite_eq_left hany, hres]
+    simp
+
+/-- A set closed under steps holds whatever its members reach. -/
+theorem sreach_in_closure {m : Model} {R : List (Fn × Nat)} {S : List Node}
+    (h : fcloses m R S = true) : ∀ {a b : Node}, SReach m R a b → a ∈ S → b ∈ S := by
+  simp only [fcloses, List.all_eq_true] at h
+  intro a b hr
+  induction hr with
+  | refl => exact id
+  | step _ hstep ih =>
+    intro ha
+    have := h _ (ih ha) _ (mem_fstepTargets hstep)
+    simpa using this
+
+theorem fstep_in_closure {m : Model} {R : List (Fn × Nat)} {S : List Node}
+    (h : fcloses m R S = true) {a b : Node} (hab : FStep m R a b) (ha : a ∈ S) : b ∈ S := by
+  simp only [fcloses, List.all_eq_true] at h
+  have := h a ha b (mem_fstepTargets hab)
+  simpa using this
+
+theorem summariesOk_sound {m : Model} {R : List (Fn × Nat)} {C : List (Fn × Nat × List Node)}
+    (h : summariesOk m R C = true) : Summarizes m R := by
+  intro f i n r hin hret hreach
+  simp only [Model.inputOf, Option.map_eq_some_iff] at hin
+  obtain ⟨row, hfind, hid⟩ := hin
+  have hmem := List.mem_of_find?_eq_some hfind
+  have hinput : row.input = some (f, i) := by simpa using List.find?_some hfind
+  simp only [summariesOk, List.all_eq_true] at h
+  have hh := h row hmem
+  rw [hinput] at hh
+  simp only [Bool.or_eq_true] at hh
+  rcases hh with hR | hC
+  · simpa using hR
+  · cases hc : C.find? (fun c => c.1 == f && c.2.1 == i) with
+    | none => simp [hc] at hC
+    | some c =>
+      rw [hc] at hC
+      simp only [Bool.and_eq_true] at hC
+      obtain ⟨⟨hn, hclosed⟩, hnot⟩ := hC
+      rw [hret] at hnot
+      have hnS : n ∈ c.2.2 := by rw [← hid]; simpa using hn
+      have hrS := sreach_in_closure hclosed hreach hnS
+      simp [hrS] at hnot
+
+theorem fup_in {m : Model} {R : List (Fn × Nat)} {src : Node → Prop} {U : List Node}
+    (hsrc : ∀ n, src n → n ∈ U)
+    (hclosed : ∀ a ∈ U, ∀ b ∈ fstepTargets m R a ++ retTargets m a, b ∈ U) :
+    ∀ {n : Node}, FUp m R src n → n ∈ U := by
+  intro n h
+  induction h with
+  | source hs => exact hsrc _ hs
+  | step _ hstep ih => exact hclosed _ ih _ (List.mem_append_left _ (mem_fstepTargets hstep))
+  | @ret a b f s _ hret hf hres ih =>
+    apply hclosed _ ih
+    apply List.mem_append_right
+    obtain ⟨x, hx, hxs, hxc⟩ := mem_calleesOf hf
+    simp only [retTargets, List.mem_filterMap, List.mem_filter]
+    refine ⟨x, ⟨hx, ?_⟩, ?_⟩
+    · rw [hxc]; simp [hret]
+    · rw [hxs]; exact hres
+
+theorem fdown_in {m : Model} {R : List (Fn × Nat)} {src : Node → Prop} {U D : List Node}
+    (hup : ∀ {n : Node}, FUp m R src n → n ∈ U)
+    (henter : ∀ a ∈ U ++ D, ∀ b ∈ enterTargets m a, b ∈ D)
+    (hclosed : fcloses m R D = true) :
+    ∀ {n : Node}, FDown m R src n → n ∈ D := by
+  have enter : ∀ {a b : Node} {s : Site} {i : Nat} {f : Fn}, a ∈ U ++ D → m.argAt a = some (s, i) →
+      FCallee.fn f ∈ m.calleesOf s → m.inputOf f i = some b → b ∈ D := by
+    intro a b s i f ha harg hf hin
+    apply henter a ha
+    simp only [enterTargets, harg, List.mem_filterMap]
+    exact ⟨.fn f, hf, hin⟩
+  intro n h
+  induction h with
+  | enterUp hu harg hf hin => exact enter (List.mem_append_left _ (hup hu)) harg hf hin
+  | enterDown _ harg hf hin ih => exact enter (List.mem_append_right _ ih) harg hf hin
+  | step _ hstep ih => exact fstep_in_closure hclosed hstep ih
+
 /-- The theorem a generated package stands on. -/
 theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) : c.holds m := by
   cases c with
@@ -320,6 +472,33 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
       have hb : b ∈ S := bclosedFrom_sound hclosed a ha b hr
       have hh := hclean b hb
       exact hh
+    | _ => simp [check] at h
+  | forbidFlows ty field sinks mods =>
+    cases k with
+    | flows R C U D =>
+      simp only [check, Bool.and_eq_true] at h
+      obtain ⟨⟨⟨⟨⟨hsum, hsrc⟩, hup⟩, henter⟩, hdown⟩, hclean⟩ := h
+      refine ⟨R, summariesOk_sound hsum, ?_⟩
+      simp only [List.all_eq_true] at hsrc hup henter hclean
+      have hsrc' : ∀ n, m.flowSource ty field sinks mods n → n ∈ U := by
+        intro n ⟨r, hr, hid, hs⟩
+        have := hsrc r hr
+        rw [hs] at this
+        rw [← hid]; simpa using this
+      have hup' : ∀ a ∈ U, ∀ b ∈ fstepTargets m R a ++ retTargets m a, b ∈ U := by
+        intro a ha b hb
+        simpa using hup a ha b hb
+      have henter' : ∀ a ∈ U ++ D, ∀ b ∈ enterTargets m a, b ∈ D := by
+        intro a ha b hb
+        simpa using henter a ha b hb
+      have hU := fun {n} (hn : FUp m R (m.flowSource ty field sinks mods) n) => fup_in hsrc' hup' hn
+      intro r hr htaint
+      have hin : r.id ∈ U ∨ r.id ∈ D := by
+        rcases htaint with hu | hd
+        · exact Or.inl (hU hu)
+        · exact Or.inr (fdown_in hU henter' hdown hd)
+      have hh := hclean r hr
+      rcases hin with hu | hd <;> simp_all
     | _ => simp [check] at h
   | requireAttributed c =>
     cases k with

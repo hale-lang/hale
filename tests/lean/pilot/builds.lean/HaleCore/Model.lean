@@ -259,6 +259,61 @@ structure RunRow where
   param : Option Field
 deriving DecidableEq, Repr
 
+/-- A value of a declaration's data-dependence graph (F.69, GH #2226), by
+its index in the package's flow table. -/
+abbrev Node := Nat
+/-- A call site of the data-dependence graph, by its index in the package's
+call-site table. -/
+abbrev Site := Nat
+
+/-- What a value of the data-dependence graph is to a `forbid flows` law. -/
+inductive FKind where
+  /-- A parameter, `self`, a call's value, a field read, a literal or another
+  value a body obtains: what a source can be. -/
+  | value
+  /-- An argument or a receiver of a call site: what a sink is. -/
+  | arg
+  /-- What a function hands back to its caller. -/
+  | ret
+  /-- A place the walk does not follow a value out of: a field of the locus,
+  a write through a parameter, a bus hop's payload, a form's cell. -/
+  | store
+deriving DecidableEq, Repr
+
+/-- One value of the data-dependence graph (F.69, GH #2226): its kind, the
+named types it holds among the package's type table (`none` when the
+checker left it untyped, which may hold any), and where it stands: a read of
+a field the package's field table names (the receiver's type, `none` when
+untyped, and the field); an argument (input `i + 1`) or the receiver
+(input 0) of a call site; a parameter (input `i + 1`) or `self` (input 0)
+of a function; a function's return; a call site's value. -/
+structure FNode where
+  id : Node
+  kind : FKind
+  holds : Option (List TypeName)
+  read : Option (Option TypeName × Field)
+  site : Option (Site × Nat)
+  input : Option (Fn × Nat)
+  ret : Option Fn
+  result : Option Site
+deriving DecidableEq, Repr
+
+/-- Whom a call site calls (F.69, GH #2226): a function of the program; a
+standard-library or builtin function by its public path (the edges say what
+its value depends on); or a callee the walk cannot follow. -/
+inductive FCallee where
+  | fn (f : Fn)
+  | outside (path : List String)
+  | unknown
+deriving DecidableEq, Repr
+
+/-- One callee of a call site; a call through an interface has one per
+method that can serve it. -/
+structure FCall where
+  site : Site
+  callee : FCallee
+deriving DecidableEq, Repr
+
 /-- The model a package states. -/
 structure Model where
   edges : List Edge := []
@@ -283,6 +338,13 @@ structure Model where
   /-- The types of the type table that are the standard library's: the
   ones an interior (a standard-library locus) can build. -/
   stdTypes : List TypeName := []
+  /-- The values of the program's data-dependence graphs (F.69, GH #2226),
+  one row per value, each id once. -/
+  fnodes : List FNode := []
+  /-- The explicit dependences within each declaration: `(from, to)`. -/
+  fedges : List (Node × Node) := []
+  /-- Each call site's callees. -/
+  fcalls : List FCall := []
   phaseOf : List PhaseRow := []
   labels : List LabelRow := []
   attribution : List AttributionRow := []
@@ -392,6 +454,34 @@ def builtFrom (m : Model) (o : Owner) : List LocusBuild :=
 /-- What evaluating an owner runs beyond its call edges. -/
 def runsOf (m : Model) (o : Owner) : List RunRow :=
   m.runs.filter (fun r => r.src == o)
+
+/-- A value's row; `none` for a value the model lacks. -/
+def fnode (m : Model) (n : Node) : Option FNode :=
+  m.fnodes.find? (fun r => r.id == n)
+
+/-- A call site's callees. -/
+def calleesOf (m : Model) (s : Site) : List FCallee :=
+  (m.fcalls.filter (fun c => c.site == s)).map (·.callee)
+
+/-- The call site and input an argument or a receiver binds. -/
+def argAt (m : Model) (n : Node) : Option (Site × Nat) :=
+  (m.fnode n).bind (·.site)
+
+/-- A call site's value. -/
+def resultOf (m : Model) (s : Site) : Option Node :=
+  (m.fnodes.find? (fun r => r.result == some s)).map (·.id)
+
+/-- A function's input: `self` at 0, its parameter `i` at `i + 1`. -/
+def inputOf (m : Model) (f : Fn) (i : Nat) : Option Node :=
+  (m.fnodes.find? (fun r => r.input == some (f, i))).map (·.id)
+
+/-- A function's return. -/
+def retOf (m : Model) (f : Fn) : Option Node :=
+  (m.fnodes.find? (fun r => r.ret == some f)).map (·.id)
+
+/-- The values that depend on `n` directly, within its declaration. -/
+def fsucc (m : Model) (n : Node) : List Node :=
+  (m.fedges.filter (fun e => e.1 == n)).map (·.2)
 
 end Model
 

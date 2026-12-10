@@ -409,6 +409,15 @@ pub enum ClaimIr {
     /// site a body of `G` reaches — its own, a callee's, a built locus's —
     /// sets a named field of `T`. `fields` is sorted and distinct.
     ForbidBuilds { group: GroupRef, ty: TypeIrRef, fields: Vec<String> },
+    /// `forbid flows(T.f, args(G))` / `forbid flows(T, args(G))` (F.69,
+    /// GH #2226): no value data-dependent on the source — a read of `T`'s
+    /// field `f`, or a value holding a `T` — is passed as an argument or
+    /// a receiver to a member of `G`, along any path the call walk
+    /// follows. `G` may hold a standard-library module. The field is a
+    /// name reference whose `resolved` says the type declares it (a
+    /// record type's field, a locus's param); a misspelt field makes the
+    /// law `Invalid`, never vacuously held.
+    ForbidFlows { source: TypeIrRef, field: Option<TypeIrRef>, sinks: GroupRef },
     /// `require no_silent_loss(topic T)` — no boundary on the route
     /// is configured to discard silently.
     RequireNoSilentLossTopic { topic: TopicIrRef },
@@ -852,6 +861,7 @@ impl ClaimIr {
             | ClaimIr::RequireSealed { group }
             | ClaimIr::RequireListens { group, .. }
             | ClaimIr::ForbidBuilds { group, .. }
+            | ClaimIr::ForbidFlows { sinks: group, .. }
             | ClaimIr::RequireNoSilentLossGroup { group }
             | ClaimIr::Cover { group, .. }
             | ClaimIr::RouteCoverage { group, .. } => vec![group],
@@ -1122,6 +1132,12 @@ impl ClaimRow {
                 name_ref(&ty.name, ty.resolved, ty.provenance),
                 fields.iter().map(|f| json_str(f)).collect::<Vec<_>>().join(", ")
             ),
+            ClaimIr::ForbidFlows { source, field, sinks } => format!(
+                "{{\"kind\": \"forbid_flows\", \"source\": {}, \"field\": {}, \"sinks\": {}}}",
+                name_ref(&source.name, source.resolved, source.provenance),
+                field.as_ref().map_or_else(|| "null".to_string(), |f| name_ref(&f.name, f.resolved, f.provenance)),
+                gref(sinks)
+            ),
             ClaimIr::RequireNoSilentLossTopic { topic } => format!(
                 "{{\"kind\": \"require_no_silent_loss_topic\", \
                  \"topic\": {}}}",
@@ -1353,6 +1369,7 @@ impl ClaimRow {
             | ClaimIr::RequireSealed { .. }
             | ClaimIr::RequireListens { .. }
             | ClaimIr::ForbidBuilds { .. }
+            | ClaimIr::ForbidFlows { .. }
             | ClaimIr::RequireAttributed { .. }
             | ClaimIr::RequireNoSilentLossTopic { .. }
             | ClaimIr::RequireNoSilentLossGroup { .. }
@@ -1400,6 +1417,9 @@ impl ClaimRow {
             }
             ClaimIr::ForbidBuilds { group, ty, fields } => {
                 form::forbid_builds(&group.name.display, &ty.name.display, fields)
+            }
+            ClaimIr::ForbidFlows { source, field, sinks } => {
+                form::forbid_flows(&source.name.display, field.as_ref().map(|f| f.name.display.as_str()), &sinks.name.display)
             }
             ClaimIr::RequireAttributed { class } => {
                 form::require_attributed(&class.name)
@@ -1956,6 +1976,17 @@ impl ClaimIrTable {
                     // rendering and its judgment read one list.
                     if fields.is_empty() || !fields.windows(2).all(|w| w[0] < w[1]) {
                         return Err(dis("builds fields"));
+                    }
+                }
+                ClaimIr::ForbidFlows { source, field, sinks } => {
+                    group_ok(sinks)?;
+                    if !pr(source.provenance) {
+                        return Err(ClaimIrError::DanglingProvenance { index: i });
+                    }
+                    if let Some(f) = field {
+                        if f.name.raw.is_empty() || !pr(f.provenance) {
+                            return Err(dis("flows field"));
+                        }
                     }
                 }
                 ClaimIr::RequireNoSilentLossTopic { topic } => {

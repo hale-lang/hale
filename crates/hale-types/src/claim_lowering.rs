@@ -557,6 +557,39 @@ pub fn lower_claims_over(
                     fields: fs,
                 }
             }
+            // F.69 (GH #2226): the source type resolves as `forbid
+            // builds`' does; a standard-library type (a locus or a record
+            // type of the library's analysis copy) resolves too.
+            ClaimForm::ForbidFlows { ty, field, sinks } => {
+                let segs: Vec<&str> = ty.segments.iter().map(|s| s.name.as_str()).collect();
+                let written = segs.join("::");
+                let raw: String = match segs.as_slice() {
+                    [one] => one.to_string(),
+                    _ => bundle
+                        .import_renames
+                        .iter()
+                        .find(|(p, _)| p.join("::") == written)
+                        .map(|(_, m)| m.clone())
+                        .or_else(|| crate::stdlib_bodies::mangled_locus_name(&segs).map(|m| m.to_string()))
+                        .unwrap_or_else(|| written.clone()),
+                };
+                let resolved = locus_id.contains_key(raw.as_str())
+                    || e.types.iter().any(|t| t.name == raw)
+                    || crate::builds::is_stdlib_type(&raw);
+                let display = crate::stdlib_bodies::demangle_str(&raw, &bundle.import_renames);
+                let fields_ok = field.as_ref().map(|f| resolved && declares_field(bundle, &raw, &f.name));
+                let source = hale_model::TypeIrRef { resolved, name: NameRef { raw, display }, provenance: intern(recs, ty.span) };
+                let field = field.as_ref().zip(fields_ok).map(|(f, ok)| hale_model::TypeIrRef {
+                    resolved: ok,
+                    name: NameRef { raw: f.name.clone(), display: f.name.clone() },
+                    provenance: intern(recs, f.span),
+                });
+                ClaimIr::ForbidFlows {
+                    source,
+                    field,
+                    sinks: group_ref(recs, &sinks.name, sinks.span),
+                }
+            }
             ClaimForm::RequireNoSilentLossTopic { topic } => {
                 ClaimIr::RequireNoSilentLossTopic {
                     topic: topic_ref(recs, topic),
@@ -925,4 +958,30 @@ pub fn lower_claims_over(
         });
     }
     table
+}
+
+/// F.69 (GH #2226): whether the type `raw` (a post-merge name: the
+/// program's, an imported seed's mangled, the standard library's) declares
+/// the field `field` — a record type's field or a locus's param — in the
+/// bundle's programs or the standard library's analysis copy.
+fn declares_field(bundle: &Bundle<'_>, raw: &str, field: &str) -> bool {
+    use hale_syntax::ast::{LocusMember, TopDecl, TypeDeclBody};
+    let programs = bundle.programs.values().copied().chain(crate::stdlib_bodies::program());
+    for p in programs {
+        for d in &p.items {
+            match d {
+                TopDecl::Type(t) if t.name.name == raw => {
+                    if let TypeDeclBody::Struct(fields) = &t.body {
+                        return fields.iter().any(|f| f.name.name == field);
+                    }
+                    return false;
+                }
+                TopDecl::Locus(l) if l.name.name == raw => {
+                    return l.members.iter().any(|m| matches!(m, LocusMember::Params(pb) if pb.params.iter().any(|p| p.name.name == field)));
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }

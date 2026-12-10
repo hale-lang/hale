@@ -1,0 +1,33 @@
+import "lib/app" as app;
+
+// The importer declares a `Request` of its own, with a `prompt` of its own,
+// and an api that publishes only its model. The imported
+// `app::no_prompt_in_the_stream` must still be violated here, over the
+// application's `Request` (`app::Request`); the host's law naming that type
+// through the alias reads the same prompt on the same publish and is
+// violated too; the host's law over its own `Request` holds — the imported
+// helper reads `app::Request.prompt`, which is not this seed's.
+type Request { prompt: String; model: String; }
+
+locus HostApi {
+    params { n: Int = 0; }
+    fn submit(req: Request) {
+        self.n = self.n + 1;
+        app::stream_publish("host", req.model);
+    }
+}
+
+group imported_stream = { app::stream_publish };
+
+main locus Host {
+    params { a: app::App = app::App { }; h: HostApi = HostApi { }; }
+    claims {
+        host_clean: forbid flows(Request.prompt, args(imported_stream));
+        imported_prompt: forbid flows(app::Request.prompt, args(imported_stream));
+    }
+}
+
+fn main() {
+    let h = Host { };
+    h.h.submit(Request { prompt: "p", model: "m" });
+}

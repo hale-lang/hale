@@ -169,9 +169,18 @@ on the loopback interface; and `forbid builds(G, T { f })` is a theorem
 over the model's `builds` rows — every construction site, with the type
 it builds and the fields it sets — and the `locusBuilds` and `hooks`
 steps the construction walk takes, proved from a closure certificate
-that holds the group's functions and everything the walk reaches. A certified row the projection cannot yet
+that holds the group's functions and everything the walk reaches; and
+`forbid flows(T.f, args(G))` is a theorem over the model's
+data-dependence graphs — every value of every body with the types it
+holds, every explicit dependence, every call site and its callee —
+proved from a certificate that states each function's summary (which of
+its inputs its return depends on, re-checked by a closed set for every
+input it leaves out) and the values the sources reach, upward through a
+return to every caller and downward into a callee and back out through
+the caller's summary alone. A certified row the projection cannot yet
 state — a built-in `@budget` dimension, a group selecting a stdlib
-module, a key filter that is not an integer, an `effects(…)`
+module (but as a `forbid flows` law's sinks, stated by the module's
+path), a flow law of an imported main's world, a key filter that is not an integer, an `effects(…)`
 destination whose walk enters a stdlib body or a locus build — is
 listed in `MANIFEST.json` under `not_emitted` with its reason, and is
 never a theorem the kernel did not check. The extended vocabulary and

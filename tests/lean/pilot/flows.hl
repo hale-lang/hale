@@ -1,0 +1,80 @@
+// The seventh pilot of `hale verify --lean` (RFC #2332, LN3): explicit
+// information flow of the mediation kind (F.69, GH #2226). The compiler
+// states every declaration's data dependences — each value, the values it
+// is computed from, every call site and its callee — and Lean re-checks
+// that no value derived from a source reaches an argument of a sink, a
+// place the walk does not follow, or a call it cannot: across calls by
+// each callee's summary, which Lean re-checks too.
+// `crates/hale-cli/tests/lean_verify.rs` emits this program's package and
+// holds every claim below to a theorem.
+
+type Request { prompt: String; model: String; caller: String; }
+type Ticket { id: Int; model: String; caller: String; }
+type Credential { token: String; user: String; }
+
+// The stream every ticket is published on.
+fn stream_publish(subject: String, body: String) {
+    println(subject + " " + body);
+}
+
+// The ticket's wire form: its id, model and caller, never a prompt.
+fn ticket_json(t: Ticket) -> String {
+    return f"{t.id}:{t.model}:{t.caller}";
+}
+
+// Hands back what it is given: a call given the model is a value of the
+// model, and no call here gives it the prompt.
+fn tag(x: String) -> String {
+    return "model=" + x;
+}
+
+// The model call, the prompt's one destination.
+fn complete(model: String, prompt: String) -> String {
+    return model + ":" + prompt;
+}
+
+// The api: a ticket from the request's model and caller, published; the
+// prompt goes to the model alone, and the answer back to the caller.
+locus Api {
+    params { next: Int = 0; }
+    fn submit(req: Request) -> String {
+        let t = Ticket { id: self.next, model: req.model, caller: req.caller };
+        self.next = self.next + 1;
+        stream_publish(tag(req.model), ticket_json(t));
+        return complete(req.model, req.prompt);
+    }
+}
+
+// The login: the logger beside the credential check, logging a constant.
+locus Auth {
+    params { log: std::log::Logger = std::log::Logger { name: "auth" }; seen: Int = 0; }
+    fn login(c: Credential) -> Bool {
+        self.log.info("login attempt");
+        self.seen = self.seen + 1;
+        return c.token != "";
+    }
+}
+
+group stream_publish = { stream_publish };
+group taggers = { tag };
+
+main locus Flows {
+    params {
+        api: Api = Api { };
+        auth: Auth = Auth { };
+    }
+    claims {
+        // GH #2226's first law: a prompt never reaches the stream.
+        no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));
+        // GH #2226's second law: a credential never reaches a log line.
+        no_credential_in_logs: forbid flows(Credential, args(std::log::*));
+        // The tagger is handed the model, never the prompt.
+        no_prompt_in_a_tag: forbid flows(Request.prompt, args(taggers));
+        // Nothing of a credential reaches the stream.
+        no_credential_in_the_stream: forbid flows(Credential, args(stream_publish));
+    }
+}
+
+fn main() {
+    Flows { };
+}

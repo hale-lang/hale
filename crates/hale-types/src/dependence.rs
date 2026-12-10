@@ -1682,6 +1682,19 @@ impl<'m> FlowIndex<'m> {
     /// callee's summary, to the call's value; from a return a source of the
     /// callee's own reaches, to every call's value.
     pub fn reach(&self, sums: &BTreeMap<FunctionId, Summary>, sources: impl IntoIterator<Item = (EntityRef, FlowNode)>) -> Reach {
+        self.reach_within(sums, sources, &BTreeSet::new())
+    }
+
+    /// [`Self::reach`], never crossing into or out of a function of
+    /// `outside`: the functions outside the world a law is judged in (an
+    /// imported main's law dispatches over its own seeds' implementations
+    /// alone, GH #2255).
+    pub fn reach_within(
+        &self,
+        sums: &BTreeMap<FunctionId, Summary>,
+        sources: impl IntoIterator<Item = (EntityRef, FlowNode)>,
+        outside: &BTreeSet<FunctionId>,
+    ) -> Reach {
         let mut reach = Reach::default();
         let mut work: Vec<(EntityRef, FlowNode, Mode)> = Vec::new();
         let visit = |reach: &mut Reach, work: &mut Vec<(EntityRef, FlowNode, Mode)>, at: (EntityRef, FlowNode), mode: Mode, step: Step| {
@@ -1707,6 +1720,9 @@ impl<'m> FlowIndex<'m> {
             if let Some((call, input)) = Self::input_of(&n) {
                 for c in self.callees(owner, call) {
                     let FlowCallee::Function(g) = c else { continue };
+                    if outside.contains(g) {
+                        continue;
+                    }
                     let callee = EntityRef::Function(*g);
                     if sums.get(g).is_some_and(|s| s.to_ret.contains(&input)) {
                         visit(&mut reach, &mut work, (owner, FlowNode::Result { call }), mode, Step::Through(owner, n.clone()));
@@ -1718,6 +1734,9 @@ impl<'m> FlowIndex<'m> {
             }
             if let (FlowNode::Ret, Mode::Up, EntityRef::Function(g)) = (&n, mode, owner) {
                 for (caller, call) in self.callers.get(&g).into_iter().flatten() {
+                    if matches!(caller, EntityRef::Function(f) if outside.contains(f)) {
+                        continue;
+                    }
                     visit(&mut reach, &mut work, (*caller, FlowNode::Result { call: *call }), Mode::Up, Step::Return(owner));
                 }
             }

@@ -62,8 +62,10 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// `groups_defined` theorem. Schema 5 (LN3, GH #2227): the `listens` table
 /// and the `requireListens` claim. Schema 6 (LN3, GH #2224): the `builds`,
 /// `locusBuilds` and `runs` tables, the manifest's `types` and `fields`
-/// tables, and the `forbidBuilds` claim.
-pub(crate) const PACKAGE_SCHEMA: u32 = 6;
+/// tables, and the `forbidBuilds` claim. Schema 7 (LN3, GH #2226): the
+/// `fnodes`, `fedges` and `fcalls` tables (stated when a `forbid flows` law
+/// reads them) and the `forbidFlows` claim with its `flows` certificate.
+pub(crate) const PACKAGE_SCHEMA: u32 = 7;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -136,6 +138,224 @@ enum Slice {
 
 /// A HaleCore `Model`: the relations the certified families read, every
 /// row a row of the canonical model by index.
+/// Whom a call site calls, as `HaleCore.FCallee` states it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum FCalleeR {
+    Fn(usize),
+    Outside(Vec<String>),
+    Unknown,
+}
+
+/// One value of the data-dependence graph, as `HaleCore.FNode` states it.
+struct FNodeR {
+    kind: &'static str,
+    holds: Option<Vec<usize>>,
+    read: Option<(Option<usize>, usize)>,
+    site: Option<(usize, usize)>,
+    input: Option<(usize, usize)>,
+    ret: Option<usize>,
+    result: Option<usize>,
+    /// The owner and the value, for the comment beside the row.
+    text: String,
+}
+
+/// F.69 (GH #2226): the model's `flow_nodes`, `flow_edges` and
+/// `flow_calls`, every value by its row index, every call site by its
+/// index among the distinct (owner, call) pairs.
+struct FlowProj {
+    nodes: Vec<FNodeR>,
+    edges: Vec<(usize, usize)>,
+    calls: Vec<(usize, FCalleeR)>,
+    /// value → the values one edge from it
+    succ: Vec<Vec<usize>>,
+    /// site → its callees, its value
+    callees: Vec<Vec<FCalleeR>>,
+    result_of: Vec<Option<usize>>,
+    /// (function, input) → value; function → its return
+    input_of: BTreeMap<(usize, usize), usize>,
+    ret_of: BTreeMap<usize, usize>,
+    /// group → the stdlib modules its selectors name, as paths
+    group_mods: BTreeMap<usize, Vec<Vec<String>>>,
+    /// the source types of the package's `forbid flows` laws, by the type table
+    source_types: BTreeSet<usize>,
+}
+
+impl FlowProj {
+    fn of(model: &ApplicationModel, type_names: &[(String, String)], field_names: &[String]) -> FlowProj {
+        use hale_model::{FlowCallee, FlowDetail, FlowNode, FlowType};
+        let e = &model.entities;
+        let r = &model.relations;
+        let type_id = |name: &str| type_names.binary_search_by(|(n, _)| n.as_str().cmp(name)).ok();
+        let field_id = |name: &str| field_names.binary_search_by(|n| n.as_str().cmp(name)).ok();
+        let mut site_of: BTreeMap<(EntityRef, u32), usize> = BTreeMap::new();
+        for c in &r.flow_calls {
+            let next = site_of.len();
+            site_of.entry((c.owner, c.call)).or_insert(next);
+        }
+        let mut node_of: BTreeMap<(EntityRef, &FlowNode), usize> = BTreeMap::new();
+        let owner_text = |o: &EntityRef| match o {
+            EntityRef::Function(f) => e.functions[f.index()].display.clone(),
+            EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+            _ => String::new(),
+        };
+        let mut nodes: Vec<FNodeR> = Vec::new();
+        let mut input_of: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut ret_of: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut result_of: Vec<Option<usize>> = vec![None; site_of.len()];
+        for (id, x) in r.flow_nodes.iter().enumerate() {
+            node_of.insert((x.owner, &x.node), id);
+            let f = match x.owner {
+                EntityRef::Function(f) => Some(f.index()),
+                _ => None,
+            };
+            let site = |call: u32| site_of.get(&(x.owner, call)).copied();
+            let kind = match x.node {
+                FlowNode::Arg { .. } | FlowNode::Receiver { .. } => "arg",
+                FlowNode::Ret => "ret",
+                FlowNode::Store { .. } => "store",
+                _ => "value",
+            };
+            let holds = match &x.ty {
+                Some(FlowType::Typed(ns)) => Some(ns.iter().filter_map(|n| type_id(n)).collect()),
+                Some(FlowType::Untyped(_)) => None,
+                None => Some(Vec::new()),
+            };
+            let read = match &x.detail {
+                FlowDetail::Read { receiver, field } => field_id(field).and_then(|fi| match receiver {
+                    Some(t) => type_id(t).map(|ti| (Some(ti), fi)),
+                    None => Some((None, fi)),
+                }),
+                _ => None,
+            };
+            let (mut s_, mut input, mut ret, mut result) = (None, None, None, None);
+            match x.node {
+                FlowNode::Arg { call, index } => s_ = site(call).map(|s| (s, index as usize + 1)),
+                FlowNode::Receiver { call } => s_ = site(call).map(|s| (s, 0)),
+                FlowNode::Param(i) => input = f.map(|f| (f, i as usize + 1)),
+                FlowNode::SelfValue => input = f.map(|f| (f, 0)),
+                FlowNode::Ret => ret = f,
+                FlowNode::Result { call } => result = site(call),
+                _ => {}
+            }
+            if let Some(k) = input {
+                input_of.entry(k).or_insert(id);
+            }
+            if let Some(f) = ret {
+                ret_of.entry(f).or_insert(id);
+            }
+            if let Some(s) = result {
+                if result_of[s].is_none() {
+                    result_of[s] = Some(id);
+                }
+            }
+            let what = match &x.node {
+                FlowNode::Param(i) => format!("param {i}"),
+                FlowNode::SelfValue => "self".to_string(),
+                FlowNode::Ret => "return".to_string(),
+                FlowNode::Arg { call, index } => format!("call {call} argument {index}"),
+                FlowNode::Receiver { call } => format!("call {call} receiver"),
+                FlowNode::Result { call } => format!("call {call} value"),
+                FlowNode::Read { .. } => match &x.detail {
+                    FlowDetail::Read { field, .. } => format!("read .{field}"),
+                    _ => "read".to_string(),
+                },
+                FlowNode::Value { .. } | FlowNode::Store { .. } => match &x.detail {
+                    FlowDetail::Note(w) => w.clone(),
+                    _ => String::new(),
+                },
+            };
+            nodes.push(FNodeR { kind, holds, read, site: s_, input, ret, result, text: format!("{}: {}", owner_text(&x.owner), what.replace('\n', " ")) });
+        }
+        let mut edges: Vec<(usize, usize)> = r
+            .flow_edges
+            .iter()
+            .filter_map(|x| Some((*node_of.get(&(x.owner, &x.from))?, *node_of.get(&(x.owner, &x.to))?)))
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        let mut succ: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        for (a, b) in &edges {
+            succ[*a].push(*b);
+        }
+        let mut calls: Vec<(usize, FCalleeR)> = Vec::new();
+        let mut callees: Vec<Vec<FCalleeR>> = vec![Vec::new(); site_of.len()];
+        for c in &r.flow_calls {
+            let s = site_of[&(c.owner, c.call)];
+            let callee = match &c.callee {
+                FlowCallee::Function(f) => FCalleeR::Fn(f.index()),
+                FlowCallee::Outside(p) => FCalleeR::Outside(p.split("::").map(str::to_string).collect()),
+                FlowCallee::Unknown(_) => FCalleeR::Unknown,
+            };
+            callees[s].push(callee.clone());
+            calls.push((s, callee));
+        }
+        calls.sort();
+        calls.dedup();
+        let mut group_mods: BTreeMap<usize, Vec<Vec<String>>> = BTreeMap::new();
+        for gs in &r.group_selectors {
+            if let hale_model::SelectorForm::StdModule { module, .. } = &gs.selector {
+                group_mods.entry(gs.group.index()).or_default().push(module.split("::").map(str::to_string).collect());
+            }
+        }
+        FlowProj { nodes, edges, calls, succ, callees, result_of, input_of, ret_of, group_mods, source_types: BTreeSet::new() }
+    }
+
+    /// `HaleCore.fstepTargets` under the summary `r`.
+    fn step_targets(&self, sum: &BTreeSet<(usize, usize)>, a: usize) -> Vec<usize> {
+        let mut out = self.succ[a].clone();
+        if let Some((s, i)) = self.nodes[a].site {
+            if self.callees[s].iter().any(|c| matches!(c, FCalleeR::Fn(f) if sum.contains(&(*f, i)))) {
+                out.extend(self.result_of[s]);
+            }
+        }
+        out
+    }
+
+    /// The closure of `from` under `HaleCore.fstepTargets`, `from` included.
+    fn closure(&self, sum: &BTreeSet<(usize, usize)>, from: &[usize]) -> BTreeSet<usize> {
+        let mut seen: BTreeSet<usize> = from.iter().copied().collect();
+        let mut work: Vec<usize> = from.to_vec();
+        while let Some(a) = work.pop() {
+            for b in self.step_targets(sum, a) {
+                if seen.insert(b) {
+                    work.push(b);
+                }
+            }
+        }
+        seen
+    }
+
+    /// The least summary relation `HaleCore.Summarizes` admits, and for every
+    /// input it leaves out, the closed set of values holding the input.
+    fn summaries(&self) -> (BTreeSet<(usize, usize)>, Vec<(usize, usize, Vec<usize>)>) {
+        let mut sum: BTreeSet<(usize, usize)> = BTreeSet::new();
+        loop {
+            let mut grew = false;
+            for (&(f, i), &n) in &self.input_of {
+                if sum.contains(&(f, i)) {
+                    continue;
+                }
+                if let Some(r) = self.ret_of.get(&f) {
+                    if self.closure(&sum, &[n]).contains(r) {
+                        sum.insert((f, i));
+                        grew = true;
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        let left: Vec<(usize, usize, Vec<usize>)> = self
+            .input_of
+            .iter()
+            .filter(|(k, _)| !sum.contains(k))
+            .map(|(&(f, i), &n)| (f, i, self.closure(&sum, &[n]).into_iter().collect()))
+            .collect();
+        (sum, left)
+    }
+}
+
 struct Projection {
     /// (kind, src fn, dst fn, topic)
     edges: Vec<(EdgeKind, usize, usize, Option<usize>)>,
@@ -183,6 +403,9 @@ struct Projection {
     field_names: Vec<String>,
     /// the types of the type table that are the standard library's
     std_types: Vec<usize>,
+    /// F.69 (GH #2226): the data-dependence graphs, projected when a
+    /// `forbid flows` law reads them
+    flows: Option<FlowProj>,
     /// (fn, phase)
     phase_of: Vec<(usize, usize)>,
     /// the package's atom table: every effect-class spelling the model
@@ -1049,6 +1272,7 @@ impl Projection {
             type_names,
             field_names,
             std_types,
+            flows: None,
             phase_of,
             atoms,
             labels,
@@ -1375,6 +1599,20 @@ struct NotEmitted {
     reason: String,
 }
 
+/// A Lean string literal.
+fn lean_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn lean_list<T: std::fmt::Display>(xs: &[T]) -> String {
     format!("[{}]", xs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))
 }
@@ -1399,6 +1637,19 @@ enum Lowered {
     /// F.69 (GH #2224): the closure holds the roots and everything the
     /// construction walk reaches from them.
     ForbidBuilds { g: usize, ty: usize, fields: Vec<usize>, closure: Vec<usize>, whole: Slice },
+    /// F.69 (GH #2226): the summary relation, the closed sets of the inputs
+    /// it leaves out, and the values the sources reach up and down.
+    ForbidFlows {
+        ty: usize,
+        field: Option<usize>,
+        g: usize,
+        mods: Vec<Vec<String>>,
+        sum: Vec<(usize, usize)>,
+        left: Vec<(usize, usize, Vec<usize>)>,
+        up: Vec<usize>,
+        down: Vec<usize>,
+        whole: Slice,
+    },
     RequireAttributed { class: String, atom: usize, whole: Slice },
     SeparateDomains { a: usize, b: usize, whole: Slice },
     CoverSeed { seed: usize, g: usize, witnesses: Vec<(usize, usize)>, whole: Slice },
@@ -1426,6 +1677,7 @@ impl Lowered {
             | Lowered::RequireSealed { whole, .. }
             | Lowered::RequireListens { whole, .. }
             | Lowered::ForbidBuilds { whole, .. }
+            | Lowered::ForbidFlows { whole, .. }
             | Lowered::RequireAttributed { whole, .. }
             | Lowered::SeparateDomains { whole, .. }
             | Lowered::CoverSeed { whole, .. } => whole,
@@ -1463,6 +1715,15 @@ impl Lowered {
             Lowered::RequireSealed { g, .. } => (format!(".requireSealed {}", g), ".none".to_string()),
             Lowered::RequireListens { g, class, .. } => (format!(".requireListens {} .{}", g, class.as_str()), ".none".to_string()),
             Lowered::ForbidBuilds { g, ty, fields, closure, .. } => (format!(".forbidBuilds {} {} {}", g, ty, lean_list(fields)), format!(".closure {}", lean_list(closure))),
+            Lowered::ForbidFlows { ty, field, g, mods, sum, left, up, down, .. } => {
+                let mods: Vec<String> = mods.iter().map(|m| lean_list(&m.iter().map(|x| lean_string(x)).collect::<Vec<_>>())).collect();
+                let sum: Vec<String> = sum.iter().map(|(f, i)| format!("({}, {})", f, i)).collect();
+                let left: Vec<String> = left.iter().map(|(f, i, set)| format!("({}, {}, {})", f, i, lean_list(set))).collect();
+                (
+                    format!(".forbidFlows {} {} {} {}", ty, opt(*field), g, lean_list(&mods)),
+                    format!(".flows {} {} {} {}", lean_list(&sum), lean_list(&left), lean_list(up), lean_list(down)),
+                )
+            }
             Lowered::RequireAttributed { atom, .. } => (format!(".requireAttributed {}", atom), ".none".to_string()),
             Lowered::SeparateDomains { a, b, .. } => (format!(".separateDomains {} {}", a, b), ".none".to_string()),
             Lowered::CoverSeed { seed, g, witnesses, .. } => {
@@ -1531,6 +1792,18 @@ impl Lowered {
             Lowered::ForbidBuilds { g, ty, fields, .. } => {
                 let names: Vec<String> = fields.iter().map(|f| p.field_names.get(*f).cloned()).collect::<Option<Vec<_>>>()?;
                 form::forbid_builds(group(*g)?, &p.type_names.get(*ty)?.1, &names)
+            }
+            Lowered::ForbidFlows { ty, field, g, mods, .. } => {
+                // The modules the claim states are the sink group's own.
+                let held = p.flows.as_ref()?.group_mods.get(g).cloned().unwrap_or_default();
+                if held != *mods {
+                    return None;
+                }
+                let field = match field {
+                    Some(f) => Some(p.field_names.get(*f)?.as_str()),
+                    None => None,
+                };
+                form::forbid_flows(&p.type_names.get(*ty)?.1, field, group(*g)?)
             }
             Lowered::RequireAttributed { class, atom, .. } => {
                 if p.atoms.get(*atom)? != class {
@@ -1636,6 +1909,18 @@ fn lower(p: &Projection, row: &hale_model::ClaimRow) -> Result<Lowered, String> 
     {
         return Err(format!(
             "`{}` is a bound of an imported main's world; the projection's walked graph carries the closing program's adapter bindings, not that main's",
+            row.name
+        ));
+    }
+    // A `forbid flows` law an imported main owns is judged in that main's
+    // world (`outside_world`); the projection states the closing program's
+    // graphs whole, sources outside that world included.
+    if matches!(row.law, ClaimIr::ForbidFlows { .. })
+        && matches!(row.origin, hale_model::ClaimOrigin::Main | hale_model::ClaimOrigin::Constitution { .. })
+        && row.name.contains("::")
+    {
+        return Err(format!(
+            "`{}` is a flow law of an imported main's world; the projection states the closing program's data dependences whole",
             row.name
         ));
     }
@@ -1802,6 +2087,113 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
                 }
             }
             Ok(Lowered::ForbidBuilds { g, ty: ty_ix, fields: field_ix, closure, whole: Slice::Whole })
+        }
+        // F.69 (GH #2226): the certificate is computed here as HaleCore's
+        // semantics reads the stated rows — the least summary relation and a
+        // closed set for every input it leaves out; the sources; what they
+        // reach upward (along steps and out through a return to every call)
+        // and downward (into a callee through an argument, back out only by
+        // the caller's summary) — and every value reached is clean as
+        // `HaleCore.FNode.bad` reads it; a dirty one is the judgment's to
+        // have refused.
+        ClaimIr::ForbidFlows { source, field, sinks } => {
+            let fp = p.flows.as_ref().ok_or("the package projects no data-dependence graphs")?;
+            let Some(ty) = p.type_names.binary_search_by(|(n, _)| n.as_str().cmp(&source.name.raw)).ok() else {
+                return Err(format!("type `{}` has no entry in the type table", source.name.display));
+            };
+            let field_ix = match field {
+                Some(f) => Some(p.field_names.binary_search(&f.name.raw).map_err(|_| format!("field `{}` has no entry in the field table", f.name.display))?),
+                None => None,
+            };
+            let g = sinks.group.ok_or_else(|| format!("group `{}` is unresolved", sinks.name.display))?.index();
+            let mods: Vec<Vec<String>> = fp.group_mods.get(&g).cloned().unwrap_or_default();
+            let sink_fns: BTreeSet<usize> = p.group_fns(g).iter().copied().collect();
+            let under = |path: &[String]| mods.iter().any(|m| m.len() < path.len() && path.starts_with(m));
+            let sink_site = |s: usize| {
+                fp.callees[s].iter().any(|c| match c {
+                    FCalleeR::Fn(f) => sink_fns.contains(f),
+                    FCalleeR::Outside(path) => under(path),
+                    FCalleeR::Unknown => false,
+                })
+            };
+            let unknown_site = |s: usize| fp.callees[s].iter().any(|c| matches!(c, FCalleeR::Unknown));
+            let leaves_site = |s: usize| fp.callees[s].iter().any(|c| !matches!(c, FCalleeR::Fn(_)));
+            let is_source = |n: &FNodeR| {
+                let holds_ty = n.holds.as_ref().is_none_or(|ts| ts.contains(&ty));
+                let at_sink = n.site.is_some_and(|(s, _)| sink_site(s));
+                let leaves = n.site.is_some_and(|(s, _)| leaves_site(s));
+                match field_ix {
+                    Some(f) => {
+                        matches!(n.read, Some((recv, rf)) if rf == f && (recv == Some(ty) || recv.is_none()))
+                            || (n.kind == "arg" && holds_ty && (at_sink || leaves))
+                    }
+                    None => (n.kind == "value" && holds_ty) || (n.kind == "arg" && holds_ty && at_sink),
+                }
+            };
+            let is_bad = |n: &FNodeR| n.kind == "store" || n.site.is_some_and(|(s, _)| sink_site(s) || unknown_site(s));
+            let (sum, left) = fp.summaries();
+            let sources: Vec<usize> = fp.nodes.iter().enumerate().filter(|(_, n)| is_source(n)).map(|(i, _)| i).collect();
+            // Up: steps, and a return to every call of its function.
+            let ret_targets = |a: usize| -> Vec<usize> {
+                let mut out = Vec::new();
+                for (s, c) in &fp.calls {
+                    if let FCalleeR::Fn(f) = c {
+                        if fp.ret_of.get(f) == Some(&a) {
+                            out.extend(fp.result_of[*s]);
+                        }
+                    }
+                }
+                out
+            };
+            let mut up: BTreeSet<usize> = sources.iter().copied().collect();
+            let mut work: Vec<usize> = sources.clone();
+            while let Some(a) = work.pop() {
+                for b in fp.step_targets(&sum, a).into_iter().chain(ret_targets(a)) {
+                    if up.insert(b) {
+                        work.push(b);
+                    }
+                }
+            }
+            // Down: a callee's input from an argument reached either way, and
+            // steps from there.
+            let enter_targets = |a: usize| -> Vec<usize> {
+                match fp.nodes[a].site {
+                    Some((s, i)) => fp.callees[s]
+                        .iter()
+                        .filter_map(|c| match c {
+                            FCalleeR::Fn(f) => fp.input_of.get(&(*f, i)).copied(),
+                            _ => None,
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                }
+            };
+            let mut down: BTreeSet<usize> = BTreeSet::new();
+            let mut work: Vec<usize> = up.iter().flat_map(|a| enter_targets(*a)).collect();
+            for b in &work {
+                down.insert(*b);
+            }
+            while let Some(a) = work.pop() {
+                for b in fp.step_targets(&sum, a).into_iter().chain(enter_targets(a)) {
+                    if down.insert(b) {
+                        work.push(b);
+                    }
+                }
+            }
+            if let Some(n) = up.iter().chain(down.iter()).find(|n| is_bad(&fp.nodes[**n])) {
+                return Err(format!("the projection finds a value of the source reaching `{}`, which the judgment did not", fp.nodes[*n].text));
+            }
+            Ok(Lowered::ForbidFlows {
+                ty,
+                field: field_ix,
+                g,
+                mods,
+                sum: sum.into_iter().collect(),
+                left,
+                up: up.into_iter().collect(),
+                down: down.into_iter().collect(),
+                whole: Slice::Whole,
+            })
         }
         ClaimIr::RequireAttributed { class: c } => {
             let Some(atom) = p.atoms.iter().position(|a| a == &c.name) else {
@@ -2206,10 +2598,28 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
                 claim_types.push((ty.name.raw.clone(), ty.name.display.clone()));
                 claim_fields.extend(fields.iter().cloned());
             }
+            ClaimIr::ForbidFlows { source, field, .. } if source.resolved => {
+                claim_types.push((source.name.raw.clone(), source.name.display.clone()));
+                claim_fields.extend(field.iter().map(|f| f.name.raw.clone()));
+            }
             _ => {}
         }
     }
-    let p = Projection::of(model, &claim_classes, &claim_types, &claim_fields);
+    let mut p = Projection::of(model, &claim_classes, &claim_types, &claim_fields);
+    // F.69 (GH #2226): the data-dependence graphs, for a package with a
+    // `forbid flows` law alone: every body has one, and a package that does
+    // not read them states none.
+    if table.rows.iter().any(|r| matches!(r.law, ClaimIr::ForbidFlows { .. })) {
+        let mut fp = FlowProj::of(model, &p.type_names, &p.field_names);
+        for row in &table.rows {
+            if let ClaimIr::ForbidFlows { source, .. } = &row.law {
+                if let Ok(t) = p.type_names.binary_search_by(|(n, _)| n.as_str().cmp(&source.name.raw)) {
+                    fp.source_types.insert(t);
+                }
+            }
+        }
+        p.flows = Some(fp);
+    }
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     for row in &law_rows {
@@ -2373,6 +2783,36 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         format!("⟨{}, {}, {}⟩, -- {} runs L_fn_{} ({}){}", src_lean, f, opt(*param), src_text, f, p.fn_display[*f], in_default)
     }).collect()));
     tables.push(("stdTypes", "TypeName", p.std_types.iter().map(|t| format!("{}, -- {}", t, p.type_names[*t].1)).collect()));
+    // F.69 (GH #2226): the data-dependence graphs, when a law reads them.
+    if let Some(fp) = &p.flows {
+        let some_list = |xs: &Option<Vec<usize>>| match xs {
+            Some(v) => format!("some {}", lean_list(v)),
+            None => "none".to_string(),
+        };
+        let pair = |x: &Option<(usize, usize)>| match x {
+            Some((a, b)) => format!("some ({}, {})", a, b),
+            None => "none".to_string(),
+        };
+        tables.push(("fnodes", "FNode", fp.nodes.iter().enumerate().map(|(i, n)| {
+            let read = match n.read {
+                Some((recv, f)) => format!("some ({}, {})", opt(recv), f),
+                None => "none".to_string(),
+            };
+            format!(
+                "⟨{}, .{}, {}, {}, {}, {}, {}, {}⟩, -- {}",
+                i, n.kind, some_list(&n.holds), read, pair(&n.site), pair(&n.input), opt(n.ret), opt(n.result), n.text.replace('\n', " ")
+            )
+        }).collect()));
+        tables.push(("fedges", "(Node × Node)", fp.edges.iter().map(|(a, b)| format!("({}, {}),", a, b)).collect()));
+        tables.push(("fcalls", "FCall", fp.calls.iter().map(|(s, c)| {
+            let callee = match c {
+                FCalleeR::Fn(f) => format!(".fn {}", f),
+                FCalleeR::Outside(path) => format!(".outside {}", lean_list(&path.iter().map(|x| lean_string(x)).collect::<Vec<_>>())),
+                FCalleeR::Unknown => ".unknown".to_string(),
+            };
+            format!("⟨{}, {}⟩,", s, callee)
+        }).collect()));
+    }
     tables.push(("phaseOf", "PhaseRow", p.phase_of.iter().map(|(f, ph)| {
         format!("⟨{}, {}⟩, -- L_fn_{} ({}) in L_phase_{} ({})", f, ph, f, p.fn_display[*f], ph, p.phase_display[*ph])
     }).collect()));

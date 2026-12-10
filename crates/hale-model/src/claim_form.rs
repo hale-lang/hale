@@ -93,6 +93,15 @@ pub fn forbid_builds(group: &str, ty: &str, fields: &[String]) -> String {
     format!("forbid builds({}, {} {{ {} }})", group, ty, fields.join(", "))
 }
 
+/// `forbid flows(T.f, args(G))` / `forbid flows(T, args(G))` (F.69,
+/// GH #2226).
+pub fn forbid_flows(ty: &str, field: Option<&str>, sinks: &str) -> String {
+    match field {
+        Some(f) => format!("forbid flows({}.{}, args({}))", ty, f, sinks),
+        None => format!("forbid flows({}, args({}))", ty, sinks),
+    }
+}
+
 /// `require no_silent_loss(topic T)`.
 pub fn require_no_silent_loss_topic(topic: &str) -> String {
     format!("require no_silent_loss(topic {})", topic)

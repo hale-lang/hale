@@ -5424,8 +5424,13 @@ f })` (GH #2224, 2026-12-09), the model's `builds` rows read at every
 literal and typed field assignment, the walk following calls and locus
 builds as `reaches` does, refusing at a site it cannot see through, and
 re-checked by the package's `forbidBuilds` theorem over a closure
-certificate. The rest of the vocabulary and the temporal tier are its
-later phases.
+certificate; then explicit information flow, `forbid flows(T.f, args(G))`
+(GH #2226, 2026-12-10), the model's data-dependence graphs (`flow_nodes`,
+`flow_calls`, `flow_edges`) read across calls by each callee's summary,
+refusing at a value the walk does not follow (locus state, a bus hop, an
+unresolved call), and re-checked by the package's `forbidFlows` theorem
+over a summary certificate. LN3 is complete with it; the temporal tier
+and the pipeline's own proof are its later phases.
 
 **Problem.** Every claim is judged by one evaluator over one model,
 and the artifact replays its rows — but nothing checks the evaluator.
