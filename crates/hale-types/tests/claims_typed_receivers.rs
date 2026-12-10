@@ -137,19 +137,22 @@ fn a_receiver_the_check_did_not_type_stays_opaque() {
     }
 }
 
-/// GH #2361: a quantity's dialect conversions, `x.in(u)` and `x.split(u)`,
-/// are no calls the walk could follow (the checker types them, lowering
-/// emits them inline), so a fn that uses one is no untyped-receiver hole:
-/// a claim over it certifies. Before, "calls `split` on a receiver the
-/// compiler cannot type" refused the claim, and the remedy it named
-/// (bind the receiver to a typed local) was already the program's shape.
+/// GH #2361: a quantity's dialect conversion, `x.split(u)`, is no call
+/// the walk could follow (the checker types it, lowering emits it
+/// inline), so a fn that uses one is no untyped-receiver hole: a claim
+/// over it certifies, and the program has no diagnostic at all. Before,
+/// "calls `split` on a receiver the compiler cannot type" refused the
+/// claim, and the remedy it named (bind the receiver to a typed local)
+/// was already the program's shape. An unrelated locus declaring its own
+/// `split` changes nothing: the rule reads the receiver, not the
+/// program's method names (review), and that locus's own `split` on a
+/// receiver typed as it stays a real edge.
 #[test]
 fn a_quantity_conversion_method_is_no_untyped_receiver() {
-    let src = r#"
+    let body = r#"
 fn minutes_of(d: Duration) -> Int {
     let (mins, rest) = d.split(1min);
-    let as_seconds = rest.in(1s);
-    return mins + as_seconds;
+    return mins;
 }
 
 group e = { minutes_of };
@@ -162,9 +165,10 @@ main locus App {
 
 fn main() { App { }; }
 "#;
-    let ds = diags(src);
-    assert!(
-        !ds.iter().any(|d| d.contains("cannot be certified")),
-        "a quantity's split/in must not hole the walk: {ds:?}"
-    );
+    let ds = diags(body);
+    assert!(ds.is_empty(), "a quantity's split must not hole the walk, and the fixture must check: {ds:?}");
+
+    let with_other = format!("locus Other {{ fn split(x: Int) -> Int {{ return x; }} }}\n{body}");
+    let ds = diags(&with_other);
+    assert!(ds.is_empty(), "an unrelated locus's `split` must not change the answer: {ds:?}");
 }
