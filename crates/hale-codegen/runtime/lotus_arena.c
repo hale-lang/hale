@@ -6275,6 +6275,24 @@ static void re_patch_all(re_prog *g, int frag, int to) {
 
 static int re_alt(re_parser *ps);
 
+/* The shorthand classes an escape names: `d` digits, `w` word bytes
+ * (letters, digits, `_`), `s` whitespace, and `D`, `W`, `S` their
+ * complements over the byte range. Sets the bits in `set` and answers 1;
+ * any other byte answers 0 and sets nothing. */
+static int re_shorthand(unsigned char e, unsigned char *set) {
+    int negate = (e == 'D' || e == 'W' || e == 'S');
+    unsigned char k = negate ? (unsigned char)(e + 32) : e;
+    if (k != 'd' && k != 'w' && k != 's') return 0;
+    for (int b = 0; b < 256; b++) {
+        int in = 0;
+        if (k == 'd') in = (b >= '0' && b <= '9');
+        else if (k == 'w') in = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_';
+        else in = (b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v');
+        if (in != negate) set[b >> 3] |= (unsigned char)(1u << (b & 7));
+    }
+    return 1;
+}
+
 static int re_single(re_parser *ps) {
     char c = *ps->p;
     if (c == '(') {
@@ -6291,7 +6309,14 @@ static int re_single(re_parser *ps) {
         if (*ps->p == '^') { s->negate = 1; ps->p++; }
         while (*ps->p && *ps->p != ']') {
             unsigned char lo = (unsigned char)*ps->p++;
-            if (lo == '\\' && *ps->p) lo = (unsigned char)*ps->p++;
+            if (lo == '\\' && *ps->p) {
+                /* `\d`, `\w`, `\s` (and their negations) are the usual
+                 * classes, inside a class as outside one; any other
+                 * escaped byte is that byte */
+                unsigned char e = (unsigned char)*ps->p;
+                if (re_shorthand(e, s->set)) { ps->p++; continue; }
+                lo = (unsigned char)*ps->p++;
+            }
             unsigned char hi = lo;
             if (*ps->p == '-' && ps->p[1] && ps->p[1] != ']') {
                 ps->p++;
@@ -6303,7 +6328,20 @@ static int re_single(re_parser *ps) {
         return i;
     }
     if (c == '.') { ps->p++; return re_emit(ps, RE_ANY); }
-    if (c == '\\' && ps->p[1]) ps->p++;
+    if (c == '\\' && ps->p[1]) {
+        /* an escape: `\d`, `\w`, `\s` (`\D`, `\W`, `\S` negated) are
+         * the usual classes; any other `\x` is the literal byte `x`
+         * (`\.` a dot, `\\` a backslash). The escaped byte is what
+         * the state carries, never the backslash (GH #2357). */
+        unsigned char e = (unsigned char)ps->p[1];
+        ps->p += 2;
+        int i = re_emit(ps, RE_CLASS);
+        if (ps->failed) return i;
+        if (re_shorthand(e, ps->g->st[i].set)) return i;
+        ps->g->st[i].op = RE_CHAR;
+        ps->g->st[i].c = e;
+        return i;
+    }
     ps->p++;
     int i = re_emit(ps, RE_CHAR);
     if (!ps->failed) ps->g->st[i].c = (unsigned char)c;

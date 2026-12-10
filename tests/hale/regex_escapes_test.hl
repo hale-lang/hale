@@ -1,0 +1,43 @@
+// GH #2357: an escape in a pattern means the escaped byte, never the
+// backslash, and the shorthand classes are the usual ones, inside a class
+// as outside one. The parser stepped past the escaped byte and kept the
+// backslash: `a\.b` matched `a\b` and `\d` matched `\`.
+main locus App {
+    run() {
+        std::test::assert(std::regex::matches(r"a\.b", "a.b"), "an escaped dot is a dot");
+        std::test::assert(!std::regex::matches(r"a\.b", "axb"), "and only a dot");
+        std::test::assert(!std::regex::matches(r"a\.b", r"a\b"), "never a backslash");
+        std::test::assert(std::regex::matches(r"a\\b", r"a\b"), "an escaped backslash is one");
+        std::test::assert(std::regex::matches(r"\d", "7"), "\\d is a digit");
+        std::test::assert(!std::regex::matches(r"\d", "x"), "and nothing else");
+        std::test::assert(
+            std::regex::matches(r"v(\d+)\.(\d+)", "v1.22"),
+            "a version pattern as written",
+        );
+        std::test::assert(std::regex::matches(r"\w+", "snake_case9"), "\\w is a word");
+        std::test::assert(!std::regex::matches(r"\w+", "two words"), "a space is not");
+        std::test::assert(std::regex::matches(r"a\sb", "a b"), "\\s is whitespace");
+        std::test::assert(std::regex::matches(r"\D\W\S", "- !"), "the complements");
+        std::test::assert(std::regex::matches(r"[\d]", "5"), "\\d inside a class is the digits");
+        std::test::assert(!std::regex::matches(r"[\d]", "d"), "not the letter d");
+        std::test::assert(
+            std::regex::matches(r"[\w-]+", "a-b_c"),
+            "a class may mix a shorthand and a literal",
+        );
+        std::test::assert(
+            std::regex::matches(r"[\]]", "]"),
+            "an escaped bracket in a class is a bracket",
+        );
+        std::test::assert(std::regex::matches(r"\(\)", "()"), "escaped parens are parens");
+        std::test::assert_eq_int(
+            std::regex::find(r"\d+", "abc 42 x"),
+            4,
+            "find uses the same reading",
+        );
+        std::test::assert(
+            std::regex::valid(r"a\.b") && std::regex::valid(r"\d"),
+            "every one is valid",
+        );
+    }
+}
+fn main() { App { }; }
