@@ -2714,3 +2714,36 @@ fn a_const_read_and_a_callee_are_the_checker_s_on_their_evaluation_path() {
     assert!(m.contains("`Easel::go` builds `Swatch` setting `shade`"), "{m}");
     assert!(!m.contains("cannot be certified"), "{m}");
 }
+
+/// Review of #2350, round 5. Consts that share dependencies cost the walk
+/// one expansion per const, never one per path between them: twelve consts
+/// each reading the one below twice are 4096 paths and twelve initializers.
+#[test]
+fn shared_const_initializers_are_expanded_once_per_root() {
+    let mut consts = String::from("const C0: Int = 1;\n");
+    for i in 1..=12 {
+        consts.push_str(&format!("const C{i}: Int = C{} + C{};\n", i - 1, i - 1));
+    }
+    let src = format!(
+        r#"
+        type Swatch {{ shade: Int = 0; }}
+        {consts}
+        locus Reader {{
+            params {{ n: Int = 0; }}
+            fn go() {{ self.n = C12; }}
+        }}
+        group reader = {{ Reader }};
+        main locus App {{
+            params {{ r: Reader = Reader {{ }}; }}
+            claims {{ quiet: forbid builds(reader, Swatch {{ shade }}); }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let before = hale_types::builds::const_expansions_on_this_thread();
+    let ds = diags(&src);
+    let expanded = hale_types::builds::const_expansions_on_this_thread() - before;
+    assert!(!ds.iter().any(|m| m.contains("quiet")), "{:?}", ds);
+    assert!(expanded >= 13, "the walk read every const: {expanded}");
+    assert!(expanded <= 64, "the walk expanded {expanded} const initializers for 13 consts");
+}

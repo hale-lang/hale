@@ -498,6 +498,13 @@ fn walk_root<'a>(
     // leaves each default, outermost first; empty in a body, a
     // declaration's own default and a const's initializer).
     let mut queue: Vec<(Root<'a>, usize, Vec<u32>)> = vec![(root, 0, Vec::new())];
+    // The const initializers already queued in this root, by declaration
+    // (the initializer's address) and the depth they were queued at: a
+    // const read again at that depth or deeper adds nothing (its
+    // initializer is typed on no evaluation path, so the rows are the
+    // same), and re-queuing it made constants that share dependencies cost
+    // a visit per path to them.
+    let mut consts_queued: BTreeMap<usize, usize> = BTreeMap::new();
     while let Some((r, depth, eval_path)) = queue.pop() {
         let mut seen: Vec<Visited<'a>> = Vec::new();
         let mut on = |v: Visited<'a>| seen.push(v);
@@ -566,14 +573,14 @@ fn walk_root<'a>(
                     }
                     let local = owner_locus(owner).and_then(|l| w.consts.get(&(Some(l), id.name.clone())));
                     if let Some(value) = local.or_else(|| w.consts.get(&(None, id.name.clone()))) {
-                        const_read(owner, &default_of, value, &id.name, id.span, depth, &mut queue, sites);
+                        const_read(owner, &default_of, value, &id.name, id.span, depth, &mut queue, &mut consts_queued, sites);
                     }
                 }
                 Visited::Expr(Expr::Path(qn)) => {
                     let segs: Vec<String> = qn.segments.iter().map(|s| s.name.clone()).collect();
                     let mangled = w.renames.iter().find(|(p, _)| *p == segs).map(|(_, m)| m.clone());
                     if let Some(value) = mangled.and_then(|m| w.consts.get(&(None, m))) {
-                        const_read(owner, &default_of, value, &segs.join("::"), qn.span, depth, &mut queue, sites);
+                        const_read(owner, &default_of, value, &segs.join("::"), qn.span, depth, &mut queue, &mut consts_queued, sites);
                     }
                 }
                 Visited::Expr(Expr::Call { callee, args, span, id }) => {
@@ -689,6 +696,16 @@ fn walk_root<'a>(
     }
 }
 
+thread_local! {
+    static CONST_EXPANSIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many const initializers the walk has queued on this thread: what a
+/// test holds to the number of consts, never to the paths between them.
+pub fn const_expansions_on_this_thread() -> u64 {
+    CONST_EXPANSIONS.with(|c| c.get())
+}
+
 /// A const read at `span`: its initializer is evaluated here, by `owner`,
 /// on no evaluation path (a const is typed where it is declared); past the
 /// depth the walk follows, an unknown row at the read, so a law that needs
@@ -702,9 +719,16 @@ fn const_read<'a>(
     span: Span,
     depth: usize,
     queue: &mut Vec<(Root<'a>, usize, Vec<u32>)>,
+    queued: &mut BTreeMap<usize, usize>,
     sites: &mut Vec<Site>,
 ) {
     if depth < MAX_DEPTH {
+        let at = value as *const Expr as usize;
+        if queued.get(&at).is_some_and(|d| *d <= depth + 1) {
+            return;
+        }
+        queued.insert(at, depth + 1);
+        CONST_EXPANSIONS.with(|c| c.set(c.get() + 1));
         queue.push((Root::Expr(value), depth + 1, Vec::new()));
     } else {
         sites.push(Site {
@@ -815,10 +839,11 @@ mod tests {
         let owner = Owner::Fn("f".to_string());
         let mut queue = Vec::new();
         let mut sites = Vec::new();
-        const_read(&owner, &None, &c.value, "X", c.name.span, MAX_DEPTH - 1, &mut queue, &mut sites);
+        let mut queued = BTreeMap::new();
+        const_read(&owner, &None, &c.value, "X", c.name.span, MAX_DEPTH - 1, &mut queue, &mut queued, &mut sites);
         assert_eq!((queue.len(), sites.len()), (1, 0), "within the bound the initializer is walked");
         queue.clear();
-        const_read(&owner, &None, &c.value, "X", c.name.span, MAX_DEPTH, &mut queue, &mut sites);
+        const_read(&owner, &None, &c.value, "X", c.name.span, MAX_DEPTH, &mut queue, &mut queued, &mut sites);
         assert!(queue.is_empty());
         assert!(matches!(&sites[..], [Site { ty: BuiltType::Unknown(w), .. }] if w.contains("the const `X`")), "{sites:?}");
     }
