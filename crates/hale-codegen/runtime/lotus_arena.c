@@ -35228,18 +35228,41 @@ const char *lotus_fs_mktemp(const char *prefix, const char *suffix) {
         errno = EINVAL;
         return NULL;
     }
+    /* GH #2362: the path answered is absolute. A relative prefix names
+     * a file under the current directory, as mkstemps(3) reads it, and
+     * the caller may hand the path to a child with another cwd, so the
+     * directory is resolved here, once, into the template. */
+    char cwd[4096];
+    const char *dir = "";
+    size_t dlen = 0;   /* the directory's bytes, without a separator */
+    size_t sep = 0;    /* 1 when a `/` goes between it and the prefix */
+#ifndef __wasm__
+    /* (a wasm32 build has no getcwd: the prefix is kept as given) */
+    if (prefix[0] != '/') {
+        if (!getcwd(cwd, sizeof cwd)) return NULL; /* errno from getcwd */
+        dir = cwd;
+        dlen = strlen(cwd);
+        /* the separator is written into the template, never into
+         * `cwd`: getcwd may have filled that buffer to its last byte */
+        sep = (dlen == 0 || cwd[dlen - 1] != '/') ? 1 : 0;
+    }
+#else
+    (void)cwd;
+#endif
     size_t plen = strlen(prefix);
     size_t slen = strlen(suffix);
-    /* prefix + "XXXXXX" + suffix + NUL */
-    size_t total = plen + 6 + slen + 1;
+    /* dir + "/" + prefix + "XXXXXX" + suffix + NUL */
+    size_t total = dlen + sep + plen + 6 + slen + 1;
     char *tmpl = (char *)malloc(total);
     if (!tmpl) {
         errno = ENOMEM;
         return NULL;
     }
-    memcpy(tmpl, prefix, plen);
-    memcpy(tmpl + plen, "XXXXXX", 6);
-    memcpy(tmpl + plen + 6, suffix, slen);
+    memcpy(tmpl, dir, dlen);
+    if (sep) tmpl[dlen] = '/';
+    memcpy(tmpl + dlen + sep, prefix, plen);
+    memcpy(tmpl + dlen + sep + plen, "XXXXXX", 6);
+    memcpy(tmpl + dlen + sep + plen + 6, suffix, slen);
     tmpl[total - 1] = '\0';
     int fd = mkstemps(tmpl, (int)slen);
     if (fd < 0) {
