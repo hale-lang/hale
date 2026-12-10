@@ -165,7 +165,11 @@ package proves `groups_defined` — the stated members are the base's
 less the exclusions — before any claim over it; and `require
 listens(all G, loopback)` is a theorem over the model's `listens` rows,
 each listener a declaration builds with whether its constant address is
-on the loopback interface. A certified row the projection cannot yet
+on the loopback interface; and `forbid builds(G, T { f })` is a theorem
+over the model's `builds` rows — every construction site, with the type
+it builds and the fields it sets — and the `locusBuilds` and `hooks`
+steps the construction walk takes, proved from a closure certificate
+that holds the group's functions and everything the walk reaches. A certified row the projection cannot yet
 state — a built-in `@budget` dimension, a group selecting a stdlib
 module, a key filter that is not an integer, an `effects(…)`
 destination whose walk enters a stdlib body or a locus build — is

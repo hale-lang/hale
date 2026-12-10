@@ -2169,6 +2169,7 @@ impl Snapshot {
                     arrangement: self.demand_arrangement().map_err(Clone::clone)?,
                     dispatch_plan: self.demand_dispatch_plan().map_err(Clone::clone)?,
                     surfaces: self.demand_surface_rows().map_err(Clone::clone)?,
+                    typed_bodies: self.demand_typed_bodies().map_err(Clone::clone)?,
                 };
                 self.count("model");
                 Ok(hale_types::model_builder::derive_application_model_over(

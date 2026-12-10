@@ -43,6 +43,49 @@ def listens_0 : List ListenRow := [
   ⟨.fn 1, true⟩, -- L_fn_1 (Gauge::birth) listens on loopback
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 4, (some 0), false, [], (some 2)⟩, -- Listens sets [] of Control in the default of `control`
+  ⟨.locus 4, (some 1), false, [], (some 3)⟩, -- Listens sets [] of Gauge in the default of `gauge`
+  ⟨.locus 4, (some 3), false, [], (some 6)⟩, -- Listens sets [] of Ledger in the default of `ledger`
+  ⟨.locus 4, (some 5), false, [], (some 0)⟩, -- Listens sets [] of NodeApi in the default of `api`
+  ⟨.locus 5, (some 2), false, [], (some 9)⟩, -- NodeApi sets [] of Hello in the default of `srv`
+  ⟨.locus 5, (some 7), true, [4, 5, 8], (some 9)⟩, -- NodeApi sets [handler, host, port] of std::http::Server (an interior) in the default of `srv`
+  ⟨.fn 0, (some 0), false, [12], none⟩, -- Control::birth sets [up] of Control
+  ⟨.fn 0, (some 8), true, [7], none⟩, -- Control::birth sets [path] of std::io::tcp::Acceptor (an interior)
+  ⟨.fn 1, (some 1), false, [12], none⟩, -- Gauge::birth sets [up] of Gauge
+  ⟨.fn 1, (some 9), true, [5, 8], none⟩, -- Gauge::birth sets [host, port] of std::io::tcp::Listener (an interior)
+  ⟨.fn 2, (some 6), false, [1, 10], none⟩, -- Hello::handle sets [body, status] of std::http::Response
+  ⟨.fn 3, (some 3), false, [11], none⟩, -- Ledger::add sets [total] of Ledger
+  ⟨.fn 58, (some 4), false, [], none⟩, -- main sets [] of Listens
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨.locus 4, 0, []⟩, -- L_locus_4 (Listens) builds L_locus_0 (Control)
+  ⟨.locus 4, 1, []⟩, -- L_locus_4 (Listens) builds L_locus_1 (Gauge)
+  ⟨.locus 4, 2, []⟩, -- L_locus_4 (Listens) builds L_locus_2 (Hello)
+  ⟨.locus 4, 3, []⟩, -- L_locus_4 (Listens) builds L_locus_3 (Ledger)
+  ⟨.locus 4, 5, []⟩, -- L_locus_4 (Listens) builds L_locus_5 (NodeApi)
+  ⟨.locus 5, 2, []⟩, -- L_locus_5 (NodeApi) builds L_locus_2 (Hello)
+  ⟨.fn 58, 0, []⟩, -- L_fn_58 (main) builds L_locus_0 (Control)
+  ⟨.fn 58, 1, []⟩, -- L_fn_58 (main) builds L_locus_1 (Gauge)
+  ⟨.fn 58, 2, []⟩, -- L_fn_58 (main) builds L_locus_2 (Hello)
+  ⟨.fn 58, 3, []⟩, -- L_fn_58 (main) builds L_locus_3 (Ledger)
+  ⟨.fn 58, 4, []⟩, -- L_fn_58 (main) builds L_locus_4 (Listens)
+  ⟨.fn 58, 5, []⟩, -- L_fn_58 (main) builds L_locus_5 (NodeApi)
+]
+
+def runs_0 : List RunRow := [
+  ⟨.locus 0, 0, none⟩, -- L_locus_0 (Control) runs L_fn_0 (Control::birth)
+  ⟨.locus 1, 1, none⟩, -- L_locus_1 (Gauge) runs L_fn_1 (Gauge::birth)
+]
+
+def stdTypes_0 : List TypeName := [
+  6, -- std::http::Response
+  7, -- std::http::Server
+  8, -- std::io::tcp::Acceptor
+  9, -- std::io::tcp::Listener
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 6⟩, -- L_fn_0 (Control::birth) in L_phase_6 (birth)
   ⟨1, 6⟩, -- L_fn_1 (Gauge::birth) in L_phase_6 (birth)
@@ -208,6 +251,10 @@ def model : Model := {
   routes := routes_0,
   sealed := [],
   listens := listens_0,
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  runs := runs_0,
+  stdTypes := stdTypes_0,
   phaseOf := phaseOf_0,
   labels := [],
   attribution := attribution_0,

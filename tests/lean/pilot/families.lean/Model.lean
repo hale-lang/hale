@@ -38,6 +38,44 @@ def sealed_0 : List Locus := [
   5, -- L_locus_5 (Vault)
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 2, (some 0), false, [], (some 0)⟩, -- Families sets [] of Archive in the default of `archive`
+  ⟨.locus 2, (some 1), false, [], (some 2)⟩, -- Families sets [] of Clock in the default of `clock`
+  ⟨.locus 2, (some 4), false, [], (some 5)⟩, -- Families sets [] of Pulse in the default of `pulse`
+  ⟨.locus 2, (some 5), false, [], (some 7)⟩, -- Families sets [] of Signer in the default of `signer`
+  ⟨.locus 2, (some 6), false, [], (some 10)⟩, -- Families sets [] of Vault in the default of `vault`
+  ⟨.locus 4, (some 6), false, [], (some 10)⟩, -- Signer sets [] of Vault in the default of `vault`
+  ⟨.fn 0, (some 0), false, [3], none⟩, -- Archive::on_signed sets [last] of Archive
+  ⟨.fn 1, (some 1), false, [8], none⟩, -- Clock::birth sets [t] of Clock
+  ⟨.fn 2, (some 1), false, [8], none⟩, -- Clock::on_tick sets [t] of Clock
+  ⟨.fn 4, (some 4), false, [1], none⟩, -- Pulse::on_beat sets [b] of Pulse
+  ⟨.fn 5, (some 3), false, [9], none⟩, -- Signer::emit sets [v] of Note
+  ⟨.fn 5, (some 5), false, [6], none⟩, -- Signer::emit sets [sent] of Signer
+  ⟨.fn 5, (some 7), false, [4], none⟩, -- Signer::emit sets [n] of feed::BeatMsg
+  ⟨.fn 5, (some 8), false, [4], none⟩, -- Signer::emit sets [n] of feed::TickMsg
+  ⟨.fn 7, (some 2), false, [], none⟩, -- main sets [] of Families
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨.locus 2, 0, []⟩, -- L_locus_2 (Families) builds L_locus_0 (Archive)
+  ⟨.locus 2, 1, []⟩, -- L_locus_2 (Families) builds L_locus_1 (Clock)
+  ⟨.locus 2, 3, []⟩, -- L_locus_2 (Families) builds L_locus_3 (Pulse)
+  ⟨.locus 2, 4, []⟩, -- L_locus_2 (Families) builds L_locus_4 (Signer)
+  ⟨.locus 2, 5, []⟩, -- L_locus_2 (Families) builds L_locus_5 (Vault)
+  ⟨.locus 4, 5, []⟩, -- L_locus_4 (Signer) builds L_locus_5 (Vault)
+  ⟨.fn 7, 0, []⟩, -- L_fn_7 (main) builds L_locus_0 (Archive)
+  ⟨.fn 7, 1, []⟩, -- L_fn_7 (main) builds L_locus_1 (Clock)
+  ⟨.fn 7, 2, []⟩, -- L_fn_7 (main) builds L_locus_2 (Families)
+  ⟨.fn 7, 3, []⟩, -- L_fn_7 (main) builds L_locus_3 (Pulse)
+  ⟨.fn 7, 4, []⟩, -- L_fn_7 (main) builds L_locus_4 (Signer)
+  ⟨.fn 7, 5, []⟩, -- L_fn_7 (main) builds L_locus_5 (Vault)
+]
+
+def runs_0 : List RunRow := [
+  ⟨.locus 1, 1, none⟩, -- L_locus_1 (Clock) runs L_fn_1 (Clock::birth)
+  ⟨.locus 2, 3, none⟩, -- L_locus_2 (Families) runs L_fn_3 (Families::run)
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 3⟩, -- L_fn_0 (Archive::on_signed) in L_phase_3 (on_signed)
   ⟨1, 0⟩, -- L_fn_1 (Clock::birth) in L_phase_0 (birth)
@@ -106,6 +144,10 @@ def model : Model := {
   routes := routes_0,
   sealed := sealed_0,
   listens := [],
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  runs := runs_0,
+  stdTypes := [],
   phaseOf := phaseOf_0,
   labels := labels_0,
   attribution := attribution_0,

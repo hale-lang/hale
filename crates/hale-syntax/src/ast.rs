@@ -672,6 +672,25 @@ pub enum ClaimForm {
         /// `avoiding <group>` — vertex mask for the walk.
         avoiding: Option<Ident>,
     },
+    /// F.69 (GH #2224): `forbid builds(G, Type { field, … });` — no
+    /// literal of the named type in a body of `G` (transitively through
+    /// calls, as `reaches` walks, and into the loci those bodies build)
+    /// sets any of the named fields. A set is an explicit field of the
+    /// literal, or a later assignment to the field through a receiver the
+    /// walk can type as the named type; the type's own defaults are the
+    /// type's, never the literal's. Fail-closed: a callee the walk cannot
+    /// resolve, an assignment through a receiver it cannot type, a literal
+    /// whose type it cannot resolve, or a standard-library locus literal
+    /// setting a named field (an interior whose defaults it cannot see)
+    /// leaves the claim `uncertified`, naming the site and why.
+    ForbidBuilds {
+        group: Ident,
+        /// The type as written: `BodyReader`, `std::http::BodyReader`,
+        /// `app::Credential`.
+        ty: QualifiedName,
+        /// The fields the literal must not set; at least one.
+        fields: Vec<Ident>,
+    },
     /// `only edges SRC -> DST { publish T; subscribe T; ... }` —
     /// isolation with an exhaustive grant enumeration: every DIRECT
     /// edge from SRC to DST must match a granted line. A grant is a
@@ -896,6 +915,7 @@ impl ClaimForm {
             ClaimForm::Require { group, .. }
             | ClaimForm::RequireSealed { group }
             | ClaimForm::RequireListens { group, .. }
+            | ClaimForm::ForbidBuilds { group, .. }
             | ClaimForm::Cover { group, .. }
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
@@ -923,6 +943,7 @@ impl ClaimForm {
             ClaimForm::Require { group, .. }
             | ClaimForm::RequireSealed { group }
             | ClaimForm::RequireListens { group, .. }
+            | ClaimForm::ForbidBuilds { group, .. }
             | ClaimForm::Cover { group, .. }
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],

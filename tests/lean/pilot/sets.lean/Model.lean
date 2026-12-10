@@ -36,6 +36,27 @@ def routes_0 : List Route := [
   ⟨0, false, [], []⟩, -- L_topic_0 (Orders)
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 3, (some 0), false, [], (some 0)⟩, -- Sets sets [] of Audit in the default of `audit`
+  ⟨.locus 3, (some 1), false, [], (some 2)⟩, -- Sets sets [] of Intake in the default of `intake`
+  ⟨.locus 3, (some 2), false, [], (some 3)⟩, -- Sets sets [] of Ledger in the default of `ledger`
+  ⟨.fn 0, (some 0), false, [4], none⟩, -- Audit::on_order sets [rows] of Audit
+  ⟨.fn 1, (some 1), false, [5], none⟩, -- Intake::take sets [seen] of Intake
+  ⟨.fn 1, (some 3), false, [1], none⟩, -- Intake::take sets [id] of Order
+  ⟨.fn 2, (some 2), false, [6], none⟩, -- Ledger::on_order sets [total] of Ledger
+  ⟨.fn 3, (some 4), false, [], none⟩, -- main sets [] of Sets
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨.locus 3, 0, []⟩, -- L_locus_3 (Sets) builds L_locus_0 (Audit)
+  ⟨.locus 3, 1, []⟩, -- L_locus_3 (Sets) builds L_locus_1 (Intake)
+  ⟨.locus 3, 2, []⟩, -- L_locus_3 (Sets) builds L_locus_2 (Ledger)
+  ⟨.fn 3, 0, []⟩, -- L_fn_3 (main) builds L_locus_0 (Audit)
+  ⟨.fn 3, 1, []⟩, -- L_fn_3 (main) builds L_locus_1 (Intake)
+  ⟨.fn 3, 2, []⟩, -- L_fn_3 (main) builds L_locus_2 (Ledger)
+  ⟨.fn 3, 3, []⟩, -- L_fn_3 (main) builds L_locus_3 (Sets)
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 0⟩, -- L_fn_0 (Audit::on_order) in L_phase_0 (on_order)
   ⟨1, 1⟩, -- L_fn_1 (Intake::take) in L_phase_1 (take)
@@ -79,6 +100,10 @@ def model : Model := {
   routes := routes_0,
   sealed := [],
   listens := [],
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  runs := [],
+  stdTypes := [],
   phaseOf := phaseOf_0,
   labels := [],
   attribution := attribution_0,

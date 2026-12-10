@@ -2046,3 +2046,809 @@ fn serve_sites_are_the_main_locus_s_listeners() {
     let m = ds.iter().find(|m| m.contains("claim `exposed_local` cannot be certified")).unwrap_or_else(|| panic!("{:?}", ds));
     assert!(m.contains("`App` builds `api::serve` with an address that is not constant here: it reads `self.addr`"), "{m}");
 }
+
+// ===================== forbid builds (F.69, GH #2224) ==================
+
+/// A program whose fetch path constructs a `Reader`: in `Fetcher::get`'s
+/// own body (`BODY`), in `Http::make`, a callee outside the group
+/// (`MAKE_FIELDS`), in `Side`'s param default and hook (built by `get` when
+/// `BODY` says so), and through a record type's own default (`Wrapper`).
+/// `Vault::open` is the one body that names a credential's `vault`.
+/// `BODY`, `Http::make`'s fields and the claims block are the knobs.
+const BUILDS: &str = r#"
+    type Credential { token: String = ""; vault: String = ""; }
+    type Reader { url: String; bearer: Credential = Credential { }; timeout: Int = 30; }
+    type Wrapper { n: Int = 0; r: Reader = Reader { url: "wrapped", bearer: Credential { token: "t" } }; }
+
+    locus Http {
+        params { n: Int = 0; }
+        fn make(url: String) -> Reader { return Reader { url: url, timeout: 5 }; }
+    }
+
+    locus Side {
+        params { n: Int = 0; r: Reader = Reader { url: "side", bearer: Credential { token: "s" } }; }
+        birth() { self.n = 1; }
+    }
+
+    locus Fetcher {
+        params { n: Int = 0; cred: Credential = Credential { token: "k" }; http: Http = Http { }; }
+        fn get(url: String) -> Reader { BODY }
+    }
+
+    locus Vault {
+        params { n: Int = 0; }
+        fn open() -> Credential { return Credential { vault: "main" }; }
+    }
+
+    locus Plain {
+        params { n: Int = 0; }
+        fn ping() { self.n = self.n + 1; }
+    }
+
+    group hosted_fetch = { Fetcher };
+    group vault_reader = { Vault };
+
+    main locus App {
+        params { f: Fetcher = Fetcher { }; v: Vault = Vault { }; p: Plain = Plain { }; }
+        claims {
+            template_holds: forbid builds(vault_reader, Credential { token });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+/// The template parses as written (the corpus scrapes it): `Http::make`'s
+/// fields are `timeout: 5`, and the claims block one law that holds, until a
+/// test writes its own in their place.
+fn builds(body: &str, make_fields: &str, claims: &str) -> String {
+    BUILDS
+        .replace("url: url, timeout: 5 }", &format!("url: url, {make_fields} }}"))
+        .replace("BODY", body)
+        .replace("template_holds: forbid builds(vault_reader, Credential { token });", claims)
+}
+
+/// The canary: a literal of the type in a body of the group that sets the
+/// named field violates, and the witness names the builder, the type and
+/// the field. A literal that sets another field, or a literal of another
+/// type setting a field of the same name, is no witness.
+#[test]
+fn a_literal_setting_the_forbidden_field_violates_naming_the_site() {
+    let ds = diags(&builds(
+        "return Reader { url: url, bearer: self.cred };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });
+         no_timeout: forbid builds(hosted_fetch, Reader { timeout });
+         no_token: forbid builds(vault_reader, Credential { token });",
+    ));
+    let m = ds
+        .iter()
+        .find(|m| m.contains("claim `no_cred` violated"))
+        .unwrap_or_else(|| panic!("a literal setting `bearer` must violate: {:?}", ds));
+    assert!(m.contains("`Fetcher::get` builds `Reader` setting `bearer`"), "the witness names the builder, the type and the field: {m}");
+    assert!(m.contains("no literal of `Reader` in a body of `hosted_fetch` may set `bearer`"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("no_timeout")), "`timeout` is set by `Http::make`, outside the group's reach here: {:?}", ds);
+    assert!(!ds.iter().any(|m| m.contains("no_token")), "`Vault::open` sets `vault`, not `token`: {:?}", ds);
+}
+
+/// The walk is transitive, as `reaches` is: a literal in a callee outside
+/// the group is the group's when a member calls it, and the witness says
+/// how it was reached. A literal of a program locus is a step too: into the
+/// locus's `params` defaults (its own rows) and the hooks building it runs.
+/// A record type's default is evaluated by the literal that leaves it, so
+/// `Wrapper { }` sets `bearer` here and `Wrapper { r: … }` does not.
+#[test]
+fn the_walk_follows_calls_locus_builds_and_record_defaults() {
+    // Through a call.
+    let ds = diags(&builds(
+        "return self.http.make(url);",
+        "bearer: Credential { token: \"m\" }",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Http::make` builds `Reader` setting `bearer` (reached from `hosted_fetch`: Fetcher::get → Http::make)"), "the path is the witness: {m}");
+    // Through a locus build: `Side`'s default is `Side`'s own row, reached
+    // because `get` builds `Side { }`.
+    let ds = diags(&builds(
+        "let s = Side { }; return Reader { url: url };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Side` builds `Reader` setting `bearer` (reached from `hosted_fetch`: Fetcher::get builds `Side { }`)"), "{m}");
+    // Through a record type's default the literal leaves.
+    let ds = diags(&builds(
+        "let w = Wrapper { }; return Reader { url: url };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("a default the literal leaves is evaluated here: {:?}", ds));
+    assert!(m.contains("`Fetcher::get` builds `Reader` setting `bearer`"), "the builder owns the default's literal: {m}");
+    let ds = diags(&builds(
+        "let w = Wrapper { r: Reader { url: url } }; return Reader { url: url };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    assert!(!ds.iter().any(|m| m.contains("no_cred")), "a default the literal sets is never evaluated: {:?}", ds);
+}
+
+/// Holds: a body that sets other fields, a group whose reach never builds
+/// the type, and the issue's second law — only the vault reader names
+/// `vault` — over `program except { vault_reader }`; the same law over
+/// `program` is violated at `Vault::open`. A type nothing in the program
+/// builds holds too.
+#[test]
+fn a_group_whose_reach_sets_no_named_field_holds() {
+    let ds = diags(&builds(
+        "return Reader { url: url, timeout: 1 };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });
+         only_vault_reader_names_vault: forbid builds(program except { vault_reader, App }, Credential { vault });
+         nobody_names_vault: forbid builds(program, Credential { vault });
+         never_built: forbid builds(program, std::http::BodyReader { bearer });",
+    ));
+    assert!(!ds.iter().any(|m| m.contains("no_cred")), "{:?}", ds);
+    assert!(!ds.iter().any(|m| m.contains("only_vault_reader_names_vault")), "the vault reader is excluded: {:?}", ds);
+    let m = ds.iter().find(|m| m.contains("claim `nobody_names_vault` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Vault::open` builds `Credential` setting `vault`"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("never_built")), "a standard-library type nothing builds holds: {:?}", ds);
+}
+
+/// Fail-closed: a callee the walk cannot resolve (a call through a function
+/// value), an assignment through a receiver it cannot type, and a
+/// standard-library locus literal setting the named field (an interior
+/// whose defaults it cannot see — `SseReader` hands its `bearer` to the
+/// `BodyReader` it builds) each leave the claim `uncertified`, naming the
+/// site and why. An assignment through a receiver it can type is a set,
+/// and a known violation outranks an unknown.
+#[test]
+fn an_unresolvable_site_in_the_reach_is_uncertified_naming_it() {
+    // An indirect call: a member calls through a function value no caller
+    // of it fixes, so the walk cannot know what runs there.
+    let ds = diags(&builds(
+        "return Reader { url: url };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ).replace("fn get(url: String) -> Reader { ", "fn via(url: String, f: fn(String) -> Reader) -> Reader { return f(url); }\n        fn get(url: String) -> Reader { "));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` cannot be certified")).unwrap_or_else(|| panic!("an indirect call fails closed: {:?}", ds));
+    assert!(m.contains("`Fetcher::via` calls through a function value"), "{m}");
+    assert!(m.contains("An unresolvable site fails closed"), "{m}");
+
+    // An assignment through an untypable receiver, and one the walk types.
+    let ds = diags(&builds(
+        "let mut r = self.http.make(url); r.bearer = self.cred; return r;",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` cannot be certified")).unwrap_or_else(|| panic!("an untypable receiver fails closed: {:?}", ds));
+    assert!(
+        m.contains("`Fetcher::get` assigns `bearer` on a type the walk cannot resolve: the receiver of `r.bearer`: `r` is a local bound to a value whose type the walk cannot see"),
+        "the site and why: {m}"
+    );
+    let ds = diags(&builds(
+        "let mut r: Reader = self.http.make(url); r.bearer = self.cred; return r;",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("an annotated local is typed: {:?}", ds));
+    assert!(m.contains("`Fetcher::get` assigns `bearer` of a `Reader`"), "{m}");
+    let ds = diags(&builds(
+        "self.cred.token = url; return Reader { url: url };",
+        "timeout: 5",
+        "no_token: forbid builds(hosted_fetch, Credential { token });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_token` violated")).unwrap_or_else(|| panic!("a `self` field chain is typed through the locus's params: {:?}", ds));
+    assert!(m.contains("`Fetcher::get` assigns `token` of a `Credential`"), "{m}");
+
+    // A standard-library locus literal setting the named field: the
+    // interior's defaults are unseen.
+    let ds = diags(&builds(
+        "let up = std::http::SseReader { req: std::http::ClientRequest { url: std::http::Url { }, body: b\"\" }, bearer: std::secret::Credential { } }; return Reader { url: url };",
+        "timeout: 5",
+        "no_bearer: forbid builds(hosted_fetch, std::http::BodyReader { bearer });
+         no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_bearer` cannot be certified")).unwrap_or_else(|| panic!("an interior setting the field fails closed: {:?}", ds));
+    assert!(
+        m.contains("`Fetcher::get` builds `std::http::SseReader` setting `bearer`, a standard-library locus whose defaults and hooks the walk does not enter"),
+        "{m}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("no_cred")), "a `Reader`'s law is untouched by a stdlib literal of another type: {:?}", ds);
+
+    // A known violation outranks an unknown.
+    let ds = diags(&builds(
+        "let mut r = self.http.make(url); r.bearer = self.cred; return Reader { url: url, bearer: self.cred };",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `no_cred`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("violated") && !m.contains("cannot be certified"), "{m}");
+}
+
+/// The form's shape: `builds` after `forbid`, a group, a type path and a
+/// non-empty field list; each refusal names what is expected. A type never
+/// declared, or a field a locus has not, is `invalid`.
+#[test]
+fn the_builds_form_names_what_it_expects() {
+    let bad = |claim: &str| {
+        let src = builds("return Reader { url: url };", "timeout: 5", claim);
+        match hale_syntax::parse_source(&src) {
+            Ok(_) => panic!("`{claim}` must not parse"),
+            Err(ds) => ds.iter().map(|d| d.message.clone()).collect::<Vec<_>>().join("\n"),
+        }
+    };
+    let m = bad("x: forbid build(hosted_fetch, Reader { bearer });");
+    assert!(m.contains("expected `reaches` or `builds` after `forbid`"), "{m}");
+    let m = bad("x: forbid builds(hosted_fetch, Reader);");
+    assert!(m.contains("expected `{` and the fields a literal of `Reader` must not set"), "{m}");
+    let m = bad("x: forbid builds(hosted_fetch, Reader { });");
+    assert!(m.contains("`{ }` names no field"), "{m}");
+    let m = bad("x: forbid builds(hosted_fetch, { bearer });");
+    assert!(m.contains("expected a type path after the group"), "{m}");
+    let ds = diags(&builds(
+        "return Reader { url: url };",
+        "timeout: 5",
+        "unknown_type: forbid builds(hosted_fetch, Nope { bearer });
+         unknown_field: forbid builds(hosted_fetch, Fetcher { zzz });
+         unknown_group: forbid builds(nobody, Reader { bearer });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `unknown_type`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("names type `Nope`, which is never declared"), "{m}");
+    let m = ds.iter().find(|m| m.contains("claim `unknown_field`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Fetcher` has no field `zzz`") && m.contains("`cred`"), "{m}");
+    let m = ds.iter().find(|m| m.contains("claim `unknown_group`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("names group `nobody`, which is never declared"), "{m}");
+}
+
+/// `hale check`'s model states one `builds` row per construction site —
+/// owned by the function whose body holds it or by the locus for a param
+/// default — with the type as resolved (a standard-library locus marked
+/// opaque), how the fields are set and which; a row is never a hole.
+#[test]
+fn the_model_states_every_construction_with_its_owner_type_and_fields() {
+    let (_, m) = check_src(&builds(
+        "let mut r: Reader = self.http.make(url); r.bearer = self.cred; let up = std::http::SseReader { req: std::http::ClientRequest { url: std::http::Url { }, body: b\"\" }, bearer: std::secret::Credential { } }; return r;",
+        "timeout: 5",
+        "no_cred: forbid builds(hosted_fetch, Reader { bearer });",
+    ));
+    let e = &m.entities;
+    let rows: Vec<(String, String, bool, &str, Vec<String>)> = m
+        .relations
+        .builds
+        .iter()
+        .map(|x| {
+            let owner = match x.owner {
+                hale_model::EntityRef::Function(f) => e.functions[f.index()].display.clone(),
+                hale_model::EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+                _ => unreachable!(),
+            };
+            let (ty, opaque) = match &x.ty {
+                hale_model::BuiltType::Known { display, opaque, .. } => (display.clone(), *opaque),
+                hale_model::BuiltType::Unknown(w) => (format!("?{w}"), false),
+            };
+            let how = match x.how {
+                hale_model::BuildKind::Literal => "literal",
+                hale_model::BuildKind::Assign => "assign",
+                hale_model::BuildKind::Call => "call",
+            };
+            (owner, ty, opaque, how, x.fields.clone())
+        })
+        .collect();
+    let has = |o: &str, t: &str, op: bool, how: &str, fs: &[&str]| {
+        assert!(
+            rows.iter().any(|(ro, rt, rop, rh, rf)| ro == o && rt == t && *rop == op && *rh == how && rf.iter().map(String::as_str).eq(fs.iter().copied())),
+            "no row ({o}, {t}, {op}, {how}, {fs:?}) in {rows:?}"
+        );
+    };
+    has("Fetcher::get", "Reader", false, "assign", &["bearer"]);
+    has("Fetcher::get", "std::http::SseReader", true, "literal", &["bearer", "req"]);
+    has("Fetcher::get", "std::http::ClientRequest", false, "literal", &["body", "url"]);
+    has("Fetcher::get", "std::secret::Credential", true, "literal", &[]);
+    has("Plain::ping", "Plain", false, "assign", &["n"]);
+    has("Fetcher", "Credential", false, "literal", &["token"]);
+    has("Http::make", "Reader", false, "literal", &["timeout", "url"]);
+    has("Side", "Reader", false, "literal", &["bearer", "url"]);
+    has("Side", "Credential", false, "literal", &["token"]);
+    has("Vault::open", "Credential", false, "literal", &["vault"]);
+    has("App", "Fetcher", false, "literal", &[]);
+    assert!(!rows.iter().any(|(_, t, ..)| t.starts_with('?')), "every literal here resolves: {rows:?}");
+    assert!(!m.holes.iter().any(|h| format!("{h:?}").contains("build")), "a construction is a row, not a hole");
+}
+
+/// One seed in two files: the group and the law in one, the literal in the
+/// other. A spelling is one declaration across a seed's files, so the walk
+/// finds the literal and the law is judged over both.
+#[test]
+fn a_literal_in_another_file_of_the_seed_is_the_group_s() {
+    let a = r#"
+        type Credential { token: String = ""; }
+        type Reader { url: String; bearer: Credential = Credential { }; }
+        locus Fetcher {
+            params { n: Int = 0; }
+            fn get(url: String) -> Reader { return make(url); }
+        }
+        group hosted_fetch = { Fetcher };
+        main locus App {
+            params { f: Fetcher = Fetcher { }; }
+            claims { no_cred: forbid builds(hosted_fetch, Reader { bearer }); }
+        }
+        fn main() { App { }; }
+    "#;
+    let b = r#"
+        fn make(url: String) -> Reader { return Reader { url: url, bearer: Credential { token: "b" } }; }
+    "#;
+    let snap = entries::load_files(&[("a.hl", a), ("b.hl", b)], hale_frontend::snapshot::Config::check(true, false));
+    let ds: Vec<String> = entries::checked(&snap).into_iter().map(|d| d.message).collect();
+    let m = ds.iter().find(|m| m.contains("claim `no_cred` violated")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`make` builds `Reader` setting `bearer` (reached from `hosted_fetch`: Fetcher::get → make)"), "{m}");
+}
+
+
+/// Review of #2350. What building a locus evaluates is the walk's, all the
+/// way down and no further: a locus a default builds is built too (its
+/// defaults and its hooks run); a literal that supplies a param never
+/// evaluates that param's default; a field assignment builds nothing; and
+/// a locus with no params has no field a law can name.
+const NESTED_BUILDS: &str = r#"
+    type Swatch { shade: Int = 0; }
+
+    locus Brush {
+        params { n: Int = 0; s: Swatch = Swatch { shade: 7 }; }
+        birth() { let w = Swatch { shade: 9 }; self.n = w.shade; }
+    }
+
+    locus Kit {
+        params { n: Int = 0; brush: Brush = Brush { }; }
+    }
+
+    locus Box {
+        params { n: Int = 0; sample: Swatch = Swatch { shade: 4 }; }
+    }
+
+    locus Counter {
+        params { ticks: Int = 0; }
+        birth() { let w = Swatch { shade: 1 }; self.ticks = w.shade; }
+        fn tick() { self.ticks = self.ticks + 1; }
+    }
+
+    locus Empty {
+        params { }
+    }
+
+    locus Assembler {
+        params { n: Int = 0; }
+        fn assemble() { let k = Kit { }; self.n = 1; }
+    }
+
+    locus Packer {
+        params { n: Int = 0; }
+        fn pack() { let b = Box { sample: Swatch { } }; self.n = 1; }
+    }
+
+    locus DefaultPacker {
+        params { n: Int = 0; }
+        fn pack() { let b = Box { }; self.n = 2; }
+    }
+
+    locus Poker {
+        params { n: Int = 0; }
+        fn poke(c: Counter) { c.tick(); self.n = 1; }
+    }
+
+    group assembler = { Assembler };
+    group packer = { Packer };
+    group packer_default = { DefaultPacker };
+    group poker = { Poker };
+
+    main locus App {
+        params {
+            a: Assembler = Assembler { };
+            p: Packer = Packer { };
+            d: DefaultPacker = DefaultPacker { };
+            k: Poker = Poker { };
+            e: Empty = Empty { };
+        }
+        claims {
+            template_holds: forbid builds(poker, Swatch { shade });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn a_build_evaluates_what_it_runs_and_nothing_it_skips() {
+    let ds = diags(&NESTED_BUILDS.replace(
+        "template_holds: forbid builds(poker, Swatch { shade });",
+        "nested: forbid builds(assembler, Swatch { shade });
+         overridden: forbid builds(packer, Swatch { shade });
+         defaulted: forbid builds(packer_default, Swatch { shade });
+         poked: forbid builds(poker, Swatch { shade });
+         no_field: forbid builds(poker, Empty { label });",
+    ));
+    // A locus a default builds is built: its default's literal and its
+    // hook's are both in the reach.
+    let m = ds.iter().find(|m| m.contains("claim `nested` violated")).unwrap_or_else(|| panic!("a locus a default builds is built: {:?}", ds));
+    assert!(m.contains("`Brush` builds `Swatch` setting `shade` (reached from `assembler`: Assembler::assemble builds `Kit { }` builds `Brush { }`)"), "{m}");
+    // With the default clean, the nested locus's hook is the witness.
+    let ds2 = diags(&NESTED_BUILDS.replace("s: Swatch = Swatch { shade: 7 }", "s: Swatch = Swatch { }").replace(
+        "template_holds: forbid builds(poker, Swatch { shade });",
+        "nested: forbid builds(assembler, Swatch { shade });",
+    ));
+    let m = ds2.iter().find(|m| m.contains("claim `nested` violated")).unwrap_or_else(|| panic!("the nested locus's hook runs: {:?}", ds2));
+    assert!(m.contains("`Brush::birth` builds `Swatch` setting `shade` (reached from `assembler`: Assembler::assemble builds `Brush { }` → Brush::birth)"), "{m}");
+    // A supplied param's default never runs; an omitted one does.
+    assert!(!ds.iter().any(|m| m.contains("overridden")), "`Box {{ sample: … }}` never evaluates `sample`'s default: {:?}", ds);
+    let m = ds.iter().find(|m| m.contains("claim `defaulted` violated")).unwrap_or_else(|| panic!("`Box {{ }}` evaluates the default: {:?}", ds));
+    assert!(m.contains("`Box` builds `Swatch` setting `shade`"), "{m}");
+    // A method writing its own field builds nothing: `Counter::birth` is
+    // not run by `c.tick()`.
+    assert!(!ds.iter().any(|m| m.contains("poked")), "a field write is no construction: {:?}", ds);
+    // A paramless locus has no field to name.
+    let m = ds.iter().find(|m| m.contains("claim `no_field`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(m.contains("`Empty` has no field `label` — it has no params"), "{m}");
+}
+
+/// Review of #2350, round 2. Two params whose defaults leave one record
+/// default each keep its rows; a group locus's defaults are followed into
+/// the loci they build; a helper a default calls is walked; an argument
+/// default runs only at a call that leaves the argument out, by the caller.
+const EVALUATED_DEFAULTS: &str = r#"
+    type Swatch { shade: Int = 0; }
+    type Wrap { n: Int = 0; s: Swatch = Swatch { shade: 3 }; }
+
+    locus Two {
+        params { a: Wrap = Wrap { }; b: Wrap = Wrap { }; }
+    }
+
+    locus Brush {
+        params { n: Int = 0; s: Swatch = Swatch { shade: 7 }; }
+    }
+
+    locus Kit {
+        params { n: Int = 0; brush: Brush = Brush { }; }
+    }
+
+    locus Holder {
+        params { n: Int = 0; s: Swatch = make_swatch(); }
+    }
+
+    fn make_swatch() -> Swatch { return Swatch { shade: 2 }; }
+
+    fn paint(n: Int, s: Swatch = Swatch { shade: 5 }) -> Int { return n + s.shade; }
+
+    locus TwoBuilder {
+        params { n: Int = 0; }
+        fn go() { let t = Two { a: Wrap { s: Swatch { } } }; self.n = 1; }
+    }
+
+    locus Maker {
+        params { n: Int = 0; }
+        fn go() { let h = Holder { }; self.n = 1; }
+    }
+
+    locus SuppliedMaker {
+        params { n: Int = 0; }
+        fn go() { let h = Holder { s: Swatch { } }; self.n = 1; }
+    }
+
+    locus Painter {
+        params { n: Int = 0; }
+        fn go() { self.n = paint(1); }
+    }
+
+    locus SuppliedPainter {
+        params { n: Int = 0; }
+        fn go() { self.n = paint(1, Swatch { }); }
+    }
+
+    group two_builder = { TwoBuilder };
+    group kit = { Kit };
+    group maker = { Maker };
+    group supplied_maker = { SuppliedMaker };
+    group painter = { Painter };
+    group supplied_painter = { SuppliedPainter };
+
+    main locus App {
+        params {
+            t: TwoBuilder = TwoBuilder { };
+            m: Maker = Maker { };
+            s: SuppliedMaker = SuppliedMaker { };
+            p: Painter = Painter { };
+            q: SuppliedPainter = SuppliedPainter { };
+        }
+        claims {
+            template_holds: forbid builds(supplied_painter, Swatch { shade });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn every_default_a_build_or_a_call_evaluates_is_walked_and_no_other() {
+    let ds = diags(&EVALUATED_DEFAULTS.replace(
+        "template_holds: forbid builds(supplied_painter, Swatch { shade });",
+        "two: forbid builds(two_builder, Swatch { shade });
+         nested: forbid builds(kit, Swatch { shade });
+         helper: forbid builds(maker, Swatch { shade });
+         helper_supplied: forbid builds(supplied_maker, Swatch { shade });
+         arg_default: forbid builds(painter, Swatch { shade });
+         arg_supplied: forbid builds(supplied_painter, Swatch { shade });",
+    ));
+    // `b`'s default still leaves `Wrap`'s default to run.
+    let m = ds.iter().find(|m| m.contains("claim `two` violated")).unwrap_or_else(|| panic!("the other param's default still runs: {:?}", ds));
+    assert!(m.contains("`Two` builds `Swatch` setting `shade`"), "{m}");
+    // A group locus's default builds a locus whose default sets the field.
+    let m = ds.iter().find(|m| m.contains("claim `nested` violated")).unwrap_or_else(|| panic!("a group locus's builds are followed: {:?}", ds));
+    assert!(m.contains("`Brush` builds `Swatch` setting `shade` (reached from `kit`: Kit builds `Brush { }`)"), "{m}");
+    // A helper a default calls.
+    let m = ds.iter().find(|m| m.contains("claim `helper` violated")).unwrap_or_else(|| panic!("a helper a default calls is walked: {:?}", ds));
+    assert!(m.contains("`make_swatch` builds `Swatch` setting `shade` (reached from `maker`: Maker::go builds `Holder { }` → make_swatch)"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("helper_supplied")), "a supplied param's default calls nothing: {:?}", ds);
+    // An argument default runs at the call that leaves it out, by the caller.
+    let m = ds.iter().find(|m| m.contains("claim `arg_default` violated")).unwrap_or_else(|| panic!("an omitted argument's default runs: {:?}", ds));
+    assert!(m.contains("`Painter::go` builds `Swatch` setting `shade`"), "{m}");
+    assert!(!ds.iter().any(|m| m.contains("arg_supplied")), "a supplied argument's default never runs: {:?}", ds);
+}
+
+/// Review of #2350, round 3. An argument default is expanded at the call by
+/// the checker's own resolution of the callee, however the receiver is
+/// written (an inferred local is the annotated one); a const an evaluated
+/// default reads is evaluated there, its initializer's calls walked.
+const TYPED_DEFAULTS: &str = r#"
+    type Swatch { shade: Int = 0; }
+
+    fn make_swatch() -> Swatch { return Swatch { shade: 2 }; }
+
+    const HOUSE: Swatch = make_swatch();
+
+    fn tint(n: Int, s: Swatch = HOUSE) -> Int { return n + s.shade; }
+
+    locus Brushes {
+        params { n: Int = 0; }
+        fn paint(k: Int, s: Swatch = Swatch { shade: 6 }) -> Int { return k + s.shade; }
+    }
+
+    locus Inferred {
+        params { n: Int = 0; brushes: Brushes = Brushes { }; }
+        fn go() { let b = self.brushes; self.n = b.paint(1); }
+    }
+
+    locus Annotated {
+        params { n: Int = 0; brushes: Brushes = Brushes { }; }
+        fn go() { let b: Brushes = self.brushes; self.n = b.paint(1); }
+    }
+
+    locus Tinter {
+        params { n: Int = 0; }
+        fn go() { self.n = tint(1); }
+    }
+
+    group inferred = { Inferred };
+    group annotated = { Annotated };
+    group tinter = { Tinter };
+
+    main locus App {
+        params { i: Inferred = Inferred { }; a: Annotated = Annotated { }; t: Tinter = Tinter { }; }
+        claims {
+            template_holds: forbid builds(tinter, Swatch { n });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn an_argument_default_is_the_checker_s_callee_s_and_a_const_read_is_evaluated() {
+    let ds = diags(&TYPED_DEFAULTS.replace(
+        "template_holds: forbid builds(tinter, Swatch { n });",
+        "inferred_paint: forbid builds(inferred, Swatch { shade });
+         annotated_paint: forbid builds(annotated, Swatch { shade });
+         tinted: forbid builds(tinter, Swatch { shade });",
+    ));
+    for (claim, who) in [("inferred_paint", "Inferred::go"), ("annotated_paint", "Annotated::go")] {
+        let m = ds.iter().find(|m| m.contains(&format!("claim `{claim}` violated"))).unwrap_or_else(|| panic!("`{claim}`: the omitted argument's default runs: {:?}", ds));
+        assert!(m.contains(&format!("`{who}` builds `Swatch` setting `shade`")), "{m}");
+    }
+    let m = ds.iter().find(|m| m.contains("claim `tinted` violated")).unwrap_or_else(|| panic!("a const a default reads is evaluated: {:?}", ds));
+    assert!(m.contains("`make_swatch` builds `Swatch` setting `shade` (reached from `tinter`: Tinter::go → make_swatch)"), "{m}");
+}
+
+/// Review of #2350, round 4. A name is a const read when the checker says
+/// so on that evaluation path: an `or` handler's `err` is the error, never
+/// a const of the same spelling. And a method a record field's default
+/// calls on an inferred receiver is the checker's callee there, its
+/// argument defaults expanded, as an annotated receiver's are.
+const CHECKER_READS: &str = r#"
+    type Swatch { shade: Int = 0; }
+    type E { k: Int = 0; }
+
+    const err: Swatch = Swatch { shade: 1 };
+
+    fn risky(n: Int) -> Int fallible(E) { if n > 0 { fail E { k: n }; } return n; }
+
+    locus Handler {
+        params { n: Int = 0; }
+        fn go() { let x = risky(1) or { err.k }; self.n = x; }
+    }
+
+    locus Painter {
+        params { n: Int = 0; }
+        fn choose(k: Int, s: Swatch = Swatch { shade: 8 }) -> Int { return k + s.shade; }
+    }
+
+    fn make_painter() -> Painter { return Painter { }; }
+
+    type Pick { v: Int = make_painter().choose(1); w: Int = 0; }
+
+    locus Easel {
+        params { n: Int = 0; }
+        fn go() { let k = Pick { }; self.n = k.v; }
+    }
+
+    group handler = { Handler };
+    group easel = { Easel };
+
+    main locus App {
+        params { h: Handler = Handler { }; e: Easel = Easel { }; }
+        claims {
+            template_holds: forbid builds(handler, Swatch { shade });
+        }
+    }
+    fn main() { App { }; }
+"#;
+
+#[test]
+fn a_const_read_and_a_callee_are_the_checker_s_on_their_evaluation_path() {
+    let ds = diags(CHECKER_READS);
+    assert!(!ds.iter().any(|m| m.contains("template_holds")), "`err` in a handler is the error, not the const: {:?}", ds);
+    // The same program with the const renamed holds too: the verdict never
+    // depended on the spelling.
+    let ds = diags(&CHECKER_READS.replace("const err: Swatch", "const other: Swatch"));
+    assert!(!ds.iter().any(|m| m.contains("template_holds")), "{:?}", ds);
+    // `Pick { }` evaluates `v`'s default, whose call on a receiver the walk
+    // cannot type by syntax (a call's result) is the checker's
+    // `Painter::choose`, leaving `s`: its default runs, by the builder.
+    let ds = diags(&CHECKER_READS.replace(
+        "template_holds: forbid builds(handler, Swatch { shade });",
+        "picked: forbid builds(easel, Swatch { shade });",
+    ));
+    let m = ds.iter().find(|m| m.contains("claim `picked` violated")).unwrap_or_else(|| panic!("the checker's callee leaves `s`: {:?}", ds));
+    assert!(m.contains("`Easel::go` builds `Swatch` setting `shade`"), "{m}");
+    assert!(!m.contains("cannot be certified"), "{m}");
+}
+
+/// Review of #2350, round 5. Consts that share dependencies cost the walk
+/// one expansion per const, never one per path between them: twelve consts
+/// each reading the one below twice are 4096 paths and twelve initializers.
+#[test]
+fn shared_const_initializers_are_expanded_once_per_root() {
+    let mut consts = String::from("const C0: Int = 1;\n");
+    for i in 1..=12 {
+        consts.push_str(&format!("const C{i}: Int = C{} + C{};\n", i - 1, i - 1));
+    }
+    let src = format!(
+        r#"
+        type Swatch {{ shade: Int = 0; }}
+        {consts}
+        locus Reader {{
+            params {{ n: Int = 0; }}
+            fn go() {{ self.n = C12; }}
+        }}
+        group reader = {{ Reader }};
+        main locus App {{
+            params {{ r: Reader = Reader {{ }}; }}
+            claims {{ quiet: forbid builds(reader, Swatch {{ shade }}); }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let before = hale_types::builds::const_expansions_on_this_thread();
+    let ds = diags(&src);
+    let expanded = hale_types::builds::const_expansions_on_this_thread() - before;
+    assert!(!ds.iter().any(|m| m.contains("quiet")), "{:?}", ds);
+    assert!(expanded >= 13, "the walk read every const: {expanded}");
+    assert!(expanded <= 64, "the walk expanded {expanded} const initializers for 13 consts");
+}
+
+/// Review of #2350, round 5 (second). The const cache keys an initializer
+/// by its depth too: a read met first at a shallow depth must not hide a
+/// deeper read of the same const that reaches the depth bound, so the rows
+/// — the unknown row at the bound among them — are the same in either
+/// operand order.
+#[test]
+fn the_const_rows_never_depend_on_the_order_reads_are_met_in() {
+    let mut consts = String::from("const Y0: Int = 1;\n");
+    for i in 1..=20 {
+        consts.push_str(&format!("const Y{i}: Int = Y{} + 1;\n", i - 1));
+    }
+    consts.push_str("const D0: Int = Y20;\n");
+    for i in 1..=20 {
+        consts.push_str(&format!("const D{i}: Int = D{} + 1;\n", i - 1));
+    }
+    let program = |sum: &str| {
+        format!(
+            r#"
+            type Swatch {{ shade: Int = 0; }}
+            {consts}
+            locus Reader {{
+                params {{ n: Int = 0; }}
+                fn go() {{ self.n = {sum}; }}
+            }}
+            group reader = {{ Reader }};
+            main locus App {{
+                params {{ r: Reader = Reader {{ }}; }}
+                claims {{ quiet: forbid builds(reader, Swatch {{ shade }}); }}
+            }}
+            fn main() {{ App {{ }}; }}
+        "#
+        )
+    };
+    let unknown_rows = |src: &str| -> Vec<(String, u32, u32)> {
+        let (_, m) = check_src(src);
+        let mut rows: Vec<(String, u32, u32)> = m
+            .relations
+            .builds
+            .iter()
+            .filter_map(|b| match &b.ty {
+                hale_model::BuiltType::Unknown(w) => match m.provenance.records.get(b.provenance.index()) {
+                    Some(hale_model::Provenance::Source { span, .. }) => Some((w.clone(), span.0, span.1)),
+                    _ => Some((w.clone(), 0, 0)),
+                },
+                _ => None,
+            })
+            .collect();
+        rows.sort();
+        rows
+    };
+    // The sum is the program's last line but one, so every const's span is
+    // the same in both programs.
+    let a = unknown_rows(&program("Y20 + D20"));
+    let b = unknown_rows(&program("D20 + Y20"));
+    assert!(!a.is_empty(), "the deep path reaches the depth bound: {a:?}");
+    assert_eq!(a, b, "the unknown rows and their sites are the same in both orders");
+    let ds = diags(&program("Y20 + D20"));
+    assert!(ds.iter().any(|m| m.contains("claim `quiet` cannot be certified")), "{:?}", ds);
+}
+
+/// Review of #2350, round 7. A literal past the depth bound is two facts at
+/// one span — the fields it sets (known) and the defaults it leaves
+/// (unknown) — and the model keeps both: the known write is the
+/// violation's witness, never folded into the unknown row.
+#[test]
+fn a_literal_at_the_depth_bound_keeps_its_known_write_beside_the_unknown() {
+    let mut types = String::from("type T0 { n: Int = 0; }\n");
+    for i in 1..=33 {
+        types.push_str(&format!("type T{i} {{ n: Int = 0; next: T{} = T{} {{ n: 1 }}; }}\n", i - 1, i - 1));
+    }
+    let src = format!(
+        r#"
+        {types}
+        locus Builder {{
+            params {{ n: Int = 0; }}
+            fn go() {{ let t = T33 {{ n: 1 }}; self.n = t.n; }}
+        }}
+        group builder = {{ Builder }};
+        main locus App {{
+            params {{ b: Builder = Builder {{ }}; }}
+            claims {{ deep: forbid builds(builder, T1 {{ n }}); }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let (_, m) = check_src(&src);
+    let at_t1: Vec<&hale_model::Builds> = m
+        .relations
+        .builds
+        .iter()
+        .filter(|b| matches!(&b.ty, hale_model::BuiltType::Known { name, .. } if name == "T1"))
+        .collect();
+    assert_eq!(at_t1.len(), 1, "{:?}", m.relations.builds);
+    let pid = at_t1[0].provenance;
+    assert_eq!(at_t1[0].fields, vec!["n".to_string()], "the known write keeps its field");
+    assert!(
+        m.relations.builds.iter().any(|b| b.provenance == pid && matches!(b.ty, hale_model::BuiltType::Unknown(_))),
+        "the unknown default sits beside it at the same span: {:?}",
+        m.relations.builds
+    );
+    let ds = diags(&src);
+    let d = ds.iter().find(|d| d.contains("claim `deep`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(d.contains("violated") && d.contains("builds `T1` setting `n`"), "the known write is the witness: {d}");
+}

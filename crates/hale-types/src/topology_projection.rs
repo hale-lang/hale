@@ -811,6 +811,9 @@ pub fn judge_all(
     for j in crate::judgment::judge_endpoints(table, model, source_bases) {
         judged.insert(j.ordinal, j);
     }
+    for j in crate::judgment::judge_forbid_builds(table, model, source_bases) {
+        judged.insert(j.ordinal, j);
+    }
     for j in crate::placement_claim::judge(table, model, source_bases) {
         judged.insert(j.ordinal, j);
     }

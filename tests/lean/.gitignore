@@ -10,3 +10,5 @@ pilot/sets.lean/.lake/
 pilot/sets.lean/lake-manifest.json
 pilot/listens.lean/.lake/
 pilot/listens.lean/lake-manifest.json
+pilot/builds.lean/.lake/
+pilot/builds.lean/lake-manifest.json

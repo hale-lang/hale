@@ -509,9 +509,24 @@ claim_entry       = ( IDENTIFIER , ":" , claim_form , ";" )
                   | ( "adopt" , constitution_ref , ";" ) ;
 claim_form        = forbid_form | only_edges_form | bound_form
                   | require_form | cover_form | route_form | count_form ;
-forbid_form       = "forbid" , "reaches" , "(" , claim_set , "," ,
+forbid_form       = forbid_reaches | forbid_builds ;
+forbid_reaches    = "forbid" , "reaches" , "(" , claim_set , "," ,
                     claim_set , ")" ,
                     { via_clause | during_clause | avoiding_clause } ;
+(* F.69, GH #2224: `forbid builds(G, Type { field, … })` — no literal of
+   the type in a body of the group (transitively through calls, as
+   `reaches` walks, and into the loci those bodies build) sets a named
+   field; a later assignment through a receiver the walk can type as the
+   type is a set too. The type is a locus or struct type: the program's,
+   an imported seed's through its alias, or a standard-library path. At
+   least one field. Fail-closed: a callee or a receiver the walk cannot
+   resolve, or a standard-library locus literal setting a named field,
+   leaves the law uncertified. `builds` is a contextual word. See
+   `spec/verification.md` § Claims. *)
+forbid_builds     = "forbid" , "builds" , "(" , group_operand , "," ,
+                    type_path , "{" , IDENTIFIER , { "," , IDENTIFIER } ,
+                    [ "," ] , "}" , ")" ;
+type_path         = IDENTIFIER , { "::" , IDENTIFIER } ;
 via_clause        = "via" , "{" , via_relation ,
                     { "," , via_relation } , [ "," ] , "}" ;
 via_relation      = "calls" | "bus" ;

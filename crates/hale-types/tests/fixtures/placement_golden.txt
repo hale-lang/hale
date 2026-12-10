@@ -6794,6 +6794,61 @@ row	App@literal1	App	main	default
 root	Host
 row	Host@literal1	Host	main	default
 
+== crates/hale-types/tests/claims.rs#5aa8ebcc
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.p	Plain	main	default
+row	App@literal1.v	Vault	main	default
+-- App@literal1.f	Fetcher
+row	~	Fetcher	main	default
+row	~.http	Http	main	inherited
+
+== crates/hale-types/tests/claims.rs#e3d97837
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.f	Fetcher	main	default
+
+== crates/hale-types/tests/claims.rs#69e5430c
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.a	Assembler	main	default
+row	App@literal1.d	DefaultPacker	main	default
+row	App@literal1.e	Empty	main	default
+row	App@literal1.k	Poker	main	default
+row	App@literal1.p	Packer	main	default
+-- dynamic	sites in the seed
+dynamic	Box	on main
+dynamic	Kit	on main
+
+== crates/hale-types/tests/claims.rs#576f51af
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.m	Maker	main	default
+row	App@literal1.p	Painter	main	default
+row	App@literal1.q	SuppliedPainter	main	default
+row	App@literal1.s	SuppliedMaker	main	default
+row	App@literal1.t	TwoBuilder	main	default
+-- dynamic	sites in the seed
+dynamic	Holder	on main
+dynamic	Two	on main
+
+== crates/hale-types/tests/claims.rs#770c4043
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.t	Tinter	main	default
+-- App@literal1.a	Annotated
+row	~	Annotated	main	default
+row	~.brushes	Brushes	main	inherited
+-- App@literal1.i	Inferred
+row	~	Inferred	main	default
+row	~.brushes	Brushes	main	inherited
+
+== crates/hale-types/tests/claims.rs#c4486818
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.e	Easel	main	default
+row	App@literal1.h	Handler	main	default
+
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
 domain	pinned:Out@binding1

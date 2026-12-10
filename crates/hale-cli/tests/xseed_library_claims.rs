@@ -192,3 +192,78 @@ fn an_imported_listens_law_reads_its_own_seed_s_const() {
     assert!(!out.contains("host_local"), "the host's own loopback listener holds:\n{}", out);
     assert!(!out.contains("__lib_"), "no mangled name may appear in a law diagnostic:\n{}", out);
 }
+
+fn check_builds(rel: &str) -> String {
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/xseed-builds")
+        .join(rel);
+    let out = Command::new(env!("CARGO_BIN_EXE_hale"))
+        .arg("check")
+        .arg(&target)
+        .output()
+        .expect("run hale check");
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// The application alone (F.69, GH #2224): `HostedFetch::get` builds a
+/// `Reader` setting `bearer`, so `fetch_clean` is violated at the literal,
+/// with the builder, the type and the field.
+#[test]
+fn a_builds_law_is_violated_in_its_own_world() {
+    let out = check_builds("lib/app");
+    assert!(
+        out.contains("claim `fetch_clean` violated: `HostedFetch::get` builds `Reader` setting `bearer`"),
+        "the application's own check refuses it:\n{}",
+        out
+    );
+}
+
+/// CANARY — imported into a host that declares a `Reader` of its own, the
+/// application's law still reads the application's `Reader` and is refused
+/// here too, under its alias; the host's law naming that type through the
+/// alias reads the same literal; the host's laws over its own `Reader`
+/// hold, the imported fetch's literal being of another type. A type
+/// resolved by bare name across seeds would have made the host's law over
+/// the imported locus bite on a stranger's literal, or the imported law
+/// hold over the host's type.
+#[test]
+fn an_imported_builds_law_reads_its_own_seed_s_type() {
+    let out = check_builds("importer");
+    assert!(
+        out.contains("claim `app::fetch_clean` violated: `app::HostedFetch::get` builds `app::Reader` setting `bearer`"),
+        "the imported law must still read the application's own `Reader`:\n{}",
+        out
+    );
+    assert!(
+        out.contains("claim `imported_clean` violated: `app::HostedFetch::get` builds `app::Reader` setting `bearer`"),
+        "the host's law over the imported locus names the type through the alias:\n{}",
+        out
+    );
+    assert!(!out.contains("host_clean"), "the host's own fetch sets no bearer:\n{}", out);
+    assert!(!out.contains("imported_builds_no_host_reader"), "the imported fetch builds `app::Reader`, not the host's `Reader`:\n{}", out);
+    assert!(!out.contains("__lib_"), "no mangled name may appear in a law diagnostic:\n{}", out);
+}
+
+/// The law rows the artifact states name an imported type by the author's
+/// spelling, as the claim's form does: admission renders the form from the
+/// typed law and refuses an artifact where the two disagree (review of
+/// #2350: the row carried the mangled name).
+#[test]
+fn an_imported_builds_law_row_displays_the_type_as_written() {
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xseed-builds/importer");
+    let out = Command::new(env!("CARGO_BIN_EXE_hale")).arg("check").arg(&target).arg("--dump-topology").output().expect("run hale check");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let start = text.find('{').unwrap_or_else(|| panic!("no artifact on stdout:\n{text}"));
+    let v: serde_json::Value = serde_json::from_str(&text[start..]).unwrap_or_else(|e| panic!("{e}:\n{text}"));
+    let rows = v["law"]["rows"].as_array().expect("law rows");
+    for name in ["imported_clean", "app::fetch_clean"] {
+        let row = rows.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("no row `{name}`"));
+        assert_eq!(row["law"]["type"]["display"], "app::Reader", "{name}: {row}");
+        let form = v["claims"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap()["form"].clone();
+        assert!(form.as_str().unwrap().contains("app::Reader { bearer }"), "{name}: {form}");
+    }
+}

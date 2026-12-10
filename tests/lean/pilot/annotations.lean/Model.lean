@@ -28,6 +28,31 @@ def routes_0 : List Route := [
   ⟨1, false, [], []⟩, -- L_topic_1 (Plan)
 ]
 
+def builds_0 : List BuildRow := [
+  ⟨.locus 0, (some 1), false, [], (some 0)⟩, -- Annotations sets [] of Archive in the default of `archive`
+  ⟨.locus 0, (some 3), false, [], (some 3)⟩, -- Annotations sets [] of Planner in the default of `planner`
+  ⟨.locus 0, (some 4), false, [], (some 5)⟩, -- Annotations sets [] of Worker in the default of `worker`
+  ⟨.fn 1, (some 1), false, [4], none⟩, -- Archive::on_done sets [seen] of Archive
+  ⟨.fn 2, (some 2), false, [2], none⟩, -- Planner::kick sets [n] of Cmd
+  ⟨.fn 3, (some 2), false, [2], none⟩, -- Worker::on_plan sets [n] of Cmd
+  ⟨.fn 3, (some 4), false, [1], none⟩, -- Worker::on_plan sets [done] of Worker
+  ⟨.fn 5, (some 0), false, [], none⟩, -- main sets [] of Annotations
+]
+
+def locusBuilds_0 : List LocusBuild := [
+  ⟨.locus 0, 1, []⟩, -- L_locus_0 (Annotations) builds L_locus_1 (Archive)
+  ⟨.locus 0, 2, []⟩, -- L_locus_0 (Annotations) builds L_locus_2 (Planner)
+  ⟨.locus 0, 3, []⟩, -- L_locus_0 (Annotations) builds L_locus_3 (Worker)
+  ⟨.fn 5, 0, []⟩, -- L_fn_5 (main) builds L_locus_0 (Annotations)
+  ⟨.fn 5, 1, []⟩, -- L_fn_5 (main) builds L_locus_1 (Archive)
+  ⟨.fn 5, 2, []⟩, -- L_fn_5 (main) builds L_locus_2 (Planner)
+  ⟨.fn 5, 3, []⟩, -- L_fn_5 (main) builds L_locus_3 (Worker)
+]
+
+def runs_0 : List RunRow := [
+  ⟨.locus 0, 0, none⟩, -- L_locus_0 (Annotations) runs L_fn_0 (Annotations::run)
+]
+
 def phaseOf_0 : List PhaseRow := [
   ⟨0, 3⟩, -- L_fn_0 (Annotations::run) in L_phase_3 (run)
   ⟨1, 1⟩, -- L_fn_1 (Archive::on_done) in L_phase_1 (on_done)
@@ -83,6 +108,10 @@ def model : Model := {
   routes := routes_0,
   sealed := [],
   listens := [],
+  builds := builds_0,
+  locusBuilds := locusBuilds_0,
+  runs := runs_0,
+  stdTypes := [],
   phaseOf := phaseOf_0,
   labels := labels_0,
   attribution := attribution_0,

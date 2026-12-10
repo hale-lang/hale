@@ -2471,6 +2471,61 @@ impl Parser {
         }
     }
 
+    /// F.69 (GH #2224): the rest of `forbid builds(G, Type { field, … })`
+    /// after `builds` — a group operand, a type path and the fields a
+    /// literal of the type must not set, at least one. Each refusal names
+    /// what the form expects where it stopped.
+    fn parse_forbid_builds_rest(&mut self) -> Result<ClaimForm, Diag> {
+        self.expect(TokenKind::LParen, "(")?;
+        let group = self.parse_group_operand("group name in `forbid builds(G, Type { field, … })`")?;
+        self.expect(TokenKind::Comma, "`,` and a type path after the group in `forbid builds(G, Type { field, … })`")?;
+        let ty_tok = self.peek_token().clone();
+        if !matches!(ty_tok.kind, TokenKind::Ident(_)) {
+            return Err(Diag::parse(
+                ty_tok.span,
+                format!(
+                    "expected a type path after the group in `forbid builds(G, Type {{ field, … }})` \
+                     — the locus or struct type whose literals the law is about \
+                     (`std::http::BodyReader`, `Credential`). Got {:?}",
+                    ty_tok.kind
+                ),
+            ));
+        }
+        let ty = self.parse_qualified_name()?;
+        let brace_tok = self.peek_token().clone();
+        if !matches!(brace_tok.kind, TokenKind::LBrace) {
+            return Err(Diag::parse(
+                brace_tok.span,
+                format!(
+                    "expected `{{` and the fields a literal of `{}` must not set, as in \
+                     `forbid builds(G, {} {{ field, … }})`. Got {:?}",
+                    ty.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::"),
+                    ty.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::"),
+                    brace_tok.kind
+                ),
+            ));
+        }
+        self.bump(); // `{`
+        let mut fields: Vec<Ident> = Vec::new();
+        while !matches!(self.peek(), TokenKind::RBrace) {
+            let f = self.expect_ident("field name in `forbid builds(G, Type { field, … })`")?;
+            fields.push(f);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        let close = self.expect(TokenKind::RBrace, "}")?;
+        if fields.is_empty() {
+            return Err(Diag::parse(
+                brace_tok.span.merge(close.span),
+                "`{ }` names no field: name the field(s) a literal of the type must not set \
+                 (`forbid builds(G, std::http::BodyReader { bearer })`)",
+            ));
+        }
+        self.expect(TokenKind::RParen, ")")?;
+        Ok(ClaimForm::ForbidBuilds { group, ty, fields })
+    }
+
     fn parse_forbid_form(&mut self) -> Result<ClaimForm, Diag> {
         self.bump(); // `forbid`
         let rel_tok = self.peek_token().clone();
@@ -2478,11 +2533,16 @@ impl Parser {
             TokenKind::Ident(s) if s == "reaches" => {
                 self.bump();
             }
+            // F.69 (GH #2224): `forbid builds(G, Type { field, … })`.
+            TokenKind::Ident(s) if s == "builds" => {
+                self.bump();
+                return self.parse_forbid_builds_rest();
+            }
             other => {
                 return Err(Diag::parse(
                     rel_tok.span,
                     format!(
-                        "expected `reaches` after `forbid`, got {:?}",
+                        "expected `reaches` or `builds` after `forbid`, got {:?}",
                         other
                     ),
                 ));

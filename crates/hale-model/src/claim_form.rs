@@ -88,6 +88,11 @@ pub fn require_listens(group: &str, class: &str) -> String {
     format!("require listens(all {}, {})", group, class)
 }
 
+/// `forbid builds(G, T { f, … })` (F.69, GH #2224).
+pub fn forbid_builds(group: &str, ty: &str, fields: &[String]) -> String {
+    format!("forbid builds({}, {} {{ {} }})", group, ty, fields.join(", "))
+}
+
 /// `require no_silent_loss(topic T)`.
 pub fn require_no_silent_loss_topic(topic: &str) -> String {
     format!("require no_silent_loss(topic {})", topic)

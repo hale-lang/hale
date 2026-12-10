@@ -214,6 +214,51 @@ structure ListenRow where
   loopback : Bool
 deriving DecidableEq, Repr
 
+/-- A type a construction site builds (F.69, GH #2224), by its index in
+the package's type table (`MANIFEST.json` `types`, which lists the
+spellings once). -/
+abbrev TypeName := Nat
+/-- A field of a constructed value, by its index in the package's field
+table (`MANIFEST.json` `fields`). -/
+abbrev Field := Nat
+
+/-- One construction site (F.69, GH #2224): its owner, the type it builds
+(`none` for a literal whose type the compiler could not resolve), whether
+that type is a standard-library locus — an interior whose `params`
+defaults and hooks the walk does not enter — and the fields it sets (an
+explicit field of the literal, or the field an assignment through a typed
+receiver writes), and — for a row a locus owns in the default of one of its
+params — that param: a literal supplying the param never evaluates it. -/
+structure BuildRow where
+  owner : Owner
+  ty : Option TypeName
+  interior : Bool
+  fields : List Field
+  param : Option Field
+deriving DecidableEq, Repr
+
+/-- Evaluating an owner's code builds a program locus (F.69, GH #2224),
+with the params the literal supplies: a literal in a function's body or in
+a locus's rows, or — transitively — a literal in a default such a build
+evaluates. Building the locus evaluates its rows but the defaults of the
+supplied params, and runs what its `runs` rows name. -/
+structure LocusBuild where
+  src : Owner
+  locus : Locus
+  supplied : List Field
+deriving DecidableEq, Repr
+
+/-- Evaluating an owner runs a function no call edge states (F.69,
+GH #2224): a lifecycle hook building a locus runs (`birth` and `run` at
+the literal, `drain` and `dissolve` when it goes), or a function a default
+the owner evaluates calls — in a locus param's default (`param`), or in a
+default a function's body leaves to a literal or a call. -/
+structure RunRow where
+  src : Owner
+  fn : Fn
+  param : Option Field
+deriving DecidableEq, Repr
+
 /-- The model a package states. -/
 structure Model where
   edges : List Edge := []
@@ -228,6 +273,16 @@ structure Model where
   sealed : List Locus := []
   /-- The listeners the program's declarations build (F.69, GH #2227). -/
   listens : List ListenRow := []
+  /-- The construction sites the program's declarations hold (F.69,
+  GH #2224). -/
+  builds : List BuildRow := []
+  /-- The program loci each owner's code builds. -/
+  locusBuilds : List LocusBuild := []
+  /-- What evaluating each owner runs beyond its call edges. -/
+  runs : List RunRow := []
+  /-- The types of the type table that are the standard library's: the
+  ones an interior (a standard-library locus) can build. -/
+  stdTypes : List TypeName := []
   phaseOf : List PhaseRow := []
   labels : List LabelRow := []
   attribution : List AttributionRow := []
@@ -324,6 +379,19 @@ def ownsIn (m : Model) (g : Group) : Owner → Bool
 /-- The listeners a group's members build. -/
 def listensOf (m : Model) (g : Group) : List ListenRow :=
   m.listens.filter (fun r => m.ownsIn g r.owner)
+
+/-- The construction sites an owner holds (F.69, GH #2224). -/
+def buildsOf (m : Model) (o : Owner) : List BuildRow :=
+  m.builds.filter (fun r => r.owner == o)
+
+/-- The program loci evaluating an owner builds, each with the params
+supplied. -/
+def builtFrom (m : Model) (o : Owner) : List LocusBuild :=
+  m.locusBuilds.filter (fun r => r.src == o)
+
+/-- What evaluating an owner runs beyond its call edges. -/
+def runsOf (m : Model) (o : Owner) : List RunRow :=
+  m.runs.filter (fun r => r.src == o)
 
 end Model
 

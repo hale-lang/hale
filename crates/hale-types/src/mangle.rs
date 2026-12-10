@@ -1206,6 +1206,23 @@ fn rewrite_claim_topic_refs(
             }
         }
     };
+    // F.69 (GH #2224): a `forbid builds` type path through an alias
+    // (`app::Credential`) collapses to the imported declaration's mangled
+    // name, as a literal's path does; a path with no row is left as
+    // written (a standard-library path resolves at lowering).
+    let rewrite_type = |q: &mut QualifiedName| {
+        if q.segments.len() < 2 {
+            return;
+        }
+        let segs: Vec<String> = q.segments.iter().map(|s| s.name.clone()).collect();
+        for (key, mangled) in renames {
+            if key.len() == segs.len() && key.iter().zip(segs.iter()).all(|(k, p)| k == p) {
+                let span = q.segments[0].span;
+                q.segments = vec![Ident::new(mangled.clone(), span)];
+                return;
+            }
+        }
+    };
     for e in entries {
         match &mut e.form {
             ClaimForm::OnlyEdges { grants, .. } => {
@@ -1213,6 +1230,7 @@ fn rewrite_claim_topic_refs(
                     rewrite(&mut g.topic);
                 }
             }
+            ClaimForm::ForbidBuilds { ty, .. } => rewrite_type(ty),
             ClaimForm::Require { topic, .. }
             | ClaimForm::RouteCoverage { topic, .. }
             | ClaimForm::RequireNoSilentLossTopic { topic }
@@ -1836,6 +1854,13 @@ impl<'a> Mangler<'a> {
                     | ClaimForm::RequireNoSilentLossGroup { group }
                     | ClaimForm::Cover { group, .. } => {
                         self.rewrite_group_ident(&mut group.name, bind);
+                    }
+                    // F.69 (GH #2224): the type is this seed's own
+                    // declaration when written bare, an alias's head when
+                    // qualified (GH #746) — a literal's path, exactly.
+                    ClaimForm::ForbidBuilds { group, ty, .. } => {
+                        self.rewrite_group_ident(&mut group.name, bind);
+                        self.rewrite_single_segment_path(ty);
                     }
                     ClaimForm::RequireSeparateDomains { left, right } => {
                         self.rewrite_group_ident(&mut left.name, bind);

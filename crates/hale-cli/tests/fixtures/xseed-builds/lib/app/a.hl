@@ -1,0 +1,30 @@
+// An application whose law reads what its bodies construct (F.69,
+// GH #2224). Checked alone, `HostedFetch::get` builds a `Reader` setting
+// `bearer`, so `fetch_clean` is violated at the literal. Imported, the law
+// is judged in the application's own world — its `Reader`, its group, its
+// literal — and an importer's same-named `Reader` is another type: a
+// literal of one is never a literal of the other.
+type Credential { token: String = ""; }
+type Reader { url: String; bearer: Credential = Credential { }; }
+
+locus HostedFetch {
+    params { n: Int = 0; cred: Credential = Credential { token: "k" }; }
+    fn get(url: String) -> Reader {
+        self.n = self.n + 1;
+        return Reader { url: url, bearer: self.cred };
+    }
+}
+
+group hosted_fetch = { HostedFetch };
+
+main locus App {
+    params { fetch: HostedFetch = HostedFetch { }; }
+    claims {
+        fetch_clean: forbid builds(hosted_fetch, Reader { bearer });
+    }
+}
+
+fn main() {
+    let a = App { };
+    a.fetch.get("http://127.0.0.1/x");
+}

@@ -27,7 +27,18 @@ claims: the stated members are the base's less the exclusions.
 Schema 5 (LN3, GH #2227): `Model` gains `listens`, the listeners the
 program's declarations build, each by its owner (a function or a locus)
 and whether its address is a constant in the loopback class; `Claim` gains
-`requireListens`. -/
-def packageSchema : Nat := 5
+`requireListens`.
+Schema 6 (LN3, GH #2224): `Model` gains `builds`, the construction sites
+the program's declarations hold, each by its owner, the type it builds (by
+the package's type table, `none` when unresolved), whether that type is a
+standard-library interior, and the fields it sets (by the package's
+field table) and, for a row in a locus param's default, that param;
+`locusBuilds` (each by the owner whose code builds it, with the params the
+literal supplies, transitive through the defaults a build evaluates) and
+`runs` (the hooks a build runs, and the functions an evaluated default
+calls), the steps the construction walk takes beyond the call edges; `stdTypes`, the
+types an interior can build; `Claim` gains
+`forbidBuilds`, whose certificate is a `closure` holding the roots. -/
+def packageSchema : Nat := 6
 
 end HaleCore

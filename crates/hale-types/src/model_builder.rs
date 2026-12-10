@@ -237,6 +237,10 @@ pub struct ModelInputs<'a> {
     /// surfaces and their rows projected; serve sites and hubs are the
     /// description's, not the model's, until R2 and R5 make them rows.
     pub surfaces: &'a crate::surfaces::SurfaceRows,
+    /// The typed bodies (F.69, GH #2224): the `omitted_args` column, which
+    /// function each call resolved to and which arguments it leaves, for the
+    /// argument defaults a construction site's caller evaluates.
+    pub typed_bodies: &'a crate::typed_bodies::TypedBodies,
 }
 
 /// The application model of `bundle`, over the families `inputs` holds.
@@ -2677,26 +2681,24 @@ pub fn derive_application_model_over(
             provenance: gx_prov[&(*gid, *member)],
         });
     }
+    // F.69 (GH #2227, GH #2224): the owner of a site a declaration's own
+    // code holds — the function whose body holds it, else its locus (a
+    // hook of a locus the summary never walked is its locus's too).
+    let owner_of = |o: &crate::listens::Owner| -> Option<EntityRef> {
+        match o {
+            crate::listens::Owner::Fn(n) => match fn_id.get(n) {
+                Some(f) => Some(EntityRef::Function(*f)),
+                None => n.rsplit_once("::").and_then(|(l, _)| locus_id.get(&l.to_string())).map(|l| EntityRef::LocusDecl(*l)),
+            },
+            crate::listens::Owner::Locus(n) => locus_id.get(n).map(|l| EntityRef::LocusDecl(*l)),
+        }
+    };
     // F.69 (GH #2227): the listeners the program's declarations build,
     // each charged to the function whose body holds it, else its locus.
     {
         let mut rows: Vec<hale_model::Listens> = Vec::new();
         for site in crate::listens::listen_sites(&programs, &bundle.import_renames, &bundle.snapshot) {
-            let owner = match &site.owner {
-                crate::listens::Owner::Fn(n) => match fn_id.get(n) {
-                    Some(f) => EntityRef::Function(*f),
-                    // a function no row names (a hook of a locus the
-                    // summary never walked): its locus's
-                    None => match n.rsplit_once("::").and_then(|(l, _)| locus_id.get(&l.to_string())) {
-                        Some(l) => EntityRef::LocusDecl(*l),
-                        None => continue,
-                    },
-                },
-                crate::listens::Owner::Locus(n) => match locus_id.get(n) {
-                    Some(l) => EntityRef::LocusDecl(*l),
-                    None => continue,
-                },
-            };
+            let Some(owner) = owner_of(&site.owner) else { continue };
             let pid = intern_span(&mut records, site.span);
             rows.push(hale_model::Listens {
                 owner,
@@ -2708,6 +2710,39 @@ pub fn derive_application_model_over(
         rows.sort_by(|a, b| (a.owner, a.provenance, &a.transport).cmp(&(b.owner, b.provenance, &b.transport)));
         rows.dedup_by(|a, b| a.owner == b.owner && a.provenance == b.provenance);
         r.listens = rows;
+    }
+    // F.69 (GH #2224): the construction sites the program's declarations
+    // hold — every literal and field assignment, with the type and the
+    // fields set — each charged as a listener is. Two sites at one span
+    // of one owner (a default two literals leave) are one row, their
+    // fields joined.
+    {
+        let sites = crate::builds::build_sites(&programs, &bundle.import_renames, &bundle.snapshot, Some(inputs.typed_bodies));
+        let mut rows: Vec<hale_model::Builds> = Vec::new();
+        for site in sites {
+            let Some(owner) = owner_of(&site.owner) else { continue };
+            let pid = intern_span(&mut records, site.span);
+            rows.push(hale_model::Builds { owner, ty: site.ty, fields: site.fields, how: site.how, default_of: site.default_of, provenance: pid });
+        }
+        // `default_of` is part of the key: two params whose defaults leave
+        // one record default hold its rows each, so supplying one keeps
+        // the other's. So is the type: a literal past the depth bound is a
+        // known row (the fields it sets) and an unknown one (the defaults
+        // it leaves) at one span, and both are facts.
+        rows.sort_by(|a, b| (a.owner, a.provenance, a.how, &a.default_of, &a.ty).cmp(&(b.owner, b.provenance, b.how, &b.default_of, &b.ty)));
+        rows.dedup_by(|later, first| {
+            if later.owner == first.owner && later.provenance == first.provenance && later.how == first.how && later.default_of == first.default_of && later.ty == first.ty {
+                let mut fields = std::mem::take(&mut first.fields);
+                fields.append(&mut later.fields);
+                fields.sort();
+                fields.dedup();
+                first.fields = fields;
+                true
+            } else {
+                false
+            }
+        });
+        r.builds = rows;
     }
     for (entity, sid) in &declared_in {
         r.declared_in.push(DeclaredIn {

@@ -19,7 +19,7 @@ use crate::claim_ir::{ClaimIrError, ClaimIrTable, ClaimRow};
 use crate::provenance::{Provenance, ProvenanceTable};
 use crate::relation::{
     AffinedTo, Call, DeadInterfaceCall, DeclaredIn, DeclaresPublish,
-    CostSite, GroupMember, GroupSelector, Listens, MemberOf, Owns, PhaseOf, PlacedIn,
+    Builds, CostSite, GroupMember, GroupSelector, Listens, MemberOf, Owns, PhaseOf, PlacedIn,
     Publish, Realizes, SelectorForm, Subscribe, Supervises, TopicBinding,
 };
 
@@ -179,6 +179,12 @@ pub struct Relations {
     /// a site whose address the checker cannot read is a row whose
     /// address is `Unknown`, never a hole and never left out.
     pub listens: Vec<Listens>,
+    /// F.69 (GH #2224): every site where a declaration constructs a
+    /// struct or locus value and the fields it sets, sorted by (owner,
+    /// provenance, how). Complete by construction: a literal whose type
+    /// the checker cannot resolve is a row whose type is `Unknown`, never
+    /// a hole and never left out.
+    pub builds: Vec<Builds>,
 }
 
 /// The Change-3 bridge, quarantined in one named structure: the
@@ -1128,7 +1134,7 @@ pub struct ApplicationModel {
     pub header: ModelHeader,
     /// The seventeen entity tables. A row's id is its index here.
     pub entities: Entities,
-    /// The eighteen relation tables. Read each one's grain before
+    /// The nineteen relation tables. Read each one's grain before
     /// counting.
     pub relations: Relations,
     /// Labels attached to entities — declared effect classes and
@@ -2132,6 +2138,24 @@ impl ApplicationModel {
                 });
             }
             prov("listens", i, x.provenance)?;
+        }
+        check_sorted_keys(
+            "builds",
+            r.builds.iter().map(|x| (x.owner, x.provenance, x.how, x.default_of.clone(), x.ty.clone())),
+        )?;
+        for (i, x) in r.builds.iter().enumerate() {
+            // A construction site is owned by a function or a locus
+            // declaration of this model, nothing else; its fields are a
+            // sorted set.
+            let owner_ok = matches!(x.owner, EntityRef::Function(_) | EntityRef::LocusDecl(_)) && ref_ok(&x.owner);
+            let fields_ok = x.fields.windows(2).all(|w| w[0] < w[1]);
+            if !owner_ok || !fields_ok {
+                return Err(ModelError::DanglingId {
+                    table: "builds",
+                    index: i,
+                });
+            }
+            prov("builds", i, x.provenance)?;
         }
         check_sorted_keys(
             "group_exclusions",
