@@ -1646,6 +1646,26 @@ locus Head {
                     false,
                 );
             }
+            // which issuer signs this head's people in, for a leg that has no
+            // token yet (`hale dna work login`): what the sign-in redirect
+            // says anyway, so it is answered before the session's gate, as
+            // the plain head answers it (dna/api/main.hl). Without it a leg
+            // under OIDC could not authenticate at all: the login verb reads
+            // this route, and the gate below sent it to sign in first.
+            if path == "/.well-known/hale-dna" {
+                let b = std::json::Builder { };
+                b.begin_object();
+                b.string_field("principal", "oidc");
+                b.string_field("issuer", self.auth.issuer);
+                b.string_field("client", self.auth.client);
+                b.string_field("login", "/auth/login");
+                b.end_object();
+                return std::http::Response {
+                    status: 200,
+                    content_type: "application/json",
+                    body: b.result(),
+                };
+            }
             // Signing in is for the person who started the head: the URL it
             // printed carries a launch token (0600 in its state directory),
             // which opens `/` once and sets the head's `local` cookie; only a
