@@ -8321,6 +8321,25 @@ row	App@literal1.plain	Plain	main	default
 row	~	Review	main	default
 row	~.audit	Audit	main	inherited
 
+== crates/hale-types/tests/transition_system.rs#32224135
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.a	Leaf	main	default
+row	App@literal1.m	Middle	main	default
+row	App@literal1.z	Leaf	main	default
+
+== crates/hale-types/tests/transition_system.rs#da84d275
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.p	Pinger	main	default
+row	App@literal1.s	Sink	main	default
+
+== crates/hale-types/tests/transition_system.rs#c64b4d94
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.r	Reader	main	default
+row	App@literal1.w	Worker	main	default
+
 == crates/hale-types/tests/type_alias.rs#7daa64c9
 row	Holder@main1	Holder	main	default
 

@@ -2281,6 +2281,9 @@ crates/hale-types/tests/transition_system.rs#2 9c4f860400a37448
 crates/hale-types/tests/transition_system.rs#3 b0513e2d6ae45587
 crates/hale-types/tests/transition_system.rs#4 754f031409151af6
 crates/hale-types/tests/transition_system.rs#5 2e4803400c7fb2fd
+crates/hale-types/tests/transition_system.rs#6 f7935fbbe79a73a9
+crates/hale-types/tests/transition_system.rs#7 a316c6618ebad1d0
+crates/hale-types/tests/transition_system.rs#9 df5cf28f98fce6a4
 crates/hale-types/tests/type_alias.rs#0 f21fbc665a9c2254
 crates/hale-types/tests/type_alias.rs#3 d4275fdcef4d5b13
 crates/hale-types/tests/type_alias.rs#5 d4275fdcef4d5b13
