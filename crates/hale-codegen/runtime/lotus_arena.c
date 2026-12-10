@@ -32441,7 +32441,12 @@ static int lotus_process_run_opts(
     int in_pipe[2] = { -1, -1 };
     const char *in_data = (o && o->stdin_data) ? o->stdin_data : NULL;
     size_t in_len = in_data ? o->stdin_len : 0;
-    if (in_data && pipe(in_pipe) < 0) {
+    /* Both ends close on exec (pipe2 where there is one, else the flag
+     * set at once after the pipe), so a child another call starts
+     * meanwhile cannot inherit the writer and hold this child's stdin
+     * open past our close. The intended child gets the read end
+     * through dup2 onto 0, which carries no close-on-exec flag. */
+    if (in_data && lotus_process_errpipe(in_pipe) < 0) {
         int saved = errno;
         close(out_pipe[0]); close(out_pipe[1]);
         close(err_pipe[0]); close(err_pipe[1]);
@@ -32558,11 +32563,18 @@ static int lotus_process_run_opts(
         drain_err = ENOMEM;
     }
     int out_open = 1, err_open = 1;
-    while (!drain_err && (out_open || err_open)) {
-        pfds[0].events = out_open ? POLLIN : 0;
-        pfds[1].events = err_open ? POLLIN : 0;
+    /* The loop runs while an output is open OR stdin still has bytes
+     * to send: a child may close both outputs and keep reading (a
+     * `wc -c` with its stdout shut), and the deadline bounds that wait
+     * as it bounds the outputs'. A finished stream leaves the poll set
+     * (fd -1), so its hangup cannot spin the loop. */
+    while (!drain_err && (out_open || err_open || in_pipe[1] >= 0)) {
+        pfds[0].fd = out_open ? out_pipe[0] : -1;
+        pfds[0].events = POLLIN;
+        pfds[1].fd = err_open ? err_pipe[0] : -1;
+        pfds[1].events = POLLIN;
         pfds[2].fd = in_pipe[1];
-        pfds[2].events = in_pipe[1] >= 0 ? POLLOUT : 0;
+        pfds[2].events = POLLOUT;
         int wait_ms = -1;
 #ifndef __wasm__
         if (deadline > 0) {
@@ -32575,7 +32587,7 @@ static int lotus_process_run_opts(
             wait_ms = ms > INT_MAX ? INT_MAX : (int)ms;
         }
 #endif
-        int pn = poll(pfds, in_pipe[1] >= 0 ? 3 : 2, wait_ms);
+        int pn = poll(pfds, 3, wait_ms);
         if (pn == 0) continue;
         if (pn < 0) {
             if (errno == EINTR) continue;

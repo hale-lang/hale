@@ -413,7 +413,12 @@ fn __std_process_spawn_with(
     o: std::process::SpawnOptions
 ) -> std::process::Child fallible(IoError) {
     if o.stdin != "" {
-        fail IoError { kind: "invalid", errno: 22, path: argv, detail: "spawn_with: `stdin` is run_with's; the Child carries the descriptor, write it with write_stdin and end it with close_stdin" };
+        fail IoError {
+            kind: "invalid",
+            errno: 22,
+            path: argv,
+            detail: "spawn_with: `stdin` is run_with's; the Child carries the descriptor, write it with write_stdin and end it with close_stdin",
+        };
     }
     let h = std::process::__spawn_with(
         argv,

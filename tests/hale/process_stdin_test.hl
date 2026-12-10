@@ -51,6 +51,15 @@ fn main() {
     std::test::assert_eq_int(roundtrip.code, 0, "a 256 KiB stdin is fed in full");
     std::test::assert_eq_int(len(roundtrip.stdout), len(text), "and comes back whole");
 
+    // a child that shuts both outputs and then reads: the call keeps
+    // feeding stdin after the outputs end, so the count is whole (the
+    // shell reports through its exit status; nothing else can reach us)
+    let counted = sh(
+        "exec 1>&- 2>&-; n=$(wc -c); [ \"$n\" -eq " + to_string(len(text)) + " ]",
+        std::process::SpawnOptions { stdin: text },
+    );
+    std::test::assert_eq_int(counted.code, 0, "stdin is fed in full after both outputs are closed");
+
     // a child that never reads its stdin still ends, and the rest is dropped
     let ignored = sh("exit 3", std::process::SpawnOptions { stdin: big(4096) });
     std::test::assert_eq_int(ignored.code, 3, "a child that reads nothing exits on its own");
