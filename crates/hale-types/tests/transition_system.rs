@@ -443,10 +443,12 @@ fn main() { App { }; }
     assert!(lbs.iter().any(|i| s.steps[*i].guard.iter().all(|g| g.eval(&at) >= 0)), "the second Leaf follows Middle");
 }
 
-/// Review: two defaults calling one helper run it twice, and a default a
-/// literal may supply counts toward the birth's upper bound only.
+/// Review: a locus's defaults may call a helper any number of times (two
+/// defaults, or omitted arguments of the helper's own), and a literal that
+/// supplies the param calls it never: the settle row sends without bound
+/// and never definitely, and the birth row sends nothing of it.
 #[test]
-fn a_birth_counts_each_default_call_and_none_toward_its_lower_bound() {
+fn a_settle_row_sends_without_bound_and_never_definitely() {
     let src = r#"
 type Tick { n: Int = 0; }
 topic Ticks { payload: Tick; subject: "t.ticks"; }
@@ -467,18 +469,55 @@ fn main() { App { }; }
     let e = &m.entities;
     let ping = hale_model::FunctionId(e.functions.iter().position(|f| f.display == "Pinger::ping").unwrap() as u32);
     let sink = hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == "Sink").unwrap() as u32);
-    // `ping`'s send is definite in its own body ...
     let definite: std::collections::BTreeSet<_> = m.relations.publishes.iter().map(|p| p.provenance).collect();
-    // ... and a locus whose two defaults each call it runs it twice at its
-    // birth — when neither default is supplied, which a literal decides.
-    let runs: std::collections::BTreeMap<_, _> = [(sink, vec![ping, ping])].into_iter().collect();
+    let runs: std::collections::BTreeMap<_, _> = [(sink, (vec![ping], None))].into_iter().collect();
     let rows = hale_types::transitions::derive(&m, &definite, &Default::default(), &runs);
     let settle = rows.iter().find(|t| t.trigger == Trigger::Settle && t.locus == Some(sink)).unwrap();
     let ticks: Vec<(u32, Option<u32>)> = settle.outputs.iter().map(|o| (o.lo, o.hi)).collect();
-    assert_eq!(ticks, vec![(0, Some(2))]);
-    // The birth itself sends nothing: its hook is not the defaults.
+    assert_eq!(ticks, vec![(0, None)]);
     let birth = rows.iter().find(|t| t.trigger == Trigger::Birth && t.locus == Some(sink)).unwrap();
     assert!(birth.outputs.is_empty());
+}
+
+/// Review: a default that calls through an interface reaches every
+/// conforming method, and one that evaluates a helper's omitted argument
+/// twice sends twice: both rows exist, without bound.
+#[test]
+fn a_default_s_interface_call_and_repeated_helper_are_counted() {
+    let src = r#"
+type Note { n: Int = 0; }
+topic Notes { payload: Note; subject: "i.notes"; }
+interface Sender { fn send_note() -> Int; }
+locus Pinger {
+    bus { publish Notes; }
+    fn send_note() -> Int {
+        Notes <- Note { n: 1 };
+        return 1;
+    }
+}
+fn notify() -> Int {
+    let p = Pinger { };
+    return p.send_note();
+}
+fn wrap(v: Int = notify()) -> Int { return v; }
+locus Reader {
+    bus { subscribe Notes as on_note; }
+    fn on_note(n: Note) { }
+}
+main locus App {
+    params {
+        reader: Reader = Reader { };
+        sender: Sender = Pinger { };
+        first: Int = self.sender.send_note();
+        second: Int = wrap() + wrap();
+    }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let rows = rows(&m);
+    let settle = rows.iter().find(|r| r.starts_with("the evaluation of `App`'s params")).unwrap_or_else(|| panic!("{rows:#?}"));
+    assert!(settle.contains("Notes 0..*"), "{settle}");
 }
 
 /// Review: a count past `u32`'s range is unbounded, never rounded down.

@@ -8334,6 +8334,12 @@ row	App@literal1	App	main	default
 row	App@literal1.p	Pinger	main	default
 row	App@literal1.s	Sink	main	default
 
+== crates/hale-types/tests/transition_system.rs#09406965
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.reader	Reader	main	default
+row	App@literal1.sender	Pinger	main	default
+
 == crates/hale-types/tests/transition_system.rs#c64b4d94
 root	App
 row	App@literal1	App	main	default

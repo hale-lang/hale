@@ -151,15 +151,16 @@ struct Reach {
 
 /// The transitions of `m`: one row per step (see the module doc).
 /// `definite` is the publish rows' provenance a definite send has;
-/// `writes` each function's assignments to `self`; `birth_runs` the calls
-/// a locus's evaluated defaults make, one entry per call — counted toward
-/// a birth's `hi` only, since a literal that supplies the param evaluates
-/// no default.
+/// `writes` each function's assignments to `self`; `birth_runs` what a
+/// locus's params' defaults call, and why one call cannot be followed —
+/// its settle row's sends, toward `hi` only and without bound (a literal
+/// that supplies a param evaluates no default, and a default may call a
+/// helper any number of times, through omitted arguments of its own).
 pub fn derive(
     m: &ApplicationModel,
     definite: &BTreeSet<ProvenanceId>,
     writes: &BTreeMap<FunctionId, BTreeSet<String>>,
-    birth_runs: &BTreeMap<LocusDeclId, Vec<FunctionId>>,
+    birth_runs: &BTreeMap<LocusDeclId, (Vec<FunctionId>, Option<String>)>,
 ) -> Vec<Transition> {
     let e = &m.entities;
     let r = &m.relations;
@@ -312,12 +313,13 @@ pub fn derive(
                 *lo.entry(*s).or_insert(0) += n;
             }
         }
-        // What may run (an evaluated default's call): toward `hi` only.
+        // What may run (a default's call): toward `hi` only, any number
+        // of times.
         for f in may {
             let x = reach[comp_of[f.index()]].clone();
             for (s, c) in x.sends {
                 let slot = sends.entry(s).or_insert(Some(0));
-                *slot = add(*slot, c);
+                *slot = add(*slot, if c == Some(0) { c } else { None });
             }
             spawns.extend(x.spawns);
             if let Some(w) = x.writes.get(&locus) {
@@ -391,9 +393,12 @@ pub fn derive(
         let hook = |name: &str| members.iter().copied().find(|f| e.functions[f.index()].kind == FunctionKind::Hook && phase_name(*f) == Some(name));
         // The defaults' calls run while the params settle, before a later
         // field exists; the `birth` hook runs once they are all built.
-        let defaults: Vec<FunctionId> = birth_runs.get(&lid).cloned().unwrap_or_default();
-        if !defaults.is_empty() {
-            out.push(row(Some(lid), Trigger::Settle, Vec::new(), &defaults, l.provenance));
+        if let Some((defaults, why)) = birth_runs.get(&lid) {
+            let mut settle = row(Some(lid), Trigger::Settle, Vec::new(), defaults, l.provenance);
+            if settle.unknown.is_none() {
+                settle.unknown = why.clone();
+            }
+            out.push(settle);
         }
         let birth: Vec<FunctionId> = hook("birth").into_iter().collect();
         out.push(row(Some(lid), Trigger::Birth, birth, &[], l.provenance));

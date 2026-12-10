@@ -2129,11 +2129,14 @@ fields of its locus it writes.
   field path or a literal, with no `or` disposition, that is a top-level
   statement of the body after statements that are themselves such sends
   or `let` bindings of such values — nothing before it can leave the
-  body. Any other send counts toward `hi` only, and so does every call a
-  default makes, in its locus's settling row (each call once: two
-  defaults calling one helper run it twice; a literal that supplies the
-  param evaluates no default). A count past the row's range is
-  unbounded.
+  body. Any other send counts toward `hi` only. A locus's settling row
+  reaches every callee of a call its defaults' code makes (in the
+  data-dependence graphs: an interface call by each conforming method; a
+  call the graphs cannot follow makes the row `unknown`), and its sends
+  are without bound and never definite: a default may call a helper any
+  number of times, through omitted arguments of the helper's own, and a
+  literal that supplies the param calls it never. A count past the row's
+  range is unbounded.
 - A step that reaches a function whose calls or publishes a hole hides
   (a computed subject, a call through a function value or an untyped
   receiver, an `on_failure` body, an open interface) is a row whose

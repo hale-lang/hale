@@ -4329,8 +4329,7 @@ pub fn derive_application_model_over(
     }
     // F.69 (LN4): what the transitions read off the bodies — each
     // function's definite sends (by the publish rows' provenance) and its
-    // writes to `self` — and the calls a locus's evaluated defaults make at
-    // its birth, one entry per call.
+    // writes to `self`.
     let mut definite_sends: BTreeSet<ProvenanceId> = BTreeSet::new();
     let mut fn_writes: BTreeMap<FunctionId, BTreeSet<String>> = BTreeMap::new();
     {
@@ -4372,24 +4371,30 @@ pub fn derive_application_model_over(
             }
         }
     }
-    let mut birth_runs: BTreeMap<hale_model::LocusDeclId, Vec<FunctionId>> = BTreeMap::new();
-    {
-        let fn_by_name: BTreeMap<&str, FunctionId> =
-            e.functions.iter().enumerate().map(|(i, f)| (f.name.as_str(), FunctionId(i as u32))).collect();
-        for b in &r.builds {
-            let EntityRef::LocusDecl(l) = b.owner else { continue };
-            if b.how != hale_model::BuildKind::Call {
-                continue;
+    // F.69 (LN4): what a locus's params' defaults call — every callee of a
+    // call site its own code holds in the data-dependence graphs (an
+    // interface call by each conforming method), or why one cannot be
+    // followed. How many times a default calls is not counted: a settle
+    // may make any number of the calls' sends.
+    let mut birth_runs: BTreeMap<hale_model::LocusDeclId, (Vec<FunctionId>, Option<String>)> = BTreeMap::new();
+    for c in &r.flow_calls {
+        let EntityRef::LocusDecl(l) = c.owner else { continue };
+        let entry = birth_runs.entry(l).or_default();
+        match &c.callee {
+            hale_model::FlowCallee::Function(f) => {
+                if !entry.0.contains(f) {
+                    entry.0.push(*f);
+                }
             }
-            // Every call a default makes, once per call: two defaults
-            // calling one helper run it twice.
-            if let Some(f) = b.ty.name().and_then(|n| fn_by_name.get(n)) {
-                birth_runs.entry(l).or_default().push(*f);
+            hale_model::FlowCallee::Unknown(why) => {
+                entry.1.get_or_insert_with(|| format!("a default of `{}` calls {}", e.loci[l.index()].display, why));
             }
+            hale_model::FlowCallee::Outside(_) => {}
         }
-        for v in birth_runs.values_mut() {
-            v.sort();
-        }
+    }
+    birth_runs.retain(|_, (fs, unknown)| !fs.is_empty() || unknown.is_some());
+    for (fs, _) in birth_runs.values_mut() {
+        fs.sort();
     }
 
     prov.records = records;
