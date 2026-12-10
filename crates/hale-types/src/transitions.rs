@@ -236,7 +236,7 @@ pub fn derive(
             }
         }
     }
-    let settle_spawns = settle_spawns(m, &locus_by_name);
+    let settle_spawns = settle_spawns(m, &locus_by_name, own_spawns.iter().flatten().copied().collect());
     let mut hidden: Vec<Option<String>> = hidden_defaults;
     for h in &m.holes {
         let EntityRef::Function(f) = h.at else { continue };
@@ -571,9 +571,17 @@ fn components(n: usize, sites: &[BTreeMap<u32, Vec<(FunctionId, Count)>>]) -> Ve
 /// against the tower's instances of that locus at the param's slot and
 /// below it through the fields those literals set (`Reader { inner:
 /// Pinger { } }` is `App.reader.inner`), the fewest over the locus's
-/// instances; a locus with none holds no slot, so every literal of its
-/// defaults is a spawn.
-fn settle_spawns(m: &ApplicationModel, locus_by_name: &BTreeMap<&str, LocusDeclId>) -> BTreeMap<LocusDeclId, BTreeSet<LocusDeclId>> {
+/// instances. A locus something builds outside the tower (`built`: a
+/// function's literal, or another settle's spawn) holds no slot — an
+/// instance built so has no tower children, whatever instances the tower
+/// holds — and neither does a locus the tower holds no instance of, so
+/// every literal of its defaults is a spawn. To a fixpoint: a spawn's own
+/// defaults are built outside the tower too.
+fn settle_spawns(
+    m: &ApplicationModel,
+    locus_by_name: &BTreeMap<&str, LocusDeclId>,
+    mut built: BTreeSet<LocusDeclId>,
+) -> BTreeMap<LocusDeclId, BTreeSet<LocusDeclId>> {
     let e = &m.entities;
     let r = &m.relations;
     // (locus, param) -> literals of each locus, and the fields they set.
@@ -591,10 +599,13 @@ fn settle_spawns(m: &ApplicationModel, locus_by_name: &BTreeMap<&str, LocusDeclI
     }
     let segment = |s: &str| -> String { s.split('[').next().unwrap_or(s).to_string() };
     let mut out: BTreeMap<LocusDeclId, BTreeSet<LocusDeclId>> = BTreeMap::new();
+    loop {
+    let before = built.len();
     for ((l, param), (counts, fields)) in &lits {
         let insts: Vec<&str> = e.locus_instances.iter().filter(|i| i.decl == *l).map(|i| i.path.as_str()).collect();
         for (t, n) in counts {
             let held = match param {
+                _ if built.contains(l) => 0,
                 None => 0,
                 Some(p) => insts
                     .iter()
@@ -614,8 +625,13 @@ fn settle_spawns(m: &ApplicationModel, locus_by_name: &BTreeMap<&str, LocusDeclI
             };
             if *n > held {
                 out.entry(*l).or_default().insert(*t);
+                built.insert(*t);
             }
         }
+    }
+    if built.len() == before {
+        break;
+    }
     }
     out
 }

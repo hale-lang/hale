@@ -781,29 +781,43 @@ fn main() {{ App {{ }}; }}
 }
 
 /// A locus built outside the tower holds no slot: its own defaults'
-/// locus literals are spawns too.
+/// locus literals are spawns too — whether or not the tower also holds an
+/// instance of it (review: a resident `Worker` hid a built one's `Child`).
 #[test]
 fn a_spawned_locus_s_param_children_are_spawns() {
+    for resident in ["", "params { resident: Worker = Worker { }; }"] {
     let src = r#"
 type Go { n: Int = 0; }
 topic Gos { payload: Go; subject: "s.gos"; }
 locus Child { }
 locus Worker { params { c: Child = Child { }; } }
 main locus App {
+    RESIDENT
     bus { subscribe Gos as on_go; publish Gos; }
     run() { Gos <- Go { n: 1 }; }
     fn on_go(g: Go) { let w = Worker { }; }
 }
 fn main() { App { }; }
-"#;
-    let m = model(src);
+"#
+    .replace("RESIDENT", resident);
+    let m = model(&src);
     let e = &m.entities;
     let settle = m
         .relations
         .transitions
         .iter()
         .find(|t| t.trigger == Trigger::Settle && t.locus.map(|l| e.loci[l.index()].display.clone()) == Some("Worker".into()))
-        .expect("Worker's settle row");
+        .unwrap_or_else(|| panic!("{resident}: Worker's settle row"));
     let spawns: Vec<String> = settle.spawns.iter().map(|l| e.loci[l.index()].display.clone()).collect();
-    assert_eq!(spawns, vec!["Child".to_string()]);
+    assert_eq!(spawns, vec!["Child".to_string()], "{resident}");
+    // A second Child can be born once another Worker settles.
+    let s = sys::derive(&m);
+    let child = hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == "Child").unwrap() as u32);
+    let spawned = s.index(&Var::Spawned(child)).unwrap();
+    assert!(
+        s.steps.iter().any(|st| st.effect.iter().any(|ef| ef.var == spawned && ef.hi.is_none())
+            && sys::describe_transition(&m, st.transition) == "the evaluation of `Worker`'s params"),
+        "{resident}"
+    );
+    }
 }

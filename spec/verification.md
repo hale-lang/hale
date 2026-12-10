@@ -2140,8 +2140,9 @@ fields of its locus it writes.
   defaults builds that the static tower holds no instance for (counted
   per param against the tower's instances at the param's slot and below
   it through the fields those literals set — `Reader { inner: Pinger { }
-  }` is the tower's `App.reader.inner`, and a locus with no instance in
-  the tower holds no slot); and its sends
+  }` is the tower's `App.reader.inner`; a locus something builds
+  outside the tower, and a locus with no instance in it, holds no slot,
+  since an instance built so has no tower children); and its sends
   are without bound and never definite: a default may call a helper any
   number of times, through omitted arguments of the helper's own, and a
   literal that supplies the param calls it never. A count past the row's
@@ -2223,7 +2224,7 @@ them), and time. A subscription holds what was published to it from its
 instance's birth (the lifecycle's readiness rule retains a message
 published before its instance is ready).
 
-`Sys` is derived for every model (on `dna/host`: 485 rows, 752 steps,
+`Sys` is derived for every model (on `dna/host`: 503 rows, 770 steps,
 1,993 counters, in about 15 ms; `dna/core`: 362 rows, 550 steps, 1,376
 counters, 10 ms).
 HaleCore defines it for the generated package (`HaleCore.Sys`, package

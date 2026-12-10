@@ -8365,11 +8365,6 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.reader	Reader	main	default
 
-== crates/hale-types/tests/transition_system.rs#db42d614
-root	App
-row	App@literal1	App	main	default
-dynamic	Worker	on main	in the seed
-
 == crates/hale-types/tests/type_alias.rs#7daa64c9
 row	Holder@main1	Holder	main	default
 
