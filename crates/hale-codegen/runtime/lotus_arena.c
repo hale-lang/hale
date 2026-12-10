@@ -32165,6 +32165,10 @@ typedef struct {
     int64_t rl_as;     /* RLIMIT_AS bytes */
     int64_t rl_nofile; /* RLIMIT_NOFILE descriptors */
     int64_t rl_fsize;  /* RLIMIT_FSIZE bytes */
+    /* `run_with` only: bytes written to the child's stdin, which is
+     * then closed; NULL = /dev/null, as `run` gives it (GH #2364). */
+    const char *stdin_data;
+    size_t stdin_len;
 } lotus_spawn_opts;
 
 #ifndef __wasm__
@@ -32432,6 +32436,18 @@ static int lotus_process_run_opts(
         free(argv); free(argv_buf);
         return saved;
     }
+    /* The child's stdin: a pipe the parent feeds when the options
+     * carry bytes for it (GH #2364), else /dev/null in the child. */
+    int in_pipe[2] = { -1, -1 };
+    const char *in_data = (o && o->stdin_data) ? o->stdin_data : NULL;
+    size_t in_len = in_data ? o->stdin_len : 0;
+    if (in_data && pipe(in_pipe) < 0) {
+        int saved = errno;
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        free(argv); free(argv_buf);
+        return saved;
+    }
     /* The setup-failure channel, only when there is setup to fail. */
     int setup_pipe[2] = { -1, -1 };
 #ifndef __wasm__
@@ -32439,6 +32455,7 @@ static int lotus_process_run_opts(
         int saved = errno;
         close(out_pipe[0]); close(out_pipe[1]);
         close(err_pipe[0]); close(err_pipe[1]);
+        if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
         free(argv); free(argv_buf);
         return saved;
     }
@@ -32449,6 +32466,7 @@ static int lotus_process_run_opts(
         int saved = errno;
         close(out_pipe[0]); close(out_pipe[1]);
         close(err_pipe[0]); close(err_pipe[1]);
+        if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
         if (setup_pipe[0] >= 0) { close(setup_pipe[0]); close(setup_pipe[1]); }
         free(argv); free(argv_buf);
         return saved;
@@ -32464,13 +32482,20 @@ static int lotus_process_run_opts(
         close(out_pipe[1]);
         close(err_pipe[0]);
         close(err_pipe[1]);
-        /* stdin from /dev/null so the child doesn't hang on read.
-         * Best-effort — if /dev/null can't be opened, leave stdin
-         * inherited from the parent. */
-        int devnull = open("/dev/null", O_RDONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            close(devnull);
+        if (in_pipe[0] >= 0) {
+            /* stdin is the pipe the parent feeds. */
+            if (dup2(in_pipe[0], STDIN_FILENO) < 0) _exit(127);
+            close(in_pipe[0]);
+            close(in_pipe[1]);
+        } else {
+            /* stdin from /dev/null so the child doesn't hang on read.
+             * Best-effort — if /dev/null can't be opened, leave stdin
+             * inherited from the parent. */
+            int devnull = open("/dev/null", O_RDONLY);
+            if (devnull >= 0) {
+                dup2(devnull, STDIN_FILENO);
+                close(devnull);
+            }
         }
 #ifndef __wasm__
         if (o) {
@@ -32483,15 +32508,28 @@ static int lotus_process_run_opts(
         _exit(127);
     }
 
-    /* PARENT. Close the write ends; we only read. */
+    /* PARENT. Close the write ends; we only read. The stdin pipe's
+     * read end is the child's; its write end is fed from the poll loop
+     * below, non-blocking so a write never waits on a child that is
+     * busy writing to us (SIGPIPE is ignored process-wide, so a child
+     * that closes its stdin early is EPIPE here, and the rest is
+     * dropped: the child chose not to read it). */
     close(out_pipe[1]); out_pipe[1] = -1;
     close(err_pipe[1]); err_pipe[1] = -1;
+    if (in_pipe[0] >= 0) {
+        close(in_pipe[0]); in_pipe[0] = -1;
+        int fl = fcntl(in_pipe[1], F_GETFL, 0);
+        if (fl >= 0) fcntl(in_pipe[1], F_SETFL, fl | O_NONBLOCK);
+        if (in_len == 0) { close(in_pipe[1]); in_pipe[1] = -1; }
+    }
+    size_t in_off = 0;
 #ifndef __wasm__
     if (o) {
         close(setup_pipe[1]);
         int se = lotus_process_errpipe_read(setup_pipe[0]);
         if (se) {
             close(out_pipe[0]); close(err_pipe[0]);
+            if (in_pipe[1] >= 0) close(in_pipe[1]);
             lotus_process_reap(pid);
             free(argv); free(argv_buf);
             errno = se;
@@ -32506,9 +32544,10 @@ static int lotus_process_run_opts(
      * stderr" deadlocks when the child writes >PIPE_BUF (~64KB)
      * to stderr without the parent reading. Cap each stream at
      * 16 MiB to bound parent memory against runaway children. */
-    struct pollfd pfds[2];
+    struct pollfd pfds[3];
     pfds[0].fd = out_pipe[0]; pfds[0].events = POLLIN;
     pfds[1].fd = err_pipe[0]; pfds[1].events = POLLIN;
+    pfds[2].fd = in_pipe[1];  pfds[2].events = POLLOUT;
     const size_t cap_bytes = 16 * 1024 * 1024;
     size_t out_cap = 4096, out_len = 0;
     size_t err_cap = 4096, err_len = 0;
@@ -32522,6 +32561,8 @@ static int lotus_process_run_opts(
     while (!drain_err && (out_open || err_open)) {
         pfds[0].events = out_open ? POLLIN : 0;
         pfds[1].events = err_open ? POLLIN : 0;
+        pfds[2].fd = in_pipe[1];
+        pfds[2].events = in_pipe[1] >= 0 ? POLLOUT : 0;
         int wait_ms = -1;
 #ifndef __wasm__
         if (deadline > 0) {
@@ -32534,12 +32575,20 @@ static int lotus_process_run_opts(
             wait_ms = ms > INT_MAX ? INT_MAX : (int)ms;
         }
 #endif
-        int pn = poll(pfds, 2, wait_ms);
+        int pn = poll(pfds, in_pipe[1] >= 0 ? 3 : 2, wait_ms);
         if (pn == 0) continue;
         if (pn < 0) {
             if (errno == EINTR) continue;
             drain_err = errno;
             break;
+        }
+        if (in_pipe[1] >= 0 && (pfds[2].revents & (POLLOUT | POLLHUP | POLLERR))) {
+            ssize_t w = write(in_pipe[1], in_data + in_off, in_len - in_off);
+            if (w > 0) in_off += (size_t)w;
+            int done = w > 0 ? in_off >= in_len
+                     : !(w < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK));
+            if (w <= 0 && !done) { /* retry on the next POLLOUT */ }
+            if (done) { close(in_pipe[1]); in_pipe[1] = -1; }
         }
         if (out_open && (pfds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
             if (out_len + 1 >= out_cap && out_cap < cap_bytes) {
@@ -32584,6 +32633,7 @@ static int lotus_process_run_opts(
     }
     close(out_pipe[0]); out_pipe[0] = -1;
     close(err_pipe[0]); err_pipe[0] = -1;
+    if (in_pipe[1] >= 0) { close(in_pipe[1]); in_pipe[1] = -1; }
 
     /* Reap. waitpid retries on EINTR. A child that reached its
      * deadline is stopped first, its group with it. Pipes that stay
@@ -32716,6 +32766,7 @@ int lotus_process_run_with(
     int64_t rl_as,
     int64_t rl_nofile,
     int64_t rl_fsize,
+    const char *stdin_data,
     int32_t *out_code,
     int32_t *out_signal,
     const char **out_stdout_str,
@@ -32725,8 +32776,9 @@ int lotus_process_run_with(
 #ifdef __wasm__
     (void)argv_blob; (void)cwd; (void)env_add; (void)env_unset;
     (void)clear_env; (void)timeout_ns; (void)rl_cpu; (void)rl_as;
-    (void)rl_nofile; (void)rl_fsize; (void)out_code; (void)out_signal;
-    (void)out_stdout_str; (void)out_stderr_str; (void)out_timed_out;
+    (void)rl_nofile; (void)rl_fsize; (void)stdin_data; (void)out_code;
+    (void)out_signal; (void)out_stdout_str; (void)out_stderr_str;
+    (void)out_timed_out;
     errno = EINVAL;
     return EINVAL;
 #else
@@ -32738,6 +32790,10 @@ int lotus_process_run_with(
     o.rl_as = rl_as;
     o.rl_nofile = rl_nofile;
     o.rl_fsize = rl_fsize;
+    /* An empty stdin is /dev/null, as `run` gives it: a program that
+     * sets nothing reads EOF at once. */
+    o.stdin_data = (stdin_data && stdin_data[0]) ? stdin_data : NULL;
+    o.stdin_len = o.stdin_data ? strlen(stdin_data) : 0;
     if (lotus_process_build_envp(env_add, env_unset, clear_env, &o.envp,
                                  &env_buf) < 0) {
         return errno ? errno : EINVAL;
@@ -32935,6 +32991,8 @@ int lotus_process_spawn_with(
     o.rl_as = rl_as;
     o.rl_nofile = rl_nofile;
     o.rl_fsize = rl_fsize;
+    o.stdin_data = NULL;
+    o.stdin_len = 0;
     if (lotus_process_build_envp(env_add, env_unset, clear_env, &o.envp,
                                  &env_buf) < 0) {
         return errno ? errno : EINVAL;

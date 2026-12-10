@@ -157,6 +157,14 @@ type __StdProcessSpawnOptions {
     // RLIMIT_FSIZE: bytes the child may write to one file; past it the
     // write fails (SIGXFSZ). 0 = unchanged.
     file_size: Int = 0;
+    // `run_with` only: bytes written to the child's standard input,
+    // which is then closed; "" gives the child /dev/null, as `run`
+    // does. A child that stops reading early loses the rest, and the
+    // call says nothing of it: the child's exit code is its answer.
+    // `spawn_with` refuses a non-empty `stdin` (`kind: "invalid"`): its
+    // Child carries the descriptor, written with `write_stdin` and
+    // ended with `close_stdin`.
+    stdin: String = "";
 }
 
 // Internal struct: opaque handle returned by the spawn path-call.
@@ -404,6 +412,9 @@ fn __std_process_spawn_with(
     argv: String,
     o: std::process::SpawnOptions
 ) -> std::process::Child fallible(IoError) {
+    if o.stdin != "" {
+        fail IoError { kind: "invalid", errno: 22, path: argv, detail: "spawn_with: `stdin` is run_with's; the Child carries the descriptor, write it with write_stdin and end it with close_stdin" };
+    }
     let h = std::process::__spawn_with(
         argv,
         o.cwd,
@@ -447,6 +458,7 @@ fn __std_process_run_with(
         o.address_space,
         o.open_files,
         o.file_size,
+        o.stdin,
     ) or raise;
 }
 

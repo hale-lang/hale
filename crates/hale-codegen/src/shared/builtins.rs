@@ -1281,19 +1281,25 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // of `run` / `spawn` and one more — run's i32 timed_out,
         // spawn's i64 deadline_ns.
         // declare i32 @lotus_process_run_with(ptr, ptr, ptr, ptr, i64 ×6,
-        //                                     ptr ×5)
+        //                                     ptr stdin, ptr ×5)
         // declare i32 @lotus_process_spawn_with(ptr, ptr, ptr, ptr, i64 ×6,
         //                                       ptr ×5)
+        // `run_with` alone takes the bytes for the child's stdin (GH
+        // #2364): a `spawn_with` handle carries the fd instead.
         let i64_opt = self.context.i64_type();
         let mut with_params: Vec<inkwell::types::BasicMetadataTypeEnum> =
             vec![ptr_t.into(), ptr_t.into(), ptr_t.into(), ptr_t.into()];
         let i64_meta: inkwell::types::BasicMetadataTypeEnum = i64_opt.into();
         let ptr_meta: inkwell::types::BasicMetadataTypeEnum = ptr_t.into();
         with_params.extend(std::iter::repeat(i64_meta).take(6));
+        let mut run_with_params = with_params.clone();
+        run_with_params.push(ptr_meta);
+        run_with_params.extend(std::iter::repeat(ptr_meta).take(5));
         with_params.extend(std::iter::repeat(ptr_meta).take(5));
+        let process_run_with_ty = i32_t.fn_type(&run_with_params, false);
         let process_with_ty = i32_t.fn_type(&with_params, false);
         self.module
-            .add_function("lotus_process_run_with", process_with_ty, None);
+            .add_function("lotus_process_run_with", process_run_with_ty, None);
         self.module
             .add_function("lotus_process_spawn_with", process_with_ty, None);
         // declare i32 @lotus_process_wait_deadline(i32 pid, i64 deadline_ns,

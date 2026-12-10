@@ -1096,7 +1096,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         with_opts: bool,
     ) -> Result<FallibleCallResult<'ctx>, CodegenError> {
         let (surface, want) = if with_opts {
-            ("std::process::run_with", 10)
+            // argv, the nine SpawnOptions fields, and the stdin bytes
+            // (GH #2364).
+            ("std::process::run_with", 11)
         } else {
             ("std::process::run", 1)
         };
@@ -1437,7 +1439,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         for (i, a) in args.iter().enumerate() {
             let (v, ty) = self.lower_expr(a, scope)?;
             match i {
-                0..=2 => {
+                // cwd, env, unset_env; and `run_with`'s stdin at 9.
+                0..=2 | 9 => {
                     if !matches!(ty, CodegenTy::String | CodegenTy::StringView) {
                         return Err(CodegenError::Unsupported(format!(
                             "{}: option {} must be String, got {}",

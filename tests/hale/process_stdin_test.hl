@@ -1,0 +1,73 @@
+// GH #2364: `SpawnOptions.stdin` feeds a child's standard input from
+// `run_with`. Before it, a multi-line body (a commit message) went through
+// a temporary file written and unlinked around the call, since argv is
+// newline-separated and capped.
+
+fn sh(script: String, o: std::process::SpawnOptions) -> std::process::ProcessOutput {
+    return std::process::run_with("/bin/sh\n-c\n" + script, o) or std::process::ProcessOutput {
+        code: 99,
+        signal: 0,
+        stdout: "",
+        stderr: "run_with failed",
+    };
+}
+
+fn big(n: Int) -> String {
+    // appending is linear since v0.33.0 (#1960)
+    let mut out = "";
+    let mut i = 0;
+    while i < n {
+        out = out + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n";
+        i = i + 1;
+    }
+    return out;
+}
+
+fn try_spawn(o: std::process::SpawnOptions) -> String fallible(IoError) {
+    let c = std::process::spawn_with("cat", o) or raise;
+    std::process::close_stdin(c);
+    std::process::wait(c) or 0;
+    return "spawned";
+}
+
+fn main() {
+    // the bytes arrive, newlines included, and stdin ends after them
+    let echoed = sh("cat", std::process::SpawnOptions { stdin: "first line\nsecond line\n" });
+    std::test::assert_eq_int(echoed.code, 0, "cat exits");
+    std::test::assert_eq_str(
+        echoed.stdout,
+        "first line\nsecond line\n",
+        "cat gives back what it was fed",
+    );
+
+    // an empty stdin is /dev/null, as `run` gives it: the child sees EOF
+    let none = sh("cat; echo end", std::process::SpawnOptions { });
+    std::test::assert_eq_str(none.stdout, "end\n", "an empty stdin reads EOF at once");
+
+    // more than a pipe buffer, with the child writing as it reads: the
+    // call feeds stdin and drains stdout together, so neither side waits
+    let text = big(4096);
+    let roundtrip = sh("cat", std::process::SpawnOptions { stdin: text });
+    std::test::assert_eq_int(roundtrip.code, 0, "a 256 KiB stdin is fed in full");
+    std::test::assert_eq_int(len(roundtrip.stdout), len(text), "and comes back whole");
+
+    // a child that never reads its stdin still ends, and the rest is dropped
+    let ignored = sh("exit 3", std::process::SpawnOptions { stdin: big(4096) });
+    std::test::assert_eq_int(ignored.code, 3, "a child that reads nothing exits on its own");
+
+    // the other options still apply alongside
+    let where = sh("cat; pwd", std::process::SpawnOptions { cwd: "/", stdin: "x\n" });
+    std::test::assert_eq_str(where.stdout, "x\n/\n", "stdin and cwd together");
+
+    // spawn_with refuses it: the Child carries the descriptor
+    std::test::assert_eq_str(
+        try_spawn(std::process::SpawnOptions { stdin: "x" }) or err.kind,
+        "invalid",
+        "spawn_with refuses a non-empty stdin as invalid",
+    );
+    std::test::assert_eq_str(
+        try_spawn(std::process::SpawnOptions { }) or err.kind,
+        "spawned",
+        "and an empty one spawns as before",
+    );
+}
