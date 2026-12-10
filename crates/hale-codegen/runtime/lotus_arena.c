@@ -32107,12 +32107,24 @@ const char *lotus_process_enoent_hint_label(
  * a reader that exited gets EPIPE on every write and spins forever,
  * and every filter a program spawns behaves unlike it does under a
  * shell. The child puts SIGPIPE back to the default with the others. */
+#ifndef __wasm__
+/* GH #2364 (review): every fork the runtime performs and every pipe it
+ * creates to hand a child hold this lock, so a descriptor is never
+ * copied by a fork between its creation and its close-on-exec flag (a
+ * writer so copied would hold the intended child's stdin open until the
+ * unrelated child exits). Linux creates the pipe with the flag in one
+ * call; the lock covers the platforms that cannot. */
+static pthread_mutex_t g_lotus_fork_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
 static pid_t lotus_process_fork(void) {
 #ifndef __wasm__
     sigset_t all, old;
     sigfillset(&all);
     pthread_sigmask(SIG_SETMASK, &all, &old);
+    pthread_mutex_lock(&g_lotus_fork_lock);
     pid_t pid = fork();
+    if (pid != 0) pthread_mutex_unlock(&g_lotus_fork_lock);
     if (pid == 0) {
         struct sigaction dfl;
         memset(&dfl, 0, sizeof(dfl));
@@ -32308,9 +32320,22 @@ static int lotus_process_child_setup(const lotus_spawn_opts *o) {
  * parent's read sees EOF the moment the exec succeeds (or the child
  * exits). Returns 0 or -1 with errno. */
 static int lotus_process_errpipe(int fds[2]) {
-    if (pipe(fds) < 0) return -1;
+#if defined(__linux__) && defined(_GNU_SOURCE)
+    if (pipe2(fds, O_CLOEXEC) == 0) return 0;
+    if (errno != ENOSYS) return -1;
+#endif
+    /* no atomic form: no fork of ours may run between the pipe and
+     * its flags (g_lotus_fork_lock) */
+    pthread_mutex_lock(&g_lotus_fork_lock);
+    if (pipe(fds) < 0) {
+        int saved = errno;
+        pthread_mutex_unlock(&g_lotus_fork_lock);
+        errno = saved;
+        return -1;
+    }
     fcntl(fds[0], F_SETFD, FD_CLOEXEC);
     fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    pthread_mutex_unlock(&g_lotus_fork_lock);
     return 0;
 }
 
@@ -32446,7 +32471,12 @@ static int lotus_process_run_opts(
      * meanwhile cannot inherit the writer and hold this child's stdin
      * open past our close. The intended child gets the read end
      * through dup2 onto 0, which carries no close-on-exec flag. */
-    if (in_data && lotus_process_errpipe(in_pipe) < 0) {
+#ifndef __wasm__
+    int in_pipe_rc = in_data ? lotus_process_errpipe(in_pipe) : 0;
+#else
+    int in_pipe_rc = in_data ? pipe(in_pipe) : 0;
+#endif
+    if (in_pipe_rc < 0) {
         int saved = errno;
         close(out_pipe[0]); close(out_pipe[1]);
         close(err_pipe[0]); close(err_pipe[1]);
