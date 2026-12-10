@@ -136,3 +136,35 @@ fn a_receiver_the_check_did_not_type_stays_opaque() {
         assert!(opaque.contains(want), "{want} is opaque without the check's answer: {opaque:?}");
     }
 }
+
+/// GH #2361: a quantity's dialect conversions, `x.in(u)` and `x.split(u)`,
+/// are no calls the walk could follow (the checker types them, lowering
+/// emits them inline), so a fn that uses one is no untyped-receiver hole:
+/// a claim over it certifies. Before, "calls `split` on a receiver the
+/// compiler cannot type" refused the claim, and the remedy it named
+/// (bind the receiver to a typed local) was already the program's shape.
+#[test]
+fn a_quantity_conversion_method_is_no_untyped_receiver() {
+    let src = r#"
+fn minutes_of(d: Duration) -> Int {
+    let (mins, rest) = d.split(1min);
+    let as_seconds = rest.in(1s);
+    return mins + as_seconds;
+}
+
+group e = { minutes_of };
+
+main locus App {
+    claims {
+        e_holds_no_secret: forbid reaches(e, effects(secret_use));
+    }
+}
+
+fn main() { App { }; }
+"#;
+    let ds = diags(src);
+    assert!(
+        !ds.iter().any(|d| d.contains("cannot be certified")),
+        "a quantity's split/in must not hole the walk: {ds:?}"
+    );
+}

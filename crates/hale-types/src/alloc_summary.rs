@@ -8189,6 +8189,18 @@ impl<'a> Walker<'a> {
                 {
                     receiver_present = false;
                 }
+                // GH #2361: a quantity's `x.in(u)` and `x.split(u)` (GH
+                // #1076 U3) are the dialect's conversions, lowered inline
+                // the same way: when no locus declares a method of that
+                // name the one-argument call can be nothing else (the
+                // checker types it), so the walk has no edge to follow and
+                // the receiver is no unknown.
+                if matches!(name.name.as_str(), "in" | "split")
+                    && args.len() == 1
+                    && !self.known.keys().any(|(_, m)| m == name.name.as_str())
+                {
+                    receiver_present = false;
+                }
                 // `self.m()` — the enclosing locus is the receiver type.
                 let owner = if matches!(receiver.as_ref(), Expr::KwSelf(_)) {
                     self.enclosing_locus.clone()
