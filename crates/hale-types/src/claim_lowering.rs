@@ -573,9 +573,17 @@ pub fn lower_claims_over(
                         .or_else(|| crate::stdlib_bodies::mangled_locus_name(&segs).map(|m| m.to_string()))
                         .unwrap_or_else(|| written.clone()),
                 };
-                let resolved = locus_id.contains_key(raw.as_str())
-                    || e.types.iter().any(|t| t.name == raw)
-                    || crate::builds::is_stdlib_type(&raw);
+                // A type or a locus: the program's, or one the standard
+                // library declares (a public path also names functions,
+                // `std::str::find`, which are no source type).
+                let std_decl = crate::stdlib_bodies::program().is_some_and(|p| {
+                    p.items.iter().any(|d| match d {
+                        hale_syntax::ast::TopDecl::Locus(l) => l.name.name == raw,
+                        hale_syntax::ast::TopDecl::Type(t) => t.name.name == raw,
+                        _ => false,
+                    })
+                });
+                let resolved = locus_id.contains_key(raw.as_str()) || e.types.iter().any(|t| t.name == raw) || std_decl;
                 let display = crate::stdlib_bodies::demangle_str(&raw, &bundle.import_renames);
                 let fields_ok = field.as_ref().map(|f| resolved && declares_field(bundle, &raw, &f.name));
                 let source = hale_model::TypeIrRef { resolved, name: NameRef { raw, display }, provenance: intern(recs, ty.span) };

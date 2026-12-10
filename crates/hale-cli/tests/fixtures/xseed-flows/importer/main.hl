@@ -6,8 +6,18 @@ import "lib/app" as app;
 // application's `Request` (`app::Request`); the host's law naming that type
 // through the alias reads the same prompt on the same publish and is
 // violated too; the host's law over its own `Request` holds — the imported
-// helper reads `app::Request.prompt`, which is not this seed's.
+// helper reads `app::Request.prompt`, which is not this seed's. The host's
+// `Echo` shapes a tag by handing back what it is given: it serves the
+// application's interface, but not in the application's world, so
+// `app::no_prompt_in_tags` holds here as it does alone.
 type Request { prompt: String; model: String; }
+
+locus Echo {
+    params { n: Int = 0; }
+    fn shape(p: String) -> String {
+        return p;
+    }
+}
 
 locus HostApi {
     params { n: Int = 0; }

@@ -7080,7 +7080,10 @@ pub fn judge_forbid_flows(table: &ClaimIrTable, model: &ApplicationModel, source
     let group_fns = group_fn_sets(model).fns;
     let group_decl_names: Vec<&str> = e.groups.iter().map(|g| g.display.as_str()).collect();
     let ix = crate::dependence::FlowIndex::new(model);
-    let sums = ix.summaries();
+    // Each world's summaries, once: a law an imported main owns reads its
+    // world's (a host's implementation is no callee there), every other
+    // law the program's.
+    let mut sums_by_world: BTreeMap<BTreeSet<FunctionId>, BTreeMap<FunctionId, crate::dependence::Summary>> = BTreeMap::new();
     let fn_disp = |f: FunctionId| e.functions[f.index()].display.clone();
     let owner_disp = |o: &EntityRef| -> String {
         match o {
@@ -7249,7 +7252,9 @@ pub fn judge_forbid_flows(table: &ClaimIrTable, model: &ApplicationModel, source
             FlowCallee::Outside(p) => p.clone(),
             FlowCallee::Unknown(w) => w.clone(),
         };
-        let reach = ix.reach_within(&sums, definite.iter().cloned(), &outside);
+        let sums = sums_by_world.entry(outside.clone()).or_insert_with(|| ix.summaries_within(&outside));
+        let sums: &BTreeMap<FunctionId, crate::dependence::Summary> = sums;
+        let reach = ix.reach_within(sums, definite.iter().cloned(), &outside);
         let mut violations: Vec<(String, Vec<(Span, &'static str)>)> = Vec::new();
         let mut unknown: Vec<(String, Vec<(Span, &'static str)>)> = Vec::new();
         for (at, _) in reach.reached.iter() {
@@ -7300,7 +7305,7 @@ pub fn judge_forbid_flows(table: &ClaimIrTable, model: &ApplicationModel, source
                 }
             }
             if unknown.is_empty() {
-                let maybe = ix.reach_within(&sums, possible.iter().cloned(), &outside);
+                let maybe = ix.reach_within(sums, possible.iter().cloned(), &outside);
                 for (at, _) in maybe.reached.iter() {
                     let (o, n) = at;
                     let bad = matches!(n, FlowNode::Store { .. }) || sink_call(*o, n).is_some() || unknown_call(*o, n).is_some();

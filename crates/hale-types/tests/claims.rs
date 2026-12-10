@@ -3041,8 +3041,14 @@ fn the_flows_form_names_what_it_expects() {
         ("x: forbid flows(Request.promt, args(stream_publish));", "`Request` has no field `promt`"),
         ("x: forbid flows(Request.prompt, args(streams));", "names group `streams`, which is never declared"),
         ("x: forbid flows(Request, args(std::nope::*));", "std::nope"),
+        // A public path names functions too; a function is no source type
+        // (review of #2352).
+        ("x: forbid flows(std::str::find, args(stream_publish));", "names type `std::str::find`, which is never declared"),
     ] {
         let ds = diags(&flows_prog("stream_publish(\"tickets\", ticket_json(t));", "", law));
         assert!(ds.iter().any(|m| m.contains(want)), "{law}: {ds:#?}");
     }
+    // A standard-library type resolves.
+    let ds = diags(&flows_prog("stream_publish(\"tickets\", ticket_json(t));", "", "x: forbid flows(std::secret::Credential, args(stream_publish));"));
+    assert!(!ds.iter().any(|m| m.contains("claim `x`")), "{ds:#?}");
 }

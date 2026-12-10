@@ -328,3 +328,18 @@ fn an_imported_flows_law_row_displays_the_type_as_written() {
     let nodes = v["flows"]["nodes"].as_array().expect("the flows section");
     assert!(nodes.iter().any(|n| n["owner"] == "app::header_of" && n["field"] == "prompt"), "the imported helper's read is stated");
 }
+
+/// A law an imported main owns is judged with its own world's summaries
+/// (review of #2352): the application's tag shaper returns a constant, so
+/// `no_prompt_in_tags` holds alone; the importer's `Echo` hands back what it
+/// is given and conforms to the application's interface, but it is no
+/// implementation in the application's world, so the imported law holds
+/// too — a summary computed over the whole program made `tag_of` return
+/// its argument through `Echo` and the imported law violated.
+#[test]
+fn an_imported_flows_law_keeps_its_world_s_implementations() {
+    let alone = check_flows("lib/app");
+    assert!(!alone.contains("no_prompt_in_tags"), "the application's law holds alone:\n{alone}");
+    let imported = check_flows("importer");
+    assert!(!imported.contains("no_prompt_in_tags"), "and imported, over its own world's shaper:\n{imported}");
+}
