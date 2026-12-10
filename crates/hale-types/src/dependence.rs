@@ -186,60 +186,91 @@ impl<'a> World<'a> {
         }
     }
 
-    /// The named types a named type holds: itself, a monomorph's
-    /// arguments, a record's field types, an enum's payloads, an alias's
-    /// target, transitively; a locus holds itself alone. `None` when one of
-    /// them is untyped.
+    /// The named types a named type holds: itself, and every named type
+    /// its definition names — a record's field types, an enum's payloads,
+    /// an alias's target, a specialization's fields and payloads as its
+    /// template is with its parameters bound — transitively, to the closure
+    /// (a recursive record holds what each of its members does, whichever
+    /// is asked first). A locus, a specialization of a generic one too, is
+    /// a handle on its state and holds itself alone: its params are read
+    /// out of it one by one, each read typed as it is, and its type
+    /// arguments are no data of it. `None` when a part of one is untyped.
     fn holds_of(&self, n: &str) -> Option<BTreeSet<String>> {
         if let Some(done) = self.holds.borrow().get(n) {
             return done.clone();
         }
-        // A cycle through `n` is the set being built: seed it.
-        self.holds.borrow_mut().insert(n.to_string(), Some(BTreeSet::from([n.to_string()])));
-        let mut out = BTreeSet::from([n.to_string()]);
+        let mut seen: BTreeSet<String> = BTreeSet::from([n.to_string()]);
+        let mut work: Vec<String> = vec![n.to_string()];
         let mut ok = true;
+        while let Some(x) = work.pop() {
+            match self.names_of(&x) {
+                Some(ds) => {
+                    for d in ds {
+                        if seen.insert(d.clone()) {
+                            work.push(d);
+                        }
+                    }
+                }
+                None => ok = false,
+            }
+        }
+        // Every type reached is cached only for the root it was asked
+        // for: a member of a cycle asks its own closure, never a partial
+        // one an outer walk was in the middle of.
+        let res = if ok { Some(seen) } else { None };
+        self.holds.borrow_mut().insert(n.to_string(), res.clone());
+        res
+    }
+
+    /// The named types a named type's own definition names, one level:
+    /// `None` when a part of it is untyped.
+    fn names_of(&self, n: &str) -> Option<BTreeSet<String>> {
         let mono = self.typed.monomorphs().named(n);
-        // A locus — a specialization of a generic one too — is a handle on
-        // its state and holds itself alone: its type arguments are no data
-        // of it (`Cache<Credential, String>` holding only a capacity holds
-        // no credential), and its params are read out of it one by one.
         if mono.is_some_and(|m| matches!(m.kind, crate::typed_bodies::TemplateKind::Locus)) || matches!(self.top.lookup(n), Some(TopSymbol::Locus(_))) {
-            return Some(out);
+            return Some(BTreeSet::new());
+        }
+        let mut out = BTreeSet::new();
+        let mut ok = true;
+        if let Some(shape) = self.typed.mono_shapes().get(n) {
+            match shape {
+                crate::typed_bodies::MonoShape::Struct(tys) => {
+                    for t in tys {
+                        ok &= names_in(t, &mut out);
+                    }
+                }
+                crate::typed_bodies::MonoShape::Enum(vs) => {
+                    for t in vs.iter().flatten() {
+                        ok &= names_in(t, &mut out);
+                    }
+                }
+                crate::typed_bodies::MonoShape::Locus { .. } => {}
+            }
+            return ok.then_some(out);
         }
         if let Some(m) = mono {
+            // A specialization with no stated shape: its arguments.
             for a in &m.args {
-                ok &= self.collect(a, &mut out);
+                ok &= names_in(a, &mut out);
             }
         }
         match self.top.lookup(n) {
             Some(TopSymbol::Type(ti)) => match &ti.kind {
                 TypeKind::Struct(fields) => {
                     for f in fields {
-                        ok &= self.collect(&f.ty, &mut out);
+                        ok &= names_in(&f.ty, &mut out);
                     }
                 }
                 TypeKind::Enum(vs) => {
-                    for v in vs {
-                        for t in &v.fields {
-                            ok &= self.collect(t, &mut out);
-                        }
+                    for t in vs.iter().flat_map(|v| v.fields.iter()) {
+                        ok &= names_in(t, &mut out);
                     }
                 }
-                TypeKind::Alias(t) => ok &= self.collect(t, &mut out),
+                TypeKind::Alias(t) => ok &= names_in(t, &mut out),
                 TypeKind::Scalar(_) => {}
             },
-            // A locus is a handle on its state, which is read out of it
-            // param by param, each read typed as it is (and a value written
-            // into a param is a store the walk stops at): a handle holds
-            // itself, never its params' types. A locus holding a credential
-            // beside its logger does not make the logger read a value of the
-            // credential; the credential's own read is one.
-            Some(TopSymbol::Locus(_)) => {}
             _ => {}
         }
-        let res = if ok { Some(out) } else { None };
-        self.holds.borrow_mut().insert(n.to_string(), res.clone());
-        res
+        ok.then_some(out)
     }
 
     /// A raw name as its author spells it.
@@ -990,6 +1021,25 @@ impl<'a, 'w> Body<'a, 'w> {
             Owner::Fn(f) => f.rsplit_once("::").map(|(l, _)| l.to_string()),
             Owner::Locus(l) => Some(l.clone()),
         }
+    }
+}
+
+/// The named types a type mentions at its own level — a tuple's, an
+/// array's or a fallible's parts, never a named type's definition — into
+/// `out`; `false` when a part is untyped.
+fn names_in(t: &Ty, out: &mut BTreeSet<String>) -> bool {
+    match t {
+        Ty::Prim(_) | Ty::Unit | Ty::Function { .. } => true,
+        Ty::Unknown => false,
+        Ty::Named(n) => {
+            out.insert(n.clone());
+            true
+        }
+        Ty::Projection(_, inner) => names_in(inner, out),
+        Ty::Array(e, _) | Ty::Bounded(e, _) => names_in(e, out),
+        Ty::Tuple(ts) => ts.iter().fold(true, |ok, t| names_in(t, out) && ok),
+        Ty::Cell { elem, .. } => names_in(elem, out),
+        Ty::Fallible { success, payload } => names_in(success, out) & names_in(payload, out),
     }
 }
 

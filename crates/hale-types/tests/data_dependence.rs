@@ -514,3 +514,57 @@ fn a_generic_locus_s_type_arguments_are_no_data_of_it() {
     let reach = reach_from(&m, values_of(&m, "Credential"));
     assert!(sink_args(&m, &reach, "stream_publish").is_empty(), "the capacity is no value of a credential");
 }
+
+/// The types a node's parameter holds, by function name.
+fn param_holds(m: &ApplicationModel, f: &str) -> Vec<String> {
+    let owner = function(m, f);
+    match &m.relations.flow_nodes.iter().find(|n| n.owner == owner && n.node == FlowNode::Param(0)).expect("a parameter").ty {
+        Some(FlowType::Typed(ts)) => ts.clone(),
+        other => panic!("{f}'s parameter is {other:?}"),
+    }
+}
+
+/// A specialization of a generic record holds its fields as its template
+/// is with its parameters bound (review of #2351): a `Packet<Int>` holds
+/// the `Stamp` its template names outright.
+#[test]
+fn a_specialized_record_holds_its_template_s_fields() {
+    let m = model(&program(
+        "stream_publish(\"s\", req.model);",
+        "type Stamp { at: Int; }
+         type Packet<T> { body: T; stamp: Stamp; }
+         fn forward(p: Packet<Int>) { println(to_string(p.body)); }",
+    ));
+    let holds = param_holds(&m, "forward");
+    assert!(holds.iter().any(|t| t == "Stamp"), "{holds:?}");
+}
+
+/// A recursive record holds what each of its members holds, whichever is
+/// asked first (review of #2351): `Chain` and `Link` both hold the `Label`
+/// a chain carries, in either order.
+#[test]
+fn a_recursive_record_holds_the_closure_in_either_order() {
+    for order in [["chain", "link"], ["link", "chain"]] {
+        let fns: Vec<String> = order
+            .iter()
+            .map(|f| match *f {
+                "chain" => "fn a_chain(c: Chain) { println(c.label.text); }".to_string(),
+                _ => "fn a_link(l: Link) { println(\"l\"); }".to_string(),
+            })
+            .collect();
+        let m = model(&program(
+            "stream_publish(\"s\", req.model);",
+            &format!(
+                "type Label {{ text: String; }}
+                 type Link = enum {{ End, Next(Chain) }};
+                 type Chain {{ label: Label; next: Link = Link::End; }}
+                 {}",
+                fns.join("\n")
+            ),
+        ));
+        for f in ["a_chain", "a_link"] {
+            let holds = param_holds(&m, f);
+            assert!(holds.iter().any(|t| t == "Label"), "{order:?}: {f} holds {holds:?}");
+        }
+    }
+}
