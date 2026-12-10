@@ -4370,18 +4370,21 @@ pub fn derive_application_model_over(
                 }
             }
         }
+        // A span placed in a source unit, or one no unit owns (a program
+        // checked without its sources), keyed as interned.
+        let key = |p: ProvenanceId| match records.get(p.index()) {
+            Some(hale_model::Provenance::Source { source, span }) => Some((source.0 as i64, span.0, span.1)),
+            Some(hale_model::Provenance::ForeignSpan { span }) => Some((-1, span.0, span.1)),
+            _ => None,
+        };
         for p in &r.publishes {
-            if let Some(hale_model::Provenance::Source { source, span }) = records.get(p.provenance.index()) {
-                if definite_keys.contains(&(source.0 as i64, span.0, span.1)) {
-                    definite_sends.insert(p.provenance);
-                }
+            if key(p.provenance).is_some_and(|k| definite_keys.contains(&k)) {
+                definite_sends.insert(p.provenance);
             }
         }
         for b in &r.builds {
-            if let Some(hale_model::Provenance::Source { source, span }) = records.get(b.provenance.index()) {
-                if once_keys.contains(&(source.0 as i64, span.0, span.1)) {
-                    once_builds.insert(b.provenance);
-                }
+            if key(b.provenance).is_some_and(|k| once_keys.contains(&k)) {
+                once_builds.insert(b.provenance);
             }
         }
     }

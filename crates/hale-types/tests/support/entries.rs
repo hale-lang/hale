@@ -341,7 +341,7 @@ pub fn model_of(snap: &Snapshot, sources: &[SourceFile]) -> ApplicationModel {
     hale_types::model_builder::derive_application_model_over(&view, &inputs)
 }
 
-fn from_program(program: Program, import_renames: Vec<(Vec<String>, String)>, config: Config) -> Snapshot {
+pub fn from_program(program: Program, import_renames: Vec<(Vec<String>, String)>, config: Config) -> Snapshot {
     // The hot-path advisory on (GH #1948): every check these helpers
     // stand in for predates its default going off, and its tests read
     // its warnings. `load_files` keeps the caller's config, for a test

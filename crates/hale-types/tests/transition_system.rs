@@ -858,3 +858,31 @@ fn main() {
     let main = one.relations.transitions.iter().find(|t| t.trigger == Trigger::Main).unwrap();
     assert!(main.spawns.is_empty());
 }
+
+/// Review (round 9, found in the claims harness): a program checked
+/// without its sources has unplaced spans; a root literal there is still
+/// the tower's birth, and a definite send still definite.
+#[test]
+fn a_program_checked_without_its_sources_keeps_its_root_birth_and_definite_sends() {
+    let src = r#"
+type Note { n: Int = 0; }
+topic Notes { payload: Note; subject: "u.notes"; }
+locus Reader {
+    bus { subscribe Notes as on_note; }
+    fn on_note(n: Note) { }
+}
+main locus App {
+    params { reader: Reader = Reader { }; note: Note = Note { n: 1 }; }
+    bus { publish Notes; }
+    birth() { Notes <- self.note; }
+}
+fn main() { App { }; }
+"#;
+    let program = hale_syntax::parse_source(src).expect("parse");
+    let snap = entries::from_program(program, Vec::new(), hale_frontend::snapshot::Config::check(true, false));
+    let m = entries::model_of(&snap, &[]);
+    let main = m.relations.transitions.iter().find(|t| t.trigger == Trigger::Main).expect("main's row");
+    assert!(main.spawns.is_empty(), "{main:?}");
+    let birth = m.relations.transitions.iter().find(|t| t.trigger == Trigger::Birth && t.locus.map(|l| m.entities.loci[l.index()].display.as_str()) == Some("App")).unwrap();
+    assert_eq!(birth.outputs.iter().map(|o| (o.lo, o.hi)).collect::<Vec<_>>(), vec![(1, Some(1))]);
+}
