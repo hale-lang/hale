@@ -35234,26 +35234,35 @@ const char *lotus_fs_mktemp(const char *prefix, const char *suffix) {
      * directory is resolved here, once, into the template. */
     char cwd[4096];
     const char *dir = "";
-    size_t dlen = 0;
+    size_t dlen = 0;   /* the directory's bytes, without a separator */
+    size_t sep = 0;    /* 1 when a `/` goes between it and the prefix */
+#ifndef __wasm__
+    /* (a wasm32 build has no getcwd: the prefix is kept as given) */
     if (prefix[0] != '/') {
         if (!getcwd(cwd, sizeof cwd)) return NULL; /* errno from getcwd */
         dir = cwd;
         dlen = strlen(cwd);
-        if (dlen == 0 || cwd[dlen - 1] != '/') { cwd[dlen++] = '/'; cwd[dlen] = '\0'; }
+        /* the separator is written into the template, never into
+         * `cwd`: getcwd may have filled that buffer to its last byte */
+        sep = (dlen == 0 || cwd[dlen - 1] != '/') ? 1 : 0;
     }
+#else
+    (void)cwd;
+#endif
     size_t plen = strlen(prefix);
     size_t slen = strlen(suffix);
-    /* dir + prefix + "XXXXXX" + suffix + NUL */
-    size_t total = dlen + plen + 6 + slen + 1;
+    /* dir + "/" + prefix + "XXXXXX" + suffix + NUL */
+    size_t total = dlen + sep + plen + 6 + slen + 1;
     char *tmpl = (char *)malloc(total);
     if (!tmpl) {
         errno = ENOMEM;
         return NULL;
     }
     memcpy(tmpl, dir, dlen);
-    memcpy(tmpl + dlen, prefix, plen);
-    memcpy(tmpl + dlen + plen, "XXXXXX", 6);
-    memcpy(tmpl + dlen + plen + 6, suffix, slen);
+    if (sep) tmpl[dlen] = '/';
+    memcpy(tmpl + dlen + sep, prefix, plen);
+    memcpy(tmpl + dlen + sep + plen, "XXXXXX", 6);
+    memcpy(tmpl + dlen + sep + plen + 6, suffix, slen);
     tmpl[total - 1] = '\0';
     int fd = mkstemps(tmpl, (int)slen);
     if (fd < 0) {
