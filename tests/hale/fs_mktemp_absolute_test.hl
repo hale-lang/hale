@@ -1,0 +1,25 @@
+// GH #2362: `mktemp` answers an absolute path. A relative prefix names a
+// file under the current directory, and the path came back as written,
+// `prefix…suffix` with no directory, so a child run with another cwd wrote
+// somewhere else than the parent read.
+main locus App {
+    run() {
+        let p = std::io::fs::mktemp("hale-mktemp-", ".txt") or "";
+        std::test::assert(len(p) > 0, "a temp file was made");
+        std::test::assert(std::str::starts_with(p, "/"), "its path is absolute: " + p);
+        std::test::assert(
+            std::str::contains(p, "/hale-mktemp-"),
+            "under a directory, the prefix as given: " + p,
+        );
+        std::test::assert(std::str::ends_with(p, ".txt"), "the suffix as given: " + p);
+        std::test::assert(std::io::fs::file_exists(p), "and the file is there");
+        std::io::fs::unlink(p) or discard;
+        let abs = std::io::fs::mktemp("/tmp/hale-mktemp-abs-", ".txt") or "";
+        std::test::assert(
+            std::str::starts_with(abs, "/tmp/hale-mktemp-abs-"),
+            "an absolute prefix is kept as written: " + abs,
+        );
+        std::io::fs::unlink(abs) or discard;
+    }
+}
+fn main() { App { }; }

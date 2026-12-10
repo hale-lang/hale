@@ -35228,18 +35228,32 @@ const char *lotus_fs_mktemp(const char *prefix, const char *suffix) {
         errno = EINVAL;
         return NULL;
     }
+    /* GH #2362: the path answered is absolute. A relative prefix names
+     * a file under the current directory, as mkstemps(3) reads it, and
+     * the caller may hand the path to a child with another cwd, so the
+     * directory is resolved here, once, into the template. */
+    char cwd[4096];
+    const char *dir = "";
+    size_t dlen = 0;
+    if (prefix[0] != '/') {
+        if (!getcwd(cwd, sizeof cwd)) return NULL; /* errno from getcwd */
+        dir = cwd;
+        dlen = strlen(cwd);
+        if (dlen == 0 || cwd[dlen - 1] != '/') { cwd[dlen++] = '/'; cwd[dlen] = '\0'; }
+    }
     size_t plen = strlen(prefix);
     size_t slen = strlen(suffix);
-    /* prefix + "XXXXXX" + suffix + NUL */
-    size_t total = plen + 6 + slen + 1;
+    /* dir + prefix + "XXXXXX" + suffix + NUL */
+    size_t total = dlen + plen + 6 + slen + 1;
     char *tmpl = (char *)malloc(total);
     if (!tmpl) {
         errno = ENOMEM;
         return NULL;
     }
-    memcpy(tmpl, prefix, plen);
-    memcpy(tmpl + plen, "XXXXXX", 6);
-    memcpy(tmpl + plen + 6, suffix, slen);
+    memcpy(tmpl, dir, dlen);
+    memcpy(tmpl + dlen, prefix, plen);
+    memcpy(tmpl + dlen + plen, "XXXXXX", 6);
+    memcpy(tmpl + dlen + plen + 6, suffix, slen);
     tmpl[total - 1] = '\0';
     int fd = mkstemps(tmpl, (int)slen);
     if (fd < 0) {
