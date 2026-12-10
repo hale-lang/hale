@@ -545,3 +545,41 @@ fn main() { App { }; }
         assert_eq!(s.effect(i, owed), (-1, Some(-1)));
     }
 }
+
+/// Review: an owner's `accept` runs while its params are still being
+/// built, before a later field is constructed, so its sends reach that
+/// field's subscriptions at most — never exactly — even before a teardown.
+#[test]
+fn an_accept_hook_s_send_reaches_a_later_field_at_most() {
+    let src = r#"
+type Note { n: Int = 0; }
+topic Notes { payload: Note; subject: "a.notes"; }
+locus Kid { params { n: Int = 0; } }
+locus Maker {
+    birth() { Kid { n: 1 }; }
+}
+locus Reader {
+    bus { subscribe Notes as on_note; }
+    fn on_note(n: Note) { }
+}
+main locus App {
+    params { maker: Maker = Maker { }; reader: Reader = Reader { }; }
+    bus { publish Notes; }
+    accept(k: Kid) { Notes <- Note { n: 1 }; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let s = sys::derive(&m);
+    let e = &m.entities;
+    let sub = m.relations.subscribes.iter().position(|x| e.functions[x.handler.index()].display == "Reader::on_note").unwrap();
+    let pending = s.index(&Var::Pending(sub)).unwrap();
+    let notes = hale_model::SubjectId(e.subjects.iter().position(|x| x.pattern == "a.notes").unwrap() as u32);
+    let published = s.index(&Var::Published(notes)).unwrap();
+    let sends: Vec<usize> = (0..s.steps.len())
+        .filter(|i| s.steps[*i].send == Some(notes) && sys::describe_transition(&m, s.steps[*i].transition) == "`App`'s `accept`")
+        .collect();
+    assert_eq!(sends.len(), 1, "one send step, no exact variant");
+    assert_eq!(s.effect(sends[0], published), (1, Some(1)));
+    assert_eq!(s.effect(sends[0], pending), (0, Some(1)), "the reader may not be subscribed yet");
+}

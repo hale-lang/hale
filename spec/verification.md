@@ -2184,8 +2184,12 @@ subscription whose pattern matches `s`: exactly as many as its locus
 has instances when every one surely takes it — an unkeyed subscription
 with no queue bound, of a locus whose instances are exact and each born
 before any instance of the sender (or the sender's own single
-instance), and nothing torn yet (the send is two steps, `torn ≤ 0` and
-`torn ≥ 1`) — and anywhere from none to that many otherwise; none to
+instance), sent by a row that runs once its locus is born (a birth, a
+`run`, a delivery, a teardown, a served call: an `accept`, a `release`
+or a failure handler can run while its owner's params are still being
+built, before a later field is constructed), and nothing torn yet (the
+send is two steps, `torn ≤ 0` and `torn ≥ 1`) — and anywhere from none
+to that many otherwise; none to
 unbounded for a locus whose population is open. A handler's sends
 happen while it runs and another thread's steps interleave with them:
 with one step per send, every such interleaving is a run of the system,

@@ -527,7 +527,13 @@ pub fn derive(m: &ApplicationModel) -> Sys {
             let effect = effect_of(life.iter().cloned().chain(owes.iter().cloned()).collect());
             push(&mut steps, Step { transition: ti, guard: g, effect, teardown, send: None });
         }
-        // Each send, a step of its own.
+        // Each send, a step of its own. Copies are exact only for a row
+        // that runs once its locus is born (its birth, `run`, a delivery, a
+        // teardown, a served call): the birth order says who is subscribed
+        // then. An `accept`, a `release` or a failure handler can run while
+        // its owner's params are still being built, before a later field
+        // is even constructed; `fn main` and an arrival belong to no locus.
+        let after_birth = matches!(t.trigger, Trigger::Birth | Trigger::Run | Trigger::Deliver { .. } | Trigger::Teardown | Trigger::Serve { .. });
         {
             for (subject, _, _) in &sent {
                 let owed = idx(&Var::Owed(ti, *subject));
@@ -544,7 +550,7 @@ pub fn derive(m: &ApplicationModel) -> Sys {
                     }
                     out
                 };
-                let (exact_sends, loose_sends) = (sends(true), sends(false));
+                let (exact_sends, loose_sends) = (sends(after_birth), sends(false));
                 if exact_sends == loose_sends || teardown {
                     push(&mut steps, Step { transition: ti, guard: vec![pay], effect: effect_of(loose_sends), teardown, send: Some(*subject) });
                 } else {

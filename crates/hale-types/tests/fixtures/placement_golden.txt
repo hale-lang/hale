@@ -8340,6 +8340,13 @@ row	App@literal1	App	main	default
 row	App@literal1.r	Reader	main	default
 row	App@literal1.w	Worker	main	default
 
+== crates/hale-types/tests/transition_system.rs#6eb388ec
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.maker	Maker	main	default
+row	App@literal1.reader	Reader	main	default
+dynamic	Kid	on main	in the seed
+
 == crates/hale-types/tests/type_alias.rs#7daa64c9
 row	Holder@main1	Holder	main	default
 
