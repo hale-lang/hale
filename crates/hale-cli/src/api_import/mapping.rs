@@ -405,27 +405,36 @@ impl<'d> Mapper<'d> {
         required: &mut BTreeSet<&'d str>,
         open: &mut Vec<&'d str>,
     ) -> Result<(), String> {
-        let member = match member.get("$ref").and_then(Value::as_str) {
-            Some(r) => {
-                if open.contains(&r) {
-                    return Err(format!("`{r}` is a recursive shape, and a record cannot hold itself"));
-                }
-                open.push(r);
-                let target = self.deref(r).ok_or_else(|| format!("`{r}` is a reference outside the document"))?;
-                let folded = self.compose(target, props, required, open);
-                open.pop();
-                return folded;
+        let has_ref = if let Some(r) = member.get("$ref").and_then(Value::as_str) {
+            if open.contains(&r) {
+                return Err(format!("`{r}` is a recursive shape, and a record cannot hold itself"));
             }
-            None => member,
+            open.push(r);
+            let target = self.deref(r).ok_or_else(|| format!("`{r}` is a reference outside the document"));
+            let folded = target.and_then(|t| self.compose(t, props, required, open));
+            open.pop();
+            folded?;
+            // OpenAPI 3.1: the constraints written beside a reference apply
+            // alongside it, so the member's own members and properties are
+            // folded too (review of GH #2366)
+            true
+        } else {
+            false
         };
+        for union in ["oneOf", "anyOf"] {
+            if member.get(union).is_some() {
+                return Err(format!("a member of the `allOf` is a `{union}`: the codec has no union of shapes"));
+            }
+        }
         if let Some(inner) = member.get("allOf").and_then(Value::as_array) {
             for m in inner {
                 self.compose(m, props, required, open)?;
             }
         }
+        let composes = has_ref || member.get("allOf").is_some();
         let is_object = match member.get("type") {
             Some(Value::String(t)) => t == "object",
-            None => member.get("properties").is_some() || member.get("allOf").is_some(),
+            None => member.get("properties").is_some() || composes,
             _ => false,
         };
         if !is_object {
@@ -443,7 +452,7 @@ impl<'d> Mapper<'d> {
                     None => props.push((key, prop)),
                 }
             }
-        } else if member.get("allOf").is_none() {
+        } else if !composes {
             return Err(
                 "`allOf` of several schemas, one of them not an object with properties: the codec has no intersection of shapes".into(),
             );

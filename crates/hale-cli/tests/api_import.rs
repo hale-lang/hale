@@ -73,6 +73,18 @@ const SHELF: &str = r##"{
         "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Outer"}}}}}
       }
     },
+    "/sibling": {
+      "get": {
+        "operationId": "getSibling",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Sibling"}}}}}
+      }
+    },
+    "/branching": {
+      "get": {
+        "operationId": "getBranching",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Branching"}}}}}
+      }
+    },
     "/items/{itemId}": {
       "parameters": [{"name": "itemId", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "get": {
@@ -127,6 +139,20 @@ const SHELF: &str = r##"{
         "allOf": [
           {"$ref": "#/components/schemas/Middle"},
           {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}
+        ]
+      },
+      "Sibling": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Tag", "required": ["b"], "properties": {"b": {"type": "integer"}}},
+          {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}
+        ]
+      },
+      "Branching": {
+        "allOf": [
+          {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}},
+           "oneOf": [{"type": "object", "required": ["b"], "properties": {"b": {"type": "integer"}}},
+                     {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}]},
+          {"type": "object", "required": ["d"], "properties": {"d": {"type": "integer"}}}
         ]
       },
       "Clashing": {
@@ -196,6 +222,11 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
         // Middle's allOf member, `b` from Middle, `c` from the outer member
         "rpc get_outer() -> ShelfOuter wire: \"GET /outer\";",
         "type ShelfOuter {\n    a: Int;\n    b: Int;\n    c: Int;\n}",
+        // OpenAPI 3.1: constraints beside a member's `$ref` apply alongside it
+        "type ShelfSibling {\n    tag: String;\n    b: Int;\n    c: Int;\n}",
+        // a union inside a member is no record: the whole composition falls back
+        "// response: std::json::Value, a member of the `allOf` is a `oneOf`: the codec has no union of shapes",
+        "rpc get_branching() -> std::json::Value wire: \"GET /branching\";",
     ] {
         assert!(src.contains(want), "missing `{want}` in:\n{src}");
     }
@@ -224,7 +255,7 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
     assert!(api.status.success(), "check --api: {}", text(&api.stderr));
     assert!(text(&api.stdout).contains("\"name\": \"create_item\""));
     assert!(
-        text(&api.stderr).contains("Shelf: in step with ../shelf.json (7 rows)"),
+        text(&api.stderr).contains("Shelf: in step with ../shelf.json (9 rows)"),
         "{}",
         text(&api.stderr)
     );
@@ -236,7 +267,7 @@ fn drift_names_each_row_the_document_has_changed() {
     let dir = imported_seed("drift");
     let in_step = run(&dir, &["api", "drift", "seed"]);
     assert_eq!(in_step.status.code(), Some(0), "{}", text(&in_step.stderr));
-    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (7 rows)\n");
+    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (9 rows)\n");
 
     // one row renamed, one removed, one shape widened
     let moved = SHELF
@@ -598,7 +629,7 @@ fn check_api_holds_a_dependency_seeds_imported_surface_to_its_source() {
     let in_step = run(&dir, &["check", "--api", "app"]);
     assert!(in_step.status.success(), "{}", text(&in_step.stderr));
     assert!(
-        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (7 rows)"),
+        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (9 rows)"),
         "{}",
         text(&in_step.stderr)
     );
