@@ -50,6 +50,9 @@ use hale_syntax::Span;
 pub struct BodyFacts {
     pub definite_sends: Vec<Span>,
     pub writes: BTreeSet<String>,
+    /// The struct literals that are a top-level statement's whole value
+    /// (`App { };`, `let a = App { };`): each runs at most once a call.
+    pub top_literals: Vec<Span>,
 }
 
 /// The facts of one body (see the module doc).
@@ -66,6 +69,12 @@ pub fn body_facts(body: &Block) -> BodyFacts {
         }
     }
     writes_in_block(body, &mut out.writes);
+    for st in &body.stmts {
+        match st {
+            Stmt::Expr(Expr::Struct { span, .. }) | Stmt::Let { value: Expr::Struct { span, .. }, .. } => out.top_literals.push(*span),
+            _ => {}
+        }
+    }
     out
 }
 
@@ -161,6 +170,7 @@ pub fn derive(
     definite: &BTreeSet<ProvenanceId>,
     writes: &BTreeMap<FunctionId, BTreeSet<String>>,
     birth_runs: &BTreeMap<LocusDeclId, (Vec<FunctionId>, Option<String>)>,
+    once: &BTreeSet<ProvenanceId>,
 ) -> Vec<Transition> {
     let e = &m.entities;
     let r = &m.relations;
@@ -210,17 +220,20 @@ pub fn derive(
             }
         }
     }
-    // The literal `fn main` writes for a root of the static tower (an
-    // exact instance no other owns) is that instance's birth, not a spawn.
+    // A literal `fn main` writes for a root of the static tower (an exact
+    // instance no other owns) is that instance's birth, not a spawn — as
+    // many of them as the tower holds roots of that locus, each a
+    // top-level statement's whole value (`once`: it runs once); any other,
+    // a further or a repeated construction, is a spawn.
     let children: BTreeSet<hale_model::LocusInstanceId> = r.owns.iter().map(|o| o.child).collect();
-    let roots: BTreeSet<LocusDeclId> = e
-        .locus_instances
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !children.contains(&hale_model::LocusInstanceId(*i as u32)))
-        .map(|(_, x)| x.decl)
-        .collect();
+    let mut roots: BTreeMap<LocusDeclId, usize> = BTreeMap::new();
+    for (i, x) in e.locus_instances.iter().enumerate() {
+        if !children.contains(&hale_model::LocusInstanceId(i as u32)) {
+            *roots.entry(x.decl).or_insert(0) += 1;
+        }
+    }
     let mut own_spawns: Vec<BTreeSet<LocusDeclId>> = vec![BTreeSet::new(); nf];
+    let mut births_left = roots.clone();
     for b in &r.builds {
         let EntityRef::Function(f) = b.owner else { continue };
         if b.how != BuildKind::Literal {
@@ -229,8 +242,11 @@ pub fn derive(
         let in_main = e.functions[f.index()].kind == FunctionKind::Free && e.functions[f.index()].name == "main";
         if let BuiltType::Known { name, .. } = &b.ty {
             if let Some(l) = locus_by_name.get(name.as_str()) {
-                if in_main && roots.contains(l) {
-                    continue;
+                if in_main && once.contains(&b.provenance) {
+                    if let Some(left) = births_left.get_mut(l).filter(|n| **n > 0) {
+                        *left -= 1;
+                        continue;
+                    }
                 }
                 own_spawns[f.index()].insert(*l);
             }

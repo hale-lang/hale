@@ -2119,7 +2119,11 @@ row's handler called from outside; a message arriving from outside on a
 topic bound to a transport. Its **transition** is what it does that
 another step can see: the subjects it publishes, each `lo..=hi` times on
 a completed run, the loci it builds outside the static tower, and the
-fields of its locus it writes.
+fields of its locus it writes. A literal `fn main` writes for a root of
+the tower is that root's birth, as many of them as the tower holds roots
+of that locus and each a top-level statement's whole value (`App { };`,
+`let a = App { };`); a further or a repeated one (`App { }; App { };`, or
+one in a loop) is a spawn of `fn main`.
 
 - `hi` follows the call rows from the step's functions: a send counts
   once, a send in a loop, a call in a loop or a call through a recursion

@@ -471,7 +471,7 @@ fn main() { App { }; }
     let sink = hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == "Sink").unwrap() as u32);
     let definite: std::collections::BTreeSet<_> = m.relations.publishes.iter().map(|p| p.provenance).collect();
     let runs: std::collections::BTreeMap<_, _> = [(sink, (vec![ping], None))].into_iter().collect();
-    let rows = hale_types::transitions::derive(&m, &definite, &Default::default(), &runs);
+    let rows = hale_types::transitions::derive(&m, &definite, &Default::default(), &runs, &Default::default());
     let settle = rows.iter().find(|t| t.trigger == Trigger::Settle && t.locus == Some(sink)).unwrap();
     let ticks: Vec<(u32, Option<u32>)> = settle.outputs.iter().map(|o| (o.lo, o.hi)).collect();
     assert_eq!(ticks, vec![(0, None)]);
@@ -820,4 +820,41 @@ fn main() { App { }; }
         "{resident}"
     );
     }
+}
+
+/// Review: `fn main` building its root twice builds two; the tower holds
+/// one, so the second is a spawn of `main`, and so are its children.
+#[test]
+fn a_second_root_construction_in_main_is_a_spawn() {
+    let src = r#"
+locus Child { }
+main locus App {
+    params { child: Child = Child { }; }
+}
+fn main() {
+    App { };
+    App { };
+}
+"#;
+    let m = model(src);
+    let e = &m.entities;
+    let name = |l: &hale_model::LocusDeclId| e.loci[l.index()].display.clone();
+    let main = m.relations.transitions.iter().find(|t| t.trigger == Trigger::Main).expect("main's row");
+    assert_eq!(main.spawns.iter().map(name).collect::<Vec<_>>(), vec!["App".to_string()]);
+    let settle = m
+        .relations
+        .transitions
+        .iter()
+        .find(|t| t.trigger == Trigger::Settle && t.locus.map(|l| name(&l)) == Some("App".into()))
+        .expect("App's settle row");
+    assert_eq!(settle.spawns.iter().map(name).collect::<Vec<_>>(), vec!["Child".to_string()]);
+    // In the system, `main` may build a second App.
+    let s = sys::derive(&m);
+    let app = hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == "App").unwrap() as u32);
+    let spawned = s.index(&Var::Spawned(app)).unwrap();
+    assert!(s.steps.iter().any(|st| s.steps.len() > 0 && st.effect.iter().any(|ef| ef.var == spawned && ef.hi.is_none())));
+    // One literal is the tower's birth, not a spawn.
+    let one = model("locus Child { }\nmain locus App { params { child: Child = Child { }; } }\nfn main() { App { }; }\n");
+    let main = one.relations.transitions.iter().find(|t| t.trigger == Trigger::Main).unwrap();
+    assert!(main.spawns.is_empty());
 }

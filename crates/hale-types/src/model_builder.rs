@@ -4332,8 +4332,10 @@ pub fn derive_application_model_over(
     // writes to `self`.
     let mut definite_sends: BTreeSet<ProvenanceId> = BTreeSet::new();
     let mut fn_writes: BTreeMap<FunctionId, BTreeSet<String>> = BTreeMap::new();
+    let mut once_builds: BTreeSet<ProvenanceId> = BTreeSet::new();
     {
         let mut definite_keys: BTreeSet<(i64, u32, u32)> = BTreeSet::new();
+        let mut once_keys: BTreeSet<(i64, u32, u32)> = BTreeSet::new();
         let mut take = |id: hale_syntax::ast::NodeId, body: &hale_syntax::ast::Block| {
             let Some(fid) = site_of(id).and_then(|s| fn_of_site.get(&s).copied()) else { return };
             let facts = crate::transitions::body_facts(body);
@@ -4341,6 +4343,11 @@ pub fn derive_application_model_over(
                 let (src, ls) = loc(sp.start.as_usize() as u32);
                 let (_, le) = loc(sp.end.as_usize() as u32);
                 definite_keys.insert((src, ls, le.max(ls)));
+            }
+            for sp in facts.top_literals {
+                let (src, ls) = loc(sp.start.as_usize() as u32);
+                let (_, le) = loc(sp.end.as_usize() as u32);
+                once_keys.insert((src, ls, le.max(ls)));
             }
             if !facts.writes.is_empty() {
                 fn_writes.entry(fid).or_default().extend(facts.writes);
@@ -4367,6 +4374,13 @@ pub fn derive_application_model_over(
             if let Some(hale_model::Provenance::Source { source, span }) = records.get(p.provenance.index()) {
                 if definite_keys.contains(&(source.0 as i64, span.0, span.1)) {
                     definite_sends.insert(p.provenance);
+                }
+            }
+        }
+        for b in &r.builds {
+            if let Some(hale_model::Provenance::Source { source, span }) = records.get(b.provenance.index()) {
+                if once_keys.contains(&(source.0 as i64, span.0, span.1)) {
+                    once_builds.insert(b.provenance);
                 }
             }
         }
@@ -4445,7 +4459,7 @@ pub fn derive_application_model_over(
     // read off the model's own relations.
     {
         let started = std::time::Instant::now();
-        model.relations.transitions = crate::transitions::derive(&model, &definite_sends, &fn_writes, &birth_runs);
+        model.relations.transitions = crate::transitions::derive(&model, &definite_sends, &fn_writes, &birth_runs, &once_builds);
         if std::env::var("HALE_MODEL_TRACE").as_deref() == Ok("1") {
             let unknown = model.relations.transitions.iter().filter(|t| t.unknown.is_some()).count();
             let rows = started.elapsed();

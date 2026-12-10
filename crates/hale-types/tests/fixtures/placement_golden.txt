@@ -8365,6 +8365,13 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.reader	Reader	main	default
 
+== crates/hale-types/tests/transition_system.rs#74a92881
+root	App
+row	App@literal1	App	main	default
+row	App@literal2	App	main	default
+row	App@literal1.child	Child	main	default
+row	App@literal2.child	Child	main	default
+
 == crates/hale-types/tests/type_alias.rs#7daa64c9
 row	Holder@main1	Holder	main	default
 
