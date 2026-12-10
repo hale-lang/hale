@@ -2726,10 +2726,12 @@ pub fn derive_application_model_over(
         }
         // `default_of` is part of the key: two params whose defaults leave
         // one record default hold its rows each, so supplying one keeps
-        // the other's.
-        rows.sort_by(|a, b| (a.owner, a.provenance, a.how, &a.default_of).cmp(&(b.owner, b.provenance, b.how, &b.default_of)));
+        // the other's. So is the type: a literal past the depth bound is a
+        // known row (the fields it sets) and an unknown one (the defaults
+        // it leaves) at one span, and both are facts.
+        rows.sort_by(|a, b| (a.owner, a.provenance, a.how, &a.default_of, &a.ty).cmp(&(b.owner, b.provenance, b.how, &b.default_of, &b.ty)));
         rows.dedup_by(|later, first| {
-            if later.owner == first.owner && later.provenance == first.provenance && later.how == first.how && later.default_of == first.default_of {
+            if later.owner == first.owner && later.provenance == first.provenance && later.how == first.how && later.default_of == first.default_of && later.ty == first.ty {
                 let mut fields = std::mem::take(&mut first.fields);
                 fields.append(&mut later.fields);
                 fields.sort();

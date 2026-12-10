@@ -2807,3 +2807,48 @@ fn the_const_rows_never_depend_on_the_order_reads_are_met_in() {
     let ds = diags(&program("Y20 + D20"));
     assert!(ds.iter().any(|m| m.contains("claim `quiet` cannot be certified")), "{:?}", ds);
 }
+
+/// Review of #2350, round 7. A literal past the depth bound is two facts at
+/// one span — the fields it sets (known) and the defaults it leaves
+/// (unknown) — and the model keeps both: the known write is the
+/// violation's witness, never folded into the unknown row.
+#[test]
+fn a_literal_at_the_depth_bound_keeps_its_known_write_beside_the_unknown() {
+    let mut types = String::from("type T0 { n: Int = 0; }\n");
+    for i in 1..=33 {
+        types.push_str(&format!("type T{i} {{ n: Int = 0; next: T{} = T{} {{ n: 1 }}; }}\n", i - 1, i - 1));
+    }
+    let src = format!(
+        r#"
+        {types}
+        locus Builder {{
+            params {{ n: Int = 0; }}
+            fn go() {{ let t = T33 {{ n: 1 }}; self.n = t.n; }}
+        }}
+        group builder = {{ Builder }};
+        main locus App {{
+            params {{ b: Builder = Builder {{ }}; }}
+            claims {{ deep: forbid builds(builder, T1 {{ n }}); }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let (_, m) = check_src(&src);
+    let at_t1: Vec<&hale_model::Builds> = m
+        .relations
+        .builds
+        .iter()
+        .filter(|b| matches!(&b.ty, hale_model::BuiltType::Known { name, .. } if name == "T1"))
+        .collect();
+    assert_eq!(at_t1.len(), 1, "{:?}", m.relations.builds);
+    let pid = at_t1[0].provenance;
+    assert_eq!(at_t1[0].fields, vec!["n".to_string()], "the known write keeps its field");
+    assert!(
+        m.relations.builds.iter().any(|b| b.provenance == pid && matches!(b.ty, hale_model::BuiltType::Unknown(_))),
+        "the unknown default sits beside it at the same span: {:?}",
+        m.relations.builds
+    );
+    let ds = diags(&src);
+    let d = ds.iter().find(|d| d.contains("claim `deep`")).unwrap_or_else(|| panic!("{:?}", ds));
+    assert!(d.contains("violated") && d.contains("builds `T1` setting `n`"), "the known write is the witness: {d}");
+}
