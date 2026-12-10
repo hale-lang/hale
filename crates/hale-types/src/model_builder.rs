@@ -4436,7 +4436,7 @@ pub fn derive_application_model_over(
                 started.elapsed() - rows
             );
             for t in model.relations.transitions.iter().filter(|t| t.unknown.is_some()) {
-                eprintln!("[hale-model]   unknown: {}", t.unknown.as_deref().unwrap_or_default());
+                eprintln!("[hale-model] unknown outputs: {}", t.unknown.as_deref().unwrap_or_default());
             }
         }
     }
