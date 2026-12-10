@@ -1,7 +1,7 @@
 //! The transition system `Sys` of a program (F.69, LN4; RFC #2332 Tier 2):
 //! a finite description over natural-number counters, read off the
-//! model's `transitions`, `subscribes`, instances and the lifecycle's
-//! birth-before-handler order.
+//! model's `transitions`, `subscribes`, instances and the static tower's
+//! birth order.
 //!
 //! **A state** is a valuation of the counters, all zero at the start:
 //!
@@ -10,39 +10,43 @@
 //! | `published(s)` | messages put on subject `s`: the program's sends and arrivals from outside |
 //! | `pending(j)` | messages subscription `j` holds for the instances of its locus, not yet handled |
 //! | `delivered(j)` | deliveries of subscription `j` its handler has taken |
-//! | `born(L)` | births of instances of locus `L` |
-//! | `ran(L)` | `run`s of instances of `L` begun |
-//! | `ended(L)` | teardowns of instances of `L` |
+//! | `owed(t, s)` | sends of `s` a step of transition `t` has begun and not yet made |
+//! | `born(L)`, `ran(L)`, `ended(L)` | births, `run`s begun and teardowns of instances of locus `L` |
 //! | `spawned(L)` | instances of `L` built outside the static tower |
 //! | `main` | whether `fn main` has run |
+//! | `torn` | whether a teardown or a recovery has begun |
 //!
 //! Everything else is abstracted away and never read: payload values and
 //! keys, the order of a queue, which instance of a locus takes a delivery
 //! (the counters are per declaration, summed over its instances), the
 //! values of locus state (a transition's `writes` names them), time.
 //!
-//! **A step** is one row of `transitions`, taken whole: its guard (a
-//! conjunction of linear atoms `Σ cᵢ·xᵢ + k ≥ 0`) holds, and each counter
-//! moves by an amount in its interval `lo..=hi` (`hi` unbounded for a
-//! send in a loop). A birth needs an instance left to bear (`born(L) <
-//! n + spawned(L)`, `n` the exact instances); a `run` and a teardown one
-//! born and not yet run or ended; a delivery an instance born and not
-//! ended, and a pending message; `fn main` that it has not run. A
-//! delivery takes one message (`pending(j) - 1`, `delivered(j) + 1`).
-//! Every send of `s` adds to `published(s)` and to `pending(j)` of each
-//! subscription `j` whose pattern matches `s`: as many as its locus has
-//! instances when that is exact (an unkeyed subscription with no queue
-//! bound, of a locus with `n` exact instances and none built elsewhere),
-//! else anywhere from none to that many. A step whose outputs are
-//! `unknown` may move every `published`, `pending` and `spawned` by any
-//! amount: what a claim reads of it, it reads as unbounded.
+//! **A step** is a guard (a conjunction of linear atoms `Σ cᵢ·xᵢ + k ≥ 0`)
+//! and an interval `lo..=hi` each counter moves by (`hi` unbounded where a
+//! send repeats without bound). Every transition row is a step: a birth
+//! of an exact instance follows its predecessor in the birth order and
+//! adds one to `born(L)` (a locus built elsewhere is born once per spawn);
+//! a `run`, a teardown, a hook, a failure handler or a served call needs
+//! an instance born and not torn down; a delivery also a pending message,
+//! and takes it (`pending(j) − 1`, `delivered(j) + 1`); `fn main` runs
+//! once. What the row sends is owed: `owed(t, s)` grows by the row's
+//! `lo..=hi`. Each send is a step of its own: it needs one owed, pays it,
+//! adds one to `published(s)` and to `pending(j)` of each subscription
+//! whose pattern matches `s` — exactly as many as its locus has instances
+//! when every one surely takes it (an unkeyed subscription with no queue
+//! bound, of a locus with exact instances only, each born before any
+//! instance of the sender, or the sender's own single instance; and
+//! nothing torn yet: the send splits into a `torn ≤ 0` and a `torn ≥ 1`
+//! step), anywhere from none to that many otherwise. A row whose outputs
+//! are `unknown` moves every `published`, `pending` and `spawned` counter
+//! by any amount itself.
 //!
-//! A step's sends land at its end. That is sound for the claims that read
-//! the system: a send only adds to counters other steps' guards ask to be
-//! large enough, so a step another thread takes between two of a
-//! handler's sends is also enabled after them, and a state a handler
-//! passes through halfway is a step's end with fewer sends — which the
-//! safety checks cover by reading every output down to zero.
+//! **Why sends are steps.** A handler's sends happen while it runs, and
+//! another thread's steps interleave with them; one step per send makes
+//! every such interleaving a run of the system, and a send's counters move
+//! together, as they do in the program. A send step may come later than
+//! the program would make it (before the handler's next delivery), which
+//! only adds runs.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,6 +67,9 @@ pub enum Var {
     /// Whether some instance has begun a teardown or a recovery: after
     /// that a send's copies are read down to none.
     Torn,
+    /// Sends of a subject a step of a transition (by its index in
+    /// `relations.transitions`) has begun and not yet made.
+    Owed(usize, SubjectId),
 }
 
 /// A linear expression `Σ cᵢ·xᵢ + k` over the counters, by index into
@@ -97,15 +104,11 @@ impl Lin {
     }
 }
 
-/// How far one step moves one counter: `lo..=hi` taken whole, `hi`
-/// `None` unbounded; `plo` is the low end of a step stopped short of its
-/// sends (its lifecycle moves made, none of its sends), the halfway
-/// states a safety claim must cover.
+/// How far one step moves one counter: `lo..=hi`, `hi` `None` unbounded.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Effect {
     pub var: usize,
     pub lo: i64,
-    pub plo: i64,
     pub hi: Option<i64>,
 }
 
@@ -118,8 +121,11 @@ pub struct Step {
     pub guard: Vec<Lin>,
     /// Sorted by counter; a counter it leaves alone has no entry.
     pub effect: Vec<Effect>,
-    /// A teardown: a progress claim speaks of the program before it.
+    /// A teardown, or a send of one: a progress claim speaks of the
+    /// program before it.
     pub teardown: bool,
+    /// For a send step, the subject it sends.
+    pub send: Option<SubjectId>,
 }
 
 /// The system: its counters (the start is all zeros) and its steps.
@@ -142,14 +148,6 @@ impl Sys {
         }
     }
 
-    /// The low end of step `i`'s move of counter `v` when it stops short
-    /// of its sends.
-    pub fn partial_lo(&self, i: usize, v: usize) -> i64 {
-        match self.steps[i].effect.binary_search_by(|e| e.var.cmp(&v)) {
-            Ok(k) => self.steps[i].effect[k].plo,
-            Err(_) => 0,
-        }
-    }
 
     /// A counter's author spelling, for diagnostics and the artifact.
     pub fn describe(&self, m: &ApplicationModel, v: usize) -> String {
@@ -170,6 +168,7 @@ impl Sys {
             Var::Spawned(l) => format!("spawned({})", e.loci[l.index()].display),
             Var::Main => "main".to_string(),
             Var::Torn => "torn".to_string(),
+            Var::Owed(t, s) => format!("owed({}, {})", subject_display(m, *s), describe_transition(m, *t)),
         }
     }
 }
@@ -187,7 +186,15 @@ pub fn subject_display(m: &ApplicationModel, s: SubjectId) -> String {
 /// What a step is, in the author's terms: `the delivery of Requests to
 /// Server::on_request`, `the birth of Client`.
 pub fn describe_step(m: &ApplicationModel, sys: &Sys, i: usize) -> String {
-    let t = &m.relations.transitions[sys.steps[i].transition];
+    match sys.steps[i].send {
+        Some(s) => format!("a send of `{}` by {}", subject_display(m, s), describe_transition(m, sys.steps[i].transition)),
+        None => describe_transition(m, sys.steps[i].transition),
+    }
+}
+
+/// A transition row in the author's terms.
+pub fn describe_transition(m: &ApplicationModel, ti: usize) -> String {
+    let t = &m.relations.transitions[ti];
     let e = &m.entities;
     let locus = t.locus.map(|l| e.loci[l.index()].display.clone()).unwrap_or_default();
     match &t.trigger {
@@ -284,6 +291,13 @@ pub fn derive(m: &ApplicationModel) -> Sys {
     }
     vars.push(Var::Main);
     vars.push(Var::Torn);
+    for (ti, t) in r.transitions.iter().enumerate() {
+        if t.unknown.is_none() {
+            for o in &t.outputs {
+                vars.push(Var::Owed(ti, o.subject));
+            }
+        }
+    }
     vars.sort();
     vars.dedup();
     let idx = |v: &Var| vars.binary_search(v).expect("a counter of the system");
@@ -366,15 +380,32 @@ pub fn derive(m: &ApplicationModel) -> Sys {
             .collect()
     };
 
+    let torn = idx(&Var::Torn);
     let mut steps: Vec<Step> = Vec::new();
+    let mut push = |steps: &mut Vec<Step>, step: Step| {
+        if !steps.contains(&step) {
+            steps.push(step);
+        }
+    };
+    let effect_of = |moves: Vec<(usize, i64, Option<i64>)>| -> Vec<Effect> {
+        let mut eff: BTreeMap<usize, (i64, Option<i64>)> = BTreeMap::new();
+        for (v, lo, hi) in moves {
+            let slot = eff.entry(v).or_insert((0, Some(0)));
+            slot.0 += lo;
+            slot.1 = match (slot.1, hi) {
+                (Some(a), Some(b)) => Some(a + b),
+                _ => None,
+            };
+        }
+        eff.into_iter().filter(|(_, (lo, hi))| !(*lo == 0 && *hi == Some(0))).map(|(var, (lo, hi))| Effect { var, lo, hi }).collect()
+    };
     for (ti, t) in r.transitions.iter().enumerate() {
-        // The guards and the lifecycle effect of each step this row is:
+        // The guards and the lifecycle moves of each step this row is:
         // a birth is one step per exact instance (in the birth order)
         // and one for an instance built outside the tower.
         let mut shapes: Vec<(Vec<Lin>, Vec<(usize, i64, Option<i64>)>)> = Vec::new();
         let alive = |l: LocusDeclId| Lin { terms: vec![(idx(&Var::Born(l)), 1), (idx(&Var::Ended(l)), -1)], konst: -1 };
         let mut teardown = false;
-        let mut disturbs = false;
         match &t.trigger {
             Trigger::Main => {
                 let v = idx(&Var::Main);
@@ -427,9 +458,8 @@ pub fn derive(m: &ApplicationModel) -> Sys {
             }
             Trigger::Teardown => {
                 let l = t.locus.expect("a teardown has a locus");
-                shapes.push((vec![alive(l)], vec![(idx(&Var::Ended(l)), 1, Some(1)), (idx(&Var::Torn), 1, Some(1))]));
+                shapes.push((vec![alive(l)], vec![(idx(&Var::Ended(l)), 1, Some(1)), (torn, 1, Some(1))]));
                 teardown = true;
-                disturbs = true;
             }
             Trigger::Deliver { subject, handler, site } => {
                 let l = t.locus.expect("a delivery has a locus");
@@ -446,8 +476,7 @@ pub fn derive(m: &ApplicationModel) -> Sys {
             }
             Trigger::Failure { .. } => {
                 let l = t.locus.expect("a failure handler has a locus");
-                shapes.push((vec![alive(l)], vec![(idx(&Var::Torn), 1, Some(1))]));
-                disturbs = true;
+                shapes.push((vec![alive(l)], vec![(torn, 1, Some(1))]));
             }
             Trigger::Hook { .. } | Trigger::Serve { .. } => {
                 let l = t.locus.expect("a hook has a locus");
@@ -455,76 +484,57 @@ pub fn derive(m: &ApplicationModel) -> Sys {
             }
             Trigger::Ingress { .. } => shapes.push((Vec::new(), Vec::new())),
         }
-        // What the step sends: exact copies hold only while nothing has
-        // been torn down or recovered (`torn` = 0); a step that tears
-        // down or recovers, and every step once something has, reads
-        // every copy down to none.
-        let sends = |exact_ok: bool| -> Vec<(usize, i64, Option<i64>)> {
-            let mut out = Vec::new();
-            if t.unknown.is_some() {
-                for (v, var) in vars.iter().enumerate() {
-                    if matches!(var, Var::Published(_) | Var::Pending(_) | Var::Spawned(_)) {
-                        out.push((v, 0, None));
-                    }
+        // What the row owes, builds, or — its outputs unknown — may do to
+        // any counter.
+        let mut owes: Vec<(usize, i64, Option<i64>)> = Vec::new();
+        if t.unknown.is_some() {
+            for (v, var) in vars.iter().enumerate() {
+                if matches!(var, Var::Published(_) | Var::Pending(_) | Var::Spawned(_)) {
+                    owes.push((v, 0, None));
                 }
-                return out;
             }
+        } else {
             for o in &t.outputs {
-                let (lo, hi) = (i64::from(o.lo), o.hi.map(i64::from));
-                out.push((idx(&Var::Published(o.subject)), lo, hi));
-                for (j, copies) in recipients(o.subject, t.locus) {
-                    let v = idx(&Var::Pending(j));
-                    match copies {
-                        Copies::Exact(n) if exact_ok => out.push((v, lo * n, hi.map(|h| h * n))),
-                        Copies::Exact(n) | Copies::UpTo(n) => out.push((v, 0, hi.map(|h| h * n))),
-                        Copies::Open => out.push((v, 0, None)),
-                    }
-                }
+                owes.push((idx(&Var::Owed(ti, o.subject)), i64::from(o.lo), o.hi.map(i64::from)));
             }
             for l in &t.spawns {
-                out.push((idx(&Var::Spawned(*l)), 0, None));
+                owes.push((idx(&Var::Spawned(*l)), 0, None));
             }
-            out
-        };
-        let exact_sends = sends(true);
-        let loose_sends = sends(false);
-        let torn = idx(&Var::Torn);
-        let variants: Vec<(Option<Lin>, &Vec<(usize, i64, Option<i64>)>)> = if exact_sends == loose_sends || disturbs {
-            vec![(None, &loose_sends)]
-        } else {
-            vec![
-                (Some(Lin { terms: vec![(torn, -1)], konst: 0 }), &exact_sends),
-                (Some(Lin { terms: vec![(torn, 1)], konst: -1 }), &loose_sends),
-            ]
-        };
+        }
         for (guard, life) in &shapes {
-            for (extra, sent) in &variants {
-                // (lo, plo, hi): a send's low end counts whole, never
-                // halfway.
-                let mut eff: BTreeMap<usize, (i64, i64, Option<i64>)> = BTreeMap::new();
-                for ((v, lo, hi), is_send) in life.iter().map(|x| (x, false)).chain(sent.iter().map(|x| (x, true))) {
-                    let slot = eff.entry(*v).or_insert((0, 0, Some(0)));
-                    slot.0 += lo;
-                    if !is_send {
-                        slot.1 += lo;
+            let mut g = guard.clone();
+            g.sort();
+            g.dedup();
+            let effect = effect_of(life.iter().cloned().chain(owes.iter().cloned()).collect());
+            push(&mut steps, Step { transition: ti, guard: g, effect, teardown, send: None });
+        }
+        // Each send, a step of its own.
+        if t.unknown.is_none() {
+            for o in &t.outputs {
+                let owed = idx(&Var::Owed(ti, o.subject));
+                let pay = Lin { terms: vec![(owed, 1)], konst: -1 };
+                let sends = |exact_ok: bool| -> Vec<(usize, i64, Option<i64>)> {
+                    let mut out = vec![(owed, -1, Some(-1)), (idx(&Var::Published(o.subject)), 1, Some(1))];
+                    for (j, copies) in recipients(o.subject, t.locus) {
+                        let v = idx(&Var::Pending(j));
+                        match copies {
+                            Copies::Exact(n) if exact_ok => out.push((v, n, Some(n))),
+                            Copies::Exact(n) | Copies::UpTo(n) => out.push((v, 0, Some(n))),
+                            Copies::Open => out.push((v, 0, None)),
+                        }
                     }
-                    slot.2 = match (slot.2, hi) {
-                        (Some(a), Some(b)) => Some(a + b),
-                        _ => None,
-                    };
-                }
-                let effect: Vec<Effect> = eff
-                    .into_iter()
-                    .filter(|(_, (lo, plo, hi))| !(*lo == 0 && *plo == 0 && *hi == Some(0)))
-                    .map(|(var, (lo, plo, hi))| Effect { var, lo, plo, hi })
-                    .collect();
-                let mut g = guard.clone();
-                g.extend(extra.iter().cloned());
-                g.sort();
-                g.dedup();
-                let step = Step { transition: ti, guard: g, effect, teardown };
-                if !steps.contains(&step) {
-                    steps.push(step);
+                    out
+                };
+                let (exact_sends, loose_sends) = (sends(true), sends(false));
+                if exact_sends == loose_sends || teardown {
+                    push(&mut steps, Step { transition: ti, guard: vec![pay], effect: effect_of(loose_sends), teardown, send: Some(o.subject) });
+                } else {
+                    let mut g1 = vec![pay.clone(), Lin { terms: vec![(torn, -1)], konst: 0 }];
+                    g1.sort();
+                    let mut g2 = vec![pay, Lin { terms: vec![(torn, 1)], konst: -1 }];
+                    g2.sort();
+                    push(&mut steps, Step { transition: ti, guard: g1, effect: effect_of(exact_sends), teardown, send: Some(o.subject) });
+                    push(&mut steps, Step { transition: ti, guard: g2, effect: effect_of(loose_sends), teardown, send: Some(o.subject) });
                 }
             }
         }

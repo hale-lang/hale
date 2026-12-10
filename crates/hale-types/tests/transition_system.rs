@@ -31,8 +31,8 @@ fn rows(m: &ApplicationModel) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(i, t)| {
-            let step = sys.steps.iter().position(|s| s.transition == i).expect("a step per transition");
-            let mut out = sys::describe_step(m, &sys, step);
+            assert!(sys.steps.iter().any(|s| s.transition == i), "a step per transition");
+            let mut out = sys::describe_transition(m, i);
             let outs: Vec<String> = t
                 .outputs
                 .iter()
@@ -245,31 +245,48 @@ fn the_system_counts_sends_into_each_subscription() {
     let s = sys::derive(&m);
     let e = &m.entities;
     let sub = |name: &str| m.relations.subscribes.iter().position(|x| e.functions[x.handler.index()].display == name).unwrap();
+    let subject = |p: &str| hale_model::SubjectId(e.subjects.iter().position(|x| x.pattern == p).unwrap() as u32);
     let pending = s.index(&Var::Pending(sub("Server::on_request"))).unwrap();
     let delivered = s.index(&Var::Delivered(sub("Server::on_request"))).unwrap();
     let replies = s.index(&Var::Pending(sub("Client::on_reply"))).unwrap();
-    let torn = s.index(&Var::Torn).unwrap();
+    let published = |p: &str| s.index(&Var::Published(subject(p))).unwrap();
     let steps = |what: &str| -> Vec<usize> { (0..s.steps.len()).filter(|i| sys::describe_step(&m, &s, *i) == what).collect() };
-    // The client's birth puts at most one request in the server's queue:
-    // the server, born after it, may not be subscribed yet.
+    let row = |what: &str| m.relations.transitions.iter().enumerate().position(|(i, _)| sys::describe_transition(&m, i) == what).unwrap();
+    // The client's birth owes at most one request; its send puts at most
+    // one in the server's queue: the server, born after it, may not be
+    // subscribed yet.
     let birth = steps("the birth of `Client`");
     assert_eq!(birth.len(), 1);
-    assert_eq!(s.effect(birth[0], pending), (0, Some(1)));
-    // A delivery takes one, and puts exactly one reply in the client's
-    // while nothing is torn down; after a teardown, at most one.
+    let owed_req = s.index(&Var::Owed(row("the birth of `Client`"), subject("rr.requests"))).unwrap();
+    assert_eq!(s.effect(birth[0], owed_req), (0, Some(1)));
+    assert_eq!(s.effect(birth[0], pending), (0, Some(0)), "the birth sends nothing itself");
+    let send = steps("a send of `Requests` by the birth of `Client`");
+    assert_eq!(send.len(), 1);
+    assert_eq!(s.effect(send[0], owed_req), (-1, Some(-1)));
+    assert_eq!(s.effect(send[0], published("rr.requests")), (1, Some(1)));
+    assert_eq!(s.effect(send[0], pending), (0, Some(1)));
+    // A delivery takes one and owes exactly one reply; the reply reaches
+    // the client exactly while nothing is torn down, after a teardown at
+    // most once.
     let deliver = steps("the delivery of `Requests` to `Server::on_request`");
-    assert_eq!(deliver.len(), 2, "an exact and a torn variant");
-    for d in &deliver {
-        assert_eq!(s.effect(*d, pending), (-1, Some(-1)));
-        assert_eq!(s.effect(*d, delivered), (1, Some(1)));
-        let g = guard_text(&m, &s, *d);
-        assert!(g.contains(&"1*pending(Requests at Server::on_request) + -1 >= 0".to_string()), "{g:#?}");
-        assert!(g.contains(&"1*born(Server) + -1*ended(Server) + -1 >= 0".to_string()), "{g:#?}");
+    assert_eq!(deliver.len(), 1);
+    let owed_rep = s.index(&Var::Owed(row("the delivery of `Requests` to `Server::on_request`"), subject("rr.replies"))).unwrap();
+    assert_eq!(s.effect(deliver[0], pending), (-1, Some(-1)));
+    assert_eq!(s.effect(deliver[0], delivered), (1, Some(1)));
+    assert_eq!(s.effect(deliver[0], owed_rep), (1, Some(1)));
+    let g = guard_text(&m, &s, deliver[0]);
+    assert!(g.contains(&"1*pending(Requests at Server::on_request) + -1 >= 0".to_string()), "{g:#?}");
+    assert!(g.contains(&"1*born(Server) + -1*ended(Server) + -1 >= 0".to_string()), "{g:#?}");
+    let reply = steps("a send of `Replies` by the delivery of `Requests` to `Server::on_request`");
+    assert_eq!(reply.len(), 2, "an exact and a torn variant");
+    for r in &reply {
+        let g = guard_text(&m, &s, *r);
+        assert!(g.iter().any(|x| x.starts_with("1*owed(Replies, the delivery of `Requests` to `Server::on_request`)")), "{g:#?}");
         if g.contains(&"-1*torn + 0 >= 0".to_string()) {
-            assert_eq!(s.effect(*d, replies), (1, Some(1)));
+            assert_eq!(s.effect(*r, replies), (1, Some(1)));
         } else {
             assert!(g.contains(&"1*torn + -1 >= 0".to_string()), "{g:#?}");
-            assert_eq!(s.effect(*d, replies), (0, Some(1)));
+            assert_eq!(s.effect(*r, replies), (0, Some(1)));
         }
     }
     // Births follow the static tower: the client, then the server, then
@@ -282,7 +299,6 @@ fn the_system_counts_sends_into_each_subscription() {
     assert_eq!(sorted(guard_text(&m, &s, sb[0])), vec!["-1*born(Server) + 0 >= 0".to_string(), "1*born(Client) + -1 >= 0".to_string()]);
     let ab = steps("the birth of `App`");
     assert_eq!(sorted(guard_text(&m, &s, ab[0])), vec!["-1*born(App) + 0 >= 0".to_string(), "1*born(Server) + -1 >= 0".to_string()]);
-    let _ = torn;
 }
 
 #[test]

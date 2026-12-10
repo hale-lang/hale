@@ -200,10 +200,12 @@ compiler cannot see through, such as an `on_failure` body, says so and
 is read as able to publish anything.
 
 From those rows the compiler builds `Sys`: counters for every subject
-(`published`), every subscription (`pending`, `delivered`) and every
-locus (`born`, `ran`, `ended`, `spawned`), and for every step a guard —
-a delivery needs a pending message and a live instance — and how far it
-moves each counter. Payloads, keys, the order of a queue and the values
+(`published`), every subscription (`pending`, `delivered`), every locus
+(`born`, `ran`, `ended`, `spawned`) and every send a step has begun and
+not yet made (`owed`), and for every step a guard — a delivery needs a
+pending message and a live instance — and how far it moves each counter.
+Each send is a step of its own, so another thread's work can fall
+between a handler's sends, as it can in the program. Payloads, keys, the order of a queue and the values
 of locus state are abstracted away. HaleCore defines the same system
 (`HaleCore.Sys`) so that a temporal claim's certificate can be checked
 against it.

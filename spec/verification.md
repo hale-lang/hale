@@ -2145,54 +2145,65 @@ a valuation of the counters, all zero at the start:
 | `published(s)` | messages put on subject `s`: the program's sends and arrivals from outside |
 | `pending(j)` | messages subscription `j` holds for its locus's instances, not yet handled |
 | `delivered(j)` | deliveries of subscription `j` its handler has taken |
+| `owed(t, s)` | sends of `s` a step of transition `t` has begun and not yet made |
 | `born(L)`, `ran(L)`, `ended(L)` | births, `run`s begun and teardowns of instances of locus `L` |
 | `spawned(L)` | instances of `L` built outside the static tower |
 | `main` | whether `fn main` has run |
+| `torn` | whether a teardown or a recovery has begun |
 
-A step is one transition row taken whole. Its guard is a conjunction of
-linear atoms `Σ cᵢ·xᵢ + k ≥ 0`, and each counter moves by an amount in
-the step's interval for it:
+A step has a guard, a conjunction of linear atoms `Σ cᵢ·xᵢ + k ≥ 0`, and
+moves each counter by an amount in an interval `lo..=hi` (`hi`
+unbounded where a send repeats without bound). Every transition row is a
+step:
 
-- a birth of `L` needs an instance left to bear (`born(L) ≤ n − 1 +
-  spawned(L)`, `n` its exact instances) and adds one to `born(L)`; a
-  `run`, a teardown, a hook, a failure handler and a served call need an
-  instance born and not torn down; `fn main` runs once;
+- a birth of an exact instance follows its predecessor in the static
+  tower's birth order (each params field in declaration order, its
+  subtree first, the parent last — spec/semantics.md § Birth order is
+  load-bearing) and adds one to `born(L)`; a locus built elsewhere is
+  born once per spawn (`born(L) ≤ n − 1 + spawned(L)`, `n` its exact
+  instances);
+- a `run`, a teardown, a hook, a failure handler and a served call need
+  an instance born and not torn down; a teardown and a failure handler
+  set `torn`; `fn main` runs once;
 - a delivery of `j` needs an instance of its locus born and not torn
   down and a pending message, and moves `pending(j)` by −1 and
   `delivered(j)` by +1;
-- a send of `s`, `lo..=hi` times, adds as much to `published(s)`, and to
-  `pending(j)` of each subscription whose pattern matches `s`: that
-  times its locus's exact instances when the subscription is unkeyed,
-  has no queue bound and its locus is built nowhere else, and anywhere
-  from none to that many otherwise (none to unbounded for a locus whose
-  population is open);
-- a step whose outputs are `unknown` moves every `published`, `pending`
-  and `spawned` counter by any amount.
+- what a row sends is **owed**: `owed(t, s)` grows by the row's
+  `lo..=hi`, and the loci it builds add to `spawned`;
+- a row whose outputs are `unknown` moves every `published`, `pending`
+  and `spawned` counter by any amount itself.
+
+**Each send is a step of its own.** It needs one owed send and pays it,
+adds one to `published(s)`, and adds to `pending(j)` of each
+subscription whose pattern matches `s`: exactly as many as its locus
+has instances when every one surely takes it — an unkeyed subscription
+with no queue bound, of a locus whose instances are exact and each born
+before any instance of the sender (or the sender's own single
+instance), and nothing torn yet (the send is two steps, `torn ≤ 0` and
+`torn ≥ 1`) — and anywhere from none to that many otherwise; none to
+unbounded for a locus whose population is open. A handler's sends
+happen while it runs and another thread's steps interleave with them:
+with one step per send, every such interleaving is a run of the system,
+and a send moves its counters together, as the program does. A send
+step may come later than the program would make it, which only adds
+runs.
 
 **What is abstracted away**, and never read by a claim over `Sys`:
 payload values and keys, the order within a queue, which instance of a
 locus takes a delivery (the counters are per declaration, summed over its
 instances), the values of locus state (a transition's `writes` names
-them), and time. A subscription of an exact instance holds what was
-published from the program's start (the lifecycle's readiness rule
-retains a message published before its instance is ready).
+them), and time. A subscription holds what was published to it from its
+instance's birth (the lifecycle's readiness rule retains a message
+published before its instance is ready).
 
-**Atomic steps are sound.** A step's sends land at its end. A send only
-adds to counters that other steps' guards ask to be large enough, so a
-step another thread takes between two of a handler's sends is enabled
-after them as well; and a state a handler passes through halfway is a
-step's end with fewer sends, which a safety claim covers by reading every
-output down to zero. A teardown is marked: a progress claim speaks of the
-program before it.
-
-`Sys` is derived for every model (on `dna/host`: 410 steps, 1,420
-counters, in about 12 ms; `dna/core`: 295 steps, 988 counters, 7 ms).
+`Sys` is derived for every model (on `dna/host`: 410 rows, 559 steps,
+1,570 counters, in about 12 ms; `dna/core`: 295 rows, 426 steps, 1,120
+counters, 7 ms).
 HaleCore defines it for the generated package (`HaleCore.Sys`, package
-schema 8: counters by index, linear atoms, steps with their guard, bounds
-— whole, and short of their sends — and teardown mark; `Sys.Reach`, the
-states reached from the start, and `Sys.Seen`, those and every state a
-step passes through on the way);
-`Model.sys` is empty until a claim of the program reads the system.
+schema 8: counters by index, linear atoms, steps with their guard,
+bounds and teardown mark, and `Sys.Reach`, the states reached from the
+start); `Model.sys` is empty until a claim of the program reads the
+system.
 
 ## Fleet composition (GH #408 Phase 1)
 
