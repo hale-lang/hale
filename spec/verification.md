@@ -2110,8 +2110,9 @@ and `runs_under` are contextual words.
 ### Steps and their transitions
 
 A **step** is something the runtime does to one instance as a unit:
-`fn main`; an instance's birth (its params settle — the functions its
-evaluated defaults call — then `birth`); its `run`; a delivery of a
+`fn main`; an instance's params settling (the calls its defaults make,
+while its fields are built — before a later field exists, before its
+`birth`); its birth (`birth`); its `run`; a delivery of a
 subscription, its handler run to completion; its teardown (`drain`, then
 `dissolve`); an `accept` or a `release`; a failure handler; a surface
 row's handler called from outside; a message arriving from outside on a
@@ -2128,10 +2129,11 @@ fields of its locus it writes.
   field path or a literal, with no `or` disposition, that is a top-level
   statement of the body after statements that are themselves such sends
   or `let` bindings of such values — nothing before it can leave the
-  body. Any other send counts toward `hi` only, and so does every call an
-  evaluated default makes at a birth (each call once: two defaults
-  calling one helper run it twice; a literal that supplies the param
-  evaluates no default). A count past the row's range is unbounded.
+  body. Any other send counts toward `hi` only, and so does every call a
+  default makes, in its locus's settling row (each call once: two
+  defaults calling one helper run it twice; a literal that supplies the
+  param evaluates no default). A count past the row's range is
+  unbounded.
 - A step that reaches a function whose calls or publishes a hole hides
   (a computed subject, a call through a function value or an untyped
   receiver, an `on_failure` body, an open interface) is a row whose
@@ -2150,6 +2152,7 @@ a valuation of the counters, all zero at the start:
 | `delivered(j)` | deliveries of subscription `j` its handler has taken |
 | `owed(t, s)` | sends of `s` a step of transition `t` has begun and not yet made |
 | `born(L)`, `ran(L)`, `ended(L)` | births, `run`s begun and teardowns of instances of locus `L` |
+| `settled(L)` | instances of `L` whose params' defaults have been evaluated |
 | `spawned(L)` | instances of `L` built outside the static tower |
 | `main` | whether `fn main` has run |
 | `torn` | whether a teardown or a recovery has begun |
@@ -2159,6 +2162,9 @@ moves each counter by an amount in an interval `lo..=hi` (`hi`
 unbounded where a send repeats without bound). Every transition row is a
 step:
 
+- an instance's params settle once, at any time (`settled(L) ≤ n − 1 +
+  spawned(L)`): a default can run before an earlier sibling's birth is
+  over, and before a later sibling exists;
 - a birth of an exact instance follows its predecessor in the static
   tower's birth order (each params field in declaration order, its
   subtree first, the parent last — spec/semantics.md § Birth order is
@@ -2185,9 +2191,9 @@ has instances when every one surely takes it — an unkeyed subscription
 with no queue bound, of a locus whose instances are exact and each born
 before any instance of the sender (or the sender's own single
 instance), sent by a row that runs once its locus is born (a birth, a
-`run`, a delivery, a teardown, a served call: an `accept`, a `release`
-or a failure handler can run while its owner's params are still being
-built, before a later field is constructed), and nothing torn yet (the
+`run`, a delivery, a teardown, a served call: a default, an `accept`, a
+`release` or a failure handler can run while its owner's params are
+still being built, before a later field is constructed), and nothing torn yet (the
 send is two steps, `torn ≤ 0` and `torn ≥ 1`) — and anywhere from none
 to that many otherwise; none to
 unbounded for a locus whose population is open. A handler's sends
@@ -2205,8 +2211,8 @@ them), and time. A subscription holds what was published to it from its
 instance's birth (the lifecycle's readiness rule retains a message
 published before its instance is ready).
 
-`Sys` is derived for every model (on `dna/host`: 410 rows, 677 steps,
-1,688 counters, in about 13 ms; `dna/core`: 295 rows, 483 steps, 1,177
+`Sys` is derived for every model (on `dna/host`: 412 rows, 679 steps,
+1,993 counters, in about 13 ms; `dna/core`: 295 rows, 483 steps, 1,376
 counters, 8 ms).
 HaleCore defines it for the generated package (`HaleCore.Sys`, package
 schema 8: counters by index, linear atoms, steps with their guard,

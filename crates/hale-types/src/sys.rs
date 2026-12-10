@@ -13,6 +13,7 @@
 //! | `owed(t, s)` | sends of `s` a step of transition `t` has begun and not yet made |
 //! | `born(L)`, `ran(L)`, `ended(L)` | births, `run`s begun and teardowns of instances of locus `L` |
 //! | `spawned(L)` | instances of `L` built outside the static tower |
+//! | `settled(L)` | instances of `L` whose params' defaults have run |
 //! | `main` | whether `fn main` has run |
 //! | `torn` | whether a teardown or a recovery has begun |
 //!
@@ -63,6 +64,8 @@ pub enum Var {
     Ran(LocusDeclId),
     Ended(LocusDeclId),
     Spawned(LocusDeclId),
+    /// Instances of a locus whose params' defaults have been evaluated.
+    Settled(LocusDeclId),
     Main,
     /// Whether some instance has begun a teardown or a recovery: after
     /// that a send's copies are read down to none.
@@ -166,6 +169,7 @@ impl Sys {
             Var::Ran(l) => format!("ran({})", e.loci[l.index()].display),
             Var::Ended(l) => format!("ended({})", e.loci[l.index()].display),
             Var::Spawned(l) => format!("spawned({})", e.loci[l.index()].display),
+            Var::Settled(l) => format!("settled({})", e.loci[l.index()].display),
             Var::Main => "main".to_string(),
             Var::Torn => "torn".to_string(),
             Var::Owed(t, s) => format!("owed({}, {})", subject_display(m, *s), describe_transition(m, *t)),
@@ -199,6 +203,7 @@ pub fn describe_transition(m: &ApplicationModel, ti: usize) -> String {
     let locus = t.locus.map(|l| e.loci[l.index()].display.clone()).unwrap_or_default();
     match &t.trigger {
         Trigger::Main => "`fn main`".to_string(),
+        Trigger::Settle => format!("the evaluation of `{locus}`'s params"),
         Trigger::Birth => format!("the birth of `{locus}`"),
         Trigger::Run => format!("`{locus}`'s `run`"),
         Trigger::Teardown => format!("the teardown of `{locus}`"),
@@ -287,7 +292,7 @@ pub fn derive(m: &ApplicationModel) -> Sys {
     }
     for i in 0..e.loci.len() {
         let l = LocusDeclId(i as u32);
-        vars.extend([Var::Born(l), Var::Ran(l), Var::Ended(l), Var::Spawned(l)]);
+        vars.extend([Var::Born(l), Var::Ran(l), Var::Ended(l), Var::Spawned(l), Var::Settled(l)]);
     }
     vars.push(Var::Main);
     vars.push(Var::Torn);
@@ -415,6 +420,17 @@ pub fn derive(m: &ApplicationModel) -> Sys {
                 let v = idx(&Var::Main);
                 shapes.push((vec![Lin { terms: vec![(v, -1)], konst: 0 }], vec![(v, 1, Some(1))]));
             }
+            // Once per instance, at any time: a default can run before a
+            // sibling, or its own fields, exist.
+            Trigger::Settle => {
+                let l = t.locus.expect("a settle has a locus");
+                let settled = idx(&Var::Settled(l));
+                let n = exact.get(&l).copied().unwrap_or(0);
+                shapes.push((
+                    vec![Lin { terms: vec![(settled, -1), (idx(&Var::Spawned(l)), 1)], konst: n - 1 }],
+                    vec![(settled, 1, Some(1))],
+                ));
+            }
             Trigger::Birth => {
                 let l = t.locus.expect("a birth has a locus");
                 let born = idx(&Var::Born(l));
@@ -534,6 +550,8 @@ pub fn derive(m: &ApplicationModel) -> Sys {
         // its owner's params are still being built, before a later field
         // is even constructed; `fn main` and an arrival belong to no locus.
         let after_birth = matches!(t.trigger, Trigger::Birth | Trigger::Run | Trigger::Deliver { .. } | Trigger::Teardown | Trigger::Serve { .. });
+        // (`Settle` is not: a default runs while its locus's fields are
+        // still being built, before a later field exists.)
         {
             for (subject, _, _) in &sent {
                 let owed = idx(&Var::Owed(ti, *subject));

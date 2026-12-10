@@ -473,9 +473,12 @@ fn main() { App { }; }
     // birth — when neither default is supplied, which a literal decides.
     let runs: std::collections::BTreeMap<_, _> = [(sink, vec![ping, ping])].into_iter().collect();
     let rows = hale_types::transitions::derive(&m, &definite, &Default::default(), &runs);
-    let birth = rows.iter().find(|t| t.trigger == Trigger::Birth && t.locus == Some(sink)).unwrap();
-    let ticks: Vec<(u32, Option<u32>)> = birth.outputs.iter().map(|o| (o.lo, o.hi)).collect();
+    let settle = rows.iter().find(|t| t.trigger == Trigger::Settle && t.locus == Some(sink)).unwrap();
+    let ticks: Vec<(u32, Option<u32>)> = settle.outputs.iter().map(|o| (o.lo, o.hi)).collect();
     assert_eq!(ticks, vec![(0, Some(2))]);
+    // The birth itself sends nothing: its hook is not the defaults.
+    let birth = rows.iter().find(|t| t.trigger == Trigger::Birth && t.locus == Some(sink)).unwrap();
+    assert!(birth.outputs.is_empty());
 }
 
 /// Review: a count past `u32`'s range is unbounded, never rounded down.
@@ -582,4 +585,58 @@ fn main() { App { }; }
     assert_eq!(sends.len(), 1, "one send step, no exact variant");
     assert_eq!(s.effect(sends[0], published), (1, Some(1)));
     assert_eq!(s.effect(sends[0], pending), (0, Some(1)), "the reader may not be subscribed yet");
+}
+
+/// Review: a param's default runs while the params settle, before a later
+/// field is built, so its sends reach that field's subscription at most,
+/// and can happen before that field's birth.
+#[test]
+fn a_default_s_send_can_precede_a_later_field_s_birth() {
+    let src = r#"
+type Note { n: Int = 0; }
+topic Notes { payload: Note; subject: "d.notes"; }
+locus Pinger {
+    bus { publish Notes; }
+    fn ping() { Notes <- Note { n: 1 }; }
+}
+fn notify() -> Int {
+    let p = Pinger { };
+    p.ping();
+    return 1;
+}
+locus Reader {
+    bus { subscribe Notes as on_note; }
+    fn on_note(n: Note) { }
+}
+main locus App {
+    params { first: Int = notify(); reader: Reader = Reader { }; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let s = sys::derive(&m);
+    let e = &m.entities;
+    let notes = hale_model::SubjectId(e.subjects.iter().position(|x| x.pattern == "d.notes").unwrap() as u32);
+    let reader = hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == "Reader").unwrap() as u32);
+    let sub = m.relations.subscribes.iter().position(|x| e.functions[x.handler.index()].display == "Reader::on_note").unwrap();
+    let (published, pending, born) = (
+        s.index(&Var::Published(notes)).unwrap(),
+        s.index(&Var::Pending(sub)).unwrap(),
+        s.index(&Var::Born(reader)).unwrap(),
+    );
+    let settle = (0..s.steps.len()).find(|i| sys::describe_step(&m, &s, *i) == "the evaluation of `App`'s params").expect("the settle step");
+    let send = (0..s.steps.len())
+        .find(|i| s.steps[*i].send == Some(notes) && sys::describe_transition(&m, s.steps[*i].transition) == "the evaluation of `App`'s params")
+        .expect("its send");
+    // From the start: settle, then send — no birth needed, and the reader
+    // may take nothing.
+    let mut at = vec![0i64; s.vars.len()];
+    assert!(s.steps[settle].guard.iter().all(|g| g.eval(&at) >= 0), "the defaults run before any birth");
+    for ef in &s.steps[settle].effect {
+        at[ef.var] += ef.hi.unwrap_or(ef.lo + 1);
+    }
+    assert!(s.steps[send].guard.iter().all(|g| g.eval(&at) >= 0), "and their send follows");
+    assert_eq!(s.effect(send, published), (1, Some(1)));
+    assert_eq!(s.effect(send, pending).0, 0, "zero copies allowed for the unregistered reader");
+    assert_eq!(at[born], 0);
 }

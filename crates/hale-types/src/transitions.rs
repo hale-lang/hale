@@ -1,8 +1,9 @@
 //! The `transitions` relation's producer (F.69, LN4; F.41's second
 //! phase): the transition each step of a program is.
 //!
-//! A *step* is something the runtime does to one instance as a unit: a
-//! birth (params settle, then `birth`), a `run`, a delivery handled to
+//! A *step* is something the runtime does to one instance as a unit: its
+//! params settling (the calls their defaults make), its birth (`birth`),
+//! a `run`, a delivery handled to
 //! completion, a teardown (`drain`, then `dissolve`), an `accept` or a
 //! `release`, a failure handler, a surface row's handler called from
 //! outside, `fn main`, or a message arriving from outside on a bound
@@ -388,9 +389,14 @@ pub fn derive(
         let lid = LocusDeclId(li as u32);
         let members: Vec<FunctionId> = r.member_of.iter().filter(|x| x.locus == lid).map(|x| x.function).collect();
         let hook = |name: &str| members.iter().copied().find(|f| e.functions[f.index()].kind == FunctionKind::Hook && phase_name(*f) == Some(name));
-        let birth: Vec<FunctionId> = hook("birth").into_iter().collect();
+        // The defaults' calls run while the params settle, before a later
+        // field exists; the `birth` hook runs once they are all built.
         let defaults: Vec<FunctionId> = birth_runs.get(&lid).cloned().unwrap_or_default();
-        out.push(row(Some(lid), Trigger::Birth, birth, &defaults, l.provenance));
+        if !defaults.is_empty() {
+            out.push(row(Some(lid), Trigger::Settle, Vec::new(), &defaults, l.provenance));
+        }
+        let birth: Vec<FunctionId> = hook("birth").into_iter().collect();
+        out.push(row(Some(lid), Trigger::Birth, birth, &[], l.provenance));
         if let Some(f) = hook("run") {
             out.push(row(Some(lid), Trigger::Run, vec![f], &[], fn_prov(m, f)));
         }

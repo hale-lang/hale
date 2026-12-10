@@ -803,7 +803,11 @@ pub struct RunsUnder {
 pub enum Trigger {
     /// `fn main`'s body, once.
     Main,
-    /// An instance's birth: its params settle and its `birth` hook runs.
+    /// The evaluation of an instance's params' defaults — the calls they
+    /// make — while its fields are built, before a later field exists and
+    /// before its `birth`; once per instance.
+    Settle,
+    /// An instance's birth: its `birth` hook runs, its fields built.
     /// Exact instances are born once each; a locus a step builds
     /// (`Transition::spawns`) once per build.
     Birth,
