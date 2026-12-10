@@ -272,7 +272,7 @@ impl<'d> Mapper<'d> {
             if let [one] = all.as_slice() {
                 return self.ty(one, hint);
             }
-            return Ty::Value("`allOf` of several schemas: the codec has no intersection of shapes".into());
+            return self.all_of(all, hint);
         }
         for union in ["oneOf", "anyOf"] {
             if schema.get(union).is_some() {
@@ -368,6 +368,52 @@ impl<'d> Mapper<'d> {
         }
     }
 
+    /// GH #2366: an `allOf` of several schemas, each an object with
+    /// properties (a `$ref` followed), is the one record of all their
+    /// properties, required where any member requires it — the shape an
+    /// OpenAPI document composes a request or a response from. A member
+    /// that is not such an object, or two members that give one key two
+    /// different schemas, is still what the codec cannot carry.
+    fn all_of(&mut self, all: &'d [Value], hint: &str) -> Ty {
+        let mut props: Vec<(&'d String, &'d Value)> = Vec::new();
+        let mut required: BTreeSet<&'d str> = BTreeSet::new();
+        for member in all {
+            let member = match member.get("$ref").and_then(Value::as_str) {
+                Some(r) => match self.deref(r) {
+                    Some(t) => t,
+                    None => return Ty::Value(format!("`{r}` is a reference outside the document")),
+                },
+                None => member,
+            };
+            let is_object = match member.get("type") {
+                Some(Value::String(t)) => t == "object",
+                None => member.get("properties").is_some(),
+                _ => false,
+            };
+            let Some(member_props) = member.get("properties").and_then(Value::as_object).filter(|_| is_object) else {
+                return Ty::Value(
+                    "`allOf` of several schemas, one of them not an object with properties: the codec has no intersection of shapes".into(),
+                );
+            };
+            for (key, prop) in member_props {
+                match props.iter().find(|(k, _)| *k == key) {
+                    Some((_, seen)) if *seen != prop => {
+                        return Ty::Value(format!("`allOf` members give `{key}` two different schemas"));
+                    }
+                    Some(_) => {}
+                    None => props.push((key, prop)),
+                }
+            }
+            if let Some(r) = member.get("required").and_then(Value::as_array) {
+                required.extend(r.iter().filter_map(Value::as_str));
+            }
+        }
+        if props.is_empty() {
+            return Ty::Value("an object with no declared properties".into());
+        }
+        self.record(props, required, hint)
+    }
+
     fn object(&mut self, schema: &'d Value, hint: &str) -> Ty {
         let props = match schema.get("properties").and_then(Value::as_object) {
             Some(p) if !p.is_empty() => p,
@@ -379,12 +425,17 @@ impl<'d> Mapper<'d> {
             }
             _ => return Ty::Value("an object with no declared properties".into()),
         };
-        let name = self.type_name(hint);
         let required: BTreeSet<&str> = schema
             .get("required")
             .and_then(Value::as_array)
             .map(|r| r.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
+        self.record(props.iter().collect(), required, hint)
+    }
+
+    /// The record of `props` (in the document's order), named after `hint`.
+    fn record(&mut self, props: Vec<(&'d String, &'d Value)>, required: BTreeSet<&'d str>, hint: &str) -> Ty {
+        let name = self.type_name(hint);
         let mut taken = BTreeSet::new();
         let mut fields = Vec::new();
         for (key, prop) in props {

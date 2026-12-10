@@ -55,6 +55,12 @@ const SHELF: &str = r##"{
         "responses": {"201": {"description": "made", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}}}
       }
     },
+    "/tagged": {
+      "get": {
+        "operationId": "getTagged",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Tagged"}}}}}
+      }
+    },
     "/items/{itemId}": {
       "parameters": [{"name": "itemId", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "get": {
@@ -82,6 +88,20 @@ const SHELF: &str = r##"{
         "type": "object",
         "required": ["name"],
         "properties": {"name": {"type": "string"}, "note": {"type": "string", "nullable": true}}
+      },
+      "Tag": {"type": "object", "required": ["tag"], "properties": {"tag": {"type": "string"}}},
+      "Tagged": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Tag"},
+          {"$ref": "#/components/schemas/NewItem"},
+          {"type": "object", "properties": {"weight": {"type": "number"}}}
+        ]
+      },
+      "Clashing": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Tag"},
+          {"type": "object", "properties": {"tag": {"type": "integer"}}}
+        ]
       }
     }
   }
@@ -126,6 +146,14 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
         "// std::json::Value: `#/components/schemas/Item` is a recursive shape, and a record cannot hold itself",
         "type_?: String `json:\"type\"`;",
         "type ShelfItemState = enum { open, held, gone };",
+        // GH #2366: an `allOf` of object schemas is one record of all their
+        // properties, required where any member requires it
+        "rpc get_tagged() -> ShelfTagged wire: \"GET /tagged\";",
+        "type ShelfTagged {",
+        "    tag: String;",
+        "    name: String;",
+        "    note?: String;",
+        "    weight?: Float;",
     ] {
         assert!(src.contains(want), "missing `{want}` in:\n{src}");
     }
@@ -154,7 +182,7 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
     assert!(api.status.success(), "check --api: {}", text(&api.stderr));
     assert!(text(&api.stdout).contains("\"name\": \"create_item\""));
     assert!(
-        text(&api.stderr).contains("Shelf: in step with ../shelf.json (4 rows)"),
+        text(&api.stderr).contains("Shelf: in step with ../shelf.json (5 rows)"),
         "{}",
         text(&api.stderr)
     );
@@ -166,7 +194,7 @@ fn drift_names_each_row_the_document_has_changed() {
     let dir = imported_seed("drift");
     let in_step = run(&dir, &["api", "drift", "seed"]);
     assert_eq!(in_step.status.code(), Some(0), "{}", text(&in_step.stderr));
-    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (4 rows)\n");
+    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (5 rows)\n");
 
     // one row renamed, one removed, one shape widened
     let moved = SHELF
@@ -528,7 +556,7 @@ fn check_api_holds_a_dependency_seeds_imported_surface_to_its_source() {
     let in_step = run(&dir, &["check", "--api", "app"]);
     assert!(in_step.status.success(), "{}", text(&in_step.stderr));
     assert!(
-        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (4 rows)"),
+        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (5 rows)"),
         "{}",
         text(&in_step.stderr)
     );
