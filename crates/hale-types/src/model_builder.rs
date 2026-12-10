@@ -2744,6 +2744,63 @@ pub fn derive_application_model_over(
         });
         r.builds = rows;
     }
+    // F.69 (GH #2226): each declaration's data-dependence graph, its
+    // nodes, call sites and edges, each charged to its owner as a
+    // construction site is. A program callee the model has no function
+    // for is a row whose callee is unknown, never a hole.
+    {
+        let started = std::time::Instant::now();
+        let graphs = crate::dependence::flow_graphs(&bundle.programs, &bundle.import_renames, &bundle.snapshot, inputs.typed_bodies, inputs.top);
+        let mut nodes: Vec<hale_model::FlowNodeRow> = Vec::new();
+        let mut calls: Vec<hale_model::FlowCall> = Vec::new();
+        let mut edges: Vec<hale_model::FlowEdge> = Vec::new();
+        for g in graphs {
+            let Some(owner) = owner_of(&g.owner) else { continue };
+            for (node, info) in g.nodes {
+                let pid = intern_span(&mut records, info.span);
+                nodes.push(hale_model::FlowNodeRow { owner, node, ty: info.ty, detail: info.detail, provenance: pid });
+            }
+            for (call, (callees, span)) in g.calls {
+                let pid = intern_span(&mut records, span);
+                for c in callees {
+                    let callee = match c {
+                        crate::dependence::Callee::Program(n) => match owner_of(&crate::listens::Owner::Fn(n.clone())) {
+                            Some(EntityRef::Function(f)) => hale_model::FlowCallee::Function(f),
+                            _ => hale_model::FlowCallee::Unknown(format!("`{}`, a function the model does not state", rename_table.demangle(&n))),
+                        },
+                        crate::dependence::Callee::Outside(p) => hale_model::FlowCallee::Outside(p),
+                        crate::dependence::Callee::Unknown(w) => hale_model::FlowCallee::Unknown(w),
+                    };
+                    calls.push(hale_model::FlowCall { owner, call, callee, provenance: pid });
+                }
+            }
+            for (to, from) in g.edges {
+                edges.push(hale_model::FlowEdge { owner, from, to });
+            }
+        }
+        nodes.sort_by(|a, b| (a.owner, &a.node).cmp(&(b.owner, &b.node)));
+        nodes.dedup_by(|a, b| a.owner == b.owner && a.node == b.node);
+        calls.sort_by(|a, b| (a.owner, a.call, &a.callee).cmp(&(b.owner, b.call, &b.callee)));
+        calls.dedup_by(|a, b| a.owner == b.owner && a.call == b.call && a.callee == b.callee);
+        edges.sort_by(|a, b| (a.owner, &a.to, &a.from).cmp(&(b.owner, &b.to, &b.from)));
+        edges.dedup_by(|a, b| a.owner == b.owner && a.to == b.to && a.from == b.from);
+        r.flow_nodes = nodes;
+        r.flow_calls = calls;
+        r.flow_edges = edges;
+        if std::env::var("HALE_MODEL_TRACE").as_deref() == Ok("1") {
+            let untyped = r.flow_nodes.iter().filter(|n| matches!(n.ty, Some(hale_model::FlowType::Untyped(_)))).count();
+            let unknown = r.flow_calls.iter().filter(|c| matches!(c.callee, hale_model::FlowCallee::Unknown(_))).count();
+            eprintln!(
+                "[hale-model] data dependence: {} nodes ({} untyped), {} calls ({} unknown), {} edges in {:?}",
+                r.flow_nodes.len(),
+                untyped,
+                r.flow_calls.len(),
+                unknown,
+                r.flow_edges.len(),
+                started.elapsed()
+            );
+        }
+    }
     for (entity, sid) in &declared_in {
         r.declared_in.push(DeclaredIn {
             entity: *entity,

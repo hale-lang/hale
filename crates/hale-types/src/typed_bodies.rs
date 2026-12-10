@@ -2534,6 +2534,9 @@ pub struct TypedBodies {
     ident_reads: BTreeMap<(u32, Vec<u32>), u8>,
     literal_paths: BTreeMap<u32, std::collections::BTreeSet<Vec<u32>>>,
     views: ProgramViews,
+    /// Each monomorph's shape, by its name: its template with its
+    /// parameters bound ([`MonoShape`]), beside the `views` column.
+    mono_shapes: std::sync::Arc<MonoShapes>,
     /// GH #2069 (F.58): the `variant_patterns` column, by (body, span).
     variant_patterns: BTreeMap<(u32, u32, u32), VariantPattern>,
     /// Whether a row changes a denomination, prints a unit (U3) or types
@@ -2657,6 +2660,12 @@ impl TypedBodies {
     /// tables, in item order.
     pub fn views(&self) -> &ProgramViews {
         &self.views
+    }
+
+    /// Each monomorph's shape, by its name (F.69, GH #2226: the field and
+    /// payload types a specialization's values hold).
+    pub fn mono_shapes(&self) -> &MonoShapes {
+        &self.mono_shapes
     }
 
     /// The rows of the body declared at `decl`.
@@ -2872,6 +2881,7 @@ pub fn typed_bodies(bundle: &crate::Bundle<'_>, top: &crate::resolve::TopScope, 
         ident_reads: record.ident_reads.clone(),
         literal_paths: record.literal_paths.clone(),
         views: record.views.clone(),
+        mono_shapes: record.mono_shapes.clone(),
         variant_patterns: record.variant_patterns.clone(),
         injected: record.bodies.values().any(|b| !b.injections.is_empty()),
         scaled: record.bodies.values().any(|b| {

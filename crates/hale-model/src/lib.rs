@@ -265,7 +265,7 @@ pub use keys::{
 pub use provenance::{Provenance, ProvenanceTable};
 pub use surface::{RowType, Surface, SurfaceRow};
 pub use relation::{CostDimension, CostSite,
-    AffinedTo, BuildKind, Builds, BuiltType, Call, CoreSet, DeadInterfaceCall, DeclaredIn, DeclaresPublish, DispatchKind, GroupMember,
+    AffinedTo, BuildKind, Builds, BuiltType, Call, CoreSet, DeadInterfaceCall, DeclaredIn, DeclaresPublish, DispatchKind, FlowCall, FlowCallee, FlowDetail, FlowEdge, FlowNode, FlowNodeRow, FlowType, GroupMember,
     GroupSelector, ListenAddress, Listens, MemberOf, Owns, PhaseOf, PlacedIn, Publish, Realizes, SelectorForm, Subscribe,
     bind_host, is_loopback_host,
     Supervises, SupervisedRef, SupervisionPolicy, TopicBinding,

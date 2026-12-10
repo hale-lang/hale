@@ -503,6 +503,9 @@ See below.
 | `group_exclusions` | the entities a difference subtracts (F.69): one `GroupMember`-shaped row per excluded entity, never one the group's `group_members` also list |
 | `listens` | **site**: one row per place a declaration builds a listening transport (F.69, GH #2227), owned by the function whose body holds it or by the locus for a `params` default, with the address as the checker read it — a constant host, a Unix socket path, or `Unknown` with the reason. Complete by construction: an address the checker cannot read is a row, never a hole |
 | `builds` | **site**: one row per place a declaration constructs a struct or locus value (F.69, GH #2224) — a literal, or a field assignment through a receiver the walk typed — owned as a listener is, with the type as the checker resolved it (`Known` by its canonical name, marked `opaque` for a standard-library locus, or `Unknown` with what was written), the fields it sets as a sorted set, how (`Literal`, `Assign`, or `Call` for a function an evaluated default calls, which no function's call rows state), and — for a site a locus owns in a param's default — that param (`default_of`), since a literal supplying the param never evaluates it. A literal of a program record type evaluates the defaults of the fields it leaves out, whose literals are the builder's rows. Complete by construction: a type the checker cannot resolve is a row, never a hole |
+| `flow_nodes` | **value**: one row per value of a declaration's data-dependence graph (F.69, GH #2226), owned as a listener is: a parameter, `self`, the return, a call's argument, receiver and value (by the owner's call ordinal), a field read (with the receiver's type and the field), a literal or another value the body obtains (a failure payload, a name or a default the walk did not resolve), and a `Store` — a place the walk does not follow a value out of (a field of the locus, a write through a parameter, a standard-library method that may keep its arguments in a receiver that is no local, a bus hop's payload, an `or raise`'s or a violation's payload, a param of a locus literal or its default), with what it is. Each value but the return and a store carries its type: the named types it holds (its own, a generic's arguments, a record's or an enum's field types, transitively; a locus, a handle on its state, holds itself alone), or `Untyped` with where. Complete by construction: an untyped value is a row, never a hole |
+| `flow_calls` | **site**: one row per call site of those graphs and callee — a function of the program (an interface call is a row per method of a locus the checker admits as conforming to the receiver's interface, at one ordinal), `Outside` by its public path (a standard-library or builtin function or member, a constructor), or `Unknown` with why (a function value, a method on an untyped receiver). A callee the walk cannot follow is a row, never a hole |
+| `flow_edges` | **dependence**: `from → to` within one owner, one row per explicit data dependence — an assignment or a binding (a local is every value written to it, flow-insensitively), a field read of a dependent receiver, an operator's operands, a literal's fields and the record defaults it leaves, an argument or a receiver into an `Outside` or `Unknown` call's value, a parameter's default into the parameter, an `or` handler's `err`. A call of the program is no edge: its arguments are the callee's parameters, and its value the callee's return through the callee's summary. Control dependence is none |
 | `costs` | **mixed**; per-call `alloc` / `block` / `frame_bytes` |
 
 `costs` needs care, because its two grains have different
@@ -1010,13 +1013,15 @@ Absorption: `StdlibAbsorption`, `AbsorbedNode`, `AbsorbedEvent`,
 `SurfaceRow`, `RowType`, and the digest framings
 (`surface_digest_input`, `stream_digest_input`) with their folds.
 
-**`relation`** — the nineteen relation row types. Structure:
+**`relation`** — the relation row types. Structure:
 `MemberOf`, `PhaseOf`, `DeclaredIn`, `Realizes`, `Owns`. Behaviour:
 `Call`, `DispatchKind`, `DeadInterfaceCall`, `Publish`,
 `Subscribe`, `DeclaresPublish`. Placement: `PlacedIn`, `AffinedTo`,
 `CoreSet`. Wiring: `TopicBinding`; the listeners a declaration builds, `Listens`
 and `ListenAddress` (F.69, GH #2227); the values it constructs, `Builds`,
-`BuiltType` and `BuildKind` (F.69, GH #2224). Supervision: `Supervises`,
+`BuiltType` and `BuildKind` (F.69, GH #2224); the data dependences of
+its values, `FlowNodeRow`, `FlowNode`, `FlowType`, `FlowDetail`,
+`FlowCall`, `FlowCallee` and `FlowEdge` (F.69, GH #2226). Supervision: `Supervises`,
 `SupervisedRef`, `SupervisionPolicy`. Groups: `GroupMember` (the
 `group_members` and `group_exclusions` rows), `GroupSelector`,
 `SelectorForm`. Cost: `CostSite`,

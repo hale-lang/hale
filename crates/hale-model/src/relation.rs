@@ -202,6 +202,131 @@ impl BuildKind {
     }
 }
 
+/// A value of one declaration's data-dependence graph (F.69, GH #2226).
+/// Every node is local to its owner (a `Function`, or a `LocusDecl` for
+/// a root no function owns); a call's nodes and the sites are numbered
+/// by the owner's walk, in source order.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FlowNode {
+    /// A declared parameter of the owner, by position.
+    Param(u32),
+    /// `self`: a method's or hook's receiver, a locus root's locus.
+    SelfValue,
+    /// What the owner hands back to its caller: a `return`'s value, the
+    /// body's tail, a `fail`'s payload.
+    Ret,
+    /// An argument of call site `call`, by position.
+    Arg { call: u32, index: u32 },
+    /// The receiver of call site `call`, a method call's.
+    Receiver { call: u32 },
+    /// The value call site `call` evaluates to.
+    Result { call: u32 },
+    /// A field read `e.f` (its row says of which type and which field).
+    Read { site: u32 },
+    /// A value the body obtains other than through a parameter, a call or
+    /// a field read: a literal, a failure handler's payload, a name or a
+    /// default the walk did not resolve (its row says which).
+    Value { site: u32 },
+    /// A place the walk does not follow a value out of (its row says
+    /// which): a field of the locus, a write through a parameter, a bus
+    /// hop's payload, a form's cell, a violation's payload.
+    Store { site: u32 },
+}
+
+/// What a node's value's type holds (F.69, GH #2226).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FlowType {
+    /// The checker typed the value: every named type it holds — its own,
+    /// a generic's arguments, a record's or an enum's field and payload
+    /// types, transitively; a locus, a handle on its state, holds itself
+    /// alone — by canonical name, sorted.
+    Typed(Vec<String>),
+    /// The checker left the value untyped; the text says where. A source
+    /// type may be in it, so it fails every law it could break closed.
+    Untyped(String),
+}
+
+/// What a node is, beyond its place in the graph (F.69, GH #2226).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FlowDetail {
+    /// Nothing more: a parameter, `self`, the return, an argument, a
+    /// receiver, a call's value.
+    Plain,
+    /// A field read: the receiver's type by canonical name (`None` when
+    /// the checker left it untyped) and the field read.
+    Read { receiver: Option<String>, field: String },
+    /// A value or a store, with what it is in the author's terms.
+    Note(String),
+}
+
+/// `flow_nodes(owner, node)` (F.69, GH #2226): one value of a
+/// declaration's data-dependence graph, with its type as the checker gave
+/// it. Complete by construction: a value the checker left untyped is a
+/// row typed `Untyped`, never a hole.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FlowNodeRow {
+    /// A `Function` or a `LocusDecl`, never another kind.
+    pub owner: EntityRef,
+    /// The value, local to the owner.
+    pub node: FlowNode,
+    /// The value's type; `None` for the return and a store, whose types
+    /// no law reads.
+    pub ty: Option<FlowType>,
+    /// What the value is beyond its place: a field read's receiver type
+    /// and field, a value's or a store's note.
+    pub detail: FlowDetail,
+    /// The expression, the binding or the declaration.
+    pub provenance: ProvenanceId,
+}
+
+/// Whom a call site calls, to the data-dependence walk (F.69, GH #2226).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FlowCallee {
+    /// A function of the program: its arguments are its parameters, its
+    /// receiver its `self`, its return the call's value.
+    Function(FunctionId),
+    /// A standard-library or builtin function or member, an enum
+    /// constructor, by its public path: the walk does not enter it, and
+    /// the call's value depends on every argument and the receiver.
+    Outside(String),
+    /// A callee the walk cannot follow, and why (a function value, a
+    /// method on an untyped receiver): its value depends on every
+    /// argument, and what it does with them is unseen.
+    Unknown(String),
+}
+
+/// `flow_calls(owner, call, callee)` (F.69, GH #2226): one call site of a
+/// declaration's data-dependence graph. A call through an interface is a
+/// row per method that can serve it, all sharing `call`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FlowCall {
+    /// The declaration whose body holds the call: a `Function` or a
+    /// `LocusDecl`.
+    pub owner: EntityRef,
+    /// The call's ordinal in the owner's walk, which its `Arg`,
+    /// `Receiver` and `Result` nodes carry.
+    pub call: u32,
+    /// Whom it calls.
+    pub callee: FlowCallee,
+    /// The call expression.
+    pub provenance: ProvenanceId,
+}
+
+/// `flow_edges(owner, from, to)` (F.69, GH #2226): `to`'s value depends
+/// on `from`'s, by explicit data flow within the owner — an assignment, a
+/// binding, a field read of a dependent receiver, an operator, a literal's
+/// field, a standard-library call's argument. A step across a call is the
+/// call row's, never an edge.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FlowEdge {
+    /// The declaration both ends belong to.
+    pub owner: EntityRef,
+    /// The value depended on.
+    pub from: FlowNode,
+    /// The value that depends on it.
+    pub to: FlowNode,
+}
+
 /// The host half of an `api::serve` transport's `bind:` (`host:port`),
 /// as the api runtime reads it (`__api_bind_host`): the text before the
 /// last colon when there is one and it is not the first character, else

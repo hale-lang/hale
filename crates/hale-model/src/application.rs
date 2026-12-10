@@ -19,7 +19,7 @@ use crate::claim_ir::{ClaimIrError, ClaimIrTable, ClaimRow};
 use crate::provenance::{Provenance, ProvenanceTable};
 use crate::relation::{
     AffinedTo, Call, DeadInterfaceCall, DeclaredIn, DeclaresPublish,
-    Builds, CostSite, GroupMember, GroupSelector, Listens, MemberOf, Owns, PhaseOf, PlacedIn,
+    Builds, CostSite, FlowCall, FlowCallee, FlowDetail, FlowEdge, FlowNode, FlowNodeRow, FlowType, GroupMember, GroupSelector, Listens, MemberOf, Owns, PhaseOf, PlacedIn,
     Publish, Realizes, SelectorForm, Subscribe, Supervises, TopicBinding,
 };
 
@@ -185,6 +185,19 @@ pub struct Relations {
     /// the checker cannot resolve is a row whose type is `Unknown`, never
     /// a hole and never left out.
     pub builds: Vec<Builds>,
+    /// F.69 (GH #2226): every value of every declaration's
+    /// data-dependence graph, sorted by (owner, node). Complete by
+    /// construction: a value the checker left untyped is a row typed
+    /// `Untyped`, a place the walk does not follow a value out of a
+    /// `Store` row, never a hole and never left out.
+    pub flow_nodes: Vec<FlowNodeRow>,
+    /// F.69 (GH #2226): every call site of those graphs with its callee,
+    /// sorted by (owner, call, callee). A callee the walk cannot follow
+    /// is a row whose callee is `Unknown`, never a hole.
+    pub flow_calls: Vec<FlowCall>,
+    /// F.69 (GH #2226): the explicit data dependences within each owner,
+    /// sorted by (owner, to, from); both ends are nodes of the owner.
+    pub flow_edges: Vec<FlowEdge>,
 }
 
 /// The Change-3 bridge, quarantined in one named structure: the
@@ -2156,6 +2169,50 @@ impl ApplicationModel {
                 });
             }
             prov("builds", i, x.provenance)?;
+        }
+        check_sorted_keys("flow_nodes", r.flow_nodes.iter().map(|x| (x.owner, x.node.clone())))?;
+        for (i, x) in r.flow_nodes.iter().enumerate() {
+            // A node belongs to a function or a locus declaration of this
+            // model; a field read carries its detail, and only the return
+            // and a store leave the type unread.
+            let owner_ok = matches!(x.owner, EntityRef::Function(_) | EntityRef::LocusDecl(_)) && ref_ok(&x.owner);
+            let read_ok = matches!(x.node, FlowNode::Read { .. }) == matches!(x.detail, FlowDetail::Read { .. });
+            let ty_ok = matches!(x.node, FlowNode::Ret | FlowNode::Store { .. }) == x.ty.is_none();
+            let mentions_ok = match &x.ty {
+                Some(FlowType::Typed(ns)) => ns.windows(2).all(|w| w[0] < w[1]),
+                _ => true,
+            };
+            if !owner_ok || !read_ok || !ty_ok || !mentions_ok {
+                return Err(ModelError::DanglingId { table: "flow_nodes", index: i });
+            }
+            prov("flow_nodes", i, x.provenance)?;
+        }
+        let has_node = |owner: EntityRef, node: &FlowNode| {
+            r.flow_nodes.binary_search_by(|x| (x.owner, &x.node).cmp(&(owner, node))).is_ok()
+        };
+        check_sorted_keys("flow_calls", r.flow_calls.iter().map(|x| (x.owner, x.call, x.callee.clone())))?;
+        for (i, x) in r.flow_calls.iter().enumerate() {
+            // A call's value is a node of its owner; a program callee is
+            // a function of this model.
+            let callee_ok = match &x.callee {
+                FlowCallee::Function(f) => ref_ok(&EntityRef::Function(*f)),
+                _ => true,
+            };
+            if !callee_ok || !has_node(x.owner, &FlowNode::Result { call: x.call }) {
+                return Err(ModelError::DanglingId { table: "flow_calls", index: i });
+            }
+            prov("flow_calls", i, x.provenance)?;
+        }
+        check_sorted_keys("flow_edges", r.flow_edges.iter().map(|x| (x.owner, x.to.clone(), x.from.clone())))?;
+        for (i, x) in r.flow_edges.iter().enumerate() {
+            // Both ends are nodes of the owner, and nothing flows out of
+            // the return or a store within it (the return leaves through
+            // a call row; a store is where the walk stops).
+            let ends_ok = has_node(x.owner, &x.from) && has_node(x.owner, &x.to);
+            let from_ok = !matches!(x.from, FlowNode::Ret | FlowNode::Store { .. });
+            if !ends_ok || !from_ok {
+                return Err(ModelError::DanglingId { table: "flow_edges", index: i });
+            }
         }
         check_sorted_keys(
             "group_exclusions",
