@@ -85,6 +85,7 @@ group
 half_even
 half_up
 heap
+holds
 host
 includes
 indexed_by
@@ -112,6 +113,7 @@ pinned
 placement
 point
 pool
+principal
 prod
 projection
 publish
@@ -138,6 +140,7 @@ role
 round
 rpc
 run
+runs_under
 seed
 shared_slab
 shm_ring

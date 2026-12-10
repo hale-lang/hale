@@ -2075,6 +2075,125 @@ holds the 4096-key build under its budget, and refuses a forged
 certificate as a soundness bug at the claim. CI's `lean` job builds
 HaleCore and runs the test with the toolchain.
 
+## The transition system (F.69, LN4; F.41)
+
+The temporal tier of the claims (RFC #2332, Tier 2) reads a program as a
+transition system, `Sys`, built from two relations of the model that
+F.40 reserved and F.41's second phase fills: `runs_under`, on whose
+authority each instance runs, and `transitions`, the transition each step
+of the program is (`spec/model.md` § Relations).
+
+### Principals
+
+A program declares the principals its loci run under, and a locus names
+its own:
+
+```hale
+principal operator holds reviewer;
+principal reviewer;
+
+@runs_under(reviewer)
+locus Review { … }
+```
+
+A locus that names none runs under its owner's principal; a root (the
+main locus, a locus `fn main` builds) is owned by the program, whose own
+principal, `program`, holds every declared one. `holds` is grant-only and
+transitive, as a role's `includes` is. The check refuses a principal
+declared twice or named `program`, a `holds` or a `@runs_under` naming an
+undeclared principal, a `holds` cycle, and a locus whose `@runs_under`
+names a principal that some principal its owner runs under does not hold
+(§ Structural & design rules). The model states one `runs_under` row per
+statically exact instance, down the `owns` tree. `principal`, `holds`
+and `runs_under` are contextual words.
+
+### Steps and their transitions
+
+A **step** is something the runtime does to one instance as a unit:
+`fn main`; an instance's birth (its params settle — the functions its
+evaluated defaults call — then `birth`); its `run`; a delivery of a
+subscription, its handler run to completion; its teardown (`drain`, then
+`dissolve`); an `accept` or a `release`; a failure handler; a surface
+row's handler called from outside; a message arriving from outside on a
+topic bound to a transport. Its **transition** is what it does that
+another step can see: the subjects it publishes, each `lo..=hi` times on
+a completed run, the loci it builds outside the static tower, and the
+fields of its locus it writes.
+
+- `hi` follows the call rows from the step's functions: a send counts
+  once, a send in a loop, a call in a loop or a call through a recursion
+  without bound, and the conformers one interface call fans out to are
+  alternatives (the largest counts).
+- `lo` counts the step's own **definite** sends: a send of a name, a
+  field path or a literal, with no `or` disposition, that is a top-level
+  statement of the body after statements that are themselves such sends
+  or `let` bindings of such values — nothing before it can leave the
+  body. Any other send counts toward `hi` only.
+- A step that reaches a function whose calls or publishes a hole hides
+  (a computed subject, a call through a function value or an untyped
+  receiver, an `on_failure` body, an open interface) is a row whose
+  `unknown` names the function and the reason. It is never left out, and
+  the system reads it as publishing anything.
+
+### The system
+
+`Sys` is a finite list of steps over natural-number counters; a state is
+a valuation of the counters, all zero at the start:
+
+| counter | counts |
+|---|---|
+| `published(s)` | messages put on subject `s`: the program's sends and arrivals from outside |
+| `pending(j)` | messages subscription `j` holds for its locus's instances, not yet handled |
+| `delivered(j)` | deliveries of subscription `j` its handler has taken |
+| `born(L)`, `ran(L)`, `ended(L)` | births, `run`s begun and teardowns of instances of locus `L` |
+| `spawned(L)` | instances of `L` built outside the static tower |
+| `main` | whether `fn main` has run |
+
+A step is one transition row taken whole. Its guard is a conjunction of
+linear atoms `Σ cᵢ·xᵢ + k ≥ 0`, and each counter moves by an amount in
+the step's interval for it:
+
+- a birth of `L` needs an instance left to bear (`born(L) ≤ n − 1 +
+  spawned(L)`, `n` its exact instances) and adds one to `born(L)`; a
+  `run`, a teardown, a hook, a failure handler and a served call need an
+  instance born and not torn down; `fn main` runs once;
+- a delivery of `j` needs an instance of its locus born and not torn
+  down and a pending message, and moves `pending(j)` by −1 and
+  `delivered(j)` by +1;
+- a send of `s`, `lo..=hi` times, adds as much to `published(s)`, and to
+  `pending(j)` of each subscription whose pattern matches `s`: that
+  times its locus's exact instances when the subscription is unkeyed,
+  has no queue bound and its locus is built nowhere else, and anywhere
+  from none to that many otherwise (none to unbounded for a locus whose
+  population is open);
+- a step whose outputs are `unknown` moves every `published`, `pending`
+  and `spawned` counter by any amount.
+
+**What is abstracted away**, and never read by a claim over `Sys`:
+payload values and keys, the order within a queue, which instance of a
+locus takes a delivery (the counters are per declaration, summed over its
+instances), the values of locus state (a transition's `writes` names
+them), and time. A subscription of an exact instance holds what was
+published from the program's start (the lifecycle's readiness rule
+retains a message published before its instance is ready).
+
+**Atomic steps are sound.** A step's sends land at its end. A send only
+adds to counters that other steps' guards ask to be large enough, so a
+step another thread takes between two of a handler's sends is enabled
+after them as well; and a state a handler passes through halfway is a
+step's end with fewer sends, which a safety claim covers by reading every
+output down to zero. A teardown is marked: a progress claim speaks of the
+program before it.
+
+`Sys` is derived for every model (on `dna/host`: 410 steps, 1,420
+counters, in about 12 ms; `dna/core`: 295 steps, 988 counters, 7 ms).
+HaleCore defines it for the generated package (`HaleCore.Sys`, package
+schema 8: counters by index, linear atoms, steps with their guard, bounds
+— whole, and short of their sends — and teardown mark; `Sys.Reach`, the
+states reached from the start, and `Sys.Seen`, those and every state a
+step passes through on the way);
+`Model.sys` is empty until a claim of the program reads the system.
+
 ## Fleet composition (GH #408 Phase 1)
 
 A **fleet** is a named deployed system of application *instances* —
@@ -2971,6 +3090,10 @@ manifest. `hale verify` fails on these as on any advisory.
 | **Role declared once** | a `role` declared twice (`spec/types.md` § "Roles"): a role is one name the deployment maps, not a merge. Reported at the second declaration, with the first as its witness | error | `declared_twice` (roles) |
 | **Declared role** | a role an `includes` names that no `role` declares (a row's `requires` is the surface laws') | error | `undeclared` (roles) |
 | **Acyclic role includes** | a role reachable from its own `includes` chain: composition is grant-only and union-only, so a cycle says nothing | error | `role_cycle` (roles) |
+| **Principal declared once** | a `principal` declared twice, or one named `program`, the program's own (§ The transition system): a principal is one name across the program's seeds. Reported at the second declaration, with the first as its witness | error | `principal_laws` (principals) |
+| **Declared principal** | a principal a `holds` or a `@runs_under` names that no `principal` declares | error | `undeclared` (principals) |
+| **Acyclic principal holds** | a principal reachable from its own `holds` chain: holding is grant-only, so a cycle says nothing | error | `principal_laws` (principals) |
+| **Runs under a held principal** | a locus whose `@runs_under(P)` names a principal some principal its owner runs under does not hold (`holds` is transitive; the program's own principal holds every declared one). Reported at the principal's name | error | `principal_laws` (principals) |
 | **Pool starvation** | two or more `run()` bodies that statically never return sharing one cooperative pool of the deployed root (the main locus's own `run()` counts on pool `main`): the pool runs each `run()` to completion in birth order, so the later ones never start (`spec/semantics.md` rules 7 and 8). Read from the placement table's rows and the flow rows' "never returns" column; not reported on a pool where the dead-receiver error fired | warning | `check_pool_starvation` |
 | **Birth-order trap** | a params field of the deployed root whose `run()` runs inline on the main thread and statically never returns, with params declared after it, which are then never born. Reported once, at the first such field, listing the fields it starves; read from the placement table's rows and the flow rows | warning | `check_birth_order` |
 | **Manual drain not honoured** | a loop that a locus whose `run()` reads `draining` runs — in that `run()`, or in a fn or method of the program it calls, transitively (a call on `self` or a bare call) — and that the analysis cannot see stop on the drain. Such a locus is manual: the runtime places no back-edge stops in its loops (`spec/semantics.md` § "Drain cascade (whole-process)", GH #1858), so each loop must stop on the flag or end on its own. Proven, and silent: a `for` (it ends with its collection); a `while` whose condition is `false` whenever the flag is up (`while !self.draining { … }`, `while open && !self.draining { … }`); a body that tests the flag on every iteration with the test leading out — a statement of the body's own, reached before anything that could `continue` past it, `if self.draining { …; break; }` (or `return`; the flag may be one `\|\|` operand) or `if !self.draining { … } else { break; }`; and a loop that can end without the drain — a condition that reads a local or a call, which the loop can change, or an exit (`break`, `return`, `fail`, `terminate`, `violate`, `or raise`, `or fail`) no test of `draining` guards. Reported, at the loop: the flag copied into a field and tested later (`if self.draining { self.stopping = true; }` … `while !self.stopping`), a test on only some paths (under another condition, or after a `continue`), an endless inner loop, a loop that waits on another locus. Waits need no rule: every blocking wait wakes on the drain. "this loop reads \`draining\` but I can't see it stop on it: locus \`W\`'s \`run()\` reads \`self.draining\`, so the runtime leaves its loops to it. Test it in the condition (…), or first in the body (…)", with the way `run()` reaches a callee's loop as its step. A loop of a locus that never reads `draining` in its `run()` (the runtime stops it), and a standard-library locus, are never reported. A warning, not an error: the author chose manual control and may have a reason, and the drain's grace is the runtime's backstop; `hale verify` fails on it, as on every finding. It replaced "Drain hook behind an endless run" (GH #1838), which the runtime's back-edge stops retired | warning | `check_drain_not_honoured` |

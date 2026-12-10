@@ -9807,6 +9807,7 @@ fn check_main_and_bindings(bundle: &Bundle<'_>, inputs: &CheckInputs<'_>, diags:
         // and subscribe-bearing programs.
                         }
     diags.extend(crate::roles::role_laws(inputs.roles));
+    diags.extend(crate::principals::principal_laws(&programs_vec, inputs.ownership));
     check_duplicate_members(&programs_vec, diags);
     check_wire_maps(&programs_vec, diags);
     // GH #1530 step 2: a seam its expansion refused, reported
@@ -12261,6 +12262,10 @@ impl<'a> Checker<'a> {
                 // pass — the law judgment — because members
                 // may name imported decls only the merged bundle
                 // can see. Nothing per-decl to check here.
+            }
+            TopDecl::Principal(_) => {
+                // F.69 (LN4): the `runs_under` vocabulary, judged by the
+                // principal laws (`principals::principal_laws`).
             }
             TopDecl::Role(_) => {
                 // GH #1109: authorization vocabulary. Declared-ness,

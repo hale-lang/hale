@@ -177,6 +177,10 @@ pub enum TopDecl {
     /// GH #1109: `role NAME [includes A, B];` — declared authorization
     /// vocabulary, like `group` and `effect`.
     Role(RoleDecl),
+    /// F.69 (LN4): `principal NAME [holds A, B];` — on whose authority a
+    /// locus runs (`@runs_under(NAME)`), the `runs_under` relation's
+    /// vocabulary.
+    Principal(PrincipalDecl),
     /// #392 thread 2: a TOP-LEVEL `claims { }` block — the LIBRARY
     /// tier. A seed swears about itself and its own boundary; the
     /// claims travel with the import and re-evaluate in every
@@ -278,6 +282,7 @@ impl TopDecl {
             TopDecl::Target(t) => t.span,
             TopDecl::Group(g) => g.span,
             TopDecl::Role(r) => r.span,
+            TopDecl::Principal(p) => p.span,
             TopDecl::Claims(c) => c.span,
             TopDecl::Constitution(c) => c.span,
             TopDecl::Unit(u) => u.span,
@@ -297,6 +302,21 @@ pub struct RoleDecl {
     pub includes: Vec<Ident>,
     pub span: Span,
     /// GH #1674: the `///` doc comment before it.
+    pub doc: Doc,
+}
+
+/// F.69 (LN4): `principal reviewer;` / `principal operator holds reviewer;`.
+/// A principal is what a locus runs under (`@runs_under(reviewer)`), the
+/// `runs_under(locus, principal)` relation's vocabulary. `holds` is the
+/// hierarchy, as a role's `includes` is: a principal holds itself and every
+/// principal it names, transitively, and a locus may run under a principal
+/// its owner holds. Names are never mangled: one program, one vocabulary.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrincipalDecl {
+    pub name: Ident,
+    pub holds: Vec<Ident>,
+    pub span: Span,
+    /// The `///` doc comment before it.
     pub doc: Doc,
 }
 
@@ -1330,6 +1350,12 @@ pub struct LocusDecl {
     /// state classes; the effect family `reads(T)` … is declared by
     /// `repo_expand`.
     pub repo: Option<RepoAnnotation>,
+    /// F.69 (LN4), F.41's second phase: `@runs_under(P) locus L { … }` —
+    /// the principal the locus runs under, a name a `principal`
+    /// declaration states. `None` inherits its owner's; the main locus's
+    /// owner is the program, whose implicit principal holds every
+    /// declared one (`hale-types::principals`).
+    pub runs_under: Option<Ident>,
     pub members: Vec<LocusMember>,
     pub span: Span,
     /// Snapshot identity, minted after desugar (F.40 1.1b); NONE until then.

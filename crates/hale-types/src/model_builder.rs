@@ -4247,8 +4247,154 @@ pub fn derive_application_model_over(
         imported_worlds.sort_by(|a, b| a.alias.cmp(&b.alias));
     }
 
+    // F.69 (LN4; F.41's second phase): the principals and the
+    // `runs_under` rows. A program that declares no principal still runs
+    // its instances under its own, `program`.
+    let principal_rows = crate::principals::principal_rows(&programs);
+    {
+        let vocab = principal_rows.vocabulary();
+        let held = principal_rows.held();
+        if !vocab.is_empty() || !e.locus_instances.is_empty() {
+            let mut names: Vec<String> = vocab.keys().cloned().collect();
+            names.push(crate::principals::PROGRAM.to_string());
+            names.sort();
+            names.dedup();
+            let id_of: BTreeMap<&str, hale_model::PrincipalId> =
+                names.iter().enumerate().map(|(i, n)| (n.as_str(), hale_model::PrincipalId(i as u32))).collect();
+            let implicit_prov = e.locus_instances.first().map(|i| i.provenance);
+            for n in &names {
+                let implicit = n == crate::principals::PROGRAM;
+                let provenance = if implicit {
+                    match implicit_prov {
+                        Some(p) => p,
+                        None => {
+                            let first = principal_rows.principals.first().expect("a declared principal");
+                            intern_span(&mut records, first.span)
+                        }
+                    }
+                } else {
+                    let d = principal_rows.principals.iter().find(|p| &p.name.name == n).expect("a declared principal");
+                    intern_span(&mut records, d.span)
+                };
+                let mut holds: Vec<hale_model::PrincipalId> = held
+                    .get(n)
+                    .into_iter()
+                    .flatten()
+                    .filter(|h| *h != n)
+                    .filter_map(|h| id_of.get(h.as_str()).copied())
+                    .collect();
+                holds.sort();
+                holds.dedup();
+                e.principals.push(hale_model::Principal { name: n.clone(), holds, implicit, provenance });
+            }
+            // Down the `owns` tree: an instance's declaration's own
+            // principal, else its parent's, the program's at a root.
+            let parent: BTreeMap<hale_model::LocusInstanceId, hale_model::LocusInstanceId> =
+                r.owns.iter().map(|o| (o.child, o.parent)).collect();
+            let program = id_of[crate::principals::PROGRAM];
+            let mut under: BTreeMap<hale_model::LocusInstanceId, (hale_model::PrincipalId, bool)> = BTreeMap::new();
+            fn resolve(
+                i: hale_model::LocusInstanceId,
+                e: &hale_model::Entities,
+                parent: &BTreeMap<hale_model::LocusInstanceId, hale_model::LocusInstanceId>,
+                declared: &BTreeMap<String, hale_syntax::ast::Ident>,
+                id_of: &BTreeMap<&str, hale_model::PrincipalId>,
+                program: hale_model::PrincipalId,
+                under: &mut BTreeMap<hale_model::LocusInstanceId, (hale_model::PrincipalId, bool)>,
+                depth: usize,
+            ) -> hale_model::PrincipalId {
+                if let Some((p, _)) = under.get(&i) {
+                    return *p;
+                }
+                let decl = &e.loci[e.locus_instances[i.index()].decl.index()];
+                let own = declared.get(&decl.name).and_then(|p| id_of.get(p.name.as_str()).copied());
+                let got = match (own, parent.get(&i)) {
+                    (Some(p), _) => (p, true),
+                    (None, Some(par)) if depth < 4096 => (resolve(*par, e, parent, declared, id_of, program, under, depth + 1), false),
+                    _ => (program, false),
+                };
+                under.insert(i, got);
+                got.0
+            }
+            for i in 0..e.locus_instances.len() {
+                let iid = hale_model::LocusInstanceId(i as u32);
+                resolve(iid, &e, &parent, &principal_rows.runs_under, &id_of, program, &mut under, 0);
+            }
+            for (iid, (p, declared)) in under {
+                let inst = &e.locus_instances[iid.index()];
+                let provenance = if declared { e.loci[inst.decl.index()].provenance } else { inst.provenance };
+                r.runs_under.push(hale_model::RunsUnder { instance: iid, principal: p, declared, provenance });
+            }
+        }
+    }
+    // F.69 (LN4): what the transitions read off the bodies — each
+    // function's definite sends (by the publish rows' provenance) and its
+    // writes to `self` — and the functions a locus's evaluated defaults
+    // call at its birth.
+    let mut definite_sends: BTreeSet<ProvenanceId> = BTreeSet::new();
+    let mut fn_writes: BTreeMap<FunctionId, BTreeSet<String>> = BTreeMap::new();
+    {
+        let mut definite_keys: BTreeSet<(i64, u32, u32)> = BTreeSet::new();
+        let mut take = |id: hale_syntax::ast::NodeId, body: &hale_syntax::ast::Block| {
+            let Some(fid) = site_of(id).and_then(|s| fn_of_site.get(&s).copied()) else { return };
+            let facts = crate::transitions::body_facts(body);
+            for sp in facts.definite_sends {
+                let (src, ls) = loc(sp.start.as_usize() as u32);
+                let (_, le) = loc(sp.end.as_usize() as u32);
+                definite_keys.insert((src, ls, le.max(ls)));
+            }
+            if !facts.writes.is_empty() {
+                fn_writes.entry(fid).or_default().extend(facts.writes);
+            }
+        };
+        for pr in &programs {
+            for item in &pr.items {
+                match item {
+                    TopDecl::Fn(f) => take(f.id, &f.body),
+                    TopDecl::Locus(l) => {
+                        for m in &l.members {
+                            match m {
+                                LocusMember::Fn(f) => take(f.id, &f.body),
+                                LocusMember::Lifecycle(lc) if !lc.synthesized => take(lc.id, &lc.body),
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for p in &r.publishes {
+            if let Some(hale_model::Provenance::Source { source, span }) = records.get(p.provenance.index()) {
+                if definite_keys.contains(&(source.0 as i64, span.0, span.1)) {
+                    definite_sends.insert(p.provenance);
+                }
+            }
+        }
+    }
+    let mut birth_runs: BTreeMap<hale_model::LocusDeclId, Vec<FunctionId>> = BTreeMap::new();
+    {
+        let fn_by_name: BTreeMap<&str, FunctionId> =
+            e.functions.iter().enumerate().map(|(i, f)| (f.name.as_str(), FunctionId(i as u32))).collect();
+        for b in &r.builds {
+            let EntityRef::LocusDecl(l) = b.owner else { continue };
+            if b.how != hale_model::BuildKind::Call {
+                continue;
+            }
+            if let Some(f) = b.ty.name().and_then(|n| fn_by_name.get(n)) {
+                let v = birth_runs.entry(l).or_default();
+                if !v.contains(f) {
+                    v.push(*f);
+                }
+            }
+        }
+        for v in birth_runs.values_mut() {
+            v.sort();
+        }
+    }
+
     prov.records = records;
-    let model = ApplicationModel {
+    let mut model = ApplicationModel {
         analyses: hale_model::Analyses {
             dispatch_plan,
             stdlib_absorption,
@@ -4268,6 +4414,32 @@ pub fn derive_application_model_over(
         capabilities,
         provenance: prov,
     };
+    // F.69 (LN4; F.41's second phase): the transition each step is,
+    // read off the model's own relations.
+    {
+        let started = std::time::Instant::now();
+        model.relations.transitions = crate::transitions::derive(&model, &definite_sends, &fn_writes, &birth_runs);
+        if std::env::var("HALE_MODEL_TRACE").as_deref() == Ok("1") {
+            let unknown = model.relations.transitions.iter().filter(|t| t.unknown.is_some()).count();
+            let rows = started.elapsed();
+            let sys = crate::sys::derive(&model);
+            eprintln!(
+                "[hale-model] transitions: {} steps ({} with unknown outputs), {} runs_under rows, {} principals in {:?}; Sys: {} counters, {} steps, {} effect entries in {:?}",
+                model.relations.transitions.len(),
+                unknown,
+                model.relations.runs_under.len(),
+                model.entities.principals.len(),
+                rows,
+                sys.vars.len(),
+                sys.steps.len(),
+                sys.steps.iter().map(|s| s.effect.len()).sum::<usize>(),
+                started.elapsed() - rows
+            );
+            for t in model.relations.transitions.iter().filter(|t| t.unknown.is_some()) {
+                eprintln!("[hale-model]   unknown: {}", t.unknown.as_deref().unwrap_or_default());
+            }
+        }
+    }
     debug_assert_eq!(model.validate(), Ok(()));
     model
 }

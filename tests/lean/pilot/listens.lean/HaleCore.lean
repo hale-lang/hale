@@ -7,6 +7,7 @@
 -- everything the kernel then accepts about the program follows from
 -- `check_sound`.
 import HaleCore.Version
+import HaleCore.Sys
 import HaleCore.Model
 import HaleCore.Claim
 import HaleCore.Check

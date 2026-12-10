@@ -3668,6 +3668,38 @@ since #1206. The key omits `hale-model` — as does the replay identity
 and the stale-binary hash — which is the identity-coverage gap phase 0
 closes before any producer moves.
 
+### F.41 — Evented loci: the transition each step is, and on whose authority it runs
+
+**Status: phase 2's relations implemented (2026-12-10, F.69 LN4); the
+`@evented` surface is not.** RFC #1212 §6 sketched `@evented` (a
+handler's return as its publish, at most one output per delivery as a
+type) and F.40 reserved the two relations it would fill, `transitions`
+and `runs_under`, so the tower's tables would not change twice. The
+temporal tier of the claims (F.69 LN4, RFC #2332 Tier 2) needs both
+relations for every program, not only an evented one, so they are
+filled first, from what a program already says.
+
+**Decision.** `runs_under(instance, principal)` is a relation of the
+model over principals the program declares (`principal P [holds Q, …];`)
+and the program's own, `program`; a locus names its principal with
+`@runs_under(P)` and otherwise inherits its owner's, and the check
+refuses a locus that runs under a principal its owner does not hold.
+`transitions` is one row per step the program can take — a birth, a
+`run`, a delivery, a teardown, a hook, a failure handler, a served call,
+`fn main`, an arrival from outside — with its output set: the subjects
+it publishes and how many times (`lo..=hi`), the loci it builds outside
+the static tower and the fields of its locus it writes; a step the walk
+cannot see through is a row whose `unknown` says why. The transition
+system `Sys` (spec/verification.md § The transition system) is read off
+those rows: counters per subject, subscription and locus, a guard and an
+effect interval per step.
+
+**Not decided here.** The `@evented` surface itself — return-as-publish,
+"at most one output per delivery" as a type, the execution contract of
+RFC #1212's E1 — stays a later step. A program written that way would
+give `transitions` rows with `hi ≤ 1` by construction; nothing in the
+relations has to change for it.
+
 ### F.42 — A value-returning fn that may violate is `fallible(ClosureViolation)`
 
 **Problem.** F.27 says `violate` exits the method "as a return does"
@@ -5429,8 +5461,13 @@ certificate; then explicit information flow, `forbid flows(T.f, args(G))`
 `flow_calls`, `flow_edges`) read across calls by each callee's summary,
 refusing at a value the walk does not follow (locus state, a bus hop, an
 unresolved call), and re-checked by the package's `forbidFlows` theorem
-over a summary certificate. LN3 is complete with it; the temporal tier
-and the pipeline's own proof are its later phases.
+over a summary certificate. LN3 is complete with it. LN4, the temporal
+tier, began with the transition system (2026-12-10): `transitions` and
+`runs_under` leave Reserved (F.41's second phase), principals are declared
+(`principal P holds Q;`, `@runs_under(P)`), and `Sys` — counters, guarded
+steps with effect intervals — is read off the rows and defined in HaleCore
+(package schema 8); the claim forms over it follow. The pipeline's own
+proof is LN5.
 
 **Problem.** Every claim is judged by one evaluator over one model,
 and the artifact replays its rows — but nothing checks the evaluator.

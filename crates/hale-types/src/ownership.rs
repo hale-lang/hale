@@ -4454,6 +4454,7 @@ impl Resolver<'_> {
                 | TopDecl::Target(_)
                 | TopDecl::Group(_)
                 | TopDecl::Role(_)
+                | TopDecl::Principal(_)
                 | TopDecl::Claims(_)
                 | TopDecl::Constitution(_)
                 | TopDecl::Unit(_)

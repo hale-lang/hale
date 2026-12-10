@@ -82,6 +82,11 @@ table_id!(
     DeclarationId
 );
 table_id!(
+    /// A principal (F.69, LN4): what a locus runs under — a declared
+    /// `principal`, or the program's own.
+    PrincipalId
+);
+table_id!(
     /// A surface (GH #1417) — see [`Surface`].
     ///
     /// [`Surface`]: crate::surface::Surface

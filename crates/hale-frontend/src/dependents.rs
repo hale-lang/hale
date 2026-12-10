@@ -161,6 +161,7 @@ pub fn kind_and_name(item: &TopDecl) -> (&'static str, String) {
         TopDecl::Target(t) => ("target", t.name.name.clone()),
         TopDecl::Group(g) => ("group", g.name.name.clone()),
         TopDecl::Role(r) => ("role", r.name.name.clone()),
+        TopDecl::Principal(p) => ("principal", p.name.name.clone()),
         TopDecl::Claims(_) => ("claims", String::new()),
         TopDecl::Constitution(c) => ("constitution", c.name.name.clone()),
         TopDecl::Unit(u) => ("unit", u.name.name.clone()),

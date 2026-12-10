@@ -172,6 +172,7 @@ pub fn wrap_main_as_wasm_export(program: &mut Program) -> bool {
             supervised: false,
             sealed: false,
             repo: None,
+            runs_under: None,
         name: Ident::new("__Main", main_span),
         is_main: false,
         export: true,

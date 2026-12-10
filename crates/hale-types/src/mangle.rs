@@ -960,6 +960,10 @@ impl<'a> QualifiedRenameApplier<'a> {
                 // no TypeExprs the import-rename pass needs
                 // to rewrite.
             }
+            TopDecl::Principal(_) => {
+                // F.69 (LN4): a principal's name is bare vocabulary, one
+                // namespace across the program's seeds.
+            }
             TopDecl::Role(r) => {
                 // GH #1109: a role's name is bare vocabulary. T1: an
                 // `includes` may name an imported seed's role through
@@ -1397,6 +1401,7 @@ fn top_decl_name(d: &TopDecl) -> Option<&str> {
         TopDecl::Claims(_)
         | TopDecl::Constitution(_)
         | TopDecl::Role(_)
+        | TopDecl::Principal(_)
         | TopDecl::Unit(_)
         | TopDecl::Api(_)
         | TopDecl::Fleet(_) => None,
@@ -1655,6 +1660,9 @@ impl<'a> Mangler<'a> {
                 // not user-namespace names, so they don't
                 // participate in the import rename table.
                 self.rewrite_ident(&mut t.name.name);
+            }
+            TopDecl::Principal(_) => {
+                // F.69 (LN4): principal names stay as written.
             }
             TopDecl::Role(_) => {
                 // GH #1109: role names are deployment vocabulary and

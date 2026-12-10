@@ -938,6 +938,7 @@ impl Parser {
         let mut sealed_locus = false;
         // GH #1530: `@repo(T) locus …` — the locus is the place T's state lives.
         let mut repo_locus: Option<RepoAnnotation> = None;
+        let mut runs_under: Option<Ident> = None;
         let mut leading_span: Option<Span> = None;
         loop {
             if !matches!(self.peek(), TokenKind::At) {
@@ -1142,6 +1143,9 @@ impl Parser {
                 TokenKind::Ident(s) if s == "sealed");
             let is_repo = matches!(&kind_tok,
                 TokenKind::Ident(s) if s == "repo");
+            // F.69 (LN4): `@runs_under(P) locus` — the principal.
+            let is_runs_under = matches!(&kind_tok,
+                TokenKind::Ident(s) if s == "runs_under");
             // GH #723: the fn-level CONTRACT decorators — `@unbounded`,
             // `@hot`, `@budget(...)`, and the effect assertions
             // (`@no_syscall` … and the general `@effects(...)`). They
@@ -1240,6 +1244,22 @@ impl Parser {
                 leading_span = Some(match leading_span {
                     Some(s) => s.merge(span),
                     None => span,
+                });
+                continue;
+            }
+            if is_runs_under {
+                let at = self.expect(TokenKind::At, "@")?;
+                self.bump(); // `runs_under`
+                if runs_under.is_some() {
+                    return Err(Diag::parse(at.span, "a locus runs under one principal: one `@runs_under(P)`"));
+                }
+                self.expect(TokenKind::LParen, "(")?;
+                let p = self.expect_ident("the principal the locus runs under")?;
+                let close = self.expect(TokenKind::RParen, ")")?;
+                runs_under = Some(p);
+                leading_span = Some(match leading_span {
+                    Some(s) => s.merge(at.span.merge(close.span)),
+                    None => at.span.merge(close.span),
                 });
                 continue;
             }
@@ -1390,13 +1410,14 @@ impl Parser {
             return Err(Diag::parse(
                 self.peek_token().span,
                 "expected `form`, `locality`, `bounded`, `unbounded`, \
-                 `budget`, `sealed`, `ffi`, `positional` or `wire_case` after `@`",
+                 `budget`, `sealed`, `runs_under`, `ffi`, `positional` or `wire_case` after `@`",
             ));
         }
         if form.is_some() || locality.is_some() || export_locus || bounded_locus
             || phase_effects.is_some() || supervised_locus || depends.is_some()
             || sealed_locus
             || repo_locus.is_some()
+            || runs_under.is_some()
         {
             // Verify a `locus` (or contextual `main locus`)
             // follows.
@@ -1425,6 +1446,7 @@ impl Parser {
             locus.supervised = supervised_locus;
             locus.sealed = sealed_locus;
             locus.repo = repo_locus;
+            locus.runs_under = runs_under;
             return Ok(TopDecl::Locus(locus));
         }
         // #382 phase 3: `domain wing = { delta, gamma };` — a
@@ -1699,6 +1721,13 @@ impl Parser {
             {
                 self.parse_role_decl().map(TopDecl::Role)
             }
+            // F.69 (LN4): `principal NAME [holds ...];`, told from an
+            // identifier named `principal` by the name that follows.
+            TokenKind::Ident(s)
+                if s == "principal" && matches!(self.peek_at(1), TokenKind::Ident(_)) =>
+            {
+                self.parse_principal_decl().map(TopDecl::Principal)
+            }
             // GH #1417: `api NAME [requires: [..]] { rpc Locus::fn ...; }`,
             // told from an identifier named `api` by a name and then `{`
             // or the surface's `requires:`, or an imported surface's `from
@@ -1859,6 +1888,32 @@ impl Parser {
             doc: crate::ast::Doc::NONE,
             name,
             includes,
+            span: kw_tok.span.merge(semi.span),
+        })
+    }
+
+    /// F.69 (LN4): `principal NAME;` or `principal NAME holds A, B;` —
+    /// the `runs_under` relation's vocabulary. `principal` is contextual;
+    /// here it is told by position: top level, followed by a name.
+    fn parse_principal_decl(&mut self) -> Result<PrincipalDecl, Diag> {
+        let kw_tok = self.peek_token().clone();
+        self.bump(); // `principal`
+        let name = self.expect_ident("principal name")?;
+        let mut holds = Vec::new();
+        if matches!(self.peek(), TokenKind::Ident(s) if s == "holds") {
+            self.bump();
+            loop {
+                holds.push(self.expect_ident("held principal name")?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        let semi = self.expect(TokenKind::Semi, ";")?;
+        Ok(PrincipalDecl {
+            doc: crate::ast::Doc::NONE,
+            name,
+            holds,
             span: kw_tok.span.merge(semi.span),
         })
     }
@@ -4603,6 +4658,7 @@ impl Parser {
             supervised: false,
             sealed: false,
             repo: None,
+            runs_under: None,
             name,
             is_main,
             export: false,

@@ -1,0 +1,408 @@
+//! F.69 (LN4; F.41's second phase): the `transitions` and `runs_under`
+//! relations, and the transition system `Sys` read off them.
+
+#[path = "support/entries.rs"]
+mod entries;
+
+use hale_model::{ApplicationModel, Trigger};
+use hale_types::sys::{self, Var};
+
+fn model(src: &str) -> ApplicationModel {
+    let snap = entries::load_files(&[("main.hl", src)], hale_frontend::snapshot::Config::check(true, false));
+    let ds: Vec<String> = entries::checked(&snap).into_iter().map(|d| d.message).filter(|m| !m.contains("no subscriber")).collect();
+    assert!(ds.is_empty(), "the program checks clean: {ds:#?}");
+    let m = entries::model_of(&snap, &[]);
+    m.validate().expect("the model validates");
+    m
+}
+
+fn errors(src: &str) -> Vec<String> {
+    let snap = entries::load_files(&[("main.hl", src)], hale_frontend::snapshot::Config::check(true, false));
+    entries::checked(&snap).into_iter().map(|d| d.message).filter(|m| !m.contains("no subscriber")).collect()
+}
+
+/// Each transition as `trigger => subject lo..hi, …`, the trigger in the
+/// author's terms.
+fn rows(m: &ApplicationModel) -> Vec<String> {
+    let e = &m.entities;
+    let sys = sys::derive(m);
+    m.relations
+        .transitions
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let step = sys.steps.iter().position(|s| s.transition == i).expect("a step per transition");
+            let mut out = sys::describe_step(m, &sys, step);
+            let outs: Vec<String> = t
+                .outputs
+                .iter()
+                .map(|o| {
+                    let hi = o.hi.map_or_else(|| "*".to_string(), |h| h.to_string());
+                    format!("{} {}..{}", sys::subject_display(m, o.subject), o.lo, hi)
+                })
+                .collect();
+            if !outs.is_empty() {
+                out.push_str(&format!(" => {}", outs.join(", ")));
+            }
+            if !t.spawns.is_empty() {
+                let sp: Vec<&str> = t.spawns.iter().map(|l| e.loci[l.index()].display.as_str()).collect();
+                out.push_str(&format!(" spawns {}", sp.join(", ")));
+            }
+            if !t.writes.is_empty() {
+                out.push_str(&format!(" writes {}", t.writes.join(", ")));
+            }
+            if let Some(u) = &t.unknown {
+                out.push_str(&format!(" unknown ({u})"));
+            }
+            out
+        })
+        .collect()
+}
+
+const PROTOCOL: &str = r#"
+type Ask { n: Int = 0; }
+topic Requests { payload: Ask; subject: "rr.requests"; }
+topic Replies { payload: Ask; subject: "rr.replies"; }
+
+locus Server {
+    params { served: Int = 0; }
+    bus { subscribe Requests as on_request; publish Replies; }
+    fn on_request(a: Ask) {
+        let back = a;
+        Replies <- back;
+        self.served = self.served + 1;
+    }
+}
+
+locus Client {
+    params { got: Int = 0; }
+    bus { publish Requests; subscribe Replies as on_reply; }
+    fn on_reply(a: Ask) { self.got = self.got + a.n; }
+    birth() { Requests <- Ask { n: 1 }; }
+}
+
+main locus App {
+    params { server: Server = Server { }; client: Client = Client { }; }
+}
+
+fn main() { App { }; }
+"#;
+
+#[test]
+fn each_step_is_a_row_with_what_it_sends() {
+    let m = model(PROTOCOL);
+    let rows = rows(&m);
+    assert!(rows.contains(&"`fn main`".to_string()), "{rows:#?}");
+    assert!(rows.contains(&"the birth of `Server`".to_string()), "{rows:#?}");
+    // A struct literal's defaults may call: the send is not definite.
+    assert!(rows.contains(&"the birth of `Client` => Requests 0..1".to_string()), "{rows:#?}");
+    // A send of a name after a `let` is.
+    assert!(
+        rows.contains(&"the delivery of `Requests` to `Server::on_request` => Replies 1..1 writes served".to_string()),
+        "{rows:#?}"
+    );
+    assert!(rows.contains(&"the delivery of `Replies` to `Client::on_reply` writes got".to_string()), "{rows:#?}");
+    assert!(m.relations.transitions.iter().all(|t| t.unknown.is_none()));
+}
+
+#[test]
+fn a_send_through_a_helper_in_a_loop_or_a_recursion_has_no_bound() {
+    let src = r#"
+type Tick { n: Int = 0; }
+topic Ticks { payload: Tick; subject: "t.ticks"; }
+
+locus Pump {
+    bus { publish Ticks; }
+    fn once(n: Int) { Ticks <- Tick { n: n }; }
+    fn many(k: Int) {
+        for i in 0..k { self.once(i); }
+    }
+    fn down(k: Int) {
+        if k > 0 {
+            Ticks <- Tick { n: k };
+            self.down(k - 1);
+        }
+    }
+    birth() {
+        self.once(1);
+        self.once(2);
+    }
+    run() { self.many(3); }
+    drain() { self.down(2); }
+}
+
+locus Sink {
+    bus { subscribe Ticks as on_tick; }
+    fn on_tick(t: Tick) { }
+}
+
+main locus App { params { p: Pump = Pump { }; s: Sink = Sink { }; } }
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let rows = rows(&m);
+    // Two calls of a helper that sends once: at most twice, at least never
+    // (the send is the helper's, not the step's own).
+    assert!(rows.contains(&"the birth of `Pump` => Ticks 0..2".to_string()), "{rows:#?}");
+    assert!(rows.contains(&"`Pump`'s `run` => Ticks 0..*".to_string()), "{rows:#?}");
+    assert!(rows.contains(&"the teardown of `Pump` => Ticks 0..*".to_string()), "{rows:#?}");
+}
+
+#[test]
+fn a_failure_handler_s_outputs_are_unknown() {
+    let src = r#"
+type Note { n: Int = 0; }
+topic Notes { payload: Note; subject: "n.notes"; }
+locus Worker {
+    bus { publish Notes; }
+    run() { Notes <- Note { n: 1 }; }
+}
+main locus App {
+    params { w: Worker = Worker { }; failed: Int = 0; }
+    on_failure(c: Worker, err: ClosureViolation) { self.failed = self.failed + 1; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let rows = rows(&m);
+    let failure = rows.iter().find(|r| r.starts_with("the failure handler")).unwrap_or_else(|| panic!("{rows:#?}"));
+    assert!(failure.contains("unknown ("), "{failure}");
+    // The system reads it as sending anything: every published counter
+    // moves by any amount.
+    let sys = sys::derive(&m);
+    let step = sys
+        .steps
+        .iter()
+        .find(|s| m.relations.transitions[s.transition].unknown.is_some())
+        .expect("the unknown step");
+    let notes = m.entities.subjects.iter().position(|s| s.pattern == "n.notes").expect("the subject");
+    let v = sys.index(&Var::Published(hale_model::SubjectId(notes as u32))).expect("published(Notes)");
+    assert!(step.effect.iter().any(|e| e.var == v && e.lo == 0 && e.hi.is_none()));
+}
+
+#[test]
+fn a_step_that_builds_a_locus_spawns_it() {
+    let src = r#"
+type Job { n: Int = 0; }
+topic Jobs { payload: Job; subject: "j.jobs"; }
+locus Task {
+    params { n: Int = 0; }
+    run() { }
+}
+locus Boss {
+    bus { subscribe Jobs as on_job; }
+    accept(t: Task) { }
+    fn on_job(j: Job) { Task { n: j.n }; }
+}
+main locus App {
+    params { b: Boss = Boss { }; }
+    bus { publish Jobs; }
+    run() { Jobs <- Job { n: 1 }; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let rows = rows(&m);
+    assert!(rows.contains(&"the delivery of `Jobs` to `Boss::on_job` spawns Task".to_string()), "{rows:#?}");
+    // A spawned locus's births are bounded by its spawns, not by its exact
+    // instances (it has none).
+    let sys = sys::derive(&m);
+    let task = m.entities.loci.iter().position(|l| l.display == "Task").expect("Task");
+    let birth = sys
+        .steps
+        .iter()
+        .find(|s| {
+            let t = &m.relations.transitions[s.transition];
+            t.trigger == Trigger::Birth && t.locus.map(|l| l.index()) == Some(task)
+        })
+        .expect("Task's birth");
+    let born = sys.index(&Var::Born(hale_model::LocusDeclId(task as u32))).unwrap();
+    let spawned = sys.index(&Var::Spawned(hale_model::LocusDeclId(task as u32))).unwrap();
+    let g = &birth.guard[0];
+    assert_eq!((g.coeff(born), g.coeff(spawned), g.konst), (-1, 1, -1));
+}
+
+/// A guard in the author's terms.
+fn guard_text(m: &ApplicationModel, s: &sys::Sys, step: usize) -> Vec<String> {
+    s.steps[step]
+        .guard
+        .iter()
+        .map(|l| {
+            let terms: Vec<String> = l.terms.iter().map(|(v, a)| format!("{a}*{}", s.describe(m, *v))).collect();
+            format!("{} + {} >= 0", terms.join(" + "), l.konst)
+        })
+        .collect()
+}
+
+#[test]
+fn the_system_counts_sends_into_each_subscription() {
+    // The client is born first, so the server's replies reach it exactly.
+    let src = PROTOCOL.replace(
+        "params { server: Server = Server { }; client: Client = Client { }; }",
+        "params { client: Client = Client { }; server: Server = Server { }; }",
+    );
+    let m = model(&src);
+    let s = sys::derive(&m);
+    let e = &m.entities;
+    let sub = |name: &str| m.relations.subscribes.iter().position(|x| e.functions[x.handler.index()].display == name).unwrap();
+    let pending = s.index(&Var::Pending(sub("Server::on_request"))).unwrap();
+    let delivered = s.index(&Var::Delivered(sub("Server::on_request"))).unwrap();
+    let replies = s.index(&Var::Pending(sub("Client::on_reply"))).unwrap();
+    let torn = s.index(&Var::Torn).unwrap();
+    let steps = |what: &str| -> Vec<usize> { (0..s.steps.len()).filter(|i| sys::describe_step(&m, &s, *i) == what).collect() };
+    // The client's birth puts at most one request in the server's queue:
+    // the server, born after it, may not be subscribed yet.
+    let birth = steps("the birth of `Client`");
+    assert_eq!(birth.len(), 1);
+    assert_eq!(s.effect(birth[0], pending), (0, Some(1)));
+    // A delivery takes one, and puts exactly one reply in the client's
+    // while nothing is torn down; after a teardown, at most one.
+    let deliver = steps("the delivery of `Requests` to `Server::on_request`");
+    assert_eq!(deliver.len(), 2, "an exact and a torn variant");
+    for d in &deliver {
+        assert_eq!(s.effect(*d, pending), (-1, Some(-1)));
+        assert_eq!(s.effect(*d, delivered), (1, Some(1)));
+        let g = guard_text(&m, &s, *d);
+        assert!(g.contains(&"1*pending(Requests at Server::on_request) + -1 >= 0".to_string()), "{g:#?}");
+        assert!(g.contains(&"1*born(Server) + -1*ended(Server) + -1 >= 0".to_string()), "{g:#?}");
+        if g.contains(&"-1*torn + 0 >= 0".to_string()) {
+            assert_eq!(s.effect(*d, replies), (1, Some(1)));
+        } else {
+            assert!(g.contains(&"1*torn + -1 >= 0".to_string()), "{g:#?}");
+            assert_eq!(s.effect(*d, replies), (0, Some(1)));
+        }
+    }
+    // Births follow the static tower: the client, then the server, then
+    // the app; each once.
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    let sb = steps("the birth of `Server`");
+    assert_eq!(sorted(guard_text(&m, &s, sb[0])), vec!["-1*born(Server) + 0 >= 0".to_string(), "1*born(Client) + -1 >= 0".to_string()]);
+    let ab = steps("the birth of `App`");
+    assert_eq!(sorted(guard_text(&m, &s, ab[0])), vec!["-1*born(App) + 0 >= 0".to_string(), "1*born(Server) + -1 >= 0".to_string()]);
+    let _ = torn;
+}
+
+#[test]
+fn the_birth_order_is_the_static_tower_s() {
+    let src = r#"
+locus Leaf { params { tag: String = "leaf"; } }
+locus Mid { params { a: Leaf = Leaf { tag: "a" }; b: Leaf = Leaf { tag: "b" }; } }
+main locus App {
+    params { x: Leaf = Leaf { tag: "x" }; m: Mid = Mid { }; y: Leaf = Leaf { tag: "y" }; }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let order = sys::BirthOrder::of(&m);
+    let paths: Vec<Vec<String>> = order
+        .chains
+        .iter()
+        .map(|c| c.iter().map(|i| m.entities.locus_instances[*i].path.clone()).collect())
+        .collect();
+    // Each field in declaration order, its subtree first, the parent last
+    // (what the runtime prints: x, m.a, m.b, m, y, App).
+    let tails: Vec<String> = paths[0].iter().map(|p| p.split_once('.').map_or(p.clone(), |(_, t)| t.to_string())).collect();
+    assert_eq!(tails, vec!["x", "m.a", "m.b", "m", "y", "App"], "{paths:#?}");
+}
+
+const PRINCIPALS: &str = r#"
+principal operator holds reviewer;
+principal reviewer holds auditor;
+principal auditor;
+
+locus Audit { params { n: Int = 0; } }
+
+@runs_under(reviewer)
+locus Review {
+    params { audit: Audit = Audit { }; }
+}
+
+locus Plain { params { n: Int = 0; } }
+
+main locus App {
+    params { review: Review = Review { }; plain: Plain = Plain { }; }
+}
+fn main() { App { }; }
+"#;
+
+#[test]
+fn every_instance_runs_under_its_own_principal_or_its_owner_s() {
+    let m = model(PRINCIPALS);
+    let e = &m.entities;
+    let names: Vec<(String, bool, Vec<String>)> = e
+        .principals
+        .iter()
+        .map(|p| (p.name.clone(), p.implicit, p.holds.iter().map(|h| e.principals[h.index()].name.clone()).collect()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("auditor".to_string(), false, vec![]),
+            ("operator".to_string(), false, vec!["auditor".to_string(), "reviewer".to_string()]),
+            ("program".to_string(), true, vec!["auditor".to_string(), "operator".to_string(), "reviewer".to_string()]),
+            ("reviewer".to_string(), false, vec!["auditor".to_string()]),
+        ]
+    );
+    let under: Vec<(String, String, bool)> = m
+        .relations
+        .runs_under
+        .iter()
+        .map(|x| (e.locus_instances[x.instance.index()].path.clone(), e.principals[x.principal.index()].name.clone(), x.declared))
+        .collect();
+    assert_eq!(under.len(), e.locus_instances.len(), "one row per instance");
+    let get = |path: &str| under.iter().find(|u| u.0.ends_with(path)).unwrap_or_else(|| panic!("{path}: {under:#?}")).clone();
+    assert_eq!((get("review").1, get("review").2), ("reviewer".to_string(), true));
+    // Inherited down the tree, and the program's at the root.
+    assert_eq!((get("review.audit").1, get("review.audit").2), ("reviewer".to_string(), false));
+    assert_eq!(get("plain").1, "program");
+}
+
+#[test]
+fn a_locus_cannot_run_under_a_principal_its_owner_does_not_hold() {
+    let held = PRINCIPALS.replace("locus Audit {", "@runs_under(operator)\nlocus Audit {");
+    let ds = errors(&held);
+    assert!(
+        ds.iter().any(|d| d.contains("`Audit` runs under `operator`, but its owner `Review` runs under `reviewer`, which does not hold it")),
+        "{ds:#?}"
+    );
+    // A principal the owner holds is fine.
+    let ok = PRINCIPALS.replace("locus Audit {", "@runs_under(auditor)\nlocus Audit {");
+    assert!(errors(&ok).is_empty(), "{:#?}", errors(&ok));
+}
+
+#[test]
+fn the_principal_vocabulary_is_declared_once_declared_and_acyclic() {
+    let twice = format!("{PRINCIPALS}\nprincipal auditor;\n");
+    assert!(errors(&twice).iter().any(|d| d.contains("principal `auditor` is declared twice")), "{:#?}", errors(&twice));
+    let undeclared = PRINCIPALS.replace("@runs_under(reviewer)", "@runs_under(nobody)");
+    assert!(
+        errors(&undeclared).iter().any(|d| d.contains("`@runs_under` on `Review` names principal `nobody`, which nothing declares")),
+        "{:#?}",
+        errors(&undeclared)
+    );
+    let cycle = PRINCIPALS.replace("principal auditor;", "principal auditor holds operator;");
+    assert!(errors(&cycle).iter().any(|d| d.contains("holds itself through its `holds` chain")), "{:#?}", errors(&cycle));
+    let program = format!("{PRINCIPALS}\nprincipal program;\n");
+    assert!(errors(&program).iter().any(|d| d.contains("`program` is the program's own principal")), "{:#?}", errors(&program));
+}
+
+#[test]
+fn the_parser_reads_the_principal_forms() {
+    let p = hale_syntax::parse_source(PRINCIPALS).expect("parse");
+    let decls: Vec<String> = p
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            hale_syntax::ast::TopDecl::Principal(d) => {
+                Some(format!("{} [{}]", d.name.name, d.holds.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(",")))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(decls, vec!["operator [reviewer]", "reviewer [auditor]", "auditor []"]);
+    let twice = hale_syntax::parse_source("principal a;\n@runs_under(a)\n@runs_under(a)\nlocus L { }\n").unwrap_err();
+    assert!(format!("{twice:?}").contains("a locus runs under one principal"), "{twice:?}");
+}

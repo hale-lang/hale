@@ -213,6 +213,7 @@ impl Attach<'_, '_> {
             }
             TopDecl::Topic(t) => t.doc = self.take(&t.name),
             TopDecl::Role(r) => r.doc = self.take(&r.name),
+            TopDecl::Principal(p) => p.doc = self.take(&p.name),
             TopDecl::Api(a) => {
                 a.doc = self.take(&a.name);
                 for r in &mut a.rows {

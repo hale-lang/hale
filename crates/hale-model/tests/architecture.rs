@@ -186,6 +186,7 @@ fn tiny_model() -> ApplicationModel {
             declarations: vec![],
             surfaces: vec![],
             surface_rows: vec![],
+            principals: vec![],
         },
         relations: Relations {
             realizes: vec![Realizes {

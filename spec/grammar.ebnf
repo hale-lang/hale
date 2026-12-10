@@ -47,7 +47,8 @@
                      | enum_variant | function_decl | parameter
                      | locus_decl | param_decl | api_decl | rpc_row
                      | const_decl | interface_decl
-                     | interface_method_sig | topic_decl | role_decl ;
+                     | interface_method_sig | topic_decl | role_decl
+                     | principal_decl ;
 
    A doc comment before anything else documents nothing and is a
    warning, not a parse error. *)
@@ -85,6 +86,7 @@ top_decl          = locus_decl
                   | target_decl
                   | group_decl
                   | role_decl             (* #1109 *)
+                  | principal_decl        (* F.69, LN4 *)
                   | fleet_decl            (* phase 4 *)
                   | claims_block          (* #392: library tier *)
                   | constitution_decl     (* #409 *)
@@ -144,6 +146,18 @@ group_member      = IDENTIFIER , { "::" , IDENTIFIER } , [ "::" , "*" ]
 role_decl         = "role" , IDENTIFIER ,
                     [ "includes" , role_ref , { "," , role_ref } ] , ";" ;
 role_ref          = IDENTIFIER , [ "::" , IDENTIFIER ] ;
+
+(* F.69 (LN4), F.41's second phase — `principal NAME [holds A, B];`
+   declares on whose authority a locus may run, the `runs_under`
+   relation's vocabulary (spec/verification.md § The transition
+   system). `holds` is grant-only and transitive: a principal holds
+   itself and every principal it names. The program's own principal,
+   `program`, owns every root and holds every declared one; no
+   declaration takes its name. Names are never mangled. `principal` and
+   `holds` are contextual: at top level `principal` followed by a name
+   is the declaration. *)
+principal_decl    = "principal" , IDENTIFIER ,
+                    [ "holds" , IDENTIFIER , { "," , IDENTIFIER } ] , ";" ;
 
 (* GH #1076 — `unit NAME;` declares a node of the unit graph;
    `unit NAME = FACTOR [TARGET];` also states that one NAME is FACTOR
@@ -375,6 +389,7 @@ locus_decorator   = form_annotation
                   | export_annotation
                   | bounded_annotation
                   | sealed_annotation
+                  | runs_under_annotation
                   ;
 
 (* GH #436: `@sealed` confines a locus's state — its `params` are
@@ -386,6 +401,14 @@ locus_decorator   = form_annotation
    only after `@` in decorator position.
    See `spec/verification.md` § Secrets. *)
 sealed_annotation = "@" , "sealed" ;
+
+(* F.69 (LN4), F.41's second phase: `@runs_under(P)` names the
+   principal a locus runs under. A locus without one runs under its
+   owner's; a locus cannot run under a principal its owner does not
+   hold. `runs_under` is a contextual word recognized only after `@` in
+   decorator position. See spec/verification.md § The transition
+   system. *)
+runs_under_annotation = "@" , "runs_under" , "(" , IDENTIFIER , ")" ;
 
 (* GH #18 item 1 (memory-bound proofs): `@bounded` opts a locus into
    the memory-bound proof — its bodies are checked for unbounded

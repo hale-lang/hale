@@ -55,8 +55,8 @@ doc comment documents:
   each of its parameters;
 - a `locus` and each of its params;
 - an `api` surface and each `rpc` row of it;
-- a `const`, an `interface` and each of its methods, a `topic` and a
-  `role`;
+- a `const`, an `interface` and each of its methods, a `topic`, a
+  `role` and a `principal`;
 - a `group`, a `constitution` and each of its claims, and each claim
   of a `claims { }` block: what a group means, what a constitution
   promises, a claim's sentence of intent (GH #2231). The text is no
@@ -1271,3 +1271,10 @@ difference written inline), nowhere else.
 `@budget(<user class> = N)` bounds calls to declared carriers of
 the class. See `spec/verification.md § Claims` and
 `spec/grammar.ebnf`.
+
+F.69 (LN4): `principal` and `holds` (`principal operator holds
+reviewer;`) and `runs_under` (`@runs_under(reviewer) locus L { … }`) are
+contextual: `principal` is the declaration at top level when a name
+follows it, `holds` only inside one, and `runs_under` only after `@` in a
+locus's decorator position. See `spec/verification.md` § The transition
+system.

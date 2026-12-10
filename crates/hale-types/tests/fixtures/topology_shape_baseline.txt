@@ -2275,6 +2275,12 @@ crates/hale-types/tests/topology_projection.rs#5 27a647c79edb8c78
 crates/hale-types/tests/topology_projection.rs#7 a59251118e08c15f
 crates/hale-types/tests/topology_projection.rs#8 9987dee9f11ab32a
 crates/hale-types/tests/topology_projection.rs#9 9404c31e0ade9c48
+crates/hale-types/tests/transition_system.rs#0 b38cae09056f36e0
+crates/hale-types/tests/transition_system.rs#1 0ebcf1221160a21e
+crates/hale-types/tests/transition_system.rs#2 9c4f860400a37448
+crates/hale-types/tests/transition_system.rs#3 b0513e2d6ae45587
+crates/hale-types/tests/transition_system.rs#4 754f031409151af6
+crates/hale-types/tests/transition_system.rs#5 2e4803400c7fb2fd
 crates/hale-types/tests/type_alias.rs#0 f21fbc665a9c2254
 crates/hale-types/tests/type_alias.rs#3 d4275fdcef4d5b13
 crates/hale-types/tests/type_alias.rs#5 d4275fdcef4d5b13
