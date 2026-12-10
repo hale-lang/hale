@@ -131,6 +131,11 @@ struct World<'a> {
     demangler: crate::stdlib_bodies::Demangler,
     /// The named types a named type holds, transitively, once each.
     holds: std::cell::RefCell<HashMap<String, Option<BTreeSet<String>>>>,
+    /// The generic record and enum types the program and the standard
+    /// library declare, by raw name, and every type declaration by its
+    /// node id: what a specialization's fields are read through.
+    generic_types: BTreeMap<&'a str, &'a hale_syntax::ast::TypeDecl>,
+    type_by_id: BTreeMap<u32, &'a hale_syntax::ast::TypeDecl>,
 }
 
 impl<'a> World<'a> {
@@ -231,6 +236,36 @@ impl<'a> World<'a> {
         }
         let mut out = BTreeSet::new();
         let mut ok = true;
+        // A record or enum specialization: its template's fields and
+        // payloads, each with the template's parameters bound to the
+        // specialization's arguments, a nested application to the
+        // specialization the checker made of it (the shape table leaves a
+        // nested application's parameters unbound).
+        let template = mono.filter(|m| matches!(m.kind, crate::typed_bodies::TemplateKind::Type)).and_then(|m| {
+            // The template by its node id, held to the specialization's name
+            // and arity (the standard library's copy numbers its own nodes).
+            self.type_by_id
+                .get(&m.template.0)
+                .filter(|t| t.generics.len() == m.args.len() && m.name.starts_with(t.name.name.as_str()))
+                .map(|t| (m, *t))
+        });
+        if let Some(t) = template {
+            let (m, decl) = t;
+            let bindings: BTreeMap<String, Ty> = decl.generics.iter().map(|g| g.name.name.clone()).zip(m.args.iter().cloned()).collect();
+            let fields: Vec<&hale_syntax::ast::TypeExpr> = match &decl.body {
+                TypeDeclBody::Struct(fs) => fs.iter().map(|f| &f.ty).collect(),
+                TypeDeclBody::Enum(vs) => vs.iter().flat_map(|v| v.fields.iter()).collect(),
+                TypeDeclBody::Alias(te) => vec![te],
+                TypeDeclBody::Scalar(_) => Vec::new(),
+            };
+            for te in fields {
+                match self.bound_ty(te, &bindings) {
+                    Some(t) => ok &= names_in(&t, &mut out),
+                    None => ok = false,
+                }
+            }
+            return ok.then_some(out);
+        }
         if let Some(shape) = self.typed.mono_shapes().get(n) {
             match shape {
                 crate::typed_bodies::MonoShape::Struct(tys) => {
@@ -271,6 +306,45 @@ impl<'a> World<'a> {
             _ => {}
         }
         ok.then_some(out)
+    }
+
+    /// The type a template's type expression is with the template's
+    /// parameters bound: a parameter its argument, a name its declaration,
+    /// a nested application the specialization the checker recorded for
+    /// it. `None` for one the walk cannot resolve.
+    fn bound_ty(&self, te: &hale_syntax::ast::TypeExpr, bindings: &BTreeMap<String, Ty>) -> Option<Ty> {
+        use hale_syntax::ast::TypeExpr as TE;
+        Some(match te {
+            TE::Primitive(p, _) => Ty::Prim(*p),
+            TE::Named { path, generic_args, .. } => {
+                let segs: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+                if generic_args.is_empty() {
+                    if let [one] = segs.as_slice() {
+                        if let Some(b) = bindings.get(*one) {
+                            return Some(b.clone());
+                        }
+                    }
+                    Ty::Named(self.canonical(&segs)?)
+                } else {
+                    let args: Vec<Ty> = generic_args.iter().map(|a| self.bound_ty(a, bindings)).collect::<Option<_>>()?;
+                    let canon = self.canonical(&segs)?;
+                    let tmpl = self.generic_types.get(canon.as_str())?;
+                    Ty::Named(self.typed.monomorphs().of(tmpl.id, &args)?.name.clone())
+                }
+            }
+            TE::Projection { inner, .. } => self.bound_ty(inner, bindings)?,
+            TE::Array { elem, size, .. } => {
+                let n = match size {
+                    Some(Expr::Literal(hale_syntax::ast::Literal::Int(n), _)) if *n >= 0 => Some(*n as u64),
+                    _ => None,
+                };
+                Ty::Array(Box::new(self.bound_ty(elem, bindings)?), n)
+            }
+            TE::Bounded { elem, cap, .. } => Ty::Bounded(Box::new(self.bound_ty(elem, bindings)?), *cap),
+            TE::Tuple(ts, _) => Ty::Tuple(ts.iter().map(|t| self.bound_ty(t, bindings)).collect::<Option<_>>()?),
+            // A function value holds no data of its own.
+            TE::Function { .. } => Ty::Unit,
+        })
     }
 
     /// A raw name as its author spells it.
@@ -1215,7 +1289,21 @@ pub fn flow_graphs<'a>(
             }
         }
     }
+    let mut generic_types: BTreeMap<&'a str, &'a hale_syntax::ast::TypeDecl> = BTreeMap::new();
+    let mut type_by_id: BTreeMap<u32, &'a hale_syntax::ast::TypeDecl> = BTreeMap::new();
+    for p in stdlib.iter().copied().chain(programs.values().copied()) {
+        for d in p.items.iter() {
+            if let TopDecl::Type(t) = d {
+                type_by_id.insert(t.id.0, t);
+                if !t.generics.is_empty() {
+                    generic_types.insert(t.name.name.as_str(), t);
+                }
+            }
+        }
+    }
     let w = World {
+        generic_types,
+        type_by_id,
         snapshot,
         typed,
         top,

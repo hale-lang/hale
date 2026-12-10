@@ -568,3 +568,19 @@ fn a_recursive_record_holds_the_closure_in_either_order() {
         }
     }
 }
+
+/// A nested generic application in a specialization's field is the
+/// specialization the checker made of it (review of #2351): a `Page<Int>`
+/// holding a `bounded[Row<Int>; 4]` is typed, holding `Row_Int`, never
+/// untyped for the template's unbound view of `Row<T>`.
+#[test]
+fn a_nested_generic_field_is_its_own_specialization() {
+    let m = model(&program(
+        "stream_publish(\"s\", req.model);",
+        "type Row<T> { v: T; }
+         type Page<T> { rows: bounded[Row<T>; 4]; }
+         fn first(p: Page<Int>) { for r in p.rows { println(to_string(r.v)); } }",
+    ));
+    let holds = param_holds(&m, "first");
+    assert!(holds.iter().any(|t| t == "Page_Int") && holds.iter().any(|t| t == "Row_Int"), "{holds:?}");
+}
