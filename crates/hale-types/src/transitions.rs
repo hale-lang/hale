@@ -186,6 +186,30 @@ pub fn derive(
         let rep = if c.in_loop || c.unbounded { None } else { Some(1) };
         sites[c.from.index()].entry(c.site).or_default().push((c.to, rep));
     }
+    // A call an evaluated default makes — a callee's omitted argument,
+    // evaluated by its caller — is no call row: the construction rows
+    // state it, charged to the caller. Each is a site of its own past the
+    // call rows' ordinals, any number of times (one row stands for every
+    // evaluation at its span); one the rows cannot resolve hides the
+    // caller's calls.
+    let fn_by_name: BTreeMap<&str, FunctionId> = e.functions.iter().enumerate().map(|(i, f)| (f.name.as_str(), FunctionId(i as u32))).collect();
+    let mut hidden_defaults: Vec<Option<String>> = vec![None; nf];
+    for (k, b) in r.builds.iter().enumerate() {
+        let EntityRef::Function(f) = b.owner else { continue };
+        if b.how != BuildKind::Call {
+            continue;
+        }
+        match b.ty.name().and_then(|n| fn_by_name.get(n)) {
+            Some(callee) => {
+                sites[f.index()].entry(u32::MAX - k as u32).or_default().push((*callee, None));
+            }
+            None => {
+                hidden_defaults[f.index()].get_or_insert_with(|| {
+                    format!("`{}`: an evaluated default calls {}", e.functions[f.index()].display, b.ty.display())
+                });
+            }
+        }
+    }
     // The literal `fn main` writes for a root of the static tower (an
     // exact instance no other owns) is that instance's birth, not a spawn.
     let children: BTreeSet<hale_model::LocusInstanceId> = r.owns.iter().map(|o| o.child).collect();
@@ -212,7 +236,7 @@ pub fn derive(
             }
         }
     }
-    let mut hidden: Vec<Option<String>> = vec![None; nf];
+    let mut hidden: Vec<Option<String>> = hidden_defaults;
     for h in &m.holes {
         let EntityRef::Function(f) = h.at else { continue };
         if !h.hides.intersects(RelationSet::CALLS.union(RelationSet::PUBLISHES)) {

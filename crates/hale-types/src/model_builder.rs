@@ -4392,6 +4392,29 @@ pub fn derive_application_model_over(
             hale_model::FlowCallee::Outside(_) => {}
         }
     }
+    // And the calls a default makes through an omitted argument of its
+    // callee's (a construction row, charged to the locus).
+    {
+        let fn_by_name: BTreeMap<&str, FunctionId> =
+            e.functions.iter().enumerate().map(|(i, f)| (f.name.as_str(), FunctionId(i as u32))).collect();
+        for b in &r.builds {
+            let EntityRef::LocusDecl(l) = b.owner else { continue };
+            if b.how != hale_model::BuildKind::Call {
+                continue;
+            }
+            let entry = birth_runs.entry(l).or_default();
+            match b.ty.name().and_then(|n| fn_by_name.get(n)) {
+                Some(f) => {
+                    if !entry.0.contains(f) {
+                        entry.0.push(*f);
+                    }
+                }
+                None => {
+                    entry.1.get_or_insert_with(|| format!("a default of `{}` calls {}", e.loci[l.index()].display, b.ty.display()));
+                }
+            }
+        }
+    }
     birth_runs.retain(|_, (fs, unknown)| !fs.is_empty() || unknown.is_some());
     for (fs, _) in birth_runs.values_mut() {
         fs.sort();

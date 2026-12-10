@@ -480,14 +480,49 @@ fn main() { App { }; }
 }
 
 /// Review: a default that calls through an interface reaches every
-/// conforming method, and one that evaluates a helper's omitted argument
-/// twice sends twice: both rows exist, without bound.
+/// conforming method.
 #[test]
-fn a_default_s_interface_call_and_repeated_helper_are_counted() {
+fn a_default_s_interface_call_is_counted() {
     let src = r#"
 type Note { n: Int = 0; }
 topic Notes { payload: Note; subject: "i.notes"; }
 interface Sender { fn send_note() -> Int; }
+locus Pinger {
+    bus { publish Notes; }
+    fn send_note() -> Int {
+        Notes <- Note { n: 1 };
+        return 1;
+    }
+}
+locus Reader {
+    bus { subscribe Notes as on_note; }
+    fn on_note(n: Note) { }
+}
+main locus App {
+    params {
+        reader: Reader = Reader { };
+        sender: Sender = Pinger { };
+        first: Int = self.sender.send_note();
+    }
+}
+fn main() { App { }; }
+"#;
+    let m = model(src);
+    let rows = rows(&m);
+    let settle = rows.iter().find(|r| r.starts_with("the evaluation of `App`'s params")).unwrap_or_else(|| panic!("{rows:#?}"));
+    assert!(settle.contains("Notes 0..*"), "{settle}");
+}
+
+/// Review: a callee's omitted argument is evaluated by its caller, each
+/// call — a default's (the settle row) and a body's (a handler's) alike —
+/// so `wrap() + wrap()` publishes what `notify()` does, without bound.
+#[test]
+fn an_omitted_argument_s_default_is_counted_at_every_caller() {
+    let src = r#"
+type Note { n: Int = 0; }
+topic Notes { payload: Note; subject: "w.notes"; }
+type Go { n: Int = 0; }
+topic Gos { payload: Go; subject: "w.gos"; }
 locus Pinger {
     bus { publish Notes; }
     fn send_note() -> Int {
@@ -504,13 +539,18 @@ locus Reader {
     bus { subscribe Notes as on_note; }
     fn on_note(n: Note) { }
 }
+locus Doer {
+    bus { subscribe Gos as on_go; }
+    fn on_go(g: Go) { let x = wrap() + wrap(); }
+}
 main locus App {
     params {
         reader: Reader = Reader { };
-        sender: Sender = Pinger { };
-        first: Int = self.sender.send_note();
+        doer: Doer = Doer { };
         second: Int = wrap() + wrap();
     }
+    bus { publish Gos; }
+    run() { Gos <- Go { n: 1 }; }
 }
 fn main() { App { }; }
 "#;
@@ -518,6 +558,8 @@ fn main() { App { }; }
     let rows = rows(&m);
     let settle = rows.iter().find(|r| r.starts_with("the evaluation of `App`'s params")).unwrap_or_else(|| panic!("{rows:#?}"));
     assert!(settle.contains("Notes 0..*"), "{settle}");
+    let handler = rows.iter().find(|r| r.starts_with("the delivery of `Gos` to `Doer::on_go`")).unwrap_or_else(|| panic!("{rows:#?}"));
+    assert!(handler.contains("Notes 0..*"), "{handler}");
 }
 
 /// Review: a count past `u32`'s range is unbounded, never rounded down.

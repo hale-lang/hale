@@ -2124,7 +2124,10 @@ fields of its locus it writes.
 - `hi` follows the call rows from the step's functions: a send counts
   once, a send in a loop, a call in a loop or a call through a recursion
   without bound, and the conformers one interface call fans out to are
-  alternatives (the largest counts).
+  alternatives (the largest counts). A call an evaluated default makes —
+  a callee's omitted argument, which its caller evaluates — is no call
+  row; the construction rows state it, charged to the caller, and the
+  walk follows it too, any number of times.
 - `lo` counts the step's own **definite** sends: a send of a name, a
   field path or a literal, with no `or` disposition, that is a top-level
   statement of the body after statements that are themselves such sends
@@ -2132,7 +2135,8 @@ fields of its locus it writes.
   body. Any other send counts toward `hi` only. A locus's settling row
   reaches every callee of a call its defaults' code makes (in the
   data-dependence graphs: an interface call by each conforming method; a
-  call the graphs cannot follow makes the row `unknown`), and its sends
+  call the graphs cannot follow makes the row `unknown`) and of a call an
+  omitted argument there makes, and its sends
   are without bound and never definite: a default may call a helper any
   number of times, through omitted arguments of the helper's own, and a
   literal that supplies the param calls it never. A count past the row's
