@@ -689,7 +689,18 @@ impl<'a, 'w> Body<'a, 'w> {
                     let ty = self.w.flow_type(self.expr_ty(e).as_ref(), &format!("the read of `.{}`", name.name));
                     self.node(n.clone(), Some(ty), FlowDetail::Read { receiver: recv, field: name.name.clone() }, *span);
                 }
-                self.flow(&r, &n);
+                // A locus's state is read field by field: a handle's value
+                // is its params, each read typed as it is (a value written
+                // into one is a store the walk stops at), so a read through
+                // a handle depends on that param alone, never on the rest
+                // of the locus. Any other receiver is followed whole.
+                let through_handle = match receiver.as_ref() {
+                    Expr::KwSelf(_) => self.self_ty.is_some(),
+                    r => self.expr_ty(r).is_some_and(|t| self.is_handle(&t)),
+                };
+                if !through_handle {
+                    self.flow(&r, &n);
+                }
                 Deps::from([n])
             }
             Expr::Struct { path, inits, span, .. } => self.literal(e, path, inits, *span),
@@ -1460,7 +1471,7 @@ impl<'m> FlowIndex<'m> {
                         if *n == FlowNode::Ret {
                             next.to_ret.insert(input.clone());
                         }
-                        let mut step = |to: &'m FlowNode, seen: &mut BTreeSet<&'m FlowNode>, work: &mut Vec<&'m FlowNode>| {
+                        let step = |to: &'m FlowNode, seen: &mut BTreeSet<&'m FlowNode>, work: &mut Vec<&'m FlowNode>| {
                             if seen.insert(to) {
                                 work.push(to);
                             }

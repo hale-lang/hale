@@ -393,3 +393,21 @@ fn a_write_through_a_locus_handle_a_local_holds_is_a_store() {
     let got = stores(&m, &reach);
     assert!(got.iter().any(|g| g == "Api::handle: `w.key`, a field of the locus the local `w` holds, read back by its methods"), "{got:#?}");
 }
+
+/// A locus's state is read field by field: in a locus that holds a
+/// credential beside its logger, the logger read is no value of the
+/// credential, and the credential's own field is.
+#[test]
+fn a_read_through_a_locus_handle_depends_on_that_param_alone() {
+    let m = model(&program(
+        "stream_publish(\"s\", req.model);",
+        "type Credential { token: String; }
+         locus Vault {
+             params { cred: Credential = Credential { token: \"t\" }; label: String = \"v\"; }
+             fn show() { stream_publish(self.label, \"x\"); stream_publish(\"t\", self.cred.token); }
+         }",
+    ));
+    let reach = reach_from(&m, values_of(&m, "Credential"));
+    let hit = sink_args(&m, &reach, "stream_publish");
+    assert_eq!(hit.iter().map(|(o, _, i)| (o.as_str(), *i)).collect::<Vec<_>>(), vec![("Vault::show", 1)], "only the token is a value of the credential: {hit:?}");
+}
