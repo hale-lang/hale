@@ -97,6 +97,11 @@ struct Walk<'a> {
     /// function a call resolved to and which arguments it leaves, however
     /// its receiver is written.
     typed: Option<&'a crate::typed_bodies::TypedBodies>,
+    /// The author's spelling of a raw name, built once: a demangler is a
+    /// table over every rename, too dear to build per row.
+    demangler: crate::stdlib_bodies::Demangler,
+    /// Every function's params by raw name.
+    params_by_name: BTreeMap<String, &'a [Param]>,
 }
 
 /// What a call's callee is, to the walk.
@@ -151,7 +156,7 @@ impl<'a> Walk<'a> {
     }
 
     fn display(&self, raw: &str) -> String {
-        crate::stdlib_bodies::demangle_str(raw, self.renames)
+        self.demangler.demangle(raw)
     }
 
     /// The canonical name a declared type names, when it is a struct or
@@ -417,7 +422,9 @@ pub fn build_sites<'a>(
             }
         }
     }
-    let w = Walk { renames, snapshot, decls, fns, fn_ids, consts, typed };
+    let demangler = crate::stdlib_bodies::Demangler::new(renames);
+    let params_by_name: BTreeMap<String, &[Param]> = fn_ids.values().map(|(n, ps)| (n.clone(), *ps)).collect();
+    let w = Walk { renames, snapshot, decls, fns, fn_ids, consts, typed, demangler, params_by_name };
     let mut sites: Vec<Site> = Vec::new();
     for p in programs {
         // The `let`s and parameters in scope of this program's roots, by
@@ -427,21 +434,21 @@ pub fn build_sites<'a>(
         collect_bindings(p, &mut lets, &mut params);
         // A locus-owned root inside a param's default is that param's: a
         // literal supplying the param never evaluates it.
-        let mut param_spans: Vec<(String, (usize, usize), String)> = Vec::new();
+        let mut param_spans: BTreeMap<(String, SpanKey), String> = BTreeMap::new();
         for d in p.items.iter() {
             let TopDecl::Locus(l) = d else { continue };
             for m in &l.members {
                 let LocusMember::Params(pb) = m else { continue };
                 for prm in &pb.params {
                     if let hale_syntax::ast::ParamInit::Value(e) = &prm.init {
-                        param_spans.push((l.name.name.clone(), key(e.span()), prm.name.name.clone()));
+                        param_spans.insert((l.name.name.clone(), key(e.span())), prm.name.name.clone());
                     }
                 }
             }
         }
         // A function's argument defaults are evaluated at a call that leaves
         // the argument out, by the caller: never as the callee's own roots.
-        let mut arg_defaults: Vec<SpanKey> = Vec::new();
+        let mut arg_defaults: std::collections::BTreeSet<SpanKey> = std::collections::BTreeSet::new();
         for d in p.items.iter() {
             let mut add = |ps: &[Param]| arg_defaults.extend(ps.iter().filter_map(|prm| prm.default.as_ref().map(|e| key(e.span()))));
             match d {
@@ -466,10 +473,7 @@ pub fn build_sites<'a>(
                 }
             }
             let default_of = match (owner, &root) {
-                (Owner::Locus(l), Root::Expr(e)) => {
-                    let k = key(e.span());
-                    param_spans.iter().find(|(pl, sp, _)| pl == l && *sp == k).map(|(_, _, n)| n.clone())
-                }
+                (Owner::Locus(l), Root::Expr(e)) => param_spans.get(&(l.clone(), key(e.span()))).cloned(),
                 _ => None,
             };
             walk_root(&w, owner, default_of, root, &mut lets, &params, &mut sites)
@@ -611,7 +615,7 @@ fn walk_root<'a>(
                         .unwrap_or_default();
                     let resolved = match typed_callees.first() {
                         Some(name) => {
-                            let ps = w.fn_ids.values().find(|(n, _)| n == name).map(|(_, ps)| *ps).unwrap_or(&[]);
+                            let ps = w.params_by_name.get(name).copied().unwrap_or(&[]);
                             Callee::Program(name.clone(), ps)
                         }
                         None => w.callee(owner, callee, lets, params),
