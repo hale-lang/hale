@@ -380,41 +380,78 @@ impl<'d> Mapper<'d> {
     fn all_of(&mut self, all: &'d [Value], enclosing: Option<&'d Value>, hint: &str) -> Ty {
         let mut props: Vec<(&'d String, &'d Value)> = Vec::new();
         let mut required: BTreeSet<&'d str> = BTreeSet::new();
+        let mut open: Vec<&'d str> = Vec::new();
         for member in all.iter().chain(enclosing) {
-            let member = match member.get("$ref").and_then(Value::as_str) {
-                Some(r) => match self.deref(r) {
-                    Some(t) => t,
-                    None => return Ty::Value(format!("`{r}` is a reference outside the document")),
-                },
-                None => member,
-            };
-            let is_object = match member.get("type") {
-                Some(Value::String(t)) => t == "object",
-                None => member.get("properties").is_some(),
-                _ => false,
-            };
-            let Some(member_props) = member.get("properties").and_then(Value::as_object).filter(|_| is_object) else {
-                return Ty::Value(
-                    "`allOf` of several schemas, one of them not an object with properties: the codec has no intersection of shapes".into(),
-                );
-            };
-            for (key, prop) in member_props {
-                match props.iter().find(|(k, _)| *k == key) {
-                    Some((_, seen)) if *seen != prop => {
-                        return Ty::Value(format!("`allOf` members give `{key}` two different schemas"));
-                    }
-                    Some(_) => {}
-                    None => props.push((key, prop)),
-                }
-            }
-            if let Some(r) = member.get("required").and_then(Value::as_array) {
-                required.extend(r.iter().filter_map(Value::as_str));
+            if let Err(why) = self.compose(member, &mut props, &mut required, &mut open) {
+                return Ty::Value(why);
             }
         }
         if props.is_empty() {
             return Ty::Value("an object with no declared properties".into());
         }
         self.record(props, required, hint)
+    }
+
+    /// One member of a composition folded into `props` / `required`: a
+    /// `$ref` followed (a reference reached again on the way down is a
+    /// recursive shape), a member's own `allOf` composed first, then its
+    /// own properties. Anything but an object with properties, or two
+    /// schemas for one key, is why the whole composition cannot be a
+    /// record.
+    fn compose(
+        &mut self,
+        member: &'d Value,
+        props: &mut Vec<(&'d String, &'d Value)>,
+        required: &mut BTreeSet<&'d str>,
+        open: &mut Vec<&'d str>,
+    ) -> Result<(), String> {
+        let member = match member.get("$ref").and_then(Value::as_str) {
+            Some(r) => {
+                if open.contains(&r) {
+                    return Err(format!("`{r}` is a recursive shape, and a record cannot hold itself"));
+                }
+                open.push(r);
+                let target = self.deref(r).ok_or_else(|| format!("`{r}` is a reference outside the document"))?;
+                let folded = self.compose(target, props, required, open);
+                open.pop();
+                return folded;
+            }
+            None => member,
+        };
+        if let Some(inner) = member.get("allOf").and_then(Value::as_array) {
+            for m in inner {
+                self.compose(m, props, required, open)?;
+            }
+        }
+        let is_object = match member.get("type") {
+            Some(Value::String(t)) => t == "object",
+            None => member.get("properties").is_some() || member.get("allOf").is_some(),
+            _ => false,
+        };
+        if !is_object {
+            return Err(
+                "`allOf` of several schemas, one of them not an object with properties: the codec has no intersection of shapes".into(),
+            );
+        }
+        if let Some(member_props) = member.get("properties").and_then(Value::as_object) {
+            for (key, prop) in member_props {
+                match props.iter().find(|(k, _)| *k == key) {
+                    Some((_, seen)) if *seen != prop => {
+                        return Err(format!("`allOf` members give `{key}` two different schemas"));
+                    }
+                    Some(_) => {}
+                    None => props.push((key, prop)),
+                }
+            }
+        } else if member.get("allOf").is_none() {
+            return Err(
+                "`allOf` of several schemas, one of them not an object with properties: the codec has no intersection of shapes".into(),
+            );
+        }
+        if let Some(r) = member.get("required").and_then(Value::as_array) {
+            required.extend(r.iter().filter_map(Value::as_str));
+        }
+        Ok(())
     }
 
     fn object(&mut self, schema: &'d Value, hint: &str) -> Ty {

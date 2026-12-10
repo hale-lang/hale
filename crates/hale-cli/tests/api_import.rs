@@ -67,6 +67,12 @@ const SHELF: &str = r##"{
         "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Scoped"}}}}}
       }
     },
+    "/outer": {
+      "get": {
+        "operationId": "getOuter",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Outer"}}}}}
+      }
+    },
     "/items/{itemId}": {
       "parameters": [{"name": "itemId", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "get": {
@@ -110,6 +116,18 @@ const SHELF: &str = r##"{
         ],
         "properties": {"c": {"type": "integer"}},
         "required": ["tag", "c"]
+      },
+      "Middle": {
+        "type": "object",
+        "required": ["b"],
+        "properties": {"b": {"type": "integer"}},
+        "allOf": [{"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}}]
+      },
+      "Outer": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Middle"},
+          {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}
+        ]
       },
       "Clashing": {
         "allOf": [
@@ -174,6 +192,10 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
         "type ShelfScoped {",
         "    b?: String;",
         "    c: Int;",
+        // a referenced object's own composition is folded in too: `a` from
+        // Middle's allOf member, `b` from Middle, `c` from the outer member
+        "rpc get_outer() -> ShelfOuter wire: \"GET /outer\";",
+        "type ShelfOuter {\n    a: Int;\n    b: Int;\n    c: Int;\n}",
     ] {
         assert!(src.contains(want), "missing `{want}` in:\n{src}");
     }
@@ -202,7 +224,7 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
     assert!(api.status.success(), "check --api: {}", text(&api.stderr));
     assert!(text(&api.stdout).contains("\"name\": \"create_item\""));
     assert!(
-        text(&api.stderr).contains("Shelf: in step with ../shelf.json (6 rows)"),
+        text(&api.stderr).contains("Shelf: in step with ../shelf.json (7 rows)"),
         "{}",
         text(&api.stderr)
     );
@@ -214,7 +236,7 @@ fn drift_names_each_row_the_document_has_changed() {
     let dir = imported_seed("drift");
     let in_step = run(&dir, &["api", "drift", "seed"]);
     assert_eq!(in_step.status.code(), Some(0), "{}", text(&in_step.stderr));
-    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (6 rows)\n");
+    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (7 rows)\n");
 
     // one row renamed, one removed, one shape widened
     let moved = SHELF
@@ -576,7 +598,7 @@ fn check_api_holds_a_dependency_seeds_imported_surface_to_its_source() {
     let in_step = run(&dir, &["check", "--api", "app"]);
     assert!(in_step.status.success(), "{}", text(&in_step.stderr));
     assert!(
-        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (6 rows)"),
+        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (7 rows)"),
         "{}",
         text(&in_step.stderr)
     );
