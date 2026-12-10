@@ -38,7 +38,16 @@ literal supplies, transitive through the defaults a build evaluates) and
 `runs` (the hooks a build runs, and the functions an evaluated default
 calls), the steps the construction walk takes beyond the call edges; `stdTypes`, the
 types an interior can build; `Claim` gains
-`forbidBuilds`, whose certificate is a `closure` holding the roots. -/
-def packageSchema : Nat := 6
+`forbidBuilds`, whose certificate is a `closure` holding the roots.
+Schema 7 (LN3, GH #2226): `Model` gains the data-dependence graphs —
+`fnodes`, every value of every declaration by its index in the package's
+flow table, with its kind, the named types it holds (by the type table,
+`none` when untyped), a read of a field the field table names, and the call
+input, function input, return or call value it is; `fedges`, the explicit
+dependences; `fcalls`, each call site's callees (a function, a
+standard-library path, or unknown); `Claim` gains `forbidFlows`, whose
+certificate `flows` is a summary relation with a closed set for each input
+it leaves out and the values the sources reach up and down. -/
+def packageSchema : Nat := 7
 
 end HaleCore

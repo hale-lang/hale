@@ -202,7 +202,14 @@ use crate::symbol::Bundle;
 // `forbid builds` law row (`forbid_builds`, with its `type` and `fields`)
 // is judged over these. Stated when the program has such a law, absent
 // otherwise; shapes are unchanged.
-pub const TOPOLOGY_SCHEMA: &str = "1.24";
+// 1.25 (F.69, GH #2226): an unhashed `flows` section — each declaration's
+// data-dependence graph: its values (`nodes`, each with what its type holds
+// or `untyped`, a field read's receiver and field, a store's note), its call
+// sites with their callees (`calls`) and its explicit dependences
+// (`edges`). The `forbid flows` law row (`forbid_flows`, with its `source`,
+// `field` and `sinks`) is judged over these. Stated when the program has
+// such a law, absent otherwise; shapes are unchanged.
+pub const TOPOLOGY_SCHEMA: &str = "1.25";
 
 /// GH #408 Phase 0: what the rows MEAN, as distinct from their shape.
 ///
@@ -935,6 +942,13 @@ pub fn dump_topology_over(
             })
             .collect();
         out.push_str(&format!(",\n  \"builds\": [{}]", rows.join(", ")));
+    }
+    // F.69, GH #2226 (schema 1.25): the data dependences the program's
+    // declarations hold. Every body has a graph, so the section is the
+    // largest of the artifact by far; stated when a `forbid flows` law
+    // reads it, absent otherwise, and unhashed as `builds` is.
+    if law_table.rows.iter().any(|r| matches!(r.law, hale_model::ClaimIr::ForbidFlows { .. })) {
+        out.push_str(&format!(",\n  \"flows\": {}", flows_section(vmodel)));
     }
     out.push_str(",\n  \"claims\": [\n");
     for o in &outcomes {
@@ -1824,6 +1838,7 @@ const CANONICAL_TOP_LEVEL: &[&str] = &[
     "observe",
     "listens",
     "builds",
+    "flows",
     "claims",
     "lowered",
     "law",
@@ -2016,4 +2031,76 @@ pub(crate) fn trim_trailing_comma(s: &mut String) {
 /// free, stable across platforms.
 pub(crate) fn fnv1a64(bytes: &[u8]) -> u64 {
     hale_graph::identity::fnv64(bytes)
+}
+
+/// F.69, GH #2226: the artifact's `flows` section — each row by its owner
+/// as the model displays it. A node is written `param 0`, `self`, `ret`,
+/// `arg 3.1` (call 3's second argument), `recv 3`, `result 3`, `read 5`,
+/// `value 2` or `store 1`.
+fn flows_section(m: &hale_model::ApplicationModel) -> String {
+    use hale_model::{FlowCallee, FlowDetail, FlowNode, FlowType};
+    let e = &m.entities;
+    let owner = |o: &hale_model::EntityRef| match o {
+        hale_model::EntityRef::Function(f) => e.functions[f.index()].display.clone(),
+        hale_model::EntityRef::LocusDecl(l) => e.loci[l.index()].display.clone(),
+        _ => String::new(),
+    };
+    let node = |n: &FlowNode| match n {
+        FlowNode::Param(i) => format!("param {i}"),
+        FlowNode::SelfValue => "self".to_string(),
+        FlowNode::Ret => "ret".to_string(),
+        FlowNode::Arg { call, index } => format!("arg {call}.{index}"),
+        FlowNode::Receiver { call } => format!("recv {call}"),
+        FlowNode::Result { call } => format!("result {call}"),
+        FlowNode::Read { site } => format!("read {site}"),
+        FlowNode::Value { site } => format!("value {site}"),
+        FlowNode::Store { site } => format!("store {site}"),
+    };
+    let nodes: Vec<String> = m
+        .relations
+        .flow_nodes
+        .iter()
+        .map(|x| {
+            let ty = match &x.ty {
+                Some(FlowType::Typed(ns)) => format!(", \"holds\": [{}]", ns.iter().map(|n| quote(n)).collect::<Vec<_>>().join(", ")),
+                Some(FlowType::Untyped(w)) => format!(", \"untyped\": {}", quote(w)),
+                None => String::new(),
+            };
+            let detail = match &x.detail {
+                FlowDetail::Plain => String::new(),
+                FlowDetail::Read { receiver, field } => format!(
+                    ", \"receiver\": {}, \"field\": {}",
+                    receiver.as_deref().map_or_else(|| "null".to_string(), quote),
+                    quote(field)
+                ),
+                FlowDetail::Note(w) => format!(", \"note\": {}", quote(w)),
+            };
+            format!("{{\"owner\": {}, \"node\": {}{ty}{detail}}}", quote(&owner(&x.owner)), quote(&node(&x.node)))
+        })
+        .collect();
+    let calls: Vec<String> = m
+        .relations
+        .flow_calls
+        .iter()
+        .map(|c| {
+            let callee = match &c.callee {
+                FlowCallee::Function(f) => format!("\"fn\": {}", quote(&e.functions[f.index()].display)),
+                FlowCallee::Outside(p) => format!("\"outside\": {}", quote(p)),
+                FlowCallee::Unknown(w) => format!("\"unknown\": {}", quote(w)),
+            };
+            format!("{{\"owner\": {}, \"call\": {}, {callee}}}", quote(&owner(&c.owner)), c.call)
+        })
+        .collect();
+    let edges: Vec<String> = m
+        .relations
+        .flow_edges
+        .iter()
+        .map(|x| format!("[{}, {}, {}]", quote(&owner(&x.owner)), quote(&node(&x.from)), quote(&node(&x.to))))
+        .collect();
+    format!(
+        "{{\"nodes\": [{}], \"calls\": [{}], \"edges\": [{}]}}",
+        nodes.join(", "),
+        calls.join(", "),
+        edges.join(", ")
+    )
 }

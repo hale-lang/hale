@@ -1,0 +1,47 @@
+import "lib/app" as app;
+
+// The importer declares a `Request` of its own, with a `prompt` of its own,
+// and an api that publishes only its model. The imported
+// `app::no_prompt_in_the_stream` must still be violated here, over the
+// application's `Request` (`app::Request`); the host's law naming that type
+// through the alias reads the same prompt on the same publish and is
+// violated too; the host's law over its own `Request` holds — the imported
+// helper reads `app::Request.prompt`, which is not this seed's. The host's
+// `Echo` shapes a tag by handing back what it is given: it serves the
+// application's interface, but not in the application's world, so
+// `app::no_prompt_in_tags` holds here as it does alone — and so it does
+// with `HostApi`'s label built by the application's `header_of`, a host
+// locus's default being no part of the application's world either.
+type Request { prompt: String; model: String; }
+
+locus Echo {
+    params { n: Int = 0; }
+    fn shape(p: String) -> String {
+        return p;
+    }
+}
+
+locus HostApi {
+    // A label the host builds from the application's helper: a host's call
+    // of an imported function, no caller in the application's world.
+    params { n: Int = 0; label: String = app::header_of(app::Request { prompt: "p", model: "m" }); }
+    fn submit(req: Request) {
+        self.n = self.n + 1;
+        app::stream_publish("host", req.model);
+    }
+}
+
+group imported_stream = { app::stream_publish };
+
+main locus Host {
+    params { a: app::App = app::App { }; h: HostApi = HostApi { }; }
+    claims {
+        host_clean: forbid flows(Request.prompt, args(imported_stream));
+        imported_prompt: forbid flows(app::Request.prompt, args(imported_stream));
+    }
+}
+
+fn main() {
+    let h = Host { };
+    h.h.submit(Request { prompt: "p", model: "m" });
+}

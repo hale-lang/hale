@@ -1257,9 +1257,10 @@ universals over the closed world rather than over a path), `require
 listens(all G, loopback)` (F.69, GH #2227 — every listener a member
 builds binds a constant loopback address), `forbid builds(G, T { f })`
 (F.69, GH #2224 — no literal of `T` a body of the group reaches sets
-`f`), `cover`,
+`f`), `forbid flows(T.f, args(G))` (F.69, GH #2226 — no value derived
+from `T.f` is passed to a member of `G`), `cover`,
 and `count`. All introducers — `group`, `claims`,
-`domain`, `forbid`, `reaches`, `builds`, `via`, `may_be_empty`, `edges`,
+`domain`, `forbid`, `reaches`, `builds`, `flows`, `args`, `via`, `may_be_empty`, `edges`,
 `bound`, `require`, `sealed`, `listens`, `loopback`, `attributed`,
 `all`, `cover`, `count`, `during`, `avoiding`, `seed`, `except`
 — are **contextual keywords**, recognized in their positions only,

@@ -40,6 +40,10 @@ crates/hale-cli/tests/fixtures/xseed-claims/app/main.hl	iso_dg	forbid reaches(de
 crates/hale-cli/tests/fixtures/xseed-difference/importer/main.hl	host_quiet	forbid reaches(program except { quiet }, effects(stdio))	Holds	None
 crates/hale-cli/tests/fixtures/xseed-difference/lib/app/a.hl	silent	forbid reaches(guarded, effects(stdio))	Violated	None
 crates/hale-cli/tests/fixtures/xseed-difference/lib/app/a.hl	silent_inline	forbid reaches(program except { quiet }, effects(stdio))	Violated	None
+crates/hale-cli/tests/fixtures/xseed-flows/importer/main.hl	host_clean	forbid flows(Request.prompt, args(imported_stream))	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-flows/importer/main.hl	imported_prompt	forbid flows(app::Request.prompt, args(imported_stream))	Invalid	None
+crates/hale-cli/tests/fixtures/xseed-flows/lib/app/a.hl	no_prompt_in_tags	forbid flows(Request.prompt, args(tags))	Holds	None
+crates/hale-cli/tests/fixtures/xseed-flows/lib/app/a.hl	no_prompt_in_the_stream	forbid flows(Request.prompt, args(stream_publish))	Violated	None
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl	single_settle	count subscribers(topic Charges) <= 1	Holds	None
 crates/hale-cli/tests/fixtures/xseed-library-claims/lib/pay/p.hl	wired	require subscribes(some settlers, topic Charges)	Holds	None
 crates/hale-cli/tests/fixtures/xseed-listens/importer/main.hl	host_local	require listens(all gauges, loopback)	Holds	None
@@ -148,6 +152,7 @@ crates/hale-types/tests/claims.rs#50	template_holds	forbid builds(poker, Swatch 
 crates/hale-types/tests/claims.rs#51	template_holds	forbid builds(supplied_painter, Swatch { shade })	Holds	None
 crates/hale-types/tests/claims.rs#52	template_holds	forbid builds(tinter, Swatch { n })	Holds	None
 crates/hale-types/tests/claims.rs#53	template_holds	forbid builds(handler, Swatch { shade })	Holds	None
+crates/hale-types/tests/claims.rs#57	no_prompt_in_the_stream	forbid flows(Request.prompt, args(stream_publish))	Holds	None
 crates/hale-types/tests/claims.rs#8	iso	forbid reaches(a_side, b_side)	Invalid	None
 crates/hale-types/tests/claims.rs#9	m	forbid reaches(a_side, effects(monye))	Invalid	None
 crates/hale-types/tests/claims_bound_adapter.rs#0	c0	forbid reaches(ponger, bad)	Holds	None

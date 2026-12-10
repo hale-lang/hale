@@ -6849,6 +6849,12 @@ row	App@literal1	App	main	default
 row	App@literal1.e	Easel	main	default
 row	App@literal1.h	Handler	main	default
 
+== crates/hale-types/tests/claims.rs#144d233b
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.api	Api	main	default
+row	App@literal1.sink	Sink	main	default
+
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
 domain	pinned:Out@binding1

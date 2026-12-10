@@ -1,0 +1,63 @@
+// An application whose law reads where its values go (F.69, GH #2226).
+// Checked alone, `Api::submit` formats the request's prompt into a header
+// and publishes it on the stream, so `no_prompt_in_the_stream` is violated
+// at the publish. Imported, the law is judged in the application's own
+// world — its `Request`, its sink, its helper — and an importer's
+// same-named `Request` is another type: a read of one is never a read of
+// the other. Its second law holds alone: the tag shaper it dispatches to
+// returns a constant, and an importer's own shaper — one that hands back
+// what it is given — is no implementation in this world.
+type Request { prompt: String; model: String; }
+
+interface Shaper {
+    fn shape(p: String) -> String;
+}
+
+locus Constant {
+    params { n: Int = 0; }
+    fn shape(p: String) -> String {
+        return "tag";
+    }
+}
+
+fn tag_of(s: Shaper, p: String) -> String {
+    return s.shape(p);
+}
+
+fn publish_tag(t: String) {
+    println(t);
+}
+
+fn stream_publish(subject: String, body: String) {
+    println(subject + " " + body);
+}
+
+fn header_of(r: Request) -> String {
+    return f"x-prompt: {r.prompt}";
+}
+
+locus Api {
+    params { n: Int = 0; }
+    fn submit(req: Request) {
+        self.n = self.n + 1;
+        stream_publish(header_of(req), req.model);
+        let c = Constant { };
+        publish_tag(tag_of(c, req.prompt));
+    }
+}
+
+group stream_publish = { stream_publish };
+group tags = { publish_tag };
+
+main locus App {
+    params { api: Api = Api { }; }
+    claims {
+        no_prompt_in_the_stream: forbid flows(Request.prompt, args(stream_publish));
+        no_prompt_in_tags: forbid flows(Request.prompt, args(tags));
+    }
+}
+
+fn main() {
+    let a = App { };
+    a.api.submit(Request { prompt: "p", model: "m" });
+}

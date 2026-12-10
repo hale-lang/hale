@@ -1230,7 +1230,7 @@ fn rewrite_claim_topic_refs(
                     rewrite(&mut g.topic);
                 }
             }
-            ClaimForm::ForbidBuilds { ty, .. } => rewrite_type(ty),
+            ClaimForm::ForbidBuilds { ty, .. } | ClaimForm::ForbidFlows { ty, .. } => rewrite_type(ty),
             ClaimForm::Require { topic, .. }
             | ClaimForm::RouteCoverage { topic, .. }
             | ClaimForm::RequireNoSilentLossTopic { topic }
@@ -1860,6 +1860,13 @@ impl<'a> Mangler<'a> {
                     // qualified (GH #746) — a literal's path, exactly.
                     ClaimForm::ForbidBuilds { group, ty, .. } => {
                         self.rewrite_group_ident(&mut group.name, bind);
+                        self.rewrite_single_segment_path(ty);
+                    }
+                    // F.69 (GH #2226): the source type as a literal's path,
+                    // the sinks as a group (an inline module is its own
+                    // implicit group, left as written).
+                    ClaimForm::ForbidFlows { ty, sinks, .. } => {
+                        self.rewrite_group_ident(&mut sinks.name, bind);
                         self.rewrite_single_segment_path(ty);
                     }
                     ClaimForm::RequireSeparateDomains { left, right } => {

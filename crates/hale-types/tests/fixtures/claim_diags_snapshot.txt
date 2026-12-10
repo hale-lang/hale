@@ -83,6 +83,12 @@ Claim [708..714] claim `silent` violated: `guarded` reaches `effects(stdio)` —
 Claim [542..547] claim `silent`: the forbidden destination `noisy` is declared here
 Claim [765..778] claim `silent_inline` violated: `program except { quiet }` reaches `effects(stdio)` — witness: `noisy`
 Claim [542..547] claim `silent_inline`: the forbidden destination `noisy` is declared here
+--- crates/hale-cli/tests/fixtures/xseed-flows/importer/main.hl ---
+Claim [1445..1464] group member `app::stream_publish` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
+Claim [1419..1467] group `imported_stream` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`
+Claim [1680..1692] claim `imported_prompt` names type `app::Request`, which is never declared: name a type or locus of the program, an imported seed's through its alias, or a standard-library path (`std::secret::Credential`)
+--- crates/hale-cli/tests/fixtures/xseed-flows/lib/app/a.hl ---
+Claim [1528..1551] claim `no_prompt_in_the_stream` violated: `Api::submit` passes a value of `Request.prompt` to `stream_publish` as argument 1 (from a read of `.prompt` in `header_of`: header_of → Api::submit) — no value of `Request.prompt` may be passed to a member of `stream_publish` || related [1270..1284] the argument || related [1134..1142] the source
 --- crates/hale-cli/tests/fixtures/xseed-listens/importer/main.hl ---
 Claim [764..772] group member `app::Api` does not resolve — no imported declaration matches this path. Unknown names are errors, never empty sets
 Claim [741..775] group `imported_api` resolves to no declarations. A claim quantifying over an empty group holds vacuously — if the group may legitimately be empty, say `may_be_empty`

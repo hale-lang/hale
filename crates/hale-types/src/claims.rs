@@ -920,6 +920,7 @@ pub(crate) fn enumerate_clauses<'a>(
                 | ClaimForm::RequireSealed { group }
                 | ClaimForm::RequireListens { group, .. }
                 | ClaimForm::ForbidBuilds { group, .. }
+                | ClaimForm::ForbidFlows { sinks: group, .. }
                 | ClaimForm::RouteCoverage { group, .. }
                 | ClaimForm::RequireNoSilentLossGroup { group }
                 | ClaimForm::Cover { group, .. } => Some(&group.name),
@@ -981,6 +982,11 @@ fn render_form(f: &ClaimForm) -> String {
                 &fs,
             )
         }
+        ClaimForm::ForbidFlows { ty, field, sinks } => hale_model::claim_form::forbid_flows(
+            &ty.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::"),
+            field.as_ref().map(|f| f.name.as_str()),
+            &g(sinks),
+        ),
         ClaimForm::RequireAttributed { class_name } => {
             format!("require attributed(all {})", class_name.name)
         }
@@ -1823,7 +1829,12 @@ fn claims_report_inner(
     // position reads them, and a group there would quantify over
     // nothing the author can see.
     for c in &claims {
-        if let ClaimForm::ForbidReaches { avoiding: Some(a), .. } = &c.form {
+        let inline = match &c.form {
+            ClaimForm::ForbidReaches { avoiding: Some(a), .. } => Some(a),
+            ClaimForm::ForbidFlows { sinks, .. } => Some(sinks),
+            _ => None,
+        };
+        if let Some(a) = inline {
             if let Some(module) = a.name.strip_suffix("::*").filter(|_| a.name.starts_with("std::")) {
                 if crate::stdlib_modules::module_decls(module).is_none() {
                     diags.push(Diag::ty(a.span, unknown_module(&a.name, module)));
@@ -1838,6 +1849,9 @@ fn claims_report_inner(
                 }
                 v
             }
+            // F.69 (GH #2226): a sink group may hold a stdlib module — a
+            // call into it is a call whose arguments the law reads.
+            ClaimForm::ForbidFlows { sinks, .. } => vec![sinks],
             _ => Vec::new(),
         };
         for g in c.form.group_operands() {

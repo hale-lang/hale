@@ -126,7 +126,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 6);
+    assert_eq!(m["schema"], 7);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line, and the model it is
     // proved over: a slice for the edge-consuming claims, the shared model
@@ -516,7 +516,7 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 6);
+    assert_eq!(m["schema"], 7);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let rows = m["theorems"].as_array().unwrap();
     let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
@@ -569,7 +569,7 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 6);
+    assert_eq!(m["schema"], 7);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["server_quiet", "audited", "two_readers", "books_kept"] {
@@ -619,7 +619,7 @@ fn the_listens_pilot_proves_every_listener_on_loopback() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 6);
+    assert_eq!(m["schema"], 7);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["node_api_on_loopback", "local_listeners", "only_api_exposed"] {
@@ -655,6 +655,63 @@ fn the_listens_pilot_proves_every_listener_on_loopback() {
 }
 
 #[test]
+fn the_flows_pilot_proves_no_source_value_reaches_a_sink() {
+    // `flows.hl` (F.69, GH #2226): GH #2226's two laws — a prompt never
+    // reaches the stream, a credential never reaches a log line — and two
+    // more: a tagger handed the model and never the prompt (a summary
+    // carries an argument back to its own call alone), and nothing of a
+    // credential on the stream. The model states every value, dependence
+    // and call site; the package proves each law with a summary relation,
+    // the closed sets of the inputs it leaves out, and what the sources
+    // reach up and down.
+    let dir = scratch("flows");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "flows.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    assert!(out.contains("4 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    assert_eq!(m["schema"], 7);
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
+    let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for c in ["no_prompt_in_the_stream", "no_credential_in_logs", "no_prompt_in_a_tag", "no_credential_in_the_stream"] {
+        assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
+    }
+    let types: Vec<&str> = m["types"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
+    for t in ["Request", "Credential"] {
+        assert!(types.contains(&t), "no type `{t}` in {types:?}");
+    }
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    // The graphs: every value with what it is, the dependences, and each
+    // call site's callee — the log call a standard-library path.
+    assert!(model.contains("def fnodes_0 : List FNode := ["), "{model}");
+    assert!(model.contains("Api::submit: read .prompt"), "{model}");
+    assert!(model.contains("def fedges_0 : List (Node × Node) := ["), "{model}");
+    assert!(model.contains(".outside [\"std\", \"log\", \"Logger\", \"info\"]"), "{model}");
+    // The second law's sinks are a stdlib module, stated by its path.
+    assert!(claims.contains("[[\"std\", \"log\"]]"), "{claims}");
+    assert_eq!(claims.matches(".forbidFlows ").count(), 4, "{claims}");
+    assert_eq!(certs.matches(".flows ").count(), 4, "every flows law carries its certificate: {certs}");
+    // The committed package is a fresh emission, and the gate agrees.
+    let fresh = files_of(&pkg);
+    let kept = files_of(&pilot().join("flows.lean"));
+    same_emission(&fresh, &kept, "flows");
+    let (code, out, err) = run(&["verify", "flows.hl", "--lean-check", "flows.lean"], &pilot());
+    assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
+    if lake().is_some() {
+        let started = std::time::Instant::now();
+        let (code, out, err) = run(&["verify", "flows.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "Lean refused the flows package:\n{out}\n{err}");
+        assert!(out.contains("Lean checked 4 theorem(s)"), "{out}");
+        eprintln!("lake build of the flows pilot took {:.1} s", started.elapsed().as_secs_f64());
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     // `builds.hl` (F.69, GH #2224): GH #2224's two laws — the hosted fetch
     // presents no credential, only the vault reader names a vault — and a
@@ -667,7 +724,7 @@ fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 6);
+    assert_eq!(m["schema"], 7);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["fetch_presents_no_credential", "only_vault_reader_names_vault", "no_std_reader_with_a_bearer", "fetch_names_no_vault"] {

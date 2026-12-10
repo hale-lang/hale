@@ -4234,7 +4234,14 @@ pub fn derive_application_model_over(
                     })
                     .map(|(i, _)| FunctionId(i as u32))
                     .collect();
-                imported_worlds.push(hale_model::ImportedWorld { alias: alias.to_string(), outside });
+                let outside_loci: Vec<hale_model::LocusDeclId> = e
+                    .loci
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| seed_of_decl.contains_key(l.name.as_str()) && !inside.contains(l.name.as_str()))
+                    .map(|(i, _)| hale_model::LocusDeclId(i as u32))
+                    .collect();
+                imported_worlds.push(hale_model::ImportedWorld { alias: alias.to_string(), outside, outside_loci });
             }
         }
         imported_worlds.sort_by(|a, b| a.alias.cmp(&b.alias));

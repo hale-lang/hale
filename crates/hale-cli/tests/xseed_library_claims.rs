@@ -267,3 +267,82 @@ fn an_imported_builds_law_row_displays_the_type_as_written() {
         assert!(form.as_str().unwrap().contains("app::Reader { bearer }"), "{name}: {form}");
     }
 }
+
+fn check_flows(rel: &str) -> String {
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xseed-flows").join(rel);
+    let out = Command::new(env!("CARGO_BIN_EXE_hale")).arg("check").arg(&target).output().expect("run hale check");
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+/// The application alone (F.69, GH #2226): `Api::submit` formats the
+/// prompt into a header through a helper and publishes it, so
+/// `no_prompt_in_the_stream` is violated, the witness naming the caller,
+/// the sink, the argument and the path through the helper.
+#[test]
+fn a_flows_law_is_violated_in_its_own_world() {
+    let out = check_flows("lib/app");
+    assert!(
+        out.contains("claim `no_prompt_in_the_stream` violated: `Api::submit` passes a value of `Request.prompt` to `stream_publish` as argument 1 (from a read of `.prompt` in `header_of`: header_of → Api::submit)"),
+        "the application's own check refuses it:\n{out}"
+    );
+}
+
+/// CANARY — imported into a host that declares a `Request` of its own, the
+/// application's law still reads the application's `Request` and is
+/// refused under its alias; the host's law naming that type through the
+/// alias reads the same flow; the host's law over its own `Request` holds,
+/// the imported helper's read being of another type's prompt. A source
+/// type resolved by bare name across seeds would have made the host's law
+/// bite on a stranger's read, or the imported law hold over the host's.
+#[test]
+fn an_imported_flows_law_reads_its_own_seed_s_type() {
+    let out = check_flows("importer");
+    assert!(
+        out.contains("claim `app::no_prompt_in_the_stream` violated: `app::Api::submit` passes a value of `app::Request.prompt` to `app::stream_publish` as argument 1"),
+        "the imported law must still read the application's own `Request`:\n{out}"
+    );
+    assert!(
+        out.contains("claim `imported_prompt` violated: `app::Api::submit` passes a value of `app::Request.prompt` to `app::stream_publish`"),
+        "the host's law through the alias reads the same flow:\n{out}"
+    );
+    assert!(!out.contains("host_clean"), "the host's own `Request` reaches no sink:\n{out}");
+}
+
+/// The artifact's law row displays the imported source type as written,
+/// and the `flows` section is stated for a program with a flows law.
+#[test]
+fn an_imported_flows_law_row_displays_the_type_as_written() {
+    let target = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xseed-flows/importer");
+    let out = Command::new(env!("CARGO_BIN_EXE_hale")).arg("check").arg(&target).arg("--dump-topology").output().expect("run hale check");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let start = text.find('{').unwrap_or_else(|| panic!("no artifact on stdout:\n{text}"));
+    let v: serde_json::Value = serde_json::from_str(&text[start..]).unwrap_or_else(|e| panic!("{e}:\n{text}"));
+    let rows = v["law"]["rows"].as_array().expect("law rows");
+    for name in ["imported_prompt", "app::no_prompt_in_the_stream"] {
+        let row = rows.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("no row `{name}`"));
+        assert_eq!(row["law"]["source"]["display"], "app::Request", "{name}: {row}");
+        assert_eq!(row["law"]["field"]["display"], "prompt", "{name}: {row}");
+        let form = v["claims"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap()["form"].clone();
+        assert!(form.as_str().unwrap().contains("forbid flows(app::Request.prompt, args("), "{name}: {form}");
+    }
+    let nodes = v["flows"]["nodes"].as_array().expect("the flows section");
+    assert!(nodes.iter().any(|n| n["owner"] == "app::header_of" && n["field"] == "prompt"), "the imported helper's read is stated");
+}
+
+/// A law an imported main owns is judged with its own world's summaries
+/// (review of #2352): the application's tag shaper returns a constant, so
+/// `no_prompt_in_tags` holds alone; the importer's `Echo` hands back what it
+/// is given and conforms to the application's interface, but it is no
+/// implementation in the application's world, so the imported law holds
+/// too — a summary computed over the whole program made `tag_of` return
+/// its argument through `Echo` and the imported law violated. The host's
+/// `HostApi` builds its label with the application's `header_of`, whose
+/// return a prompt reaches: a host locus's default is no caller in the
+/// application's world, so the imported law is not uncertified at it.
+#[test]
+fn an_imported_flows_law_keeps_its_world_s_implementations() {
+    let alone = check_flows("lib/app");
+    assert!(!alone.contains("no_prompt_in_tags"), "the application's law holds alone:\n{alone}");
+    let imported = check_flows("importer");
+    assert!(!imported.contains("no_prompt_in_tags"), "and imported, over its own world's shaper:\n{imported}");
+}

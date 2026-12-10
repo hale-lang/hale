@@ -1625,6 +1625,14 @@ impl<'m> FlowIndex<'m> {
     /// Every function's summary, to the least fixpoint: a callee's
     /// summary is what a call to it carries from an argument to its value.
     pub fn summaries(&self) -> BTreeMap<FunctionId, Summary> {
+        self.summaries_within(&BTreeSet::new())
+    }
+
+    /// [`Self::summaries`] in a world that leaves `outside` out: a call
+    /// is carried through no callee of it, so an implementation only a
+    /// host declares never makes an imported function return what it is
+    /// handed (GH #2255).
+    pub fn summaries_within(&self, outside: &BTreeSet<FunctionId>) -> BTreeMap<FunctionId, Summary> {
         let mut sums: BTreeMap<FunctionId, Summary> = self.functions.iter().map(|(f, _)| (*f, Summary::default())).collect();
         loop {
             let mut changed = false;
@@ -1650,7 +1658,7 @@ impl<'m> FlowIndex<'m> {
                         if let Some((call, at)) = Self::input_of(n) {
                             args.insert(n.clone());
                             let through = self.callees(owner, call).iter().any(|c| match c {
-                                FlowCallee::Function(g) => sums.get(g).is_some_and(|s| s.to_ret.contains(&at)),
+                                FlowCallee::Function(g) => !outside.contains(g) && sums.get(g).is_some_and(|s| s.to_ret.contains(&at)),
                                 _ => false,
                             });
                             if through {
@@ -1682,6 +1690,20 @@ impl<'m> FlowIndex<'m> {
     /// callee's summary, to the call's value; from a return a source of the
     /// callee's own reaches, to every call's value.
     pub fn reach(&self, sums: &BTreeMap<FunctionId, Summary>, sources: impl IntoIterator<Item = (EntityRef, FlowNode)>) -> Reach {
+        self.reach_within(sums, sources, &BTreeSet::new())
+    }
+
+    /// [`Self::reach`], never crossing into or out of a declaration of
+    /// `outside`: the functions and loci outside the world a law is judged
+    /// in (an imported main's law dispatches over its own seeds'
+    /// implementations alone, GH #2255, and a host's call of one of its
+    /// functions — a locus's param default included — is no caller there).
+    pub fn reach_within(
+        &self,
+        sums: &BTreeMap<FunctionId, Summary>,
+        sources: impl IntoIterator<Item = (EntityRef, FlowNode)>,
+        outside: &BTreeSet<EntityRef>,
+    ) -> Reach {
         let mut reach = Reach::default();
         let mut work: Vec<(EntityRef, FlowNode, Mode)> = Vec::new();
         let visit = |reach: &mut Reach, work: &mut Vec<(EntityRef, FlowNode, Mode)>, at: (EntityRef, FlowNode), mode: Mode, step: Step| {
@@ -1707,6 +1729,9 @@ impl<'m> FlowIndex<'m> {
             if let Some((call, input)) = Self::input_of(&n) {
                 for c in self.callees(owner, call) {
                     let FlowCallee::Function(g) = c else { continue };
+                    if outside.contains(&EntityRef::Function(*g)) {
+                        continue;
+                    }
                     let callee = EntityRef::Function(*g);
                     if sums.get(g).is_some_and(|s| s.to_ret.contains(&input)) {
                         visit(&mut reach, &mut work, (owner, FlowNode::Result { call }), mode, Step::Through(owner, n.clone()));
@@ -1718,6 +1743,9 @@ impl<'m> FlowIndex<'m> {
             }
             if let (FlowNode::Ret, Mode::Up, EntityRef::Function(g)) = (&n, mode, owner) {
                 for (caller, call) in self.callers.get(&g).into_iter().flatten() {
+                    if outside.contains(caller) {
+                        continue;
+                    }
                     visit(&mut reach, &mut work, (*caller, FlowNode::Result { call: *call }), Mode::Up, Step::Return(owner));
                 }
             }

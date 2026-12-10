@@ -90,6 +90,107 @@ inductive BReach (m : Model) : Fn → Fn → Prop where
   | refl (a : Fn) : BReach m a a
   | step {a b c : Fn} : BReach m a b → BStep m b c → BReach m a c
 
+/-! ## Explicit information flow (F.69, GH #2226)
+
+`forbid flows(T.f, args(G))` and `forbid flows(T, args(G))` read the
+data-dependence graphs: within a declaration, a value depends on another
+along the stated edges; across a call, an argument is the callee's input,
+and the call's value depends on an argument whose input the callee's
+return depends on (its summary). A summary is a relation `R` between a
+function and an input: `Summarizes m R` says it covers every input whose
+value a function's return depends on, through the function's own edges
+and the summaries of what it calls. The law holds when some summary
+relation leaves no source value reaching a sink, a store or a call the
+walk cannot follow; the taint below grows with `R`, so a law clean under
+some summarizing `R` is clean under the least one, the program's own. -/
+
+/-- Whether a call path lies under one of the modules: a proper extension
+of one (`std::log::Logger::info` under `std::log`). -/
+def underModule (mods : List (List String)) (path : List String) : Bool :=
+  mods.any (fun mo => mo.isPrefixOf path && decide (mo.length < path.length))
+
+/-- Whether a call site calls a member of the sink group: a function of it,
+or a standard-library call under one of its modules. -/
+def Model.sinkSite (m : Model) (sinks : Group) (mods : List (List String)) (s : Site) : Bool :=
+  (m.calleesOf s).any (fun
+    | .fn f => (m.groupFns sinks).contains f
+    | .outside p => underModule mods p
+    | .unknown => false)
+
+/-- Whether a call site has a callee the walk cannot follow. -/
+def Model.unknownSite (m : Model) (s : Site) : Bool :=
+  (m.calleesOf s).any (fun | .unknown => true | _ => false)
+
+/-- Whether a call site leaves the program: a standard-library call, or one
+the walk cannot follow. -/
+def Model.leavesSite (m : Model) (s : Site) : Bool :=
+  (m.calleesOf s).any (fun | .fn _ => false | _ => true)
+
+/-- Whether a value is a source of `forbid flows(ty[.field], args(sinks))`.
+For a field: a read of the field on a receiver of the type, or one the
+checker left untyped; and an argument holding the type (or untyped) handed
+to a sink or to a call that leaves the program, which may read the field
+out of it. For a whole type: a value holding the type, or one the checker
+left untyped; and an argument holding it handed to a sink. -/
+def FNode.source (m : Model) (ty : TypeName) (field : Option Field) (sinks : Group) (mods : List (List String)) (r : FNode) : Bool :=
+  let holdsTy := match r.holds with
+    | some ts => ts.contains ty
+    | none => true
+  let atSink := match r.site with
+    | some (s, _) => m.sinkSite sinks mods s
+    | none => false
+  let leaves := match r.site with
+    | some (s, _) => m.leavesSite s
+    | none => false
+  match field with
+  | some f =>
+      (match r.read with
+        | some (recv, f') => f' == f && (recv == some ty || recv == none)
+        | none => false)
+      || (r.kind == .arg && holdsTy && (atSink || leaves))
+  | none => (r.kind == .value && holdsTy) || (r.kind == .arg && holdsTy && atSink)
+
+/-- Whether a value is one a source must not reach: a store, or an argument
+of a sink or of a call the walk cannot follow. -/
+def FNode.bad (m : Model) (sinks : Group) (mods : List (List String)) (r : FNode) : Bool :=
+  r.kind == .store
+  || (match r.site with
+    | some (s, _) => m.sinkSite sinks mods s || m.unknownSite s
+    | none => false)
+
+/-- One step of dependence within a declaration under the summary `R`: an
+edge, or a call's value from an argument whose input a callee returns. -/
+def FStep (m : Model) (R : List (Fn × Nat)) (a b : Node) : Prop :=
+  (a, b) ∈ m.fedges
+  ∨ ∃ s i f, m.argAt a = some (s, i) ∧ FCallee.fn f ∈ m.calleesOf s ∧ (f, i) ∈ R ∧ m.resultOf s = some b
+
+/-- Zero or more steps within a declaration. -/
+inductive SReach (m : Model) (R : List (Fn × Nat)) : Node → Node → Prop where
+  | refl (a : Node) : SReach m R a a
+  | step {a b c : Node} : SReach m R a b → FStep m R b c → SReach m R a c
+
+/-- `R` covers every input whose value a function's return depends on. -/
+def Summarizes (m : Model) (R : List (Fn × Nat)) : Prop :=
+  ∀ f i n r, m.inputOf f i = some n → m.retOf f = some r → SReach m R n r → (f, i) ∈ R
+
+/-- The values a source reaches within its declaration, and through the
+return of the function it is in to every call of that function. -/
+inductive FUp (m : Model) (R : List (Fn × Nat)) (src : Node → Prop) : Node → Prop where
+  | source {n : Node} : src n → FUp m R src n
+  | step {a b : Node} : FUp m R src a → FStep m R a b → FUp m R src b
+  | ret {a b : Node} {f : Fn} {s : Site} : FUp m R src a → m.retOf f = some a → FCallee.fn f ∈ m.calleesOf s → m.resultOf s = some b → FUp m R src b
+
+/-- The values an argument a source reaches hands into a callee, and what
+they reach there; they go back out only through the caller's summary. -/
+inductive FDown (m : Model) (R : List (Fn × Nat)) (src : Node → Prop) : Node → Prop where
+  | enterUp {a b : Node} {s : Site} {i : Nat} {f : Fn} : FUp m R src a → m.argAt a = some (s, i) → FCallee.fn f ∈ m.calleesOf s → m.inputOf f i = some b → FDown m R src b
+  | enterDown {a b : Node} {s : Site} {i : Nat} {f : Fn} : FDown m R src a → m.argAt a = some (s, i) → FCallee.fn f ∈ m.calleesOf s → m.inputOf f i = some b → FDown m R src b
+  | step {a b : Node} : FDown m R src a → FStep m R a b → FDown m R src b
+
+/-- The sources of a `forbid flows` law, as a predicate on values. -/
+def Model.flowSource (m : Model) (ty : TypeName) (field : Option Field) (sinks : Group) (mods : List (List String)) (n : Node) : Prop :=
+  ∃ r ∈ m.fnodes, r.id = n ∧ r.source m ty field sinks mods = true
+
 /-- The comparison of a `count` claim. -/
 inductive Cmp where
   | eq
@@ -158,6 +259,12 @@ inductive Claim where
   call, every locus they build and the hooks building it runs — sets a
   named field of `T`. -/
   | forbidBuilds (group : Group) (ty : TypeName) (fields : List Field)
+  /-- `forbid flows(T.f, args(G))` / `forbid flows(T, args(G))`: no value
+  data-dependent on a source — a read of the field, a value holding the
+  type — is passed as an argument or a receiver to a member of the group
+  (a function of it, a call under one of its stdlib modules `mods`), and
+  none reaches a place or a call the walk cannot follow. -/
+  | forbidFlows (ty : TypeName) (field : Option Field) (sinks : Group) (mods : List (List String))
   /-- `require attributed(all C)`: every function that directly performs
   an operation of the built-in class carries a user-declared class. -/
   | requireAttributed (cls : Atom)
@@ -325,6 +432,10 @@ def Claim.holds (m : Model) : Claim → Prop
       ∧ ∀ a ∈ m.buildRoots g, ∀ b, BReach m a b →
           m.cleanOwner (.fn b) ty fields = true
           ∧ ∀ lb ∈ m.builtFrom (.fn b), m.cleanBuilt lb ty fields = true
+  | .forbidFlows ty field sinks mods =>
+      ∃ R, Summarizes m R ∧ ∀ r ∈ m.fnodes,
+        (FUp m R (m.flowSource ty field sinks mods) r.id ∨ FDown m R (m.flowSource ty field sinks mods) r.id) →
+          r.bad m sinks mods = false
   | .requireAttributed c =>
       ∀ r ∈ m.attribution, c ∈ r.classes → r.fn ∈ m.userClassed
   | .separateDomains a b =>

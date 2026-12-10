@@ -313,6 +313,13 @@ fn claim<'a>(c: &'a ClaimDecl, f: &mut Visit<'_, 'a>) {
             qualified(ty, f);
             names(fields, f);
         }
+        ClaimForm::ForbidFlows { ty, field, sinks } => {
+            qualified(ty, f);
+            if let Some(x) = field {
+                name(x, f);
+            }
+            name(sinks, f);
+        }
         ClaimForm::RequireAttributed { class_name } => name(class_name, f),
         ClaimForm::RequireNoSilentLossTopic { topic } => topic_ref(topic, f),
         ClaimForm::RequireNoSilentLossGroup { group } => name(group, f),

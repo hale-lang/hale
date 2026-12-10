@@ -691,6 +691,31 @@ pub enum ClaimForm {
         /// The fields the literal must not set; at least one.
         fields: Vec<Ident>,
     },
+    /// F.69 (GH #2226): `forbid flows(Source, args(Sinks));` — explicit
+    /// information flow of the mediation kind: along every path the call
+    /// walk follows, no value data-dependent on the source (a type's
+    /// field, `Request.prompt`, or a whole type, `Credential`) is passed
+    /// as an argument (or a receiver) to a member of the sink group.
+    /// Data dependence is the model's `flow_edges` (an assignment, a field
+    /// read, string building and formatting, a call's return of a
+    /// dependent argument, a method on a dependent receiver), crossed at a
+    /// call by the callee's summary. Fail-closed: a value that reaches a
+    /// place the walk does not follow (a field of the locus, a write
+    /// through a parameter, a bus hop's payload, a form's cell), a call it
+    /// cannot resolve, or a value the checker left untyped leaves the
+    /// claim `uncertified`, naming the site and why. Control dependence
+    /// and timing are out of scope.
+    ForbidFlows {
+        /// The source type as written: `Request`, `std::secret::Credential`,
+        /// `app::Request`.
+        ty: QualifiedName,
+        /// The source field (`Request.prompt`); `None` for a whole type.
+        field: Option<Ident>,
+        /// The sink group: a group operand, or a stdlib module written
+        /// inline (`args(std::log::*)`), the group of that one member,
+        /// named by its spelling.
+        sinks: Ident,
+    },
     /// `only edges SRC -> DST { publish T; subscribe T; ... }` —
     /// isolation with an exhaustive grant enumeration: every DIRECT
     /// edge from SRC to DST must match a granted line. A grant is a
@@ -916,6 +941,7 @@ impl ClaimForm {
             | ClaimForm::RequireSealed { group }
             | ClaimForm::RequireListens { group, .. }
             | ClaimForm::ForbidBuilds { group, .. }
+            | ClaimForm::ForbidFlows { sinks: group, .. }
             | ClaimForm::Cover { group, .. }
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
@@ -944,6 +970,7 @@ impl ClaimForm {
             | ClaimForm::RequireSealed { group }
             | ClaimForm::RequireListens { group, .. }
             | ClaimForm::ForbidBuilds { group, .. }
+            | ClaimForm::ForbidFlows { sinks: group, .. }
             | ClaimForm::Cover { group, .. }
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],

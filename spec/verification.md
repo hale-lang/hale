@@ -648,6 +648,71 @@ The remaining verbs (#382 phases 2–5):
   program that has a `forbid builds` law, and the
   generated Lean package re-checks the law over the stated rows with a
   closure certificate (§ Claims as theorems, `forbidBuilds`).
+- **`forbid flows(Source, args(G))`** (F.69, GH #2226) — explicit
+  information flow of the mediation kind. The **source** is a type's
+  field, `Request.prompt`, or a whole type, `Credential`; the **sinks**
+  are the members of a group — its functions, and the calls into a
+  standard-library module it holds (`args(std::log::*)` names the module
+  inline, the implicit group of that one member). Read: along every path
+  the call walk follows, no value **data-dependent** on the source is
+  passed as an argument, or as a method's receiver, to a member of `G`.
+  The facts are the model's data-dependence graphs (spec/model.md,
+  `flow_nodes`, `flow_calls`, `flow_edges`): within a body, a value depends
+  on what it is computed from — an assignment or a binding (a local is
+  every value written to it, flow-insensitively), a field read of a
+  dependent receiver (and of whatever selected it: `self.cs[k].n` is a
+  value of `k`), an
+  operator's operands (string building, a formatted string), a literal's
+  fields and the record defaults it leaves, a loop's element and a
+  `match` arm's bindings (the scrutinee), an `or` handler's `err`, and a
+  standard-library or builtin call's arguments and receiver (`trim`,
+  `split`, `to_string`); across a call of the program, an argument is the
+  callee's parameter (a receiver its `self`), and the call's value
+  depends on the arguments whose parameters the callee's return depends
+  on — the callee's **summary**, the least fixpoint over the program, so a
+  helper that hands back what it is given makes `id(req.prompt)` a value
+  of the prompt and `id("x")` beside it not, while a helper that reads the
+  prompt itself hands it to every caller. The **sources** are, for a field,
+  every read of it on a receiver of the type, and every argument holding a
+  value of the type handed to a sink (a whole request passed to the sink
+  passes its prompt) or to a call outside the program (which may read the
+  field out of it: formatting the request); for a whole type, every value
+  whose type holds the type — its own, a generic's arguments, a record's
+  or an enum's field types, transitively; a locus is a handle on its
+  state and holds itself alone (its params are read out of it, each read
+  typed as it is), so a locus holding a credential beside its logger does
+  not make the logger read a value of the credential. A source reaching a
+  sink's argument is `violated`, the witness naming the caller, the sink,
+  the argument and the path through the functions it took (`` `Api::submit`
+  passes a value of `Request.prompt` to `stream_publish` as argument 1
+  (from a read of `.prompt` in `header_of`: header_of → Api::submit) ``),
+  the argument and the source as related locations. **Fail-closed**, as
+  every judgment is: a source reaching a place the walk does not follow — a
+  field of the locus (`self.f = v`, read back by another method), a write
+  through a parameter or a locus handle (the caller sees it), a
+  standard-library method that may keep its arguments in a receiver that
+  is no local value, a bus hop's payload (`T <- v`), a form's cell, an `or
+  raise`'s or a violation's payload, a param of a locus literal — or a call
+  it cannot follow (through a function value, on an untyped receiver),
+  and a value the checker left untyped (it may hold the source) reaching a
+  sink, a store or such a call, each leave the law `uncertified`, never
+  held, naming the site and why. A known violation outranks an unknown.
+  **Explicit flows only**: control dependence (a branch on the prompt
+  deciding which constant is published) and timing are out of scope, and
+  a standard-library call is assumed to keep nothing of its arguments but
+  in its receiver. There is no declassification: a value any call computes
+  from the source — a credential's `fingerprint()` included — is a value of
+  it. The source type resolves as `forbid builds`' does; a
+  type never declared, a field the type does not declare (a record type's
+  field, a locus's param), or a sink group never declared is `invalid`. A
+  law an imported main owns is judged in its own world (GH #2255): sources
+  in a function outside it (or a root of a locus whose functions are) are
+  not read, no call into one is followed, and the summaries are the
+  world's own — a host's implementation of an imported interface never
+  makes an imported function return what it is handed. The topology artifact's unhashed `flows` section (schema 1.25)
+  states the graphs for a program that has a `forbid flows` law, and the
+  generated Lean package re-checks the law over them with a summary
+  certificate (§ Claims as theorems, `forbidFlows`).
 - **`require separate_domains(all A, all B)`** (GH #1327 § 5) —
   every arranged instance of a locus selected by `A` is assigned an
   execution domain distinct from every arranged instance selected by
@@ -1801,6 +1866,9 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `locusBuilds` | `⟨src, locus, supplied⟩` | every program locus evaluating an owner's code builds — a literal in a function's body or a locus's rows, or transitively one in a default such a build evaluates — with the params the literal supplies |
 | `runs` | `⟨src, fn, param⟩` | what evaluating an owner runs beyond its call edges: the hooks building a locus runs (`birth`, `run`, `drain`, `dissolve`), and the functions an evaluated default calls, with the locus param whose default calls it |
 | `stdTypes` | `ty` | the types of the type table that are the standard library's: the ones an interior can build |
+| `fnodes` | `⟨id, kind, holds, read, site, input, ret, result⟩` | every `flow_nodes` row (F.69, GH #2226), stated for a package with a `forbid flows` law: its index, its kind (`.value` — a parameter, `self`, a call's value, a field read, a literal —, `.arg` — an argument or a receiver —, `.ret`, `.store`), the named types it holds by the `types` table (`none` when the checker left it untyped), a read of a field the `fields` table names (the receiver's type, `none` when untyped, and the field), and the call input (`(site, i + 1)` for argument `i`, `(site, 0)` for the receiver), function input (`(fn, i + 1)` for parameter `i`, `(fn, 0)` for `self`), function return or call value it is |
+| `fedges` | `(from, to)` | every `flow_edges` row: an explicit dependence within one declaration |
+| `fcalls` | `⟨site, callee⟩` | every `flow_calls` row, a call site by its index among the distinct (owner, call) pairs: `.fn f`, `.outside path` (a standard-library or builtin path, by its segments) or `.unknown` |
 | `phaseOf` | `⟨fn, phase⟩` | `phase_of`: the hook or method phase a function's body belongs to |
 | `labels` | `⟨fn, atoms⟩` | the `labels` rows at a function: the expanded atoms it carries |
 | `attribution` | `⟨fn, classes⟩` | `Function.attribution`: the built-in classes a function directly performs an operation of |
@@ -1830,6 +1898,7 @@ says `during`:
 | `requireSealed g` | every locus of `g` is in `sealed` | — | the group's loci |
 | `requireListens g cls` | every listener a member of `g` owns (`listensOf`: a `.fn` owner among the group's functions, a `.locus` owner among its loci) is admitted by the class | — | the group's listener rows |
 | `forbidBuilds g ty fields` | every row of a locus of `g`, and every row a build of its evaluates, is clean; and for every function `b` the construction walk reaches from `buildRoots g` (`g`'s functions and what its loci run; `BReach`: a `calls` edge, or `runTargets`: a run row of `b`, or of a locus `b` builds, under the params supplied), every row of `b`, and every row a build of `b`'s evaluates (`cleanBuilt`: all but those in the default of a supplied param), is clean — a row is clean when it builds a known type other than `ty` that is not an interior able to build `ty` (`stdTypes`), or sets none of `fields` | `closure S` | `S` holds the roots and is closed under `bstepTargets`; every row of the group's loci, of a member of `S` and of a locus a member builds is clean |
+| `forbidFlows ty field g mods` | there is a summary relation `R` — covering every input (`inputOf f i`) whose function's return (`retOf f`) it reaches by `SReach` (`FStep`: an `fedges` edge, or a call's value from an argument whose input a callee `.fn f` returns under `R`) — under which no value the sources reach is `bad`: `FUp` (from a source, along steps, and from a function's return to every call of it) or `FDown` (into a callee's input from an argument reached either way, and along steps); a source is `FNode.source` — for a field, a read of it on a receiver of `ty` or an untyped one, or an `.arg` holding `ty` (or untyped) at a sink or a call that leaves the program; for a whole type, a `.value` holding `ty` (or untyped), or such an `.arg` at a sink — and `bad` is a `.store`, or an `.arg` of a sink (`sinkSite`: a callee among `g`'s functions, or `.outside` under one of `mods`) or of a call with an `.unknown` callee. Clean under some summarizing `R` is clean under the least, the program's own: the taint grows with `R` | `flows R C U D` | every input is in `R` or has a set in `C` that holds it, is closed under `fstepTargets` and lacks the function's return; `U` holds every source and is closed under steps and `retTargets`; `D` holds what an argument of `U` or `D` enters and is closed under steps; nothing in `U` or `D` is `bad` |
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
 | `coverSeed s g` | every topic of seed `s` (`seedTopicsOf`) has a subscriber among `g`'s loci | `coverWitness [(topic, locus)]` | each topic's witness is in `g` and subscribes it |
@@ -1848,16 +1917,28 @@ sites. The theorem states the existence of the solution the compiler
 found; that the least solution is what an execution runs through is
 the operational statement the pipeline's last phase makes.
 
+**What `forbidFlows`' denotation says.** A summary relation states which
+function inputs a return depends on; the program's own is the least one
+closed under the bodies' steps (`Summarizes`), and the taint a source
+spreads (`FUp`, `FDown`) only grows with the relation, so the law clean
+under some summarizing relation the certificate names is clean under the
+least. The certificate re-checks its relation by a closed set for every
+input it leaves out — a set holding the input, closed under steps, without
+the function's return — so a relation the compiler computed too small is
+refused, never trusted.
+
 A certified row outside this projection — a group with a stdlib-module
-selector, a `cover keys` without `in LO..=HI` or over non-integer keys, a
+selector (but as a `forbid flows` law's sinks, which the claim states by
+the modules' paths), a `cover keys` without `in LO..=HI` or over non-integer keys, a
 subscription with a filter the model does not resolve, an `effects(…)`
 destination whose walk enters a stdlib interior or a locus build (the
 judgment tests those interior vertices for the class; the reachability
 projection states user functions only, so such a walk is not stated
 whole — restating `forbid reaches` over the walked graph is the next
 step), the built-in `@budget` dimensions (`alloc_per_call`,
-`block_points`, `publish`, `stack_bytes`), and a `bound` whose group
-spans more than one main's world — is `not_emitted` with its reason. The emitter
+`block_points`, `publish`, `stack_bytes`), and a `bound` or a `forbid
+flows` an imported main's world owns (the projection states the closing
+program's walk and graphs whole) — is `not_emitted` with its reason. The emitter
 checks every certificate it writes as `check` will; a certified row the
 projection cannot certify (its edge set is wider than the judgment's)
 is likewise not emitted and names why, so a theorem is never written
@@ -1981,7 +2062,11 @@ a Unix socket path and members that listen nowhere) with its committed
 `listens.lean/`; `builds.hl` (GH #2224's two laws — a hosted fetch that
 reaches its reader through a callee and sets no credential, a vault named
 by one body — and a law over a standard-library type nothing builds) with
-its committed `builds.lean/`. `crates/hale-cli/tests/lean_verify.rs`
+its committed `builds.lean/`; `flows.hl` (GH #2226's two laws — a prompt
+kept off the stream, a credential kept out of log lines, the second's
+sinks a standard-library module — a tagger handed the model and never
+the prompt, and nothing of a credential on the stream) with its committed
+`flows.lean/`. `crates/hale-cli/tests/lean_verify.rs`
 emits the packages, holds the committed ones to a fresh emission,
 refuses a hand edit through both gates, holds the broken variant to its
 refusal at the `isolated` claim's line with no theorem for it, and —
@@ -2690,8 +2775,15 @@ and not the facts to recompute it.
 > it, the only operations on it are classified, and the domain's
 > claims constrain who may reach those operations and how often.
 
-This is **not** information flow and **not** noninterference. Two
-residual assumptions, both deliberate:
+This is confinement, and **not** noninterference. Explicit information
+flow is a claim of its own: `forbid flows(Credential, args(std::log::*))`
+(F.69, GH #2226, § Claims) holds when no value data-dependent on a
+credential — assignment, field read, string building, a call's return of a
+dependent argument — is passed to a logger, and fails closed on a value
+kept in locus state or published on the bus. What stays out of scope is
+the stronger property: control dependence and timing, which only a
+comparison of executions sees. Two residual assumptions, both
+deliberate:
 
 1. **The sealed locus's own body is trusted.** Sealing stops others
    reading the field; it does not stop the owner returning it. Keep
@@ -2701,8 +2793,9 @@ residual assumptions, both deliberate:
    frontier, not a proof — the same trust every effect claim rests on.
 
 Deliberately out of scope, each a separate and stronger theorem:
-derivation tracking (nothing derived from the key influences a public
-output), control dependence (a constant-time compare still lets the
+derivation tracking through a sealed locus's own operations (the MAC
+`sign` returns is derived from the key and is a value of no
+`Credential`), control dependence (a constant-time compare still lets the
 *verdict* be published), resource uniqueness (nonce counters, DRBG
 state), and zeroization.
 

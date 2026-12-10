@@ -280,6 +280,10 @@ pub struct ImportedWorld {
     pub alias: String,
     /// The functions outside its world, sorted.
     pub outside: Vec<FunctionId>,
+    /// The locus declarations outside its world, sorted (F.69, GH #2226:
+    /// a host locus's own roots — a param's default — are no part of an
+    /// imported main's world, functions or not).
+    pub outside_loci: Vec<crate::ids::LocusDeclId>,
 }
 
 impl Analyses {
