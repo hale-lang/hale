@@ -706,8 +706,10 @@ The remaining verbs (#382 phases 2–5):
   type never declared, a field the type does not declare (a record type's
   field, a locus's param), or a sink group never declared is `invalid`. A
   law an imported main owns is judged in its own world (GH #2255): sources
-  in a function outside it are not read, and a call into one is not
-  followed. The topology artifact's unhashed `flows` section (schema 1.25)
+  in a function outside it (or a root of a locus whose functions are) are
+  not read, no call into one is followed, and the summaries are the
+  world's own — a host's implementation of an imported interface never
+  makes an imported function return what it is handed. The topology artifact's unhashed `flows` section (schema 1.25)
   states the graphs for a program that has a `forbid flows` law, and the
   generated Lean package re-checks the law over them with a summary
   certificate (§ Claims as theorems, `forbidFlows`).
