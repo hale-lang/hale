@@ -5,7 +5,7 @@
   "shape_hash": "4e4f0311a7d01750",
   "law_digest": "56f2252cb12fd464",
   "program": "pilot.hl",
-  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.41.0", "inputs_digest": "bfdaac5e732793f1"},
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.42.0", "inputs_digest": "bfdaac5e732793f1"},
   "atoms": ["alloc", "publish"],
   "types": ["Archive", "Auditor", "Gateway", "Ledger", "Note", "Order", "Receipt", "Shard", "Shop", "Treasury"],
   "fields": ["amount", "archive", "auditor", "balance", "checks", "gw", "handled", "kept", "ledger", "placed", "shard", "total", "vault"],

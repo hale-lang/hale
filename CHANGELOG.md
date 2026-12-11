@@ -8,6 +8,129 @@ behavior.
 
 ## Unreleased
 
+## v0.42.0 — claims as theorems end to end, and a request's body as bytes (2026-12-11)
+
+The release that finishes RFC #2332: a claim's verdict is now a theorem
+the Lean kernel checks, end to end. LN3 gave the claim vocabulary its
+remaining forms (set differences and inline sets as groups, `forbid
+flows` with its sinks, cover keys, the stdlib's own groups); LN4 added the
+temporal tier over a transition system that `transitions` and
+`runs_under` now produce (`require always` with an `invariant`, `require
+before`, `forbid concurrent`, `require eventually … under fair(G)
+decreases V`, `require conserves`); LN5 proves the pipeline, with `hale
+verify --lean-derive` re-deriving every relation a claim consumes from the
+lower rows and an operational semantics of the locus graph whose
+abstraction theorem is what a `forbid reaches` verdict means. The Rust
+and Lean sides are compared nightly over the corpus and over generated
+programs.
+
+Beside it, the toolchain's own friction pass: `std::http::Request` carries
+its body as bytes, so a multipart upload reaches a Rest fallback whole;
+`SpawnOptions.stdin` feeds a child's standard input; `std::regex` reads an
+escape as the escaped byte and knows `\d`, `\w`, `\s` (the one breaking
+change a program may feel); `hale api import` composes `allOf` schemas into
+one record; `mktemp` answers an absolute path; a hashmap insert's advisory
+says what grows. The habitat hands its services their host's facts, speaks
+TLS to its own Forgejo, and its project head answers the discovery route
+without a session, so a leg can sign in.
+
+### Breaking
+
+- The habitat head's `GET /organisms/<name>/face` used to ignore its query. A `key=` query is now the graft's key: one that is malformed, names no graft, or names a graft not called `<name>` answers 404 `organism_unknown` (or `face_signin_unavailable` for a face the habitat cannot read the token of), where the name alone used to resolve. No link the toolchain makes carried `key=` before. The route also percent-decodes its `<name>` segment now: a graft whose name holds a literal `%XX` is reached by its encoded spelling (`%25XX`), not the raw one. To migrate, drop the query to resolve by name, encode the name with `std::url::encode`, or use the link `Commands::uis` lists (`hand_in`).
+- A difference whose name is declared twice (as two differences, or a difference and a plain group) is refused at the second declaration, and laws over it are not judged; it used to take one of the definitions silently. Give each group its own name.
+- A difference based on a group that is refused (a duplicate, an empty or unresolved one), or excluding such a group, is refused too. Fix that group.
+- An excluded locus now removes its methods from the difference; a law that relied on a method of an excluded locus staying in the group no longer sees it. Exclude the method's functions explicitly instead of the locus, or keep the locus.
+- The topology artifact schema is 1.22: a `law.groups` row now carries `fns`, which a 1.21 reader refuses as an unknown field and a 1.22 reader requires. `hale topology graph`, `hale model diff` and `hale fleet` from this release refuse a 1.21 artifact; re-dump it with `hale check --dump-topology`. The DNA organization reader accepts 1.20, 1.21 and 1.22.
+- A regex pattern that relied on the old reading, an escape matching a literal backslash, now matches the escaped byte; write `\\` for a backslash.
+
+### Added
+- A claim group may be declared as a set difference: `group server_path = program except { cli_commands, main };` or `group auditors = listeners except { Ledger };` (F.69, GH #2223). The base is the built-in `program` or a declared group; each exclusion is a declaration or a declared group whose members are all subtracted. The result stands wherever a group operand goes. An exclusion the base lacks is an error, never a no-op; a difference leaving nothing is the vacuity error unless `may_be_empty`; a difference of a difference, `{ … } except { … }`, a stdlib module on either side and a `role` exclusion are refused. `except` is a contextual keyword, recognized only after a group declaration's base.
+- The generated Lean package (`hale verify --lean`, schema 4) states each difference as a `groupDefs` row and proves `groups_defined : groupDefsOk model = true` — the stated members are the base's less the exclusions — before any claim over the group. A fourth pilot, `tests/lean/pilot/sets.hl`, covers GH #2223's law.
+
+### DNA
+- An organism's face that the habitat keeps (a grafted sapling's `face-<key>`) can now be reached from the habitat. Before, the habitat face's UIs table linked its bare address, which landed on the face's launch-token gate. Its launch token was reachable only by reading the container's state by hand (GH #2337).
+  - The home screen now links the face through the habitat head's hand-in, `/organisms/<name>/face?key=<key>`. The key names the graft, so a checkout and a sapling grafted under one name are never taken for each other. A browser signed in to the habitat lands on the organism's face signed in. Its sign-in column reads `the habitat's sign-in`.
+  - `Commands::uis` carries the hand-in path as `hand_in` on such a face's entry.
+  - The head's `/organisms/<name>/face` accepts `?key=<key>`, resolving that graft only while it is named `<name>`. Any other query is still ignored.
+  - The route percent-decodes its `<name>` segment once, so a sapling named `shop+floor` is reached by the `shop%2Bfloor` the link writes. A name that decodes to one holding a space, a control byte, a `/` or a `\`, or to `.` or `..`, is unknown (404). Any other is looked up, so a sapling named `-demo` is handed in too; the route used to refuse a leading `-`.
+  - A face the habitat does not keep (a directory grafted from a checkout) is still linked at its own address. Its sign-in column now says it signs in by the URL its own `hale dna head` prints.
+- `hale habitat status` lists each kept face under its organism: `face    face-<key> up (…) at <its face>/; through the habitat's sign-in: <habitat face>/organisms/<name>/face?key=<key>`, or `down` and what starts it. Through a habitat pointer (`up --host`), status lists the same link for each kept face. The organism's launch token is never printed.
+
+### Claims
+- A set-difference group (`group g = base except { … };`) imported with its application keeps that seed's base, exclusions and `program`, so an importer's same-named group no longer stands in for them, and an exclusion may name an imported declaration by its alias (`lib::noisy`).
+- Exclusions may overlap: each must name a member of the base, and their union is subtracted.
+- A role-bearing base keeps its handlers in the difference, and an excluded locus takes its own methods, role handlers included, in the check, the model and the Lean package alike.
+- A difference based on another difference, or on itself, is refused at its line instead of crashing the build.
+- A law judged `invalid` because law selection refused one of its groups now keeps that refusal as its row evidence in the topology artifact, so admission (`hale topology graph`, `hale fleet`) accepts it instead of refusing a bare `invalid`.
+- The topology artifact's `law.groups` rows carry `fns`, each group's members at the function grain as the judgment reads them, and `hale topology graph`'s claim view highlights exactly those, keeping a group operand apart from a locus of the same name.
+- `hale topology graph` admits the artifact of a program with a set-difference group (its base and `except` selectors), and of one whose groups use `program`, `alias::*`, `std::m::*` or `role R`, which it used to refuse as naming neither a locus nor a fn.
+
+### Fixed
+- An organization's governance pass no longer rescans the journal for every settled review: the pass indexes the journal's facts once (`dna::FactIndex`) and reads each request from the index, and the five seconds between passes are idle time, measured from a pass's end. A record of twenty thousand rows cost about thirteen seconds a pass and left the organization's thread no time to read its nerves (GH #2342).
+- The host keeps one relay mark per unanswered row, replacing the earlier one, so a record whose organization does not answer costs it a line per row, not a line per row per relay (about two gigabytes an hour before) (GH #2342).
+
+### Fixed
+- A grafted organism's body no longer follows its sapling's upstream: the habitat renders it with `HALE_DNA_GENOME_POLL=0`, and it changes revision through `hale habitat organism upgrade` alone. A body whose fast-forward was refused by the graft's own `hale.toml` edit restarted every poll, 258 times a day (GH #2343).
+- The genome poll restarts a node only after its checkout has moved to the forge's head; a head the fast-forward refuses is said once and not restarted for (GH #2343).
+
+### Habitat
+- A habitat on another machine (`hale habitat up --host <name>`) hands a grafted organism's services placed on its own machine that machine's name and address (`HALE_DNA_HOST_NAME`, `HALE_DNA_HOST_LISTEN`), as a project on an added `ssh` host is handed its host's, so what they publish there reaches the habitat's other hosts and is linked at the declared name. Voice's api can now run beside the habitat with its nodes on other hosts; before, `organism place voice node --host <other>` refused with "voice's `api` publishes no address another host reaches". A local habitat hands neither, as before.
+
+### Habitat
+- A grafted organism's services placed on the habitat's own machine, under a habitat on another machine, bind the address the habitat's own listeners bind (`HALE_DNA_HABITAT_LISTEN`, which `up --host` now hands the body as well): every interface on a macOS machine, whose docker cannot bind one of the machine's addresses, the host's address on Linux. The first apply after #2346 failed on macOS with "cannot assign requested address".
+
+### Added
+- A set difference may be written where a claim form takes a group (F.69, GH #2223): `forbid reaches(program except { cli_commands, main }, effects(stdio))`, `require subscribes(some listeners except { Audit }, topic Orders)`, and every other group operand. The parser declares the inline set as a group of the program — one per distinct spelling, under a name no source can write — and the operand names it, so it follows the declared form's rules, model rows and `groupDefs` theorem exactly. It is a group of the seed that wrote it: imported, two seeds' same-spelled sets are two groups and an application's `program except { … }` is its own program's. Diagnostics, law text and the model spell it as written (an imported one under its alias, `app::program except { quiet }`); an imported declared difference's selection diagnostics now name it `alias::name` instead of its mangled row name. The sets pilot (`tests/lean/pilot/sets.hl`) proves a fourth theorem over an inline difference.
+
+### Added
+- `require listens(all G, loopback)` (F.69, GH #2227): a claim over the address a program's listeners bind. Every listener a member of `G` builds — a `std::http::Server`, a `std::io::tcp::Listener` or `Acceptor`, a `std::io::udp::Reader` or `std::io::udp::bind`, the transport of an `api::serve` site — must bind a compile-time constant address on the loopback interface (`127.0.0.0/8`, `::1`, `localhost`, or a Unix socket path). A string literal, a `const` of one, or the standard library's default for a field left out is constant; a parameter, an argument or a call's result is not, and the claim is `uncertified` at the listener, saying why — a configurable bind address has to be stated in the law. A member that listens nowhere satisfies it, so `require listens(all program except { api, main }, loopback)` reads "only the api is exposed". The model states every listener as a `listens` row, the topology artifact in an unhashed `listens` section (schema 1.23), and the generated Lean package proves the family as `requireListens` (package schema 5). A fifth pilot, `tests/lean/pilot/listens.hl`.
+
+### Added
+- `forbid builds(G, T { f, … })` (F.69, GH #2224): a claim over what a body writes into a value. No construction site a body of `G` reaches — its own, a callee's through every call, a built locus's `params` defaults and hooks — sets a named field of `T`: a literal `T { f: … }` by the fields it writes explicitly (`T`'s own defaults are `T`'s, never the literal's), or a later assignment `x.f = …` through a receiver the walk can type as `T` (`self` and its fields, an annotated local or parameter, a local bound to a literal). The type is written as a literal's path is: the program's own, an imported seed's through its alias, or a standard-library path. Fail-closed: a call through a function value or on an untyped receiver, an assignment through a receiver the walk cannot type, a literal of a type it cannot resolve, and — for a standard-library `T` — a standard-library locus literal setting a named field (an interior whose defaults may hand the field on, as `std::http::SseReader` hands `bearer` to its `BodyReader`) leave the claim `uncertified` at the site, saying why; a violation names the builder, the type, the field and the path the walk took. The model states every construction site as a `builds` row, the topology artifact in an unhashed `builds` section (schema 1.24), and the generated Lean package proves the family as `forbidBuilds` over a closure certificate (package schema 6). A sixth pilot, `tests/lean/pilot/builds.hl`.
+
+### Added
+- `forbid flows(T.f, args(G))` and `forbid flows(T, args(G))` (F.69, GH #2226): explicit information flow of the mediation kind. No value data-dependent on the source — a read of `T`'s field `f`, or for a whole type any value that holds a `T` — is passed as an argument, or a method's receiver, to a member of `G`: a function of the group, or a call into a standard-library module it holds (`args(std::log::*)` names the module inline). Data dependence is explicit: an assignment or a `let`, a field read, an operator (string building, a formatted string), a literal's fields, a loop's element, a `match` arm's binding, a standard-library call's arguments and receiver, an `or` handler's `err`; across a call of the program the walk enters the callee through its parameters and comes back through the callee's summary (which parameters its return depends on), so a helper handed the model is clean even where the same helper is handed the prompt elsewhere. A whole value of the type handed to a sink, or formatted by a standard-library call, carries the field. A violation names the caller, the sink, the argument and the path through the functions (`` `Api::submit` passes a value of `Request.prompt` to `stream_publish` as argument 1 (from a read of `.prompt` in `header_of`: header_of → Api::submit) ``). Fail-closed: a value kept in locus state, written through a parameter, published on the bus, kept in a form, or handed to a call through a function value or on an untyped receiver, and a value the checker left untyped, leave the claim `uncertified` at the site, saying why. Control dependence and timing are out of scope, and there is no declassification. The model states each declaration's data-dependence graph (`flow_nodes`, `flow_calls`, `flow_edges`), the topology artifact in an unhashed `flows` section for a program with such a law (schema 1.25), and the generated Lean package proves the family as `forbidFlows` over a summary certificate (package schema 7). A seventh pilot, `tests/lean/pilot/flows.hl`.
+
+### Added
+- Principals: a program may declare on whose authority its loci run, `principal operator holds reviewer;`, and a locus names its own with `@runs_under(reviewer) locus Review { … }` (F.69 LN4, F.41's second phase). A locus that names none runs under its owner's; a root runs under the program's own principal, `program`, which holds every declared one. The check refuses a principal declared twice or named `program`, a `holds` or `@runs_under` naming an undeclared principal, a `holds` cycle, and a locus whose principal its owner does not hold. `principal`, `holds` and `runs_under` are contextual words.
+- The model's `transitions` and `runs_under` relations are produced (no longer reserved): one transition row per step a program can take — a birth, a `run`, a delivery, a teardown, `accept`/`release`, a failure handler, a served call, `fn main`, a message arriving on a bound topic — with the subjects it sends (`lo..=hi` times), the loci it builds and the fields it writes, a step the compiler cannot see through marked `unknown`; and one `runs_under` row per instance. The transition system they define (`Sys`: counters per subject, subscription and locus; a guard and an effect interval per step; births in the static tower's order) is what the temporal claims of RFC #2332 read. `HALE_MODEL_TRACE=1` reports its size and cost.
+- The generated Lean package's HaleCore defines the transition system (`HaleCore.Sys`; package schema 8). Packages written by an earlier compiler are refused by the gates; regenerate them with `hale verify --lean`.
+
+### Standard library
+- `std::regex`: an escape is the escaped byte (`\.` a dot, `\\` a backslash) and `\d`, `\w`, `\s` are the usual classes, with `\D`, `\W`, `\S` their complements, inside a class as outside one. The parser read an escape as a literal backslash and dropped the escaped byte (#2357).
+
+### Standard library
+- `std::io::fs::mktemp` answers an absolute path: a prefix with no directory still names a file under the current directory, resolved into the returned path, so a child run with another cwd and the parent agree (#2362).
+
+### Verification
+- `hale verify`'s finding for a hashmap insert in an unbounded context says what grows (a cell per key the map does not yet hold) and what does not (a replaced key's cell is retired), and names `@form(lru_cache, cap = N)` as the keyed capacity-bounded form; it no longer claims the insert accumulates in the fn's region (#2367).
+
+### Standard library
+- `std::process::SpawnOptions` gains `stdin: String`: `run_with` writes it to the child's standard input, fed alongside the output drain so a chatty child cannot deadlock the call, then closes it; `""` keeps `/dev/null`. `spawn_with` refuses a non-empty `stdin` (`kind: "invalid"`), since its `Child` carries the descriptor (#2364).
+
+### Verification
+- A claim's walk no longer fails closed on a quantity's `x.in(u)` or `x.split(u)`: the dialect's conversions are typed by the checker and lowered inline, so they are no call edge and no untyped receiver (#2361).
+
+### Tooling
+- `hale api import` maps an `allOf` of object schemas (each with properties, a `$ref` followed) to one record of all their properties, required where any member requires it, instead of `std::json::Value`; a member that is not such an object or two members giving one key two schemas stay a `std::json::Value` with the comment saying why (#2366).
+
+### DNA
+- The habitat's project-service head answers `GET /.well-known/hale-dna` before its OIDC session gate, as the plain head does and as spec/dna.md states, so `hale dna work login` and the leg verbs can authenticate against a habitat head under `dna.principal oidc`; before, the route answered 401 and login reported that the head served no OIDC.
+
+### Added
+- Safety claims over the transition system (F.69 LN4): `require always(P)` states that a linear fact over the system's counters (`published(topic T)`, `pending(topic T at G)`, `delivered(…)`, `sending(…)`, `born(G)`, `ran(G)`, `ended(G)`) holds in every reachable state; `require before(e₁, e₂)` that an event (`birth(G)`, `run(G)`, `deliver(topic T at G)`, `teardown(G)`, a send) never happens before another; `forbid concurrent(e₁, e₂)` that two steps never overlap. A claim the compiler cannot prove inductive by itself takes a hint, `invariant Q;`, which is checked, not trusted. A refusal names the step that breaks the claim or the invariant, and a run that gets there. The judgment is a Farkas certificate per step, re-checked in Lean (`HaleCore.Temporal`, package schema 9). `always`, `before`, `concurrent`, `invariant` and the counter and event names are contextual words.
+- The topology artifact (schema 1.26) carries the transition system (`sys`: counters, transitions, steps) for a program that declares a temporal claim, and its temporal laws; artifact clients admit both.
+
+### Standard library
+- `std::http::Request` gains `body_bytes: Bytes`, the body as received, every byte, filled by `http::Rest`'s fallback before the program's handler runs, so a `multipart/form-data` upload is read whole; `body` is unchanged, and `parse_request` and a hand-built `Request` leave `body_bytes` empty. The Rest listener reads a request as bytes, so a body holding a NUL byte now completes instead of timing out (#2356).
+
+### Added
+- Progress and conservation claims over the transition system (F.69 LN4): `require eventually(P) under fair(G) decreases V;` states that every run weakly fair to `G`'s steps reaches a state where `P` holds, proved through the ranking `V` (a linear expression over counts that no step raises and a step of `G` lowers wherever `P` fails); `require conserves(C) across G;` that every step of `G` leaves `C` where it was. Both take an optional `invariant Q;`. A wrong ranking is refused naming the step that raises it and by how much; a conservation step that moves the count is named with its move. A new count, `tokens(topic T [at G])`, is the messages of `T` in flight (pending, or begun and not yet sent). The judgment is re-checked in Lean (`HaleCore.Progress`, through `no_infinite_descent`; package schema 10). `eventually`, `under`, `fair`, `decreases`, `conserves`, `across` and `tokens` are contextual words.
+
+### Added
+- `hale verify --lean <dir> --lean-derive` states the lower rows a program's model is derived from — the call sites as the checker typed them, the send and subscription sites, the adapters a main binds, the publishes inside absorbed standard-library bodies, the subject and topic tables — and the generated package proves `derivation_checked`: the reachability graph's edges, the function publishes, the subscribers at each topic, the locus subjects and the routes it states are exactly what HaleCore derives from those rows, the bus graph's pattern-overlap rule included (F.69, RFC #2332 LN5; package schema 11). A call through an interface, and a call into or out of a standard-library body, is carried from the compiler and counted in the manifest rather than re-derived. Off by default; `--lean-derive-budget <n|none>` (default 4096 rows) skips it over budget and the manifest says so. A `derivation_checked` the kernel refuses is reported by `--check-lean` as a soundness bug in the derivation or the projection.
+- `scripts/lean-corpus.sh` (the nightly `lean-corpus` workflow) emits every package with the derivation (`LEAN_CORPUS_DERIVE=0` turns it off), and the workflow runs the new Rust/Lean differential in full: `crates/hale-cli/tests/lean_differential.rs` generates random locus graphs with random claims and holds the generator's own oracle, the compiler's verdict and the kernel to one answer per claim (a sample runs in CI's `lean` job; `HALE_MATRIX=full` runs 96 cells).
+
 ## v0.41.0 — the habitat speaks TLS, and claims become theorems (2026-12-07)
 
 This release puts the habitat's databases, broker, forge, face, head and sign-in on TLS 1.3 under a certificate authority of its own, offering the hybrid post-quantum group first. It also makes a program's claims theorems that Lean 4 checks.
