@@ -423,7 +423,7 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
 
 /// The targets whose verdicts, fns invoked unboundedly or advisory sites
 /// move, each pinned in `verdict_changes`.
-const VERDICT_TARGETS: [&str; 22] = [
+const VERDICT_TARGETS: [&str; 23] = [
     "crates/hale-codegen/tests/fixtures/examples/69-http-router",
     "crates/hale-codegen/tests/fixtures/examples/92-build-an-api",
     "dna/api",
@@ -444,6 +444,7 @@ const VERDICT_TARGETS: [&str; 22] = [
     "tests/hale/http_stream_test.hl",
     "tests/hale/rest_fallback_nested_test.hl",
     "tests/hale/rest_fallback_self_test.hl",
+    "tests/hale/rest_fallback_body_copies_test.hl",
     "tests/hale/rest_fallback_test.hl",
     "tests/hale/router_middleware_test.hl",
 ];
@@ -3559,6 +3560,25 @@ fn verdict_changes() {
             "Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly",
             "Front::handle StructLit(\"std::http::Response\") #2 InvokedUnboundedly",
             "Front::handle StructLit(\"std::http::Response\") #3 InvokedUnboundedly",
+        ],
+    );
+    // the fallback once more, over one large upload (GH #2391)
+    pinned(
+        "tests/hale/rest_fallback_body_copies_test.hl",
+        2,
+        &[
+            "Front::handle",
+            "Tokens::principal",
+            "Tokens::refused",
+        ],
+        &[
+            // the handler answers with the body's length and the resident size
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 2),
+            ("once-per-invocation -> per-iteration-reclaim", 1),
+        ],
+        &[
+            "Front::handle StringConcat #1 InvokedUnboundedly",
+            "Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly",
         ],
     );
     // GH #2216: a call on a literal of an imported seed's locus

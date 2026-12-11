@@ -824,6 +824,7 @@ const PINNED: &[&str] = &[
     "tests/hale/or_substitute_interface_test.hl: 0 go, 0 appear; dump 0 tags, 1 reclaim, 0 verdicts",
     "tests/hale/process_stdin_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 1 verdicts",
     "tests/hale/queued_self_cycle_test.hl: 0 go, 0 appear; dump 1 tags, 14 reclaim, 0 verdicts",
+    "tests/hale/rest_fallback_body_copies_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/rest_fallback_nested_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/rest_fallback_self_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/rest_fallback_test.hl: 0 go, 0 appear; dump 4 tags, 7 reclaim, 0 verdicts",
