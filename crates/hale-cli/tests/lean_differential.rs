@@ -153,18 +153,24 @@ fn generate(seed: u64) -> Program {
         // topic it subscribes, which the check refuses as a re-entrant
         // synchronous cycle (a handler publishing onto itself).
         let s = r.below(loci);
+        let p = (s + 1 + r.below(loci - 1)) % loci;
         subscribes[s].insert(t);
+        publishes[p].insert(t);
         for l in 0..loci {
-            if l != s && r.chance(1, 4) {
+            if l != s && l != p && r.chance(1, 4) {
                 subscribes[l].insert(t);
             }
         }
-        let p = (s + 1 + r.below(loci - 1)) % loci;
-        publishes[p].insert(t);
         for l in 0..loci {
             if !subscribes[l].contains(&t) && r.chance(1, 4) {
                 publishes[l].insert(t);
             }
+        }
+        for l in 0..loci {
+            assert!(
+                !(publishes[l].contains(&t) && subscribes[l].contains(&t)),
+                "seed {seed}: L{l} both publishes and subscribes T{t}, a re-entrant cycle the check refuses"
+            );
         }
     }
     let mut bodies: BTreeMap<(usize, String), Vec<Act>> = BTreeMap::new();
@@ -371,6 +377,7 @@ fn generated_programs_agree_with_the_compiler_and_the_kernel() {
             "cell {seed}: the compiler did not emit a package (exit {code}); a generated program must typecheck and have no hole:\n{out}\n{err}\n--- program ---\n{text}"
         );
         assert!(!err.contains("cannot be certified"), "cell {seed}: a generated program must leave no hole:\n{err}\n--- program ---\n{text}");
+        assert!(!err.contains("re-entrant synchronous bus cycle"), "cell {seed}: a generated program must not publish onto its own subscription:\n{err}\n--- program ---\n{text}");
         let m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(pkg.join("MANIFEST.json")).unwrap()).unwrap();
         assert_eq!(m["derivation"]["theorem"], "derivation_checked", "cell {seed}: {}", m["derivation"]);
         assert_eq!(
@@ -451,4 +458,24 @@ fn the_oracle_reads_a_known_graph() {
     assert!(p.oracle(&Claim::CountPublishers { topic: 0, n: 1 }));
     assert!(!p.oracle(&Claim::CountSubscribers { topic: 0, n: 2 }));
     assert!(p.render().contains("forbid") == false);
+}
+
+/// No generated locus publishes a topic it subscribes, over every seed the
+/// full matrix takes: the check refuses such a program as a re-entrant
+/// cycle, and a cell the compiler refuses holds nothing to a verdict.
+#[test]
+fn no_generated_locus_publishes_its_own_subscription() {
+    for seed in 0..96u64 {
+        let p = generate(seed);
+        for l in 0..p.loci {
+            for t in 0..p.topics {
+                assert!(!(p.publishes[l].contains(&t) && p.subscribes[l].contains(&t)), "seed {seed}: L{l} publishes and subscribes T{t}");
+            }
+        }
+        for (l, acts) in p.bodies.iter().flat_map(|((l, _), acts)| acts.iter().map(move |a| (*l, a))) {
+            if let Act::Publish(t) = acts {
+                assert!(!p.subscribes[l].contains(t), "seed {seed}: L{l} publishes T{t} from a body while subscribing it");
+            }
+        }
+    }
 }

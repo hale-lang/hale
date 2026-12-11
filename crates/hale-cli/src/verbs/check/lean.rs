@@ -3544,6 +3544,14 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
 /// build directory) is left alone.
 pub(crate) fn write(em: &Emission, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {}", dir.display(), e))?;
+    // A file an earlier emission wrote that this one does not (the
+    // derivation switched off, or over its budget) is removed: the
+    // directory is the emission, and both gates refuse a file the manifest
+    // does not name.
+    for stale in on_disk(dir).keys().filter(|p| !em.files.contains_key(*p)) {
+        let full = dir.join(stale);
+        std::fs::remove_file(&full).map_err(|e| format!("could not remove the stale generated file {}: {}", full.display(), e))?;
+    }
     for (path, text) in &em.files {
         let full = dir.join(path);
         if let Some(parent) = full.parent() {

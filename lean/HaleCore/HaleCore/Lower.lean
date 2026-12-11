@@ -34,33 +34,56 @@ structure Pattern where
 deriving DecidableEq, Repr
 
 /-- A concrete subject lies under a pattern (`hale_model::wildcard_match`):
-under `root.**` when the root's segments are a prefix of its own (the root
-itself included), under a literal when equal. -/
+under `**` always; under `root.**` when it is the root itself, or its text
+begins `root.` with at least one character after — in segments, the root's
+are a prefix of its own and what follows is not the lone empty segment a
+trailing dot leaves (`"log."` is `["log", ""]`, and lies under no
+`log.**`); under a literal when equal. -/
 def Pattern.matches (p : Pattern) (s : List String) : Bool :=
-  if p.rest then p.segs.isPrefixOf s else p.segs == s
+  if p.rest then
+    p.segs.isEmpty || (p.segs.isPrefixOf s && s.drop p.segs.length != [""])
+  else p.segs == s
 
 /-- Some subject lies under both patterns (`hale_model::subjects_can_overlap`):
 two `**` patterns when one root is a prefix of the other on a segment
-boundary, a `**` pattern and a literal when the literal lies under it, two
-literals when equal. -/
+boundary (an empty root covers everything), a `**` pattern and a literal
+when the literal lies under it, two literals when equal. -/
 def Pattern.overlaps (p q : Pattern) : Bool :=
   match p.rest, q.rest with
   | true, true => p.segs.isPrefixOf q.segs || q.segs.isPrefixOf p.segs
-  | true, false => p.segs.isPrefixOf q.segs
-  | false, true => q.segs.isPrefixOf p.segs
+  | true, false => p.matches q.segs
+  | false, true => q.matches p.segs
   | false, false => p.segs == q.segs
+
+example : Pattern.matches ⟨["log"], true, true⟩ ["log", ""] = false := by decide
+example : Pattern.matches ⟨["log"], true, true⟩ ["log"] = true := by decide
+example : Pattern.matches ⟨["log"], true, true⟩ ["log", "", "x"] = true := by decide
+example : Pattern.matches ⟨[], true, true⟩ [""] = true := by decide
 
 /-- Two patterns a subject lies under overlap: a publish the runtime hands a
 subscription is a hop the derivation states. -/
 theorem Pattern.overlaps_of_matches {p q : Pattern} {s : List String}
     (hp : p.matches s = true) (hq : q.matches s = true) : p.overlaps q = true := by
-  unfold Pattern.matches at hp hq
   unfold Pattern.overlaps
-  cases hpr : p.rest <;> cases hqr : q.rest <;> simp [hpr, hqr] at hp hq ⊢
-  · rw [hp, hq]
-  · subst hp; exact hq
-  · subst hq; exact hp
-  · exact List.prefix_or_prefix_of_prefix hp hq
+  cases hpr : p.rest <;> cases hqr : q.rest <;> simp only
+  · unfold Pattern.matches at hp hq
+    simp only [hpr, hqr, Bool.false_eq_true, ite_false] at hp hq
+    rw [eq_of_beq hp, eq_of_beq hq]; simp
+  · unfold Pattern.matches at hp
+    simp only [hpr, Bool.false_eq_true, ite_false] at hp
+    rw [eq_of_beq hp]; exact hq
+  · unfold Pattern.matches at hq
+    simp only [hqr, Bool.false_eq_true, ite_false] at hq
+    rw [eq_of_beq hq]; exact hp
+  · unfold Pattern.matches at hp hq
+    simp only [hpr, hqr, ite_true, Bool.or_eq_true, Bool.and_eq_true] at hp hq
+    rcases hp with hp | ⟨hp, _⟩
+    · simp [List.isEmpty_iff.mp hp]
+    rcases hq with hq | ⟨hq, _⟩
+    · simp [List.isEmpty_iff.mp hq]
+    rw [List.isPrefixOf_iff_prefix] at hp hq
+    rw [Bool.or_eq_true, List.isPrefixOf_iff_prefix, List.isPrefixOf_iff_prefix]
+    exact List.prefix_or_prefix_of_prefix hp hq
 
 /-- A call site as the checker typed it (F.69, LN5: a `flow_calls` row whose
 owner and callee are functions of the program): a call through an

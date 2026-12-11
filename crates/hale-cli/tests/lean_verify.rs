@@ -1280,3 +1280,93 @@ fn lean_checks_the_derivation_and_refuses_a_forged_lower_row() {
     assert!(err.contains("the derivation check failed"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// F.69 (LN5): a wire whose text ends in a dot (`"log."`) lies under no
+/// `log.**` — `wildcard_match` wants a character after the dot — and the
+/// derivation reads it the same way, so the kernel accepts the package
+/// (codex review of #2384: the segment-prefix reading derived a hop Rust
+/// excludes, and `derivation_checked` refused).
+#[test]
+fn a_trailing_dot_wire_lies_under_no_wildcard_in_lean_either() {
+    let dir = scratch("trailing_dot");
+    let src = program(
+        &dir,
+        "dot.hl",
+        r#"
+type Line { n: Int = 0; }
+topic Dotted { payload: Line; subject: "log."; }
+locus Writer {
+    params { n: Int = 0; }
+    bus { publish Dotted; }
+    fn write() { Dotted <- Line { }; }
+}
+locus Exact {
+    params { n: Int = 0; }
+    bus { subscribe Dotted as on_line; }
+    fn on_line(l: Line) { self.n = self.n + 1; }
+}
+locus Wide {
+    params { n: Int = 0; }
+    bus { subscribe "log.**" as on_any of type Line; }
+    fn on_any(l: Line) { self.n = self.n + 1; }
+}
+main locus App {
+    params { w: Writer = Writer { }; e: Exact = Exact { }; a: Wide = Wide { }; }
+    claims { one: count publishers(topic Dotted) == 1; }
+    run() { self.w.write(); }
+}
+fn main() { App { }; }
+"#,
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--lean", pkg.to_str().unwrap(), "--lean-derive"], &dir);
+    assert!(out.contains("wrote the Lean package"), "{code}\n{out}\n{err}");
+    let m = manifest(&pkg);
+    assert_eq!(m["derivation"]["mismatches"].as_array().unwrap().len(), 0, "{}", m["derivation"]);
+    let lower = std::fs::read_to_string(pkg.join("Lower.lean")).unwrap();
+    assert!(lower.contains("⟨[\"log\", \"\"], false, false⟩"), "the trailing dot is an empty segment: {lower}");
+    // The stated edges hold a hop to the exact subscriber and none to the
+    // wildcard one.
+    let edges = &lower[lower.find("def edgesAll_0").expect("the edge table")..];
+    assert!(edges.contains("on_line"), "{edges}");
+    assert!(!edges.contains("on_any"), "a hop to the wildcard subscriber must not be stated: {edges}");
+    let Some(_) = lake() else {
+        eprintln!("skipped: `lake` is not installed");
+        return;
+    };
+    let (_, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+    assert!(out.contains("and the derivation of its relations"), "the kernel must agree with Rust on the trailing dot:\n{out}\n{err}");
+    assert!(!err.contains("soundness bug"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F.69 (LN5): re-emitting into a directory removes the files the new
+/// emission does not write, so a package whose derivation was switched off
+/// (or fell over budget) passes both gates (codex review of #2384).
+#[test]
+fn re_emitting_without_the_derivation_removes_its_modules() {
+    let dir = scratch("reemit");
+    let pkg = dir.join("pkg");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap(), "--lean-derive"], &pilot());
+    assert_eq!(code, 0, "{err}");
+    assert!(pkg.join("Lower.lean").exists() && pkg.join("Derivation.lean").exists());
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{err}");
+    assert!(!pkg.join("Lower.lean").exists(), "a stale Lower.lean was left behind");
+    assert!(!pkg.join("Derivation.lean").exists(), "a stale Derivation.lean was left behind");
+    let (code, out, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "the re-emitted package must be a fresh emission:\n{out}\n{err}");
+    // Over budget, the same.
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap(), "--lean-derive"], &pilot());
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap(), "--lean-derive", "--lean-derive-budget", "1"], &pilot());
+    assert_eq!(code, 0, "{err}");
+    assert!(!pkg.join("Lower.lean").exists());
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap(), "--lean-derive", "--lean-derive-budget", "1"], &pilot());
+    assert_eq!(code, 0, "{err}");
+    if lake().is_some() {
+        let (code, out, err) = run(&["verify", "pilot.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "{out}\n{err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
