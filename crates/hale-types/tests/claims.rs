@@ -3218,6 +3218,22 @@ fn the_temporal_forms_parse_and_refuse_with_what_they_expect() {
     assert!(parse("x: forbid concurrent(run(client));").contains("the second event of `forbid concurrent(e₁, e₂)`"));
 }
 
+/// Review: a number past the checker's range is refused before any
+/// verdict, never wrapped (`9223372036854775807 <= -2` normalized past
+/// `i64` used to read as true in a release build and panic in a debug one).
+#[test]
+fn a_number_past_the_checker_s_range_is_refused() {
+    let ds = diags(&protocol("", "huge: require always(9223372036854775807 <= -2);"));
+    assert!(ds.iter().any(|d| d.contains("claim `huge` is uncertified: `9223372036854775807` is past the checker's range")), "{ds:#?}");
+    let ds = diags(&protocol("", "small: require always(7 <= -2);"));
+    assert!(ds.iter().any(|d| d.contains("claim `small` is violated")), "{ds:#?}");
+    let ds = diags(&protocol(
+        "",
+        "hinted: require always(published(topic Replies) >= 0) invariant published(topic Replies) >= -9223372036854775807;",
+    ));
+    assert!(ds.iter().any(|d| d.contains("is past the checker's range")), "{ds:#?}");
+}
+
 /// A subscription that takes a topic through a pattern taking other
 /// subjects too mixes them in one counter: a count over the topic cannot be
 /// stated, and the claim says so rather than counting what it cannot.
@@ -3231,4 +3247,12 @@ fn a_count_a_wildcard_subscription_mixes_is_refused() {
         ds.iter().any(|d| d.contains("claim `mixed` is uncertified: `delivered(topic Requests)` cannot be counted: `Tap::on_any` takes it through the pattern `rr.**`")),
         "{ds:#?}"
     );
+    // Review: under `at G`, only `G`'s subscriptions are read — the tap
+    // outside `server` mixes nothing the count reads.
+    let scoped = src.replace(
+        "mixed: require always(delivered(topic Requests) <= published(topic Requests));",
+        "scoped: require always(delivered(topic Requests at server) >= 0);",
+    );
+    let ds = diags(&scoped);
+    assert!(ds.is_empty(), "{ds:#?}");
 }

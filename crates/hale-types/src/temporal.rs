@@ -45,10 +45,10 @@ use crate::sys::{self, Lin, Sys, Var};
 use crate::verdict::Verdict;
 
 /// A count's counters: (counter, coefficient 1) each.
-pub fn count_vars(m: &ApplicationModel, sys: &Sys, c: &TCountIr) -> Vec<usize> {
-    let e = &m.entities;
+/// The loci of a count's `at G`, or `None` for every locus.
+fn group_loci(m: &ApplicationModel, c: &TCountIr) -> Option<BTreeSet<LocusDeclId>> {
     let r = &m.relations;
-    let loci: Option<BTreeSet<LocusDeclId>> = c.group.as_ref().and_then(|g| g.group).map(|g| {
+    c.group.as_ref().and_then(|g| g.group).map(|g| {
         r.group_members
             .iter()
             .filter(|x| x.group == g)
@@ -58,7 +58,13 @@ pub fn count_vars(m: &ApplicationModel, sys: &Sys, c: &TCountIr) -> Vec<usize> {
                 _ => None,
             })
             .collect()
-    });
+    })
+}
+
+pub fn count_vars(m: &ApplicationModel, sys: &Sys, c: &TCountIr) -> Vec<usize> {
+    let e = &m.entities;
+    let r = &m.relations;
+    let loci = group_loci(m, c);
     let subject = c.topic.as_ref().and_then(|t| t.topic).map(|t| e.topics[t.index()].subject);
     let locus_of = |f: hale_model::FunctionId| r.member_of.iter().find(|mo| mo.function == f).map(|mo| mo.locus);
     let mut out = Vec::new();
@@ -123,7 +129,10 @@ pub fn count_problem(m: &ApplicationModel, c: &TCountIr) -> Option<String> {
     let r = &m.relations;
     let subject = c.topic.as_ref().and_then(|t| t.topic).map(|t| e.topics[t.index()].subject)?;
     let text = &e.subjects[subject.index()].pattern;
-    r.subscribes.iter().find_map(|sub| {
+    // Only the subscriptions the count reads: of `G`'s loci under `at G`.
+    let loci = group_loci(m, c);
+    let locus_of = |f: hale_model::FunctionId| r.member_of.iter().find(|mo| mo.function == f).map(|mo| mo.locus);
+    r.subscribes.iter().filter(|sub| loci.as_ref().is_none_or(|ls| locus_of(sub.handler).is_some_and(|l| ls.contains(&l)))).find_map(|sub| {
         let pat = &e.subjects[sub.subject.index()].pattern;
         (sub.subject != subject && hale_model::wildcard_match(pat, text)).then(|| {
             format!(
@@ -133,6 +142,29 @@ pub fn count_problem(m: &ApplicationModel, c: &TCountIr) -> Option<String> {
                 pat
             )
         })
+    })
+}
+
+/// The largest constant or coefficient a claim may write: past it, the
+/// checker's 64-bit arithmetic could not represent what it derives (a
+/// difference, a shift by a step's move), and it would check a different
+/// inequality than the one written.
+pub const RANGE: i64 = 1 << 31;
+
+/// Why the claim's numbers are out of the checker's range, when one is.
+pub fn range_problem(form: &TemporalIr, invariant: &Option<Vec<TAtomIr>>) -> Option<String> {
+    let mut atoms: Vec<&TAtomIr> = Vec::new();
+    if let TemporalIr::Always(p) = form {
+        atoms.extend(p);
+    }
+    if let Some(q) = invariant {
+        atoms.extend(q);
+    }
+    atoms.iter().flat_map(|a| [&a.lhs, &a.rhs]).find_map(|l| {
+        std::iter::once(l.konst)
+            .chain(l.terms.iter().map(|(k, _)| *k))
+            .find(|n| n.unsigned_abs() > RANGE as u64)
+            .map(|n| format!("`{n}` is past the checker's range: a constant or coefficient is at most 2³¹ in size"))
     })
 }
 
@@ -169,12 +201,13 @@ pub fn pred_facts(m: &ApplicationModel, sys: &Sys, p: &[TAtomIr]) -> Vec<(Lin, u
 /// `l` shifted by the least step `i` moves it, or `None` when that is
 /// unbounded below.
 pub fn shift(sys: &Sys, i: usize, l: &Lin) -> Option<Lin> {
+    // Past 64 bits, read as unbounded: refused, never wrapped.
     let mut d: i64 = 0;
     for (v, c) in &l.terms {
         let (lo, hi) = sys.effect(i, *v);
-        d += if *c >= 0 { c * lo } else { c * hi? };
+        d = d.checked_add(if *c >= 0 { c.checked_mul(lo)? } else { c.checked_mul(hi?)? })?;
     }
-    Some(Lin { terms: l.terms.clone(), konst: l.konst + d })
+    Some(Lin { terms: l.terms.clone(), konst: l.konst.checked_add(d)? })
 }
 
 /// Why an invariant is not inductive, when it is not.
@@ -273,6 +306,9 @@ pub enum Outcome {
 
 /// Judge one law over `sys` (see the module doc).
 pub fn prove(m: &ApplicationModel, sys: &Sys, form: &TemporalIr, invariant: &Option<Vec<TAtomIr>>) -> Outcome {
+    if let Some(reason) = range_problem(form, invariant) {
+        return Outcome::Unproved { reason, step: None, run: Vec::new() };
+    }
     let zero = vec![0i64; sys.vars.len()];
     // The claim's own facts.
     let claim_facts: Vec<(Lin, usize)> = match form {
