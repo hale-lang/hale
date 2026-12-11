@@ -14360,6 +14360,12 @@ static void lotus_coro_payload_dispose(lotus_coro_t *c) {
  * stack (a bounded[Row; 4096] frame copy did: the heap it corrupted came
  * back as a segfault on the next request on Linux, and as nothing at all
  * on macOS). The pool keeps mappings as it kept malloc'd stacks. */
+#ifdef __wasm__
+/* wasi-libc has no mprotect (and no coroutines run here): a plain
+ * allocation, as before. */
+static void *lotus_coro_stack_map(void) { return malloc(LOTUS_CORO_STACK_BYTES); }
+static void lotus_coro_stack_unmap(void *stack) { free(stack); }
+#else
 static size_t lotus_coro_guard_bytes(void) {
     long page = sysconf(_SC_PAGESIZE);
     return page > 0 ? (size_t)page : 4096;
@@ -14380,6 +14386,7 @@ static void lotus_coro_stack_unmap(void *stack) {
     size_t guard = lotus_coro_guard_bytes();
     munmap((char *)stack - guard, guard + LOTUS_CORO_STACK_BYTES);
 }
+#endif
 static void lotus_coro_free(lotus_coro_t *c) {
     if (!c) return;
     /* An abandoned run ends its hold here (decision line 19), and so

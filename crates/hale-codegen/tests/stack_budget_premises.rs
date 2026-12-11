@@ -301,6 +301,36 @@ fn the_detector_recognises_a_stack_buffer() {
     );
 }
 
+/// `Store.renew` over a `bounded[Row; cap]` place: a walk of the list it
+/// owns and an assignment of the new list to the field, the shape of a
+/// data plane's row renewal.
+fn bounded_program(cap: usize) -> String {
+    format!(
+        "type Row {{ id: String = \"\"; key: String = \"\"; present: Bool = false; }}\n\
+         type Held {{ rows: bounded[Row; {cap}]; }}\n\
+         locus Store {{\n\
+             params {{ rows: Held = Held {{ }}; }}\n\
+             @bounded_by(self.rows)\n\
+             fn renew(row: Row) -> Row {{\n\
+                 let mut next = Held {{ }};\n\
+                 let mut out = Row {{ }};\n\
+                 for held in self.rows.rows {{\n\
+                     if held.key == row.key {{ out = held; }}\n\
+                     next.rows.push(held) or discard;\n\
+                 }}\n\
+                 if !out.present {{ out = row; out.present = true; next.rows.push(out) or discard; }}\n\
+                 self.rows = next;\n\
+                 return out;\n\
+             }}\n\
+         }}\n\
+         main locus App {{\n\
+             params {{ store: Store = Store {{ }}; }}\n\
+             run() {{ let r = self.store.renew(Row {{ id: \"r\", key: \"k\" }}); println(r.id); }}\n\
+         }}\n\
+         fn main() {{ App {{ }}; }}"
+    )
+}
+
 /// GH #2395: the frame copies the compiler makes of a `bounded` list (the
 /// walk of an owned place's list, the old list on a locus place's
 /// assignment) take the arena past the same cap. `bounded[Row; 4096]` of
@@ -308,31 +338,7 @@ fn the_detector_recognises_a_stack_buffer() {
 /// overran a 64 KiB coroutine stack into the heap.
 #[test]
 fn a_large_bounded_snapshot_is_not_on_the_stack() {
-    let ir = ir_for(
-        "bounded",
-        "type Row { id: String = \"\"; key: String = \"\"; present: Bool = false; }\n\
-         type Held { rows: bounded[Row; 4096]; }\n\
-         locus Store {\n\
-             params { rows: Held = Held { }; }\n\
-             @bounded_by(self.rows)\n\
-             fn renew(row: Row) -> Row {\n\
-                 let mut next = Held { };\n\
-                 let mut out = Row { };\n\
-                 for held in self.rows.rows {\n\
-                     if held.key == row.key { out = held; }\n\
-                     next.rows.push(held) or discard;\n\
-                 }\n\
-                 if !out.present { out = row; out.present = true; next.rows.push(out) or discard; }\n\
-                 self.rows = next;\n\
-                 return out;\n\
-             }\n\
-         }\n\
-         main locus App {\n\
-             params { store: Store = Store { }; }\n\
-             run() { let r = self.store.renew(Row { id: \"r\", key: \"k\" }); println(r.id); }\n\
-         }\n\
-         fn main() { App { }; }",
-    );
+    let ir = ir_for("bounded", &bounded_program(4096));
     let big = big_allocas(&ir, 1024);
     assert!(
         big.is_empty(),
@@ -350,4 +356,34 @@ fn the_detector_recognises_a_bounded_storage() {
     let ir = "%type.Held = type { { i64, [4096 x ptr] } }\n%type.Row = type { ptr, ptr, i1 }\n";
     assert_eq!(named_alloca_extent(ir, "  %snap = alloca %type.Held, align 8"), 4096);
     assert_eq!(named_alloca_extent(ir, "  %r = alloca %type.Row, align 8"), 0);
+}
+
+/// The cap is the fn's, not the copy's (GH #2395 review): with a
+/// capacity of 640 each copy is about 5 KiB and fits alone, and three of
+/// them would be 15 KiB of frame. Only what fits under 8 KiB in total
+/// stays a frame slot; the rest take the arena.
+#[test]
+fn frame_copies_share_the_fn_cap() {
+    let ir = ir_for(
+        "bounded640",
+        &bounded_program(640),
+    );
+    let renew: String = ir
+        .lines()
+        .skip_while(|l| !(l.starts_with("define ") && l.contains("Store") && l.contains("renew")))
+        .take_while(|l| !l.starts_with('}'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!renew.is_empty(), "Store.renew is in the IR");
+    let copies: Vec<&str> = renew
+        .lines()
+        .filter(|l| l.contains("alloca") && (l.contains("for.bounded.owned") || l.contains("self_field.snap") || l.contains("self_field.old_snap")))
+        .filter(|l| alloca_extent(l).max(named_alloca_extent(&ir, l)) >= 640)
+        .collect();
+    assert!(
+        copies.len() <= 1,
+        "frame copies that fit alone still share the fn's 8 KiB cap; {} are stack slots:\n{}",
+        copies.len(),
+        copies.join("\n")
+    );
 }

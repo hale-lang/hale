@@ -37267,7 +37267,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     /// (`bounded.assign.old`), and a record on a locus field's assignment
     /// (`self_field.snap`, `self_field.old_snap`). On the stack while the
     /// value fits the per-fn frame cap the array rule holds to
-    /// (`STACK_ARRAY_MAX_BYTES`), in the current arena past it.
+    /// (`STACK_ARRAY_MAX_BYTES`), counted with the fn's array literals, in
+    /// the current arena past it.
     ///
     /// GH #2395: a record holding `bounded[Row; 4096]` is 32 KiB of
     /// storage, a `bounded` of a wider element proportionally more, and a
@@ -37279,7 +37280,18 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         ty: inkwell::types::BasicTypeEnum<'ctx>,
         name: &str,
     ) -> Result<PointerValue<'ctx>, CodegenError> {
-        if self.target_data.get_abi_size(&ty) <= STACK_ARRAY_MAX_BYTES {
+        // The cap is the fn's, not the copy's: each copy is charged to the
+        // counter the array rule keeps (`stack_array_bytes_used`), and the
+        // one that would take the frame past the cap goes to the arena,
+        // so three 5 KiB copies do not make a 15 KiB frame.
+        let bytes = self.target_data.get_abi_size(&ty);
+        let fname = self
+            .current_fn
+            .map(|f| f.get_name().to_string_lossy().to_string())
+            .unwrap_or_default();
+        let used = *self.stack_array_bytes_used.get(&fname).unwrap_or(&0);
+        if used + bytes <= STACK_ARRAY_MAX_BYTES {
+            self.stack_array_bytes_used.insert(fname, used + bytes);
             return self.alloca_in_entry(ty, name);
         }
         let size = ty.size_of().expect("a sized frame copy");
