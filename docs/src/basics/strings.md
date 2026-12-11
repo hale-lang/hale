@@ -503,6 +503,6 @@ let offset = std::regex::find("l+", "hello");         // 2 (leftmost byte offset
 let is_ok  = std::regex::valid("a(");                 // false
 ```
 
-Supported syntax includes literals, `.`, `*`, `+`, `?`, alternation `|`, grouping `(...)`, and character classes (`[a-z]`, `[^a-z]`). Backreferences and lookahead are omitted so that every match executes in guaranteed `O(n)` time and zero heap allocations on hot paths. Call `std::regex::valid(pat)` first whenever `pat` comes from external configuration or user input.
+Supported syntax includes literals, `.`, `*`, `+`, `?`, alternation `|`, grouping `(...)`, character classes (`[a-z]`, `[^a-z]`), and escapes: `\x` is the literal byte `x` (`\.` a dot, `\\` a backslash), and `\d`, `\w`, `\s` are digits, word bytes (letters, digits, `_`) and whitespace, with `\D`, `\W`, `\S` their complements, inside a class as outside one (`v(\d+)\.(\d+)` matches `v1.22`; a shorthand class is not a range endpoint, so `[A-\d]` is invalid). Backreferences and lookahead are omitted so that every match executes in guaranteed `O(n)` time and zero heap allocations on hot paths. Call `std::regex::valid(pat)` first whenever `pat` comes from external configuration or user input.
 
 Next: [Numbers, Money & Time](./math.md).

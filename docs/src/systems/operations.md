@@ -121,7 +121,7 @@ if len(out.stderr) > 0 {
 - `stdout: String` and `stderr: String`: Captured output streams.
 - `timed_out: Bool`: `true` if stopped by a `SpawnOptions` timeout.
 
-Use `std::process::run_with(argv, opts)` (or `spawn_with(argv, opts)`) with `std::process::SpawnOptions` to configure working directory, environment variables, timeouts, and POSIX `rlimit` ceilings in the child before `exec`:
+Use `std::process::run_with(argv, opts)` (or `spawn_with(argv, opts)`) with `std::process::SpawnOptions` to configure working directory, environment variables, timeouts, the child's standard input (`run_with` only: `stdin` is written to the child and closed, fed alongside the output drain so a child that writes before it reads cannot deadlock the call; `""` gives it `/dev/null`; `spawn_with` refuses a non-empty `stdin` because its `Child` carries the descriptor for `write_stdin` / `close_stdin`), and POSIX `rlimit` ceilings in the child before `exec`:
 
 ```hale,fragment
 let opts = std::process::SpawnOptions {
@@ -134,6 +134,7 @@ let opts = std::process::SpawnOptions {
     address_space: 512 * 1024 * 1024,  // RLIMIT_AS (bytes)
     open_files: 64,                    // RLIMIT_NOFILE
     file_size: 16 * 1024 * 1024,       // RLIMIT_FSIZE (bytes)
+    stdin: "all: test\n",               // run_with only: bytes written to the child's stdin, then closed
 };
 let out = std::process::run_with("make\ntest", opts) or raise;
 if out.timed_out {

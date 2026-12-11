@@ -27,7 +27,7 @@ All functions below are `fallible(IoError)` except `file_exists(path)` and `f.re
 | `std::io::fs::mkdir(path)` | `(String) -> () fallible(IoError)` | Creates directory `path` |
 | `std::io::fs::rename(from, to)` | `(String, String) -> () fallible(IoError)` | Moves or renames a file or directory |
 | `std::io::fs::unlink(path)` | `(String) -> () fallible(IoError)` | Deletes a file |
-| `std::io::fs::mktemp(prefix, suffix)` | `(String, String) -> String fallible(IoError)` | Creates a unique temporary file and returns its path |
+| `std::io::fs::mktemp(prefix, suffix)` | `(String, String) -> String fallible(IoError)` | Creates a unique temporary file (mode 0600) and returns its path, always absolute: a prefix with no directory names a file under the current directory, so a child run with another `cwd` finds it; the caller removes the file |
 | `std::io::fs::list_dir_count(path)` | `(String) -> Int fallible(IoError)` | Returns number of entries in directory `path` |
 | `std::io::fs::list_dir_at(path, i)` | `(String, Int) -> String fallible(IoError)` | Returns the name of the `i`th directory entry |
 | `std::io::file::open(path, mode)` | `(String, String) -> File fallible(IoError)` | Opens a streaming `File` locus (`"r"`, `"w"`, `"a"`) |
