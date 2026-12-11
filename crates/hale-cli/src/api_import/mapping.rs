@@ -245,6 +245,31 @@ impl<'d> Mapper<'d> {
         self.doc.pointer(pointer)
     }
 
+    /// Whether `schema` admits no object: its `type` (a name, or a 3.1 array
+    /// of names, `null` aside) names only other types, through a `$ref` and
+    /// through a single-member `allOf`, as the mapper itself reads a type.
+    /// Then an enclosing object constraint (`properties`, `required`,
+    /// `additionalProperties`) constrains nothing a value of it could be.
+    fn rules_out_objects(&self, schema: &'d Value, depth: usize) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let schema = self.resolved(schema);
+        if let Some([one]) = schema.get("allOf").and_then(Value::as_array).map(Vec::as_slice) {
+            if schema.get("type").is_none() {
+                return self.rules_out_objects(one, depth + 1);
+            }
+        }
+        match schema.get("type") {
+            Some(Value::String(t)) => t != "object",
+            Some(Value::Array(ts)) => {
+                let named: Vec<&str> = ts.iter().filter_map(Value::as_str).filter(|t| *t != "null").collect();
+                !named.is_empty() && named.iter().all(|t| *t != "object")
+            }
+            _ => false,
+        }
+    }
+
     /// Whether the keywords written beside a `$ref` apply alongside it: they
     /// do from OpenAPI 3.1 (a Reference Object is a JSON Schema), and in a
     /// document with no `openapi` version (an MCP tool list's JSON Schema);
@@ -317,7 +342,7 @@ impl<'d> Mapper<'d> {
             // `additionalProperties` constrain objects only, and every
             // value of the member's type satisfies them
             let one_non_object = match all.as_slice() {
-                [one] => self.resolved(one).get("type").and_then(Value::as_str).is_some_and(|t| t != "object"),
+                [one] => self.rules_out_objects(one, 0),
                 _ => false,
             };
             if let ([one], true) = (all.as_slice(), !encloses || one_non_object) {

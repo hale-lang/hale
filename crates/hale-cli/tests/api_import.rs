@@ -133,6 +133,18 @@ const SHELF: &str = r##"{
         "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ClosedInt"}}}}}
       }
     },
+    "/array-int": {
+      "get": {
+        "operationId": "getArrayInt",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArrayInt"}}}}}
+      }
+    },
+    "/nested-int": {
+      "get": {
+        "operationId": "getNestedInt",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NestedInt"}}}}}
+      }
+    },
     "/items/{itemId}": {
       "parameters": [{"name": "itemId", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "get": {
@@ -238,6 +250,8 @@ const SHELF: &str = r##"{
       },
       "OpenInt": {"allOf": [{"type": "integer"}], "additionalProperties": true},
       "ClosedInt": {"allOf": [{"type": "integer"}], "additionalProperties": false},
+      "ArrayInt": {"allOf": [{"type": ["integer", "null"]}], "additionalProperties": false},
+      "NestedInt": {"allOf": [{"allOf": [{"type": "integer"}]}], "additionalProperties": false},
       "OpenRest": {
         "allOf": [
           {"type": "object", "properties": {"a": {"type": "string"}}},
@@ -336,6 +350,9 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
         // object-only keywords beside a single non-object member constrain
         // nothing an integer could be
         "rpc get_closed_int() -> Int wire: \"GET /closed-int\";",
+        // the same through a 3.1 type array and a nested single-member allOf
+        "rpc get_array_int() -> Int wire: \"GET /array-int\";",
+        "rpc get_nested_int() -> Int wire: \"GET /nested-int\";",
         "type ShelfOpenRest {\n    a?: String;\n    b?: Int;\n}",
         // a schema-valued `additionalProperties` binds another member's key
         "// response: std::json::Value, `allOf` has a member whose `additionalProperties` schema binds `b`, which another member declares with another schema",
@@ -370,7 +387,7 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
     assert!(api.status.success(), "check --api: {}", text(&api.stderr));
     assert!(text(&api.stdout).contains("\"name\": \"create_item\""));
     assert!(
-        text(&api.stderr).contains("Shelf: in step with ../shelf.json (17 rows)"),
+        text(&api.stderr).contains("Shelf: in step with ../shelf.json (19 rows)"),
         "{}",
         text(&api.stderr)
     );
@@ -382,7 +399,7 @@ fn drift_names_each_row_the_document_has_changed() {
     let dir = imported_seed("drift");
     let in_step = run(&dir, &["api", "drift", "seed"]);
     assert_eq!(in_step.status.code(), Some(0), "{}", text(&in_step.stderr));
-    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (17 rows)\n");
+    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (19 rows)\n");
 
     // one row renamed, one removed, one shape widened
     let moved = SHELF
@@ -744,7 +761,7 @@ fn check_api_holds_a_dependency_seeds_imported_surface_to_its_source() {
     let in_step = run(&dir, &["check", "--api", "app"]);
     assert!(in_step.status.success(), "{}", text(&in_step.stderr));
     assert!(
-        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (17 rows)"),
+        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (19 rows)"),
         "{}",
         text(&in_step.stderr)
     );
