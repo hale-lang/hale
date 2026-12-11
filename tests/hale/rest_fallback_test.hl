@@ -49,6 +49,18 @@ locus Front {
                     + std::http::header(req, "Authorization") + "] " + req.body,
             };
         }
+        if req.path == "/upload" {
+            // GH #2356: the body as received, every byte, beside the String
+            // view that stops at the first NUL
+            let n = len(req.body_bytes);
+            let z = std::bytes::at(req.body_bytes, 2) or - 1;
+            let c = std::bytes::at(req.body_bytes, 3) or - 1;
+            return std::http::Response {
+                status: 200,
+                body: to_string(n) + ":" + to_string(z) + ":" + to_string(c) + ":"
+                    + to_string(len(req.body)),
+            };
+        }
         return std::http::Response { status: 404, body: "front has no " + req.path };
     }
 }
@@ -56,6 +68,16 @@ locus Front {
 fn call(method: String, url: String, headers: String) -> std::http::ClientResponse {
     let u = std::http::parse_url(url) or std::http::Url { };
     let req = std::http::ClientRequest { method: method, url: u, headers: headers, body: b"" };
+    return std::http::request(req) or std::http::ClientResponse {
+        status: -1,
+        headers: "",
+        body: b"",
+    };
+}
+
+fn post_bytes(url: String, body: Bytes) -> std::http::ClientResponse {
+    let u = std::http::parse_url(url) or std::http::Url { };
+    let req = std::http::ClientRequest { method: "POST", url: u, body: body };
     return std::http::request(req) or std::http::ClientResponse {
         status: -1,
         headers: "",
@@ -153,6 +175,19 @@ locus Driver {
         std::test::assert_eq_str(text(ev), "event: tick\ndata: one\n\ndata: two\n\n", "the events");
 
         // ---- a row's path keeps Rest's answers: 405 for another method, OPTIONS
+        // GH #2356: an upload whose bytes include NULs reaches the fallback
+        // whole in `body_bytes`; `body` stops at the first NUL as before
+        let raw = std::bytes::concat(
+            std::bytes::from_string("ab"),
+            std::bytes::concat(std::bytes::from_int(0), std::bytes::from_string("cd")),
+        );
+        let up = post_bytes(base + "/upload", raw);
+        std::test::assert_eq_int(up.status, 200, "the upload reached the fallback");
+        std::test::assert_eq_str(
+            text(up),
+            to_string(len(raw)) + ":0:99:2",
+            "body_bytes is the whole body, body the view to the NUL",
+        );
         let wrong = post(base + "/healthz", "");
         std::test::assert_eq_int(wrong.status, 405, "another method on a row's path");
         std::test::assert(

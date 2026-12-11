@@ -49,6 +49,14 @@ type __StdHttpRequest {
     version: String = "HTTP/1.1";
     headers: String = "";
     body: String = "";
+    /// GH #2356: the body as received, every byte, where the transport
+    /// had it as bytes: today `http::Rest`'s fallback fills it before the
+    /// program's handler runs, so a `multipart/form-data` upload whose
+    /// bytes include a NUL can be read whole. `parse_request` (a String
+    /// in, so no NUL to lose) and a hand-built Request leave it empty;
+    /// `body` stays the String view it was, so nothing that reads it
+    /// changes.
+    body_bytes: Bytes = b"";
     /// The live connection fd (Upgrade/takeover surface,
     /// 2026-07-19). Populated by the Server's per-connection
     /// loop before dispatch; -1 when the Request was built by

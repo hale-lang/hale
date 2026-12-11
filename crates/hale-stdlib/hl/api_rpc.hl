@@ -2279,23 +2279,32 @@ locus __StdApiHttpPeer {
     run() {
         // the whole request within 10 s, however slowly it trickles
         let deadline = std::time::monotonic_ns() + 10000000000;
+        // GH #2356: the request is read as bytes into one builder, so a
+        // body whose bytes include a NUL (a multipart upload) is counted
+        // and kept whole; `buf` is the String view of the same bytes for
+        // the head's text, which no NUL may precede. The builder holds the
+        // whole request: what a connection holds is linear in what it
+        // sent (appending each read to a String kept every prefix alive
+        // until the request was answered).
+        let body = std::bytes::BytesBuilder { initial_cap: 65536 + 1 };
         let mut buf = "";
         let mut head_end = -1;
         while self.open
             && head_end < 0
-            && len(buf) < 65536
+            && body.len() < 65536
             && std::time::monotonic_ns() < deadline
             && !self.draining
         {
-            let chunk = self.stream.recv(65536) or "";
+            let chunk = self.stream.recv_bytes(65536) or b"";
             if len(chunk) == 0 {
                 self.open = false;
             } else {
-                buf = buf + chunk;
+                body.append(chunk);
+                buf = buf + std::str::from_bytes(chunk);
                 head_end = std::str::index_of(buf, "\r\n\r\n");
             }
         }
-        if self.open && ((head_end < 0 && len(buf) >= 65536) || head_end > 65536) {
+        if self.open && ((head_end < 0 && body.len() >= 65536) || head_end > 65536) {
             self.respond(
                 400,
                 "{\"refusal\":"
@@ -2336,22 +2345,18 @@ locus __StdApiHttpPeer {
                 );
                 self.open = false;
             } else {
-                // the body goes to a builder: what a connection holds is
-                // linear in what it sent (appending each read to a String
-                // kept every prefix alive until the request was answered)
-                let body = std::bytes::BytesBuilder { initial_cap: head_end + 4 + want + 1 };
-                body.append_str(buf);
-                let mut have = len(buf) - (head_end + 4);
+                // the rest of the body goes on in the same builder
+                let mut have = body.len() - (head_end + 4);
                 while self.open
                     && have < want
                     && std::time::monotonic_ns() < deadline
                     && !self.draining
                 {
-                    let chunk = self.stream.recv(65536) or "";
+                    let chunk = self.stream.recv_bytes(65536) or b"";
                     if len(chunk) == 0 {
                         self.open = false;
                     } else {
-                        body.append_str(chunk);
+                        body.append(chunk);
                         have = body.len() - (head_end + 4);
                     }
                 }
@@ -2369,6 +2374,9 @@ locus __StdApiHttpPeer {
                         std::str::from_bytes(std::bytes::slice(whole, 0, head_end + 4 + want)),
                     );
                     req.conn_fd = self.fd;
+                    // GH #2356: the body as received, every byte; `body`
+                    // is the String view of the same bytes
+                    req.body_bytes = std::bytes::slice(whole, head_end + 4, head_end + 4 + want);
                     // a name no program binds: a program's own `serve`
                     // would otherwise be the one called
                     let __api_rest_fallback_fn = self.serve_fallback;
