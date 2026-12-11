@@ -2287,7 +2287,12 @@ locus __StdApiHttpPeer {
         // sent (appending each read to a String kept every prefix alive
         // until the request was answered).
         let body = std::bytes::BytesBuilder { initial_cap: 65536 + 1 };
-        let mut raw = b"";
+        // the head's bytes once more, in a builder of their own, so the
+        // head's text is made from one copy when its end is known (never a
+        // prefix rebuilt per read); the delimiter is sought in each read
+        // with the three bytes before it, so one split across reads is seen
+        let heads = std::bytes::BytesBuilder { initial_cap: 65536 + 1 };
+        let mut tail = b"";
         let mut head_end = -1;
         while self.open
             && head_end < 0
@@ -2299,13 +2304,21 @@ locus __StdApiHttpPeer {
             if len(chunk) == 0 {
                 self.open = false;
             } else {
+                let before = heads.len();
                 body.append(chunk);
-                raw = std::bytes::concat(raw, chunk);
+                heads.append(chunk);
                 // found in the bytes, so the head's end is the offset the
                 // body is sliced at, whatever a NUL would do to a String view
-                head_end = __api_rest_head_end(raw);
+                let probe = std::bytes::concat(tail, chunk);
+                let at = __api_rest_head_end(probe);
+                if at >= 0 {
+                    head_end = before - len(tail) + at;
+                }
+                let n = len(probe);
+                tail = if n > 3 { std::bytes::slice(probe, n - 3, n) } else { probe };
             }
         }
+        let raw = heads.finish() or b"";
         // a NUL before the head's end is no HTTP head (a String view of it
         // would end there, and the head's text could not be read)
         if self.open && head_end >= 0 {

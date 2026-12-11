@@ -3538,9 +3538,9 @@ fn verdict_changes() {
     // an `http::Rest` fallback's call of the program's handler
     pinned(
         "tests/hale/rest_fallback_test.hl",
-        // three more call lines since the raw-request helper (GH #2356):
-        // the stream's connect, send_bytes and recv
-        6,
+        // seven more call lines since the raw-request helpers (GH #2356):
+        // the streams' connect, send_bytes, sleep and recv
+        10,
         &[
             "Front::handle",
             "Tokens::principal",

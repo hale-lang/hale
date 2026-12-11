@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#5baacc80
+== crates/hale-stdlib/hl/api_rpc.hl#2980aea0
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
