@@ -163,8 +163,11 @@ def derivedCalls (L : Lower) : List Edge :=
   (L.callSites ++ L.carried).map (fun c => ⟨.calls, c.owner, c.callee, none⟩)
 
 /-- The bus hops: from each send to each subscription whose wire overlaps
-its own, carrying the wire's topic; from each send, and each absorbed
-send, to the `send` of every adapter bound to a wire that takes it; and
+its own, carrying the wire's topic; from each absorbed send to each
+subscription its wire overlaps, carrying its declared topic (LN5b: the
+judgment walks these, `subs_for`, and the semantics delivers them); from
+each send, and each absorbed send, to the `send` of every adapter bound
+to a wire that takes it; and
 for a computed publish in an absorbed body, bounded by its patterns, from
 the entering function to every subscription a pattern overlaps and every
 adapter bound to a wire a pattern admits (spec/verification.md § The
@@ -173,6 +176,9 @@ def derivedBus (L : Lower) : List Edge :=
   L.sends.flatMap (fun s => L.subs.filterMap (fun q =>
       if (L.pattern s.subject).overlaps (L.pattern q.subject)
       then some ⟨.bus, s.owner, q.handler, L.topicOf s.topic s.subject⟩ else none))
+  ++ L.absorbedSends.flatMap (fun a => L.subs.filterMap (fun q =>
+      if a.wire.overlaps (L.pattern q.subject)
+      then some ⟨.bus, a.src, q.handler, a.topic⟩ else none))
   ++ L.bindings.flatMap (fun b =>
       L.sends.filterMap (fun s =>
         if b.takes (L.pattern s.subject) then some ⟨.bus, s.owner, b.send, L.topicOf s.topic s.subject⟩ else none)
@@ -241,23 +247,30 @@ def derivedRoutes (L : Lower) : List Route :=
 
 end Lower
 
-/-- The stated relations are the derived ones, each as a set — the edges
+/-- The stated patterns are well formed, and the stated relations are the
+derived ones, each as a set — the edges
 compared in the compiler's order, the small tables sorted on both sides —
 and the routes row for row (one per topic, in topic order, its lists
 canonical). -/
 def derivationOk (L : Lower) (m : Model) : Bool :=
-  L.canonEdges == m.edges
+  L.wf
+  && L.canonEdges == m.edges
   && setEq FnPublish.le L.derivedFnPublishes m.fnPublishes
   && setEq EndpointRow.le L.derivedSubscribersAt m.subscribersAt
   && setEq LocusSubject.le L.derivedLocusSubjects m.locusSubjects
   && L.derivedRoutes == m.routes
+
+/-- A passing check: every stated pattern is well formed. -/
+theorem derivationOk_wf {L : Lower} {m : Model} (h : derivationOk L m = true) : L.wf = true := by
+  simp only [derivationOk, Bool.and_eq_true] at h
+  exact h.1.1.1.1.1
 
 /-- A passing check: the stated edges are exactly the derived ones. -/
 theorem derivationOk_edges {L : Lower} {m : Model} (h : derivationOk L m = true) :
     ∀ e, e ∈ L.derivedEdges ↔ e ∈ m.edges := by
   simp only [derivationOk, Bool.and_eq_true] at h
   intro e
-  rw [← Lower.mem_canonEdges, eq_of_beq h.1.1.1.1]
+  rw [← Lower.mem_canonEdges, eq_of_beq h.1.1.1.1.2]
 
 theorem derivationOk_fnPublishes {L : Lower} {m : Model} (h : derivationOk L m = true) :
     ∀ r, r ∈ L.derivedFnPublishes ↔ r ∈ m.fnPublishes := by

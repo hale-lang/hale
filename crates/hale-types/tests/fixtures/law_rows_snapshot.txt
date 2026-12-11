@@ -68,6 +68,9 @@ crates/hale-cli/tests/law_selection_reaches_the_artifact.rs#6	isolation	forbid r
 crates/hale-cli/tests/lean_verify.rs#0	one	count publishers(topic Dotted) == 1	Holds	None
 crates/hale-cli/tests/lean_verify.rs#1	one	count publishers(topic Everything) == 1	Holds	None
 crates/hale-cli/tests/lean_verify.rs#2	two	count publishers(topic Orders) == 1	Holds	None
+crates/hale-cli/tests/lean_verify.rs#3	apart	forbid reaches(alphas, parents)	Holds	None
+crates/hale-cli/tests/lean_verify.rs#4	heard	require subscribes(some listeners, topic Pings)	Holds	None
+crates/hale-cli/tests/lean_verify.rs#5	two	count subscribers(topic Pings) == 1	Holds	None
 crates/hale-cli/tests/model_cli.rs#0	wired	require subscribes(some subs, topic Evt)	Holds	None
 crates/hale-cli/tests/model_diff.rs#0	consumed	require subscribes(some workers, topic Evt)	Holds	None
 crates/hale-cli/tests/placement_artifact.rs#0	separated	require separate_domains(all left, all right)	Holds	None

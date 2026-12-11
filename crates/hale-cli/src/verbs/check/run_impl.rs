@@ -756,7 +756,18 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
         } else {
             None
         };
-        let em = match super::lean::emit(snap, target, super::lean::LeanOptions { derive }) {
+        let runs_budget = match lean_flag("--lean-runs-budget") {
+            Ok(None) => None,
+            Ok(Some(v)) => match v.parse::<usize>() {
+                Ok(n) => Some(n),
+                Err(_) => {
+                    eprintln!("--lean-runs-budget takes a number, not `{}`", v);
+                    return 2;
+                }
+            },
+            Err(code) => return code,
+        };
+        let em = match super::lean::emit(snap, target, super::lean::LeanOptions { derive, runs_budget }) {
             Ok(em) => em,
             Err(msg) => {
                 eprintln!("{}", msg);
@@ -775,10 +786,15 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
             match &em.derivation {
                 super::lean::Derivation::Off => {}
                 super::lean::Derivation::Skipped(reason) => println!("derivation not stated: {}", reason),
-                super::lean::Derivation::Emitted { rows, mismatches } if mismatches.is_empty() => {
-                    println!("derivation stated over {} rows; `derivation_checked` is the kernel's to prove", rows)
+                super::lean::Derivation::Emitted { rows, mismatches, runs, runs_skipped } if mismatches.is_empty() => {
+                    println!(
+                        "derivation stated over {} rows; `derivation_checked` is the kernel's to prove; {} forbid-reaches theorem(s) read over the executions{}",
+                        rows,
+                        runs.len(),
+                        if runs_skipped.is_empty() { String::new() } else { format!(", {} not ({})", runs_skipped.len(), runs_skipped[0].1) }
+                    )
                 }
-                super::lean::Derivation::Emitted { rows, mismatches } => {
+                super::lean::Derivation::Emitted { rows, mismatches, .. } => {
                     println!(
                         "derivation stated over {} rows, and the compiler's own comparison finds {} mismatch(es) the kernel will refuse — a soundness bug in the derivation or the projection:",
                         rows,

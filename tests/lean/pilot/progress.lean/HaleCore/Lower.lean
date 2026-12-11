@@ -33,6 +33,12 @@ structure Pattern where
   wild : Bool
 deriving DecidableEq, Repr
 
+/-- A pattern whose flags agree with its text: a `root.**` pattern holds a
+`*`. The emitter states every pattern from its text, so every stated
+pattern is well formed, and `Lower.wf` checks it; the semantics reads a
+literal binding's wire by its segments and needs the flag to agree. -/
+def Pattern.wf (p : Pattern) : Bool := !p.rest || p.wild
+
 /-- A concrete subject lies under a pattern (`hale_model::wildcard_match`):
 under `**` always; under `root.**` when it is the root itself, or its text
 begins `root.` with at least one character after — in segments, the root's
@@ -216,6 +222,11 @@ a pattern bounding a computed subject when the bound subject (itself no
 pattern) lies under it. -/
 def _root_.HaleCore.Binding.takes (b : Binding) (wire : Pattern) : Bool :=
   b.wire == wire || (wire.wild && !b.wire.wild && b.wire.overlaps wire)
+
+/-- Every stated pattern is well formed. -/
+def wf (L : Lower) : Bool :=
+  L.subjects.all (fun r => r.2.wf) && L.bindings.all (fun b => b.wire.wf)
+  && L.absorbedSends.all (fun a => a.wire.wf) && L.absorbedHoles.all (fun h => h.patterns.all Pattern.wf)
 
 end Lower
 

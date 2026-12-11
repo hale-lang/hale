@@ -5491,9 +5491,17 @@ bus graph's pattern-overlap rule stated in Lean; interface dispatch and
 the standard-library bodies' calls are carried and counted, not yet
 re-derived. The corpus run states it nightly, beside a differential that
 holds the compiler, the kernel and a generator's own oracle to one
-verdict over random programs. The operational semantics and the
-reachability abstraction theorem follow. The optional TLA+ export of
-`Sys` is GH #2354.
+verdict over random programs. Then the semantics (2026-12-12): an
+operational semantics of the locus graph over the lower rows
+(`HaleCore.Semantics`: instances born in the tower's order, publish and
+deliver by pattern, dispatch to born instances, supervision, teardown)
+and the abstraction theorem `forbidReaches_semantics` — a certified
+`forbid reaches` means no function of the destination runs at the end of
+a chain of calls and deliveries from a root of the source, in any
+execution — checked when HaleCore builds and stated per package as
+`c_<ordinal>_runs` (package schema 12), with the slice lifted to the
+whole model by a check the kernel decides. LN5, and the RFC's delivery,
+is complete with it. The optional TLA+ export of `Sys` is GH #2354.
 
 **Problem.** Every claim is judged by one evaluator over one model,
 and the artifact replays its rows — but nothing checks the evaluator.

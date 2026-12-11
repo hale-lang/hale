@@ -214,6 +214,29 @@ where a generated program's claims are also held to three readers at
 once: the generator's own oracle, the compiler and the kernel
 (`crates/hale-cli/tests/lean_differential.rs`).
 
+## What a verdict means
+
+LN5's second half ties the denotation to a run. `HaleCore.Semantics` is
+an operational semantics of the locus graph over those same lower rows:
+instances are born in the tower's order, children first, or spawned
+under a fresh index when a body or a default builds a locus outside it;
+a running frame calls a site of its function, or publishes a concrete
+subject under one of its wires; a published message is delivered to
+every subscription whose pattern it lies under on an alive instance, and
+to the adapter whose bound wire it is, until it is dropped; frames
+finish, a failure reaches the handler its parent declares for that
+child, instances are torn down. Every frame carries its cause — the frame that
+called it or whose publish it handles — and the abstraction theorem,
+`forbidReaches_semantics`, says: when the model's edges are the lower
+rows' derivation, a certified `forbid reaches(SRC, DST)` means that in no
+reachable configuration does a function of DST run at the end of a chain
+of calls and deliveries from a root of SRC. A package emitted with
+`--lean-derive` states each such claim's reading over its own executions
+(`c_<ordinal>_runs`), lifting the claim from its slice to the whole model
+with a check the kernel decides. What the theorem does not say is said
+too: a chain through a lifecycle hook or a failure handler is not an edge
+of the model, and the lowering and the runtime are outside the semantics.
+
 ## The transition system
 
 The temporal tier (RFC #2332, LN4) reads a program as a transition
