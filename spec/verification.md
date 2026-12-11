@@ -750,7 +750,8 @@ The remaining verbs (#382 phases 2–5):
   is `uncertified` saying which subscription (under `at G`, only `G`'s
   subscriptions are read). A constant or coefficient larger than 2³¹ in
   size is past the checker's range and the claim is `uncertified` saying
-  so: the checker never wraps an intermediate value. The topology artifact's unhashed `sys` section (schema 1.26)
+  so: the checker never wraps an intermediate value (the constants of one
+  side are summed exactly, and a sum past 64 bits is past the range). The topology artifact's unhashed `sys` section (schema 1.26)
   states the system for a program with such a law, and the generated Lean
   package re-checks each claim's invariant and certificates
   (§ Claims as theorems, `always`, `before`, `apart`).

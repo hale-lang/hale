@@ -3225,6 +3225,15 @@ fn the_temporal_forms_parse_and_refuse_with_what_they_expect() {
 fn a_number_past_the_checker_s_range_is_refused() {
     let ds = diags(&protocol("", "huge: require always(9223372036854775807 <= -2);"));
     assert!(ds.iter().any(|d| d.contains("claim `huge` is uncertified: `9223372036854775807` is past the checker's range")), "{ds:#?}");
+    // Review: a sum past `i64` folded by the parser is pinned, never
+    // wrapped to a small number (2⁶⁴ read as 0 proved `0 == 0`).
+    let ds = diags(&protocol("", "sum: require always(9223372036854775807 + 9223372036854775807 + 2 == 0);"));
+    assert!(ds.iter().any(|d| d.contains("claim `sum` is uncertified") && d.contains("is past the checker's range")), "{ds:#?}");
+    let ds = diags(&protocol("", "back: require always(-9223372036854775807 - 9223372036854775807 - 2 == 0);"));
+    assert!(ds.iter().any(|d| d.contains("claim `back` is uncertified") && d.contains("is past the checker's range")), "{ds:#?}");
+    // In range, the fold is exact.
+    let ds = diags(&protocol("", "exact: require always(4294967296 - 4294967295 >= 1);"));
+    assert!(ds.is_empty(), "{ds:#?}");
     let ds = diags(&protocol("", "small: require always(7 <= -2);"));
     assert!(ds.iter().any(|d| d.contains("claim `small` is violated")), "{ds:#?}");
     let ds = diags(&protocol(

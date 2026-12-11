@@ -3387,9 +3387,13 @@ impl Parser {
     fn parse_temporal_lin(&mut self, form: &str) -> Result<TLin, Diag> {
         let start = self.peek_token().span;
         let mut end;
+        // Folded in 128 bits, then held to `i64`: exact wherever the
+        // result is representable, and past it pinned to `i64`'s end,
+        // which the checker's range refuses — a sum never wraps.
         let mut terms: Vec<(i64, TCount)> = Vec::new();
-        let mut konst: i64 = 0;
-        let mut sign: i64 = 1;
+        let mut konst: i128 = 0;
+        let mut sign: i128 = 1;
+        let pin = |x: i128| x.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
         if self.eat(&TokenKind::Minus) {
             sign = -1;
         }
@@ -3402,15 +3406,15 @@ impl Parser {
                     if self.eat(&TokenKind::Star) {
                         let c = self.parse_temporal_count(form, false)?;
                         end = c.span;
-                        terms.push((sign * n, c));
+                        terms.push((pin(sign * i128::from(n)), c));
                     } else {
-                        konst += sign * n;
+                        konst = konst.saturating_add(sign * i128::from(n));
                     }
                 }
                 TokenKind::Ident(_) => {
                     let c = self.parse_temporal_count(form, false)?;
                     end = c.span;
-                    terms.push((sign, c));
+                    terms.push((pin(sign), c));
                 }
                 ref other => {
                     return Err(Diag::parse(
@@ -3432,7 +3436,7 @@ impl Parser {
                 break;
             }
         }
-        Ok(TLin { terms, konst, span: start.merge(end) })
+        Ok(TLin { terms, konst: pin(konst), span: start.merge(end) })
     }
 
     /// F.69 (LN4): an event — `birth(G)`, `publish(topic T)`,
