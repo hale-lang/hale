@@ -5480,7 +5480,19 @@ through the ranking — no step raises it, and wherever `P` fails a step of
 reaches `P` (`checkEventually_sound`) — and `require conserves(C) across
 G`, each step of `G` moving `C` by exactly zero (package schema 10). A
 wrong ranking is refused naming the step that raises it. LN4 is complete
-with them; the pipeline's own proof is LN5. The optional TLA+ export of
+with them. LN5, the pipeline's own proof, began with the reference
+derivation (2026-12-11): a package emitted with `--lean-derive` states
+the lower rows its relations derive from — the typed call sites, the
+send and subscription sites, the bindings, the absorbed publishes, the
+subject and topic tables — and proves `derivation_checked`, that the
+edges, function publishes, subscribers, locus subjects and routes it
+states are what HaleCore derives from them (package schema 11), with the
+bus graph's pattern-overlap rule stated in Lean; interface dispatch and
+the standard-library bodies' calls are carried and counted, not yet
+re-derived. The corpus run states it nightly, beside a differential that
+holds the compiler, the kernel and a generator's own oracle to one
+verdict over random programs. The operational semantics and the
+reachability abstraction theorem follow. The optional TLA+ export of
 `Sys` is GH #2354.
 
 **Problem.** Every claim is judged by one evaluator over one model,

@@ -15,6 +15,14 @@ name: lean-corpus
 # once before it is relied on. (Every theorem is proved over a slice of the
 # model since RFC #2332 LN2b; the unsliced package of a DNA tree stated some
 # sixteen thousand call edges and exhausted the hosted runner's memory.)
+#
+# F.69 (LN5): the corpus run also re-derives every program's relations
+# from its lower rows in the kernel (`--lean-derive`, the script's
+# default), and a second step runs the Rust/Lean differential over
+# generated programs in full (`HALE_MATRIX=full`, `lean_differential`):
+# random programs, their claims judged by the compiler, every certified
+# one proved by the kernel and the generator's own oracle holding both to
+# the same verdict.
 
 on:
   schedule:
@@ -27,6 +35,7 @@ on:
       - scripts/lean-corpus.sh
       - lean/**
       - crates/hale-cli/src/verbs/check/lean.rs
+      - crates/hale-cli/tests/lean_differential.rs
 
 concurrency:
   group: lean-corpus-${{ github.ref }}
@@ -92,3 +101,8 @@ jobs:
 
       - name: Emit and check every package
         run: LEAN_CORPUS_STRICT=1 scripts/lean-corpus.sh --hale target/release/hale --out "$RUNNER_TEMP/lean-corpus"
+
+      # The full matrix of generated programs (the sample runs in the
+      # `lean` job of every pull request).
+      - name: The Rust/Lean differential, in full
+        run: HALE_MATRIX=full cargo test --release --features hale-codegen/dynamic-llvm -p hale-cli --test lean_differential -- --nocapture

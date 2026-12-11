@@ -107,6 +107,12 @@ path = "tests/env_knobs_are_documented.rs"
 name = "lean_verify"
 path = "tests/lean_verify.rs"
 
+# F.69 (LN5): the Rust/Lean differential over generated programs; CI's
+# `lean` job runs its sample, the nightly `lean-corpus` the full matrix.
+[[test]]
+name = "lean_differential"
+path = "tests/lean_differential.rs"
+
 [[test]]
 name = "every_test_file_is_built"
 path = "tests/every_test_file_is_built.rs"

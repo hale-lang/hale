@@ -175,6 +175,9 @@ crates/hale-cli/tests/imported_type_annotation.rs#7 e32031f4b5d893f1
 crates/hale-cli/tests/imported_type_annotation.rs#8 c2c3900dfea9e803
 crates/hale-cli/tests/imported_type_annotation.rs#9 f21fbc665a9c2254
 crates/hale-cli/tests/law_selection_reaches_the_artifact.rs#2 eee350907cf202be
+crates/hale-cli/tests/lean_verify.rs#0 ecc5ac4fa56845ae
+crates/hale-cli/tests/lean_verify.rs#1 1959313fce6a92c2
+crates/hale-cli/tests/lean_verify.rs#2 8f23bea741f2db19
 crates/hale-cli/tests/lsp.rs#0 3dfd2e1f39d86dec
 crates/hale-cli/tests/lsp.rs#1 68987e25a83ab8b0
 crates/hale-cli/tests/lsp.rs#2 56e28b62324c9023
