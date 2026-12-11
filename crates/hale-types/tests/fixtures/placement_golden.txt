@@ -6956,6 +6956,10 @@ root	App
 row	App@literal1	App	main	default
 shared	App@literal1.a	A #16a5b9f9
 
+== crates/hale-types/tests/claims_typed_receivers.rs#ac5f0f93
+root	App
+row	App@literal1	App	main	default
+
 == crates/hale-types/tests/contract_expose_check.rs#7fca9f1d
 row	Child@main1	Child	main	default
 

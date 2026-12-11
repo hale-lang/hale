@@ -25753,6 +25753,13 @@ impl<'a> Checker<'a> {
                         let mark = self.walk_mark();
                         let t = self.check_expr(receiver);
                         if let Some(q) = self.scalars.quantity(&t) {
+                            // GH #2361: recorded for the allocation summary's
+                            // walk, which otherwise sees a method call on a
+                            // receiver it cannot type
+                            if self.specializing.is_none() {
+                                self.typed.quantity_conversion(self.body, callee.span());
+                                self.typed.quantity_conversion(self.body, *call_span);
+                            }
                             return self.quantity_method(*call_id, *call_span, &name.name, t, q, arg);
                         }
                         self.discard_since(mark);
