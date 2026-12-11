@@ -14354,6 +14354,32 @@ static void lotus_coro_payload_dispose(lotus_coro_t *c) {
     c->payload_size = 0;
 }
 
+/* GH #2395: a coro's stack is a mapping with one PROT_NONE page below
+ * it, so a frame that outgrows LOTUS_CORO_STACK_BYTES faults on the
+ * guard instead of writing over whatever malloc placed beneath the
+ * stack (a bounded[Row; 4096] frame copy did: the heap it corrupted came
+ * back as a segfault on the next request on Linux, and as nothing at all
+ * on macOS). The pool keeps mappings as it kept malloc'd stacks. */
+static size_t lotus_coro_guard_bytes(void) {
+    long page = sysconf(_SC_PAGESIZE);
+    return page > 0 ? (size_t)page : 4096;
+}
+static void *lotus_coro_stack_map(void) {
+    size_t guard = lotus_coro_guard_bytes();
+    size_t total = guard + LOTUS_CORO_STACK_BYTES;
+    void *base = mmap(NULL, total, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (base == MAP_FAILED) return NULL;
+    if (mprotect(base, guard, PROT_NONE) != 0) {
+        munmap(base, total);
+        return NULL;
+    }
+    return (char *)base + guard;
+}
+static void lotus_coro_stack_unmap(void *stack) {
+    size_t guard = lotus_coro_guard_bytes();
+    munmap((char *)stack - guard, guard + LOTUS_CORO_STACK_BYTES);
+}
 static void lotus_coro_free(lotus_coro_t *c) {
     if (!c) return;
     /* An abandoned run ends its hold here (decision line 19), and so
@@ -14384,7 +14410,7 @@ static void lotus_coro_free(lotus_coro_t *c) {
         lotus_delivery_region_release(c->payload_region);
         c->payload_region = NULL;
     }
-    if (c->stack) free(c->stack);
+    if (c->stack) lotus_coro_stack_unmap(c->stack);
     free(c);
 }
 
@@ -14410,7 +14436,7 @@ static lotus_coro_t *lotus_coro_alloc(lotus_coop_pool_t *p,
     } else {
         c = (lotus_coro_t *)malloc(sizeof(lotus_coro_t));
         if (!c) return NULL;
-        c->stack = malloc(LOTUS_CORO_STACK_BYTES);
+        c->stack = lotus_coro_stack_map();
         if (!c->stack) { free(c); return NULL; }
         c->stack_size = LOTUS_CORO_STACK_BYTES;
     }

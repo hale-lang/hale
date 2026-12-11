@@ -1,0 +1,144 @@
+// tests/hale/coro_stack_bounded_test.hl — GH #2395 (downstream handoff):
+// a handler on a cooperative pool runs on a 64 KiB coroutine stack. A
+// method that walks a `bounded[Row; 4096]` place and assigns a new list
+// to it used to copy the list's ~98 KiB storage onto that stack twice,
+// overrunning it into the heap: the second request segfaulted on Linux.
+// The copies take the arena past the frame cap now, and the stack has a
+// guard page, so fifty renewals through the fallback answer.
+
+type Health { status: String; }
+type Done { ok: Bool; }
+
+api Shop {
+    rpc Probe::live at "GET /healthz";
+}
+
+locus Tokens {
+    fn principal(token: String) -> std::api::Principal {
+        return std::api::Principal { mode: "bearer", name: "user" };
+    }
+    fn refused() -> String { return "no such token"; }
+}
+
+locus Probe {
+    fn live() -> Health { return Health { status: "live" }; }
+}
+
+type Row {
+    id: String = "";
+    key: String = "";
+    present: Bool = false;
+}
+
+type Held { rows: bounded[Row; 4096]; }
+
+locus Store {
+    params { rows: Held = Held { }; }
+
+    @bounded_by(self.rows)
+    fn renew(row: Row) -> Row {
+        let mut next = Held { };
+        let mut out = Row { };
+        for held in self.rows.rows {
+            if held.key == row.key { out = held; }
+            next.rows.push(held) or discard;
+        }
+        if !out.present {
+            out = row;
+            out.present = true;
+            next.rows.push(out) or discard;
+        }
+        self.rows = next;
+        return out;
+    }
+
+    fn count() -> Int { return self.rows.rows.count(); }
+}
+
+// the fallback renews a row on each request, as a data plane does
+locus Front {
+    params { store: Store = Store { }; hits: Int = 0; }
+    fn handle(req: std::http::Request) -> std::http::Response {
+        self.hits = self.hits + 1;
+        let got = self.store.renew(
+            Row { id: "r" + to_string(self.hits), key: "k" + to_string(self.hits) },
+        );
+        return std::http::Response {
+            status: 200,
+            body: got.id + " " + to_string(self.store.count()),
+        };
+    }
+}
+
+fn get(url: String) -> std::http::ClientResponse {
+    let u = std::http::parse_url(url) or std::http::Url { };
+    let req = std::http::ClientRequest { method: "GET", url: u, body: b"" };
+    return std::http::request(req) or std::http::ClientResponse {
+        status: -1,
+        headers: "",
+        body: b"",
+    };
+}
+
+locus Driver {
+    params { web: String = ""; }
+    bus { publish "rest.done" of type Done; }
+    run() {
+        let base = "http://" + self.web;
+        let mut i = 1;
+        while i <= 50 {
+            let r = get(base + "/renew");
+            std::test::assert_eq_int(r.status, 200, "request " + to_string(i) + " is answered");
+            std::test::assert_eq_str(
+                std::str::from_bytes(r.body),
+                "r" + to_string(i) + " " + to_string(i),
+                "request " + to_string(i) + " renewed its row and kept the others",
+            );
+            i = i + 1;
+        }
+        "rest.done" <- Done { ok: true };
+    }
+}
+
+main locus App {
+    params {
+        tokens: Tokens = Tokens { };
+        probe: Probe = Probe { };
+        front: Front = Front { };
+        web: api::Exposure = api::serve(
+            Shop,
+            http::Rest {
+                bind: "127.0.0.1:0",
+                codec: json,
+                principals: self.tokens,
+                fallback: self.front,
+            },
+            as: "web",
+            bound: 8,
+            on_full: refuse
+        );
+        driver: Driver = Driver { web: std::str::clone(self.web.address) };
+        finished: Bool = false;
+    }
+    bus { subscribe "rest.done" as on_done of type Done; }
+    placement {
+        web: cooperative(pool = edge) where async_io;
+        front: cooperative(pool = edge) where async_io;
+        probe: cooperative(pool = work) where async_io;
+        driver: cooperative(pool = client) where async_io;
+    }
+    run() {
+        let mut i = 0;
+        while !self.finished && i < 6000 {
+            std::time::sleep(10ms);
+            i = i + 1;
+        }
+        std::test::assert(self.finished, "the client ran to its end");
+        self.web.stop();
+    }
+    fn on_done(d: Done) {
+        self.finished = d.ok;
+    }
+}
+
+fn main() { App { }; }

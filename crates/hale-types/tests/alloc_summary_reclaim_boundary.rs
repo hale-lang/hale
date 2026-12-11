@@ -792,6 +792,7 @@ const PINNED: &[&str] = &[
     "tests/hale/check_build_parity_shapes_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/codegen_gaps_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
     "tests/hale/contextual_keywords_test.hl: 0 go, 0 appear; dump 3 tags, 0 reclaim, 0 verdicts",
+    "tests/hale/coro_stack_bounded_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/crypto_lms_test.hl: 0 go, 0 appear; dump 0 tags, 0 reclaim, 4 verdicts",
     "tests/hale/crypto_sha256_stream_test.hl: 0 go, 0 appear; dump 0 tags, 0 reclaim, 5 verdicts",
     "tests/hale/crypto_slhdsa_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",

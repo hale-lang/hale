@@ -24698,7 +24698,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             // (`crate::view_bindings`), so it walks the frame's own copy
             // — the storage, and each live element owned in the frame's
             // arena, as an owned array walk copies its array.
-            let snap = self.alloca_in_entry(st.into(), "for.bounded.owned")?;
+            let snap = self.frame_copy_slot(st.into(), "for.bounded.owned")?;
             let size = st.size_of().expect("a sized bounded storage");
             self.builder
                 .build_memcpy(snap, 8, storage, 8, size)
@@ -37261,6 +37261,30 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     ///    always struct slot 0 (`arena_field_idx`).
     /// 3. `@lotus.arena.global` — the program-wide arena (used in
     ///    main and free fns, where there's no enclosing locus).
+    /// A frame copy of a compound value the compiler makes for itself: a
+    /// `bounded` list's storage on the walk of an owned place's list
+    /// (`for.bounded.owned`) and on a locus place's assignment
+    /// (`bounded.assign.old`), and a record on a locus field's assignment
+    /// (`self_field.snap`, `self_field.old_snap`). On the stack while the
+    /// value fits the per-fn frame cap the array rule holds to
+    /// (`STACK_ARRAY_MAX_BYTES`), in the current arena past it.
+    ///
+    /// GH #2395: a record holding `bounded[Row; 4096]` is 32 KiB of
+    /// storage, a `bounded` of a wider element proportionally more, and a
+    /// handler placed on a cooperative pool runs on a 64 KiB coroutine
+    /// stack: two such copies in one frame overran the stack into the
+    /// heap (a segfault on the next request on Linux; silent on macOS).
+    pub(crate) fn frame_copy_slot(
+        &mut self,
+        ty: inkwell::types::BasicTypeEnum<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        if self.target_data.get_abi_size(&ty) <= STACK_ARRAY_MAX_BYTES {
+            return self.alloca_in_entry(ty, name);
+        }
+        let size = ty.size_of().expect("a sized frame copy");
+        self.arena_alloc(size, name)
+    }
     pub(crate) fn arena_alloc(
         &mut self,
         size: inkwell::values::IntValue<'ctx>,
@@ -37382,7 +37406,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         let old_snap = if desc.is_empty() {
             None
         } else {
-            let snap = self.alloca_in_entry(st.into(), "bounded.assign.old")?;
+            let snap = self.frame_copy_slot(st.into(), "bounded.assign.old")?;
             self.builder.build_memcpy(snap, 8, dest, 8, size).map_err(e)?;
             Some(snap)
         };
