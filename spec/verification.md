@@ -2264,7 +2264,8 @@ declaration's provenance, so a sibling's handler never stands for
 another child's). A configuration is the instances alive — each with
 its locus: an arranged instance by its index, a spawned one by a fresh
 index — the frames running, and the messages published and not yet
-dropped. A frame is a function entered on an instance with its
+dropped. A frame is a function entered on an instance — kept with the
+locus it was born as, whatever later occupies its index — with its
 **cause**: a hook the runtime starts or `fn main` (`root`); the frame
 whose body's site called it (`call`); the frame whose publish it handles,
 with the concrete subject (`deliver`); the frame whose failure it
@@ -2273,14 +2274,14 @@ supervises (`failure`). The steps, `Trans`:
 | step | when | what |
 |---|---|---|
 | birth | an arranged instance not yet alive whose every owned instance is alive (the tower's order: children before parents, spec/semantics.md § Birth order) | alive; a root frame per hook of its locus |
-| spawn | any locus, under a fresh index — a locus built outside the static tower, by a body (`let listener = Listener { }` in a `run`) or a default, any number of times | alive; a root frame per hook of its locus |
+| spawn | any locus, under a fresh index no arranged instance holds — a locus built outside the static tower, by a body (`let listener = Listener { }` in a `run`) or a default, any number of times | alive; a root frame per hook of its locus |
 | main | `fn main` | a root frame |
 | call | a running frame whose function has a call site (direct or carried) to `g` | a `call` frame of `g` |
 | publish | a running frame whose function has a send site whose wire the concrete subject lies under (`Pattern.matches`), or an absorbed publish charged to it | the message queued |
 | deliver | a published message, and a subscription whose pattern it lies under on an alive instance of the handler's locus, or an adapter whose bound wire it is (the runtime compares them exactly) | a `deliver` frame of the handler; the message stays published, so every recipient receives its copy |
 | drop | a published message | gone |
 | finish | a running frame | gone |
-| fail | a running frame on an alive instance of a locus the handler's locus supervises, by the handler declared for that child | a `failure` frame of the handler |
+| fail | a running frame whose instance was born as a locus the handler's locus supervises, by the handler declared for that child (the frame's own locus, so an index torn down and reused by another locus never redirects a failure) | a `failure` frame of the handler |
 | teardown | an alive instance none of whose owned instances is alive | not alive |
 
 Payload values, keys, the order of a queue and time are abstracted away;
@@ -2288,10 +2289,14 @@ a message is delivered to each recipient any number of times until it
 is dropped, which over-approximates the runtime's one copy per
 recipient in the direction the theorem is monotone in. `Exec P c` is a
 configuration reached from nothing alive, nothing running, nothing
-published. HaleCore holds two executions the semantics must admit:
+published. HaleCore holds two executions the semantics must admit —
 a subscriber built in a `run()` hears a message its builder published
 (`demo`), and one publish reaches two arranged instances of one locus
-(`demo2`).
+(`demo2`) — and two it must refuse: a failure frame carrying one child's
+frame into a sibling's handler is not well formed (`demo3`; `WF.failure`
+demands the supervision row for the frame's own locus, and `exec_wf`
+keeps every running frame well formed), and a spawn never takes an
+arranged instance's index.
 
 A frame **carries** a chain from function `a` (`Carries v avoid a fr`):
 one or more hops, each a `call` link of a selected kind or a `deliver`
