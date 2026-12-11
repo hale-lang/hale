@@ -3231,6 +3231,17 @@ fn a_number_past_the_checker_s_range_is_refused() {
     assert!(ds.iter().any(|d| d.contains("claim `sum` is uncertified") && d.contains("is past the checker's range")), "{ds:#?}");
     let ds = diags(&protocol("", "back: require always(-9223372036854775807 - 9223372036854775807 - 2 == 0);"));
     assert!(ds.iter().any(|d| d.contains("claim `back` is uncertified") && d.contains("is past the checker's range")), "{ds:#?}");
+    // Review: a diagnostic rendering a pinned `i64::MIN` beside a count
+    // (the missing comparison's) neither panics nor prints `- -`.
+    let src = protocol("", "edge: require always(published(topic Replies) - 9223372036854775807 - 9223372036854775807);");
+    let err = hale_syntax::parse_source(&src).err().map(|d| format!("{d:?}")).unwrap_or_default();
+    assert!(err.contains("published(topic Replies) - 9223372036854775808"), "{err}");
+    assert!(!err.contains("- -"), "{err}");
+    let err = hale_syntax::parse_source(&protocol("", "lead: require always(-9223372036854775807 * published(topic Replies) - 9223372036854775807 * published(topic Replies));"))
+        .err()
+        .map(|d| format!("{d:?}"))
+        .unwrap_or_default();
+    assert!(err.contains("expected a comparison"), "{err}");
     // In range, the fold is exact.
     let ds = diags(&protocol("", "exact: require always(4294967296 - 4294967295 >= 1);"));
     assert!(ds.is_empty(), "{ds:#?}");

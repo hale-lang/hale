@@ -1024,7 +1024,8 @@ impl TLin {
     pub fn display(&self) -> String {
         let mut out = String::new();
         for (i, (c, t)) in self.terms.iter().enumerate() {
-            let (sign, mag) = if *c < 0 { ("-", -c) } else { ("+", *c) };
+            // `unsigned_abs`: `i64::MIN`'s magnitude has no `i64`.
+            let (sign, mag) = if *c < 0 { ("-", c.unsigned_abs()) } else { ("+", c.unsigned_abs()) };
             if i == 0 {
                 if sign == "-" {
                     out.push('-');
@@ -1040,7 +1041,7 @@ impl TLin {
         if self.terms.is_empty() {
             out.push_str(&self.konst.to_string());
         } else if self.konst != 0 {
-            out.push_str(&format!(" {} {}", if self.konst < 0 { "-" } else { "+" }, self.konst.abs()));
+            out.push_str(&format!(" {} {}", if self.konst < 0 { "-" } else { "+" }, self.konst.unsigned_abs()));
         }
         out
     }
