@@ -3644,6 +3644,7 @@ pub fn summarize_within(
     let no_raises: BTreeMap<(u32, u32), String> = BTreeMap::new();
     let no_cursors: BTreeSet<(u32, u32)> = BTreeSet::new();
     let no_receivers: BTreeMap<(u32, u32), String> = BTreeMap::new();
+    let no_quantity_conversions: BTreeSet<(u32, u32)> = BTreeSet::new();
     let no_renders: BTreeMap<(u32, u32), Vec<String>> = BTreeMap::new();
     let cell_copies: BTreeMap<usize, BTreeMap<(u32, u32), &'static str>> = identified
         .iter()
@@ -3776,6 +3777,11 @@ pub fn summarize_within(
                 .filter(|d| d.universe == SiteUniverse::User && !is_stdlib_copy(ids))
                 .and_then(|d| calls.receivers.get(&d.index))
                 .unwrap_or(&no_receivers),
+            quantity_conversions: key
+                .decl
+                .filter(|d| d.universe == SiteUniverse::User && !is_stdlib_copy(ids))
+                .and_then(|d| calls.quantity_conversions.get(&d.index))
+                .unwrap_or(&no_quantity_conversions),
             renders: key
                 .decl
                 .filter(|d| d.universe == SiteUniverse::User && !is_stdlib_copy(ids))
@@ -6349,6 +6355,9 @@ struct Walker<'a> {
     /// span ([`crate::typed_bodies::TypedBody::receivers`]): what a
     /// receiver this walk cannot type is.
     receivers: &'a BTreeMap<(u32, u32), String>,
+    /// GH #2361: the quantity conversions the check resolved in this body,
+    /// by callee and call span ([`crate::typed_bodies::CheckedCalls::quantity_conversions`]).
+    quantity_conversions: &'a BTreeSet<(u32, u32)>,
     /// RFC #2035: the template functions each rendering calls, by the
     /// rendered value's span ([`crate::typed_bodies::CheckedCalls::renders`]).
     renders: &'a BTreeMap<(u32, u32), Vec<String>>,
@@ -8234,6 +8243,21 @@ impl<'a> Walker<'a> {
                     })
                 };
                 recv_ty = owner.clone();
+                // GH #2361: a quantity's `x.in(u)` and `x.split(u)` (GH
+                // #1076 U3) are the dialect's conversions, lowered inline
+                // as `rescale` is: the check records each one it resolves
+                // (`CheckedCalls::quantity_conversions`), and only such a call is no
+                // edge and no unknown receiver. A `split` the check did not
+                // so identify, a locus's own on a receiver the walk cannot
+                // type among them, stays the hole it was (review: an
+                // unchecked summary has no receiver types, and must not
+                // read their absence as a conversion).
+                if receiver_present
+                    && (self.quantity_conversions.contains(&(at.start.0, at.end.0))
+                        || self.quantity_conversions.contains(&(span.start.0, span.end.0)))
+                {
+                    receiver_present = false;
+                }
                 match owner {
                     Some(ty) => match self.known.get(&(Some(ty), name.name.clone())) {
                         Some(key) => Callee::Resolved(key.clone()),

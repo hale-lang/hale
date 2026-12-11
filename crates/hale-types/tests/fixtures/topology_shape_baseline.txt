@@ -1959,6 +1959,7 @@ crates/hale-types/tests/claims_on_demand_modules.rs#1 adc76ea389718848
 crates/hale-types/tests/claims_path_calls.rs#0 8be9da328751c8c8
 crates/hale-types/tests/claims_phases.rs#2 06127e7b0cff74ff
 crates/hale-types/tests/claims_phases.rs#8 5773bb7ba589db3d
+crates/hale-types/tests/claims_typed_receivers.rs#1 435f3bd2e8b6527f
 crates/hale-types/tests/constitutions.rs#0 2a2f5fd182496fe2
 crates/hale-types/tests/contract_expose_check.rs#2 c9f68cd1c70737ed
 crates/hale-types/tests/contract_expose_check.rs#3 75cbbf65dddb6de1

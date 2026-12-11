@@ -703,6 +703,11 @@ pub struct TypedBody {
     /// GH #1984: the element cursors over a collection, by the callee's
     /// span ([`CheckedCalls::cursors`]).
     pub cursors: std::collections::BTreeSet<(u32, u32)>,
+    /// GH #2361: the quantity conversions `x.in(u)` / `x.split(u)` the
+    /// check resolved (GH #1076 U3), by the callee's span and the call's:
+    /// no call the allocation summary's walk could follow, so neither an
+    /// edge nor an unknown receiver ([`CheckedCalls::quantity_conversions`]).
+    pub quantity_conversions: std::collections::BTreeSet<(u32, u32)>,
     /// GH #2228: the type a method call's receiver has, as the check typed
     /// it, by the callee's span (`m.set` of `m.set(v)`): a locus's or an
     /// interface's declared (merged) name. The allocation summary's walk
@@ -771,6 +776,8 @@ pub struct CheckedCalls {
     /// reached (a local, a param, a record's or a locus's field, a path
     /// of them) and whatever it is named. An element chain rides one.
     pub cursors: BTreeMap<u32, std::collections::BTreeSet<(u32, u32)>>,
+    /// GH #2361: each body's quantity conversions ([`TypedBody::quantity_conversions`]).
+    pub quantity_conversions: BTreeMap<u32, std::collections::BTreeSet<(u32, u32)>>,
     /// GH #2228: each body's method receivers as the check typed them
     /// ([`TypedBody::receivers`]), by the callee's span.
     pub receivers: BTreeMap<u32, BTreeMap<(u32, u32), String>>,
@@ -799,6 +806,9 @@ fn checked_calls_of(bodies: &BTreeMap<u32, TypedBody>) -> CheckedCalls {
         }
         if !typed.cursors.is_empty() {
             out.cursors.insert(*body, typed.cursors.clone());
+        }
+        if !typed.quantity_conversions.is_empty() {
+            out.quantity_conversions.insert(*body, typed.quantity_conversions.clone());
         }
         if !typed.receivers.is_empty() {
             out.receivers.insert(*body, typed.receivers.clone());
@@ -2283,6 +2293,15 @@ impl TypingRecord {
             return;
         }
         self.body(body).cursors.insert((callee.start.0, callee.end.0));
+    }
+
+    /// GH #2361: the quantity conversion at `at` (its callee's span, or its
+    /// call's) in the body `body`.
+    pub fn quantity_conversion(&mut self, body: NodeId, at: Span) {
+        if body.is_none() {
+            return;
+        }
+        self.body(body).quantity_conversions.insert((at.start.0, at.end.0));
     }
 
     /// RFC #2035: rendering the value at `at` in the body `body` calls the

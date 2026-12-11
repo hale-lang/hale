@@ -362,6 +362,10 @@ Claim [330..334] claim `gate` violated: un-granted edge `A::go` -> `B::work` —
 Claim [159..173] claim `gate`: this call crosses the boundary. A call cannot be granted — route it through a topic named in the grant list, or move the callee out of `b_side`
 --- crates/hale-types/tests/claims_phases.rs#6 ---
 Claim [601..603] claim `sw` violated: counted 2 publisher(s) (`P1`, `P2`) of `Tasks`, claim requires == 1
+--- crates/hale-types/tests/claims_typed_receivers.rs#2 ---
+Claim [394..411] claim `d_touches_nothing` violated: `d` reaches `effects(touching)` — witness: `Pool::split_one` -> `Puller::split` -> `touch`
+Claim [149..156] claim `d_touches_nothing`: the boundary into `effects(touching)` is crossed by this call
+Claim [48..53] claim `d_touches_nothing`: the forbidden destination `touch` is declared here
 --- crates/hale-types/tests/depends_set.rs#0 ---
 Claim [376..383] declared dependency set is invalid: `Carry` names `DECLARED`, which is not a topic or subject in this application — so the set constrains nothing and cannot be judged. Name a declared topic, or remove the entry.
 --- crates/hale-types/tests/display_templates.rs#1 ---

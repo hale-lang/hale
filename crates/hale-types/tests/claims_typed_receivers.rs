@@ -136,3 +136,77 @@ fn a_receiver_the_check_did_not_type_stays_opaque() {
         assert!(opaque.contains(want), "{want} is opaque without the check's answer: {opaque:?}");
     }
 }
+
+/// GH #2361: a quantity's dialect conversion, `x.split(u)`, is no call
+/// the walk could follow (the checker types it, lowering emits it
+/// inline), so a fn that uses one is no untyped-receiver hole: a claim
+/// over it certifies, and the program has no diagnostic at all. Before,
+/// "calls `split` on a receiver the compiler cannot type" refused the
+/// claim, and the remedy it named (bind the receiver to a typed local)
+/// was already the program's shape. An unrelated locus declaring its own
+/// `split` changes nothing: the rule reads the receiver, not the
+/// program's method names (review), and that locus's own `split` on a
+/// receiver typed as it stays a real edge.
+#[test]
+fn a_quantity_conversion_method_is_no_untyped_receiver() {
+    let body = r#"
+fn minutes_of(d: Duration) -> Int {
+    let (mins, rest) = d.split(1min);
+    return mins;
+}
+
+group e = { minutes_of };
+
+main locus App {
+    claims {
+        e_holds_no_secret: forbid reaches(e, effects(secret_use));
+    }
+}
+
+fn main() { App { }; }
+"#;
+    let ds = diags(body);
+    assert!(ds.is_empty(), "a quantity's split must not hole the walk, and the fixture must check: {ds:?}");
+
+    let with_other = format!("locus Other {{ fn split(x: Int) -> Int {{ return x; }} }}\n{body}");
+    let ds = diags(&with_other);
+    assert!(ds.is_empty(), "an unrelated locus's `split` must not change the answer: {ds:?}");
+}
+
+/// Review of GH #2361: a locus's own `split`, called on a receiver the
+/// summary cannot type from the syntax (an array's element), is still the
+/// method it is: with the check's receiver type the claim reports the
+/// violation through it, and without any receiver type it stays an
+/// unknown call, never a conversion. Only a `split` the check resolved as
+/// a quantity's is cleared.
+#[test]
+fn a_locus_split_on_an_untyped_receiver_is_still_its_method() {
+    let src = r#"
+effect touching;
+@effects(is: { touching })
+fn touch() -> Int { return 1; }
+
+locus Puller { params { n: Int = 0; } fn split(x: Int) -> Int { return touch() + x; } }
+
+locus Pool {
+    params { ps: [Puller; 2] = [Puller { }; 2]; }
+    fn split_one(i: Int) -> Int { return self.ps[i].split(i); }
+}
+
+group d = { Pool };
+
+main locus App {
+    params { pool: Pool = Pool { }; }
+    claims {
+        d_touches_nothing: forbid reaches(d, effects(touching));
+    }
+}
+
+fn main() { App { }; }
+"#;
+    let ds = diags(src);
+    assert!(
+        ds.iter().any(|d| d.contains("d_touches_nothing") && d.contains("Puller::split")),
+        "the claim must be violated through Puller::split: {ds:?}"
+    );
+}
