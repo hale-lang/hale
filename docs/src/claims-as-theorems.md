@@ -218,12 +218,14 @@ once: the generator's own oracle, the compiler and the kernel
 
 LN5's second half ties the denotation to a run. `HaleCore.Semantics` is
 an operational semantics of the locus graph over those same lower rows:
-instances are born in the tower's order, children first; a running frame
-calls a site of its function, or publishes a concrete subject under one
-of its wires; a queued message is delivered to a subscription whose
-pattern it lies under on a born instance, or to the adapter whose bound
-wire it is; frames finish, failures reach the supervising handler,
-instances are torn down. Every frame carries its cause — the frame that
+instances are born in the tower's order, children first, or spawned
+under a fresh index when a body or a default builds a locus outside it;
+a running frame calls a site of its function, or publishes a concrete
+subject under one of its wires; a published message is delivered to
+every subscription whose pattern it lies under on an alive instance, and
+to the adapter whose bound wire it is, until it is dropped; frames
+finish, a failure reaches the handler its parent declares for that
+child, instances are torn down. Every frame carries its cause — the frame that
 called it or whose publish it handles — and the abstraction theorem,
 `forbidReaches_semantics`, says: when the model's edges are the lower
 rows' derivation, a certified `forbid reaches(SRC, DST)` means that in no

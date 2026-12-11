@@ -1549,3 +1549,145 @@ fn re_emitting_without_the_derivation_removes_its_modules() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// F.69 (LN5b): a supervision row joins the handler that declares it, so a
+/// child's failure never dispatches to its sibling's handler (codex review
+/// of #2385: the join to every handler of the parent stated four triples
+/// for two children).
+#[test]
+fn a_child_s_failure_reaches_only_its_own_handler() {
+    let dir = scratch("supervises");
+    let src = program(
+        &dir,
+        "sup.hl",
+        r#"
+locus Alpha { params { n: Int = 0; } fn go() { self.n = self.n + 1; } }
+locus Beta { params { n: Int = 0; } fn go() { self.n = self.n + 1; } }
+locus Parent {
+    params { a: Alpha = Alpha { }; b: Beta = Beta { }; }
+    on_failure(child: Alpha, err: ClosureViolation) { restart(child); }
+    on_failure(child: Beta, err: ClosureViolation) { restart(child); }
+    fn poke() { self.a.go(); self.b.go(); }
+}
+group parents = { Parent };
+group alphas = { Alpha };
+main locus App {
+    params { p: Parent = Parent { }; }
+    claims { apart: forbid reaches(alphas, parents); }
+    run() { self.p.poke(); }
+}
+fn main() { App { }; }
+"#,
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--lean", pkg.to_str().unwrap(), "--lean-derive"], &dir);
+    assert!(out.contains("wrote the Lean package"), "{code}\n{out}\n{err}");
+    let lower = std::fs::read_to_string(pkg.join("Lower.lean")).unwrap();
+    let start = lower.find("def prog_supervises_0").expect("the supervision table");
+    let table = &lower[start..start + lower[start..].find("]\n").unwrap()];
+    let rows: Vec<&str> = table.lines().filter(|l| l.trim_start().starts_with('(')).collect();
+    assert_eq!(rows.len(), 2, "one row per child, each to its own handler:\n{table}");
+    for row in &rows {
+        let alpha = row.contains("supervises L_locus_") && row.contains("(Alpha)");
+        let beta = row.contains("(Beta)");
+        assert!(alpha != beta, "{row}");
+        if alpha {
+            assert!(row.contains("on_failure(Alpha,"), "Alpha's failure reaches Alpha's handler: {row}");
+        } else {
+            assert!(row.contains("on_failure(Beta,"), "Beta's failure reaches Beta's handler: {row}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F.69 (LN5b): a subscriber built in a `run()` body is a spawned instance
+/// of the semantics; the package states the subscription and the hop, and
+/// `HaleCore.Semantics` admits the delivery (its `demo` execution is this
+/// program's shape). The package checks with the derivation.
+#[test]
+fn a_listener_built_in_run_is_a_spawned_subscriber() {
+    let dir = scratch("spawned");
+    let src = program(
+        &dir,
+        "spawned.hl",
+        r#"
+type Ping { n: Int = 0; }
+topic Pings { payload: Ping; subject: "p"; }
+locus Listener {
+    params { heard: Int = 0; }
+    bus { subscribe Pings as hear; }
+    fn hear(p: Ping) { self.heard = self.heard + 1; }
+}
+group apps = { App };
+group listeners = { Listener };
+main locus App {
+    params { n: Int = 0; }
+    bus { publish Pings; }
+    claims { heard: require subscribes(some listeners, topic Pings); }
+    run() {
+        let listener = Listener { };
+        Pings <- Ping { };
+        self.n = self.n + 1;
+    }
+}
+fn main() { App { }; }
+"#,
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--lean", pkg.to_str().unwrap(), "--lean-derive"], &dir);
+    assert!(out.contains("wrote the Lean package"), "{code}\n{out}\n{err}");
+    let lower = std::fs::read_to_string(pkg.join("Lower.lean")).unwrap();
+    let edges = &lower[lower.find("def edgesAll_0").expect("the edge table")..];
+    assert!(edges.contains("App::run") && edges.contains("Listener::hear"), "the hop is stated: {edges}");
+    let insts = &lower[lower.find("def prog_instances_0").expect("the instance table")..];
+    assert!(!insts[..insts.find("]\n").unwrap()].contains("Listener"), "the listener is no arranged instance; the semantics spawns it:\n{insts}");
+    if lake().is_some() {
+        let (_, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert!(out.contains("and the derivation of its relations"), "{out}\n{err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F.69 (LN5b): two arranged instances of one subscribing locus both hear
+/// one publish. The package states both instances; `HaleCore.Semantics`
+/// admits the two deliveries from one published message (its `demo2`
+/// execution is this program's shape: a delivery leaves the message
+/// published for the other recipient, codex review of #2385).
+#[test]
+fn one_publish_reaches_two_arranged_listeners() {
+    let dir = scratch("broadcast");
+    let src = program(
+        &dir,
+        "broadcast.hl",
+        r#"
+type Ping { n: Int = 0; }
+topic Pings { payload: Ping; subject: "p"; }
+locus Listener {
+    params { heard: Int = 0; }
+    bus { subscribe Pings as hear; }
+    fn hear(p: Ping) { self.heard = self.heard + 1; }
+}
+group listeners = { Listener };
+main locus App {
+    params { n: Int = 0; a: Listener = Listener { }; b: Listener = Listener { }; }
+    bus { publish Pings; }
+    claims { two: count subscribers(topic Pings) == 1; }
+    run() { Pings <- Ping { }; self.n = self.n + 1; }
+}
+fn main() { App { }; }
+"#,
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--lean", pkg.to_str().unwrap(), "--lean-derive"], &dir);
+    assert!(out.contains("wrote the Lean package"), "{code}\n{out}\n{err}");
+    let lower = std::fs::read_to_string(pkg.join("Lower.lean")).unwrap();
+    let start = lower.find("def prog_instances_0").expect("the instance table");
+    let table = &lower[start..start + lower[start..].find("]\n").unwrap()];
+    let listeners = table.lines().filter(|l| l.trim_start().starts_with('(') && l.contains("(Listener)")).count();
+    assert_eq!(listeners, 2, "both arranged listeners are instances the semantics delivers to:\n{table}");
+    if lake().is_some() {
+        let (_, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+        assert!(out.contains("and the derivation of its relations"), "{out}\n{err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

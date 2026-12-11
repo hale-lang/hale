@@ -1555,13 +1555,32 @@ impl Projection {
                 })
                 .collect();
             hooks.sort_unstable();
+            // Each supervision row joins the handler that declares it: by
+            // the `on_failure` declaration's provenance (the row's span is
+            // the handler's, interned once), else by the handler's name,
+            // `Parent::on_failure(<child>,<error>)`. A row no handler of
+            // the parent declares is not stated (a sibling's handler never
+            // handles another child's failure).
             let mut supervises: Vec<(usize, usize, usize)> = Vec::new();
             for sv in &r.supervises {
                 let hale_model::SupervisedRef::Locus(child) = &sv.child else { continue };
-                for (i, f) in e.functions.iter().enumerate() {
-                    if f.kind == hale_model::FunctionKind::FailureHandler && f.owner == Some(sv.parent) {
-                        supervises.push((sv.parent.index(), child.index(), i));
-                    }
+                let handlers: Vec<usize> = e
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.kind == hale_model::FunctionKind::FailureHandler && f.owner == Some(sv.parent))
+                    .map(|(i, _)| i)
+                    .collect();
+                let by_span: Vec<usize> = handlers.iter().copied().filter(|i| e.functions[*i].provenance == sv.provenance).collect();
+                let chosen: Vec<usize> = if !by_span.is_empty() {
+                    by_span
+                } else {
+                    let child_name = &e.loci[child.index()].name;
+                    let wanted = format!("{}::on_failure({},{})", e.loci[sv.parent.index()].name, child_name, sv.error_type);
+                    handlers.iter().copied().filter(|i| e.functions[*i].name == wanted).collect()
+                };
+                for h in chosen {
+                    supervises.push((sv.parent.index(), child.index(), h));
                 }
             }
             supervises.sort_unstable();

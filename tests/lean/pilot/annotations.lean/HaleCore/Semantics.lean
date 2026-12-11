@@ -61,8 +61,12 @@ def Frame.inst : Frame → Option Instance
   | .deliver _ _ _ i => i
   | .failure _ _ i => i
 
+/-- A configuration: the instances alive — each with its locus; an arranged
+instance by its own index, a spawned one (built outside the static tower,
+by a body or a default) by a fresh index — the frames running, and the
+messages published and not yet dropped. -/
 structure Config where
-  born : List Instance := []
+  born : List (Instance × Locus) := []
   running : List Frame := []
   queue : List (Frame × List String) := []
 
@@ -74,12 +78,16 @@ def Prog.publishes (P : Prog) (fr : Frame) (subj : List String) : Prop :=
   ∨ (∃ h ∈ P.lower.absorbedHoles, h.src = fr.fn ∧ ∃ pat ∈ h.patterns, pat.matches subj = true)
 
 /-- Whom a subject is handed to: a subscription whose pattern it lies
-under, on a born instance of the handler's locus; or the `send` of an
-adapter whose bound wire it is (the runtime compares them exactly). -/
+under, on an alive instance of the handler's locus (arranged or spawned);
+or the `send` of an adapter whose bound wire it is (the runtime compares
+them exactly). -/
 def Prog.takes (P : Prog) (c : Config) (subj : List String) (h : Fn) (i : Option Instance) : Prop :=
   (∃ q ∈ P.lower.subs, q.handler = h ∧ (P.lower.pattern q.subject).matches subj = true
-      ∧ ∃ j l, i = some j ∧ (j, l) ∈ P.instances ∧ P.lower.locusOf h = some l ∧ j ∈ c.born)
+      ∧ ∃ j l, i = some j ∧ (j, l) ∈ c.born ∧ P.lower.locusOf h = some l)
   ∨ (∃ b ∈ P.lower.bindings, b.send = h ∧ b.wire.wild = false ∧ b.wire.segs = subj)
+
+/-- An instance index is alive. -/
+def Config.alive (c : Config) (i : Instance) : Prop := ∃ l, (i, l) ∈ c.born
 
 /-- The frames a birth starts: each hook of the locus, on the instance. -/
 def Prog.hookFrames (P : Prog) (l : Locus) (i : Instance) : List Frame :=
@@ -94,24 +102,40 @@ theorem Prog.mem_hookFrames {P : Prog} {l : Locus} {i : Instance} {fr : Frame} (
   · cases hx
 
 inductive Trans (P : Prog) : Config → Config → Prop
+  /-- An arranged instance is born once every instance it owns is (the
+  static tower's order, children before parents), and its hooks start. -/
   | birth {c : Config} (i : Instance) (l : Locus) :
-      (i, l) ∈ P.instances → i ∉ c.born → (∀ j, (i, j) ∈ P.owns → j ∈ c.born) →
-      Trans P c { c with born := i :: c.born, running := P.hookFrames l i ++ c.running }
+      (i, l) ∈ P.instances → ¬ c.alive i → (∀ j, (i, j) ∈ P.owns → c.alive j) →
+      Trans P c { c with born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running }
+  /-- A locus built outside the static tower — by a body (`let listener =
+  Listener { }` in a `run`), by a default — is born under a fresh index,
+  any number of times, and its hooks start. -/
+  | spawn {c : Config} (i : Instance) (l : Locus) :
+      ¬ c.alive i → Trans P c { c with born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running }
   | main {c : Config} (f : Fn) : (none, f) ∈ P.hooks → Trans P c { c with running := .root f none :: c.running }
   | call {c : Config} (fr : Frame) (g : Fn) (i : Option Instance) :
       fr ∈ c.running → (⟨fr.fn, g⟩ : CallSite) ∈ P.lower.callSites ++ P.lower.carried →
       Trans P c { c with running := .call fr g i :: c.running }
   | publish {c : Config} (fr : Frame) (subj : List String) :
       fr ∈ c.running → P.publishes fr subj → Trans P c { c with queue := (fr, subj) :: c.queue }
+  /-- A published message is handed to a recipient; it stays published,
+  so every recipient receives its copy (a broadcast reaches each alive
+  subscriber of its wire), until it is dropped. -/
   | deliver {c : Config} (fr : Frame) (subj : List String) (h : Fn) (i : Option Instance) :
       (fr, subj) ∈ c.queue → P.takes c subj h i →
-      Trans P c { c with running := .deliver fr subj h i :: c.running, queue := c.queue.erase (fr, subj) }
+      Trans P c { c with running := .deliver fr subj h i :: c.running }
+  /-- A published message is dropped: delivered to everyone it will reach. -/
+  | drop {c : Config} (fr : Frame) (subj : List String) :
+      (fr, subj) ∈ c.queue → Trans P c { c with queue := c.queue.erase (fr, subj) }
   | finish {c : Config} (fr : Frame) : fr ∈ c.running → Trans P c { c with running := c.running.erase fr }
+  /-- A frame on an instance of a supervised locus fails; the handler the
+  supervising locus declares for that child runs. -/
   | fail {c : Config} (fr : Frame) (j : Instance) (l pl : Locus) (h : Fn) (pi : Option Instance) :
-      fr ∈ c.running → fr.inst = some j → (j, l) ∈ P.instances → (pl, l, h) ∈ P.supervises →
+      fr ∈ c.running → fr.inst = some j → (j, l) ∈ c.born → (pl, l, h) ∈ P.supervises →
       Trans P c { c with running := .failure fr h pi :: c.running }
-  | teardown {c : Config} (i : Instance) : i ∈ c.born → (∀ j, (i, j) ∈ P.owns → j ∉ c.born) →
-      Trans P c { c with born := c.born.erase i }
+  /-- An instance is torn down once nothing it owns is alive. -/
+  | teardown {c : Config} (i : Instance) (l : Locus) : (i, l) ∈ c.born → (∀ j, (i, j) ∈ P.owns → ¬ c.alive j) →
+      Trans P c { c with born := c.born.erase (i, l) }
 
 inductive Exec (P : Prog) : Config → Prop
   | init : Exec P {}
@@ -158,6 +182,14 @@ theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
       · obtain ⟨f, rfl⟩ := Prog.mem_hookFrames hfr
         exact WF.root _ _
       · exact hr fr hfr
+    | spawn i l hni =>
+      refine ⟨?_, hq⟩
+      intro fr hfr
+      simp only [List.mem_append] at hfr
+      rcases hfr with hfr | hfr
+      · obtain ⟨f, rfl⟩ := Prog.mem_hookFrames hfr
+        exact WF.root _ _
+      · exact hr fr hfr
     | main f hf =>
       refine ⟨?_, hq⟩
       intro fr hfr
@@ -190,8 +222,9 @@ theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
           · exact Or.inl ⟨q, hq', hh, hm⟩
           · exact Or.inr ⟨b, hb, hs, hw, he⟩
         · exact hr x hx
-      · intro x hx
-        exact hq x (List.mem_of_mem_erase hx)
+      · exact hq
+    | drop fr subj _ =>
+      exact ⟨hr, fun x hx => hq x (List.mem_of_mem_erase hx)⟩
     | finish fr hfr =>
       exact ⟨fun x hx => hr x (List.mem_of_mem_erase hx), hq⟩
     | fail fr j l pl h pi hfr _ _ _ =>
@@ -201,7 +234,7 @@ theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
       rcases hx with rfl | hx
       · exact WF.failure _ _ _ (hr fr hfr)
       · exact hr x hx
-    | teardown i _ _ => exact ⟨hr, hq⟩
+    | teardown i l _ _ => exact ⟨hr, hq⟩
 
 /-- A literal binding whose wire a subject is takes every well-formed
 pattern the subject lies under. -/
@@ -373,5 +406,43 @@ theorem forbidReaches_semantics {P : Prog} {m : Model} (hd : derivationOk P.lowe
   intro fr hfr hd' a ha hcar
   have hwfr := (exec_wf he).1 fr hfr
   exact hc a ha fr.fn hd' (carries_reach hd hwf hwfr hcar)
+
+/-! ## Two executions the semantics must admit (regressions from the review
+of #2385)
+
+A subscriber built in a `run()` body hears a message: `App` is the one
+arranged instance, `Listener` is spawned, the publish is delivered to it.
+And one publish reaches two arranged instances of one locus: a delivery
+leaves the message published for the other. -/
+
+/-- `App::run` (fn 0) publishes `p`; `Listener::hear` (fn 1) subscribes it;
+`App` (locus 0, instance 0) is arranged, `Listener` (locus 1) is not. -/
+def demo : Prog :=
+  { lower := { subjects := [(0, ⟨["p"], false, false⟩)], sends := [⟨0, 0, none, false⟩],
+               subs := [⟨1, 0, none, false⟩], memberOf := [(0, 0), (1, 1)] },
+    instances := [(0, 0)], hooks := [(some 0, 0)] }
+
+example : ∃ c, Exec demo c ∧ ∃ i, (Frame.deliver (.root 0 (some 0)) ["p"] 1 (some i)) ∈ c.running := by
+  refine ⟨_, Exec.step (Exec.step (Exec.step (Exec.step .init
+      (Trans.birth 0 0 (by decide) (by simp [Config.alive]) (by simp [demo]))) (Trans.spawn 7 1 (by simp [Config.alive])))
+      (Trans.publish (.root 0 (some 0)) ["p"] (by simp [Prog.hookFrames, demo]) (Or.inl ⟨⟨0, 0, none, false⟩, by simp [demo], rfl, by decide⟩)))
+      (Trans.deliver (.root 0 (some 0)) ["p"] 1 (some 7) (by simp) (Or.inl ⟨⟨1, 0, none, false⟩, by simp [demo], rfl, by decide, 7, 1, rfl, by simp, by decide⟩)), 7, ?_⟩
+  simp
+
+/-- Two arranged `Listener`s (instances 1 and 2) beside `App`. -/
+def demo2 : Prog := { demo with instances := [(0, 0), (1, 1), (2, 1)] }
+
+example : ∃ c, Exec demo2 c
+    ∧ (Frame.deliver (.root 0 (some 0)) ["p"] 1 (some 1)) ∈ c.running
+    ∧ (Frame.deliver (.root 0 (some 0)) ["p"] 1 (some 2)) ∈ c.running := by
+  refine ⟨_, Exec.step (Exec.step (Exec.step (Exec.step (Exec.step (Exec.step .init
+      (Trans.birth 1 1 (by decide) (by simp [Config.alive]) (by simp [demo2, demo])))
+      (Trans.birth 2 1 (by decide) (by simp [Config.alive]) (by simp [demo2, demo])))
+      (Trans.birth 0 0 (by decide) (by simp [Config.alive]) (by simp [demo2, demo])))
+      (Trans.publish (.root 0 (some 0)) ["p"] (by simp [Prog.hookFrames, demo2, demo]) (Or.inl ⟨⟨0, 0, none, false⟩, by simp [demo2, demo], rfl, by decide⟩)))
+      (Trans.deliver (.root 0 (some 0)) ["p"] 1 (some 1) (by simp) (Or.inl ⟨⟨1, 0, none, false⟩, by simp [demo2, demo], rfl, by decide, 1, 1, rfl, by simp, by decide⟩)))
+      (Trans.deliver (.root 0 (some 0)) ["p"] 1 (some 2) (by simp) (Or.inl ⟨⟨1, 0, none, false⟩, by simp [demo2, demo], rfl, by decide, 2, 1, rfl, by simp, by decide⟩)), ?_, ?_⟩
+  · simp
+  · simp
 
 end HaleCore
