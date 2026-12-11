@@ -2287,7 +2287,7 @@ locus __StdApiHttpPeer {
         // sent (appending each read to a String kept every prefix alive
         // until the request was answered).
         let body = std::bytes::BytesBuilder { initial_cap: 65536 + 1 };
-        let mut buf = "";
+        let mut raw = b"";
         let mut head_end = -1;
         while self.open
             && head_end < 0
@@ -2300,10 +2300,29 @@ locus __StdApiHttpPeer {
                 self.open = false;
             } else {
                 body.append(chunk);
-                buf = buf + std::str::from_bytes(chunk);
-                head_end = std::str::index_of(buf, "\r\n\r\n");
+                raw = std::bytes::concat(raw, chunk);
+                // found in the bytes, so the head's end is the offset the
+                // body is sliced at, whatever a NUL would do to a String view
+                head_end = __api_rest_head_end(raw);
             }
         }
+        // a NUL before the head's end is no HTTP head (a String view of it
+        // would end there, and the head's text could not be read)
+        if self.open && head_end >= 0 {
+            let nul = std::bytes::find_byte(raw, 0, 0);
+            if nul >= 0 && nul < head_end {
+                self.respond(
+                    400,
+                    "{\"refusal\":"
+                        + __api_refusal_object("malformed", "a request head holds a NUL byte", "")
+                        + "}",
+                    "",
+                    false,
+                );
+                self.open = false;
+            }
+        }
+        let buf = std::str::from_bytes(raw);
         if self.open && ((head_end < 0 && body.len() >= 65536) || head_end > 65536) {
             self.respond(
                 400,
@@ -3186,6 +3205,24 @@ locus __StdApiRestNoFallback {
     fn handle(req: std::http::Request) -> std::http::Response {
         return std::http::Response { status: 404, body: "" };
     }
+}
+
+// GH #2356: the offset of the first "\r\n\r\n" in `raw`, or -1: a request's
+// head is found in the bytes it arrived as, so the end the body is sliced
+// at agrees with the bytes, whatever a NUL would do to a String view.
+fn __api_rest_head_end(raw: Bytes) -> Int {
+    let n = len(raw);
+    let mut i = std::bytes::find_byte(raw, 0, 13);
+    while i >= 0 && i + 3 < n {
+        if (std::bytes::at(raw, i + 1) or - 1) == 10
+            && (std::bytes::at(raw, i + 2) or - 1) == 13
+            && (std::bytes::at(raw, i + 3) or - 1) == 10
+        {
+            return i;
+        }
+        i = std::bytes::find_byte(raw, i + 1, 13);
+    }
+    return -1;
 }
 
 /// Whether a row of `routes` serves the request target's path, by any

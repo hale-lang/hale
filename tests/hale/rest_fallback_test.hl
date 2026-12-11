@@ -75,6 +75,26 @@ fn call(method: String, url: String, headers: String) -> std::http::ClientRespon
     };
 }
 
+// A request as written, over a fresh connection, read until the server closes.
+fn raw_request(address: String, req: Bytes) -> String {
+    let colon = std::str::index_of(address, ":");
+    let port = std::str::parse_int(address[(colon + 1)..len(address)]) or 0;
+    let fd = std::io::tcp::connect("127.0.0.1", port) or - 1;
+    if fd < 0 {
+        return "no connection";
+    }
+    std::io::tcp::__set_recv_timeout_ns(fd, 5000000000);
+    let s = std::io::tcp::Stream { conn_fd: fd };
+    s.send_bytes(req) or discard;
+    let mut out = "";
+    let mut chunk = s.recv(65536) or "";
+    while len(chunk) > 0 {
+        out = out + chunk;
+        chunk = s.recv(65536) or "";
+    }
+    return out;
+}
+
 fn post_bytes(url: String, body: Bytes) -> std::http::ClientResponse {
     let u = std::http::parse_url(url) or std::http::Url { };
     let req = std::http::ClientRequest { method: "POST", url: u, body: body };
@@ -188,6 +208,21 @@ locus Driver {
             to_string(len(raw)) + ":0:99:2",
             "body_bytes is the whole body, body the view to the NUL",
         );
+        // a NUL in the head is no HTTP head: refused as malformed, never read
+        // as a shorter head with the rest in the body
+        let bad_head = std::bytes::concat(
+            std::bytes::from_string("GET /plain HTTP/1.1\r\nHost: x\r\nX-Odd: a"),
+            std::bytes::concat(std::bytes::from_int(0), std::bytes::from_string("b\r\n\r\n")),
+        );
+        let refused = raw_request(self.web, bad_head);
+        std::test::assert(
+            std::str::starts_with(refused, "HTTP/1.1 400")
+                && std::str::contains(refused, "holds a NUL"),
+            "a head with a NUL is malformed: " + refused,
+        );
+        // parse_request fills body_bytes from the body it parses
+        let parsed = std::http::parse_request("POST /x HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc");
+        std::test::assert_eq_int(len(parsed.body_bytes), 3, "parse_request fills body_bytes");
         let wrong = post(base + "/healthz", "");
         std::test::assert_eq_int(wrong.status, 405, "another method on a row's path");
         std::test::assert(
