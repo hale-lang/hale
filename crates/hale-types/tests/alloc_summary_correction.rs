@@ -37,7 +37,10 @@ mod site_keys;
 use site_keys::leak_key;
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 /// Every target `hale check` is run over here: the corpus fixtures, the
@@ -53,12 +56,12 @@ fn targets() -> Vec<String> {
             }
         }
     };
-    push_dir("crates/hale-codegen/tests/fixtures/examples", &|p| p.is_dir());
+    push_dir("crates/hale-codegen/tests/fixtures/examples", &|p| {
+        p.is_dir()
+    });
     push_dir("tests/hale", &|p| p.to_string_lossy().ends_with("_test.hl"));
     push_dir("dna", &|p| {
-        p.is_dir()
-            && !p.ends_with("tests")
-            && hale_corpus::holds_hl(p)
+        p.is_dir() && !p.ends_with("tests") && hale_corpus::holds_hl(p)
     });
     // the host's verb program, a seed inside the host's (GH #1490)
     out.push("dna/host/verb".to_string());
@@ -111,21 +114,32 @@ fn blocks(dump: &str) -> Vec<(String, Vec<String>, Vec<String>)> {
 /// A site or loop line's kind and span, which a verdict move keeps.
 fn site_at(line: &str) -> (&str, &str) {
     let kind = line.split_whitespace().take(2).last().unwrap_or("");
-    let span = line.split_whitespace().find(|w| w.starts_with('@')).unwrap_or("");
+    let span = line
+        .split_whitespace()
+        .find(|w| w.starts_with('@'))
+        .unwrap_or("");
     (kind, span)
 }
 
 /// A collection insert's site line (`alloc vec-insert …`).
 fn is_insert(line: &str) -> bool {
-    line.starts_with("alloc ") && line.split_whitespace().nth(1).is_some_and(|k| k.ends_with("-insert"))
+    line.starts_with("alloc ")
+        && line
+            .split_whitespace()
+            .nth(1)
+            .is_some_and(|k| k.ends_with("-insert"))
 }
 
 /// A site line's verdict column.
 fn verdict(line: &str) -> &str {
-    ["once-per-invocation", "per-iteration-reclaim", "ACCUMULATES-UNBOUNDED"]
-        .into_iter()
-        .find(|v| line.contains(v))
-        .unwrap_or_else(|| panic!("a site line with no verdict: {line}"))
+    [
+        "once-per-invocation",
+        "per-iteration-reclaim",
+        "ACCUMULATES-UNBOUNDED",
+    ]
+    .into_iter()
+    .find(|v| line.contains(v))
+    .unwrap_or_else(|| panic!("a site line with no verdict: {line}"))
 }
 
 /// GH #1490 (step 4): each field replace site of `before` given `now`'s
@@ -185,7 +199,9 @@ fn change(target: &str) -> Change {
                 let Ok(snap) = Snapshot::load(&path, LoadMode::WholeSeed, &Disk, config) else {
                     return Change::default();
                 };
-                let Ok(now) = snap.demand_alloc_summary() else { return Change::default() };
+                let Ok(now) = snap.demand_alloc_summary() else {
+                    return Change::default();
+                };
                 let bundle = snap.bundle();
                 let programs: Vec<&Program> = bundle.programs.values().copied().collect();
                 // The old answer: the stdlib bodies and the renames cleared.
@@ -213,13 +229,22 @@ fn change(target: &str) -> Change {
                 let now = &now;
                 let mut c = Change::default();
                 let (old, new) = (blocks(&before.render()), blocks(&now.render()));
-                assert_eq!(old.len(), new.len(), "{target}: the dump lists the same fns and loci");
+                assert_eq!(
+                    old.len(),
+                    new.len(),
+                    "{target}: the dump lists the same fns and loci"
+                );
                 for ((ho, so, co), (hn, sn, cn)) in old.iter().zip(&new) {
                     let name = |h: &str| h.split_whitespace().nth(1).unwrap_or("").to_string();
-                    assert_eq!(name(ho), name(hn), "{target}: the dump lists the same fns and loci");
+                    assert_eq!(
+                        name(ho),
+                        name(hn),
+                        "{target}: the dump lists the same fns and loci"
+                    );
                     if ho.starts_with("fn ") && ho != hn {
                         assert!(
-                            !ho.contains("invoked-unboundedly") && hn.contains("invoked-unboundedly"),
+                            !ho.contains("invoked-unboundedly")
+                                && hn.contains("invoked-unboundedly"),
                             "{target}: {ho} -> {hn}"
                         );
                         c.invoked.push(name(hn));
@@ -230,7 +255,9 @@ fn change(target: &str) -> Change {
                     let mut next = sn.iter();
                     for o in so {
                         let n = loop {
-                            let n = next.next().unwrap_or_else(|| panic!("{target}: {ho} lost {o}"));
+                            let n = next
+                                .next()
+                                .unwrap_or_else(|| panic!("{target}: {ho} lost {o}"));
                             if site_at(n) == site_at(o) {
                                 break n;
                             }
@@ -238,7 +265,9 @@ fn change(target: &str) -> Change {
                             c.inserts += 1;
                         };
                         if o != n {
-                            *c.verdicts.entry(format!("{} -> {}", verdict(o), verdict(n))).or_default() += 1;
+                            *c.verdicts
+                                .entry(format!("{} -> {}", verdict(o), verdict(n)))
+                                .or_default() += 1;
                         }
                     }
                     for n in next {
@@ -275,8 +304,15 @@ fn change(target: &str) -> Change {
 /// The 60 targets below are the only ones the correction changes.
 #[test]
 fn no_other_target_changes() {
-    let corrected: Vec<String> = targets().into_iter().filter(|t| !change(t).is_empty()).collect();
-    let mut expected: Vec<&str> = CALL_LINES_ONLY.iter().map(|(t, _)| *t).chain(VERDICT_TARGETS.iter().copied()).collect();
+    let corrected: Vec<String> = targets()
+        .into_iter()
+        .filter(|t| !change(t).is_empty())
+        .collect();
+    let mut expected: Vec<&str> = CALL_LINES_ONLY
+        .iter()
+        .map(|(t, _)| *t)
+        .chain(VERDICT_TARGETS.iter().copied())
+        .collect();
     expected.sort();
     assert_eq!(corrected, expected);
 }
@@ -423,7 +459,7 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
 
 /// The targets whose verdicts, fns invoked unboundedly or advisory sites
 /// move, each pinned in `verdict_changes`.
-const VERDICT_TARGETS: [&str; 22] = [
+const VERDICT_TARGETS: [&str; 23] = [
     "crates/hale-codegen/tests/fixtures/examples/69-http-router",
     "crates/hale-codegen/tests/fixtures/examples/92-build-an-api",
     "dna/api",
@@ -444,6 +480,7 @@ const VERDICT_TARGETS: [&str; 22] = [
     "tests/hale/http_stream_test.hl",
     "tests/hale/rest_fallback_nested_test.hl",
     "tests/hale/rest_fallback_self_test.hl",
+    "tests/hale/rest_fallback_body_copies_test.hl",
     "tests/hale/rest_fallback_test.hl",
     "tests/hale/router_middleware_test.hl",
 ];
@@ -451,11 +488,24 @@ const VERDICT_TARGETS: [&str; 22] = [
 #[test]
 fn call_lines_only() {
     for (t, calls) in CALL_LINES_ONLY {
-        assert_eq!(change(t), Change { calls, ..Change::default() }, "{t}");
+        assert_eq!(
+            change(t),
+            Change {
+                calls,
+                ..Change::default()
+            },
+            "{t}"
+        );
     }
 }
 
-fn pinned(target: &str, calls: usize, invoked: &[&str], verdicts: &[(&str, usize)], added: &[&str]) {
+fn pinned(
+    target: &str,
+    calls: usize,
+    invoked: &[&str],
+    verdicts: &[(&str, usize)],
+    added: &[&str],
+) {
     pinned_with_inserts(target, calls, 0, invoked, verdicts, added)
 }
 
@@ -496,24 +546,15 @@ fn verdict_changes() {
             "Stamp::after",
             "Stamp::before",
         ],
-        &[
-            ("once-per-invocation -> per-iteration-reclaim", 5),
-        ],
-        &[
-        ],
+        &[("once-per-invocation -> per-iteration-reclaim", 5)],
+        &[],
     );
     pinned(
         "crates/hale-codegen/tests/fixtures/examples/92-build-an-api",
         0,
-        &[
-            "Tokens::principal",
-            "Tokens::refused",
-        ],
-        &[
-            ("once-per-invocation -> per-iteration-reclaim", 2),
-        ],
-        &[
-        ],
+        &["Tokens::principal", "Tokens::refused"],
+        &[("once-per-invocation -> per-iteration-reclaim", 2)],
+        &[],
     );
     // The org read's habitat (`OrganizationHabitat`, the core's
     // `HABITAT_FACE_ENV` and the regenerated head client) moves the core's
@@ -3387,42 +3428,26 @@ fn verdict_changes() {
     pinned(
         "tests/hale/api_binding_run_test.hl",
         2,
-        &[
-            "Table::holds",
-            "Tokens::principal",
-            "Tokens::refused",
-        ],
-        &[
-            ("once-per-invocation -> per-iteration-reclaim", 1),
-        ],
-        &[
-        ],
+        &["Table::holds", "Tokens::principal", "Tokens::refused"],
+        &[("once-per-invocation -> per-iteration-reclaim", 1)],
+        &[],
     );
     // an optional field served over a Unix exposure: its role source is
     // called per request, and no site verdict moves
     pinned(
         "tests/hale/api_optional_field_test.hl",
         2,
-        &[
-            "Table::holds",
-        ],
-        &[
-        ],
-        &[
-        ],
+        &["Table::holds"],
+        &[],
+        &[],
     );
     // the request cap's handler: the Server calls it per connection
     pinned(
         "tests/hale/http_request_cap_test.hl",
         2,
-        &[
-            "Echo::handle",
-        ],
-        &[
-            ("once-per-invocation -> per-iteration-reclaim", 2),
-        ],
-        &[
-        ],
+        &["Echo::handle"],
+        &[("once-per-invocation -> per-iteration-reclaim", 2)],
+        &[],
     );
     // the streamed body's handler: its writers' stdlib bodies only the
     // renames name, and the Server calls the handler per connection
@@ -3431,13 +3456,9 @@ fn verdict_changes() {
     pinned(
         "tests/hale/api_map_field_test.hl",
         2,
-        &[
-            "Table::holds",
-        ],
-        &[
-        ],
-        &[
-        ],
+        &["Table::holds"],
+        &[],
+        &[],
     );
     // the streamed body read: the Server calls the handler per
     // connection, and the relay's handler builds its upstream request
@@ -3463,51 +3484,31 @@ fn verdict_changes() {
     pinned(
         "tests/hale/http_stream_test.hl",
         17,
-        &[
-            "Streams::handle",
-        ],
-        &[
-            ("once-per-invocation -> per-iteration-reclaim", 1),
-        ],
-        &[
-        ],
+        &["Streams::handle"],
+        &[("once-per-invocation -> per-iteration-reclaim", 1)],
+        &[],
     );
     // enums served over a Unix exposure: its role source is called per
     // request, and no site verdict moves
     pinned(
         "tests/hale/api_enum_field_test.hl",
         2,
-        &[
-            "Table::holds",
-        ],
-        &[
-        ],
-        &[
-        ],
+        &["Table::holds"],
+        &[],
+        &[],
     );
     pinned(
         "tests/hale/router_middleware_test.hl",
         4,
-        &[
-            "Hello::handle",
-            "Stamp::after",
-            "Stamp::before",
-        ],
-        &[
-            ("once-per-invocation -> per-iteration-reclaim", 4),
-        ],
-        &[
-        ],
+        &["Hello::handle", "Stamp::after", "Stamp::before"],
+        &[("once-per-invocation -> per-iteration-reclaim", 4)],
+        &[],
     );
     // an `http::Rest` fallback's call of the program's handler
     pinned(
         "tests/hale/rest_fallback_nested_test.hl",
         0,
-        &[
-            "Front::handle",
-            "Tokens::principal",
-            "Tokens::refused",
-        ],
+        &["Front::handle", "Tokens::principal", "Tokens::refused"],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 2),
             ("once-per-invocation -> per-iteration-reclaim", 2),
@@ -3521,11 +3522,7 @@ fn verdict_changes() {
     pinned(
         "tests/hale/rest_fallback_self_test.hl",
         0,
-        &[
-            "OwnHolder::handle",
-            "Tokens::principal",
-            "Tokens::refused",
-        ],
+        &["OwnHolder::handle", "Tokens::principal", "Tokens::refused"],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 2),
             ("once-per-invocation -> per-iteration-reclaim", 2),
@@ -3541,11 +3538,7 @@ fn verdict_changes() {
         // seven more call lines since the raw-request helpers (GH #2356):
         // the streams' connect, send_bytes, sleep and recv
         10,
-        &[
-            "Front::handle",
-            "Tokens::principal",
-            "Tokens::refused",
-        ],
+        &["Front::handle", "Tokens::principal", "Tokens::refused"],
         &[
             // the `/upload` answer (GH #2356) is one more concatenation and
             // one more Response literal in the handler
@@ -3561,6 +3554,18 @@ fn verdict_changes() {
             "Front::handle StructLit(\"std::http::Response\") #3 InvokedUnboundedly",
         ],
     );
+    // the fallback once more, over one large upload (GH #2391)
+    pinned(
+        "tests/hale/rest_fallback_body_copies_test.hl",
+        2,
+        &["Front::handle", "Tokens::principal", "Tokens::refused"],
+        &[
+            // the handler answers with one Response literal
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 1),
+            ("once-per-invocation -> per-iteration-reclaim", 1),
+        ],
+        &["Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly"],
+    );
     // GH #2216: a call on a literal of an imported seed's locus
     // (`let a = db::Args { }; a.add(…)`) types its receiver through the
     // renames, so it names `db::Args::add` (139 more call lines), which a
@@ -3574,9 +3579,7 @@ fn verdict_changes() {
         "dna/core",
         2174,
         139,
-        &[
-            "__lib_dna__core__pond__db___args__Args::add",
-        ],
+        &["__lib_dna__core__pond__db___args__Args::add"],
         &[],
         &[],
     );
@@ -3593,9 +3596,7 @@ fn verdict_changes() {
         "dna/organism",
         2257,
         139,
-        &[
-            "__lib_dna__core__pond__db___args__Args::add",
-        ],
+        &["__lib_dna__core__pond__db___args__Args::add"],
         &[],
         &[],
     );
@@ -3620,5 +3621,3 @@ fn verdict_changes() {
         &[],
     );
 }
-
-

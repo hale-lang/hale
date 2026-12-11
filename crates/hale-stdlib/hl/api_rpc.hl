@@ -2402,13 +2402,18 @@ locus __StdApiHttpPeer {
                     self.published = true;
                     self.answered = true;
                     let whole = body.finish() or std::bytes::from_string("");
+                    // GH #2391: the head alone is parsed (as the routing
+                    // `head` was); the body is one slice of the received
+                    // buffer, and `body` the String view of that slice, so a
+                    // large request is copied twice here, not five times
                     let mut req = std::http::parse_request(
-                        std::str::from_bytes(std::bytes::slice(whole, 0, head_end + 4 + want)),
+                        std::str::from_bytes(std::bytes::slice(whole, 0, head_end + 4)),
                     );
                     req.conn_fd = self.fd;
                     // GH #2356: the body as received, every byte; `body`
                     // is the String view of the same bytes
                     req.body_bytes = std::bytes::slice(whole, head_end + 4, head_end + 4 + want);
+                    req.body = std::str::from_bytes(req.body_bytes);
                     // a name no program binds: a program's own `serve`
                     // would otherwise be the one called
                     let __api_rest_fallback_fn = self.serve_fallback;
