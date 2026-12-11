@@ -38,9 +38,7 @@ use std::path::{Path, PathBuf};
 use hale_frontend::frontend::LoadMode;
 use hale_frontend::snapshot::{Config, Snapshot};
 use hale_frontend::source::Disk;
-use hale_types::alloc_summary::{
-    summarize_identified, AllocSummary, Frame, LeakSite, LoopAt, ReclaimScope,
-};
+use hale_types::alloc_summary::{summarize_identified, AllocSummary, Frame, LeakSite, LoopAt, ReclaimScope};
 
 #[path = "support/site_keys.rs"]
 mod site_keys;
@@ -52,9 +50,7 @@ fn summarize(src: &str) -> AllocSummary {
     // F.66: a `bounded` list's operations, written as a load settles them
     // (the check decides which method calls they are)
     if src.contains("bounded[") {
-        let snap = Snapshot::from_program(program, Vec::new(), Config::check(true, false))
-            .unwrap_or_else(|_| panic!("loads"))
-            .settled();
+        let snap = Snapshot::from_program(program, Vec::new(), Config::check(true, false)).unwrap_or_else(|_| panic!("loads")).settled();
         program = snap.program().expect("the program").clone();
     }
     let ids = hale_types::snapshot::mint([("app.hl", &mut program)], &[]);
@@ -78,23 +74,10 @@ fn old_model(now: &AllocSummary) -> AllocSummary {
 /// The leak sites of the program's own fns, now and before.
 fn leaks(now: &AllocSummary) -> (Vec<String>, Vec<String>) {
     let own = |s: &AllocSummary, l: &LeakSite| s.is_own(&l.owner);
-    let is: Vec<String> = now
-        .leak_sites()
-        .iter()
-        .filter(|l| own(now, l))
-        .map(|l| leak_key(now, l))
-        .collect();
+    let is: Vec<String> = now.leak_sites().iter().filter(|l| own(now, l)).map(|l| leak_key(now, l)).collect();
     let old = old_model(now);
-    let was: Vec<String> = old
-        .leak_sites()
-        .iter()
-        .filter(|l| own(&old, l))
-        .map(|l| leak_key(&old, l))
-        .collect();
-    assert!(
-        !was.iter().any(|s| s.ends_with("InCallersArena")),
-        "the old model has no caller-arena rule"
-    );
+    let was: Vec<String> = old.leak_sites().iter().filter(|l| own(&old, l)).map(|l| leak_key(&old, l)).collect();
+    assert!(!was.iter().any(|s| s.ends_with("InCallersArena")), "the old model has no caller-arena rule");
     (was, is)
 }
 
@@ -116,14 +99,8 @@ fn fn_block(dump: &str, name: &str) -> Vec<String> {
 
 #[test]
 fn the_boundary_is_relative_to_the_loop() {
-    assert!(
-        ReclaimScope::FnReturn.accumulates_in_loop(LoopAt::OwnBody),
-        "a fn's return ends no iteration of its own loop"
-    );
-    assert!(
-        !ReclaimScope::FnReturn.accumulates_in_loop(LoopAt::Caller),
-        "a fn's return ends each iteration of a caller's loop"
-    );
+    assert!(ReclaimScope::FnReturn.accumulates_in_loop(LoopAt::OwnBody), "a fn's return ends no iteration of its own loop");
+    assert!(!ReclaimScope::FnReturn.accumulates_in_loop(LoopAt::Caller), "a fn's return ends each iteration of a caller's loop");
     for at in [LoopAt::OwnBody, LoopAt::Caller] {
         assert!(ReclaimScope::EnclosingLocus.accumulates_in_loop(at));
         assert!(!ReclaimScope::AfterBusDispatch.accumulates_in_loop(at));
@@ -176,10 +153,7 @@ fn both_caller_loop_shapes() {
     let (was, is) = leaks(&now);
     let appear: Vec<&String> = is.iter().filter(|s| !was.contains(s)).collect();
     assert_eq!(appear, ["shout_row StringConcat #1 InCallersArena"]);
-    assert!(
-        was.iter().all(|s| is.contains(s)),
-        "nothing goes: {was:?} -> {is:?}"
-    );
+    assert!(was.iter().all(|s| is.contains(s)), "nothing goes: {was:?} -> {is:?}");
     // Each shape alone repeats the call.
     for (shape, body) in [
         ("for", "for r in self.rows.items { self.total = self.total + shout_row(r); }"),
@@ -205,10 +179,7 @@ fn both_caller_loop_shapes() {
         fn main() { App { }; }
     "#;
     let (_, is) = leaks(&summarize(bounded));
-    assert!(
-        !is.iter().any(|s| s.starts_with("shout_row StringConcat")),
-        "{is:?}"
-    );
+    assert!(!is.iter().any(|s| s.starts_with("shout_row StringConcat")), "{is:?}");
 }
 
 /// The fn's own loop: a scratch-local fn's in-loop local accumulates
@@ -241,13 +212,7 @@ fn the_fns_own_loop() {
         ]
     );
     let (was, is) = leaks(&now);
-    assert_eq!(
-        was,
-        [
-            "pad StringConcat #1 InUnboundedLoop",
-            "pad StringConcat #2 InUnboundedLoop"
-        ]
-    );
+    assert_eq!(was, ["pad StringConcat #1 InUnboundedLoop", "pad StringConcat #2 InUnboundedLoop"]);
     assert!(is.is_empty(), "{is:?}");
 }
 
@@ -274,26 +239,16 @@ fn escaping_returns() {
     // from `wrap` (in wrap's subregion): `run` alone still accumulates
     // it, so it stays.
     assert_eq!(was, is);
-    assert!(
-        is.iter()
-            .any(|s| s.starts_with("tag StringConcat") && s.ends_with("InvokedUnboundedly")),
-        "{is:?}"
-    );
+    assert!(is.iter().any(|s| s.starts_with("tag StringConcat") && s.ends_with("InvokedUnboundedly")), "{is:?}");
     // Consumed only inside `wrap`, it goes.
     let inner = src.replace("self.last = tag(\"y\"); ", "");
     let now = summarize(&inner);
     let (was, is) = leaks(&now);
-    assert!(
-        was.iter()
-            .any(|s| s.starts_with("tag StringConcat") && s.ends_with("InvokedUnboundedly")),
-        "{was:?}"
-    );
+    assert!(was.iter().any(|s| s.starts_with("tag StringConcat") && s.ends_with("InvokedUnboundedly")), "{was:?}");
     assert!(!is.iter().any(|s| s.starts_with("tag ")), "{is:?}");
     // The local temporary inside the return value's concat is `wrap`'s
     // subregion's either way.
-    assert!(fn_block(&now.render(), "tag")
-        .iter()
-        .any(|l| l.contains("local") && l.contains("reclaim@fn-return")));
+    assert!(fn_block(&now.render(), "tag").iter().any(|l| l.contains("local") && l.contains("reclaim@fn-return")));
 }
 
 /// A store to `self` and a bus payload keep their boundaries: neither
@@ -327,16 +282,9 @@ fn stores_and_bus_payloads() {
     );
     assert_eq!(dump, old_model(&now).render(), "nothing here moves");
     let run = fn_block(&dump, "App::run");
+    assert!(run.iter().any(|l| l.contains("escaping=bus-send") && l.contains("per-iteration-reclaim") && l.contains("reclaim@bus-dispatch")), "{run:?}");
     assert!(
-        run.iter().any(|l| l.contains("escaping=bus-send")
-            && l.contains("per-iteration-reclaim")
-            && l.contains("reclaim@bus-dispatch")),
-        "{run:?}"
-    );
-    assert!(
-        !now.fns
-            .values()
-            .any(|f| matches!(f.frame, Some(Frame::ScratchLocal { .. }))),
+        !now.fns.values().any(|f| matches!(f.frame, Some(Frame::ScratchLocal { .. }))),
         "no fn here is scratch-local"
     );
     let (was, is) = leaks(&now);
@@ -369,28 +317,13 @@ fn recursive_and_unresolved_callees() {
     assert_eq!(rep.frame, Some(Frame::ScratchLocal { recursive: true }));
     assert!(!rep.frees_at_return());
     let stamp = &now.fns[now.resolve(None, "stamp").unwrap()];
-    assert_eq!(
-        stamp.frame,
-        Some(Frame::CallersArena),
-        "a call outside the class demotes the fn, as lowering's row does"
-    );
+    assert_eq!(stamp.frame, Some(Frame::CallersArena), "a call outside the class demotes the fn, as lowering's row does");
     let dump = now.render();
-    assert_eq!(
-        fn_block(&dump, "rep")[0],
-        "fn rep [scratch-local, recursive]"
-    );
+    assert_eq!(fn_block(&dump, "rep")[0], "fn rep [scratch-local, recursive]");
     for f in ["rep", "stamp"] {
         let block = fn_block(&dump, f);
-        assert!(
-            !block.iter().any(|l| l.contains("reclaim@fn-return")),
-            "{f}: {block:?}"
-        );
-        assert!(
-            block
-                .iter()
-                .any(|l| l.contains(" local ") && l.ends_with("<-- LEAK")),
-            "{f}: {block:?}"
-        );
+        assert!(!block.iter().any(|l| l.contains("reclaim@fn-return")), "{f}: {block:?}");
+        assert!(block.iter().any(|l| l.contains(" local ") && l.ends_with("<-- LEAK")), "{f}: {block:?}");
     }
     let (was, is) = leaks(&now);
     assert_eq!(was, is);
@@ -418,27 +351,14 @@ fn mutually_recursive_frames_keep_the_conservative_boundary() {
     let now = summarize(src);
     for name in ["first", "second"] {
         let row = &now.fns[now.resolve(None, name).unwrap()];
-        assert_eq!(
-            row.frame,
-            Some(Frame::ScratchLocal { recursive: true }),
-            "{name}"
-        );
+        assert_eq!(row.frame, Some(Frame::ScratchLocal { recursive: true }), "{name}");
         assert!(!row.frees_at_return());
-        assert!(row
-            .sites
-            .iter()
-            .any(|s| s.escape == hale_types::alloc_summary::Escape::Local));
-        assert!(row
-            .sites
-            .iter()
-            .all(|s| s.reclaim != ReclaimScope::FnReturn));
+        assert!(row.sites.iter().any(|s| s.escape == hale_types::alloc_summary::Escape::Local));
+        assert!(row.sites.iter().all(|s| s.reclaim != ReclaimScope::FnReturn));
     }
     let leaf = &now.fns[now.resolve(None, "leaf").unwrap()];
     assert!(leaf.frees_at_return());
-    assert!(leaf
-        .sites
-        .iter()
-        .any(|s| s.reclaim == ReclaimScope::FnReturn));
+    assert!(leaf.sites.iter().any(|s| s.reclaim == ReclaimScope::FnReturn));
 }
 
 /// A locus instantiated in a caller-arena fn run once per iteration is
@@ -455,15 +375,8 @@ fn a_locus_instance_is_not_in_the_callers_arena() {
         fn main() { App { }; }
     "#;
     let (_, is) = leaks(&summarize(src));
-    assert!(
-        !is.iter().any(|s| s.contains("StructLit(\"Conn\")")),
-        "{is:?}"
-    );
-    assert!(
-        is.iter()
-            .any(|s| s.starts_with("handle StructLit(\"Row\")") && s.ends_with("InCallersArena")),
-        "{is:?}"
-    );
+    assert!(!is.iter().any(|s| s.contains("StructLit(\"Conn\")")), "{is:?}");
+    assert!(is.iter().any(|s| s.starts_with("handle StructLit(\"Row\")") && s.ends_with("InCallersArena")), "{is:?}");
 }
 
 /// GH #2090: a fn taking a plain record (scalars, Strings, `bounded`
@@ -489,22 +402,11 @@ fn a_plain_record_param_is_reclaimed_at_return() {
     "#;
     let now = summarize(src);
     let dump = now.render();
-    assert_eq!(
-        fn_block(&dump, "shout_row")[0],
-        "fn shout_row [invoked-unboundedly, scratch-local]"
-    );
-    assert!(
-        fn_block(&dump, "fill")[0].starts_with("fn fill [")
-            && !fn_block(&dump, "fill")[0].contains("scratch-local"),
-        "{dump}"
-    );
+    assert_eq!(fn_block(&dump, "shout_row")[0], "fn shout_row [invoked-unboundedly, scratch-local]");
+    assert!(fn_block(&dump, "fill")[0].starts_with("fn fill [") && !fn_block(&dump, "fill")[0].contains("scratch-local"), "{dump}");
     let (_, is) = leaks(&now);
     assert!(!is.iter().any(|s| s.starts_with("shout_row")), "{is:?}");
-    assert!(
-        is.iter()
-            .any(|s| s.starts_with("fill ") && s.ends_with("InCallersArena")),
-        "{is:?}"
-    );
+    assert!(is.iter().any(|s| s.starts_with("fill ") && s.ends_with("InCallersArena")), "{is:?}");
 }
 
 /// The advisory says where a caller-arena allocation goes.
@@ -519,13 +421,8 @@ fn the_callers_arena_wording() {
     let mut program = hale_syntax::parse_source(src).expect("parse");
     let ids = hale_types::snapshot::mint([("app.hl", &mut program)], &[]);
     let summary = summarize_identified(&[(&program, &ids)], &[]);
-    let diags =
-        hale_types::alloc_summary::unbounded_alloc_diags(&summary, &[&program], &ids, &[], true);
-    let msgs: Vec<&str> = diags
-        .iter()
-        .map(|d| d.message.as_str())
-        .filter(|m| m.contains("shout_row"))
-        .collect();
+    let diags = hale_types::alloc_summary::unbounded_alloc_diags(&summary, &[&program], &ids, &[], true);
+    let msgs: Vec<&str> = diags.iter().map(|d| d.message.as_str()).filter(|m| m.contains("shout_row")).collect();
     assert_eq!(msgs.len(), 1, "{msgs:?}");
     assert!(
         msgs[0].starts_with(
@@ -541,10 +438,7 @@ fn the_callers_arena_wording() {
 // --- per target -----------------------------------------------------------
 
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
 /// The corpus fixtures, the `tests/hale` programs and the DNA seeds.
@@ -559,12 +453,12 @@ fn targets() -> Vec<String> {
             }
         }
     };
-    push_dir("crates/hale-codegen/tests/fixtures/examples", &|p| {
-        p.is_dir()
-    });
+    push_dir("crates/hale-codegen/tests/fixtures/examples", &|p| p.is_dir());
     push_dir("tests/hale", &|p| p.to_string_lossy().ends_with("_test.hl"));
     push_dir("dna", &|p| {
-        p.is_dir() && !p.ends_with("tests") && hale_corpus::holds_hl(p)
+        p.is_dir()
+            && !p.ends_with("tests")
+            && hale_corpus::holds_hl(p)
     });
     // the host's verb program, a seed inside the host's (GH #1490)
     out.push("dna/host/verb".to_string());
@@ -572,10 +466,7 @@ fn targets() -> Vec<String> {
     out
 }
 
-fn over_target<T: Send>(
-    target: &str,
-    f: impl FnOnce(&Snapshot, &AllocSummary) -> T + Send,
-) -> Option<T> {
+fn over_target<T: Send>(target: &str, f: impl FnOnce(&Snapshot, &AllocSummary) -> T + Send) -> Option<T> {
     let path = root().join(target);
     std::thread::scope(|s| {
         std::thread::Builder::new()
@@ -611,11 +502,7 @@ fn the_frame_is_lowerings_row() {
             let row: BTreeSet<String> = now
                 .fns
                 .keys()
-                .filter(|k| {
-                    k.locus.is_none()
-                        && k.fn_name != "main"
-                        && view.alloc_routing.is_scratch_local(&k.fn_name)
-                })
+                .filter(|k| k.locus.is_none() && k.fn_name != "main" && view.alloc_routing.is_scratch_local(&k.fn_name))
                 .map(|k| k.fn_name.clone())
                 .collect();
             Some((column, row))
@@ -651,37 +538,20 @@ struct Moved {
 
 /// The dump's moved lines, by class (tags, reclaim column, verdict).
 fn dump_moves(old: &str, now: &str) -> (usize, usize, usize) {
-    assert_eq!(
-        old.lines().count(),
-        now.lines().count(),
-        "the dump keeps its shape"
-    );
+    assert_eq!(old.lines().count(), now.lines().count(), "the dump keeps its shape");
     let norm = |s: &str| {
-        s.replace("reclaim@locus-dissolve", "R")
-            .replace("reclaim@fn-return", "R")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
+        s.replace("reclaim@locus-dissolve", "R").replace("reclaim@fn-return", "R").split_whitespace().collect::<Vec<_>>().join(" ")
     };
     let (mut tags, mut reclaim, mut verdicts) = (0, 0, 0);
     for (o, n) in old.lines().zip(now.lines()).filter(|(o, n)| o != n) {
         if o.starts_with("fn ") {
-            assert!(
-                n.contains("scratch-local"),
-                "a fn line moves only by its frame: {o} -> {n}"
-            );
+            assert!(n.contains("scratch-local"), "a fn line moves only by its frame: {o} -> {n}");
             tags += 1;
         } else if o.trim_start().starts_with("alloc ") && norm(o) == norm(n) {
-            assert!(
-                n.contains("reclaim@fn-return") && o.contains("reclaim@locus-dissolve"),
-                "{o} -> {n}"
-            );
+            assert!(n.contains("reclaim@fn-return") && o.contains("reclaim@locus-dissolve"), "{o} -> {n}");
             reclaim += 1;
         } else {
-            assert!(
-                o.trim_start().starts_with("alloc "),
-                "only a fn's tag and its sites move: {o} -> {n}"
-            );
+            assert!(o.trim_start().starts_with("alloc "), "only a fn's tag and its sites move: {o} -> {n}");
             verdicts += 1;
         }
     }
@@ -692,77 +562,39 @@ fn moved(target: &str) -> Option<Moved> {
     over_target(target, |_, now| {
         let (tags, reclaim, verdicts) = dump_moves(&old_model(now).render(), &now.render());
         let (was, is) = leaks(now);
-        let frees: BTreeSet<String> = now
-            .fns
-            .values()
-            .filter(|f| f.frees_at_return())
-            .map(|f| f.key.display())
-            .collect();
+        let frees: BTreeSet<String> = now.fns.values().filter(|f| f.frees_at_return()).map(|f| f.key.display()).collect();
         // A reason move: the same site, in-loop before, once per call now.
         let moved_reason = |s: &String| {
-            s.strip_suffix(" InvokedUnboundedly").is_some_and(|k| {
-                was.contains(&format!("{k} InUnboundedLoop"))
-                    && !is.contains(&format!("{k} InUnboundedLoop"))
-            })
+            s.strip_suffix(" InvokedUnboundedly")
+                .is_some_and(|k| was.contains(&format!("{k} InUnboundedLoop")) && !is.contains(&format!("{k} InUnboundedLoop")))
         };
-        let reasons: Vec<&String> = is
-            .iter()
-            .filter(|s| !was.contains(s) && moved_reason(s))
-            .collect();
+        let reasons: Vec<&String> = is.iter().filter(|s| !was.contains(s) && moved_reason(s)).collect();
         for s in &reasons {
             let owner = s.split_whitespace().next().unwrap();
-            assert!(
-                frees.contains(owner),
-                "{target}: {s} moves its reason, and its fn does not free at return"
-            );
+            assert!(frees.contains(owner), "{target}: {s} moves its reason, and its fn does not free at return");
         }
-        let reason_was = |s: &String| {
-            reasons.iter().any(|r| {
-                r.strip_suffix(" InvokedUnboundedly")
-                    .is_some_and(|k| *s == format!("{k} InUnboundedLoop"))
-            })
-        };
-        let gone: Vec<&String> = was
-            .iter()
-            .filter(|s| !is.contains(s) && !reason_was(s))
-            .collect();
-        let appear: Vec<&String> = is
-            .iter()
-            .filter(|s| !was.contains(s) && !moved_reason(s))
-            .collect();
+        let reason_was = |s: &String| reasons.iter().any(|r| r.strip_suffix(" InvokedUnboundedly").is_some_and(|k| *s == format!("{k} InUnboundedLoop")));
+        let gone: Vec<&String> = was.iter().filter(|s| !is.contains(s) && !reason_was(s)).collect();
+        let appear: Vec<&String> = is.iter().filter(|s| !was.contains(s) && !moved_reason(s)).collect();
         for s in &appear {
-            assert!(
-                s.ends_with("InCallersArena"),
-                "{target}: {s} appears for another reason"
-            );
+            assert!(s.ends_with("InCallersArena"), "{target}: {s} appears for another reason");
         }
-        let callers: BTreeMap<String, BTreeSet<String>> =
-            now.fns.values().fold(BTreeMap::new(), |mut m, f| {
-                for c in &f.calls {
-                    if let hale_types::alloc_summary::Callee::Resolved(k) = &c.callee {
-                        m.entry(k.display()).or_default().insert(f.key.display());
-                    }
+        let callers: BTreeMap<String, BTreeSet<String>> = now.fns.values().fold(BTreeMap::new(), |mut m, f| {
+            for c in &f.calls {
+                if let hale_types::alloc_summary::Callee::Resolved(k) = &c.callee {
+                    m.entry(k.display()).or_default().insert(f.key.display());
                 }
-                m
-            });
+            }
+            m
+        });
         for s in &gone {
             let owner = s.split_whitespace().next().unwrap();
             assert!(
-                frees.contains(owner)
-                    || callers
-                        .get(owner)
-                        .is_some_and(|cs| cs.iter().any(|c| frees.contains(c))),
+                frees.contains(owner) || callers.get(owner).is_some_and(|cs| cs.iter().any(|c| frees.contains(c))),
                 "{target}: {s} goes, and neither it nor a caller frees at return"
             );
         }
-        Moved {
-            gone: gone.len(),
-            appear: appear.len(),
-            reasons: reasons.len(),
-            tags,
-            reclaim,
-            verdicts,
-        }
+        Moved { gone: gone.len(), appear: appear.len(), reasons: reasons.len(), tags, reclaim, verdicts }
     })
 }
 
@@ -774,11 +606,7 @@ fn per_target_moves() {
     for t in targets() {
         let Some(m) = moved(&t) else { continue };
         if m != Moved::default() {
-            let reasons = if m.reasons > 0 {
-                format!(", {} move their reason", m.reasons)
-            } else {
-                String::new()
-            };
+            let reasons = if m.reasons > 0 { format!(", {} move their reason", m.reasons) } else { String::new() };
             moves.push(format!(
                 "{t}: {} go, {} appear{reasons}; dump {} tags, {} reclaim, {} verdicts",
                 m.gone, m.appear, m.tags, m.reclaim, m.verdicts
