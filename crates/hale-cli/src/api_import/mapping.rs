@@ -34,6 +34,13 @@ impl Kind {
     }
 }
 
+/// What one member of an `allOf` says about the keys it does not declare
+/// (`additionalProperties`): `None` forbids them, a schema binds them to it.
+struct Bound<'d> {
+    keys: BTreeSet<&'d str>,
+    additional: Option<&'d Value>,
+}
+
 /// A type a row or a field names.
 #[derive(Debug, Clone, PartialEq)]
 enum Ty {
@@ -287,9 +294,10 @@ impl<'d> Mapper<'d> {
                     return Ty::Value(format!("`{union}`: the codec has no union of shapes"));
                 }
             }
-            // the enclosing schema's own `properties` and `required` are
-            // one more member of the composition (review of GH #2366)
-            let encloses = schema.get("properties").is_some() || schema.get("required").is_some();
+            // the enclosing schema's own `properties`, `required` and
+            // `additionalProperties` are one more member of the composition
+            // (review of GH #2366)
+            let encloses = ["properties", "required", "additionalProperties"].iter().any(|k| schema.get(*k).is_some());
             if let ([one], false) = (all.as_slice(), encloses) {
                 return self.ty(one, hint);
             }
@@ -398,10 +406,17 @@ impl<'d> Mapper<'d> {
     fn all_of(&mut self, all: &'d [Value], enclosing: Option<&'d Value>, hint: &str) -> Ty {
         let mut props: Vec<(&'d String, &'d Value)> = Vec::new();
         let mut required: BTreeSet<&'d str> = BTreeSet::new();
-        let mut closed: Vec<BTreeSet<&'d str>> = Vec::new();
+        let mut bounds: Vec<Bound<'d>> = Vec::new();
         let mut open: Vec<&'d str> = Vec::new();
-        for member in all.iter().chain(enclosing) {
-            if let Err(why) = self.compose(member, &mut props, &mut required, &mut closed, &mut open) {
+        for member in all {
+            if let Err(why) = self.compose(member, false, &mut props, &mut required, &mut bounds, &mut open) {
+                return Ty::Value(why);
+            }
+        }
+        if let Some(outer) = enclosing {
+            // the enclosing schema's own constraints, its `allOf` already
+            // composed above
+            if let Err(why) = self.compose(outer, true, &mut props, &mut required, &mut bounds, &mut open) {
                 return Ty::Value(why);
             }
         }
@@ -413,31 +428,44 @@ impl<'d> Mapper<'d> {
         if let Some(k) = required.iter().find(|k| !props.iter().any(|(p, _)| p.as_str() == **k)) {
             return Ty::Value(format!("`allOf` requires `{k}`, which no member declares as a property"));
         }
-        // a member closed with `additionalProperties: false` forbids every
-        // key the others add, so the record would offer a field the wire
-        // refuses
-        for keys in &closed {
-            if let Some((k, _)) = props.iter().find(|(p, _)| !keys.contains(p.as_str())) {
-                return Ty::Value(format!(
-                    "`allOf` has a member closed with `additionalProperties: false` that forbids `{k}`, which another member declares"
-                ));
+        // a member's `additionalProperties` binds every key the others add:
+        // `false` forbids it, a schema makes it that schema, so the record
+        // would otherwise offer a field the wire refuses
+        for bound in &bounds {
+            for (k, prop) in props.iter().filter(|(p, _)| !bound.keys.contains(p.as_str())) {
+                match bound.additional {
+                    None => {
+                        return Ty::Value(format!(
+                            "`allOf` has a member closed with `additionalProperties: false` that forbids `{k}`, which another member declares"
+                        ));
+                    }
+                    Some(schema) if *prop != schema => {
+                        return Ty::Value(format!(
+                            "`allOf` has a member whose `additionalProperties` schema binds `{k}`, which another member declares with another schema"
+                        ));
+                    }
+                    Some(_) => {}
+                }
             }
         }
         self.record(props, required, hint)
     }
 
-    /// One member of a composition folded into `props` / `required`: a
-    /// `$ref` followed (a reference reached again on the way down is a
-    /// recursive shape), a member's own `allOf` composed first, then its
-    /// own properties. Anything but an object with properties, or two
-    /// schemas for one key, is why the whole composition cannot be a
-    /// record.
+    /// One member of a composition folded into `props` / `required` /
+    /// `bounds`: a `$ref` followed (a reference reached again on the way
+    /// down is a recursive shape; the keywords beside it fold too from
+    /// OpenAPI 3.1), a member's own `allOf` composed first (unless
+    /// `own_only`: the enclosing schema, whose `allOf` is the composition
+    /// itself), then its own properties, required and `additionalProperties`.
+    /// Anything but an object, or two schemas for one key, is why the whole
+    /// composition cannot be a record.
     fn compose(
         &mut self,
         member: &'d Value,
+        own_only: bool,
         props: &mut Vec<(&'d String, &'d Value)>,
         required: &mut BTreeSet<&'d str>,
-        closed: &mut Vec<BTreeSet<&'d str>>,
+        bounds: &mut Vec<Bound<'d>>,
         open: &mut Vec<&'d str>,
     ) -> Result<(), String> {
         let has_ref = if let Some(r) = member.get("$ref").and_then(Value::as_str) {
@@ -446,13 +474,9 @@ impl<'d> Mapper<'d> {
             }
             open.push(r);
             let target = self.deref(r).ok_or_else(|| format!("`{r}` is a reference outside the document"));
-            let folded = target.and_then(|t| self.compose(t, props, required, closed, open));
+            let folded = target.and_then(|t| self.compose(t, false, props, required, bounds, open));
             open.pop();
             folded?;
-            // OpenAPI 3.1: the constraints written beside a reference apply
-            // alongside it, so the member's own members and properties are
-            // folded too; a 3.0 document ignores them, as its Reference
-            // Object does (review of GH #2366)
             if !self.ref_siblings_apply() {
                 return Ok(());
             }
@@ -465,26 +489,36 @@ impl<'d> Mapper<'d> {
                 return Err(format!("a member of the `allOf` is a `{union}`: the codec has no union of shapes"));
             }
         }
-        if let Some(inner) = member.get("allOf").and_then(Value::as_array) {
-            for m in inner {
-                self.compose(m, props, required, closed, open)?;
+        if !own_only {
+            if let Some(inner) = member.get("allOf").and_then(Value::as_array) {
+                for m in inner {
+                    self.compose(m, false, props, required, bounds, open)?;
+                }
             }
         }
         let composes = has_ref || member.get("allOf").is_some();
+        let constrains = ["properties", "required", "additionalProperties"].iter().any(|k| member.get(*k).is_some());
         let is_object = match member.get("type") {
             Some(Value::String(t)) => t == "object",
-            None => member.get("properties").is_some() || composes,
+            None => constrains || composes,
             _ => false,
         };
-        if !is_object {
+        if !is_object || !(constrains || composes) {
             return Err(
                 "`allOf` of several schemas, one of them not an object with properties: the codec has no intersection of shapes".into(),
             );
         }
+        let keys: BTreeSet<&'d str> = member
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|m| m.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        match member.get("additionalProperties") {
+            Some(Value::Bool(false)) => bounds.push(Bound { keys: keys.clone(), additional: None }),
+            Some(schema) if schema.is_object() => bounds.push(Bound { keys: keys.clone(), additional: Some(schema) }),
+            _ => {}
+        }
         if let Some(member_props) = member.get("properties").and_then(Value::as_object) {
-            if member.get("additionalProperties") == Some(&Value::Bool(false)) {
-                closed.push(member_props.keys().map(String::as_str).collect());
-            }
             for (key, prop) in member_props {
                 match props.iter().find(|(k, _)| *k == key) {
                     Some((_, seen)) if *seen != prop => {
@@ -494,10 +528,6 @@ impl<'d> Mapper<'d> {
                     None => props.push((key, prop)),
                 }
             }
-        } else if !composes {
-            return Err(
-                "`allOf` of several schemas, one of them not an object with properties: the codec has no intersection of shapes".into(),
-            );
         }
         if let Some(r) = member.get("required").and_then(Value::as_array) {
             required.extend(r.iter().filter_map(Value::as_str));

@@ -103,6 +103,18 @@ const SHELF: &str = r##"{
         "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Closed"}}}}}
       }
     },
+    "/closed-outer": {
+      "get": {
+        "operationId": "getClosedOuter",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ClosedOuter"}}}}}
+      }
+    },
+    "/typed-rest": {
+      "get": {
+        "operationId": "getTypedRest",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TypedRest"}}}}}
+      }
+    },
     "/items/{itemId}": {
       "parameters": [{"name": "itemId", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "get": {
@@ -193,6 +205,19 @@ const SHELF: &str = r##"{
           {"type": "object", "properties": {"b": {"type": "integer"}}}
         ]
       },
+      "ClosedOuter": {
+        "additionalProperties": false,
+        "allOf": [
+          {"type": "object", "properties": {"a": {"type": "string"}}},
+          {"type": "object", "properties": {"b": {"type": "integer"}}}
+        ]
+      },
+      "TypedRest": {
+        "allOf": [
+          {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": {"type": "string"}},
+          {"type": "object", "properties": {"b": {"type": "integer"}}}
+        ]
+      },
       "Clashing": {
         "allOf": [
           {"$ref": "#/components/schemas/Tag"},
@@ -275,6 +300,11 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
         // another's key, are compositions the record cannot carry
         "// response: std::json::Value, `allOf` requires `token`, which no member declares as a property",
         "// response: std::json::Value, `allOf` has a member closed with `additionalProperties: false` that forbids `b`, which another member declares",
+        // the enclosing schema's `additionalProperties: false` with no
+        // properties of its own closes the composition over nothing
+        "// response: std::json::Value, `allOf` has a member closed with `additionalProperties: false` that forbids `a`, which another member declares",
+        // a schema-valued `additionalProperties` binds another member's key
+        "// response: std::json::Value, `allOf` has a member whose `additionalProperties` schema binds `b`, which another member declares with another schema",
         // a union inside a member is no record: the whole composition falls back
         "// response: std::json::Value, a member of the `allOf` is a `oneOf`: the codec has no union of shapes",
         "rpc get_branching() -> std::json::Value wire: \"GET /branching\";",
@@ -306,7 +336,7 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
     assert!(api.status.success(), "check --api: {}", text(&api.stderr));
     assert!(text(&api.stdout).contains("\"name\": \"create_item\""));
     assert!(
-        text(&api.stderr).contains("Shelf: in step with ../shelf.json (12 rows)"),
+        text(&api.stderr).contains("Shelf: in step with ../shelf.json (14 rows)"),
         "{}",
         text(&api.stderr)
     );
@@ -318,7 +348,7 @@ fn drift_names_each_row_the_document_has_changed() {
     let dir = imported_seed("drift");
     let in_step = run(&dir, &["api", "drift", "seed"]);
     assert_eq!(in_step.status.code(), Some(0), "{}", text(&in_step.stderr));
-    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (12 rows)\n");
+    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (14 rows)\n");
 
     // one row renamed, one removed, one shape widened
     let moved = SHELF
@@ -680,7 +710,7 @@ fn check_api_holds_a_dependency_seeds_imported_surface_to_its_source() {
     let in_step = run(&dir, &["check", "--api", "app"]);
     assert!(in_step.status.success(), "{}", text(&in_step.stderr));
     assert!(
-        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (12 rows)"),
+        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (14 rows)"),
         "{}",
         text(&in_step.stderr)
     );
