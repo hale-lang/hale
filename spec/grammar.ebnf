@@ -540,8 +540,12 @@ forbid_form       = forbid_reaches | forbid_builds | forbid_flows
    system's counters over what its operand selects; an event counts its
    occurrences (`birth` is `born`, `publish` `published`, `deliver`
    `delivered`, `run` `ran`, `teardown` `ended`). `at G` belongs to
-   `pending`, `delivered` and `sending`. `always`, `before`, `concurrent`,
-   `invariant`, `and`, `at` and the count and event words are contextual.
+   `pending`, `delivered`, `sending` and `tokens` (`pending` plus
+   `sending`). `eventually` is proved through the `decreases` ranking,
+   under the weak fairness of the steps of `G`'s loci. `always`, `before`,
+   `concurrent`, `eventually`, `under`, `fair`, `decreases`, `conserves`,
+   `across`, `invariant`, `and`, `at` and the count and event words are
+   contextual.
    See `spec/verification.md` § Claims. *)
 require_always    = "require" , "always" , "(" , temporal_pred , ")" ,
                     [ invariant_clause ] ;
@@ -549,6 +553,11 @@ require_before    = "require" , "before" , "(" , temporal_event , "," ,
                     temporal_event , ")" , [ invariant_clause ] ;
 forbid_concurrent = "forbid" , "concurrent" , "(" , temporal_event , "," ,
                     temporal_event , ")" , [ invariant_clause ] ;
+require_eventually = "require" , "eventually" , "(" , temporal_pred , ")" ,
+                    "under" , "fair" , "(" , group_operand , ")" ,
+                    [ "decreases" , temporal_lin ] , [ invariant_clause ] ;
+require_conserves = "require" , "conserves" , "(" , temporal_lin , ")" ,
+                    "across" , group_operand , [ invariant_clause ] ;
 invariant_clause  = "invariant" , temporal_pred ;
 temporal_pred     = temporal_atom , { "and" , temporal_atom } ;
 temporal_atom     = temporal_lin , ( "<=" | "<" | ">=" | ">" | "==" ) ,
@@ -556,7 +565,7 @@ temporal_atom     = temporal_lin , ( "<=" | "<" | ">=" | ">" | "==" ) ,
 temporal_lin      = [ "-" ] , temporal_term , { ( "+" | "-" ) , temporal_term } ;
 temporal_term     = INT_LIT , [ "*" , temporal_count ] | temporal_count ;
 temporal_count    = "published" , "(" , "topic" , topic_ref , ")"
-                  | ( "pending" | "delivered" | "sending" ) , "(" , "topic" ,
+                  | ( "pending" | "delivered" | "sending" | "tokens" ) , "(" , "topic" ,
                     topic_ref , [ "at" , group_operand ] , ")"
                   | ( "born" | "ran" | "ended" ) , "(" , group_operand , ")" ;
 temporal_event    = "publish" , "(" , "topic" , topic_ref , ")"
@@ -611,6 +620,7 @@ bound_form        = "bound" , effect_class_ref , "<=" , INT_LIT ,
                     "on" , "paths" , "from" , IDENTIFIER ;
 require_form      = require_endpoint | require_sealed
                   | require_listens | require_always | require_before
+                  | require_eventually | require_conserves
                   | require_attributed | require_no_silent_loss
                   | require_separate_domains ;
 

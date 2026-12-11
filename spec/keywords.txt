@@ -29,6 +29,7 @@ while
 
 [contextual]
 accept
+across
 adopt
 always
 and
@@ -58,6 +59,7 @@ clearable
 closure
 concurrent
 connect
+conserves
 constitution
 consume
 contract
@@ -67,6 +69,7 @@ cores
 count
 cover
 cross_machine
+decreases
 deliver
 delivered
 discard
@@ -80,11 +83,13 @@ during
 edges
 ended
 epoch
+eventually
 except
 explicit
 expose
 extends
 fail
+fair
 fallible
 fixed_cell
 fleet
@@ -168,9 +173,11 @@ teardown
 terminate
 tick
 tier
+tokens
 topic
 topology
 trunc
+under
 unit
 unix
 until

@@ -16,3 +16,5 @@ pilot/flows.lean/.lake/
 pilot/flows.lean/lake-manifest.json
 pilot/protocol.lean/.lake/
 pilot/protocol.lean/lake-manifest.json
+pilot/progress.lean/.lake/
+pilot/progress.lean/lake-manifest.json

@@ -1400,7 +1400,7 @@ pub const FAMILIES: &[Family] = &[
         consumers: &[
             consumer_at("model (the `transitions` rows, after the relations they read)", MODEL_BUILDER, "transitions::derive"),
             consumer_at("the transition system (counters, guards and effect bounds per step)", SYS, "derive"),
-            consumer_at("claims (the temporal claims, `require always`, `require before`, `forbid concurrent`, each proved over the system through an inductive invariant)", TEMPORAL, "judge_temporal"),
+            consumer_at("claims (the temporal claims, `require always`, `require before`, `forbid concurrent` through an inductive invariant, `require eventually … under fair(G) decreases V` through a ranking, `require conserves … across G` step by step)", TEMPORAL, "judge_temporal"),
             consumer_at("the topology artifact (the `sys` section, for a program with a temporal law)", TOPOLOGY, "sys_section"),
             consumer_at("the generated Lean package (`Model.sys` and the temporal claims' certificates)", V_LEAN, "lower_temporal"),
         ],
@@ -1410,7 +1410,7 @@ pub const FAMILIES: &[Family] = &[
             "`hi` is an upper bound on every completed run (a send in a loop, a call in a loop or through a recursion is unbounded; one interface call's conformers are alternatives); `lo` counts only the step's own definite sends",
         ],
         missing: Missing::Error,
-        tests: &["crates/hale-types/tests/transition_system.rs", "crates/hale-types/tests/claims.rs (the temporal claims)", "crates/hale-cli/tests/lean_verify.rs (the protocol pilot)"],
+        tests: &["crates/hale-types/tests/transition_system.rs", "crates/hale-types/tests/claims.rs (the temporal claims)", "crates/hale-cli/tests/lean_verify.rs (the protocol and progress pilots)"],
         spec: &["spec/verification.md § The transition system", "spec/verification.md § Claims", "spec/model.md § Relations", "spec/decisions.md F.41"],
         owned: &[site(TRANSITIONS, "derive"), site(TRANSITIONS, "body_facts"), site(SYS, "derive"), site(TEMPORAL, "judge_temporal"), site(FARKAS, "implies")],
         seams: &[],

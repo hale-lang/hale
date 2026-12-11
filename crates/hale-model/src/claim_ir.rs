@@ -665,12 +665,13 @@ pub enum TCountKindIr {
     Born,
     Ran,
     Ended,
+    Tokens,
 }
 
 impl TCountKindIr {
     /// Whether the operand is a topic (else a group).
     pub fn takes_topic(self) -> bool {
-        matches!(self, TCountKindIr::Published | TCountKindIr::Pending | TCountKindIr::Delivered | TCountKindIr::Sending)
+        matches!(self, TCountKindIr::Published | TCountKindIr::Pending | TCountKindIr::Delivered | TCountKindIr::Sending | TCountKindIr::Tokens)
     }
 
     /// The count's word (`published`).
@@ -683,6 +684,7 @@ impl TCountKindIr {
             TCountKindIr::Born => "born",
             TCountKindIr::Ran => "ran",
             TCountKindIr::Ended => "ended",
+            TCountKindIr::Tokens => "tokens",
         }
     }
 
@@ -696,6 +698,7 @@ impl TCountKindIr {
             TCountKindIr::Born => Some("birth"),
             TCountKindIr::Ran => Some("run"),
             TCountKindIr::Ended => Some("teardown"),
+            TCountKindIr::Tokens => None,
         }
     }
 
@@ -709,6 +712,7 @@ impl TCountKindIr {
             TCountKindIr::Born,
             TCountKindIr::Ran,
             TCountKindIr::Ended,
+            TCountKindIr::Tokens,
         ]
         .into_iter()
         .find(|k| k.word() == w)
@@ -806,6 +810,10 @@ pub enum TemporalIr {
     Always(Vec<TAtomIr>),
     Before(TCountIr, TCountIr),
     Concurrent(TCountIr, TCountIr),
+    /// `require eventually(P) under fair(G) [decreases V]`.
+    Eventually { pred: Vec<TAtomIr>, fair: GroupRef, decreases: Option<TLinIr> },
+    /// `require conserves(C) across G`.
+    Conserves { count: TLinIr, across: GroupRef },
 }
 
 impl TemporalIr {
@@ -815,6 +823,34 @@ impl TemporalIr {
             TemporalIr::Always(_) => "always",
             TemporalIr::Before(..) => "before",
             TemporalIr::Concurrent(..) => "concurrent",
+            TemporalIr::Eventually { .. } => "eventually",
+            TemporalIr::Conserves { .. } => "conserves",
+        }
+    }
+
+    /// What the form's parentheses hold, and what follows them, as
+    /// written.
+    pub fn spelled(&self) -> (String, String) {
+        match self {
+            TemporalIr::Always(p) => (t_pred_display(p), String::new()),
+            TemporalIr::Before(a, b) | TemporalIr::Concurrent(a, b) => (format!("{}, {}", a.display(), b.display()), String::new()),
+            TemporalIr::Eventually { pred, fair, decreases } => {
+                let mut tail = format!(" under fair({})", fair.name.display);
+                if let Some(v) = decreases {
+                    tail.push_str(&format!(" decreases {}", v.display()));
+                }
+                (t_pred_display(pred), tail)
+            }
+            TemporalIr::Conserves { count, across } => (count.display(), format!(" across {}", across.name.display)),
+        }
+    }
+
+    /// The groups the form names beside its counts'.
+    pub fn groups(&self) -> Vec<&GroupRef> {
+        match self {
+            TemporalIr::Eventually { fair, .. } => vec![fair],
+            TemporalIr::Conserves { across, .. } => vec![across],
+            _ => Vec::new(),
         }
     }
 
@@ -823,6 +859,14 @@ impl TemporalIr {
         match self {
             TemporalIr::Always(p) => p.iter().flat_map(|a| a.lhs.terms.iter().chain(a.rhs.terms.iter()).map(|(_, c)| c)).collect(),
             TemporalIr::Before(a, b) | TemporalIr::Concurrent(a, b) => vec![a, b],
+            TemporalIr::Eventually { pred, decreases, .. } => {
+                let mut v: Vec<&TCountIr> = pred.iter().flat_map(|a| a.lhs.terms.iter().chain(a.rhs.terms.iter()).map(|(_, c)| c)).collect();
+                if let Some(d) = decreases {
+                    v.extend(d.terms.iter().map(|(_, c)| c));
+                }
+                v
+            }
+            TemporalIr::Conserves { count, .. } => count.terms.iter().map(|(_, c)| c).collect(),
         }
     }
 }
@@ -1052,7 +1096,11 @@ impl ClaimIr {
             | ClaimIr::Cover { group, .. }
             | ClaimIr::RouteCoverage { group, .. } => vec![group],
             ClaimIr::RequireSeparateDomains { left, right } => vec![left, right],
-            ClaimIr::Temporal { form, invariant } => temporal_counts(form, invariant).into_iter().filter_map(|c| c.group.as_ref()).collect(),
+            ClaimIr::Temporal { form, invariant } => {
+                let mut v: Vec<&GroupRef> = temporal_counts(form, invariant).into_iter().filter_map(|c| c.group.as_ref()).collect();
+                v.extend(form.groups());
+                v
+            }
             _ => Vec::new(),
         }
     }
@@ -1414,6 +1462,13 @@ impl ClaimRow {
                 let body = match form {
                     TemporalIr::Always(p) => format!("\"pred\": {}", pred(p)),
                     TemporalIr::Before(a, b) | TemporalIr::Concurrent(a, b) => format!("\"events\": [{}, {}]", count(a), count(b)),
+                    TemporalIr::Eventually { pred: p, fair, decreases } => format!(
+                        "\"pred\": {}, \"fair\": {}, \"decreases\": {}",
+                        pred(p),
+                        gref(fair),
+                        decreases.as_ref().map_or_else(|| "null".to_string(), &lin)
+                    ),
+                    TemporalIr::Conserves { count: c, across } => format!("\"count\": {}, \"across\": {}", lin(c), gref(across)),
                 };
                 format!(
                     "{{\"kind\": \"temporal\", \"form\": {}, {}, \"invariant\": {}}}",
@@ -1715,14 +1770,10 @@ impl ClaimRow {
                 cmp,
                 n,
             } => form::count(*publishers, &topic.name.display, *cmp, *n),
-            ClaimIr::Temporal { form: f, invariant } => form::temporal(
-                f.word(),
-                &match f {
-                    TemporalIr::Always(p) => t_pred_display(p),
-                    TemporalIr::Before(a, b) | TemporalIr::Concurrent(a, b) => format!("{}, {}", a.display(), b.display()),
-                },
-                invariant.as_ref().map(|i| t_pred_display(i)).as_deref(),
-            ),
+            ClaimIr::Temporal { form: f, invariant } => {
+                let (operands, tail) = f.spelled();
+                form::temporal(f.word(), &operands, &tail, invariant.as_ref().map(|i| t_pred_display(i)).as_deref())
+            }
             _ => return None,
         })
     }
@@ -2271,10 +2322,14 @@ impl ClaimIrTable {
                             group_ok(g)?;
                         }
                     }
-                    if let TemporalIr::Always(p) = form {
-                        if p.is_empty() {
+                    match form {
+                        TemporalIr::Always(p) | TemporalIr::Eventually { pred: p, .. } if p.is_empty() => {
                             return Err(dis("temporal predicate"));
                         }
+                        _ => {}
+                    }
+                    for g in form.groups() {
+                        group_ok(g)?;
                     }
                 }
                 ClaimIr::EffectForbid { at, classes }

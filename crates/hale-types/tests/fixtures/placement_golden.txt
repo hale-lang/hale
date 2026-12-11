@@ -6861,6 +6861,13 @@ row	App@literal1	App	main	default
 row	App@literal1.client	Client	main	default
 row	App@literal1.server	Server	main	default
 
+== crates/hale-types/tests/claims.rs#22e6bb25
+root	Line
+row	Line@literal1	Line	main	default
+row	Line@literal1.relay	Relay	main	default
+row	Line@literal1.sink	Sink	main	default
+row	Line@literal1.source	Source	main	default
+
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
 domain	pinned:Out@binding1

@@ -56,7 +56,12 @@ Schema 9 (LN4, the safety claims): `HaleCore.Temporal` — linear
 certificates (`FCert`, checked densely over the counters and proved by
 `FCert.sound`), inductive invariants (`InvCert`), and `Claim` gains
 `always`, `before` and `apart` over `Model.sys`, each with its
-certificate. -/
-def packageSchema : Nat := 9
+certificate.
+Schema 10 (LN4, progress and conservation): `HaleCore.Progress` — runs
+(no teardown), weak fairness per step, `Sys.eventually` and
+`Sys.conserves`; `Claim` gains `eventually P G born` (proved through a
+ranking: `ProgressCert`, with `checkEventually_sound`) and `conserves C G`
+(each step of `G` moves `C` by exactly zero, or cannot fire). -/
+def packageSchema : Nat := 10
 
 end HaleCore

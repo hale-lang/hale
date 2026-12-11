@@ -932,9 +932,10 @@ pub(crate) fn enumerate_clauses<'a>(
                 // topic.
                 ClaimForm::Temporal { .. } => {
                     let counts = e.form.temporal_counts();
-                    counts
-                        .iter()
-                        .find_map(|c| c.group.as_ref().map(|g| &g.name))
+                    e.form
+                        .group_operands()
+                        .first()
+                        .map(|g| &g.name)
                         .or_else(|| counts.iter().find_map(|c| c.topic.as_ref().and_then(|t| t.segments.first()).map(|s| &s.name)))
                 }
                 // Names no group: a universal over the whole world.
@@ -989,12 +990,20 @@ fn render_form(f: &ClaimForm) -> String {
             hale_model::claim_form::t_pred(&atoms)
         };
         use hale_syntax::ast::TemporalForm as TF;
-        let (word, operands) = match form {
-            TF::Always(p) => ("always", pred(p)),
-            TF::Before(a, b) => ("before", format!("{}, {}", count(a), count(b))),
-            TF::Concurrent(a, b) => ("concurrent", format!("{}, {}", count(a), count(b))),
+        let (word, operands, tail) = match form {
+            TF::Always(p) => ("always", pred(p), String::new()),
+            TF::Before(a, b) => ("before", format!("{}, {}", count(a), count(b)), String::new()),
+            TF::Concurrent(a, b) => ("concurrent", format!("{}, {}", count(a), count(b)), String::new()),
+            TF::Eventually { pred: p, fair, decreases } => {
+                let mut tail = format!(" under fair({})", g(fair));
+                if let Some(v) = decreases {
+                    tail.push_str(&format!(" decreases {}", lin(v)));
+                }
+                ("eventually", pred(p), tail)
+            }
+            TF::Conserves { count: c, across } => ("conserves", lin(c), format!(" across {}", g(across))),
         };
-        return hale_model::claim_form::temporal(word, &operands, invariant.as_ref().map(&pred).as_deref());
+        return hale_model::claim_form::temporal(word, &operands, &tail, invariant.as_ref().map(&pred).as_deref());
     }
     match f {
         ClaimForm::RequireSealed { group } => {

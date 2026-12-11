@@ -1,5 +1,6 @@
 import HaleCore.Model
 import HaleCore.Temporal
+import HaleCore.Progress
 
 namespace HaleCore
 
@@ -301,6 +302,15 @@ inductive Claim where
   reaches has a step of `e₁` and a step of `e₂` (by index into its steps)
   both enabled. -/
   | apart (as bs : List Nat)
+  /-- `require eventually(P) under fair(G)` (F.69, LN4): from every
+  reachable state at which the `born` facts hold (the static tower is
+  born, nothing is torn down), every run that takes no teardown and is
+  weakly fair to the steps `G` reaches a state where every fact of `P`
+  holds. -/
+  | eventually (P : List Lin) (G : List Nat) (born : List Lin)
+  /-- `require conserves(C) across G` (F.69, LN4): every step of `G`
+  taken from a reachable state leaves `C` where it was. -/
+  | conserves (C : Lin) (G : List Nat)
 deriving DecidableEq, Repr
 
 /-- One step of the reachability graph: a selected edge from `a` to `b`
@@ -464,5 +474,7 @@ def Claim.holds (m : Model) : Claim → Prop
   | .always P => m.sys.always P
   | .before e₁ e₂ => m.sys.before e₁ e₂
   | .apart as bs => m.sys.apart as bs
+  | .eventually P G born => m.sys.eventually P G born
+  | .conserves C G => m.sys.conserves C G
 
 end HaleCore

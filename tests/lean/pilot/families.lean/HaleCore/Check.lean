@@ -47,6 +47,13 @@ inductive Cert where
   /-- `apart`: the invariant, and a certificate per pair of steps that it
   and their guards contradict. -/
   | apart (inv : InvCert) (cs : List FCert)
+  /-- `eventually`: the ranking, the invariant, and what `ProgressCert`
+  holds. -/
+  | eventually (c : ProgressCert)
+  /-- `conserves`: the invariant, and per step of `G`, nothing (it moves
+  `C` by exactly zero) or a certificate that its guard contradicts the
+  invariant. -/
+  | conserves (inv : InvCert) (cs : List (Option FCert))
   /-- `onlyEdges`, `coverKeys`, `noSilentLoss`, `noSilentLossGroup`,
   `requireSealed`, `requireListens`, `requireAttributed`,
   `separateDomains`: the stated rows are the certificate; the checker
@@ -205,6 +212,8 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
   | .always P, .always inv impl => checkAlways m.sys P inv impl
   | .before e₁ e₂, .before inv c => checkBefore m.sys e₁ e₂ inv c
   | .apart as bs, .apart inv cs => checkApart m.sys as bs inv cs
+  | .eventually P G born, .eventually c => checkEventually m.sys P G born c
+  | .conserves C G, .conserves inv cs => checkConserves m.sys C G inv cs
   | _, _ => false
 
 /-! ## Soundness -/
@@ -595,6 +604,14 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
   | apart as bs =>
     cases k with
     | apart inv cs => exact checkApart_sound m.sys as bs inv cs h
+    | _ => simp [check] at h
+  | eventually P G born =>
+    cases k with
+    | eventually c => exact checkEventually_sound m.sys P G born c h
+    | _ => simp [check] at h
+  | conserves C G =>
+    cases k with
+    | conserves inv cs => exact checkConserves_sound m.sys C G inv cs h
     | _ => simp [check] at h
 
 end HaleCore

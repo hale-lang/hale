@@ -188,7 +188,10 @@ claims — `require always(P)`, `require before(e₁, e₂)`, `forbid
 concurrent(e₁, e₂)` — are theorems over the transition system below, each
 proved from its inductive invariant: Lean checks that the invariant holds
 at the start and, for every step, a linear certificate that the step keeps
-it, then the claim's own certificate from it.
+it, then the claim's own certificate from it. `require eventually(P)
+under fair(G) decreases V` is a theorem about every run fair to `G`'s
+steps, proved from a ranking certificate, and `require conserves(C) across
+G` from each step's least and most move of `C`.
 
 ## The transition system
 

@@ -5473,8 +5473,15 @@ writes, a Hale predicate over counts — that holds at the start, is kept by
 every step (a linear certificate per step, found by Fourier–Motzkin and
 re-checked by the package's `FCert.sound`) and implies the claim; a wrong
 invariant is refused at the claim's line naming the step that leaves it
-(package schema 9, topology artifact 1.26). Progress and conservation
-follow. The pipeline's own proof is LN5.
+(package schema 9, topology artifact 1.26). Then progress and
+conservation: `require eventually(P) under fair(G) decreases V`, proved
+through the ranking — no step raises it, and wherever `P` fails a step of
+`G` that lowers it is enabled and stays so, so a run weakly fair to `G`
+reaches `P` (`checkEventually_sound`) — and `require conserves(C) across
+G`, each step of `G` moving `C` by exactly zero (package schema 10). A
+wrong ranking is refused naming the step that raises it. LN4 is complete
+with them; the pipeline's own proof is LN5. The optional TLA+ export of
+`Sys` is GH #2354.
 
 **Problem.** Every claim is judged by one evaluator over one model,
 and the artifact replays its rows — but nothing checks the evaluator.

@@ -267,6 +267,8 @@ impl Shift for TemporalForm {
         match self {
             TemporalForm::Always(p) => p.shift(d),
             TemporalForm::Before(a, b) | TemporalForm::Concurrent(a, b) => sh!(d; a, b),
+            TemporalForm::Eventually { pred, fair, decreases } => sh!(d; pred, fair, decreases),
+            TemporalForm::Conserves { count, across } => sh!(d; count, across),
         }
     }
 }
@@ -276,7 +278,7 @@ shift_struct!(TAtom { lhs, cmp, rhs, span });
 shift_struct!(TLin { terms, konst, span });
 shift_struct!(TCount { kind, event, topic, group, span });
 shift_unit_enum!(TCmp { Le, Lt, Ge, Gt, Eq });
-shift_unit_enum!(TCountKind { Published, Pending, Delivered, Sending, Born, Ran, Ended });
+shift_unit_enum!(TCountKind { Published, Pending, Delivered, Sending, Born, Ran, Ended, Tokens });
 
 shift_unit_enum!(CountCmp { Eq, Le, Ge });
 shift_struct!(TopicRef { segments, span });

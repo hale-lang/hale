@@ -885,6 +885,14 @@ pub enum TemporalForm {
     Before(TCount, TCount),
     /// `forbid concurrent(e₁, e₂)`: no state has a step of each enabled.
     Concurrent(TCount, TCount),
+    /// `require eventually(P) under fair(G) [decreases V]`: from every
+    /// reachable state where the static tower is born, every run fair to
+    /// `G`'s steps reaches a state where `P` holds — proved through the
+    /// ranking `V`.
+    Eventually { pred: TPred, fair: Ident, decreases: Option<TLin> },
+    /// `require conserves(C) across G`: every step of `G` leaves `C`
+    /// where it was.
+    Conserves { count: TLin, across: Ident },
 }
 
 /// A predicate over the counters: atoms joined by `and`.
@@ -954,6 +962,10 @@ pub enum TCountKind {
     Ran,
     /// `ended(G)` / `teardown(G)`.
     Ended,
+    /// `tokens(topic T [at G])`: the messages of `T` in flight — pending
+    /// in a subscription, or begun and not yet sent (`pending` plus
+    /// `sending`).
+    Tokens,
 }
 
 impl TCountKind {
@@ -967,6 +979,7 @@ impl TCountKind {
             TCountKind::Born => "born",
             TCountKind::Ran => "ran",
             TCountKind::Ended => "ended",
+            TCountKind::Tokens => "tokens",
         }
     }
 
@@ -980,12 +993,13 @@ impl TCountKind {
             TCountKind::Born => Some("birth"),
             TCountKind::Ran => Some("run"),
             TCountKind::Ended => Some("teardown"),
+            TCountKind::Tokens => None,
         }
     }
 
     /// Whether the operand is a topic (else a group).
     pub fn takes_topic(self) -> bool {
-        matches!(self, TCountKind::Published | TCountKind::Pending | TCountKind::Delivered | TCountKind::Sending)
+        matches!(self, TCountKind::Published | TCountKind::Pending | TCountKind::Delivered | TCountKind::Sending | TCountKind::Tokens)
     }
 }
 
@@ -1081,6 +1095,46 @@ impl TemporalForm {
             TemporalForm::Always(p) => format!("require always({})", p.display()),
             TemporalForm::Before(a, b) => format!("require before({}, {})", a.display(), b.display()),
             TemporalForm::Concurrent(a, b) => format!("forbid concurrent({}, {})", a.display(), b.display()),
+            TemporalForm::Eventually { pred, fair, decreases } => {
+                let mut out = format!("require eventually({}) under fair({})", pred.display(), inline_difference_display(&fair.name));
+                if let Some(v) = decreases {
+                    out.push_str(&format!(" decreases {}", v.display()));
+                }
+                out
+            }
+            TemporalForm::Conserves { count, across } => {
+                format!("require conserves({}) across {}", count.display(), inline_difference_display(&across.name))
+            }
+        }
+    }
+
+    /// The groups the form names beside its counts' (`fair(G)`, `across
+    /// G`).
+    pub fn groups(&self) -> Vec<&Ident> {
+        match self {
+            TemporalForm::Eventually { fair, .. } => vec![fair],
+            TemporalForm::Conserves { across, .. } => vec![across],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn groups_mut(&mut self) -> Vec<&mut Ident> {
+        self.parts_mut().1
+    }
+
+    /// Every count and every group of the form, at once.
+    pub fn parts_mut(&mut self) -> (Vec<&mut TCount>, Vec<&mut Ident>) {
+        match self {
+            TemporalForm::Always(p) => (p.counts_mut(), Vec::new()),
+            TemporalForm::Before(a, b) | TemporalForm::Concurrent(a, b) => (vec![a, b], Vec::new()),
+            TemporalForm::Eventually { pred, fair, decreases } => {
+                let mut v = pred.counts_mut();
+                if let Some(d) = decreases {
+                    v.extend(d.counts_mut());
+                }
+                (v, vec![fair])
+            }
+            TemporalForm::Conserves { count, across } => (count.counts_mut().collect(), vec![across]),
         }
     }
 
@@ -1089,6 +1143,14 @@ impl TemporalForm {
         match self {
             TemporalForm::Always(p) => p.counts(),
             TemporalForm::Before(a, b) | TemporalForm::Concurrent(a, b) => vec![a, b],
+            TemporalForm::Eventually { pred, decreases, .. } => {
+                let mut v = pred.counts();
+                if let Some(d) = decreases {
+                    v.extend(d.counts());
+                }
+                v
+            }
+            TemporalForm::Conserves { count, .. } => count.counts().collect(),
         }
     }
 
@@ -1096,6 +1158,14 @@ impl TemporalForm {
         match self {
             TemporalForm::Always(p) => p.counts_mut(),
             TemporalForm::Before(a, b) | TemporalForm::Concurrent(a, b) => vec![a, b],
+            TemporalForm::Eventually { pred, decreases, .. } => {
+                let mut v = pred.counts_mut();
+                if let Some(d) = decreases {
+                    v.extend(d.counts_mut());
+                }
+                v
+            }
+            TemporalForm::Conserves { count, .. } => count.counts_mut().collect(),
         }
     }
 }
@@ -1231,7 +1301,24 @@ impl ClaimForm {
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
             ClaimForm::RequireSeparateDomains { left, right } => vec![left, right],
-            ClaimForm::Temporal { .. } => self.temporal_counts_mut().into_iter().filter_map(|c| c.group.as_mut()).collect(),
+            ClaimForm::Temporal { form, invariant } => {
+                let mut v: Vec<&mut Ident> = Vec::new();
+                let (counts, groups) = form.parts_mut();
+                for c in counts {
+                    if let Some(g) = c.group.as_mut() {
+                        v.push(g);
+                    }
+                }
+                if let Some(i) = invariant {
+                    for c in i.counts_mut() {
+                        if let Some(g) = c.group.as_mut() {
+                            v.push(g);
+                        }
+                    }
+                }
+                v.extend(groups);
+                v
+            }
             ClaimForm::RequireAttributed { .. }
             | ClaimForm::RequireNoSilentLossTopic { .. }
             | ClaimForm::Count { .. } => Vec::new(),
@@ -1261,7 +1348,11 @@ impl ClaimForm {
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
             ClaimForm::RequireSeparateDomains { left, right } => vec![left, right],
-            ClaimForm::Temporal { .. } => self.temporal_counts().into_iter().filter_map(|c| c.group.as_ref()).collect(),
+            ClaimForm::Temporal { form, .. } => {
+                let mut v: Vec<&Ident> = self.temporal_counts().into_iter().filter_map(|c| c.group.as_ref()).collect();
+                v.extend(form.groups());
+                v
+            }
             ClaimForm::RequireAttributed { .. }
             | ClaimForm::RequireNoSilentLossTopic { .. }
             | ClaimForm::Count { .. } => Vec::new(),
