@@ -1079,6 +1079,25 @@ row	App@literal1.d	OnDotted	main	default
 row	App@literal1.o	OnOrders	main	default
 row	App@literal1.w	Writer	main	default
 
+== crates/hale-cli/tests/lean_verify.rs#84cdca49
+root	App
+row	App@literal1	App	main	default
+-- App@literal1.p	Parent
+row	~	Parent	main	default
+row	~.a	Alpha	main	inherited
+row	~.b	Beta	main	inherited
+
+== crates/hale-cli/tests/lean_verify.rs#5edffc77
+root	App
+row	App@literal1	App	main	default
+dynamic	Listener	on main	in the seed
+
+== crates/hale-cli/tests/lean_verify.rs#2609ec34
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.a	Listener	main	default
+row	App@literal1.b	Listener	main	default
+
 == crates/hale-cli/tests/lsp.rs#a3f2ce15
 root	App
 row	App@literal1	App	main	default

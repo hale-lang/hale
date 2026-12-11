@@ -16,3 +16,4 @@ import HaleCore.Check
 import HaleCore.Slice
 import HaleCore.Lower
 import HaleCore.Derive
+import HaleCore.Semantics

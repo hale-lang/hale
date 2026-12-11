@@ -71,7 +71,15 @@ reachability graph's edges, the function publishes, the subscribers at
 each topic, the locus subjects and the routes from them; a package emitted
 with `--lean-derive` states `lower` and `full` (the model with every edge)
 in `Lower.lean` and proves `derivation_checked : derivationOk lower full =
-true` in `Derivation.lean`. -/
-def packageSchema : Nat := 11
+true` in `Derivation.lean`.
+Schema 12 (LN5, the semantics): `HaleCore.Semantics` — the operational
+semantics of the locus graph over the lower rows (`Prog`, `Config`,
+`Trans`, `Exec`) and the abstraction theorem `forbidReaches_semantics`;
+`Lower.wf` (every stated pattern well formed) is part of `derivationOk`;
+the derivation's bus hops include an absorbed publish delivered to a
+subscription; a package emitted with `--lean-derive` states `prog` and,
+for each `forbid reaches` theorem inside budget, its reading over the
+executions, `c_<ordinal>_runs`. -/
+def packageSchema : Nat := 12
 
 end HaleCore

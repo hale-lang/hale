@@ -503,6 +503,10 @@ pub(crate) fn check_usage(verify: bool) {
     println!("                                 the kernel (default 4096); over it the");
     println!("                                 derivation is not stated and the");
     println!("                                 manifest says so.");
+    println!("  --lean-runs-budget <n>          with --lean-derive: the most edges");
+    println!("                                 times closure a forbid-reaches");
+    println!("                                 theorem's reading over the executions");
+    println!("                                 may cost the kernel (default 1000000).");
     println!("  --dump-requirements[=<path>]    emit the requirements artifact:");
     println!("                                 the secrets the program reads");
     println!("                                 (JSON; stdout when bare). Under a");
