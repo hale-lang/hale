@@ -193,6 +193,27 @@ under fair(G) decreases V` is a theorem about every run fair to `G`'s
 steps, proved from a ranking certificate, and `require conserves(C) across
 G` from each step's least and most move of `C`.
 
+## The derivation, re-derived
+
+Everything above takes the model's rows as given: `check_sound` says a
+certificate establishes a claim *about the stated edges*. From LN5, a
+package emitted with `hale verify --lean <dir> --lean-derive` also states
+the rows those edges were derived from — the call sites as the checker
+typed them, the send and subscription sites with the wire each names,
+the adapters a main binds, the publishes inside the standard-library
+bodies the walk absorbs, the subject and topic tables — and proves
+`derivation_checked`: what HaleCore derives from those rows is exactly
+what the package states. The kernel re-derives the bus graph itself,
+including the rule for when two wire patterns overlap, and the direct
+call graph from the typed sites; a call through an interface, and a
+call into or out of a standard-library body, is carried from the
+compiler and counted in the manifest rather than re-derived — the next
+slice. The check is off by default (the kernel compares every edge; a
+DNA tree's take about a minute) and runs over the whole corpus nightly,
+where a generated program's claims are also held to three readers at
+once: the generator's own oracle, the compiler and the kernel
+(`crates/hale-cli/tests/lean_differential.rs`).
+
 ## The transition system
 
 The temporal tier (RFC #2332, LN4) reads a program as a transition

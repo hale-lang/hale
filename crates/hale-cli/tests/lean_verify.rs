@@ -126,7 +126,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 10);
+    assert_eq!(m["schema"], 11);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line, and the model it is
     // proved over: a slice for the edge-consuming claims, the shared model
@@ -216,7 +216,7 @@ fn a_toolchain_change_leaves_the_emission_fresh_and_only_the_program_binding_mov
     let keys: Vec<&str> = m.as_object().unwrap().keys().map(String::as_str).collect();
     assert_eq!(
         keys,
-        ["analysis_semantics_version", "atoms", "core_version", "fields", "files", "law_digest", "not_emitted", "program", "schema", "shape_hash", "theorems", "toolchain", "types"],
+        ["analysis_semantics_version", "atoms", "core_version", "derivation", "fields", "files", "law_digest", "not_emitted", "program", "schema", "shape_hash", "theorems", "toolchain", "types"],
         "a new manifest field must be classified: the program's (compared by the fresh-emission gate) or the toolchain's (inside `toolchain`)"
     );
     for key in ["lean", "compiler", "inputs_digest"] {
@@ -516,7 +516,7 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 10);
+    assert_eq!(m["schema"], 11);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let rows = m["theorems"].as_array().unwrap();
     let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
@@ -569,7 +569,7 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 10);
+    assert_eq!(m["schema"], 11);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["server_quiet", "audited", "two_readers", "books_kept"] {
@@ -619,7 +619,7 @@ fn the_listens_pilot_proves_every_listener_on_loopback() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 10);
+    assert_eq!(m["schema"], 11);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["node_api_on_loopback", "local_listeners", "only_api_exposed"] {
@@ -670,7 +670,7 @@ fn the_flows_pilot_proves_no_source_value_reaches_a_sink() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 10);
+    assert_eq!(m["schema"], 11);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["no_prompt_in_the_stream", "no_credential_in_logs", "no_prompt_in_a_tag", "no_credential_in_the_stream"] {
@@ -724,7 +724,7 @@ fn the_protocol_pilot_proves_its_safety_claims_through_their_invariants() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 10);
+    assert_eq!(m["schema"], 11);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["answered", "ordered", "replied", "apart"] {
@@ -812,7 +812,7 @@ fn the_progress_pilot_proves_its_progress_and_conservation_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 10);
+    assert_eq!(m["schema"], 11);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["drained", "finished", "kept"] {
@@ -947,7 +947,7 @@ fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 10);
+    assert_eq!(m["schema"], 11);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["fetch_presents_no_credential", "only_vault_reader_names_vault", "no_std_reader_with_a_bearer", "fetch_names_no_vault"] {
@@ -1178,5 +1178,105 @@ fn lean_checks_every_theorem_and_refuses_a_forged_certificate() {
     assert!(err.contains("claim `isolated`"), "{err}");
     assert!(err.contains("soundness bug"), "{err}");
     assert!(err.contains("pilot.hl:"), "the refusal is reported at the claim's source line:\n{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F.69 (LN5): `--lean-derive` states the lower rows and the derivation
+/// theorem; it is off by default and skipped over its budget, and the
+/// manifest says which.
+#[test]
+fn the_derivation_is_off_by_default_stated_on_request_and_skipped_over_budget() {
+    let dir = scratch("derive");
+    let plain = dir.join("plain");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", plain.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{err}");
+    let m = manifest(&plain);
+    assert!(m["derivation"].is_null(), "off by default: {}", m["derivation"]);
+    assert!(!plain.join("Lower.lean").exists() && !plain.join("Derivation.lean").exists());
+    assert!(!std::fs::read_to_string(plain.join("Main.lean")).unwrap().contains("Derivation"));
+    // Asked for: the lower rows, the theorem, the counts, no mismatch the
+    // compiler can see — and the package's files all carry digests.
+    let derived = dir.join("derived");
+    let (code, out, err) = run(&["verify", "pilot.hl", "--lean", derived.to_str().unwrap(), "--lean-derive"], &pilot());
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("derivation stated over"), "{out}");
+    let m = manifest(&derived);
+    assert_eq!(m["derivation"]["theorem"], "derivation_checked", "{}", m["derivation"]);
+    assert_eq!(m["derivation"]["mismatches"].as_array().unwrap().len(), 0, "{}", m["derivation"]);
+    assert!(m["derivation"]["rows"].as_u64().unwrap() > 0);
+    assert_eq!(m["derivation"]["carried"]["dispatch"], 0, "the pilot dispatches through no interface: {}", m["derivation"]);
+    assert_eq!(m["derivation"]["carried"]["stdlib"], 0, "the pilot calls no standard-library body: {}", m["derivation"]);
+    for f in ["Lower.lean", "Derivation.lean"] {
+        assert!(derived.join(f).exists(), "{f}");
+        assert!(m["files"][f].is_string(), "{f} must carry a digest: {}", m["files"]);
+    }
+    let lower = std::fs::read_to_string(derived.join("Lower.lean")).unwrap();
+    assert!(lower.contains("def lower : Lower :="), "{lower}");
+    assert!(lower.contains("def full : Model := { model with edges :="), "{lower}");
+    assert!(lower.contains("⟨[\"shop\", \"orders\"], false, false⟩"), "the subject table states each wire as a pattern: {lower}");
+    let derivation = std::fs::read_to_string(derived.join("Derivation.lean")).unwrap();
+    assert!(derivation.contains("theorem derivation_checked : derivationOk lower full = true := by decide +kernel"), "{derivation}");
+    assert!(std::fs::read_to_string(derived.join("Main.lean")).unwrap().contains("import Derivation"));
+    assert!(std::fs::read_to_string(derived.join("lakefile.toml")).unwrap().contains("\"Lower\", \"Derivation\""));
+    // The fresh-emission gate reads the derivation too.
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean-check", derived.to_str().unwrap(), "--lean-derive"], &pilot());
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean-check", derived.to_str().unwrap()], &pilot());
+    assert_eq!(code, 1, "a package with the derivation is not a fresh emission without it:\n{err}");
+    // Over budget: nothing stated, and the manifest says why.
+    let tight = dir.join("tight");
+    let (code, out, _) = run(&["verify", "pilot.hl", "--lean", tight.to_str().unwrap(), "--lean-derive", "--lean-derive-budget", "1"], &pilot());
+    assert_eq!(code, 0);
+    assert!(out.contains("derivation not stated: over budget"), "{out}");
+    let m = manifest(&tight);
+    assert!(m["derivation"]["skipped"].as_str().unwrap().contains("over budget"), "{}", m["derivation"]);
+    assert!(!tight.join("Lower.lean").exists());
+    // `none` lifts the budget; a word that is neither is refused.
+    let wide = dir.join("wide");
+    let (code, _, _) = run(&["verify", "pilot.hl", "--lean", wide.to_str().unwrap(), "--lean-derive", "--lean-derive-budget", "none"], &pilot());
+    assert_eq!(code, 0);
+    assert_eq!(manifest(&wide)["derivation"]["theorem"], "derivation_checked");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", wide.to_str().unwrap(), "--lean-derive", "--lean-derive-budget", "many"], &pilot());
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--lean-derive-budget takes a row count or `none`"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F.69 (LN5): the kernel re-derives the pilot's relations from its lower
+/// rows, and refuses a package whose lower rows no longer derive to what it
+/// states — as a soundness bug, not a build failure.
+#[test]
+fn lean_checks_the_derivation_and_refuses_a_forged_lower_row() {
+    let Some(_) = lake() else {
+        eprintln!("skipped: `lake` is not installed");
+        return;
+    };
+    let dir = scratch("derive_lake");
+    let pkg = dir.join("pkg");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap(), "--lean-derive"], &pilot());
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = run(&["verify", "pilot.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "Lean refused the pilot's derivation:\n{out}\n{err}");
+    assert!(out.contains("and the derivation of its relations"), "{out}");
+    // Drop one typed call site from the lower rows: the stated edges then
+    // hold a call the lower rows do not derive, and the kernel refuses
+    // `derivation_checked`.
+    let lower_path = pkg.join("Lower.lean");
+    let lower = std::fs::read_to_string(&lower_path).unwrap();
+    let start = lower.find("def lower_callSites_0 : List CallSite := [\n").expect("the call sites");
+    let row_start = start + lower[start..].find("\n").unwrap() + 1;
+    let row_end = row_start + lower[row_start..].find('\n').unwrap() + 1;
+    assert!(lower[row_start..row_end].trim_start().starts_with('⟨'), "{}", &lower[row_start..row_end]);
+    let forged = format!("{}{}", &lower[..row_start], &lower[row_end..]);
+    std::fs::write(&lower_path, &forged).unwrap();
+    let digest: String = openssl::sha::sha256(forged.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect();
+    let mut mj = manifest(&pkg);
+    mj["files"]["Lower.lean"] = serde_json::Value::String(digest);
+    std::fs::write(pkg.join("MANIFEST.json"), serde_json::to_string_pretty(&mj).unwrap()).unwrap();
+    let (code, out, err) = run(&["verify", "pilot.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 1, "a forged lower row must be refused:\n{out}\n{err}");
+    assert!(err.contains("derivation: the compiler stated relations that are not what its own lower rows derive to"), "{err}");
+    assert!(err.contains("soundness bug"), "{err}");
+    assert!(err.contains("the derivation check failed"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

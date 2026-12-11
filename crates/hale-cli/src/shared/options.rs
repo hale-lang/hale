@@ -23,6 +23,7 @@ pub(crate) const VALUE_FLAGS: &[&str] = &[
     "--lean",
     "--lean-check",
     "--check-lean",
+    "--lean-derive-budget",
 ];
 
 /// GH #904: the flags `hale build` takes that describe the BUILD
@@ -59,6 +60,8 @@ pub(crate) const PER_SEED_FLAGS: &[&str] = &[
     "--lean",
     "--lean-check",
     "--check-lean",
+    "--lean-derive",
+    "--lean-derive-budget",
 ];
 
 pub(crate) const CHECK_FLAGS: &[(&str, bool)] = &[
@@ -72,6 +75,10 @@ pub(crate) const CHECK_FLAGS: &[(&str, bool)] = &[
     ("--lean", true),
     ("--lean-check", true),
     ("--check-lean", true),
+    // F.69 (LN5): state the lower rows and prove the relations are their
+    // derivation, inside a budget of edges the kernel sorts.
+    ("--lean-derive", false),
+    ("--lean-derive-budget", true),
     ("--dump-alloc-summary", false),
     ("--dump-effects-manifest", false),
     ("--dump-resource-budget", false),

@@ -50,6 +50,8 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
     ("HaleCore/Claim.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Claim.lean"))),
     ("HaleCore/Check.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Check.lean"))),
     ("HaleCore/Slice.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Slice.lean"))),
+    ("HaleCore/Lower.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Lower.lean"))),
+    ("HaleCore/Derive.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Derive.lean"))),
 ];
 
 /// `MANIFEST.json` `schema`: the layout and naming of the generated package.
@@ -74,8 +76,43 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// their certificates (an inductive invariant with a linear certificate
 /// per step and fact), `HaleCore.Temporal`, and the manifest's `counters`
 /// table. Schema 10 (LN4): `eventually` (`HaleCore.Progress`: runs, weak
-/// fairness, a ranking with its `ProgressCert`) and `conserves`.
-pub(crate) const PACKAGE_SCHEMA: u32 = 10;
+/// fairness, a ranking with its `ProgressCert`) and `conserves`. Schema 11
+/// (LN5, the reference derivation): `HaleCore.Lower` and `HaleCore.Derive`;
+/// with `--lean-derive`, `Lower.lean` (the lower rows: the typed call sites,
+/// the send and subscription sites, the bindings, the absorbed publishes,
+/// the subject and topic tables, `member_of`, and `full`, the model with
+/// every edge stated) and `Derivation.lean` (`derivation_checked :
+/// derivationOk lower full = true`); the manifest's `derivation` object.
+pub(crate) const PACKAGE_SCHEMA: u32 = 11;
+
+/// `--lean-derive` (F.69, LN5): whether the package states its lower rows
+/// and proves the stated relations are their reference derivation, and the
+/// budget — the most edges (stated plus derived) the kernel is asked to
+/// sort — inside which it does; `None` is no budget. Off by default: the
+/// check sorts every edge of the program in the kernel, a few seconds per
+/// thousand, which the nightly corpus run pays and a build does not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LeanOptions {
+    pub derive: Option<Option<usize>>,
+}
+
+/// The budget `--lean-derive` applies when none is given: edges stated
+/// plus derived, each side sorted by the kernel (about 25 s at 4096 on a
+/// laptop; 150 s at 16384).
+pub(crate) const DERIVE_DEFAULT_BUDGET: usize = 4096;
+
+/// What a package says about its derivation (`MANIFEST.json` `derivation`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Derivation {
+    /// `--lean-derive` was not given: no lower rows, no theorem.
+    Off,
+    /// `Lower.lean` and `Derivation.lean` are written; the compiler's own
+    /// comparison found these mismatches (none when it agrees with
+    /// itself; the kernel's `derivation_checked` is the gate either way).
+    Emitted { rows: usize, mismatches: Vec<String> },
+    /// Over budget: nothing stated, and why.
+    Skipped(String),
+}
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -366,7 +403,73 @@ impl FlowProj {
     }
 }
 
+/// A wire subject as `HaleCore.Pattern` states it: its dot-separated
+/// segments, whether it is `root.**` (or `**`), and whether its text holds
+/// a `*` at all — the three facts `hale_model::wildcard_match`,
+/// `subjects_can_overlap` and `BoundSend::takes` read of the text.
+fn pattern_of(s: &str) -> (Vec<String>, bool, bool) {
+    let wild = s.contains('*');
+    if let Some(pre) = s.strip_suffix("**") {
+        if pre.is_empty() {
+            return (Vec::new(), true, wild);
+        }
+        if let Some(root) = pre.strip_suffix('.') {
+            return (root.split('.').map(str::to_string).collect(), true, wild);
+        }
+    }
+    (s.split('.').map(str::to_string).collect(), false, wild)
+}
+
+fn lean_pattern(p: &(Vec<String>, bool, bool)) -> String {
+    let segs: Vec<String> = p.0.iter().map(|s| lean_string(s)).collect();
+    format!("⟨{}, {}, {}⟩", lean_list(&segs), p.1, p.2)
+}
+
+/// F.69 (LN5): the lower rows the reference derivation reads
+/// (`HaleCore.Lower`), as the model states them.
+#[derive(Default)]
+struct LowerRows {
+    /// each subject's pattern, by subject index
+    subjects: Vec<(Vec<String>, bool, bool)>,
+    /// (topic, subject, swallows an unmatched key)
+    topics: Vec<(usize, usize, bool)>,
+    /// (owner fn, callee fn): every `flow_calls` row between functions of
+    /// the program whose site the checker resolved to one callee — the
+    /// direct call sites as it typed them
+    call_sites: Vec<(usize, usize)>,
+    /// (owner fn, callee fn): the stated call edges the derivation carries
+    /// rather than re-derives — a dispatch through an interface (the
+    /// checker fans a site out to the conformers its structural check
+    /// finds; the compiler narrows by what a slot stores, GH #540, and
+    /// widens to conformance by name and arity), and a call a
+    /// standard-library body makes or receives (the data-dependence walk
+    /// does not enter the stdlib's merged bodies, and reads a call into
+    /// one as a call outside the program). Counted in the manifest.
+    carried: Vec<(usize, usize)>,
+    /// how many carried edges are dispatches, how many stdlib bodies'
+    carried_dispatch: usize,
+    carried_stdlib: usize,
+    /// how many typed sites fan out to more than one callee (dispatches
+    /// the typed sites state and the derivation does not read)
+    dispatch_sites: usize,
+    /// (owner fn, subject, declared topic, may discard): every publish row
+    sends: Vec<(usize, usize, Option<usize>, bool)>,
+    /// (handler fn, subject, declared topic, sheds): every subscribe row
+    subs: Vec<(usize, usize, Option<usize>, bool)>,
+    /// (wire pattern, its subject when the table has it, the adapter's send)
+    bindings: Vec<((Vec<String>, bool, bool), Option<usize>, usize)>,
+    /// (entering fn, wire pattern, declared topic): a known publish inside
+    /// an absorbed stdlib body
+    absorbed_sends: Vec<(usize, (Vec<String>, bool, bool), Option<usize>)>,
+    /// (entering fn, the bounding patterns): a computed publish inside one
+    absorbed_holes: Vec<(usize, Vec<(Vec<String>, bool, bool)>)>,
+    /// (fn, locus)
+    member_of: Vec<(usize, usize)>,
+}
+
 struct Projection {
+    /// F.69 (LN5): the lower rows the reference derivation reads.
+    lower: LowerRows,
     /// (kind, src fn, dst fn, topic)
     edges: Vec<(EdgeKind, usize, usize, Option<usize>)>,
     /// group index → (fns, loci)
@@ -1270,7 +1373,122 @@ impl Projection {
             rows.dedup();
             group_route_subjects.insert(g, rows);
         }
+        // F.69 (LN5): the lower rows, as the derivation reads them.
+        let lower = {
+            let subjects: Vec<(Vec<String>, bool, bool)> = e.subjects.iter().map(|s| pattern_of(&s.pattern)).collect();
+            let topics: Vec<(usize, usize, bool)> = e
+                .topics
+                .iter()
+                .enumerate()
+                .map(|(ti, t)| (ti, t.subject.index(), t.key.as_ref().is_some_and(|k| k.on_unmatched == KeyOnUnmatched::Swallow)))
+                .collect();
+            // The typed call sites, by (owner, call): a site with one
+            // callee is a direct call the derivation reads; one with more
+            // is a dispatch the compiler resolves otherwise (carried below).
+            let mut by_site: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+            for c in &r.flow_calls {
+                if let (EntityRef::Function(o), hale_model::FlowCallee::Function(f)) = (c.owner, &c.callee) {
+                    by_site.entry((o.index(), c.call)).or_default().push(f.index());
+                }
+            }
+            let mut call_sites: Vec<(usize, usize)> = Vec::new();
+            let mut dispatch_sites = 0usize;
+            for ((o, _), mut fs) in by_site {
+                fs.sort_unstable();
+                fs.dedup();
+                if fs.len() == 1 {
+                    call_sites.push((o, fs[0]));
+                } else {
+                    dispatch_sites += 1;
+                }
+            }
+            call_sites.sort_unstable();
+            call_sites.dedup();
+            // A function declared by a standard-library body the program
+            // merged: its sites are interiors the typed walk does not enter.
+            // A function declared by a standard-library body the program
+            // merged (its declaration a span in the stdlib's own space) or
+            // by appended runtime source: the typed walk enters neither,
+            // as an owner or as a callee (`dependence.rs`: a member of a
+            // standard-library locus is an `Outside` callee).
+            let std_fn = |f: usize| -> bool {
+                match model.provenance.records.get(e.functions[f].provenance.index()) {
+                    Some(hale_model::Provenance::ForeignSpan { .. }) => true,
+                    Some(hale_model::Provenance::Source { span, .. }) => {
+                        hale_types::rpc_expand::is_appended_stdlib_pos(span.0)
+                            || hale_types::rpc_expand::runtime_source_at(span.0).is_some()
+                            || hale_types::rpc_expand::is_tcp_serve_appended_pos(span.0)
+                    }
+                    _ => false,
+                }
+            };
+            let mut direct_pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+            let mut all_pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+            for c in &r.calls {
+                all_pairs.insert((c.from.index(), c.to.index()));
+                if c.dispatch == hale_model::DispatchKind::Direct {
+                    direct_pairs.insert((c.from.index(), c.to.index()));
+                }
+            }
+            let mut carried: Vec<(usize, usize)> = Vec::new();
+            let mut carried_dispatch = 0usize;
+            let mut carried_stdlib = 0usize;
+            for pair in &all_pairs {
+                if std_fn(pair.0) || std_fn(pair.1) {
+                    carried_stdlib += 1;
+                    carried.push(*pair);
+                } else if !direct_pairs.contains(pair) {
+                    carried_dispatch += 1;
+                    carried.push(*pair);
+                }
+            }
+            let sends: Vec<(usize, usize, Option<usize>, bool)> = r
+                .publishes
+                .iter()
+                .map(|pb| (pb.function.index(), pb.subject.index(), pb.declared_topic.map(|t| t.index()), pb.disposition == PublishDisposition::Discard))
+                .collect();
+            let subs: Vec<(usize, usize, Option<usize>, bool)> = r
+                .subscribes
+                .iter()
+                .map(|su| (su.handler.index(), su.subject.index(), su.declared_topic.map(|t| t.index()), !matches!(su.shed, ShedPolicy::None)))
+                .collect();
+            let subject_index = |pat: &str| e.subjects.iter().position(|s| s.pattern == pat);
+            let bindings: Vec<((Vec<String>, bool, bool), Option<usize>, usize)> = model
+                .analyses
+                .bound_sends
+                .iter()
+                .map(|b| (pattern_of(&b.subject), subject_index(&b.subject), b.send.index()))
+                .collect();
+            let mut absorbed_sends: Vec<(usize, (Vec<String>, bool, bool), Option<usize>)> = Vec::new();
+            let mut absorbed_holes: Vec<(usize, Vec<(Vec<String>, bool, bool)>)> = Vec::new();
+            for a in &model.analyses.stdlib_absorption {
+                for node in &a.nodes {
+                    for ev in &node.events {
+                        match ev {
+                            hale_model::AbsorbedEvent::Publish { subject, declared_topic, .. } => {
+                                let wire = match declared_topic {
+                                    Some(t) => e.subjects[e.topics[t.index()].subject.index()].pattern.clone(),
+                                    None => subject.clone(),
+                                };
+                                absorbed_sends.push((a.from.index(), pattern_of(&wire), declared_topic.map(|t| t.index())));
+                            }
+                            hale_model::AbsorbedEvent::PublishHole { patterns } if !patterns.is_empty() => {
+                                absorbed_holes.push((a.from.index(), patterns.iter().map(|p| pattern_of(p)).collect()));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            absorbed_sends.sort();
+            absorbed_sends.dedup();
+            absorbed_holes.sort();
+            absorbed_holes.dedup();
+            let member_of: Vec<(usize, usize)> = r.member_of.iter().map(|mo| (mo.function.index(), mo.locus.index())).collect();
+            LowerRows { subjects, topics, call_sites, carried, carried_dispatch, carried_stdlib, dispatch_sites, sends, subs, bindings, absorbed_sends, absorbed_holes, member_of }
+        };
         Projection {
+            lower,
             edges: edges.into_iter().collect(),
             groups,
             group_defs,
@@ -1330,6 +1548,116 @@ impl Projection {
             domain_display: e.thread_domains.iter().map(|d| d.name.clone()).collect(),
             instance_display: e.locus_instances.iter().map(|i| i.path.clone()).collect(),
         }
+    }
+
+    /// F.69 (LN5): the compiler's own reading of what `HaleCore.derivationOk`
+    /// will compare — the relations derived from the lower rows against the
+    /// stated ones — so an emission that the kernel will refuse is named
+    /// here with the rows that differ. The kernel's verdict is the gate;
+    /// this is the report beside it.
+    fn derivation_mismatches(&self) -> Vec<String> {
+        let lo = &self.lower;
+        let text = |p: &(Vec<String>, bool, bool)| -> String {
+            if p.1 {
+                if p.0.is_empty() { "**".to_string() } else { format!("{}.**", p.0.join(".")) }
+            } else {
+                p.0.join(".")
+            }
+        };
+        let pat = |s: usize| text(&lo.subjects[s]);
+        let topic_of = |declared: Option<usize>, s: usize| declared.or_else(|| lo.topics.iter().find(|t| t.1 == s).map(|t| t.0));
+        let takes = |b: &((Vec<String>, bool, bool), Option<usize>, usize), wire: &str| -> bool {
+            let bw = text(&b.0);
+            bw == wire || (wire.contains('*') && !bw.contains('*') && hale_model::subjects_can_overlap(&bw, wire))
+        };
+        let mut derived: BTreeSet<(EdgeKind, usize, usize, Option<usize>)> = BTreeSet::new();
+        for (o, c) in lo.call_sites.iter().chain(lo.carried.iter()) {
+            derived.insert((EdgeKind::Calls, *o, *c, None));
+        }
+        for s in &lo.sends {
+            for q in &lo.subs {
+                if hale_model::subjects_can_overlap(&pat(s.1), &pat(q.1)) {
+                    derived.insert((EdgeKind::Bus, s.0, q.0, topic_of(s.2, s.1)));
+                }
+            }
+        }
+        for b in &lo.bindings {
+            for s in &lo.sends {
+                if takes(b, &pat(s.1)) {
+                    derived.insert((EdgeKind::Bus, s.0, b.2, topic_of(s.2, s.1)));
+                }
+            }
+            for (f, wire, topic) in &lo.absorbed_sends {
+                if takes(b, &text(wire)) {
+                    derived.insert((EdgeKind::Bus, *f, b.2, *topic));
+                }
+            }
+        }
+        for (f, pats) in &lo.absorbed_holes {
+            for pt in pats {
+                for q in &lo.subs {
+                    if hale_model::subjects_can_overlap(&pat(q.1), &text(pt)) {
+                        derived.insert((EdgeKind::Bus, *f, q.0, None));
+                    }
+                }
+                for b in &lo.bindings {
+                    if takes(b, &text(pt)) {
+                        derived.insert((EdgeKind::Bus, *f, b.2, None));
+                    }
+                }
+            }
+        }
+        let stated: BTreeSet<(EdgeKind, usize, usize, Option<usize>)> = self.edges.iter().cloned().collect();
+        let mut out: Vec<String> = Vec::new();
+        let edge_text = |(k, a, b, t): &(EdgeKind, usize, usize, Option<usize>)| {
+            format!(
+                "{} {} → {}{}",
+                match k { EdgeKind::Calls => "call", EdgeKind::Bus => "bus hop" },
+                self.fn_display[*a],
+                self.fn_display[*b],
+                t.map_or(String::new(), |t| format!(" on {}", self.topic_display[t]))
+            )
+        };
+        for x in derived.difference(&stated) {
+            out.push(format!("edges: derived from the lower rows but not stated: {}", edge_text(x)));
+        }
+        for x in stated.difference(&derived) {
+            out.push(format!("edges: stated but not derived from the lower rows: {}", edge_text(x)));
+        }
+        let fn_pub: BTreeSet<(usize, usize)> = lo.sends.iter().filter_map(|s| topic_of(s.2, s.1).map(|t| (s.0, t))).collect();
+        let stated_pub: BTreeSet<(usize, usize)> = self.fn_publishes.iter().cloned().collect();
+        for (f, tp) in fn_pub.symmetric_difference(&stated_pub) {
+            out.push(format!("fnPublishes: {} publishes {} on one side only", self.fn_display[*f], self.topic_display[*tp]));
+        }
+        let locus_of = |f: usize| lo.member_of.iter().find(|m| m.0 == f).map(|m| m.1);
+        let subs_at: BTreeSet<(usize, usize)> = lo.subs.iter().filter_map(|q| Some((topic_of(q.2, q.1)?, locus_of(q.0)?))).collect();
+        let stated_subs: BTreeSet<(usize, usize)> = self.subscribers_at.iter().cloned().collect();
+        for (tp, l) in subs_at.symmetric_difference(&stated_subs) {
+            out.push(format!("subscribersAt: {} subscribes {} on one side only", self.locus_display[*l], self.topic_display[*tp]));
+        }
+        let mut ls: BTreeSet<(usize, usize)> = lo.subs.iter().filter_map(|q| Some((locus_of(q.0)?, q.1))).collect();
+        for b in &lo.bindings {
+            if let (Some(s), Some(l)) = (b.1, locus_of(b.2)) {
+                ls.insert((l, s));
+            }
+        }
+        let stated_ls: BTreeSet<(usize, usize)> = self.locus_subjects.iter().cloned().collect();
+        for (l, s) in ls.symmetric_difference(&stated_ls) {
+            out.push(format!("locusSubjects: {} subscribes {} on one side only", self.locus_display[*l], self.subject_display[*s]));
+        }
+        for (ti, s, swallow) in &lo.topics {
+            let mut shedding: Vec<usize> = lo.subs.iter().filter(|q| hale_model::subjects_can_overlap(&pat(q.1), &pat(*s)) && q.3).map(|q| q.0).collect();
+            shedding.sort_unstable();
+            shedding.dedup();
+            let mut discarding: Vec<usize> = lo.sends.iter().filter(|sd| sd.1 == *s && sd.3).map(|sd| sd.0).collect();
+            discarding.sort_unstable();
+            discarding.dedup();
+            match self.routes.iter().find(|r| r.0 == *ti) {
+                Some(r) if r.1 == *swallow && r.2 == shedding && r.3 == discarding => {}
+                _ => out.push(format!("routes: the route of {} differs from its derivation", self.topic_display[*ti])),
+            }
+        }
+        out
     }
 
     /// `model_query::effect_class_atoms`'s folding by name, for the classes
@@ -2563,6 +2891,8 @@ pub(crate) struct Emission {
     pub theorems: usize,
     /// How many law rows did not: not certified, or outside the projection.
     pub not_emitted: usize,
+    /// F.69 (LN5): what the package says about its derivation.
+    pub derivation: Derivation,
 }
 
 /// `(line, column)` of a byte offset in a source file, 1-based, from the
@@ -2613,7 +2943,7 @@ fn json_str(s: &str) -> String {
 
 /// Emit the package for the checked program: the model, one theorem per
 /// certified row the projection carries, and the manifest.
-pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
+pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<Emission, String> {
     let compiler_semantics = hale_types::evidence::ANALYSIS_SEMANTICS_VERSION;
     match core_semantics_version() {
         Some(v) if v == compiler_semantics => {}
@@ -2796,13 +3126,32 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         }
     }
 
+    // F.69 (LN5): whether the package states its lower rows and proves
+    // the derivation, and inside what budget.
+    let derive_rows = p.edges.len() + p.lower.call_sites.len() + p.lower.sends.len() * p.lower.subs.len().max(1);
+    let derivation = match opts.derive {
+        None => Derivation::Off,
+        Some(Some(budget)) if derive_rows > budget => Derivation::Skipped(format!(
+            "over budget: the derivation would sort {} rows in the kernel, the budget is {} (raise it with --lean-derive-budget)",
+            derive_rows, budget
+        )),
+        Some(_) => Derivation::Emitted { rows: derive_rows, mismatches: p.derivation_mismatches() },
+    };
+    let with_derivation = matches!(derivation, Derivation::Emitted { .. });
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     for (path, text) in HALECORE {
         files.insert((*path).to_string(), (*text).to_string());
     }
     files.insert(
         "lakefile.toml".to_string(),
-        "# Generated by `hale verify --lean`; regenerated every build. Do not edit:\n# `hale verify --lean-check` refuses a directory that differs from a fresh\n# emission, and `--check-lean` refuses files whose digests MANIFEST.json\n# does not state.\nname = \"hale_program\"\nversion = \"0.1.0\"\ndefaultTargets = [\"Hale\"]\n\n[[lean_lib]]\nname = \"HaleCore\"\n\n[[lean_lib]]\nname = \"Hale\"\nroots = [\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Main\"]\n".to_string(),
+        format!(
+            "# Generated by `hale verify --lean`; regenerated every build. Do not edit:\n# `hale verify --lean-check` refuses a directory that differs from a fresh\n# emission, and `--check-lean` refuses files whose digests MANIFEST.json\n# does not state.\nname = \"hale_program\"\nversion = \"0.1.0\"\ndefaultTargets = [\"Hale\"]\n\n[[lean_lib]]\nname = \"HaleCore\"\n\n[[lean_lib]]\nname = \"Hale\"\nroots = [{}]\n",
+            if with_derivation {
+                "\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Lower\", \"Derivation\", \"Main\""
+            } else {
+                "\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Main\""
+            }
+        ),
     );
     // Model.lean: the projection's rows, in the model's canonical order.
     // Each table is a chain of definitions of at most `CHUNK` rows: a list
@@ -3031,6 +3380,52 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         slice_rule.insert(t.ordinal, rule);
     }
     files.insert("Model.lean".to_string(), m);
+    // F.69 (LN5): the lower rows and the derivation theorem.
+    if with_derivation {
+        let lo = &p.lower;
+        let mut lw = String::new();
+        lw.push_str("-- Generated by `hale verify --lean --lean-derive`: the lower rows the reference\n-- derivation reads (HaleCore.Lower) — the call sites as the checker typed them,\n-- the send and subscription sites, the adapters a main binds, the publishes\n-- inside absorbed standard-library bodies, the subject and topic tables — and\n-- `full`, the model with every edge stated. `Derivation.lean` proves the stated\n-- relations are what HaleCore.Derive derives from these rows.\nimport HaleCore\nimport Model\nopen HaleCore\n\n");
+        let subject_rows: Vec<String> = lo.subjects.iter().enumerate().map(|(i, pt)| format!("({}, {}), -- L_subject_{} ({})", i, lean_pattern(pt), i, p.subject_display[i])).collect();
+        let topic_rows: Vec<String> = lo.topics.iter().map(|(ti, s, sw)| format!("⟨{}, {}, {}⟩, -- L_topic_{} ({}) on L_subject_{}", ti, s, sw, ti, p.topic_display[*ti], s)).collect();
+        let call_rows: Vec<String> = lo.call_sites.iter().map(|(o, c)| format!("⟨{}, {}⟩, -- L_fn_{} ({}) calls L_fn_{} ({})", o, c, o, p.fn_display[*o], c, p.fn_display[*c])).collect();
+        let carried_rows: Vec<String> = lo.carried.iter().map(|(o, c)| format!("⟨{}, {}⟩, -- L_fn_{} ({}) calls L_fn_{} ({}), as the compiler states", o, c, o, p.fn_display[*o], c, p.fn_display[*c])).collect();
+        let send_rows: Vec<String> = lo.sends.iter().map(|(o, s, tp, d)| format!("⟨{}, {}, {}, {}⟩, -- L_fn_{} ({}) sends on L_subject_{} ({})", o, s, opt(*tp), d, o, p.fn_display[*o], s, p.subject_display[*s])).collect();
+        let sub_rows: Vec<String> = lo.subs.iter().map(|(h, s, tp, sh)| format!("⟨{}, {}, {}, {}⟩, -- L_fn_{} ({}) subscribes L_subject_{} ({})", h, s, opt(*tp), sh, h, p.fn_display[*h], s, p.subject_display[*s])).collect();
+        let binding_rows: Vec<String> = lo.bindings.iter().map(|(w, s, f)| format!("⟨{}, {}, {}⟩, -- L_fn_{} ({}) is bound", lean_pattern(w), opt(*s), f, f, p.fn_display[*f])).collect();
+        let asend_rows: Vec<String> = lo.absorbed_sends.iter().map(|(f, w, tp)| format!("⟨{}, {}, {}⟩, -- from L_fn_{} ({})", f, lean_pattern(w), opt(*tp), f, p.fn_display[*f])).collect();
+        let ahole_rows: Vec<String> = lo.absorbed_holes.iter().map(|(f, pats)| {
+            let ps: Vec<String> = pats.iter().map(lean_pattern).collect();
+            format!("⟨{}, {}⟩, -- from L_fn_{} ({})", f, lean_list(&ps), f, p.fn_display[*f])
+        }).collect();
+        let member_rows: Vec<String> = lo.member_of.iter().map(|(f, l)| format!("({}, {}), -- L_fn_{} ({}) of L_locus_{} ({})", f, l, f, p.fn_display[*f], l, p.locus_display[*l])).collect();
+        let lower_tables: Vec<(&str, &str, Vec<String>)> = vec![
+            ("subjects", "(Subject × Pattern)", subject_rows),
+            ("topics", "TopicRow", topic_rows),
+            ("callSites", "CallSite", call_rows),
+            ("carried", "CallSite", carried_rows),
+            ("sends", "SendSite", send_rows),
+            ("subs", "SubSite", sub_rows),
+            ("bindings", "Binding", binding_rows),
+            ("absorbedSends", "AbsorbedSend", asend_rows),
+            ("absorbedHoles", "AbsorbedHole", ahole_rows),
+            ("memberOf", "(Fn × Locus)", member_rows),
+        ];
+        let mut lower_fields: Vec<String> = Vec::new();
+        for (name, ty, rows) in &lower_tables {
+            let expr = chunked(&mut lw, &format!("lower_{}", name), ty, rows);
+            lower_fields.push(format!("  {} := {}", name, expr));
+        }
+        lw.push_str("/-- The lower rows (HaleCore.Lower). -/\ndef lower : Lower := {\n");
+        lw.push_str(&lower_fields.join(",\n"));
+        lw.push_str("\n}\n\n");
+        let all_edges = chunked(&mut lw, "edgesAll", "Edge", &edge_rows(&p.edges));
+        lw.push_str(&format!("/-- The model with every edge stated: what the derivation is held to. -/\ndef full : Model := {{ model with edges := {} }}\n", all_edges));
+        files.insert("Lower.lean".to_string(), lw);
+        files.insert(
+            "Derivation.lean".to_string(),
+            "-- Generated by `hale verify --lean --lean-derive`: the stated relations are the\n-- reference derivation's (spec/verification.md § The reference derivation).\n-- A refusal here is a soundness bug in the derivation or the projection.\nimport HaleCore\nimport Lower\nopen HaleCore\n\n/-- The edges, function publishes, subscribers, locus subjects and routes the\npackage states are exactly those HaleCore.Derive derives from the lower rows. -/\ntheorem derivation_checked : derivationOk lower full = true := by decide +kernel\n".to_string(),
+        );
+    }
     // Claims.lean, Certs.lean, Proofs.lean: one definition per certified row.
     let mut c = String::from("-- Generated by `hale verify --lean`: the certified law rows as claims, in law\n-- ordinal order. A row the judgment did not certify, or the projection does\n-- not carry, is named in MANIFEST.json and has no claim here.\nimport HaleCore\nopen HaleCore\n\n");
     let mut k = String::from("-- Generated by `hale verify --lean`: the compiler's certificate for each claim.\nimport HaleCore\nopen HaleCore\n\n");
@@ -3077,7 +3472,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     files.insert("Proofs.lean".to_string(), pr);
     files.insert(
         "Main.lean".to_string(),
-        "-- Generated by `hale verify --lean`: the module `lake build` builds; every\n-- theorem of Proofs.lean is checked when it does.\nimport Proofs\n".to_string(),
+        format!(
+            "-- Generated by `hale verify --lean`: the module `lake build` builds; every\n-- theorem of Proofs.lean is checked when it does.\nimport Proofs\n{}",
+            if with_derivation { "import Derivation\n" } else { "" }
+        ),
     );
     let not: Vec<String> = not_emitted
         .iter()
@@ -3099,8 +3497,21 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         Some((_, names)) => format!("  \"counters\": [{}],\n", names.iter().map(|n| json_str(n)).collect::<Vec<_>>().join(", ")),
         None => String::new(),
     };
+    // F.69 (LN5): what the package says about its derivation.
+    let derivation_json = match &derivation {
+        Derivation::Off => "null".to_string(),
+        Derivation::Emitted { rows, mismatches } => format!(
+            "{{\"theorem\": \"derivation_checked\", \"rows\": {}, \"carried\": {{\"dispatch\": {}, \"stdlib\": {}, \"dispatch_sites\": {}}}, \"mismatches\": [{}]}}",
+            rows,
+            p.lower.carried_dispatch,
+            p.lower.carried_stdlib,
+            p.lower.dispatch_sites,
+            mismatches.iter().map(|m| json_str(m)).collect::<Vec<_>>().join(", ")
+        ),
+        Derivation::Skipped(reason) => format!("{{\"skipped\": {}}}", json_str(reason)),
+    };
     let manifest = format!(
-        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"program\": {},\n  \"toolchain\": {{\"lean\": {}, \"compiler\": {}, \"inputs_digest\": \"{}\"}},\n  \"atoms\": [{}],\n  \"types\": [{}],\n  \"fields\": [{}],\n{}  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
+        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"program\": {},\n  \"toolchain\": {{\"lean\": {}, \"compiler\": {}, \"inputs_digest\": \"{}\"}},\n  \"atoms\": [{}],\n  \"types\": [{}],\n  \"fields\": [{}],\n{}  \"derivation\": {},\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
         PACKAGE_SCHEMA,
         core_version(),
         compiler_semantics,
@@ -3114,6 +3525,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         types.join(", "),
         field_names.join(", "),
         counters,
+        derivation_json,
         manifest_theorems.join(",\n"),
         not.join(",\n"),
         digests.join(",\n"),
@@ -3124,6 +3536,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         identities: Identities { shape_hash, law_digest, inputs_digest },
         theorems: theorems.len(),
         not_emitted: not_emitted.len(),
+        derivation,
     })
 }
 
@@ -3355,14 +3768,50 @@ pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 
     let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     if out.status.success() {
         let n = manifest.get("theorems").and_then(|v| v.as_array()).map_or(0, |a| a.len());
-        println!("ok: {} — Lean checked {} theorem(s) of {}", dir.display(), n, manifest.get("program").and_then(|v| v.as_str()).unwrap_or("the program"));
+        let derived = manifest.get("derivation").and_then(|d| d.get("theorem")).is_some();
+        println!(
+            "ok: {} — Lean checked {} theorem(s) of {}{}",
+            dir.display(),
+            n,
+            manifest.get("program").and_then(|v| v.as_str()).unwrap_or("the program"),
+            if derived { " and the derivation of its relations" } else { "" }
+        );
         return 0;
     }
     // Map each Lean error back to the claim it refused.
     let theorems = manifest.get("theorems").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let mut soundness = 0;
     let mut exhausted = 0;
+    let mut derivation = 0;
     for msg in parse_lake(&text) {
+        // F.69 (LN5): the derivation theorem refused — the stated relations
+        // are not what the lower rows derive to. Nothing is proved about any
+        // claim over them.
+        if Path::new(&msg.file).file_name().is_some_and(|f| f == "Derivation.lean") {
+            if is_resource_limit(&msg.message) {
+                exhausted += 1;
+                eprintln!(
+                    "{}: derivation: Lean ran out of a resource before it finished re-deriving the model's relations from the lower rows — not a refusal and not a proof; lower --lean-derive-budget or run the check nightly. Lean: {}",
+                    target.display(),
+                    msg.message
+                );
+            } else {
+                derivation += 1;
+                let mismatches: Vec<String> = manifest
+                    .get("derivation")
+                    .and_then(|d| d.get("mismatches"))
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                eprintln!(
+                    "{}: derivation: the compiler stated relations that are not what its own lower rows derive to (Lean refused `derivation_checked`) — a soundness bug in the derivation or the projection, not in the program. {}Lean: {}",
+                    target.display(),
+                    if mismatches.is_empty() { String::new() } else { format!("The compiler's own comparison: {}. ", mismatches.join("; ")) },
+                    msg.message
+                );
+            }
+            continue;
+        }
         let in_proofs = Path::new(&msg.file).file_name().is_some_and(|f| f == "Proofs.lean");
         let hit = theorems.iter().find(|t| in_proofs && t.get("line").and_then(|v| v.as_u64()) == Some(u64::from(msg.line)));
         match hit {
@@ -3407,6 +3856,9 @@ pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 
     }
     if soundness > 0 {
         eprintln!("--check-lean: {} certified claim(s) refused by Lean. Report this as a soundness bug with the package.", soundness);
+    }
+    if derivation > 0 {
+        eprintln!("--check-lean: the derivation check failed: the package's relations are not its lower rows' derivation. Report this as a soundness bug with the package.");
     }
     if exhausted > 0 {
         eprintln!("--check-lean: {} certificate(s) exceeded Lean's evaluation budget; nothing was proved about them.", exhausted);

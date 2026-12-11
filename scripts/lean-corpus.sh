@@ -25,11 +25,23 @@
 # that pass, and the DNA trees `hale verify` holds clean. Every emission
 # and build time is printed; the run is meant to fit a twenty-minute
 # budget, and a program that outgrows it belongs in a slice of its own.
+#
+# F.69 (LN5): every package is emitted with `--lean-derive
+# --lean-derive-budget none`, so the kernel also re-derives the model's
+# relations from the program's lower rows (`derivation_checked`); a
+# relation the compiler stated that its own lower rows do not derive to
+# is a soundness bug, reported and counted as a refusal. The derivation
+# sorts every edge in the kernel, which is why a build does not pay for
+# it and this nightly does. LEAN_CORPUS_DERIVE=0 turns it off.
 set -u
 
 out="${LEAN_CORPUS_OUT:-}"
 hale="${HALE:-}"
 lake=1
+derive=("--lean-derive" "--lean-derive-budget" "none")
+if [ "${LEAN_CORPUS_DERIVE:-1}" = 0 ]; then
+  derive=()
+fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;
@@ -76,7 +88,7 @@ for p in "${programs[@]}"; do
   dir="$out/$name"
   rm -rf "$dir"
   t0=$(date +%s)
-  if ! log=$("$hale" verify "$p" --lean "$dir" 2>&1); then
+  if ! log=$("$hale" verify "$p" --lean "$dir" "${derive[@]}" 2>&1); then
     if echo "$log" | grep -q 'wrote the Lean package'; then
       : # the law refused a claim, but the package of the certified rows was written
     elif echo "$log" | grep -qE '^(verify|check): |refusing to emit a Lean package|type error|parse error|error\[|^[^ ]+\.hl:[0-9]+:[0-9]+: '; then
@@ -95,6 +107,13 @@ for p in "${programs[@]}"; do
     fi
   fi
   theorems=$(echo "$log" | sed -n 's/.*: \([0-9]*\) theorem(s), \([0-9]*\) law row(s) not emitted.*/\1 theorems, \2 not emitted/p' | tail -1)
+  if echo "$log" | grep -q 'derivation stated over'; then
+    theorems="$theorems, $(echo "$log" | sed -n 's/^derivation stated over \([0-9]*\) rows.*/derivation over \1 rows/p' | tail -1)"
+  fi
+  if echo "$log" | grep -q 'mismatch(es) the kernel will refuse'; then
+    echo "      $p: the compiler's own comparison names mismatches the kernel will refuse:"
+    echo "$log" | grep -E '^  (edges|fnPublishes|subscribersAt|locusSubjects|routes):' | sed 's/^/        /' | head -12
+  fi
   emitted=$((emitted + 1))
   t1=$(date +%s)
   if [ "$lake" = 0 ]; then
@@ -106,7 +125,10 @@ for p in "${programs[@]}"; do
     echo "ok    $p: $theorems; Lean checked in $(( $(date +%s) - t1 )) s"
   else
     code=$?
-    if echo "$clog" | grep -q 'soundness bug'; then
+    if echo "$clog" | grep -q 'derivation: the compiler stated relations'; then
+      refused=$((refused + 1))
+      echo "REFUSED $p: the model's relations are not what the lower rows derive to — a soundness bug in the derivation or the projection:"
+    elif echo "$clog" | grep -q 'soundness bug'; then
       refused=$((refused + 1))
       echo "REFUSED $p: the compiler certified a claim Lean refused — a soundness bug:"
     elif echo "$clog" | grep -q 'ran out of a resource'; then

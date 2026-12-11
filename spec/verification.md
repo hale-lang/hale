@@ -1842,8 +1842,15 @@ Everything else is checked.
    per claim family and rebuilt by CI's `lean` job.
 3. The derivation source → model (`derive_application_model_over`),
    and the compiler's projection of the model into HaleCore's
-   `Model` (`crates/hale-cli/src/verbs/check/lean.rs`), until a later
-   phase checks them.
+   `Model` (`crates/hale-cli/src/verbs/check/lean.rs`) — narrowed by
+   § The reference derivation: a package emitted with `--lean-derive`
+   proves that the reachability graph's edges, the function publishes,
+   the subscribers at each topic, the locus subjects and the routes it
+   states are what HaleCore derives from the program's lower rows, so
+   what stays trusted of the derivation for those relations is the
+   lower rows themselves (the typed call sites, the send and
+   subscription sites, the bindings, the absorbed publishes, the
+   subject and topic tables) and the carried calls the manifest counts.
 4. The reading of `lake build`'s exit status and diagnostics.
 
 Not trusted: the judgment (`judgment.rs` and the engines), the
@@ -2062,8 +2069,9 @@ walks the stdlib bodies and locus builds a function enters and judges
 them as vertices; a `forbidReaches` theorem is about the projection's
 edges, every `calls` row and every overlapping publish–subscribe pair
 of the program's own functions. The projection's fidelity to the
-derivation is what the later translation-validation phase checks; until
-then it is part of the trusted base, as the list above says.
+derivation is what § The reference derivation checks for the edges and
+the bus-side tables, and what the trusted base still carries for the
+rest.
 
 ### Outcomes
 
@@ -2136,6 +2144,110 @@ proving the pipeline (RFC #2332 P6): it takes the emitter's operand
 resolution out of what is trusted, leaving the derivation and the
 projection of its rows.
 
+### The reference derivation
+
+A package emitted with `hale verify --lean <dir> --lean-derive` states,
+in `Lower.lean`, the **lower rows** the model's bus-side relations and
+its call graph are derived from, and proves, in `Derivation.lean`, that
+what the model states is what HaleCore derives from them (RFC #2332 P6
+step 3, LN5a; `HaleCore.Lower`, `HaleCore.Derive`, package schema 11):
+
+```text
+theorem derivation_checked : derivationOk lower full = true := by decide +kernel
+```
+
+`full` is the package's `model` with every edge stated (the shared
+`model` states none; each theorem's slice states its own). `lower` is:
+
+| table | rows | from |
+|---|---|---|
+| `subjects` | `(subject, ⟨segs, rest, wild⟩)` | every wire subject of the model as a pattern: its dot-separated segments, whether it is `root.**` (or `**`), and whether its text holds a `*` at all — the three facts `hale_model::wildcard_match`, `subjects_can_overlap` and `BoundSend::takes` read of the text |
+| `topics` | `⟨topic, subject, swallow⟩` | the topic table: each topic's wire and whether a keyed topic swallows an unmatched key |
+| `callSites` | `⟨owner, callee⟩` | every `flow_calls` row (`expression_typing`'s typed call sites, the callee as the checker resolved it) between two functions of the program whose site resolved to one callee |
+| `carried` | `⟨owner, callee⟩` | the stated call edges the derivation **carries, not re-derives**: a dispatch through an interface (the checker fans a site out to the conformers its structural check finds; the compiler narrows the set by what the slot stores, GH #540, and widens it to conformance by name and arity), and a call a standard-library body makes or receives (the data-dependence walk does not enter the stdlib's merged bodies, and reads a call into one as a call outside the program). The manifest counts both classes |
+| `sends` | `⟨owner, subject, topic, discard⟩` | every `publishes` row at site grain: the wire it names, the topic it names (`none` for a literal wire), whether its disposition may discard |
+| `subs` | `⟨handler, subject, topic, shed⟩` | every `subscribes` row at site grain |
+| `bindings` | `⟨wire, subject?, send⟩` | every adapter a main binds (GH #2256): the wire as a pattern, its subject-table row when a site names it, the adapter's `send` |
+| `absorbedSends` / `absorbedHoles` | `⟨from, wire, topic⟩` / `⟨from, patterns⟩` | the publishes inside the absorbed standard-library bodies, charged to the function that entered them: a known wire with its declared topic, or a computed subject bounded by the locus's patterns |
+| `memberOf` | `(fn, locus)` | `member_of` |
+
+From these `HaleCore.Derive` defines the relations once more, as the
+projection table above describes them, and `derivationOk` compares:
+
+- `edges`: `derivedCalls` (every call site and carried call, at set
+  grain) and `derivedBus` (a hop from each send to each subscription
+  whose pattern **overlaps** its own — `Pattern.overlaps`, the Lean
+  statement of `subjects_can_overlap`: two `**` patterns when one root
+  is a prefix of the other, a `**` pattern and a literal when the
+  literal lies under it, two literals when equal — carrying
+  `topicOf`, the named topic or the first declared on the wire; a hop
+  from each send and each absorbed send to the `send` of each binding
+  that **takes** it, `Binding.takes` as `BoundSend::takes` reads it;
+  and, for a computed publish, a hop to every subscription a pattern
+  overlaps and every binding a pattern admits). The derived list is
+  put in the compiler's order (`canonEdges`: the call sites and the
+  carried calls are stated sorted and merged in linear time, the bus
+  hops sorted) and compared with `full.edges` for equality.
+- `fnPublishes`, `subscribersAt`, `locusSubjects`: as sets, each side
+  sorted (`setEq`, a fuelled merge sort the kernel can unfold;
+  `List.mergeSort` is well-founded and `decide` cannot).
+- `routes`: row for row, one per topic in topic order, the shedding
+  subscribers and discarding sends canonical.
+
+`derivationOk_edges` and its siblings state what a passing check means:
+every derived row is stated and every stated row is derived.
+`Pattern.overlaps_of_matches` is the lemma the semantics will need: two
+patterns one subject lies under overlap, so a delivery the runtime makes
+is a hop the derivation states. The compiler runs the same comparison
+in Rust before it writes the package, and names the rows that differ
+under the manifest's `derivation.mismatches` and on stdout; the kernel's
+`derivation_checked` is the gate either way, and a refusal of it is
+reported by `--check-lean` as a soundness bug in the derivation or the
+projection, naming the compiler's own comparison beside Lean's message.
+The kernel running out of a resource on it is its own outcome, as for
+a certificate.
+
+Off by default. `--lean-derive` states the derivation inside a budget,
+`--lean-derive-budget <n>` (default 4096 rows: the stated edges, the
+call sites and the send–subscription pairs; `none` for no budget); over
+it nothing is stated and the manifest says `derivation: {"skipped":
+"over budget …"}`; without the flag the manifest says `derivation:
+null`, and `--lean-check` holds a package to the same choice. The
+corpus run (below) states it for every program with no budget, which
+is where the cost is paid: a DNA tree's package checks in about 85 s
+with the derivation against 8–18 s without. The manifest's
+`derivation` object carries the theorem's name, the row count, the
+carried counts (`dispatch`, `stdlib`, and `dispatch_sites`, the typed
+sites that fan out to more than one callee) and the mismatches.
+
+Measured over the corpus (2026-12-11): every program's compiler-side
+comparison is empty and its derivation checks; the carried calls are
+a DNA tree's six thousand dispatch edges over some twelve hundred
+dispatch sites and a hundred stdlib-body calls (thirteen hundred for
+`dna/api`, whose generated head calls the api runtime's bodies), and
+none for the pilots that touch neither. Re-deriving the carried
+classes — the dispatch narrowing from the slot stores and the stdlib
+bodies' sites — is the next slice of this phase.
+
+**The differential over generated programs** (RFC #2332 P6 step 5).
+`crates/hale-cli/tests/lean_differential.rs` generates random locus
+graphs — a forest of loci holding one another, topics each with a
+publisher and a subscriber, methods that call a child, publish or
+count, handlers likewise — with random claims (`forbid reaches`,
+`require subscribes`, `require publishes`, `count publishers`, `count
+subscribers`, half of the counts wrong by one), emits each with
+`--lean --lean-derive`, and holds three readers to one verdict per
+claim: the generator's own oracle over the graph it wrote (a call edge
+is a method calling a child's `m`, a bus hop a publish reaching every
+handler of a subscribing locus, `reaches` one or more steps), the
+compiler's judgment (a theorem, or `not_emitted` with verdict
+`violated`; a hole or a refusal to typecheck fails the cell), and — with
+`lake` — the kernel, which proves every certified claim and the
+derivation. A sample of ten cells runs in CI's `lean` job; the full
+matrix (`HALE_MATRIX=full`, 96 cells) runs in the nightly `lean-corpus`
+workflow. A violated claim has no refutation certificate yet: the
+kernel confirms only what the compiler certified.
+
 ### The corpus run
 
 `scripts/lean-corpus.sh` emits and checks the package of every program
@@ -2146,7 +2258,12 @@ fixtures that pass, and the DNA trees `hale verify` holds clean
 advisory the verify gate refuses). It runs nightly as the `lean-corpus`
 workflow, under `LEAN_CORPUS_STRICT=1`, and on a pull request that
 changes the gate itself (the script, the workflow, HaleCore, the
-emitter). Its outcomes per program: `ok`, `REFUSED` (a certified claim
+emitter). Every package is emitted with `--lean-derive
+--lean-derive-budget none` (`LEAN_CORPUS_DERIVE=0` turns it off), so
+the kernel also re-derives each program's relations from its lower
+rows, and a `derivation_checked` the kernel refuses is counted as
+`REFUSED`; the workflow then runs the differential over generated
+programs in full. Its outcomes per program: `ok`, `REFUSED` (a certified claim
 Lean refused — a soundness bug; the run fails), `EXHAUSTED` (a
 certificate the kernel ran out of budget on — neither a refusal nor a
 proof; fatal under `LEAN_CORPUS_STRICT=1`, counted otherwise), `FAIL`

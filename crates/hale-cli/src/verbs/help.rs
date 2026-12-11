@@ -494,6 +494,15 @@ pub(crate) fn check_usage(verify: bool) {
     println!("                                 digests and `lake build` accepts every");
     println!("                                 theorem; a refused certificate is a");
     println!("                                 soundness bug, named at the claim.");
+    println!("  --lean-derive                   with --lean: state the lower rows the");
+    println!("                                 model's relations derive from and");
+    println!("                                 prove they derive to them (F.69, LN5).");
+    println!("                                 Off by default; the kernel sorts every");
+    println!("                                 edge, seconds per thousand.");
+    println!("  --lean-derive-budget <n|none>   the most rows --lean-derive sorts in");
+    println!("                                 the kernel (default 4096); over it the");
+    println!("                                 derivation is not stated and the");
+    println!("                                 manifest says so.");
     println!("  --dump-requirements[=<path>]    emit the requirements artifact:");
     println!("                                 the secrets the program reads");
     println!("                                 (JSON; stdout when bare). Under a");

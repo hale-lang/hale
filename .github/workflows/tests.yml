@@ -2403,6 +2403,11 @@ jobs:
       - name: The pilot (emit, fresh-emission gate, lake build, forged certificate)
         run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture
 
+      # F.69 (LN5): the Rust/Lean differential's sample of generated
+      # programs; the nightly `lean-corpus` workflow runs the full matrix.
+      - name: The Rust/Lean differential (sample)
+        run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_differential)' --no-capture
+
   genmc:
     needs: scope
     if: needs.scope.outputs.substrate == 'true'

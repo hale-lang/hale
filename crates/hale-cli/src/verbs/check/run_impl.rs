@@ -737,7 +737,26 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
             );
             return 1;
         }
-        let em = match super::lean::emit(snap, target) {
+        // F.69 (LN5): `--lean-derive` states the lower rows and proves the
+        // relations are their derivation, inside `--lean-derive-budget <n>`
+        // (edges sorted in the kernel; `none` for no budget). Off by default.
+        let derive = if argv.iter().any(|a| a == "--lean-derive") {
+            match lean_flag("--lean-derive-budget") {
+                Ok(None) => Some(Some(super::lean::DERIVE_DEFAULT_BUDGET)),
+                Ok(Some(v)) if v == "none" => Some(None),
+                Ok(Some(v)) => match v.parse::<usize>() {
+                    Ok(n) => Some(Some(n)),
+                    Err(_) => {
+                        eprintln!("--lean-derive-budget takes a row count or `none`, not `{}`", v);
+                        return 2;
+                    }
+                },
+                Err(code) => return code,
+            }
+        } else {
+            None
+        };
+        let em = match super::lean::emit(snap, target, super::lean::LeanOptions { derive }) {
             Ok(em) => em,
             Err(msg) => {
                 eprintln!("{}", msg);
@@ -753,6 +772,23 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                 "wrote the Lean package to {}: {} theorem(s), {} law row(s) not emitted (MANIFEST.json names them)",
                 dir, em.theorems, em.not_emitted
             );
+            match &em.derivation {
+                super::lean::Derivation::Off => {}
+                super::lean::Derivation::Skipped(reason) => println!("derivation not stated: {}", reason),
+                super::lean::Derivation::Emitted { rows, mismatches } if mismatches.is_empty() => {
+                    println!("derivation stated over {} rows; `derivation_checked` is the kernel's to prove", rows)
+                }
+                super::lean::Derivation::Emitted { rows, mismatches } => {
+                    println!(
+                        "derivation stated over {} rows, and the compiler's own comparison finds {} mismatch(es) the kernel will refuse — a soundness bug in the derivation or the projection:",
+                        rows,
+                        mismatches.len()
+                    );
+                    for m in mismatches {
+                        println!("  {}", m);
+                    }
+                }
+            }
         }
         if let Some(dir) = &lean_check_dir {
             match super::lean::check_emission(&em, Path::new(dir)) {

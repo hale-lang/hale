@@ -14,3 +14,5 @@ import HaleCore.Model
 import HaleCore.Claim
 import HaleCore.Check
 import HaleCore.Slice
+import HaleCore.Lower
+import HaleCore.Derive

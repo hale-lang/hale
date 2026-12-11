@@ -61,7 +61,17 @@ Schema 10 (LN4, progress and conservation): `HaleCore.Progress` — runs
 (no teardown), weak fairness per step, `Sys.eventually` and
 `Sys.conserves`; `Claim` gains `eventually P G born` (proved through a
 ranking: `ProgressCert`, with `checkEventually_sound`) and `conserves C G`
-(each step of `G` moves `C` by exactly zero, or cannot fire). -/
-def packageSchema : Nat := 10
+(each step of `G` moves `C` by exactly zero, or cannot fire).
+Schema 11 (LN5, the reference derivation): `HaleCore.Lower`, the lower
+rows a package may state beside its model — the call sites as the checker
+typed them, the send and subscription sites, the adapters a main binds,
+the publishes inside absorbed standard-library bodies, the subject and
+topic tables, `member_of` — and `HaleCore.Derive`, which derives the
+reachability graph's edges, the function publishes, the subscribers at
+each topic, the locus subjects and the routes from them; a package emitted
+with `--lean-derive` states `lower` and `full` (the model with every edge)
+in `Lower.lean` and proves `derivation_checked : derivationOk lower full =
+true` in `Derivation.lean`. -/
+def packageSchema : Nat := 11
 
 end HaleCore
