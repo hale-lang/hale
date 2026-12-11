@@ -1340,9 +1340,66 @@ fn main() { App { }; }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// F.69 (LN5): re-emitting into a directory removes the files the new
-/// emission does not write, so a package whose derivation was switched off
-/// (or fell over budget) passes both gates (codex review of #2384).
+/// F.69 (LN5): a wire `".**"` has the empty root, which overlaps every
+/// wildcard root; the derivation reads it so and the kernel accepts the
+/// package (codex review of #2384: the root was read as one empty segment,
+/// which `["log"]` neither prefixes nor is prefixed by).
+#[test]
+fn an_empty_root_wildcard_overlaps_every_wildcard_in_lean_too() {
+    let dir = scratch("empty_root");
+    let src = program(
+        &dir,
+        "root.hl",
+        r#"
+type Line { n: Int = 0; }
+topic Everything { payload: Line; subject: ".**"; }
+locus Writer {
+    params { n: Int = 0; }
+    bus { publish Everything; }
+    fn write() { Everything <- Line { }; }
+}
+locus Exact {
+    params { n: Int = 0; }
+    bus { subscribe Everything as on_line; }
+    fn on_line(l: Line) { self.n = self.n + 1; }
+}
+locus Logs {
+    params { n: Int = 0; }
+    bus { subscribe "log.**" as on_log of type Line; }
+    fn on_log(l: Line) { self.n = self.n + 1; }
+}
+main locus App {
+    params { w: Writer = Writer { }; e: Exact = Exact { }; g: Logs = Logs { }; }
+    claims { one: count publishers(topic Everything) == 1; }
+    run() { self.w.write(); }
+}
+fn main() { App { }; }
+"#,
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--lean", pkg.to_str().unwrap(), "--lean-derive"], &dir);
+    assert!(out.contains("wrote the Lean package"), "{code}\n{out}\n{err}");
+    let m = manifest(&pkg);
+    assert_eq!(m["derivation"]["mismatches"].as_array().unwrap().len(), 0, "{}", m["derivation"]);
+    let lower = std::fs::read_to_string(pkg.join("Lower.lean")).unwrap();
+    assert!(lower.contains("⟨[], true, true⟩), -- L_subject_"), "the empty root is no segment at all: {lower}");
+    let edges = &lower[lower.find("def edgesAll_0").expect("the edge table")..];
+    assert!(edges.contains("on_line") && edges.contains("on_log"), "both subscribers are hops: {edges}");
+    let Some(_) = lake() else {
+        eprintln!("skipped: `lake` is not installed");
+        return;
+    };
+    let (_, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+    assert!(out.contains("and the derivation of its relations"), "the kernel must agree with Rust on the empty root:\n{out}\n{err}");
+    assert!(!err.contains("soundness bug"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F.69 (LN5): re-emitting into a directory removes the files the previous
+/// emission wrote (named by its manifest, with their digests) and the new
+/// one does not, so a package whose derivation was switched off (or fell
+/// over budget) passes both gates; a file that is not the emission's is
+/// never touched (codex review of #2384).
 #[test]
 fn re_emitting_without_the_derivation_removes_its_modules() {
     let dir = scratch("reemit");
@@ -1356,6 +1413,29 @@ fn re_emitting_without_the_derivation_removes_its_modules() {
     assert!(!pkg.join("Derivation.lean").exists(), "a stale Derivation.lean was left behind");
     let (code, out, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap()], &pilot());
     assert_eq!(code, 0, "the re-emitted package must be a fresh emission:\n{out}\n{err}");
+    // A file that is not the emission's — a note, a hand-written module, a
+    // generated module someone edited — is never removed; the gates name it.
+    std::fs::write(pkg.join("README.md"), "mine\n").unwrap();
+    std::fs::write(pkg.join("Extra.lean"), "-- mine\n").unwrap();
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap(), "--lean-derive"], &pilot());
+    assert_eq!(code, 0, "{err}");
+    std::fs::write(pkg.join("Derivation.lean"), "-- edited by hand\n").unwrap();
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(std::fs::read_to_string(pkg.join("README.md")).unwrap(), "mine\n", "an unrelated file was removed");
+    assert_eq!(std::fs::read_to_string(pkg.join("Extra.lean")).unwrap(), "-- mine\n", "a hand-written module was removed");
+    assert!(!pkg.join("Lower.lean").exists(), "the previous emission's unedited module is removed");
+    assert_eq!(std::fs::read_to_string(pkg.join("Derivation.lean")).unwrap(), "-- edited by hand\n", "a generated module edited by hand is not the emission's to remove");
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 1, "{err}");
+    for f in ["README.md", "Extra.lean", "Derivation.lean"] {
+        assert!(err.contains(f), "the gate names {f}:\n{err}");
+    }
+    for f in ["README.md", "Extra.lean", "Derivation.lean"] {
+        std::fs::remove_file(pkg.join(f)).unwrap();
+    }
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean-check", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{err}");
     // Over budget, the same.
     let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap(), "--lean-derive"], &pilot());
     assert_eq!(code, 0, "{err}");

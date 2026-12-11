@@ -414,7 +414,10 @@ fn pattern_of(s: &str) -> (Vec<String>, bool, bool) {
             return (Vec::new(), true, wild);
         }
         if let Some(root) = pre.strip_suffix('.') {
-            return (root.split('.').map(str::to_string).collect(), true, wild);
+            // `.**` has the empty root, which covers everything: no
+            // segment at all, not one empty segment.
+            let segs = if root.is_empty() { Vec::new() } else { root.split('.').map(str::to_string).collect() };
+            return (segs, true, wild);
         }
     }
     (s.split('.').map(str::to_string).collect(), false, wild)
@@ -3545,12 +3548,26 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
 pub(crate) fn write(em: &Emission, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {}", dir.display(), e))?;
     // A file an earlier emission wrote that this one does not (the
-    // derivation switched off, or over its budget) is removed: the
-    // directory is the emission, and both gates refuse a file the manifest
-    // does not name.
-    for stale in on_disk(dir).keys().filter(|p| !em.files.contains_key(*p)) {
-        let full = dir.join(stale);
-        std::fs::remove_file(&full).map_err(|e| format!("could not remove the stale generated file {}: {}", full.display(), e))?;
+    // derivation switched off, or over its budget) is removed, so the
+    // directory is the emission and both gates pass it. Only a file the
+    // previous MANIFEST.json names, with the digest it states, is the
+    // emission's to remove: anything else in the directory is left alone,
+    // and the gates name it.
+    let previous: Vec<(String, String)> = std::fs::read_to_string(dir.join("MANIFEST.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|m| m.get("files")?.as_object().map(|files| files.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()))
+        .unwrap_or_default();
+    for (path, digest) in previous {
+        if em.files.contains_key(&path) {
+            continue;
+        }
+        let full = dir.join(&path);
+        let Ok(bytes) = std::fs::read(&full) else { continue };
+        let hex: String = openssl::sha::sha256(&bytes).iter().map(|b| format!("{:02x}", b)).collect();
+        if hex == digest {
+            std::fs::remove_file(&full).map_err(|e| format!("could not remove the stale generated file {}: {}", full.display(), e))?;
+        }
     }
     for (path, text) in &em.files {
         let full = dir.join(path);
@@ -3917,6 +3934,15 @@ mod tests {
         assert_eq!(imported.as_deref(), Some("depends {SumLookup} on {Launderer}"), "an unqualified selector resolves by trailing name, as in the law");
         let misdirected = super::spell_depends(&[("SumLookup".to_string(), vec![0])], &[0], &topic_subject, &topic_name, &subject_pattern, "Launderer");
         assert_eq!(misdirected, None);
+    }
+
+    #[test]
+    fn a_wire_pattern_is_read_as_the_matcher_reads_it() {
+        assert_eq!(super::pattern_of("**"), (vec![], true, true));
+        assert_eq!(super::pattern_of(".**"), (vec![], true, true), "an empty root covers everything: no segment, not one empty segment");
+        assert_eq!(super::pattern_of("log.**"), (vec!["log".to_string()], true, true));
+        assert_eq!(super::pattern_of("log."), (vec!["log".to_string(), String::new()], false, false));
+        assert_eq!(super::pattern_of("log**"), (vec!["log**".to_string()], false, true), "malformed: a literal, as wildcard_match reads it");
     }
 
     #[test]
