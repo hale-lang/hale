@@ -2280,7 +2280,7 @@ supervises (`failure`). The steps, `Trans`:
 | step | when | what |
 |---|---|---|
 | birth | an arranged instance not yet alive whose every owned instance is alive (the tower's order: children before parents, spec/semantics.md § Birth order) | alive; a root frame per hook of its locus |
-| spawn | a running frame builds any locus under a fresh index no arranged instance holds — a locus built outside the static tower, by a body (`let listener = Listener { }` in a `run`) or a default, any number of times | alive, owned by the spawning frame's instance; a root frame per hook of its locus |
+| spawn | a running frame builds any locus under an index no arranged instance holds and no birth of the execution used — a locus built outside the static tower, by a body (`let listener = Listener { }` in a `run`) or a default, any number of times; a spawned identity is allocated once, so its frames and its ownership row keep their ancestry however long they outlive it (an arranged instance may be reborn) | alive, owned by the spawning frame's instance; a root frame per hook of its locus |
 | main | `fn main` | a root frame |
 | call | a running frame whose function has a call site (direct or carried) to `g` | a `call` frame of `g`, on an alive instance born as `g`'s locus |
 | publish | a running frame whose function has a send site whose wire the concrete subject lies under (`Pattern.matches`), or an absorbed publish charged to it | the message queued |
@@ -2307,7 +2307,9 @@ own instance (`demo4`) — and steps it must refuse: an `Alpha` frame on an
 index torn down and reused by a `Beta` never fails into Beta's handler
 (`demo3`); a method's frame never starts on a sibling locus's index,
 tagged either way (`demo4`); the left branch's worker never fails into
-the right branch's handler (`demo5`). `WF.failure` keeps the
+the right branch's handler (`demo5`); a worker spawned where a torn-down
+one's index was never reuses it, and the fresh one fails to its own
+owner's handler (`demo6`, `born_new`). `WF.failure` keeps the
 configuration-free facts (the frame's instance, a declared handler on
 its own locus); the ownership and aliveness facts are the steps'.
 

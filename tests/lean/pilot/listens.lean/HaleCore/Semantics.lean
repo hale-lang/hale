@@ -73,6 +73,10 @@ structure Config where
   /-- `(owner, child)` for every spawned instance whose spawner ran on an
   instance: the tower's `owns` for the arranged ones, this for the rest. -/
   spawned : List (Instance × Instance) := []
+  /-- Every index ever born in the execution. A spawned identity is
+  allocated once: its frames and its ownership row keep their ancestry
+  however long they outlive it; an arranged instance may be reborn. -/
+  used : List Instance := []
 
 /-- A frame publishes a concrete subject: a send site of its function
 whose wire the subject lies under, or an absorbed publish charged to it. -/
@@ -176,13 +180,15 @@ inductive Trans (P : Prog) : Config → Config → Prop
   static tower's order, children before parents), and its hooks start. -/
   | birth {c : Config} (i : Instance) (l : Locus) :
       (i, l) ∈ P.instances → ¬ c.alive i → (∀ j, (i, j) ∈ P.owns → c.alive j) →
-      Trans P c { c with born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running }
+      Trans P c { c with born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running, used := i :: c.used }
   /-- A locus built outside the static tower — by a body (`let listener =
   Listener { }` in a `run`), by a default — is born under a fresh index no
-  arranged instance holds, any number of times, and its hooks start. -/
+  arranged instance holds and no earlier birth used, any number of times,
+  and its hooks start. -/
   | spawn {c : Config} (fr : Frame) (i : Instance) (l : Locus) :
-      fr ∈ c.running → ¬ c.alive i → ¬ P.arranged i →
-      Trans P c { born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running, queue := c.queue, spawned := fr.spawnOwner i ++ c.spawned }
+      fr ∈ c.running → i ∉ c.used → ¬ P.arranged i →
+      Trans P c { born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running, queue := c.queue,
+                  spawned := fr.spawnOwner i ++ c.spawned, used := i :: c.used }
   | main {c : Config} (f : Fn) : (none, f) ∈ P.hooks → Trans P c { c with running := .root f none :: c.running }
   /-- A running frame calls a site of its function; the callee runs on an
   instance of its own locus (a method on its receiver, a free function on
@@ -578,6 +584,24 @@ theorem fail_handler {P : Prog} {c c' : Config} (h : Trans P c c') {child : Fram
   | finish _ _ => exact absurd (List.mem_of_mem_erase hin) hn
   | publish _ _ _ _ | drop _ _ _ | teardown _ _ _ _ => exact absurd hin hn
 
+/-- An instance a step adds to `born` is an arranged one being born, or a
+spawn at an index no birth of the execution used. -/
+theorem born_new {P : Prog} {c c' : Config} (h : Trans P c c') {i : Instance} {l : Locus}
+    (hi : (i, l) ∈ c'.born) (hn : (i, l) ∉ c.born) : (i, l) ∈ P.instances ∨ i ∉ c.used := by
+  cases h with
+  | birth _ _ harr _ _ =>
+    simp only [List.mem_cons] at hi
+    rcases hi with hi | hi
+    · cases hi; exact Or.inl harr
+    · exact absurd hi hn
+  | spawn _ _ _ _ hused _ =>
+    simp only [List.mem_cons] at hi
+    rcases hi with hi | hi
+    · cases hi; exact Or.inr hused
+    · exact absurd hi hn
+  | teardown _ _ _ _ => exact absurd (List.mem_of_mem_erase hi) hn
+  | _ => exact absurd hi hn
+
 /-! ## What the steps refuse (regressions from the reviews of #2385)
 
 `demo3`: `Parent` (locus 2, instance 0) arranges `Alpha` (locus 0,
@@ -673,5 +697,51 @@ example : ¬ ∃ c', Trans demo5 c5 c' ∧ Frame.failure (.root 0 (some (3, 0)))
   rcases hh with ⟨hown, _⟩ | ⟨m, lm, habove, hm, hown, hs⟩
   · simp [Config.owns, demo5, c5] at hown
   · rcases above_demo5 habove with rfl | rfl <;> simp [Config.owns, demo5, c5] at hown
+
+/-- `demo6`: `App` (locus 3, instance 0) owns `Left` (locus 1, instance 1)
+and `Right` (locus 2, instance 2); each builds a `Worker` (locus 0;
+`Worker::birth` is fn 0) in its `run` and declares `on_failure(Worker, …)`
+(fns 1 and 2). Left spawned a worker at 7 and tore it down; the index is
+used for the execution, so Right cannot spawn at 7 — it spawns at 8, and
+that worker's failure reaches Right's handler and never Left's. -/
+def demo6 : Prog :=
+  { lower := { memberOf := [(0, 0), (1, 1), (2, 2)] },
+    instances := [(0, 3), (1, 1), (2, 2)], owns := [(0, 1), (0, 2)],
+    hooks := [(some 0, 0)], supervises := [(1, 0, 1), (2, 0, 2)] }
+
+/-- After Left's worker at 7 was born and torn down: Right's frame runs. -/
+def c6 : Config := { born := [(0, 3), (1, 1), (2, 2)], running := [.root 9 (some (2, 2))], spawned := [(1, 7)], used := [7, 0, 1, 2] }
+
+example : ¬ ∃ c', Trans demo6 c6 c' ∧ (7, 0) ∈ c'.born := by
+  rintro ⟨c', h, hb⟩
+  rcases born_new h hb (by simp [c6]) with harr | hused
+  · simp [demo6] at harr
+  · simp [c6] at hused
+
+def c6' : Config := { c6 with born := (8, 0) :: c6.born, running := .root 0 (some (8, 0)) :: c6.running, spawned := (2, 8) :: c6.spawned, used := 8 :: c6.used }
+
+example : Trans demo6 c6 c6' :=
+  Trans.spawn (.root 9 (some (2, 2))) 8 0 (by simp [c6]) (by simp [c6]) (by simp [Prog.arranged, demo6])
+
+example : Trans demo6 c6' { c6' with running := .failure (.root 0 (some (8, 0))) 2 (some (2, 2)) :: c6'.running } :=
+  Trans.fail (.root 0 (some (8, 0))) 8 0 2 2 2 (by simp [c6', c6]) rfl
+    ⟨by simp [c6', c6], Or.inl ⟨Or.inr (by simp [c6', c6]), by simp [demo6]⟩⟩ (by simp [Lower.locusOf, demo6])
+
+theorem above_demo6 {m : Instance} (h : Above demo6 c6' 8 m) : m = 2 ∨ m = 0 := by
+  induction h with
+  | owner hk => simp [Config.owns, demo6, c6', c6] at hk; exact Or.inl hk
+  | step _ hk ih =>
+    rcases ih with rfl | rfl <;> simp [Config.owns, demo6, c6', c6] at hk
+    exact Or.inr hk
+
+example : ¬ ∃ c', Trans demo6 c6' c' ∧ Frame.failure (.root 0 (some (8, 0))) 1 (some (1, 1)) ∈ c'.running := by
+  rintro ⟨c', h, hf⟩
+  obtain ⟨j, l, k, pl, hinst, hpi, hb, hh⟩ := fail_handler h hf (by simp [c6', c6])
+  simp only [Frame.inst, Option.some.injEq, Prod.mk.injEq] at hinst hpi
+  obtain ⟨rfl, rfl⟩ := hinst
+  obtain ⟨rfl, rfl⟩ := hpi
+  rcases hh with ⟨hown, _⟩ | ⟨m, lm, habove, hm, hown, hs⟩
+  · simp [Config.owns, demo6, c6', c6] at hown
+  · rcases above_demo6 habove with rfl | rfl <;> simp [Config.owns, demo6, c6', c6] at hown
 
 end HaleCore
