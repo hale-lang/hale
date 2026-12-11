@@ -775,8 +775,10 @@ fn own_entries_run_to_exit_programs() {
     // `tests/hale/fixed_int_codec_test.hl`, whose codecs of the fixed-width
     // integers decode the same way (GH #2132); 36:
     // `tests/hale/crypto_lms_test.hl`, whose `main` builds its assertion
-    // messages in the loop that flips each signature byte (F.67).
-    assert_eq!(moved, 36, "the run-to-exit programs among the targets that lose a site");
+    // messages in the loop that flips each signature byte (F.67); 37:
+    // `tests/hale/process_stdin_test.hl`, whose `big` builds a 256 KiB text
+    // by appending in a loop (GH #2364).
+    assert_eq!(moved, 37, "the run-to-exit programs among the targets that lose a site");
     assert_eq!(more, [], "the copy's leak sites");
     // A codec's sites lie in the JSON codecs' parse space, from
     // `JSON_SYNTH_BASE` (0x6000_0000 = 1610612736), past every file.
@@ -1132,6 +1134,8 @@ fn own_entries_run_to_exit_programs() {
             // `tests/hale/ring_buffer_push_flat_test.hl`: the record `take`
             // builds to push (GH #2024); the ones `main`'s loop builds are
             // reclaimed per iteration since GH #2094
+            // `tests/hale/process_stdin_test.hl`: `big` appends a line per iteration (GH #2364)
+            "tests/hale/process_stdin_test.hl: big StringConcat #1 InUnboundedLoop",
             "tests/hale/ring_buffer_push_flat_test.hl: Names::take StructLit(\"Named\") #1 InvokedUnboundedly",
             // `tests/hale/str_chain_sources_test.hl` (GH #1995 S2, chain sources): the
             // pushes of its `into` / `sort_into` / `reverse_into` chains and its

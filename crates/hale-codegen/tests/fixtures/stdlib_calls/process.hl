@@ -25,6 +25,7 @@ fn child_primitives() -> Int fallible(IoError) {
         0,
         0,
         0,
+        "",
     ) or raise;
     let hw = std::process::__spawn_with("true", "", "", "", true, 0, 1, 0, 16, 0) or raise;
     let dl = std::process::__wait_deadline(hw.pid, hw.deadline_ns, 0) or raise;

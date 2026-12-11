@@ -1739,7 +1739,7 @@ pub const SURFACES: &[NsSurface] = &[
             row!("__kill_escalate", SYSCALL, [Int] -> Unit ! "IoError", Intrinsic(ProcessKillEscalateRaw)),
             row!("__pipe_read", SYSCALL | BLOCK, [Int] -> Str ! "IoError", Intrinsic(ProcessPipeReadRaw)),
             row!("__pipe_write", SYSCALL, [Int, Str] -> Int ! "IoError", Intrinsic(ProcessPipeWriteRaw)),
-            row!("__run_with", SYSCALL | BLOCK, [Str, Str, Str, Str, Bool, Int, Int, Int, Int, Int] -> Named("__StdProcessOutput") ! "IoError", Intrinsic(ProcessRunWithRaw)),
+            row!("__run_with", SYSCALL | BLOCK, [Str, Str, Str, Str, Bool, Int, Int, Int, Int, Int, Str] -> Named("__StdProcessOutput") ! "IoError", Intrinsic(ProcessRunWithRaw)),
             row!("__signal_pid", SYSCALL, [Int, Int] -> Unit ! "IoError", Intrinsic(ProcessSignalPidRaw)),
             row!("__spawn", SYSCALL, [Str] -> Named("__StdProcessSpawnHandle") ! "IoError", Intrinsic(ProcessSpawnRaw)),
             row!("__spawn_with", SYSCALL, [Str, Str, Str, Str, Bool, Int, Int, Int, Int, Int] -> Named("__StdProcessSpawnHandle") ! "IoError", Intrinsic(ProcessSpawnWithRaw)),
