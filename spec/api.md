@@ -3589,9 +3589,13 @@ as one when it serves one by `GET`, and as an MCP endpoint otherwise
   stays a `String`, as does a value not a string; `integer`, `number`, `boolean` and `string` are `Int`, `Float`,
   `Bool` and `String`; an array with a `maxItems` of at most 1024 is a
   `bounded` list; a `$ref` inside the document is the type it names,
-  declared once. What the codec cannot carry is a `std::json::Value`,
-  with a comment saying why: a union (`oneOf`, `anyOf`, an `allOf` of
-  several), an object with no properties or a map, an array with no
+  declared once; an `allOf` of several schemas, each an object with
+  properties (a `$ref` followed), is one record of all their properties,
+  a field required where any member requires it (GH #2366). What the codec
+  cannot carry is a `std::json::Value`,
+  with a comment saying why: a union (`oneOf`, `anyOf`, an `allOf` whose
+  member is not an object with properties or whose members give one key
+  two schemas), an object with no properties or a map, an array with no
   bound, a list of lists, a whole list as a request or response, a
   recursive shape, a reference outside the document, a schema with no
   type.

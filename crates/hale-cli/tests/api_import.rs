@@ -55,6 +55,96 @@ const SHELF: &str = r##"{
         "responses": {"201": {"description": "made", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}}}
       }
     },
+    "/tagged": {
+      "get": {
+        "operationId": "getTagged",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Tagged"}}}}}
+      }
+    },
+    "/scoped": {
+      "get": {
+        "operationId": "getScoped",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Scoped"}}}}}
+      }
+    },
+    "/outer": {
+      "get": {
+        "operationId": "getOuter",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Outer"}}}}}
+      }
+    },
+    "/sibling": {
+      "get": {
+        "operationId": "getSibling",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Sibling"}}}}}
+      }
+    },
+    "/branching": {
+      "get": {
+        "operationId": "getBranching",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Branching"}}}}}
+      }
+    },
+    "/forked": {
+      "get": {
+        "operationId": "getForked",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Forked"}}}}}
+      }
+    },
+    "/unsendable": {
+      "get": {
+        "operationId": "getUnsendable",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Unsendable"}}}}}
+      }
+    },
+    "/closed": {
+      "get": {
+        "operationId": "getClosed",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Closed"}}}}}
+      }
+    },
+    "/closed-outer": {
+      "get": {
+        "operationId": "getClosedOuter",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ClosedOuter"}}}}}
+      }
+    },
+    "/typed-rest": {
+      "get": {
+        "operationId": "getTypedRest",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TypedRest"}}}}}
+      }
+    },
+    "/open-int": {
+      "get": {
+        "operationId": "getOpenInt",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenInt"}}}}}
+      }
+    },
+    "/open-rest": {
+      "get": {
+        "operationId": "getOpenRest",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OpenRest"}}}}}
+      }
+    },
+    "/closed-int": {
+      "get": {
+        "operationId": "getClosedInt",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ClosedInt"}}}}}
+      }
+    },
+    "/array-int": {
+      "get": {
+        "operationId": "getArrayInt",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ArrayInt"}}}}}
+      }
+    },
+    "/nested-int": {
+      "get": {
+        "operationId": "getNestedInt",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NestedInt"}}}}}
+      }
+    },
     "/items/{itemId}": {
       "parameters": [{"name": "itemId", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "get": {
@@ -82,6 +172,98 @@ const SHELF: &str = r##"{
         "type": "object",
         "required": ["name"],
         "properties": {"name": {"type": "string"}, "note": {"type": "string", "nullable": true}}
+      },
+      "Tag": {"type": "object", "required": ["tag"], "properties": {"tag": {"type": "string"}}},
+      "Tagged": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Tag"},
+          {"$ref": "#/components/schemas/NewItem"},
+          {"type": "object", "properties": {"weight": {"type": "number"}}}
+        ]
+      },
+      "Scoped": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Tag"},
+          {"type": "object", "properties": {"b": {"type": "string"}}}
+        ],
+        "properties": {"c": {"type": "integer"}},
+        "required": ["tag", "c"]
+      },
+      "Middle": {
+        "type": "object",
+        "required": ["b"],
+        "properties": {"b": {"type": "integer"}},
+        "allOf": [{"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}}]
+      },
+      "Outer": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Middle"},
+          {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}
+        ]
+      },
+      "Sibling": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Tag", "required": ["b"], "properties": {"b": {"type": "integer"}}},
+          {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}
+        ]
+      },
+      "Branching": {
+        "allOf": [
+          {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}},
+           "oneOf": [{"type": "object", "required": ["b"], "properties": {"b": {"type": "integer"}}},
+                     {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}]},
+          {"type": "object", "required": ["d"], "properties": {"d": {"type": "integer"}}}
+        ]
+      },
+      "Forked": {
+        "allOf": [
+          {"type": "object", "required": ["a"], "properties": {"a": {"type": "integer"}}},
+          {"type": "object", "required": ["d"], "properties": {"d": {"type": "integer"}}}
+        ],
+        "oneOf": [{"type": "object", "required": ["b"], "properties": {"b": {"type": "integer"}}},
+                  {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}]
+      },
+      "Unsendable": {
+        "allOf": [
+          {"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}},
+          {"type": "object", "required": ["b", "token"], "properties": {"b": {"type": "integer"}}}
+        ]
+      },
+      "Closed": {
+        "allOf": [
+          {"type": "object", "required": ["a"], "additionalProperties": false, "properties": {"a": {"type": "string"}}},
+          {"type": "object", "properties": {"b": {"type": "integer"}}}
+        ]
+      },
+      "ClosedOuter": {
+        "additionalProperties": false,
+        "allOf": [
+          {"type": "object", "properties": {"a": {"type": "string"}}},
+          {"type": "object", "properties": {"b": {"type": "integer"}}}
+        ]
+      },
+      "TypedRest": {
+        "allOf": [
+          {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": {"type": "string"}},
+          {"type": "object", "properties": {"b": {"type": "integer"}}}
+        ]
+      },
+      "OpenInt": {"allOf": [{"type": "integer"}], "additionalProperties": true},
+      "ClosedInt": {"allOf": [{"type": "integer"}], "additionalProperties": false},
+      "ArrayInt": {"allOf": [{"type": ["integer", "null"]}], "additionalProperties": false},
+      "NestedInt": {"allOf": [{"allOf": [{"type": "integer"}]}], "additionalProperties": false},
+      "OpenRest": {
+        "allOf": [
+          {"type": "object", "properties": {"a": {"type": "string"}}},
+          {"type": "object", "properties": {"b": {"type": "integer"}}}
+        ],
+        "additionalProperties": {}
+      },
+      "Clashing": {
+        "allOf": [
+          {"$ref": "#/components/schemas/Tag"},
+          {"type": "object", "properties": {"tag": {"type": "integer"}}}
+        ]
       }
     }
   }
@@ -91,8 +273,13 @@ const MAIN: &str = "main locus App {\n    run { }\n}\n\nfn main() { App { }; }\n
 
 /// A seed holding the import of `doc` as `Shelf`, the document beside it.
 fn imported_seed(tag: &str) -> PathBuf {
+    imported_seed_of(tag, SHELF)
+}
+
+/// A seed holding the import of `doc` as `Shelf`.
+fn imported_seed_of(tag: &str, doc: &str) -> PathBuf {
     let dir = unique_dir(tag);
-    std::fs::write(dir.join("shelf.json"), SHELF).unwrap();
+    std::fs::write(dir.join("shelf.json"), doc).unwrap();
     std::fs::create_dir_all(dir.join("seed")).unwrap();
     std::fs::write(dir.join("seed/main.hl"), MAIN).unwrap();
     let out = run(
@@ -126,6 +313,52 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
         "// std::json::Value: `#/components/schemas/Item` is a recursive shape, and a record cannot hold itself",
         "type_?: String `json:\"type\"`;",
         "type ShelfItemState = enum { open, held, gone };",
+        // GH #2366: an `allOf` of object schemas is one record of all their
+        // properties, required where any member requires it
+        "rpc get_tagged() -> ShelfTagged wire: \"GET /tagged\";",
+        "type ShelfTagged {",
+        "    tag: String;",
+        "    name: String;",
+        "    note?: String;",
+        "    weight?: Float;",
+        // the enclosing schema's own properties and required are part of
+        // the composition: `c` is a field, `tag` and `c` are required
+        "rpc get_scoped() -> ShelfScoped wire: \"GET /scoped\";",
+        "type ShelfScoped {",
+        "    b?: String;",
+        "    c: Int;",
+        // a referenced object's own composition is folded in too: `a` from
+        // Middle's allOf member, `b` from Middle, `c` from the outer member
+        "rpc get_outer() -> ShelfOuter wire: \"GET /outer\";",
+        "type ShelfOuter {\n    a: Int;\n    b: Int;\n    c: Int;\n}",
+        // OpenAPI 3.0: the keywords beside a member's `$ref` are ignored, as
+        // its Reference Object says (a 3.1 document folds them: below)
+        "type ShelfSibling {\n    tag: String;\n    c: Int;\n}",
+        // a union beside the composition is a union
+        "// response: std::json::Value, `oneOf`: the codec has no union of shapes",
+        "rpc get_forked() -> std::json::Value wire: \"GET /forked\";",
+        // a required key no member declares, and a closed member forbidding
+        // another's key, are compositions the record cannot carry
+        "// response: std::json::Value, `allOf` requires `token`, which no member declares as a property",
+        "// response: std::json::Value, `allOf` has a member closed with `additionalProperties: false` that forbids `b`, which another member declares",
+        // the enclosing schema's `additionalProperties: false` with no
+        // properties of its own closes the composition over nothing
+        "// response: std::json::Value, `allOf` has a member closed with `additionalProperties: false` that forbids `a`, which another member declares",
+        // `additionalProperties: true` and `{}` restrict nothing: a single
+        // member keeps its type, two object members keep their record
+        "rpc get_open_int() -> Int wire: \"GET /open-int\";",
+        // object-only keywords beside a single non-object member constrain
+        // nothing an integer could be
+        "rpc get_closed_int() -> Int wire: \"GET /closed-int\";",
+        // the same through a 3.1 type array and a nested single-member allOf
+        "rpc get_array_int() -> Int wire: \"GET /array-int\";",
+        "rpc get_nested_int() -> Int wire: \"GET /nested-int\";",
+        "type ShelfOpenRest {\n    a?: String;\n    b?: Int;\n}",
+        // a schema-valued `additionalProperties` binds another member's key
+        "// response: std::json::Value, `allOf` has a member whose `additionalProperties` schema binds `b`, which another member declares with another schema",
+        // a union inside a member is no record: the whole composition falls back
+        "// response: std::json::Value, a member of the `allOf` is a `oneOf`: the codec has no union of shapes",
+        "rpc get_branching() -> std::json::Value wire: \"GET /branching\";",
     ] {
         assert!(src.contains(want), "missing `{want}` in:\n{src}");
     }
@@ -154,7 +387,7 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
     assert!(api.status.success(), "check --api: {}", text(&api.stderr));
     assert!(text(&api.stdout).contains("\"name\": \"create_item\""));
     assert!(
-        text(&api.stderr).contains("Shelf: in step with ../shelf.json (4 rows)"),
+        text(&api.stderr).contains("Shelf: in step with ../shelf.json (19 rows)"),
         "{}",
         text(&api.stderr)
     );
@@ -166,7 +399,7 @@ fn drift_names_each_row_the_document_has_changed() {
     let dir = imported_seed("drift");
     let in_step = run(&dir, &["api", "drift", "seed"]);
     assert_eq!(in_step.status.code(), Some(0), "{}", text(&in_step.stderr));
-    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (4 rows)\n");
+    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (19 rows)\n");
 
     // one row renamed, one removed, one shape widened
     let moved = SHELF
@@ -528,7 +761,7 @@ fn check_api_holds_a_dependency_seeds_imported_surface_to_its_source() {
     let in_step = run(&dir, &["check", "--api", "app"]);
     assert!(in_step.status.success(), "{}", text(&in_step.stderr));
     assert!(
-        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (4 rows)"),
+        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (19 rows)"),
         "{}",
         text(&in_step.stderr)
     );
@@ -766,4 +999,20 @@ fn a_yaml_construct_the_reader_refuses_names_its_line() {
     assert!(!out.status.success());
     let err = text(&out.stderr);
     assert!(err.contains("line 2: anchors"), "{err}");
+}
+
+/// OpenAPI 3.1: a Reference Object is a JSON Schema, so the keywords
+/// written beside a member's `$ref` apply alongside it and are folded into
+/// the composition; the same document as 3.0 ignores them (the test
+/// above).
+#[test]
+fn a_3_1_document_folds_the_constraints_beside_a_reference() {
+    let doc = SHELF.replacen("\"openapi\": \"3.0.3\"", "\"openapi\": \"3.1.0\"", 1);
+    assert_ne!(doc, SHELF);
+    let dir = imported_seed_of("openapi31", &doc);
+    let src = std::fs::read_to_string(dir.join("seed/shelf.hl")).unwrap();
+    assert!(
+        src.contains("type ShelfSibling {\n    tag: String;\n    b: Int;\n    c: Int;\n}"),
+        "a 3.1 composition folds `b` beside the reference:\n{src}"
+    );
 }
