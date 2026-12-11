@@ -4330,24 +4330,27 @@ pub fn derive_application_model_over(
     // F.69 (LN4): what the transitions read off the bodies — each
     // function's definite sends (by the publish rows' provenance) and its
     // writes to `self`.
-    let mut definite_sends: BTreeSet<ProvenanceId> = BTreeSet::new();
+    let mut definite_sends: BTreeSet<(FunctionId, ProvenanceId)> = BTreeSet::new();
     let mut fn_writes: BTreeMap<FunctionId, BTreeSet<String>> = BTreeMap::new();
-    let mut once_builds: BTreeSet<ProvenanceId> = BTreeSet::new();
+    let mut once_builds: BTreeSet<(FunctionId, ProvenanceId)> = BTreeSet::new();
     {
-        let mut definite_keys: BTreeSet<(i64, u32, u32)> = BTreeSet::new();
-        let mut once_keys: BTreeSet<(i64, u32, u32)> = BTreeSet::new();
+        // Keyed by the owning function as well: two unplaced spans of two
+        // bodies can share their offsets (programs merged from separate
+        // inputs), and so share one provenance row.
+        let mut definite_keys: BTreeSet<(FunctionId, i64, u32, u32)> = BTreeSet::new();
+        let mut once_keys: BTreeSet<(FunctionId, i64, u32, u32)> = BTreeSet::new();
         let mut take = |id: hale_syntax::ast::NodeId, body: &hale_syntax::ast::Block| {
             let Some(fid) = site_of(id).and_then(|s| fn_of_site.get(&s).copied()) else { return };
             let facts = crate::transitions::body_facts(body);
             for sp in facts.definite_sends {
                 let (src, ls) = loc(sp.start.as_usize() as u32);
                 let (_, le) = loc(sp.end.as_usize() as u32);
-                definite_keys.insert((src, ls, le.max(ls)));
+                definite_keys.insert((fid, src, ls, le.max(ls)));
             }
             for sp in facts.top_literals {
                 let (src, ls) = loc(sp.start.as_usize() as u32);
                 let (_, le) = loc(sp.end.as_usize() as u32);
-                once_keys.insert((src, ls, le.max(ls)));
+                once_keys.insert((fid, src, ls, le.max(ls)));
             }
             if !facts.writes.is_empty() {
                 fn_writes.entry(fid).or_default().extend(facts.writes);
@@ -4378,13 +4381,14 @@ pub fn derive_application_model_over(
             _ => None,
         };
         for p in &r.publishes {
-            if key(p.provenance).is_some_and(|k| definite_keys.contains(&k)) {
-                definite_sends.insert(p.provenance);
+            if key(p.provenance).is_some_and(|(a, b, c)| definite_keys.contains(&(p.function, a, b, c))) {
+                definite_sends.insert((p.function, p.provenance));
             }
         }
         for b in &r.builds {
-            if key(b.provenance).is_some_and(|k| once_keys.contains(&k)) {
-                once_builds.insert(b.provenance);
+            let EntityRef::Function(f) = b.owner else { continue };
+            if key(b.provenance).is_some_and(|(a, c, d)| once_keys.contains(&(f, a, c, d))) {
+                once_builds.insert((f, b.provenance));
             }
         }
     }

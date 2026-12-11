@@ -469,7 +469,7 @@ fn main() { App { }; }
     let e = &m.entities;
     let ping = hale_model::FunctionId(e.functions.iter().position(|f| f.display == "Pinger::ping").unwrap() as u32);
     let sink = hale_model::LocusDeclId(e.loci.iter().position(|l| l.display == "Sink").unwrap() as u32);
-    let definite: std::collections::BTreeSet<_> = m.relations.publishes.iter().map(|p| p.provenance).collect();
+    let definite: std::collections::BTreeSet<_> = m.relations.publishes.iter().map(|p| (p.function, p.provenance)).collect();
     let runs: std::collections::BTreeMap<_, _> = [(sink, (vec![ping], None))].into_iter().collect();
     let rows = hale_types::transitions::derive(&m, &definite, &Default::default(), &runs, &Default::default());
     let settle = rows.iter().find(|t| t.trigger == Trigger::Settle && t.locus == Some(sink)).unwrap();
@@ -885,4 +885,49 @@ fn main() { App { }; }
     assert!(main.spawns.is_empty(), "{main:?}");
     let birth = m.relations.transitions.iter().find(|t| t.trigger == Trigger::Birth && t.locus.map(|l| m.entities.loci[l.index()].display.as_str()) == Some("App")).unwrap();
     assert_eq!(birth.outputs.iter().map(|o| (o.lo, o.hi)).collect::<Vec<_>>(), vec![(1, Some(1))]);
+}
+
+/// Review: two bodies of programs merged from separate inputs can hold
+/// sends at the same unplaced offsets, which share one provenance row; a
+/// definite send in one does not make the other's conditional send
+/// definite.
+#[test]
+fn aligned_unplaced_sends_of_two_bodies_keep_their_own_bounds() {
+    // The same text up to the send, so the two sends sit at the same
+    // offsets of their inputs.
+    let a = r#"
+type Note { n: Int = 0; }
+topic Notes { payload: Note; subject: "m.notes"; }
+locus Reader {
+    bus { subscribe Notes as on_note; }
+    fn on_note(n: Note) { }
+}
+main locus App {
+    params { reader: Reader = Reader { }; other: Other = Other { }; note: Note = Note { n: 1 }; }
+    bus { publish Notes; }
+    birth() { Notes <- self.note; }
+}
+fn main() { App { }; }
+"#;
+    // `Other`'s send padded to the offset of `App`'s in its own input.
+    let head = "locus Other {\n    params { flag: Bool = false; note: Note = Note { n: 2 }; }\n    bus { publish Notes; }\n    birth() { if self.flag { ";
+    let at = a.find("Notes <- self.note").unwrap();
+    let b = format!("{}{head}Notes <- self.note; }} }}\n}}\n", " ".repeat(at - head.len()));
+    assert_eq!(b.find("Notes <- self.note"), Some(at));
+    let pa = hale_syntax::parse_source(a).expect("parse");
+    let pb = hale_syntax::parse_source(&b).expect("parse");
+    let merged = hale_frontend::frontend::merge_programs([&pa, &pb]).expect("two programs");
+    let snap = entries::from_program(merged, Vec::new(), hale_frontend::snapshot::Config::check(true, false));
+    let m = entries::model_of(&snap, &[]);
+    let bounds = |locus: &str| {
+        let t = m
+            .relations
+            .transitions
+            .iter()
+            .find(|t| t.trigger == Trigger::Birth && t.locus.map(|l| m.entities.loci[l.index()].display.as_str()) == Some(locus))
+            .unwrap();
+        t.outputs.iter().map(|o| (o.lo, o.hi)).collect::<Vec<_>>()
+    };
+    assert_eq!(bounds("App"), vec![(1, Some(1))]);
+    assert_eq!(bounds("Other"), vec![(0, Some(1))]);
 }

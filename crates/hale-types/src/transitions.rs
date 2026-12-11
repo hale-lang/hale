@@ -159,7 +159,8 @@ struct Reach {
 }
 
 /// The transitions of `m`: one row per step (see the module doc).
-/// `definite` is the publish rows' provenance a definite send has;
+/// `definite` is the (function, provenance) of each publish row that is a
+/// definite send;
 /// `writes` each function's assignments to `self`; `birth_runs` what a
 /// locus's params' defaults call, and why one call cannot be followed —
 /// its settle row's sends, toward `hi` only and without bound (a literal
@@ -167,10 +168,10 @@ struct Reach {
 /// helper any number of times, through omitted arguments of its own).
 pub fn derive(
     m: &ApplicationModel,
-    definite: &BTreeSet<ProvenanceId>,
+    definite: &BTreeSet<(FunctionId, ProvenanceId)>,
     writes: &BTreeMap<FunctionId, BTreeSet<String>>,
     birth_runs: &BTreeMap<LocusDeclId, (Vec<FunctionId>, Option<String>)>,
-    once: &BTreeSet<ProvenanceId>,
+    once: &BTreeSet<(FunctionId, ProvenanceId)>,
 ) -> Vec<Transition> {
     let e = &m.entities;
     let r = &m.relations;
@@ -242,7 +243,7 @@ pub fn derive(
         let in_main = e.functions[f.index()].kind == FunctionKind::Free && e.functions[f.index()].name == "main";
         if let BuiltType::Known { name, .. } = &b.ty {
             if let Some(l) = locus_by_name.get(name.as_str()) {
-                if in_main && once.contains(&b.provenance) {
+                if in_main && once.contains(&(f, b.provenance)) {
                     if let Some(left) = births_left.get_mut(l).filter(|n| **n > 0) {
                         *left -= 1;
                         continue;
@@ -326,7 +327,7 @@ pub fn derive(
     // The definite sends of a function's own body, by subject.
     let mut definite_by_fn: BTreeMap<FunctionId, BTreeMap<SubjectId, u32>> = BTreeMap::new();
     for p in &r.publishes {
-        if definite.contains(&p.provenance) && !p.in_loop {
+        if definite.contains(&(p.function, p.provenance)) && !p.in_loop {
             *definite_by_fn.entry(p.function).or_default().entry(p.subject).or_insert(0) += 1;
         }
     }
