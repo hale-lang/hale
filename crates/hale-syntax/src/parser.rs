@@ -2953,6 +2953,57 @@ impl Parser {
             let invariant = self.parse_temporal_invariant()?;
             return Ok(ClaimForm::Temporal { form: TemporalForm::Always(p), invariant });
         }
+        // F.69 (LN4): `require eventually(P) under fair(G) [decreases V]
+        // [invariant Q]`.
+        if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "eventually")
+            && matches!(self.peek_at(1), TokenKind::LParen)
+        {
+            self.bump();
+            self.bump(); // `(`
+            let pred = self.parse_temporal_pred("require eventually(P) under fair(G)")?;
+            self.expect(TokenKind::RParen, ")")?;
+            if !matches!(self.peek(), TokenKind::Ident(s) if s == "under") {
+                return Err(Diag::parse(
+                    self.peek_token().span,
+                    "expected `under fair(G)` after `require eventually(P)`: progress is claimed under the fairness of a group's steps",
+                ));
+            }
+            self.bump();
+            if !matches!(self.peek(), TokenKind::Ident(s) if s == "fair") {
+                return Err(Diag::parse(self.peek_token().span, "expected `fair(G)` after `under`"));
+            }
+            self.bump();
+            self.expect(TokenKind::LParen, "(")?;
+            let fair = self.parse_group_operand("group name in `fair(G)`")?;
+            self.expect(TokenKind::RParen, ")")?;
+            let decreases = if matches!(self.peek(), TokenKind::Ident(s) if s == "decreases") {
+                self.bump();
+                Some(self.parse_temporal_lin("decreases V")?)
+            } else {
+                None
+            };
+            let invariant = self.parse_temporal_invariant()?;
+            return Ok(ClaimForm::Temporal { form: TemporalForm::Eventually { pred, fair, decreases }, invariant });
+        }
+        // F.69 (LN4): `require conserves(C) across G [invariant Q]`.
+        if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "conserves")
+            && matches!(self.peek_at(1), TokenKind::LParen)
+        {
+            self.bump();
+            self.bump(); // `(`
+            let count = self.parse_temporal_lin("require conserves(C) across G")?;
+            self.expect(TokenKind::RParen, ")")?;
+            if !matches!(self.peek(), TokenKind::Ident(s) if s == "across") {
+                return Err(Diag::parse(
+                    self.peek_token().span,
+                    "expected `across G` after `require conserves(C)`: the group whose steps keep the count",
+                ));
+            }
+            self.bump();
+            let across = self.parse_group_operand("group name after `across`")?;
+            let invariant = self.parse_temporal_invariant()?;
+            return Ok(ClaimForm::Temporal { form: TemporalForm::Conserves { count, across }, invariant });
+        }
         // F.69 (LN4): `require before(e₁, e₂) [invariant Q]`.
         if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "before")
             && matches!(self.peek_at(1), TokenKind::LParen)
@@ -3478,6 +3529,7 @@ impl Parser {
                 "pending" => TCountKind::Pending,
                 "delivered" => TCountKind::Delivered,
                 "sending" => TCountKind::Sending,
+                "tokens" => TCountKind::Tokens,
                 "born" => TCountKind::Born,
                 "ran" => TCountKind::Ran,
                 "ended" => TCountKind::Ended,
@@ -3486,8 +3538,8 @@ impl Parser {
                         tok.span,
                         format!(
                             "expected a count in `{form}` — `published(topic T)`, `pending(topic T [at G])`, \
-                             `delivered(topic T [at G])`, `sending(topic T [at G])`, `born(G)`, `ran(G)` or \
-                             `ended(G)` — got `{word}`"
+                             `delivered(topic T [at G])`, `sending(topic T [at G])`, `tokens(topic T [at G])`, \
+                             `born(G)`, `ran(G)` or `ended(G)` — got `{word}`"
                         ),
                     ));
                 }
@@ -3508,7 +3560,7 @@ impl Parser {
                 if kind == TCountKind::Published {
                     return Err(Diag::parse(
                         self.peek_token().span,
-                        format!("`{word}(topic T)` counts every send of the topic; `at G` belongs to `pending`, `delivered` and `sending`"),
+                        format!("`{word}(topic T)` counts every send of the topic; `at G` belongs to `pending`, `delivered`, `sending` and `tokens`"),
                     ));
                 }
                 self.bump();

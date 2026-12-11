@@ -62,7 +62,7 @@ programs=()
 # Example fixtures and Hale-language tests with a claims block, one file each.
 while IFS= read -r f; do programs+=("$f"); done < <(grep -l 'claims {' crates/hale-codegen/tests/fixtures/examples/*.hl tests/hale/*.hl 2>/dev/null | sort)
 # The pilots of `--lean`.
-programs+=(tests/lean/pilot/pilot.hl tests/lean/pilot/families.hl tests/lean/pilot/wide.hl tests/lean/pilot/shop/shop.hl tests/lean/pilot/annotations.hl tests/lean/pilot/sets.hl tests/lean/pilot/listens.hl tests/lean/pilot/builds.hl tests/lean/pilot/flows.hl tests/lean/pilot/protocol.hl)
+programs+=(tests/lean/pilot/pilot.hl tests/lean/pilot/families.hl tests/lean/pilot/wide.hl tests/lean/pilot/shop/shop.hl tests/lean/pilot/annotations.hl tests/lean/pilot/sets.hl tests/lean/pilot/listens.hl tests/lean/pilot/builds.hl tests/lean/pilot/flows.hl tests/lean/pilot/protocol.hl tests/lean/pilot/progress.hl)
 # DNA's law fixtures that are meant to pass.
 while IFS= read -r f; do programs+=("$f"); done < <(ls dna/tests/law/*_pass/main.hl 2>/dev/null | sort)
 # The DNA trees `hale verify` holds clean (dna/core carries a deferred

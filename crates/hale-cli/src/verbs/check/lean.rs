@@ -45,6 +45,7 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
     ("HaleCore/Version.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Version.lean"))),
     ("HaleCore/Sys.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Sys.lean"))),
     ("HaleCore/Temporal.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Temporal.lean"))),
+    ("HaleCore/Progress.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Progress.lean"))),
     ("HaleCore/Model.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Model.lean"))),
     ("HaleCore/Claim.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Claim.lean"))),
     ("HaleCore/Check.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Check.lean"))),
@@ -72,8 +73,9 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// Schema 9 (LN4): the `always`, `before` and `apart` claims over `Sys`,
 /// their certificates (an inductive invariant with a linear certificate
 /// per step and fact), `HaleCore.Temporal`, and the manifest's `counters`
-/// table.
-pub(crate) const PACKAGE_SCHEMA: u32 = 9;
+/// table. Schema 10 (LN4): `eventually` (`HaleCore.Progress`: runs, weak
+/// fairness, a ranking with its `ProgressCert`) and `conserves`.
+pub(crate) const PACKAGE_SCHEMA: u32 = 10;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -1995,6 +1997,32 @@ fn lower_temporal(model: &ApplicationModel, sys: &hale_types::sys::Sys, form: &h
         Tail::Always { facts, certs: cs } => (format!(".always {}", lins(facts)), format!(".always {} {}", inv, certs(cs))),
         Tail::Before { e1, e2, cert } => (format!(".before {} {}", lean_lin(e1), lean_lin(e2)), format!(".before {} {}", inv, lean_fcert(cert))),
         Tail::Apart { a, b, certs: cs } => (format!(".apart {} {}", lean_list(a), lean_list(b)), format!(".apart {} {}", inv, certs(cs))),
+        Tail::Eventually { facts, fair, born, cert } => {
+            let opt_cert = |c: &Option<hale_types::farkas::Cert>| c.as_ref().map_or_else(|| "none".to_string(), |c| format!("some {}", lean_fcert(c)));
+            let keep: Vec<String> = cert.keep.iter().map(|cs| certs(cs)).collect();
+            let mono: Vec<String> = cert.mono.iter().map(opt_cert).collect();
+            let help: Vec<String> = cert
+                .help
+                .iter()
+                .map(|(h, gc, kc)| format!("({}, {}, {})", h, certs(gc), lean_list(&kc.iter().map(|cs| certs(cs)).collect::<Vec<_>>())))
+                .collect();
+            (
+                format!(".eventually {} {} {}", lins(facts), lean_list(fair), lins(born)),
+                format!(
+                    ".eventually ⟨{}, {}, {}, {}, {}, {}⟩",
+                    lean_lin(&cert.ranking),
+                    inv,
+                    lean_list(&keep),
+                    lean_fcert(&cert.vnn),
+                    lean_list(&mono),
+                    lean_list(&help)
+                ),
+            )
+        }
+        Tail::Conserves { count, steps: g, certs: cs } => {
+            let opt: Vec<String> = cs.iter().map(|c| c.as_ref().map_or_else(|| "none".to_string(), |c| format!("some {}", lean_fcert(c)))).collect();
+            (format!(".conserves {} {}", lean_lin(count), lean_list(g)), format!(".conserves {} {}", inv, lean_list(&opt)))
+        }
     })
 }
 

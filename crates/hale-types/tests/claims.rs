@@ -3213,7 +3213,7 @@ fn the_temporal_forms_parse_and_refuse_with_what_they_expect() {
     assert!(parse("x: require always(published(topic Replies));").contains("expected a comparison"));
     assert!(parse("x: require always(publish(topic Replies) <= 1);").contains("expected a count"));
     assert!(parse("x: require before(born(client), birth(server));").contains("expected an event"));
-    assert!(parse("x: require always(published(topic Replies at server) <= 1);").contains("`at G` belongs to `pending`, `delivered` and `sending`"));
+    assert!(parse("x: require always(published(topic Replies at server) <= 1);").contains("`at G` belongs to `pending`, `delivered`, `sending` and `tokens`"));
     assert!(parse("x: require always(pending(Replies) <= 1);").contains("expected `topic`"));
     assert!(parse("x: forbid concurrent(run(client));").contains("the second event of `forbid concurrent(e₁, e₂)`"));
 }
@@ -3275,4 +3275,130 @@ fn a_count_a_wildcard_subscription_mixes_is_refused() {
     );
     let ds = diags(&scoped);
     assert!(ds.is_empty(), "{ds:#?}");
+}
+
+// ---- F.69 (LN4): progress and conservation ----
+
+/// A work line: a source sends two jobs at its birth, a relay answers each
+/// job with one done, a sink takes the dones. `// LINE_RELAY` is the
+/// relay's handler body, `// LINE_CLAIMS` the claims block: comments, so
+/// the template parses as it stands.
+const LINE: &str = r#"
+type Job { n: Int = 0; }
+topic Work { payload: Job; subject: "line.work"; }
+topic Done { payload: Job; subject: "line.done"; }
+
+locus Sink {
+    params { finished: Int = 0; }
+    bus { subscribe Done as on_done; }
+    fn on_done(j: Job) { self.finished = self.finished + j.n; }
+}
+
+locus Relay {
+    bus { subscribe Work as on_work; publish Done; }
+    fn on_work(j: Job) {
+        // LINE_RELAY
+    }
+}
+
+locus Source {
+    bus { publish Work; }
+    birth() {
+        Work <- Job { n: 1 };
+        Work <- Job { n: 2 };
+    }
+}
+
+group relay = { Relay };
+group sink = { Sink };
+
+main locus Line {
+    params { sink: Sink = Sink { }; relay: Relay = Relay { }; source: Source = Source { }; }
+    claims {
+        // LINE_CLAIMS
+    }
+}
+fn main() { Line { }; }
+"#;
+
+fn line(relay: &str, claims: &str) -> String {
+    LINE.replace("// LINE_RELAY", relay).replace("// LINE_CLAIMS", claims)
+}
+
+const DRAINED: &str = "drained: require eventually(pending(topic Work at relay) == 0) under fair(relay)
+            decreases tokens(topic Work);";
+
+/// The RFC's acceptance: progress under fairness, proved through a stated
+/// ranking — the relay's queue empties, whatever the source sent, because
+/// every job in flight is one the relay's delivery takes away.
+#[test]
+fn progress_holds_through_its_ranking() {
+    let ds = diags(&line("Done <- j;", DRAINED));
+    assert!(ds.is_empty(), "{ds:#?}");
+}
+
+/// A ranking's or a conserved count's numbers past the checker's range
+/// are refused before any verdict, as a safety claim's are.
+#[test]
+fn progress_numbers_past_the_checker_s_range_are_refused() {
+    let huge = "drained: require eventually(pending(topic Work at relay) == 0) under fair(relay)
+            decreases tokens(topic Work) + 9223372036854775807;";
+    let ds = diags(&line("Done <- j;", huge));
+    assert!(ds.iter().any(|d| d.contains("claim `drained` is uncertified: `9223372036854775807` is past the checker's range")), "{ds:#?}");
+    let kept = "kept: require conserves(tokens(topic Work) + tokens(topic Done) - 9223372036854775807) across relay;";
+    let ds = diags(&line("Done <- j;", kept));
+    assert!(ds.iter().any(|d| d.contains("claim `kept` is uncertified: `-9223372036854775807` is past the checker's range")), "{ds:#?}");
+}
+
+/// A wrong ranking is refused, naming the step that raises it: the
+/// source's send adds to the relay's queue, which alone is no ranking.
+#[test]
+fn a_wrong_ranking_is_refused_with_the_step_that_raises_it() {
+    let wrong = "drained: require eventually(pending(topic Work at relay) == 0) under fair(relay)
+            decreases pending(topic Work at relay);";
+    let ds = diags(&line("Done <- j;", wrong));
+    assert!(
+        ds.iter().any(|d| d.contains("claim `drained` is uncertified: the ranking `pending(topic Work at relay)` can rise by 1 at a send of `Work` by the birth of `Source`")),
+        "{ds:#?}"
+    );
+}
+
+/// No ranking, no proof; and a fair group whose steps lower nothing is
+/// refused, naming the fact no step of it helps.
+#[test]
+fn progress_needs_a_ranking_and_a_fair_group_that_lowers_it() {
+    let ds = diags(&line("Done <- j;", "drained: require eventually(pending(topic Work at relay) == 0) under fair(relay);"));
+    assert!(ds.iter().any(|d| d.contains("state the ranking it is proved through: `decreases <count>`")), "{ds:#?}");
+    let unfair = "drained: require eventually(pending(topic Work at relay) == 0) under fair(sink)
+            decreases tokens(topic Work);";
+    let ds = diags(&line("Done <- j;", unfair));
+    assert!(
+        ds.iter().any(|d| d.contains("where `pending(topic Work at relay) == 0` fails, no step of `fair(sink)` lowers the ranking `tokens(topic Work)`")),
+        "{ds:#?}"
+    );
+}
+
+/// Conservation: the relay turns each job into one done, so the jobs and
+/// dones in flight are conserved across it; a relay that answers only some
+/// jobs is refused, naming its delivery and what it moves the count by.
+#[test]
+fn conservation_holds_across_a_relay_that_answers_every_job() {
+    let kept = "kept: require conserves(tokens(topic Work) + tokens(topic Done)) across relay;";
+    assert!(diags(&line("Done <- j;", kept)).is_empty(), "{:#?}", diags(&line("Done <- j;", kept)));
+    let ds = diags(&line("if j.n > 1 { Done <- j; }", kept));
+    assert!(
+        ds.iter().any(|d| d.contains("claim `kept` is uncertified: the delivery of `Work` to `Relay::on_work` moves `tokens(topic Work) + tokens(topic Done)` by -1 to 0")),
+        "{ds:#?}"
+    );
+}
+
+/// The forms' parse refusals, and an undeclared fair group.
+#[test]
+fn the_progress_forms_parse_and_name_their_groups() {
+    let parse = |claims: &str| hale_syntax::parse_source(&line("Done <- j;", claims)).err().map(|d| format!("{d:?}")).unwrap_or_default();
+    assert!(parse("x: require eventually(born(sink) >= 1);").contains("expected `under fair(G)`"));
+    assert!(parse("x: require conserves(tokens(topic Work));").contains("expected `across G`"));
+    assert!(parse("x: require eventually(born(sink) >= 1) under fair(relay) decreases tokens(topic Work) invariant born(sink) >= 0;").is_empty());
+    let ds = diags(&line("Done <- j;", "x: require eventually(pending(topic Work at relay) == 0) under fair(relays) decreases tokens(topic Work);"));
+    assert!(ds.iter().any(|d| d.contains("names group `relays`, which is never declared")), "{ds:#?}");
 }

@@ -264,11 +264,13 @@ pub fn t_pred(atoms: &[(String, &str, String)]) -> String {
 }
 
 /// F.69 (LN4): `require always(P)`, `require before(e₁, e₂)`, `forbid
-/// concurrent(e₁, e₂)`, each `invariant Q` when one is written; `word`
-/// is the form's (`always`), `operands` what its parentheses hold.
-pub fn temporal(word: &str, operands: &str, invariant: Option<&str>) -> String {
+/// concurrent(e₁, e₂)`, `require eventually(P) under fair(G) [decreases V]`,
+/// `require conserves(C) across G`, each `invariant Q` when one is written;
+/// `word` is the form's (`always`), `operands` what its parentheses hold and
+/// `tail` what follows them (` under fair(G) decreases V`, ` across G`).
+pub fn temporal(word: &str, operands: &str, tail: &str, invariant: Option<&str>) -> String {
     let verb = if word == "concurrent" { "forbid" } else { "require" };
-    let mut out = format!("{verb} {word}({operands})");
+    let mut out = format!("{verb} {word}({operands}){tail}");
     if let Some(i) = invariant {
         out.push_str(&format!(" invariant {i}"));
     }

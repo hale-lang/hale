@@ -1,0 +1,59 @@
+// The ninth pilot of `hale verify --lean` (RFC #2332, LN4): progress and
+// conservation over the program's transition system. A source sends two
+// jobs at its birth; a relay answers each job with one done; a sink takes
+// the dones. The compiler proves that the relay's queue empties under the
+// relay's fairness, through a ranking written in Hale, and that the jobs
+// and dones in flight are conserved across the relay; Lean re-checks the
+// ranking's certificate — no step raises it, a step of the relay that lowers
+// it is enabled wherever the queue is not empty and stays so until taken —
+// and the conservation step by step.
+// `crates/hale-cli/tests/lean_verify.rs` emits this program's package and
+// holds every claim below to a theorem.
+
+type Job { n: Int = 0; }
+
+topic Work { payload: Job; subject: "pilot.work"; }
+topic Done { payload: Job; subject: "pilot.done"; }
+
+locus Sink {
+    params { finished: Int = 0; }
+    bus { subscribe Done as on_done; }
+    fn on_done(j: Job) { self.finished = self.finished + j.n; }
+}
+
+locus Relay {
+    bus { subscribe Work as on_work; publish Done; }
+    fn on_work(j: Job) { Done <- j; }
+}
+
+locus Source {
+    bus { publish Work; }
+    birth() {
+        Work <- Job { n: 1 };
+        Work <- Job { n: 2 };
+    }
+}
+
+group relay = { Relay };
+group sink = { Sink };
+
+main locus Line {
+    params {
+        sink: Sink = Sink { };
+        relay: Relay = Relay { };
+        source: Source = Source { };
+    }
+    claims {
+        // The relay's queue empties: every job in flight, queued or being
+        // sent, is one the relay's delivery takes away.
+        drained: require eventually(pending(topic Work at relay) == 0) under fair(relay)
+        decreases tokens(topic Work);
+        // So does the sink's, under the sink's fairness alone.
+        finished: require eventually(pending(topic Done at sink) == 0) under fair(sink)
+        decreases tokens(topic Done) + 2 * tokens(topic Work);
+        // The relay turns each job into one done.
+        kept: require conserves(tokens(topic Work) + tokens(topic Done)) across relay;
+    }
+}
+
+fn main() { Line { }; }

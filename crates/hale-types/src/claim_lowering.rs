@@ -607,6 +607,7 @@ pub fn lower_claims_over(
                     TCountKind::Pending => hale_model::TCountKindIr::Pending,
                     TCountKind::Delivered => hale_model::TCountKindIr::Delivered,
                     TCountKind::Sending => hale_model::TCountKindIr::Sending,
+                    TCountKind::Tokens => hale_model::TCountKindIr::Tokens,
                     TCountKind::Born => hale_model::TCountKindIr::Born,
                     TCountKind::Ran => hale_model::TCountKindIr::Ran,
                     TCountKind::Ended => hale_model::TCountKindIr::Ended,
@@ -640,6 +641,17 @@ pub fn lower_claims_over(
                     TF::Concurrent(a, b) => {
                         let (a, b) = (count(recs, a), count(recs, b));
                         hale_model::TemporalIr::Concurrent(a, b)
+                    }
+                    TF::Eventually { pred: p, fair, decreases } => {
+                        let pred_ir = pred(recs, p);
+                        let fair = group_ref(recs, &fair.name, fair.span);
+                        let decreases = decreases.as_ref().map(|v| lin(recs, v));
+                        hale_model::TemporalIr::Eventually { pred: pred_ir, fair, decreases }
+                    }
+                    TF::Conserves { count: c, across } => {
+                        let c = lin(recs, c);
+                        let across = group_ref(recs, &across.name, across.span);
+                        hale_model::TemporalIr::Conserves { count: c, across }
                     }
                 };
                 let invariant = invariant.as_ref().map(|p| pred(recs, p));

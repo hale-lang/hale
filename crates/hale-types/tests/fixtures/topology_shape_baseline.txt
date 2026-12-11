@@ -1945,6 +1945,7 @@ crates/hale-types/tests/claims.rs#52 048ea7fa600703b4
 crates/hale-types/tests/claims.rs#53 9eb43bfd0cbda8cd
 crates/hale-types/tests/claims.rs#57 cde508e924941b98
 crates/hale-types/tests/claims.rs#59 ada5fd1e459032e8
+crates/hale-types/tests/claims.rs#60 e4210191d043da5d
 crates/hale-types/tests/claims.rs#7 4a1a06feb78b1e1b
 crates/hale-types/tests/claims_bound_adapter.rs#0 9e8642f1abfb9685
 crates/hale-types/tests/claims_bound_adapter.rs#3 b86228676f94143a

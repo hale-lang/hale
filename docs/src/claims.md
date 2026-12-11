@@ -80,6 +80,7 @@ For the development workflow of writing architectural claims before implementati
 | **Keyed Routing Partition** | `cover keys(topic T [in LO..=HI]): delivered_to(exactly_one G);` | Every permitted key on keyed topic `T` is delivered to **exactly one** arranged subscriber instance in group `G`. |
 | **Endpoint Cardinality** | `count publishers(topic T) (== \| <= \| >=) N;`<br>`count subscribers(topic T) (== \| <= \| >=) N;` | The number of distinct declared loci publishing or subscribing to topic `T` satisfies the comparison against `N`. |
 | **Temporal (safety)** | `require always(P) [invariant Q];`<br>`require before(e1, e2) [invariant Q];`<br>`forbid concurrent(e1, e2) [invariant Q];` | Over the program's transition system: `P` (a predicate over counts like `published(topic T)`, `delivered(topic T at G)`, `born(G)`) holds in every reachable state; event `e2` never happens before `e1` has; no state has a step of each event enabled. Proved through the inductive invariant `Q` (or `P` itself): a wrong or missing one is refused at the claim's line, naming the step that leaves it. |
+| **Temporal (progress, conservation)** | `require eventually(P) under fair(G) decreases V;`<br>`require conserves(C) across G;` | From the program's start, every run fair to `G`'s steps reaches a state where `P` holds, proved through the ranking `V` (no step raises it; a step of `G` lowers it wherever `P` fails). Every step of `G` leaves the count `C` unchanged. |
 | **Constitution Adoption** | `adopt ConstitutionName;` | Includes all claim sentences from `ConstitutionName` (and its `extends` ancestors) into this `claims` block. |
 
 ---
@@ -585,6 +586,20 @@ These read the program as a transition system ([Claims as Theorems](./claims-as-
 Each claim is proved through an **inductive invariant**: the `invariant` you write, or the claim itself. The compiler checks that it holds at the start (every count zero), that every step keeps it, and that it implies the claim. "No reply without a request" is not inductive on its own: the reply's send moves `published(topic Replies)` while nothing else says a request came. Counting the replies in flight closes it: every delivery adds one to `delivered` and one to `sending`, every send moves one from `sending` to `published`.
 
 When the check fails, the claim is `uncertified` at its line, and the message names what failed: an invariant atom the start breaks, **the step that leaves the invariant** (with its location — a send at the `T <- v` that makes it), or a claim atom the invariant does not imply. When a short run of the system reaches a state the claim rules out, the message shows the run. A claim false at the start is `violated`.
+
+### 11. Progress and Conservation (`require eventually`, `require conserves`)
+
+```hale,fragment
+drained: require eventually(pending(topic Work at relay) == 0) under fair(relay)
+    decreases tokens(topic Work);
+kept:    require conserves(tokens(topic Work) + tokens(topic Done)) across relay;
+```
+
+`eventually(P) under fair(G)` says: once the program is up (every locus of the static tower born, nothing torn down), every run in which the steps of `G` are not starved — a handler of `G` that has work eventually runs — reaches a state where `P` holds, and so does a run that stops: one that stops short of `P` breaks the claim. It is proved through the **ranking** after `decreases`, a count that no step raises and that a step of `G` lowers wherever `P` fails. `tokens(topic T [at G])` counts the messages of `T` in flight, queued or being sent, which is what a queue that empties is usually ranked by: here every job the source sends is a token, and only the relay's delivery takes one away.
+
+A wrong ranking is refused at the claim's line naming the step that raises it — `pending(topic Work at relay)` alone rises when the source's send lands — and a missing one asks for it.
+
+`conserves(C) across G` says every step of `G` leaves the count where it was: the relay answers each job with exactly one done, so the jobs and dones in flight together stay constant across it. A relay that answers only some jobs is refused, naming its delivery and what it moves the count by.
 
 ---
 

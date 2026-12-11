@@ -81,6 +81,9 @@ pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "always", "before", "concurrent", "invariant", "and", "at",
     "published", "pending", "delivered", "sending", "born", "ran", "ended",
     "deliver", "teardown",
+    // F.69 (LN4): progress and conservation (`require eventually(P) under
+    // fair(G) decreases V`, `require conserves(C) across G`, `tokens(…)`).
+    "eventually", "under", "fair", "decreases", "conserves", "across", "tokens",
     // GH #1417: a surface's rows (`api NAME { rpc L::f requires: [r]; }`,
     // `@rpc`), and a hub binding's `requires:`.
     "rpc", "requires",

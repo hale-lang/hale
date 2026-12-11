@@ -728,7 +728,9 @@ The remaining verbs (#382 phases 2–5):
   `e₂` has happened, `e₁` has; `concurrent(e₁, e₂)` — some state has a
   step of each enabled, which `forbid` rules out. Each is proved through
   an **inductive invariant**: `Q` when written, else `P` itself (always),
-  `e₂ <= e₁` (before), or nothing (concurrent). The invariant must hold
+  `e₂ <= e₁` (before), or nothing (concurrent) — and, when no step of the
+  program tears down or recovers, the structural fact that nothing ever is
+  (`torn` stays zero, so every send's copies are exact). The invariant must hold
   at the start, where every count is zero; every step must keep each of
   its atoms — from the invariant and the step's guard, the atom moved by
   the least the step can move it follows, by a linear certificate (§ The
@@ -755,6 +757,35 @@ The remaining verbs (#382 phases 2–5):
   states the system for a program with such a law, and the generated Lean
   package re-checks each claim's invariant and certificates
   (§ Claims as theorems, `always`, `before`, `apart`).
+- **`require eventually(P) under fair(G) decreases V`, `require
+  conserves(C) across G`** (F.69, LN4; RFC #2332 Tier 2) — progress and
+  conservation over the transition system, each with an optional
+  `invariant Q`. `tokens(topic T [at G])` counts the messages of `T` in
+  flight: pending in a subscription, or begun and not yet sent
+  (`pending` plus `sending`). Read: **`eventually(P)`** — from every
+  reachable state at which the static tower is born and nothing is torn
+  down, every run that is weakly fair to `G`'s steps (the steps of `G`'s
+  loci, their sends included, but a teardown and its sends: a step that
+  can fire at every state from some point on is taken) and takes no
+  teardown reaches a state where `P` holds — a run that stops, at a
+  state where no step but a teardown can fire, included: it stays where
+  it stopped, so a goal still owed there is not reached; **`conserves(C)`** —
+  every step of `G` leaves `C` where it was. Progress is proved through
+  the **ranking** `V`, a linear expression over counts: the invariant
+  (`Q`, and the structural facts) keeps `V` at or above zero; no step a
+  run takes raises `V` (or the invariant, the start facts and its guard
+  contradict); and wherever an atom of `P` fails, a **helpful** step of
+  `G` — one that lowers `V` by at least one — is enabled, and no other
+  step can disable it before it is taken. A run where `P` never holds
+  would then lower a natural number infinitely often and never raise it.
+  A wrong ranking is refused at the claim's line naming **the step that
+  raises it**, and a missing one asks for it; a fair group none of whose
+  steps lowers it, or whose helpful step is not shown enabled where an
+  atom fails or can be disabled by another step, is refused saying which.
+  Conservation is proved step by step: each step of `G` moves `C` by
+  exactly zero, or the invariant and its guard contradict; a step that
+  moves it is named with what it moves it by. The generated Lean package
+  re-checks both (§ Claims as theorems, `eventually`, `conserves`).
 - **`require separate_domains(all A, all B)`** (GH #1327 § 5) —
   every arranged instance of a locus selected by `A` is assigned an
   execution domain distinct from every arranged instance selected by
@@ -1945,6 +1976,8 @@ says `during`:
 | `always facts` | every fact (`Lin.holds`: `Σ c·x + k ≥ 0`, over the counters) holds at every state `Sys.Reach` reaches from `State.zero` by steps whose guards hold and whose counters move within their bounds | `always ⟨inv, steps⟩ impl` | each invariant fact holds at `State.zero`; for each step and fact, an `FCert` that the invariant and the step's guard give the fact shifted by the least the step moves it (`Lin.shift`, `none` when unbounded below); an `FCert` per claim fact from the invariant |
 | `before e₁ e₂` | at every reachable state, `e₂ ≥ 1` gives `e₁ ≥ 1` | `before ⟨inv, steps⟩ c` | the invariant as above, and `c`: the invariant and `−e₁ ≥ 0` give `−e₂ ≥ 0` |
 | `apart as bs` | no reachable state has a step of `as` and a step of `bs` (indexes into `sys.steps`) both enabled | `apart ⟨inv, steps⟩ cs` | the invariant as above, and for each pair, in order, an `FCert` that the invariant and both guards give `−1 ≥ 0` |
+| `eventually facts G born` | from every state `Sys.Reach` reaches at which the `born` facts hold (each locus of the static tower has all its instances born, nothing is torn down), every `Sys.Run` (a sequence of steps, none a teardown, that at a state where none can fire — `Sys.Halted` — stays there) that is `Sys.Fair` to the steps `G` (each step of `G`, no teardown, that can fire at every state from some point on is taken at some point after it) reaches a state where every fact holds | `eventually ⟨V, inv, keep, vnn, mono, help⟩` | `inv` is an `InvCert`; every step a run takes keeps the `born` facts; `inv` gives `V ≥ 0`; every step a run takes raises `V` by at most zero (`Lin.rise`), or the invariant, the `born` facts and its guard contradict; per fact, a step of `G`, no teardown and fireable wherever enabled (`Transition.fireable`), whose rise is at most `−1`, whose guard follows from the invariant, the `born` facts and the fact's failure (`Lin.fails`), and whose guard every other step a run takes keeps |
+| `conserves C G` | every step of `G` (by index) taken from a reachable state leaves `C` where it was | `conserves inv cs` | `inv` is an `InvCert`; per step of `G`, either its least and most moves of `C` are both zero, or an `FCert` that the invariant and its guard give `−1 ≥ 0` |
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
 | `coverSeed s g` | every topic of seed `s` (`seedTopicsOf`) has a subscriber among `g`'s loci | `coverWitness [(topic, locus)]` | each topic's witness is in `g` and subscribes it |
@@ -1986,6 +2019,26 @@ own certificates. The compiler finds the multipliers by Fourier–Motzkin
 elimination (complete over the rationals; integer reasoning beyond the
 final rounding is not attempted, and such a fact is reported unshown),
 and the kernel only checks them.
+
+**What `eventually`'s certificate says.** `checkEventually_sound`: take a
+fair run from a reachable state where the `born` facts hold, and suppose
+no state of it satisfies the claim. Every state of the run is reachable,
+so the invariant holds there, and so do the `born` facts (every step a
+run takes keeps them); the ranking is a natural number there and never
+rises. At any point some fact fails, so its helpful step is enabled —
+and can fire there, for the check requires its guard to cover each of
+its negative moves (`Transition.fireable`) — so the run cannot have
+stopped there; no other step disables it, so it stays enabled until it
+is taken, and fairness takes it: the ranking falls. A natural number that never rises
+and falls infinitely often is impossible (`no_infinite_descent`). A run
+is `Sys.Run`: each step a step of the system and no teardown, or, at a
+state where none can fire (`Sys.Halted`), the state again — so a system
+whose executions end is not read vacuously, and HaleCore proves as much
+(`stop_not_eventually`: a one-step system that stops still owing its goal
+fails the property). The fairness is weak and per step: the runtime does not starve a handler
+that has work; nothing is assumed of a handler the claim's `fair(G)` does
+not name. `checkConserves_sound` is direct: a step's least and most moves
+of `C` bound its change.
 
 A certified row outside this projection — a group with a stdlib-module
 selector (but as a `forbid flows` law's sinks, which the claim states by
@@ -2130,7 +2183,10 @@ the prompt, and nothing of a credential on the stream) with its committed
 protocol: no reply without a request through a stated invariant, the
 birth order, a reply delivered only after a request, and a `forbid
 concurrent`) with its committed `protocol.lean/`, whose forged invariant
-Lean refuses. `crates/hale-cli/tests/lean_verify.rs`
+Lean refuses; `progress.hl` (LN4's progress and conservation: two queues
+that empty under fairness, each through a ranking, and a relay that
+conserves the jobs and dones in flight) with its committed
+`progress.lean/`, whose forged ranking Lean refuses. `crates/hale-cli/tests/lean_verify.rs`
 emits the packages, holds the committed ones to a fresh emission,
 refuses a hand edit through both gates, holds the broken variant to its
 refusal at the `isolated` claim's line with no theorem for it, and —

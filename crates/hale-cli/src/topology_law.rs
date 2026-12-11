@@ -246,6 +246,10 @@ pub enum Law {
         form: String,
         pred: Vec<TAtomL>,
         events: Vec<TCountL>,
+        /// `eventually`'s `fair(G)` group and `decreases`, or `conserves`'
+        /// count and `across` group.
+        group: Option<Ref>,
+        lin: Option<(Vec<(i64, TCountL)>, i64)>,
         invariant: Option<Vec<TAtomL>>,
     },
     RequireNoSilentLossTopic {
@@ -1917,11 +1921,15 @@ pub fn has_unresolved(law: &Law) -> bool {
         Law::RequireListens { group, .. } => r(group),
         Law::ForbidBuilds { group, .. } => r(group),
         Law::ForbidFlows { sinks, .. } => r(sinks),
-        Law::Temporal { pred, events, invariant, .. } => {
+        Law::Temporal { pred, events, group, lin: l, invariant, .. } => {
             let count = |c: &TCountL| c.topic.as_ref().is_some_and(&r) || c.group.as_ref().is_some_and(&r);
             let lin = |l: &(Vec<(i64, TCountL)>, i64)| l.0.iter().any(|(_, c)| count(c));
             let atoms = |p: &[TAtomL]| p.iter().any(|a| lin(&a.lhs) || lin(&a.rhs));
-            atoms(pred) || events.iter().any(count) || invariant.as_deref().is_some_and(atoms)
+            atoms(pred)
+                || events.iter().any(count)
+                || invariant.as_deref().is_some_and(atoms)
+                || group.as_ref().is_some_and(&r)
+                || l.as_ref().is_some_and(lin)
         }
         Law::RequireSeparateDomains { left, right } => r(left) || r(right),
         Law::RequireNoSilentLossTopic { topic } => r(topic),
@@ -2245,13 +2253,32 @@ pub fn decode_law(
                     if p.is_empty() {
                         return Err("an always predicate has an atom".to_string());
                     }
-                    Ok(Law::Temporal { form: word, pred: p, events: Vec::new(), invariant })
+                    Ok(Law::Temporal { form: word, pred: p, events: Vec::new(), group: None, lin: None, invariant })
+                }
+                "eventually" => {
+                    only_keys(law, "temporal", &["kind", "form", "pred", "fair", "decreases", "invariant"], &[])?;
+                    let p = pred(&law["pred"])?;
+                    if p.is_empty() {
+                        return Err("an eventually predicate has an atom".to_string());
+                    }
+                    let fair = cx.group(&law["fair"], "fair")?;
+                    let dec = match &law["decreases"] {
+                        Value::Null => None,
+                        d => Some(lin(d)?),
+                    };
+                    Ok(Law::Temporal { form: word, pred: p, events: Vec::new(), group: Some(fair), lin: dec, invariant })
+                }
+                "conserves" => {
+                    only_keys(law, "temporal", &["kind", "form", "count", "across", "invariant"], &[])?;
+                    let c = lin(&law["count"])?;
+                    let across = cx.group(&law["across"], "across")?;
+                    Ok(Law::Temporal { form: word, pred: Vec::new(), events: Vec::new(), group: Some(across), lin: Some(c), invariant })
                 }
                 "before" | "concurrent" => {
                     only_keys(law, "temporal", &["kind", "form", "events", "invariant"], &[])?;
                     let evs = law["events"].as_array().filter(|e| e.len() == 2).ok_or("two events")?;
                     let events = vec![count(&evs[0])?, count(&evs[1])?];
-                    Ok(Law::Temporal { form: word, pred: Vec::new(), events, invariant })
+                    Ok(Law::Temporal { form: word, pred: Vec::new(), events, group: None, lin: None, invariant })
                 }
                 other => Err(format!("`{other}` is no temporal form")),
             }
@@ -2606,9 +2633,23 @@ pub fn render_claims_form(law: &Law) -> Option<String> {
         Law::RequireListens { group, class } => form::require_listens(&group.display, class),
         Law::ForbidBuilds { group, ty, fields } => form::forbid_builds(&group.display, ty, fields),
         Law::ForbidFlows { ty, field, sinks } => form::forbid_flows(ty, field.as_deref(), &sinks.display),
-        Law::Temporal { form: word, pred, events, invariant } => {
-            let operands = if word == "always" { t_pred_render(pred) } else { events.iter().map(TCountL::render).collect::<Vec<_>>().join(", ") };
-            form::temporal(word, &operands, invariant.as_deref().map(t_pred_render).as_deref())
+        Law::Temporal { form: word, pred, events, group, lin, invariant } => {
+            let (operands, tail) = match word.as_str() {
+                "always" => (t_pred_render(pred), String::new()),
+                "eventually" => {
+                    let mut tail = format!(" under fair({})", group.as_ref().map_or("", |g| g.display.as_str()));
+                    if let Some(v) = lin {
+                        tail.push_str(&format!(" decreases {}", t_lin_render(v)));
+                    }
+                    (t_pred_render(pred), tail)
+                }
+                "conserves" => (
+                    lin.as_ref().map(t_lin_render).unwrap_or_default(),
+                    format!(" across {}", group.as_ref().map_or("", |g| g.display.as_str())),
+                ),
+                _ => (events.iter().map(TCountL::render).collect::<Vec<_>>().join(", "), String::new()),
+            };
+            form::temporal(word, &operands, &tail, invariant.as_deref().map(t_pred_render).as_deref())
         }
         Law::RequireSeparateDomains { left, right } => {
             form::require_separate_domains(&left.display, &right.display)

@@ -88,6 +88,12 @@ pub fn count_vars(m: &ApplicationModel, sys: &Sys, c: &TCountIr) -> Vec<usize> {
                 out.extend(sys.index(&v));
             }
         }
+        TCountKindIr::Tokens => {
+            let pending = TCountIr { kind: TCountKindIr::Pending, ..c.clone() };
+            let sending = TCountIr { kind: TCountKindIr::Sending, ..c.clone() };
+            out.extend(count_vars(m, sys, &pending));
+            out.extend(count_vars(m, sys, &sending));
+        }
         TCountKindIr::Sending => {
             for (v, var) in sys.vars.iter().enumerate() {
                 let Var::Owed(t, s) = var else { continue };
@@ -122,7 +128,7 @@ pub fn count_vars(m: &ApplicationModel, sys: &Sys, c: &TCountIr) -> Vec<usize> {
 /// through a pattern that takes other subjects too, so its counters mix
 /// them.
 pub fn count_problem(m: &ApplicationModel, c: &TCountIr) -> Option<String> {
-    if !matches!(c.kind, TCountKindIr::Pending | TCountKindIr::Delivered) {
+    if !matches!(c.kind, TCountKindIr::Pending | TCountKindIr::Delivered | TCountKindIr::Tokens) {
         return None;
     }
     let e = &m.entities;
@@ -153,14 +159,20 @@ pub const RANGE: i64 = 1 << 31;
 
 /// Why the claim's numbers are out of the checker's range, when one is.
 pub fn range_problem(form: &TemporalIr, invariant: &Option<Vec<TAtomIr>>) -> Option<String> {
-    let mut atoms: Vec<&TAtomIr> = Vec::new();
-    if let TemporalIr::Always(p) = form {
-        atoms.extend(p);
+    let mut lins: Vec<&TLinIr> = Vec::new();
+    match form {
+        TemporalIr::Always(p) => lins.extend(p.iter().flat_map(|a| [&a.lhs, &a.rhs])),
+        TemporalIr::Eventually { pred, decreases, .. } => {
+            lins.extend(pred.iter().flat_map(|a| [&a.lhs, &a.rhs]));
+            lins.extend(decreases);
+        }
+        TemporalIr::Conserves { count, .. } => lins.push(count),
+        TemporalIr::Before(..) | TemporalIr::Concurrent(..) => {}
     }
     if let Some(q) = invariant {
-        atoms.extend(q);
+        lins.extend(q.iter().flat_map(|a| [&a.lhs, &a.rhs]));
     }
-    atoms.iter().flat_map(|a| [&a.lhs, &a.rhs]).find_map(|l| {
+    lins.into_iter().find_map(|l| {
         std::iter::once(l.konst)
             .chain(l.terms.iter().map(|(k, _)| *k))
             .find(|n| n.unsigned_abs() > RANGE as u64)
@@ -280,6 +292,246 @@ pub enum Tail {
     /// pair (in `as × bs` order) that the invariant and both guards
     /// contradict.
     Apart { a: Vec<usize>, b: Vec<usize>, certs: Vec<Cert> },
+    /// `eventually(P) under fair(G)`: P's facts, `G`'s steps, the born
+    /// facts, and the progress certificate.
+    Eventually { facts: Vec<Lin>, fair: Vec<usize>, born: Vec<Lin>, cert: ProgressCert },
+    /// `conserves(C) across G`: `C`, `G`'s steps, and per step either
+    /// nothing (it moves `C` by exactly zero) or a certificate that the
+    /// invariant and its guard contradict.
+    Conserves { count: Lin, steps: Vec<usize>, certs: Vec<Option<Cert>> },
+}
+
+/// A progress claim's certificate (HaleCore `ProgressCert`): the ranking;
+/// per step, that it keeps each born fact; that the invariant keeps the
+/// ranking non-negative; per step, that it never raises the ranking, or
+/// cannot fire; and per fact of the claim, a helpful step of `fair(G)` —
+/// it lowers the ranking, the fact's failure enables it, and no step
+/// disables it.
+#[derive(Clone, Debug)]
+pub struct ProgressCert {
+    pub ranking: Lin,
+    pub keep: Vec<Vec<Cert>>,
+    pub vnn: Cert,
+    pub mono: Vec<Option<Cert>>,
+    pub help: Vec<(usize, Vec<Cert>, Vec<Vec<Cert>>)>,
+}
+
+/// The most step `i` can raise `l` by: each coefficient times its
+/// counter's high end when non-negative, its low end when negative; `None`
+/// when that is unbounded (or past 64 bits: refused, never wrapped).
+pub fn rise(sys: &Sys, i: usize, l: &Lin) -> Option<i64> {
+    let mut d: i64 = 0;
+    for (v, c) in &l.terms {
+        let (lo, hi) = sys.effect(i, *v);
+        d = d.checked_add(if *c >= 0 { c.checked_mul(hi?)? } else { c.checked_mul(lo)? })?;
+    }
+    Some(d)
+}
+
+/// The least step `i` can move `l` by; `None` when unbounded below.
+pub fn least(sys: &Sys, i: usize, l: &Lin) -> Option<i64> {
+    shift(sys, i, l).map(|t| t.konst - l.konst)
+}
+
+/// The steps of a group: those of the transition rows of its loci (their
+/// sends included).
+pub fn group_steps(m: &ApplicationModel, sys: &Sys, g: &hale_model::GroupRef) -> Vec<usize> {
+    let Some(gid) = g.group else { return Vec::new() };
+    let r = &m.relations;
+    let loci: BTreeSet<LocusDeclId> = r
+        .group_members
+        .iter()
+        .filter(|x| x.group == gid)
+        .filter_map(|x| match x.member {
+            EntityRef::LocusDecl(l) => Some(l),
+            EntityRef::Function(f) => r.member_of.iter().find(|mo| mo.function == f).map(|mo| mo.locus),
+            _ => None,
+        })
+        .collect();
+    (0..sys.steps.len()).filter(|i| r.transitions[sys.steps[*i].transition].locus.is_some_and(|l| loci.contains(&l))).collect()
+}
+
+/// A step that can fire wherever it is enabled: its bounds are ordered,
+/// and its guard covers each negative move (an atom `x + k ≥ 0` of its own
+/// counter with `k ≤ lo`). Lean's `Transition.fireable`, the same test.
+pub fn fireable(st: &sys::Step) -> bool {
+    st.effect.iter().all(|e| {
+        e.hi.is_none_or(|h| e.lo <= h) && (e.lo >= 0 || st.guard.iter().any(|g| g.terms == [(e.var, 1)] && g.konst <= e.lo))
+    })
+}
+
+/// The start facts of a progress claim: each locus of the static tower
+/// (exact instances, built nowhere else) has all its instances born —
+/// `born(L) − n ≥ 0` — and no locus has been torn down — `ended(L) ≤ 0`.
+pub fn born_facts(m: &ApplicationModel, sys: &Sys) -> Vec<Lin> {
+    let e = &m.entities;
+    let mut exact: BTreeMap<LocusDeclId, i64> = BTreeMap::new();
+    for inst in &e.locus_instances {
+        *exact.entry(inst.decl).or_insert(0) += 1;
+    }
+    let mut out = Vec::new();
+    for (l, n) in exact {
+        // A locus a step builds elsewhere has an open population; its
+        // births are no fact of the tower's.
+        let open = r_spawns(m).contains(&l) || m.relations.transitions.iter().any(|t| t.unknown.is_some());
+        if open {
+            continue;
+        }
+        if let Some(v) = sys.index(&Var::Born(l)) {
+            out.push(Lin { terms: vec![(v, 1)], konst: -n });
+        }
+    }
+    // And nothing torn down yet: a run takes no teardown.
+    for i in 0..e.loci.len() {
+        if let Some(v) = sys.index(&Var::Ended(LocusDeclId(i as u32))) {
+            out.push(Lin { terms: vec![(v, -1)], konst: 0 });
+        }
+    }
+    out
+}
+
+fn r_spawns(m: &ApplicationModel) -> BTreeSet<LocusDeclId> {
+    m.relations.transitions.iter().flat_map(|t| t.spawns.iter().copied()).collect()
+}
+
+/// `a`'s failure, `−a − 1 ≥ 0`, term by term as HaleCore's `Lin.fails`.
+pub fn fails(a: &Lin) -> Lin {
+    Lin { terms: a.terms.iter().map(|(v, c)| (*v, -c)).collect(), konst: -a.konst - 1 }
+}
+
+/// The progress certificate of `eventually(P) under fair(G) decreases V`,
+/// or why there is none.
+fn progress(
+    m: &ApplicationModel,
+    sys: &Sys,
+    inv: &[Lin],
+    pred: &[TAtomIr],
+    fair: &hale_model::GroupRef,
+    decreases: &Option<TLinIr>,
+) -> Result<Tail, Outcome> {
+    let unproved = |reason: String, step: Option<usize>| Outcome::Unproved { reason, step, run: Vec::new() };
+    let Some(dec) = decreases else {
+        return Err(unproved("state the ranking it is proved through: `decreases <count>`, a count every step of `fair(G)` that matters lowers".to_string(), None));
+    };
+    let v = lin_of(m, sys, dec);
+    let facts: Vec<(Lin, usize)> = pred_facts(m, sys, pred);
+    // A run takes no teardown, so fairness asks none of it: a teardown
+    // (or a teardown's send) in the fair set would be owed a turn the run
+    // can never give, and no run would be fair.
+    let fair_steps: Vec<usize> = group_steps(m, sys, fair).into_iter().filter(|i| !sys.steps[*i].teardown).collect();
+    let born = born_facts(m, sys);
+    let mut base: Vec<Lin> = inv.to_vec();
+    base.extend(born.iter().cloned());
+    let Some(vnn) = farkas::implies(inv, &v) else {
+        return Err(unproved(format!("the ranking `{}` is not shown to stay at or above zero", dec.display()), None));
+    };
+    // The start facts hold on: no step a run takes lowers a birth count or
+    // tears down.
+    let mut keep = Vec::with_capacity(sys.steps.len());
+    for (i, st) in sys.steps.iter().enumerate() {
+        if st.teardown {
+            keep.push(Vec::new());
+            continue;
+        }
+        let mut hyps = base.clone();
+        hyps.extend(st.guard.iter().cloned());
+        let mut cs = Vec::new();
+        for b in &born {
+            let t = shift(sys, i, b).ok_or_else(|| unproved(format!("{} can undo the program's start (a birth count down, or a teardown)", sys::describe_step(m, sys, i)), Some(i)))?;
+            cs.push(farkas::implies(&hyps, &t).ok_or_else(|| unproved(format!("{} can undo the program's start (a birth count down, or a teardown)", sys::describe_step(m, sys, i)), Some(i)))?);
+        }
+        keep.push(cs);
+    }
+    // No step a run takes raises the ranking.
+    let mut mono = Vec::with_capacity(sys.steps.len());
+    for (i, st) in sys.steps.iter().enumerate() {
+        if st.teardown || rise(sys, i, &v).is_some_and(|d| d <= 0) {
+            mono.push(None);
+            continue;
+        }
+        let mut hyps = base.clone();
+        hyps.extend(st.guard.iter().cloned());
+        match farkas::implies(&hyps, &absurd()) {
+            Some(c) => mono.push(Some(c)),
+            None => {
+                let by = rise(sys, i, &v).map_or_else(|| "without bound".to_string(), |d| format!("by {d}"));
+                return Err(unproved(format!("the ranking `{}` can rise {by} at {}", dec.display(), sys::describe_step(m, sys, i)), Some(i)));
+            }
+        }
+    }
+    // Wherever a fact of the claim fails, a helpful step of `fair(G)` is
+    // enabled and stays so until it is taken.
+    let mut help = Vec::new();
+    for (a, ai) in &facts {
+        let mut hyps = base.clone();
+        hyps.push(fails(a));
+        let mut why: Option<(String, usize)> = None;
+        let mut found = None;
+        for &h in &fair_steps {
+            let st = &sys.steps[h];
+            if st.teardown || !fireable(st) || !rise(sys, h, &v).is_some_and(|d| d <= -1) {
+                continue;
+            }
+            let Some(gc) = st.guard.iter().map(|g| farkas::implies(&hyps, g)).collect::<Option<Vec<Cert>>>() else {
+                why.get_or_insert((format!("{} lowers the ranking but is not shown enabled where `{}` fails", sys::describe_step(m, sys, h), atom_display(&pred[*ai])), h));
+                continue;
+            };
+            let mut kc = Vec::with_capacity(sys.steps.len());
+            let mut ok = true;
+            for (j, other) in sys.steps.iter().enumerate() {
+                // The helpful step itself is taken, not disabled; a run
+                // takes no teardown.
+                if other.teardown || other == st {
+                    kc.push(Vec::new());
+                    continue;
+                }
+                let mut ph = base.clone();
+                ph.extend(st.guard.iter().cloned());
+                ph.extend(other.guard.iter().cloned());
+                let mut cs = Vec::new();
+                for g in &st.guard {
+                    match shift(sys, j, g).and_then(|t| farkas::implies(&ph, &t)) {
+                        Some(c) => cs.push(c),
+                        None => {
+                            why.get_or_insert((
+                                format!("{} lowers the ranking, but {} can disable it before it is taken", sys::describe_step(m, sys, h), sys::describe_step(m, sys, j)),
+                                h,
+                            ));
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    break;
+                }
+                kc.push(cs);
+            }
+            if ok {
+                found = Some((h, gc, kc));
+                break;
+            }
+        }
+        match found {
+            Some(x) => help.push(x),
+            None => {
+                let (reason, step) = match why {
+                    Some((w, h)) => (w, Some(h)),
+                    None => (
+                        format!("where `{}` fails, no step of `fair({})` lowers the ranking `{}`", atom_display(&pred[*ai]), fair.name.display, dec.display()),
+                        None,
+                    ),
+                };
+                return Err(unproved(reason, step));
+            }
+        }
+    }
+    Ok(Tail::Eventually {
+        facts: facts.into_iter().map(|(f, _)| f).collect(),
+        fair: fair_steps,
+        born,
+        cert: ProgressCert { ranking: v, keep, vnn, mono, help },
+    })
 }
 
 /// The steps an event names: those that move its counters up.
@@ -335,8 +587,17 @@ pub fn prove(m: &ApplicationModel, sys: &Sys, form: &TemporalIr, invariant: &Opt
             let e2 = lin_of(m, sys, &TLinIr { terms: vec![(1, b.clone())], konst: 0 });
             (vec![e1.add_scaled(&e2, -1)], vec![format!("{} <= {}", b.display(), a.display())])
         }
-        (None, TemporalIr::Concurrent(..)) => (Vec::new(), Vec::new()),
+        (None, TemporalIr::Concurrent(..) | TemporalIr::Eventually { .. } | TemporalIr::Conserves { .. }) => (Vec::new(), Vec::new()),
     };
+    // A structural fact, when it holds: with no step that tears down or
+    // recovers, nothing ever is (`torn` stays zero).
+    let (mut inv, mut inv_atoms) = (inv, inv_atoms);
+    if let Some(torn) = sys.index(&Var::Torn) {
+        if (0..sys.steps.len()).all(|i| sys.effect(i, torn).1 == Some(0)) {
+            inv.push(Lin { terms: vec![(torn, -1)], konst: 0 });
+            inv_atoms.push("nothing is torn down".to_string());
+        }
+    }
     let steps = match inductive(sys, &inv) {
         Ok(s) => s,
         Err(Failure::Start { fact }) => {
@@ -395,6 +656,42 @@ pub fn prove(m: &ApplicationModel, sys: &Sys, form: &TemporalIr, invariant: &Opt
                     };
                 }
             }
+        }
+        TemporalIr::Eventually { pred, fair, decreases } => match progress(m, sys, &inv, pred, fair, decreases) {
+            Ok(t) => t,
+            Err(o) => return o,
+        },
+        TemporalIr::Conserves { count, across } => {
+            let c = lin_of(m, sys, count);
+            let g = group_steps(m, sys, across);
+            let mut certs = Vec::new();
+            for &k in &g {
+                let (lo, hi) = (least(sys, k, &c), rise(sys, k, &c));
+                if lo == Some(0) && hi == Some(0) {
+                    certs.push(None);
+                    continue;
+                }
+                let mut hyps = inv.clone();
+                hyps.extend(sys.steps[k].guard.iter().cloned());
+                match farkas::implies(&hyps, &absurd()) {
+                    Some(cert) => certs.push(Some(cert)),
+                    None => {
+                        let by = match (lo, hi) {
+                            (Some(a), Some(b)) if a == b => format!("by {a}"),
+                            (Some(a), Some(b)) => format!("by {a} to {b}"),
+                            (Some(a), None) => format!("by {a} or more, without bound"),
+                            (None, Some(b)) => format!("by {b} or less, without bound"),
+                            (None, None) => "by any amount".to_string(),
+                        };
+                        return Outcome::Unproved {
+                            reason: format!("{} moves `{}` {by}", sys::describe_step(m, sys, k), count.display()),
+                            step: Some(k),
+                            run: Vec::new(),
+                        };
+                    }
+                }
+            }
+            Tail::Conserves { count: c, steps: g, certs }
         }
         TemporalIr::Concurrent(a, b) => {
             let va = count_vars(m, sys, a);
@@ -516,7 +813,12 @@ pub fn judge_temporal(table: &ClaimIrTable, model: &ApplicationModel, source_bas
         let judged = |verdict: Verdict, diags: Vec<Diag>| Judged { ordinal: row.ordinal, verdict, diags, foreign: Vec::new() };
         // ---- validation: every operand names something ----
         let mut diags = Vec::new();
-        for c in hale_model::claim_ir::temporal_counts(form, invariant) {
+        let form_groups: Vec<TCountIr> = form
+            .groups()
+            .into_iter()
+            .map(|g| TCountIr { kind: TCountKindIr::Born, event: false, topic: None, group: Some(g.clone()) })
+            .collect();
+        for c in hale_model::claim_ir::temporal_counts(form, invariant).into_iter().chain(form_groups.iter()) {
             if let Some(t) = &c.topic {
                 if t.topic.is_none() {
                     diags.push(Diag::ty(

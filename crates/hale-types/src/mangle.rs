@@ -1922,7 +1922,10 @@ impl<'a> Mangler<'a> {
                     }
                     // F.69 (LN4): each count's group and topic, as the
                     // other forms rewrite theirs.
-                    ClaimForm::Temporal { .. } => {
+                    ClaimForm::Temporal { form, .. } => {
+                        for g in form.groups_mut() {
+                            self.rewrite_group_ident(&mut g.name, bind);
+                        }
                         for c in e.form.temporal_counts_mut() {
                             if let Some(g) = &mut c.group {
                                 self.rewrite_group_ident(&mut g.name, bind);
