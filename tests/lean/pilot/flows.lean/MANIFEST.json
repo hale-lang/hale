@@ -5,7 +5,7 @@
   "shape_hash": "ce15a07dfcac1be3",
   "law_digest": "015352715b622cb4",
   "program": "flows.hl",
-  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.42.0", "inputs_digest": "bfdaac5e732793f1"},
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.42.1", "inputs_digest": "bfdaac5e732793f1"},
   "atoms": ["alloc", "env", "publish", "stdio", "syscall", "time"],
   "types": ["Api", "Auth", "Credential", "Flows", "Request", "Ticket", "std::log::Logger"],
   "fields": ["api", "auth", "caller", "id", "log", "model", "name", "next", "prompt", "seen"],

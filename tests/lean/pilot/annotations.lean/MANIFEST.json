@@ -5,7 +5,7 @@
   "shape_hash": "71511b9b8f12a689",
   "law_digest": "edb4631f5c6934d1",
   "program": "annotations.hl",
-  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.42.0", "inputs_digest": "bfdaac5e732793f1"},
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.42.1", "inputs_digest": "bfdaac5e732793f1"},
   "atoms": ["alloc", "money", "publish"],
   "types": ["Annotations", "Archive", "Cmd", "Planner", "Worker"],
   "fields": ["archive", "done", "n", "planner", "seen", "worker"],

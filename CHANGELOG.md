@@ -8,6 +8,27 @@ behavior.
 
 ## Unreleased
 
+## v0.42.1 — a request's body copied twice, not five times (2026-12-11)
+
+A patch release for a memory regression v0.42.0 introduced in
+`http::Rest`'s fallback: a request that reached the fallback handler had
+its body copied five times beyond the receive buffer (the whole request
+as a String, the body sliced out of it, `body_bytes` filled from that and
+then overwritten with the fallback's own slice). The fallback now parses
+the head alone and keeps one slice of the received buffer as
+`body_bytes`, with `body` the String view of it, so one large upload
+grows the process by about two bodies where v0.42.0 grew it by five and
+v0.40.0 by three (downstream handoff, #2391). No semantic change: a
+program sees the same `body` and `body_bytes`.
+
+### Breaking
+
+None.
+
+### Fixed
+
+- `http::Rest`'s fallback copies a large request body twice, not five times: the head alone is parsed, `body_bytes` is one slice of the received buffer and `body` the String view of it. One 8 MiB upload grew the process's peak by 5.2 bodies in v0.42.0 and grows it by 2.2 now (downstream handoff, #2391).
+
 ## v0.42.0 — claims as theorems end to end, and a request's body as bytes (2026-12-11)
 
 The release that finishes RFC #2332: a claim's verdict is now a theorem
