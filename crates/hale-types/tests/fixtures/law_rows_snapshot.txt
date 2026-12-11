@@ -193,6 +193,8 @@ crates/hale-types/tests/claims_phases.rs#1	gate	only edges a_side -> b_side {  }
 crates/hale-types/tests/claims_phases.rs#2	gate	only edges a_side -> b_side {  }	Holds	None
 crates/hale-types/tests/claims_phases.rs#6	sw	count publishers(topic Tasks) == 1	Violated	None
 crates/hale-types/tests/claims_phases.rs#8	gated	forbid reaches(a_side, b_side) avoiding gate	Holds	None
+crates/hale-types/tests/claims_typed_receivers.rs#1	e_holds_no_secret	forbid reaches(e, effects(secret_use))	Holds	None
+crates/hale-types/tests/claims_typed_receivers.rs#2	d_touches_nothing	forbid reaches(d, effects(touching))	Violated	None
 crates/hale-types/tests/constitutions.rs#1	tenant_iso	forbid reaches(billing, research)	Invalid	Some("Core")
 crates/hale-types/tests/constitutions.rs#10	rule	count publishers(topic Settled) == 1	Invalid	Some("A")
 crates/hale-types/tests/constitutions.rs#12	r	count publishers(topic Settled) == 1	Invalid	Some("Core")
