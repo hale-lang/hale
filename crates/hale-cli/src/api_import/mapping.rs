@@ -311,7 +311,16 @@ impl<'d> Mapper<'d> {
             let encloses = schema.get("properties").is_some()
                 || schema.get("required").is_some()
                 || schema.get("additionalProperties").is_some_and(restricts);
-            if let ([one], false) = (all.as_slice(), encloses) {
+            // a single member that is not an object (an integer, a string,
+            // an array) keeps its type whatever the enclosing schema says
+            // about objects: `properties`, `required` and
+            // `additionalProperties` constrain objects only, and every
+            // value of the member's type satisfies them
+            let one_non_object = match all.as_slice() {
+                [one] => self.resolved(one).get("type").and_then(Value::as_str).is_some_and(|t| t != "object"),
+                _ => false,
+            };
+            if let ([one], true) = (all.as_slice(), !encloses || one_non_object) {
                 return self.ty(one, hint);
             }
             return self.all_of(all, encloses.then_some(schema), hint);
