@@ -121,6 +121,9 @@ pub struct Entities {
     pub surfaces: Vec<crate::surface::Surface>,
     /// GH #1417: every surface's rows, by surface and member.
     pub surface_rows: Vec<crate::surface::SurfaceRow>,
+    /// F.69 (LN4): the principals, sorted by name: every declared one and
+    /// the program's own (`implicit`).
+    pub principals: Vec<crate::entity::Principal>,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -198,6 +201,21 @@ pub struct Relations {
     /// F.69 (GH #2226): the explicit data dependences within each owner,
     /// sorted by (owner, to, from); both ends are nodes of the owner.
     pub flow_edges: Vec<FlowEdge>,
+    /// F.69 (LN4; F.41's second phase): one row per statically exact
+    /// instance, the principal it runs under — its declaration's
+    /// `@runs_under`, or its parent instance's, the program's for a root.
+    /// Sorted by instance; complete: every instance has exactly one.
+    pub runs_under: Vec<crate::relation::RunsUnder>,
+    /// F.69 (LN4; F.41's second phase): every step the program can take,
+    /// the transition each is — what triggers it (a locus's birth, its
+    /// `run`, a delivery to a subscription's handler, its teardown, a
+    /// lifecycle hook, a failure handler, a surface row, `fn main`, a
+    /// message from outside on a bound topic) and what it does: the
+    /// subjects it publishes and how many times, the loci it builds, the
+    /// fields of its locus it writes. Sorted by (locus, trigger). Complete:
+    /// a step whose outputs the walk cannot see in full is a row whose
+    /// `unknown` says why, never a hole and never left out.
+    pub transitions: Vec<crate::relation::Transition>,
 }
 
 /// The Change-3 bridge, quarantined in one named structure: the
@@ -2217,6 +2235,56 @@ impl ApplicationModel {
             if !ends_ok || !from_ok {
                 return Err(ModelError::DanglingId { table: "flow_edges", index: i });
             }
+        }
+        // F.69 (LN4): the principals, one per name, exactly one the
+        // program's own; each holds rows of the table, sorted.
+        check_sorted_keys("principals", e.principals.iter().map(|p| p.name.clone()))?;
+        if e.principals.iter().filter(|p| p.implicit).count() != usize::from(!e.principals.is_empty()) {
+            return Err(ModelError::DanglingId { table: "principals", index: 0 });
+        }
+        for (i, p) in e.principals.iter().enumerate() {
+            let holds_ok = p.holds.windows(2).all(|w| w[0] < w[1])
+                && p.holds.iter().all(|h| h.index() < e.principals.len() && h.index() != i);
+            if !holds_ok {
+                return Err(ModelError::DanglingId { table: "principals", index: i });
+            }
+            prov("principals", i, p.provenance)?;
+        }
+        // Every exact instance runs under exactly one principal.
+        check_sorted_keys("runs_under", r.runs_under.iter().map(|x| x.instance))?;
+        if !e.principals.is_empty() && r.runs_under.len() != e.locus_instances.len() {
+            return Err(ModelError::DanglingId { table: "runs_under", index: r.runs_under.len() });
+        }
+        for (i, x) in r.runs_under.iter().enumerate() {
+            if x.instance.index() >= e.locus_instances.len() || x.principal.index() >= e.principals.len() {
+                return Err(ModelError::DanglingId { table: "runs_under", index: i });
+            }
+            prov("runs_under", i, x.provenance)?;
+        }
+        // A transition's ids are rows of this model; a delivery names a
+        // subscription the model states; its outputs and spawns are
+        // sorted sets with `lo <= hi`.
+        check_sorted_keys("transitions", r.transitions.iter().map(|x| (x.locus, x.trigger.clone())))?;
+        for (i, x) in r.transitions.iter().enumerate() {
+            let fn_ok = |f: &FunctionId| f.index() < e.functions.len();
+            let locus_ok = x.locus.is_none_or(|l| l.index() < e.loci.len());
+            let trigger_ok = match &x.trigger {
+                crate::relation::Trigger::Deliver { subject, handler, site } => r
+                    .subscribes
+                    .iter()
+                    .any(|s| s.subject == *subject && s.handler == *handler && s.site == *site),
+                crate::relation::Trigger::Failure { handler } | crate::relation::Trigger::Serve { handler } => fn_ok(handler),
+                crate::relation::Trigger::Ingress { subject } => subject.index() < e.subjects.len(),
+                _ => true,
+            };
+            let outputs_ok = x.outputs.windows(2).all(|w| w[0].subject < w[1].subject)
+                && x.outputs.iter().all(|o| o.subject.index() < e.subjects.len() && o.hi.is_none_or(|h| o.lo <= h));
+            let spawns_ok = x.spawns.windows(2).all(|w| w[0] < w[1]) && x.spawns.iter().all(|sp| sp.index() < e.loci.len());
+            let writes_ok = x.writes.windows(2).all(|w| w[0] < w[1]);
+            if !locus_ok || !trigger_ok || !x.functions.iter().all(fn_ok) || !outputs_ok || !spawns_ok || !writes_ok {
+                return Err(ModelError::DanglingId { table: "transitions", index: i });
+            }
+            prov("transitions", i, x.provenance)?;
         }
         check_sorted_keys(
             "group_exclusions",

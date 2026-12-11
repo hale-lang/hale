@@ -358,6 +358,7 @@ impl<'p> UseScopes<'p, '_> {
                 | TopDecl::RingLayout(_)
                 | TopDecl::Target(_)
                 | TopDecl::Role(_)
+                | TopDecl::Principal(_)
                 | TopDecl::Claims(_)
                 | TopDecl::Constitution(_)
                 | TopDecl::Unit(_)

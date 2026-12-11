@@ -901,6 +901,9 @@ fn register_top_decls(
                 // resolves group members against the merged bundle
                 // itself, where imported decls are visible.
             }
+            TopDecl::Principal(_) => {
+                // F.69 (LN4): named only by `holds` and `@runs_under`.
+            }
             TopDecl::Role(_) => {
                 // GH #1109: authorization vocabulary, named only by
                 // `requires` and `includes`; never a value or a

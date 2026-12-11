@@ -241,7 +241,7 @@ below).
 
 ## Sorts — the entity tables
 
-`Entities` holds seventeen tables. A row's **id is its index** in its
+`Entities` holds eighteen tables. A row's **id is its index** in its
 own table, wrapped in a newtype (`FunctionId`, `SubjectId`, …) —
 not a field stored on the row.
 
@@ -280,6 +280,7 @@ digest.
 | `declarations` | the declaration universe, for coverage laws |
 | `surfaces` | an `api` block, or a seed's default surface its `@rpc` handlers feed, with its contract digest (`spec/api.md`, GH #1417) |
 | `surface_rows` | one row of a surface: the member as a caller names it, the handler's function, the request, response and error types (each its spelling, contract shape and hash), whether a failure is the server error, the pools the handler's locus runs on and the required roles as written |
+| `principals` | a principal (F.69, LN4; F.41): a declared `principal`, or the program's own, `program` (`implicit`), which owns every root and holds every declared one; each with every principal it holds, transitively. Sorted by name; a program that declares none and has no instance has no row |
 
 The surface family has one law of its own beside canonical order (by
 surface name; rows by surface, then member): a surface's digest is the
@@ -465,7 +466,7 @@ Three identity contracts hold the projection, each separately:
 
 ## Relations
 
-`Relations` holds nineteen tables. The invariant that matters is
+`Relations` holds twenty-five tables. The invariant that matters is
 **grain**.
 
 Call and publish rows are **site-grained**: they carry an authored
@@ -506,6 +507,8 @@ See below.
 | `flow_nodes` | **value**: one row per value of a declaration's data-dependence graph (F.69, GH #2226), owned as a listener is: a parameter, `self`, the return, a call's argument, receiver and value (by the owner's call ordinal), a field read (with the receiver's type and the field), a literal or another value the body obtains (a failure payload, a name or a default the walk did not resolve), and a `Store` — a place the walk does not follow a value out of (a field of the locus, a write through a parameter, a standard-library method that may keep its arguments in a receiver that is no local, a bus hop's payload, an `or raise`'s or a violation's payload, a param of a locus literal or its default), with what it is. Each value but the return and a store carries its type: the named types it holds (its own, a generic's arguments, a record's or an enum's field types, transitively; a locus, a handle on its state, holds itself alone), or `Untyped` with where. Complete by construction: an untyped value is a row, never a hole |
 | `flow_calls` | **site**: one row per call site of those graphs and callee — a function of the program (an interface call is a row per method of a locus the checker admits as conforming to the receiver's interface, at one ordinal), `Outside` by its public path (a standard-library or builtin function or member, a constructor), or `Unknown` with why (a function value, a method on an untyped receiver). A callee the walk cannot follow is a row, never a hole |
 | `flow_edges` | **dependence**: `from → to` within one owner, one row per explicit data dependence — an assignment or a binding (a local is every value written to it, flow-insensitively), a field read of a dependent receiver, an operator's operands, a literal's fields and the record defaults it leaves, an argument or a receiver into an `Outside` or `Unknown` call's value, a parameter's default into the parameter, an `or` handler's `err`. A call of the program is no edge: its arguments are the callee's parameters, and its value the callee's return through the callee's summary. Control dependence is none |
+| `runs_under` | **instance**: one row per statically exact instance (F.69, LN4; F.41's second phase), the principal it runs under — its declaration's `@runs_under(P)` (`declared`), else its parent instance's down `owns`, the program's at a root. Complete: every instance has exactly one row. The rule that a locus runs under a principal its owner holds is the check's (`spec/verification.md` § Structural & design rules) |
+| `transitions` | **step**: one row per step the program can take (F.69, LN4; F.41's second phase), keyed by (locus, trigger): `fn main`; an instance's params settling (the calls its defaults make), its birth (`birth`), its `run`, its teardown (`drain`, then `dissolve`), its `accept` or `release`; a delivery of a subscription to its handler; a failure handler; a surface row's handler called from outside; a message from outside on a bound topic. Each with its output set: the subjects it publishes and how many times on a completed run (`lo..=hi`, `hi` unbounded through a loop or a recursion; `lo` the step's own definite sends), the loci it builds outside the static tower, and the fields of its locus it writes. Complete: a step that reaches a call or a publish a hole hides is a row whose `unknown` says why, never a hole. The transition system `Sys` is read off these rows (`spec/verification.md` § The transition system) |
 | `costs` | **mixed**; per-call `alloc` / `block` / `frame_bytes` |
 
 `costs` needs care, because its two grains have different

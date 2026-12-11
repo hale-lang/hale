@@ -274,6 +274,9 @@ const PLACEMENT: &str = "crates/hale-types/src/placement.rs";
 const ARRANGEMENT: &str = "crates/hale-types/src/arrangement.rs";
 const LOWERING_LAWS: &str = "crates/hale-types/src/lowering_laws.rs";
 const ROLES: &str = "crates/hale-types/src/roles.rs";
+const PRINCIPALS: &str = "crates/hale-types/src/principals.rs";
+const TRANSITIONS: &str = "crates/hale-types/src/transitions.rs";
+const SYS: &str = "crates/hale-types/src/sys.rs";
 const SURFACES: &str = "crates/hale-types/src/surfaces.rs";
 const RPC_EXPAND: &str = "crates/hale-types/src/rpc_expand.rs";
 const SURFACE_DOC: &str = "crates/hale-types/src/surface_doc.rs";
@@ -1361,35 +1364,49 @@ pub const FAMILIES: &[Family] = &[
     Family {
         name: "runs_under",
         layer: Layer::Locus,
-        state: State::Reserved,
+        state: State::Canonical,
         kind: Kind::Derivation,
-        answers: "On whose authority a locus runs: the relation `runs_under(locus, principal)`, with principals declared by the program.",
-        inputs: &["principal declarations (a later dialect)", "ownership (an undeclared locus inherits its owner's principal)"],
-        producer: None,
+        answers: "On whose authority a locus runs: the relation `runs_under(instance, principal)` over the principals the program declares (`principal P [holds Q, …];`) and the program's own, `program`.",
+        inputs: &["principal declarations (`principal P holds Q;`, `TopDecl::Principal`) and `@runs_under(P)` on a locus", "ownership (an undeclared locus inherits its owner's principal: the ownership graph's resolved owners for the rule, the model's `owns` tree for the rows)"],
+        producer: Some(site(PRINCIPALS, "principal_rows")),
         legacy: &[],
-        consumers: &[consumer("claims (`only reaches(effects(secret(..))) via { runs_under(P) }`)"), consumer("placement (policy projections per principal)"), consumer("dna (positions instantiate principals)")],
-        invariants: &["static, like ownership; a locus cannot run under a principal its owner does not hold", "the column is reserved so the tower's table never changes twice"],
-        missing: Missing::NotApplicable,
-        tests: &[],
-        spec: &["RFC #1212, the authority comment"],
-        owned: &[],
+        consumers: &[
+            consumer_at("check (the four principal rules, a law over the rows and the ownership graph)", CHECK, "principal_laws"),
+            consumer_at("model (the principals, each with what it holds, and one `runs_under` row per statically exact instance, down the `owns` tree)", MODEL_BUILDER, "principal_rows"),
+        ],
+        invariants: &[
+            "static, like ownership; a locus cannot run under a principal its owner does not hold: every principal an owner runs under holds the one the locus names, `holds` being transitive and the program's own principal holding every declared one",
+            "names are never mangled: one program, one vocabulary, a principal declared once across its seeds",
+            "complete: every statically exact instance has exactly one row, its declaration's `@runs_under` or its parent instance's, the program's at a root; a program that declares no principal runs every instance under its own",
+        ],
+        missing: Missing::Error,
+        tests: &["crates/hale-types/tests/transition_system.rs"],
+        spec: &["spec/verification.md § The transition system", "spec/model.md § Relations", "spec/decisions.md F.41"],
+        owned: &[site(PRINCIPALS, "principal_rows"), site(PRINCIPALS, "principal_laws")],
         seams: &[],
     },
     Family {
         name: "transitions",
         layer: Layer::Locus,
-        state: State::Reserved,
+        state: State::Canonical,
         kind: Kind::Derivation,
-        answers: "For an evented locus: the transition each handler is, input event to output set (F.41, after phase 2).",
-        inputs: &["@evented declarations", "handler signatures"],
-        producer: None,
+        answers: "The transition each step of a program is (F.41's second phase): what triggers it (a birth, a `run`, a delivery to a subscription's handler, a teardown, `accept`/`release`, a failure handler, a surface row, `fn main`, a message from outside on a bound topic) and its output set: the subjects it publishes with how many times (`lo..=hi`), the loci it builds outside the static tower, the fields of its locus it writes; and the transition system `Sys` those rows, the subscriptions and the instances define.",
+        inputs: &["the model's calls, publishes, subscribes, builds, member_of, phase_of, binds, surface rows and holes", "the bodies' definite sends and writes to `self` (`transitions::body_facts`)"],
+        producer: Some(site(TRANSITIONS, "derive")),
         legacy: &[],
-        consumers: &[consumer("bus_graph (exact cycles)"), consumer("effects (rate bounds)"), consumer("lifecycle_order (finite products)"), consumer("replay")],
-        invariants: &["at most one output per delivery, as a type; fan-out as self-events"],
-        missing: Missing::NotApplicable,
-        tests: &[],
-        spec: &["RFC #1212 §6 (F.41 sketch)"],
-        owned: &[],
+        consumers: &[
+            consumer_at("model (the `transitions` rows, after the relations they read)", MODEL_BUILDER, "transitions::derive"),
+            consumer_at("the transition system (counters, guards and effect bounds per step)", SYS, "derive"),
+        ],
+        invariants: &[
+            "one row per step, sorted by (locus, trigger); a delivery names a subscription the model states",
+            "complete: a step that reaches a function a hole hides calls or publishes of (a computed subject, an indirect call, an `on_failure` body) is a row whose `unknown` says why, never a hole and never left out; the system reads it as moving every `published`, `pending` and `spawned` counter by any amount",
+            "`hi` is an upper bound on every completed run (a send in a loop, a call in a loop or through a recursion is unbounded; one interface call's conformers are alternatives); `lo` counts only the step's own definite sends",
+        ],
+        missing: Missing::Error,
+        tests: &["crates/hale-types/tests/transition_system.rs"],
+        spec: &["spec/verification.md § The transition system", "spec/model.md § Relations", "spec/decisions.md F.41"],
+        owned: &[site(TRANSITIONS, "derive"), site(TRANSITIONS, "body_facts"), site(SYS, "derive")],
         seams: &[],
     },
     // ---------------------------------------------------------- Effects
@@ -1894,7 +1911,7 @@ pub const FAMILIES: &[Family] = &[
             consumer("codegen (emission reads the order, spine by spine, through `LifecyclePlan::spine`)"),
             consumer_at("codegen (the restart and the resume: __restart_<L>, __resume_<L>)", CG_RESTART, "define_restart_fns"),
             consumer("closures (the event alphabet)"),
-            consumer("transitions (reserved)"),
+            consumer("transitions (the per-instance order its steps' guards state: a birth before the `run`, the deliveries and the teardown it enables)"),
             consumer("deployment (reserved)"),
         ],
         invariants: &[
@@ -2721,6 +2738,46 @@ pub const RULES: &[Rule] = &[
         gist: "a role reachable from its own `includes` chain (error, at the role's name)",
         family: "role_rows",
         evaluator: Some(site(ROLES, "role_cycle")),
+        state: State::Canonical,
+    },
+    Rule {
+        id: "verification/structural/principal-declared-once",
+        title: "Principal declared once",
+        // The principal rows' declarations, in walk order.
+        reads: Reads::Rows(&["runs_under"]),
+        gist: "a `principal` declared twice, or one named `program`, the program's own (error, at the second, the witness the first)",
+        family: "runs_under",
+        evaluator: Some(site(PRINCIPALS, "principal_laws")),
+        state: State::Canonical,
+    },
+    Rule {
+        id: "verification/structural/principal-declared",
+        title: "Declared principal",
+        // The principal rows' declarations, their `holds` and the loci's `@runs_under`.
+        reads: Reads::Rows(&["runs_under"]),
+        gist: "a principal a `holds` or a `@runs_under` names that nothing declares (error, at the name)",
+        family: "runs_under",
+        evaluator: Some(site(PRINCIPALS, "undeclared")),
+        state: State::Canonical,
+    },
+    Rule {
+        id: "verification/structural/principal-holds-acyclic",
+        title: "Acyclic principal holds",
+        // The principal rows' declarations and their `holds`.
+        reads: Reads::Rows(&["runs_under"]),
+        gist: "a principal reachable from its own `holds` chain (error, at the principal's name)",
+        family: "runs_under",
+        evaluator: Some(site(PRINCIPALS, "principal_laws")),
+        state: State::Canonical,
+    },
+    Rule {
+        id: "verification/structural/runs-under-held",
+        title: "Runs under a held principal",
+        // The loci's `@runs_under`, the ownership graph's resolved owners and what each principal holds.
+        reads: Reads::Rows(&["runs_under", "ownership"]),
+        gist: "a locus whose `@runs_under` names a principal an owner's principal does not hold (error, at the principal's name)",
+        family: "runs_under",
+        evaluator: Some(site(PRINCIPALS, "principal_laws")),
         state: State::Canonical,
     },
     Rule {

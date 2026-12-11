@@ -8280,6 +8280,103 @@ row	~	Parent	main	default
 row	~.c	Child	main	inherited
 row	~.s	Spare	main	inherited
 
+== crates/hale-types/tests/transition_system.rs#9b7a2c35
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.client	Client	main	default
+row	App@literal1.server	Server	main	default
+
+== crates/hale-types/tests/transition_system.rs#a1f1ac9e
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.p	Pump	main	default
+row	App@literal1.s	Sink	main	default
+
+== crates/hale-types/tests/transition_system.rs#3f802b69
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.w	Worker	main	default
+
+== crates/hale-types/tests/transition_system.rs#b0f295aa
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.b	Boss	main	default
+dynamic	Task	on main	in the seed
+
+== crates/hale-types/tests/transition_system.rs#b492e953
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.x	Leaf	main	default
+row	App@literal1.y	Leaf	main	default
+-- App@literal1.m	Mid
+row	~	Mid	main	default
+row	~.a	Leaf	main	inherited
+row	~.b	Leaf	main	inherited
+
+== crates/hale-types/tests/transition_system.rs#fbe75301
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.plain	Plain	main	default
+-- App@literal1.review	Review
+row	~	Review	main	default
+row	~.audit	Audit	main	inherited
+
+== crates/hale-types/tests/transition_system.rs#32224135
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.a	Leaf	main	default
+row	App@literal1.m	Middle	main	default
+row	App@literal1.z	Leaf	main	default
+
+== crates/hale-types/tests/transition_system.rs#da84d275
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.p	Pinger	main	default
+row	App@literal1.s	Sink	main	default
+
+== crates/hale-types/tests/transition_system.rs#e99c8473
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.reader	Reader	main	default
+row	App@literal1.sender	Pinger	main	default
+
+== crates/hale-types/tests/transition_system.rs#cb4765c4
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.doer	Doer	main	default
+row	App@literal1.reader	Reader	main	default
+dynamic	Pinger	on main	in the seed
+
+== crates/hale-types/tests/transition_system.rs#c64b4d94
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.r	Reader	main	default
+row	App@literal1.w	Worker	main	default
+
+== crates/hale-types/tests/transition_system.rs#6eb388ec
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.maker	Maker	main	default
+row	App@literal1.reader	Reader	main	default
+dynamic	Kid	on main	in the seed
+
+== crates/hale-types/tests/transition_system.rs#9ba18f48
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.reader	Reader	main	default
+
+== crates/hale-types/tests/transition_system.rs#74a92881
+root	App
+row	App@literal1	App	main	default
+row	App@literal2	App	main	default
+row	App@literal1.child	Child	main	default
+row	App@literal2.child	Child	main	default
+
+== crates/hale-types/tests/transition_system.rs#9dde3935
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.reader	Reader	main	default
+
 == crates/hale-types/tests/type_alias.rs#7daa64c9
 row	Holder@main1	Holder	main	default
 

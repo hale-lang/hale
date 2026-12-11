@@ -783,3 +783,97 @@ mod bind_tests {
         assert_eq!(bind_host(":9000"), "127.0.0.1");
     }
 }
+
+/// `runs_under(instance, principal)` (F.69, LN4; F.41's second phase).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RunsUnder {
+    /// The statically exact instance.
+    pub instance: LocusInstanceId,
+    /// The principal it runs under.
+    pub principal: crate::ids::PrincipalId,
+    /// Its declaration names the principal (`@runs_under(P)`); otherwise
+    /// it is inherited down the `owns` tree.
+    pub declared: bool,
+    /// The annotation, or the instance's birth when inherited.
+    pub provenance: ProvenanceId,
+}
+
+/// What triggers a step of the transition system (F.69, LN4).
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Trigger {
+    /// `fn main`'s body, once.
+    Main,
+    /// The evaluation of an instance's params' defaults — the calls they
+    /// make — while its fields are built, before a later field exists and
+    /// before its `birth`; once per instance.
+    Settle,
+    /// An instance's birth: its `birth` hook runs, its fields built.
+    /// Exact instances are born once each; a locus a step builds
+    /// (`Transition::spawns`) once per build.
+    Birth,
+    /// An instance's `run`, once per birth.
+    Run,
+    /// A delivery from the subscription `(subject, handler, site)` to an
+    /// instance of the handler's locus: the handler runs to completion.
+    Deliver { subject: SubjectId, handler: FunctionId, site: u32 },
+    /// An instance's teardown: its `drain` and `dissolve` hooks, once per
+    /// birth.
+    Teardown,
+    /// A lifecycle hook the owner runs for a child it accepts or releases
+    /// (`accept`, `release`), any number of times.
+    Hook { phase: String },
+    /// An `on_failure` handler, any number of times.
+    Failure { handler: FunctionId },
+    /// A surface row's handler, called from outside, any number of times.
+    Serve { handler: FunctionId },
+    /// A message arriving from outside on a topic bound to a transport,
+    /// any number of times.
+    Ingress { subject: SubjectId },
+}
+
+/// How many times a step publishes one subject (F.69, LN4): at least `lo`
+/// and at most `hi` (`None`: no bound — a send in a loop, through
+/// recursion or a call in a loop).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TransitionOutput {
+    /// The subject sent to.
+    pub subject: SubjectId,
+    /// The sends every completed run makes: the step's own definite ones.
+    pub lo: u32,
+    /// The sends a run makes at most; `None` for no bound.
+    pub hi: Option<u32>,
+}
+
+/// `transitions(locus, trigger)` (F.69, LN4; F.41's second phase): the
+/// transition one step is — input event to output set.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Transition {
+    /// The locus whose instance takes the step; `None` for `fn main` and
+    /// an ingress.
+    pub locus: Option<LocusDeclId>,
+    /// What triggers the step.
+    pub trigger: Trigger,
+    /// The functions the step runs first, in order (a birth's `birth`
+    /// hook, a teardown's `drain` then `dissolve`, a delivery's handler);
+    /// empty for a step that runs no code of the program (a locus with
+    /// no `birth` hook still settles its params).
+    pub functions: Vec<FunctionId>,
+    /// What it publishes, sorted by subject; a subject it never
+    /// publishes has no row.
+    pub outputs: Vec<TransitionOutput>,
+    /// The loci it builds outside the static tower (a locus literal in
+    /// a body it runs), sorted: each any number of times.
+    pub spawns: Vec<LocusDeclId>,
+    /// The fields of its locus it writes (`self.f = …`, in its functions
+    /// and the methods of its locus they call), sorted: state the
+    /// transition system abstracts away.
+    pub writes: Vec<String>,
+    /// Why the outputs are not the whole truth, when they are not: a call
+    /// or a publish the walk cannot see through (a computed subject, an
+    /// indirect call, an unanalyzed body), named with where. A step with
+    /// an unknown output may publish anything.
+    pub unknown: Option<String>,
+    /// The declaration that triggers it: the hook, the handler, the
+    /// subscription, the binding.
+    pub provenance: ProvenanceId,
+}

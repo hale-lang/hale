@@ -451,3 +451,20 @@ pub struct Binding {
     /// The binding declaration.
     pub provenance: ProvenanceId,
 }
+
+/// A principal (F.69, LN4; F.41's second phase): on whose authority a
+/// locus runs. A declared one (`principal reviewer holds auditor;`) or the
+/// program's own, `program`, which owns every root and holds every
+/// declared principal.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Principal {
+    /// The name as declared; never mangled.
+    pub name: String,
+    /// Every principal it holds, transitively, itself excluded: sorted,
+    /// distinct, each a row of the table.
+    pub holds: Vec<crate::ids::PrincipalId>,
+    /// The program's own principal, which no declaration states.
+    pub implicit: bool,
+    /// The declaration, or a synthetic record for the implicit one.
+    pub provenance: ProvenanceId,
+}

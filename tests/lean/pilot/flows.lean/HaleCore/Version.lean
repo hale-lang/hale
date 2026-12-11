@@ -47,7 +47,11 @@ input, function input, return or call value it is; `fedges`, the explicit
 dependences; `fcalls`, each call site's callees (a function, a
 standard-library path, or unknown); `Claim` gains `forbidFlows`, whose
 certificate `flows` is a summary relation with a closed set for each input
-it leaves out and the values the sources reach up and down. -/
-def packageSchema : Nat := 7
+it leaves out and the values the sources reach up and down.
+Schema 8 (LN4, F.41's second phase): `HaleCore.Sys` — the transition
+system, its counters, linear atoms, steps (guard, effect bounds, teardown)
+and `Sys.Reach`; `Model` gains `sys`, stated for a package with a temporal
+law and empty otherwise. -/
+def packageSchema : Nat := 8
 
 end HaleCore

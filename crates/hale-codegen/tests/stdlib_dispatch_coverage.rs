@@ -630,6 +630,7 @@ impl CallWalk {
             | TopDecl::RingLayout(_)
             | TopDecl::Target(_)
             | TopDecl::Role(_)
+            | TopDecl::Principal(_)
             | TopDecl::Claims(_)
             | TopDecl::Constitution(_) => {}
         }

@@ -249,13 +249,13 @@ pub use claim_ir::{
 };
 pub use entity::{
     Binding, BindingRole, DeclKind, Declaration, EffectClassDecl, EffectClassDefinition, Function, FunctionKind, Group, InterfaceDecl,
-    LocusDecl, LocusInstance, LocusParam, PayloadContract, Phase, Seed, Subject, ThreadDomain, Topic,
+    LocusDecl, LocusInstance, LocusParam, PayloadContract, Phase, Principal, Seed, Subject, ThreadDomain, Topic,
     TransportKind, TypeDecl,
 };
 pub use hole::{allowed_hole_families, hole_site_shaped, Hole, HoleKind, RelationSet};
 pub use ids::{
     BindingId, DeclarationId, EffectClassId, EntityRef, FunctionId, GroupId, InterfaceDeclId, LocusDeclId,
-    LocusInstanceId, PayloadContractId, PhaseId, ProvenanceId, SeedId, SourceId, SubjectId,
+    LocusInstanceId, PayloadContractId, PhaseId, PrincipalId, ProvenanceId, SeedId, SourceId, SubjectId,
     SurfaceId, ThreadDomainId, TopicId, TypeDeclId,
 };
 pub use keys::{
@@ -269,4 +269,5 @@ pub use relation::{CostDimension, CostSite,
     GroupSelector, ListenAddress, Listens, MemberOf, Owns, PhaseOf, PlacedIn, Publish, Realizes, SelectorForm, Subscribe,
     bind_host, is_loopback_host,
     Supervises, SupervisedRef, SupervisionPolicy, TopicBinding,
+    RunsUnder, Transition, TransitionOutput, Trigger,
 };

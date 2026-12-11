@@ -43,6 +43,7 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
     ("lean-toolchain", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/lean-toolchain"))),
     ("HaleCore.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore.lean"))),
     ("HaleCore/Version.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Version.lean"))),
+    ("HaleCore/Sys.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Sys.lean"))),
     ("HaleCore/Model.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Model.lean"))),
     ("HaleCore/Claim.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Claim.lean"))),
     ("HaleCore/Check.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Check.lean"))),
@@ -65,7 +66,9 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// tables, and the `forbidBuilds` claim. Schema 7 (LN3, GH #2226): the
 /// `fnodes`, `fedges` and `fcalls` tables (stated when a `forbid flows` law
 /// reads them) and the `forbidFlows` claim with its `flows` certificate.
-pub(crate) const PACKAGE_SCHEMA: u32 = 7;
+/// Schema 8 (LN4, F.41's second phase): `HaleCore.Sys`, the transition
+/// system, and `Model.sys` (stated for a package with a temporal law).
+pub(crate) const PACKAGE_SCHEMA: u32 = 8;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {

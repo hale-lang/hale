@@ -183,5 +183,44 @@ module (but as a `forbid flows` law's sinks, stated by the module's
 path), a flow law of an imported main's world, a key filter that is not an integer, an `effects(…)`
 destination whose walk enters a stdlib body or a locus build — is
 listed in `MANIFEST.json` under `not_emitted` with its reason, and is
-never a theorem the kernel did not check. The extended vocabulary and
-the temporal tier follow the RFC's phases.
+never a theorem the kernel did not check. The claim forms of the
+temporal tier, which read the transition system below, follow.
+
+## The transition system
+
+The temporal tier (RFC #2332, LN4) reads a program as a transition
+system. Every step the runtime can take is a row of the model's
+`transitions`: a locus's birth, its `run`, a delivery to a handler, its
+teardown, a failure handler, a call from outside, `fn main`, a message
+arriving on a bound topic. Each row says what the step publishes and how
+many times — at least the sends its own body makes before anything could
+leave it, at most what every call it reaches could add (unbounded through
+a loop or a recursion) — and what it builds and writes. A step the
+compiler cannot see through, such as an `on_failure` body, says so and
+is read as able to publish anything.
+
+From those rows the compiler builds `Sys`: counters for every subject
+(`published`), every subscription (`pending`, `delivered`), every locus
+(`born`, `ran`, `ended`, `spawned`) and every send a step has begun and
+not yet made (`owed`), and for every step a guard — a delivery needs a
+pending message and a live instance — and how far it moves each counter.
+Each send is a step of its own, so another thread's work can fall
+between a handler's sends, as it can in the program. Payloads, keys, the order of a queue and the values
+of locus state are abstracted away. HaleCore defines the same system
+(`HaleCore.Sys`) so that a temporal claim's certificate can be checked
+against it.
+
+A program can also say on whose authority each locus runs:
+
+```hale
+principal operator holds reviewer;
+principal reviewer;
+
+@runs_under(reviewer)
+locus Review { params { n: Int = 0; } }
+```
+
+A locus without `@runs_under` runs under its owner's principal, and the
+main locus under the program's own. The check refuses a locus that runs
+under a principal its owner does not hold, so authority only narrows down
+the ownership tree. The model states one `runs_under` row per instance.

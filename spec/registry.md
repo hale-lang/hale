@@ -34,8 +34,8 @@ The families, their legacy producers, the spec rules and the frozen Debug-string
 | `role_rows` | Layer 3 | Canonical | derivation | `role_rows` | 0 | The role vocabulary: every `role` declaration of the bundle, with its `includes`, which a surface row's `requires` and a hub binding's `requires:` name. |
 | `surface` | Layer 3 | Canonical | derivation | `surface_rows` | 0 | The program's API as rows (GH #1417): one surface row per `rpc` line of an `api` block or `@rpc` handler (the surface, the member `Locus::fn`, or the name of a signature row, which an imported surface's rows are and which names a shape and no handler, the request, response and error types with their contract shape hashes, whether a failure is the server error, the pools the handler's locus runs on, the required roles, the route `http::Rest` serves the row at, which the digest covers), each surface's contract digest, each serve site's exposure (its surface, transport instance, `as:` name, sources and receivers), and each hub binding's stream row; R1 produces the rows and digests and names the serve sites and hub bindings for the description, R2 checks and serves the sites, R5 the hubs, and the family replaces `api_surface` at R4. |
 | `sealability` | Layer 3 | Canonical | law | `record_param_access` | 0 | Which loci confine their state (`@sealed`), and which could. |
-| `runs_under` | Layer 3 | Reserved | derivation | — | 0 | On whose authority a locus runs: the relation `runs_under(locus, principal)`, with principals declared by the program. |
-| `transitions` | Layer 3 | Reserved | derivation | — | 0 | For an evented locus: the transition each handler is, input event to output set (F.41, after phase 2). |
+| `runs_under` | Layer 3 | Canonical | derivation | `principal_rows` | 0 | On whose authority a locus runs: the relation `runs_under(instance, principal)` over the principals the program declares (`principal P [holds Q, …];`) and the program's own, `program`. |
+| `transitions` | Layer 3 | Canonical | derivation | `derive` | 0 | The transition each step of a program is (F.41's second phase): what triggers it (a birth, a `run`, a delivery to a subscription's handler, a teardown, `accept`/`release`, a failure handler, a surface row, `fn main`, a message from outside on a bound topic) and its output set: the subjects it publishes with how many times (`lo..=hi`), the loci it builds outside the static tower, the fields of its locus it writes; and the transition system `Sys` those rows, the subscriptions and the instances define. |
 | `effects` | Layer 4 | Canonical | derivation | `derive_effect_rows` | 0 | Which effect classes each fn and locus reaches (the callgraph fixpoint), the declared classes and their `causes:`/`depends:` DAG, and the certificate relating the two. |
 | `blocking` | Layer 4 | Canonical | derivation | `blocking_path_match` | 0 | Which fns block (a cooperative worker would be held), and whether the program places anything off the main thread. |
 | `owned_views` | Layer 4 | Canonical | derivation | `derive` | 0 | Which bindings, operands and arguments of a field's String, Bytes or compound value a later write may replace while they are live, so lowering binds or passes an owned copy of exactly those and leaves every other one the field's own pointer; and, for a value read from a form's cell that reads in place, which write into it copies the part it writes first (copy on write) and which stays in the cell, uncopied, as a get-modify-set no one can observe; and, for a local bound from any place (a field, an element, a local, a parameter, a payload, a `for` element), which write into it copies the whole value first, which binding is owned because a callee may write through it or its source is written while it is live, and which get-modify-store of a self field, or slot set back into a self field's or a local's bounded list, stays in the place uncopied; and which arguments a callee that may write through the parameter they land in is handed that are not fresh, with what their place markers say they may be (the body's parameter, a field of `self`, a place the pass cannot name), so a locus member publishes, for that call, the arena that owns it; and what a bounded `push` or `set` into a list the frame holds stores of its value: the value itself when nothing else names it (fresh; a local no one reaches after the store holding a value only it names, by its copy-on-write flag where it was bound from a place; a slot set back that stays in the list; a part of locals no one reaches after it), else the list's own copy, an allocation-survey site. |
@@ -915,42 +915,53 @@ The families, their legacy producers, the spec rules and the frozen Debug-string
 - `sealed_access_law(` may be referenced from: `crates/hale-types/src/sealed_access.rs` ×1, `crates/hale-types/src/check.rs` ×1
 - `sealability::survey(` may be referenced from: `crates/hale-cli/src/verbs/check/run_impl.rs` ×1
 
-### `runs_under` — Reserved · derivation
+### `runs_under` — Canonical · derivation
 
-**Answers.** On whose authority a locus runs: the relation `runs_under(locus, principal)`, with principals declared by the program.
+**Answers.** On whose authority a locus runs: the relation `runs_under(instance, principal)` over the principals the program declares (`principal P [holds Q, …];`) and the program's own, `program`.
 
-**Inputs.** principal declarations (a later dialect); ownership (an undeclared locus inherits its owner's principal)
+**Inputs.** principal declarations (`principal P holds Q;`, `TopDecl::Principal`) and `@runs_under(P)` on a locus; ownership (an undeclared locus inherits its owner's principal: the ownership graph's resolved owners for the rule, the model's `owns` tree for the rows)
 
-**Producer.** none: reserved, computes nothing.
+**Producer.** `crates/hale-types/src/principals.rs` · `principal_rows`
 
-**Consumers.** claims (`only reaches(effects(secret(..))) via { runs_under(P) }`); placement (policy projections per principal); dna (positions instantiate principals)
+**Also owned.** `crates/hale-types/src/principals.rs` · `principal_rows`; `crates/hale-types/src/principals.rs` · `principal_laws`
 
-**Invariants.**
-
-- static, like ownership; a locus cannot run under a principal its owner does not hold
-- the column is reserved so the tower's table never changes twice
-
-**Missing data.** n/a
-
-**Spec.** RFC #1212, the authority comment
-
-### `transitions` — Reserved · derivation
-
-**Answers.** For an evented locus: the transition each handler is, input event to output set (F.41, after phase 2).
-
-**Inputs.** @evented declarations; handler signatures
-
-**Producer.** none: reserved, computes nothing.
-
-**Consumers.** bus_graph (exact cycles); effects (rate bounds); lifecycle_order (finite products); replay
+**Consumers.** check (the four principal rules, a law over the rows and the ownership graph) (`crates/hale-types/src/check.rs` · `principal_laws`); model (the principals, each with what it holds, and one `runs_under` row per statically exact instance, down the `owns` tree) (`crates/hale-types/src/model_builder.rs` · `principal_rows`)
 
 **Invariants.**
 
-- at most one output per delivery, as a type; fan-out as self-events
+- static, like ownership; a locus cannot run under a principal its owner does not hold: every principal an owner runs under holds the one the locus names, `holds` being transitive and the program's own principal holding every declared one
+- names are never mangled: one program, one vocabulary, a principal declared once across its seeds
+- complete: every statically exact instance has exactly one row, its declaration's `@runs_under` or its parent instance's, the program's at a root; a program that declares no principal runs every instance under its own
 
-**Missing data.** n/a
+**Missing data.** a missing required row is a compiler error
 
-**Spec.** RFC #1212 §6 (F.41 sketch)
+**Focused tests.** crates/hale-types/tests/transition_system.rs
+
+**Spec.** spec/verification.md § The transition system; spec/model.md § Relations; spec/decisions.md F.41
+
+### `transitions` — Canonical · derivation
+
+**Answers.** The transition each step of a program is (F.41's second phase): what triggers it (a birth, a `run`, a delivery to a subscription's handler, a teardown, `accept`/`release`, a failure handler, a surface row, `fn main`, a message from outside on a bound topic) and its output set: the subjects it publishes with how many times (`lo..=hi`), the loci it builds outside the static tower, the fields of its locus it writes; and the transition system `Sys` those rows, the subscriptions and the instances define.
+
+**Inputs.** the model's calls, publishes, subscribes, builds, member_of, phase_of, binds, surface rows and holes; the bodies' definite sends and writes to `self` (`transitions::body_facts`)
+
+**Producer.** `crates/hale-types/src/transitions.rs` · `derive`
+
+**Also owned.** `crates/hale-types/src/transitions.rs` · `derive`; `crates/hale-types/src/transitions.rs` · `body_facts`; `crates/hale-types/src/sys.rs` · `derive`
+
+**Consumers.** model (the `transitions` rows, after the relations they read) (`crates/hale-types/src/model_builder.rs` · `transitions::derive`); the transition system (counters, guards and effect bounds per step) (`crates/hale-types/src/sys.rs` · `derive`)
+
+**Invariants.**
+
+- one row per step, sorted by (locus, trigger); a delivery names a subscription the model states
+- complete: a step that reaches a function a hole hides calls or publishes of (a computed subject, an indirect call, an `on_failure` body) is a row whose `unknown` says why, never a hole and never left out; the system reads it as moving every `published`, `pending` and `spawned` counter by any amount
+- `hi` is an upper bound on every completed run (a send in a loop, a call in a loop or through a recursion is unbounded; one interface call's conformers are alternatives); `lo` counts only the step's own definite sends
+
+**Missing data.** a missing required row is a compiler error
+
+**Focused tests.** crates/hale-types/tests/transition_system.rs
+
+**Spec.** spec/verification.md § The transition system; spec/model.md § Relations; spec/decisions.md F.41
 
 ## Layer 4 — effects
 
@@ -1405,7 +1416,7 @@ The families, their legacy producers, the spec rules and the frozen Debug-string
 
 **Also owned.** `crates/hale-types/src/lifecycle.rs` · `LifecyclePlan`; `crates/hale-types/src/lifecycle/trace.rs` · `Expected`; `crates/hale-types/src/lifecycle/project.rs` · `expected`; `crates/hale-types/src/lifecycle/spine.rs` · `birth_order`; `crates/hale-types/src/lifecycle/spine.rs` · `reclaim_order`; `crates/hale-types/src/lifecycle/spine.rs` · `cascade_order`; `crates/hale-types/src/lifecycle/spine.rs` · `cascade_fields`; `crates/hale-types/src/lifecycle/spine.rs` · `recovery_order`; `crates/hale-types/src/lifecycle/spine.rs` · `entry_order`
 
-**Consumers.** the lowering view (the snapshot's plan, carried to the emitters) (`crates/hale-frontend/src/snapshot.rs` · `view.lifecycle = Some(lifecycle)`); codegen (the process rows of every teardown spine, in the plan's order as the target's cells select them: a spine's head before its frame's pre-drain, the pre-drain and the rows after it in a fn main exit's flush) (`crates/hale-codegen/src/codegen.rs` · `emit_process_rows`); codegen (fn main's three exits, the fall-through, the test failure and `return`, through one helper: the exit spine's process rows, the frame, the process exit tail C24) (`crates/hale-codegen/src/codegen.rs` · `emit_main_exit`); codegen (a main-locus entry's teardown in the plan's order, `LifecyclePlan::entry_order`: the eager spine and the frame flush emit its head before its own pinned joins, the flush ahead of the first of them wherever its entry order puts it, and refuse a cascade the plan places earlier) (`crates/hale-codegen/src/codegen.rs` · `head_before_pinned_joins`); codegen (emission reads the order, spine by spine, through `LifecyclePlan::spine`); codegen (the restart and the resume: __restart_<L>, __resume_<L>) (`crates/hale-codegen/src/locus/restart.rs` · `define_restart_fns`); closures (the event alphabet); transitions (reserved); deployment (reserved)
+**Consumers.** the lowering view (the snapshot's plan, carried to the emitters) (`crates/hale-frontend/src/snapshot.rs` · `view.lifecycle = Some(lifecycle)`); codegen (the process rows of every teardown spine, in the plan's order as the target's cells select them: a spine's head before its frame's pre-drain, the pre-drain and the rows after it in a fn main exit's flush) (`crates/hale-codegen/src/codegen.rs` · `emit_process_rows`); codegen (fn main's three exits, the fall-through, the test failure and `return`, through one helper: the exit spine's process rows, the frame, the process exit tail C24) (`crates/hale-codegen/src/codegen.rs` · `emit_main_exit`); codegen (a main-locus entry's teardown in the plan's order, `LifecyclePlan::entry_order`: the eager spine and the frame flush emit its head before its own pinned joins, the flush ahead of the first of them wherever its entry order puts it, and refuse a cascade the plan places earlier) (`crates/hale-codegen/src/codegen.rs` · `head_before_pinned_joins`); codegen (emission reads the order, spine by spine, through `LifecyclePlan::spine`); codegen (the restart and the resume: __restart_<L>, __resume_<L>) (`crates/hale-codegen/src/locus/restart.rs` · `define_restart_fns`); closures (the event alphabet); transitions (the per-instance order its steps' guards state: a birth before the `run`, the deliveries and the teardown it enables); deployment (reserved)
 
 **Invariants.**
 
@@ -1733,7 +1744,7 @@ A registered rule without an evaluator fails the compiler's own build, and `regi
 |---|---|
 | `spec/semantics.md` § Type-check rules | 20 |
 | `spec/semantics.md` § Slot restrictions (v1) | 3 |
-| `spec/verification.md` § Structural & design rules | 41 |
+| `spec/verification.md` § Structural & design rules | 45 |
 
 | rule | list | title | gist | family | evaluator | reads | state |
 |---|---|---|---|---|---|---|---|
@@ -1783,6 +1794,10 @@ A registered rule without an evaluator fails the compiler's own build, and `regi
 | verification/structural/role-declared-once | `spec/verification.md` § Structural & design rules | Role declared once | a `role` declared twice (error, at the second, the witness the first) | `role_rows` | `crates/hale-types/src/roles.rs` · `declared_twice` | `role_rows` | Canonical |
 | verification/structural/role-declared | `spec/verification.md` § Structural & design rules | Declared role | a role an `includes` names that nothing declares (error, at the name) | `role_rows` | `crates/hale-types/src/roles.rs` · `undeclared` | `role_rows` | Canonical |
 | verification/structural/role-includes-acyclic | `spec/verification.md` § Structural & design rules | Acyclic role includes | a role reachable from its own `includes` chain (error, at the role's name) | `role_rows` | `crates/hale-types/src/roles.rs` · `role_cycle` | `role_rows` | Canonical |
+| verification/structural/principal-declared-once | `spec/verification.md` § Structural & design rules | Principal declared once | a `principal` declared twice, or one named `program`, the program's own (error, at the second, the witness the first) | `runs_under` | `crates/hale-types/src/principals.rs` · `principal_laws` | `runs_under` | Canonical |
+| verification/structural/principal-declared | `spec/verification.md` § Structural & design rules | Declared principal | a principal a `holds` or a `@runs_under` names that nothing declares (error, at the name) | `runs_under` | `crates/hale-types/src/principals.rs` · `undeclared` | `runs_under` | Canonical |
+| verification/structural/principal-holds-acyclic | `spec/verification.md` § Structural & design rules | Acyclic principal holds | a principal reachable from its own `holds` chain (error, at the principal's name) | `runs_under` | `crates/hale-types/src/principals.rs` · `principal_laws` | `runs_under` | Canonical |
+| verification/structural/runs-under-held | `spec/verification.md` § Structural & design rules | Runs under a held principal | a locus whose `@runs_under` names a principal an owner's principal does not hold (error, at the principal's name) | `runs_under` | `crates/hale-types/src/principals.rs` · `principal_laws` | `runs_under`, `ownership` | Canonical |
 | verification/structural/pool-starvation | `spec/verification.md` § Structural & design rules | Pool starvation | two or more never-returning `run()` bodies on one cooperative pool of the deployed root (warning, at the first) | `flows` | `crates/hale-types/src/check.rs` · `check_pool_starvation` | `placement`, `flows` | Canonical |
 | verification/structural/birth-order-trap | `spec/verification.md` § Structural & design rules | Birth-order trap | a root params field whose never-returning `run()` runs inline on main, so the params after it are never born (warning, at the first such field) | `flows` | `crates/hale-types/src/check.rs` · `check_birth_order` | `placement`, `flows` | Canonical |
 | verification/structural/drain-not-honoured | `spec/verification.md` § Structural & design rules | Manual drain not honoured | a loop of a locus whose `run()` reads `draining` (so the runtime places no drain stops in its loops), in the `run()` or in a fn or method it calls, that neither tests the flag leading out (in its condition, or first in its body on every iteration) nor can end on its own (a `for`, a condition the loop can change, an exit no drain test guards) (warning, at the loop) | `flows` | `crates/hale-types/src/check.rs` · `check_drain_not_honoured` | `flows` | Canonical |

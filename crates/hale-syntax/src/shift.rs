@@ -198,6 +198,7 @@ impl Shift for TopDecl {
             TopDecl::Target(x) => x.shift(d),
             TopDecl::Group(x) => x.shift(d),
             TopDecl::Role(x) => x.shift(d),
+            TopDecl::Principal(x) => x.shift(d),
             TopDecl::Claims(x) => x.shift(d),
             TopDecl::Constitution(x) => x.shift(d),
             TopDecl::Unit(x) => x.shift(d),
@@ -210,6 +211,7 @@ impl Shift for TopDecl {
 // Claims vocabulary.
 
 shift_struct!(RoleDecl { name, includes, span, doc });
+shift_struct!(PrincipalDecl { name, holds, span, doc });
 shift_struct!(FleetDecl { name, params, placement, bindings, claims, span, written });
 shift_struct!(FleetPlacement { instance, spec, span });
 
@@ -345,6 +347,7 @@ shift_struct!(LocusDecl {
     supervised,
     sealed,
     repo,
+    runs_under,
     members,
     span,
     id,

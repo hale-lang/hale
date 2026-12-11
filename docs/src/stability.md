@@ -131,7 +131,7 @@ namespace or spec file cannot land without a tier.
 | [`spec/units.md`](https://github.com/hale-lang/hale/blob/main/spec/units.md) | experimental | the unit dialect is new (GH #1076) and its rows are still growing |
 | [`spec/verification.md`](https://github.com/hale-lang/hale/blob/main/spec/verification.md) | stable | experimental: § Fleet composition (GH #408 Phase 1); § The requirements artifact (GH #1835). |
 
-The graph registry's Reserved families (`runs_under`, `transitions`, `view`) are experimental until they have a producer.
+The graph registry's Reserved families (`view`) are experimental until they have a producer.
 <!-- END GENERATED -->
 
 ## Keywords

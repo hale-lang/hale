@@ -185,6 +185,7 @@ pub fn top_decl_ident(d: &hale_syntax::ast::TopDecl) -> Option<&str> {
         T::Target(t) => Some(&t.name.name),
         T::Group(g) => Some(&g.name.name),
         T::Role(r) => Some(&r.name.name),
+        T::Principal(p) => Some(&p.name.name),
         T::Unit(u) => Some(&u.name.name),
         T::Api(a) => Some(&a.name.name),
         T::Fleet(f) => Some(&f.name.name),

@@ -14213,6 +14213,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             supervised: false,
             sealed: false,
             repo: None,
+            runs_under: None,
             name: Ident::new(mangled_name, template.name.span.clone()),
             is_main: template.is_main,
             export: template.export,
@@ -14820,6 +14821,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 TopDecl::Group(_) => {
                     // GH #382: groups name decls, not types —
                     // no type-bearing positions.
+                }
+                TopDecl::Principal(_) => {
+                    // F.69 (LN4): vocabulary, no code.
                 }
                 TopDecl::Role(_) => {
                     // GH #1109: roles name roles — no type-bearing

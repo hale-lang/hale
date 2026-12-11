@@ -1,3 +1,5 @@
+import HaleCore.Sys
+
 namespace HaleCore
 
 /-! # The model
@@ -360,6 +362,9 @@ structure Model where
   effects : List LabelRow := []
   locusSubjects : List LocusSubject := []
   upstream : List Upstream := []
+  /-- The program's transition system (F.69, LN4): stated for a package
+  with a temporal law, empty otherwise. -/
+  sys : Sys := {}
 deriving Repr
 
 namespace Model

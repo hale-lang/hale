@@ -256,4 +256,4 @@ normative = false
 # the test holds this list equal to the registry's Reserved rows.
 # ---------------------------------------------------------------------
 [registry]
-experimental_families = ["runs_under", "transitions", "view"]
+experimental_families = ["view"]

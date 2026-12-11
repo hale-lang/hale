@@ -72,6 +72,9 @@ pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "api", "bound", "on_full", "refuse",
     // GH #1109: a role's hierarchy (`role trader includes viewer;`).
     "includes",
+    // F.69 (LN4): a principal and its hierarchy (`principal operator holds
+    // reviewer;`), and the locus annotation naming one (`@runs_under(P)`).
+    "principal", "holds", "runs_under",
     // GH #1417: a surface's rows (`api NAME { rpc L::f requires: [r]; }`,
     // `@rpc`), and a hub binding's `requires:`.
     "rpc", "requires",

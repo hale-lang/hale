@@ -157,6 +157,11 @@ fn top_decl<'a>(d: &'a TopDecl, f: &mut Visit<'_, 'a>) {
             name(n, f);
             names(includes, f);
         }
+        TopDecl::Principal(p) => {
+            let PrincipalDecl { doc: _, name: n, holds, span: _ } = p;
+            name(n, f);
+            names(holds, f);
+        }
         TopDecl::Claims(cb) => claims_block(cb, f),
         TopDecl::Constitution(c) => {
             let ConstitutionDecl { name: n, extends, entries, span: _, doc: _ } = c;
@@ -369,6 +374,7 @@ fn locus<'a>(l: &'a LocusDecl, f: &mut Visit<'_, 'a>) {
         supervised: _,
         sealed: _,
         repo,
+        runs_under,
         members,
         span: _,
         id: _,
@@ -376,6 +382,9 @@ fn locus<'a>(l: &'a LocusDecl, f: &mut Visit<'_, 'a>) {
     name(n, f);
     if let Some(r) = repo {
         name(&r.ty, f);
+    }
+    if let Some(p) = runs_under {
+        name(p, f);
     }
     opt_text(display, f);
     generics(gs, f);
