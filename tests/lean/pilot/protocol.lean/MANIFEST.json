@@ -1,6 +1,6 @@
 {
   "schema": 12,
-  "core_version": "5d91601bb0f61c72",
+  "core_version": "7578fd6f6281de03",
   "analysis_semantics_version": 9,
   "shape_hash": "e2d93216c701bae4",
   "law_digest": "b27c3803130d919d",
@@ -30,7 +30,7 @@
     "HaleCore/Lower.lean": "17fbaec23875d6b3a8ba55023894a80d79a2344b0195ce8630ce887e53a29a58",
     "HaleCore/Model.lean": "4b7b0056e638e2652f86ec987f1fd718f1522369ec27b752188fa7aedd9ac813",
     "HaleCore/Progress.lean": "46d5d72187ac993999b19c2e09f8f9ccb137e86d623176132ce8e704491208d6",
-    "HaleCore/Semantics.lean": "7801283162958c220d2e876f4cead9437570700f7b37ea9f05c2d5d9989eed69",
+    "HaleCore/Semantics.lean": "b8bef9ba3ad79b53d179544a7fd0c75f38074aa8a34cb36737fd905370602bc2",
     "HaleCore/Slice.lean": "e5b3b391e9cea58d6d8f79c425f44f8aa72968d8d3010b9764891f296b60b856",
     "HaleCore/Sys.lean": "a61756cde786d7fb00b90d2633f371969efa965dcc6017fcbb97f3fa7d110338",
     "HaleCore/Temporal.lean": "88ba9a59321bae7f06a70393ef71009d7d79a59f3a1a33239b599083c29d8166",

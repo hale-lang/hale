@@ -70,6 +70,9 @@ structure Config where
   born : List (Instance × Locus) := []
   running : List Frame := []
   queue : List (Frame × List String) := []
+  /-- `(owner, child)` for every spawned instance whose spawner ran on an
+  instance: the tower's `owns` for the arranged ones, this for the rest. -/
+  spawned : List (Instance × Instance) := []
 
 /-- A frame publishes a concrete subject: a send site of its function
 whose wire the subject lies under, or an absorbed publish charged to it. -/
@@ -80,12 +83,66 @@ def Prog.publishes (P : Prog) (fr : Frame) (subj : List String) : Prop :=
 
 /-- A frame of `f` runs on an instance born as `f`'s own locus — the method's,
 the handler's, the adapter's — and a free function (or `fn main`) on none:
-what every step that starts a frame holds its receiver to, so a frame is
-never tagged with a sibling's instance. -/
+what a well-formed frame's tag says. -/
 def Prog.onLocus (P : Prog) (f : Fn) (i : Option (Instance × Locus)) : Prop :=
   match P.lower.locusOf f with
   | some l => ∃ j, i = some (j, l)
   | none => i = none
+
+/-- What every step that starts a frame of `f` holds its receiver to: an
+instance alive in the configuration and born as `f`'s own locus (never an
+index another locus holds), none for a free function. Which alive instance
+of the locus receives a call is abstracted away, as the values that select
+it are. -/
+def Prog.onReceiver (P : Prog) (c : Config) (f : Fn) (i : Option (Instance × Locus)) : Prop :=
+  match P.lower.locusOf f with
+  | some l => ∃ j, i = some (j, l) ∧ (j, l) ∈ c.born
+  | none => i = none
+
+theorem Prog.onLocus_of_onReceiver {P : Prog} {c : Config} {f : Fn} {i : Option (Instance × Locus)}
+    (h : P.onReceiver c f i) : P.onLocus f i := by
+  unfold Prog.onReceiver at h
+  unfold Prog.onLocus
+  cases hl : P.lower.locusOf f with
+  | some l => rw [hl] at h; obtain ⟨j, hi, _⟩ := h; exact ⟨j, hi⟩
+  | none => rw [hl] at h; exact h
+
+/-- The ownership a spawn records: the spawning frame's instance owns the
+new one; a frame on no instance (`fn main`, a free function) owns nothing. -/
+def Frame.spawnOwner (fr : Frame) (i : Instance) : List (Instance × Instance) :=
+  match fr.inst with
+  | some (p, _) => [(p, i)]
+  | none => []
+
+/-- `k` owns `j`: a row of the tower, or a spawn `k`'s frame made. -/
+def Config.owns (P : Prog) (c : Config) (k j : Instance) : Prop :=
+  (k, j) ∈ P.owns ∨ (k, j) ∈ c.spawned
+
+/-- `k` is an owner of `j`, one or more steps up the ownership chain. -/
+inductive Above (P : Prog) (c : Config) (j : Instance) : Instance → Prop
+  | owner {k : Instance} : Config.owns P c k j → Above P c j k
+  | step {m k : Instance} : Above P c j m → Config.owns P c k m → Above P c j k
+
+/-- A failure of instance `j`, born as `l`, is handled by `h` on `k` of locus
+`pl` (spec/semantics.md § Failure-traversal flow: a failure flows to its
+owner's handler and bubbles to the owner's owner, never sideways): `k` is
+alive and born as `pl`, and either `k` owns `j` and declares a handler for
+`l` — the locus the failing frame was born as, whatever now holds its
+index — or `k` owns an alive owner `m` above `j` and declares a handler
+for `m`'s locus, the failure having bubbled through `m`. -/
+def Handles (P : Prog) (c : Config) (j : Instance) (l : Locus) (h : Fn) (k : Instance) (pl : Locus) : Prop :=
+  (k, pl) ∈ c.born ∧
+    ((Config.owns P c k j ∧ (pl, l, h) ∈ P.supervises)
+      ∨ ∃ m lm, Above P c j m ∧ (m, lm) ∈ c.born ∧ Config.owns P c k m ∧ (pl, lm, h) ∈ P.supervises)
+
+/-- Some locus's handler row names `h`. -/
+def Prog.declaredHandler (P : Prog) (h : Fn) (pl : Locus) : Prop := ∃ lm, (pl, lm, h) ∈ P.supervises
+
+theorem Handles.declared {P : Prog} {c : Config} {j : Instance} {l : Locus} {h : Fn} {k : Instance} {pl : Locus}
+    (hh : Handles P c j l h k pl) : P.declaredHandler h pl := by
+  rcases hh with ⟨_, ⟨_, hs⟩ | ⟨m, lm, _, _, _, hs⟩⟩
+  · exact ⟨l, hs⟩
+  · exact ⟨lm, hs⟩
 
 /-- Whom a subject is handed to: a subscription whose pattern it lies
 under, on an alive instance of the handler's locus (arranged or spawned);
@@ -94,7 +151,7 @@ them exactly). -/
 def Prog.takes (P : Prog) (c : Config) (subj : List String) (h : Fn) (i : Option (Instance × Locus)) : Prop :=
   (∃ q ∈ P.lower.subs, q.handler = h ∧ (P.lower.pattern q.subject).matches subj = true
       ∧ ∃ j l, i = some (j, l) ∧ (j, l) ∈ c.born ∧ P.lower.locusOf h = some l)
-  ∨ (∃ b ∈ P.lower.bindings, b.send = h ∧ b.wire.wild = false ∧ b.wire.segs = subj ∧ P.onLocus h i)
+  ∨ (∃ b ∈ P.lower.bindings, b.send = h ∧ b.wire.wild = false ∧ b.wire.segs = subj ∧ P.onReceiver c h i)
 
 /-- An instance index is alive. -/
 def Config.alive (c : Config) (i : Instance) : Prop := ∃ l, (i, l) ∈ c.born
@@ -123,14 +180,15 @@ inductive Trans (P : Prog) : Config → Config → Prop
   /-- A locus built outside the static tower — by a body (`let listener =
   Listener { }` in a `run`), by a default — is born under a fresh index no
   arranged instance holds, any number of times, and its hooks start. -/
-  | spawn {c : Config} (i : Instance) (l : Locus) :
-      ¬ c.alive i → ¬ P.arranged i → Trans P c { c with born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running }
+  | spawn {c : Config} (fr : Frame) (i : Instance) (l : Locus) :
+      fr ∈ c.running → ¬ c.alive i → ¬ P.arranged i →
+      Trans P c { born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running, queue := c.queue, spawned := fr.spawnOwner i ++ c.spawned }
   | main {c : Config} (f : Fn) : (none, f) ∈ P.hooks → Trans P c { c with running := .root f none :: c.running }
   /-- A running frame calls a site of its function; the callee runs on an
   instance of its own locus (a method on its receiver, a free function on
   none). -/
   | call {c : Config} (fr : Frame) (g : Fn) (i : Option (Instance × Locus)) :
-      fr ∈ c.running → (⟨fr.fn, g⟩ : CallSite) ∈ P.lower.callSites ++ P.lower.carried → P.onLocus g i →
+      fr ∈ c.running → (⟨fr.fn, g⟩ : CallSite) ∈ P.lower.callSites ++ P.lower.carried → P.onReceiver c g i →
       Trans P c { c with running := .call fr g i :: c.running }
   | publish {c : Config} (fr : Frame) (subj : List String) :
       fr ∈ c.running → P.publishes fr subj → Trans P c { c with queue := (fr, subj) :: c.queue }
@@ -147,11 +205,11 @@ inductive Trans (P : Prog) : Config → Config → Prop
   /-- A frame on an instance of a supervised locus fails; the handler the
   supervising locus declares for that child's locus — the locus the frame's
   instance was born as, whatever now holds its index — runs. -/
-  | fail {c : Config} (fr : Frame) (j : Instance) (l pl : Locus) (h : Fn) (pi : Option (Instance × Locus)) :
-      fr ∈ c.running → fr.inst = some (j, l) → (pl, l, h) ∈ P.supervises → P.onLocus h pi →
-      Trans P c { c with running := .failure fr h pi :: c.running }
+  | fail {c : Config} (fr : Frame) (j : Instance) (l : Locus) (h : Fn) (k : Instance) (pl : Locus) :
+      fr ∈ c.running → fr.inst = some (j, l) → Handles P c j l h k pl → P.lower.locusOf h = some pl →
+      Trans P c { c with running := .failure fr h (some (k, pl)) :: c.running }
   /-- An instance is torn down once nothing it owns is alive. -/
-  | teardown {c : Config} (i : Instance) (l : Locus) : (i, l) ∈ c.born → (∀ j, (i, j) ∈ P.owns → ¬ c.alive j) →
+  | teardown {c : Config} (i : Instance) (l : Locus) : (i, l) ∈ c.born → (∀ j, Config.owns P c i j → ¬ c.alive j) →
       Trans P c { c with born := c.born.erase (i, l) }
 
 inductive Exec (P : Prog) : Config → Prop
@@ -183,7 +241,7 @@ inductive WF (P : Prog) : Frame → Prop
         ∨ (∃ b ∈ P.lower.bindings, b.send = h ∧ b.wire.wild = false ∧ b.wire.segs = subj)) →
       P.onLocus h i → WF P (.deliver sender subj h i)
   | failure (child : Frame) (h : Fn) (i : Option (Instance × Locus)) (j : Instance) (l pl : Locus) :
-      WF P child → child.inst = some (j, l) → (pl, l, h) ∈ P.supervises → P.onLocus h i → WF P (.failure child h i)
+      WF P child → child.inst = some (j, l) → P.declaredHandler h pl → P.onLocus h i → WF P (.failure child h i)
 
 /-- Every frame running or queued in a reachable configuration is well formed. -/
 theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
@@ -201,7 +259,7 @@ theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
       · obtain ⟨f, rfl⟩ := Prog.mem_hookFrames hfr
         exact WF.root _ _
       · exact hr fr hfr
-    | spawn i l hni _ =>
+    | spawn fr i l _ hni _ =>
       refine ⟨?_, hq⟩
       intro fr hfr
       simp only [List.mem_append] at hfr
@@ -216,12 +274,12 @@ theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
       rcases hfr with rfl | hfr
       · exact WF.root _ _
       · exact hr fr hfr
-    | call fr g i hfr hsite honl =>
+    | call fr g i hfr hsite honr =>
       refine ⟨?_, hq⟩
       intro x hx
       simp only [List.mem_cons] at hx
       rcases hx with rfl | hx
-      · exact WF.call _ _ _ (hr fr hfr) hsite honl
+      · exact WF.call _ _ _ (hr fr hfr) hsite (Prog.onLocus_of_onReceiver honr)
       · exact hr x hx
     | publish fr subj hfr hpub =>
       refine ⟨hr, ?_⟩
@@ -241,19 +299,20 @@ theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
             unfold Prog.onLocus
             rw [hloc]
             exact ⟨j, hi⟩
-          · exact WF.deliver _ _ _ _ hwf hpub (Or.inr ⟨b, hb, hs, hw, he⟩) honl
+          · exact WF.deliver _ _ _ _ hwf hpub (Or.inr ⟨b, hb, hs, hw, he⟩) (Prog.onLocus_of_onReceiver honl)
         · exact hr x hx
       · exact hq
     | drop fr subj _ =>
       exact ⟨hr, fun x hx => hq x (List.mem_of_mem_erase hx)⟩
     | finish fr hfr =>
       exact ⟨fun x hx => hr x (List.mem_of_mem_erase hx), hq⟩
-    | fail fr j l pl h pi hfr hinst hsup honl =>
+    | fail fr j l h k pl hfr hinst hhand hloc =>
       refine ⟨?_, hq⟩
       intro x hx
       simp only [List.mem_cons] at hx
       rcases hx with rfl | hx
-      · exact WF.failure _ _ _ j l pl (hr fr hfr) hinst hsup honl
+      · refine WF.failure _ _ _ j l pl (hr fr hfr) hinst hhand.declared ?_
+        unfold Prog.onLocus; rw [hloc]; exact ⟨k, rfl⟩
       · exact hr x hx
     | teardown i l _ _ => exact ⟨hr, hq⟩
 
@@ -445,7 +504,7 @@ def demo : Prog :=
 
 example : ∃ c, Exec demo c ∧ ∃ i, (Frame.deliver (.root 0 (some (0, 0))) ["p"] 1 (some (i, 1))) ∈ c.running := by
   refine ⟨_, Exec.step (Exec.step (Exec.step (Exec.step .init
-      (Trans.birth 0 0 (by decide) (by simp [Config.alive]) (by simp [demo]))) (Trans.spawn 7 1 (by simp [Config.alive]) (by simp [Prog.arranged, demo])))
+      (Trans.birth 0 0 (by decide) (by simp [Config.alive]) (by simp [demo]))) (Trans.spawn (.root 0 (some (0, 0))) 7 1 (by simp [Prog.hookFrames, demo]) (by simp [Config.alive]) (by simp [Prog.arranged, demo])))
       (Trans.publish (.root 0 (some (0, 0))) ["p"] (by simp [Prog.hookFrames, demo]) (Or.inl ⟨⟨0, 0, none, false⟩, by simp [demo], rfl, by decide⟩)))
       (Trans.deliver (.root 0 (some (0, 0))) ["p"] 1 (some (7, 1)) (by simp) (Or.inl ⟨⟨1, 0, none, false⟩, by simp [demo], rfl, by decide, 7, 1, rfl, by simp, by decide⟩)), 7, ?_⟩
   simp
@@ -466,65 +525,153 @@ example : ∃ c, Exec demo2 c
   · simp
   · simp
 
-/-! ## A failure reaches its own child's handler (regression from the review
-of #2385)
+/-- Where a frame a step adds comes from: a `call` frame's receiver passed
+`onReceiver` in the configuration the step was taken from. -/
+theorem call_receiver {P : Prog} {c c' : Config} (h : Trans P c c') {parent : Frame} {g : Fn} {i : Option (Instance × Locus)}
+    (hf : Frame.call parent g i ∈ c'.running) (hn : Frame.call parent g i ∉ c.running) : P.onReceiver c g i := by
+  cases h with
+  | birth _ _ _ _ _ | spawn _ _ _ _ _ _ =>
+    simp only [List.mem_append] at hf
+    rcases hf with hf | hf
+    · obtain ⟨f, hf'⟩ := Prog.mem_hookFrames hf; cases hf'
+    · exact absurd hf hn
+  | main _ _ =>
+    simp only [List.mem_cons] at hf
+    rcases hf with hf | hf
+    · cases hf
+    · exact absurd hf hn
+  | call _ _ _ _ _ honr =>
+    simp only [List.mem_cons] at hf
+    rcases hf with hf | hf
+    · cases hf; exact honr
+    · exact absurd hf hn
+  | deliver _ _ _ _ _ _ | fail _ _ _ _ _ _ _ _ _ _ =>
+    simp only [List.mem_cons] at hf
+    rcases hf with hf | hf
+    · cases hf
+    · exact absurd hf hn
+  | finish _ _ => exact absurd (List.mem_of_mem_erase hf) hn
+  | publish _ _ _ _ | drop _ _ _ | teardown _ _ _ _ => exact absurd hf hn
 
-`Parent` (locus 2, instance 0) arranges `Alpha` (locus 0, instance 1) and
-`Beta` (locus 1, instance 2); `Alpha::birth` is fn 0, `Beta::birth` fn 1,
-`Parent::on_failure(Alpha, …)` fn 2 and `Parent::on_failure(Beta, …)` fn 3.
-A frame keeps the locus its instance was born as, so an `Alpha` frame on a
-torn-down index that a `Beta` later reuses still fails to Alpha's handler:
-the frame carrying it into Beta's is not well formed, and no reachable
-configuration runs it (`exec_wf`). A spawn never takes an arranged index. -/
+/-- A `failure` frame a step adds names a handler that `Handles` the failing
+frame's instance, born as the frame says, in the configuration the step was
+taken from. -/
+theorem fail_handler {P : Prog} {c c' : Config} (h : Trans P c c') {child : Frame} {hf : Fn} {pi : Option (Instance × Locus)}
+    (hin : Frame.failure child hf pi ∈ c'.running) (hn : Frame.failure child hf pi ∉ c.running) :
+    ∃ j l k pl, child.inst = some (j, l) ∧ pi = some (k, pl) ∧ Handles P c j l hf k pl := by
+  cases h with
+  | birth _ _ _ _ _ | spawn _ _ _ _ _ _ =>
+    simp only [List.mem_append] at hin
+    rcases hin with hin | hin
+    · obtain ⟨f, hf'⟩ := Prog.mem_hookFrames hin; cases hf'
+    · exact absurd hin hn
+  | main _ _ | call _ _ _ _ _ _ | deliver _ _ _ _ _ _ =>
+    simp only [List.mem_cons] at hin
+    rcases hin with hin | hin
+    · cases hin
+    · exact absurd hin hn
+  | fail fr j l h k pl _ hinst hhand _ =>
+    simp only [List.mem_cons] at hin
+    rcases hin with hin | hin
+    · cases hin; exact ⟨j, l, k, pl, hinst, rfl, hhand⟩
+    · exact absurd hin hn
+  | finish _ _ => exact absurd (List.mem_of_mem_erase hin) hn
+  | publish _ _ _ _ | drop _ _ _ | teardown _ _ _ _ => exact absurd hin hn
+
+/-! ## What the steps refuse (regressions from the reviews of #2385)
+
+`demo3`: `Parent` (locus 2, instance 0) arranges `Alpha` (locus 0,
+instance 1) and `Beta` (locus 1, instance 2) and declares a handler for
+each (fns 2 and 3; `Alpha::birth` is fn 0). An `Alpha` spawned at index 7
+by Parent's frame, torn down while its hook ran, and a `Beta` spawned at 7
+after: the old frame still fails to Alpha's handler and never to Beta's
+(the frame keeps the locus its instance was born as). -/
 def demo3 : Prog :=
   { lower := { memberOf := [(0, 0), (1, 1), (2, 2), (3, 2)] },
     instances := [(0, 2), (1, 0), (2, 1)], owns := [(0, 1), (0, 2)],
     hooks := [(some 0, 0), (some 1, 1)], supervises := [(2, 0, 2), (2, 1, 3)] }
 
-example : ¬ WF demo3 (.failure (.root 0 (some (7, 0))) 3 (some (0, 2))) := by
-  intro h
-  cases h with
-  | failure _ _ _ j l pl _ hinst hsup _ =>
-    simp only [Frame.inst, Option.some.injEq, Prod.mk.injEq] at hinst
-    obtain ⟨rfl, rfl⟩ := hinst
-    simp [demo3] at hsup
+def c3 : Config := { born := [(0, 2), (1, 0), (2, 1), (7, 1)], running := [.root 0 (some (7, 0))], spawned := [(0, 7)] }
 
-example : ¬ Trans demo3 {} { born := [(0, 1)], running := demo3.hookFrames 1 0 } := by
-  intro h
-  cases h with
-  | spawn i l _ hna => exact hna ⟨2, by simp [demo3]⟩
-  | birth i l hi _ _ => simp [demo3] at hi
-  | _ => simp_all
+theorem above_demo3 {m : Instance} (h : Above demo3 c3 7 m) : m = 0 := by
+  induction h with
+  | owner hk => simp [Config.owns, demo3, c3] at hk; exact hk
+  | step _ hk ih => subst ih; simp [Config.owns, demo3, c3] at hk
 
-/-! ## A method runs on its own locus's instance (regression from the review
-of #2385)
+example : Trans demo3 c3 { c3 with running := .failure (.root 0 (some (7, 0))) 2 (some (0, 2)) :: c3.running } :=
+  Trans.fail (.root 0 (some (7, 0))) 7 0 2 0 2 (by simp [c3]) rfl
+    ⟨by simp [c3], Or.inl ⟨Or.inr (by simp [c3]), by simp [demo3]⟩⟩ (by simp [Lower.locusOf, demo3])
 
-`Alpha::birth` (fn 0) calls `Alpha::touch` (fn 1), both of locus 0; `Beta`
-is locus 1; `Parent` (locus 2) declares `on_failure` for each (fns 2 and
-3). The legal call — `touch` on Alpha's own instance — is a step; a frame of
-`touch` tagged with Beta's instance is not well formed, so no reachable
-configuration runs it (`exec_wf`), and its failure cannot enter Beta's
-handler; nor may a handler frame or an adapter's `send` be tagged with an
-instance of another locus. -/
+example : ¬ ∃ c', Trans demo3 c3 c' ∧ Frame.failure (.root 0 (some (7, 0))) 3 (some (0, 2)) ∈ c'.running := by
+  rintro ⟨c', h, hf⟩
+  obtain ⟨j, l, k, pl, hinst, hpi, hb, hh⟩ := fail_handler h hf (by simp [c3])
+  simp only [Frame.inst, Option.some.injEq, Prod.mk.injEq] at hinst hpi
+  obtain ⟨rfl, rfl⟩ := hinst
+  obtain ⟨rfl, rfl⟩ := hpi
+  rcases hh with ⟨_, hs⟩ | ⟨m, lm, habove, hm, hown, hs⟩
+  · simp [demo3] at hs
+  · have := above_demo3 habove
+    subst this
+    simp [Config.owns, demo3, c3] at hown
+
+/-- `demo4`: `Alpha::birth` (fn 0) calls `Alpha::touch` (fn 1), both of
+locus 0 (`Alpha`, instance 1); `Beta` is locus 1 (instance 2); `Parent`
+(locus 2, instance 0) declares a handler for each (fns 2 and 3). The legal
+`self.touch()` on Alpha's own instance is a step; `touch` on Beta's index,
+tagged either way, is no step a configuration admits, so its failure never
+reaches Beta's handler. -/
 def demo4 : Prog :=
   { lower := { callSites := [⟨0, 1⟩], memberOf := [(0, 0), (1, 0), (2, 2), (3, 2)] },
     instances := [(0, 2), (1, 0), (2, 1)], owns := [(0, 1), (0, 2)],
     hooks := [(some 0, 0)], supervises := [(2, 0, 2), (2, 1, 3)] }
 
-example : Trans demo4 { born := [(1, 0)], running := [.root 0 (some (1, 0))] }
-    { born := [(1, 0)], running := [.call (.root 0 (some (1, 0))) 1 (some (1, 0)), .root 0 (some (1, 0))] } :=
-  Trans.call (.root 0 (some (1, 0))) 1 (some (1, 0)) (by simp) (by simp [demo4, Frame.fn]) (by simp [Prog.onLocus, Lower.locusOf, demo4])
+def c4 : Config := { born := [(0, 2), (1, 0), (2, 1)], running := [.root 0 (some (1, 0))] }
 
-example : ¬ WF demo4 (.failure (.call (.root 0 (some (1, 0))) 1 (some (2, 1))) 3 (some (0, 2))) := by
-  intro h
-  cases h with
-  | failure _ _ _ _ _ _ hchild _ _ _ =>
-    cases hchild with
-    | call _ _ _ _ _ honl => simp [Prog.onLocus, Lower.locusOf, demo4] at honl
+example : Trans demo4 c4 { c4 with running := .call (.root 0 (some (1, 0))) 1 (some (1, 0)) :: c4.running } :=
+  Trans.call (.root 0 (some (1, 0))) 1 (some (1, 0)) (by simp [c4]) (by simp [demo4, Frame.fn])
+    (by simp [Prog.onReceiver, Lower.locusOf, demo4, c4])
 
-example : ¬ WF demo4 (.failure (.root 0 (some (1, 0))) 2 (some (2, 1))) := by
-  intro h
-  cases h with
-  | failure _ _ _ _ _ _ _ _ _ honl => simp [Prog.onLocus, Lower.locusOf, demo4] at honl
+example : ¬ ∃ c', Trans demo4 c4 c' ∧ Frame.call (.root 0 (some (1, 0))) 1 (some (2, 0)) ∈ c'.running := by
+  rintro ⟨c', h, hf⟩
+  have := call_receiver h hf (by simp [c4])
+  simp [Prog.onReceiver, Lower.locusOf, demo4, c4] at this
+
+example : ¬ ∃ c', Trans demo4 c4 c' ∧ Frame.call (.root 0 (some (1, 0))) 1 (some (2, 1)) ∈ c'.running := by
+  rintro ⟨c', h, hf⟩
+  have := call_receiver h hf (by simp [c4])
+  simp [Prog.onReceiver, Lower.locusOf, demo4, c4] at this
+
+/-- `demo5`: `App` (locus 3, instance 0) owns `Left` (locus 1, instance 1)
+and `Right` (locus 2, instance 2); each owns a `Worker` (locus 0; instances
+3 and 4) and declares `on_failure(Worker, …)` (fns 1 and 2; `Worker::run` is
+fn 0). The left worker's failure is handled by Left's handler and never by
+Right's: failures flow up the ownership chain, never sideways. -/
+def demo5 : Prog :=
+  { lower := { memberOf := [(0, 0), (1, 1), (2, 2)] },
+    instances := [(0, 3), (1, 1), (2, 2), (3, 0), (4, 0)], owns := [(0, 1), (0, 2), (1, 3), (2, 4)],
+    hooks := [(some 0, 0)], supervises := [(1, 0, 1), (2, 0, 2)] }
+
+def c5 : Config := { born := [(0, 3), (1, 1), (2, 2), (3, 0), (4, 0)], running := [.root 0 (some (3, 0))] }
+
+example : Trans demo5 c5 { c5 with running := .failure (.root 0 (some (3, 0))) 1 (some (1, 1)) :: c5.running } :=
+  Trans.fail (.root 0 (some (3, 0))) 3 0 1 1 1 (by simp [c5]) rfl
+    ⟨by simp [c5], Or.inl ⟨Or.inl (by simp [demo5]), by simp [demo5]⟩⟩ (by simp [Lower.locusOf, demo5])
+
+theorem above_demo5 {m : Instance} (h : Above demo5 c5 3 m) : m = 1 ∨ m = 0 := by
+  induction h with
+  | owner hk => simp [Config.owns, demo5, c5] at hk; exact Or.inl hk
+  | step _ hk ih =>
+    rcases ih with rfl | rfl <;> simp [Config.owns, demo5, c5] at hk
+    exact Or.inr hk
+
+example : ¬ ∃ c', Trans demo5 c5 c' ∧ Frame.failure (.root 0 (some (3, 0))) 2 (some (2, 2)) ∈ c'.running := by
+  rintro ⟨c', h, hf⟩
+  obtain ⟨j, l, k, pl, hinst, hpi, hb, hh⟩ := fail_handler h hf (by simp [c5])
+  simp only [Frame.inst, Option.some.injEq, Prod.mk.injEq] at hinst hpi
+  obtain ⟨rfl, rfl⟩ := hinst
+  obtain ⟨rfl, rfl⟩ := hpi
+  rcases hh with ⟨hown, _⟩ | ⟨m, lm, habove, hm, hown, hs⟩
+  · simp [Config.owns, demo5, c5] at hown
+  · rcases above_demo5 habove with rfl | rfl <;> simp [Config.owns, demo5, c5] at hown
 
 end HaleCore

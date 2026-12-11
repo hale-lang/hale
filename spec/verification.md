@@ -2264,12 +2264,15 @@ declaration's provenance, so a sibling's handler never stands for
 another child's). A configuration is the instances alive — each with
 its locus: an arranged instance by its index, a spawned one by a fresh
 index — the frames running, and the messages published and not yet
-dropped. A frame is a function entered on an instance — kept with the
-locus it was born as, whatever later occupies its index, and always an
-instance of the function's own locus (`Prog.onLocus`: a method on its
-receiver, a handler on the supervising locus, an adapter's `send` on the
-adapter's; a free function and `fn main` on none) — with its
-**cause**: a hook the runtime starts or `fn main` (`root`); the frame
+dropped, and the ownership the spawns recorded (the spawning frame's
+instance owns the new one; the tower's `owns` covers the arranged ones).
+A frame is a function entered on an instance — kept with the locus it
+was born as, whatever later occupies its index, and when the frame
+starts an instance alive and born as the function's own locus
+(`Prog.onReceiver`: a method on an alive instance of its locus, an
+adapter's `send` on the adapter's; a free function and `fn main` on
+none; which alive instance of the locus receives a call is abstracted,
+as the values that select it are) — with its **cause**: a hook the runtime starts or `fn main` (`root`); the frame
 whose body's site called it (`call`); the frame whose publish it handles,
 with the concrete subject (`deliver`); the frame whose failure it
 supervises (`failure`). The steps, `Trans`:
@@ -2277,14 +2280,14 @@ supervises (`failure`). The steps, `Trans`:
 | step | when | what |
 |---|---|---|
 | birth | an arranged instance not yet alive whose every owned instance is alive (the tower's order: children before parents, spec/semantics.md § Birth order) | alive; a root frame per hook of its locus |
-| spawn | any locus, under a fresh index no arranged instance holds — a locus built outside the static tower, by a body (`let listener = Listener { }` in a `run`) or a default, any number of times | alive; a root frame per hook of its locus |
+| spawn | a running frame builds any locus under a fresh index no arranged instance holds — a locus built outside the static tower, by a body (`let listener = Listener { }` in a `run`) or a default, any number of times | alive, owned by the spawning frame's instance; a root frame per hook of its locus |
 | main | `fn main` | a root frame |
-| call | a running frame whose function has a call site (direct or carried) to `g` | a `call` frame of `g`, on an instance of `g`'s locus |
+| call | a running frame whose function has a call site (direct or carried) to `g` | a `call` frame of `g`, on an alive instance born as `g`'s locus |
 | publish | a running frame whose function has a send site whose wire the concrete subject lies under (`Pattern.matches`), or an absorbed publish charged to it | the message queued |
 | deliver | a published message, and a subscription whose pattern it lies under on an alive instance of the handler's locus, or an adapter whose bound wire it is (the runtime compares them exactly) | a `deliver` frame of the handler; the message stays published, so every recipient receives its copy |
 | drop | a published message | gone |
 | finish | a running frame | gone |
-| fail | a running frame whose instance was born as a locus the handler's locus supervises, by the handler declared for that child (the frame's own locus, so an index torn down and reused by another locus never redirects a failure) | a `failure` frame of the handler |
+| fail | a running frame on an instance `j` born as `l`, and a handler `Handles` it (spec/semantics.md § Failure-traversal flow): an alive instance `k` of the handler's locus that owns `j` and declares a handler for `l` — the frame's own locus, so an index torn down and reused never redirects a failure — or that owns an alive owner above `j` and declares a handler for that owner's locus, the failure having bubbled; never a sibling branch | a `failure` frame of the handler on `k` |
 | teardown | an alive instance none of whose owned instances is alive | not alive |
 
 Payload values, keys, the order of a queue and time are abstracted away;
@@ -2292,16 +2295,21 @@ a message is delivered to each recipient any number of times until it
 is dropped, which over-approximates the runtime's one copy per
 recipient in the direction the theorem is monotone in. `Exec P c` is a
 configuration reached from nothing alive, nothing running, nothing
-published. HaleCore holds two executions the semantics must admit —
-a subscriber built in a `run()` hears a message its builder published
-(`demo`), and one publish reaches two arranged instances of one locus
-(`demo2`) — and two it must refuse: a failure frame carrying one child's
-frame into a sibling's handler is not well formed (`demo3`; `WF.failure`
-demands the supervision row for the frame's own locus, and `exec_wf`
-keeps every running frame well formed), and a spawn never takes an
-arranged instance's index; and `demo4`: a method's frame tagged with a
-sibling locus's instance is not well formed, so a legal `self.touch()`
-in one child's hook never fails into the other child's handler.
+published. Two lemmas say where a step's new frame comes from:
+`call_receiver` (a `call` frame's receiver passed `onReceiver` in the
+configuration the step left) and `fail_handler` (a `failure` frame's
+handler `Handles` the failing frame's instance there). HaleCore holds
+executions the semantics must admit — a subscriber built in a `run()`
+hears a message its builder published (`demo`); one publish reaches two
+arranged instances of one locus (`demo2`); a child's failure reaches its
+own owner's handler (`demo3`, `demo5`); a `self.touch()` on the caller's
+own instance (`demo4`) — and steps it must refuse: an `Alpha` frame on an
+index torn down and reused by a `Beta` never fails into Beta's handler
+(`demo3`); a method's frame never starts on a sibling locus's index,
+tagged either way (`demo4`); the left branch's worker never fails into
+the right branch's handler (`demo5`). `WF.failure` keeps the
+configuration-free facts (the frame's instance, a declared handler on
+its own locus); the ownership and aliveness facts are the steps'.
 
 A frame **carries** a chain from function `a` (`Carries v avoid a fr`):
 one or more hops, each a `call` link of a selected kind or a `deliver`
