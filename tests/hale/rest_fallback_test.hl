@@ -49,6 +49,18 @@ locus Front {
                     + std::http::header(req, "Authorization") + "] " + req.body,
             };
         }
+        if req.path == "/upload" {
+            // GH #2356: the body as received, every byte, beside the String
+            // view that stops at the first NUL
+            let n = len(req.body_bytes);
+            let z = std::bytes::at(req.body_bytes, 2) or - 1;
+            let c = std::bytes::at(req.body_bytes, 3) or - 1;
+            return std::http::Response {
+                status: 200,
+                body: to_string(n) + ":" + to_string(z) + ":" + to_string(c) + ":"
+                    + to_string(len(req.body)),
+            };
+        }
         return std::http::Response { status: 404, body: "front has no " + req.path };
     }
 }
@@ -56,6 +68,58 @@ locus Front {
 fn call(method: String, url: String, headers: String) -> std::http::ClientResponse {
     let u = std::http::parse_url(url) or std::http::Url { };
     let req = std::http::ClientRequest { method: method, url: u, headers: headers, body: b"" };
+    return std::http::request(req) or std::http::ClientResponse {
+        status: -1,
+        headers: "",
+        body: b"",
+    };
+}
+
+// A request as written, over a fresh connection, read until the server closes.
+fn raw_request(address: String, req: Bytes) -> String {
+    let colon = std::str::index_of(address, ":");
+    let port = std::str::parse_int(address[(colon + 1)..len(address)]) or 0;
+    let fd = std::io::tcp::connect("127.0.0.1", port) or - 1;
+    if fd < 0 {
+        return "no connection";
+    }
+    std::io::tcp::__set_recv_timeout_ns(fd, 5000000000);
+    let s = std::io::tcp::Stream { conn_fd: fd };
+    s.send_bytes(req) or discard;
+    let mut out = "";
+    let mut chunk = s.recv(65536) or "";
+    while len(chunk) > 0 {
+        out = out + chunk;
+        chunk = s.recv(65536) or "";
+    }
+    return out;
+}
+
+// The same, the request in two writes with a pause between them.
+fn raw_request_split(address: String, first: Bytes, second: Bytes) -> String {
+    let colon = std::str::index_of(address, ":");
+    let port = std::str::parse_int(address[(colon + 1)..len(address)]) or 0;
+    let fd = std::io::tcp::connect("127.0.0.1", port) or - 1;
+    if fd < 0 {
+        return "no connection";
+    }
+    std::io::tcp::__set_recv_timeout_ns(fd, 5000000000);
+    let s = std::io::tcp::Stream { conn_fd: fd };
+    s.send_bytes(first) or discard;
+    std::time::sleep(50ms);
+    s.send_bytes(second) or discard;
+    let mut out = "";
+    let mut chunk = s.recv(65536) or "";
+    while len(chunk) > 0 {
+        out = out + chunk;
+        chunk = s.recv(65536) or "";
+    }
+    return out;
+}
+
+fn post_bytes(url: String, body: Bytes) -> std::http::ClientResponse {
+    let u = std::http::parse_url(url) or std::http::Url { };
+    let req = std::http::ClientRequest { method: "POST", url: u, body: body };
     return std::http::request(req) or std::http::ClientResponse {
         status: -1,
         headers: "",
@@ -153,6 +217,46 @@ locus Driver {
         std::test::assert_eq_str(text(ev), "event: tick\ndata: one\n\ndata: two\n\n", "the events");
 
         // ---- a row's path keeps Rest's answers: 405 for another method, OPTIONS
+        // GH #2356: an upload whose bytes include NULs reaches the fallback
+        // whole in `body_bytes`; `body` stops at the first NUL as before
+        let raw = std::bytes::concat(
+            std::bytes::from_string("ab"),
+            std::bytes::concat(std::bytes::from_int(0), std::bytes::from_string("cd")),
+        );
+        let up = post_bytes(base + "/upload", raw);
+        std::test::assert_eq_int(up.status, 200, "the upload reached the fallback");
+        std::test::assert_eq_str(
+            text(up),
+            to_string(len(raw)) + ":0:99:2",
+            "body_bytes is the whole body, body the view to the NUL",
+        );
+        // a NUL in the head is no HTTP head: refused as malformed, never read
+        // as a shorter head with the rest in the body
+        let bad_head = std::bytes::concat(
+            std::bytes::from_string("GET /plain HTTP/1.1\r\nHost: x\r\nX-Odd: a"),
+            std::bytes::concat(std::bytes::from_int(0), std::bytes::from_string("b\r\n\r\n")),
+        );
+        let refused = raw_request(self.web, bad_head);
+        std::test::assert(
+            std::str::starts_with(refused, "HTTP/1.1 400")
+                && std::str::contains(refused, "holds a NUL"),
+            "a head with a NUL is malformed: " + refused,
+        );
+        // a head whose end arrives split across two reads ("\r\n" then
+        // "\r\n" and the body) is found whole, and the body behind it too
+        let split = raw_request_split(
+            self.web,
+            std::bytes::from_string("POST /plain HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n"),
+            std::bytes::from_string("\r\nabcd"),
+        );
+        std::test::assert(
+            std::str::starts_with(split, "HTTP/1.1 200")
+                && std::str::contains(split, "plain POST /plain [] abcd"),
+            "a head split across reads: " + split,
+        );
+        // parse_request fills body_bytes from the body it parses
+        let parsed = std::http::parse_request("POST /x HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc");
+        std::test::assert_eq_int(len(parsed.body_bytes), 3, "parse_request fills body_bytes");
         let wrong = post(base + "/healthz", "");
         std::test::assert_eq_int(wrong.status, 405, "another method on a row's path");
         std::test::assert(

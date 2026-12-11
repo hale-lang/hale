@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#9e5c2eab
+== crates/hale-stdlib/hl/api_rpc.hl#2980aea0
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -9560,7 +9560,7 @@ dynamic	__StdHttpSseWriter	on pool:edge
 dynamic	__StdIoTcpConnFlow	on pool:__api_http|pool:edge
 dynamic	__StdIoTcpConnInline	on pool:__api_http|pool:edge
 dynamic	__StdIoTcpConnections	on pool:__api_http|pool:edge|unknown (no instance)
-dynamic	__StdIoTcpStream	on pool:__api_http|pool:edge|unknown (no instance)
+dynamic	__StdIoTcpStream	on pool:__api_http|pool:client|pool:edge|unknown (no instance)
 
 == tests/hale/restart_birth_check_test.hl
 root	App

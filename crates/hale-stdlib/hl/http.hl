@@ -49,6 +49,14 @@ type __StdHttpRequest {
     version: String = "HTTP/1.1";
     headers: String = "";
     body: String = "";
+    /// GH #2356: the body as bytes, beside the String view. `parse_request`
+    /// fills it from the body it parses (a String in, so the two agree);
+    /// `http::Rest`'s fallback sets it to the body as received, every
+    /// byte, before the program's handler runs, so a `multipart/form-data`
+    /// upload whose bytes include a NUL can be read whole. A hand-built
+    /// Request leaves it empty. `body` stays the String view it was, so
+    /// nothing that reads it changes.
+    body_bytes: Bytes = b"";
     /// The live connection fd (Upgrade/takeover surface,
     /// 2026-07-19). Populated by the Server's per-connection
     /// loop before dispatch; -1 when the Request was built by
@@ -259,7 +267,8 @@ fn __parse_http_request(raw: String) -> std::http::Request {
             path: "",
             version: "",
             headers: headers,
-            body: body
+            body: body,
+            body_bytes: std::bytes::from_string(body)
         };
     }
     let line_len = len(request_line);
@@ -273,7 +282,8 @@ fn __parse_http_request(raw: String) -> std::http::Request {
             path: after_method,
             version: "",
             headers: headers,
-            body: body
+            body: body,
+            body_bytes: std::bytes::from_string(body)
         };
     }
     let after_method_len = len(after_method);
@@ -285,7 +295,8 @@ fn __parse_http_request(raw: String) -> std::http::Request {
         path: path,
         version: version,
         headers: headers,
-        body: body
+        body: body,
+        body_bytes: std::bytes::from_string(body)
     };
 }
 

@@ -3538,21 +3538,27 @@ fn verdict_changes() {
     // an `http::Rest` fallback's call of the program's handler
     pinned(
         "tests/hale/rest_fallback_test.hl",
-        3,
+        // seven more call lines since the raw-request helpers (GH #2356):
+        // the streams' connect, send_bytes, sleep and recv
+        10,
         &[
             "Front::handle",
             "Tokens::principal",
             "Tokens::refused",
         ],
         &[
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 4),
+            // the `/upload` answer (GH #2356) is one more concatenation and
+            // one more Response literal in the handler
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 6),
             ("once-per-invocation -> per-iteration-reclaim", 2),
         ],
         &[
             "Front::handle StringConcat #1 InvokedUnboundedly",
+            "Front::handle StringConcat #14 InvokedUnboundedly",
             "Front::handle StringConcat #8 InvokedUnboundedly",
             "Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly",
             "Front::handle StructLit(\"std::http::Response\") #2 InvokedUnboundedly",
+            "Front::handle StructLit(\"std::http::Response\") #3 InvokedUnboundedly",
         ],
     );
     // GH #2216: a call on a literal of an imported seed's locus
