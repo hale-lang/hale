@@ -4,8 +4,12 @@
 // twice, five copies of the body beyond the receive buffer, and a
 // downstream api's peak grew by four more bodies a request than v0.40.0's.
 // The fallback now parses the head alone and takes one slice for
-// `body_bytes` and one String view for `body`. The process's peak RSS
-// over one 8 MiB upload (client and listener in one process) pins it.
+// `body_bytes` and one String view for `body`. The handler reports the
+// process's resident size while it runs, when every copy the listener
+// made is still live; the client (same process) compares it with the
+// resident size just before the upload. Current RSS, not the peak: the
+// peak a `hale test` child inherits can exceed the upload's footprint,
+// which would read as zero growth whatever the listener copied.
 
 type Health { status: String; }
 type Done { ok: Bool; }
@@ -25,10 +29,14 @@ locus Probe {
     fn live() -> Health { return Health { status: "live" }; }
 }
 
-// the fallback answers with the body's length, as it saw it
+// the fallback answers with the body's length as it saw it, and the
+// process's resident size at that moment
 locus Front {
     fn handle(req: std::http::Request) -> std::http::Response {
-        return std::http::Response { status: 200, body: to_string(len(req.body_bytes)) };
+        return std::http::Response {
+            status: 200,
+            body: to_string(len(req.body_bytes)) + " " + to_string(std::process::rss_bytes()),
+        };
     }
 }
 
@@ -65,28 +73,37 @@ locus Driver {
     run() {
         let base = "http://" + self.web;
         // a warm request first, so the listener's buffers and the client's
-        // exist before the peak is read
+        // exist before the resident size is read
         let warm = post_bytes(base + "/upload", std::bytes::from_string("warm"));
         std::test::assert_eq_int(warm.status, 200, "the fallback answers");
-        std::test::assert_eq_str(std::str::from_bytes(warm.body), "4", "and saw the small body");
+        let warm_text = std::str::from_bytes(warm.body);
+        std::test::assert(
+            std::str::starts_with(warm_text, "4 "),
+            "and saw the small body: " + warm_text,
+        );
 
         let body = big(8);
         let n = len(body);
-        let before = std::process::peak_rss_bytes();
+        let before = std::process::rss_bytes();
         let r = post_bytes(base + "/upload", body);
-        let grown = std::process::peak_rss_bytes() - before;
         std::test::assert_eq_int(r.status, 200, "the large upload is answered");
-        std::test::assert_eq_str(
-            std::str::from_bytes(r.body),
-            to_string(n),
-            "the handler saw every byte",
+        // "<len> <rss>"
+        let answer = std::str::from_bytes(r.body);
+        std::test::assert(
+            std::str::starts_with(answer, to_string(n) + " "),
+            "the handler saw every byte: " + answer,
         );
-        // the client holds the body and its request's bytes; the listener
-        // the received buffer, the body's slice and its String view
+        let sp = std::str::index_of_from(answer, " ", 0);
+        let during = std::str::parse_int(answer[(sp + 1)..len(answer)]) or 0;
+        std::test::assert(during > 0, "the handler reported the resident size: " + answer);
+        let grown = during - before;
+        // live while the handler runs: the client's request bytes, and on
+        // the listener the received buffer, the body's slice and its
+        // String view; v0.42.0 held three more copies of the body there
         std::test::assert(
             grown < 4 * n,
-            "one large request grows the process's peak by fewer than four bodies: grew "
-                + to_string(grown) + " for a body of " + to_string(n),
+            "while the handler runs, fewer than four bodies more are resident than before the upload: "
+                + to_string(grown) + " more, for a body of " + to_string(n),
         );
         "rest.done" <- Done { ok: true };
     }

@@ -3572,11 +3572,14 @@ fn verdict_changes() {
             "Tokens::refused",
         ],
         &[
-            // the handler answers with one Response literal
-            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 1),
+            // the handler answers with the body's length and the resident size
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 2),
             ("once-per-invocation -> per-iteration-reclaim", 1),
         ],
-        &["Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly"],
+        &[
+            "Front::handle StringConcat #1 InvokedUnboundedly",
+            "Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly",
+        ],
     );
     // GH #2216: a call on a literal of an imported seed's locus
     // (`let a = db::Args { }; a.add(…)`) types its receiver through the
