@@ -92,8 +92,8 @@ enum Act {
 
 /// One generated program: `n` loci `L0..`, each holding the loci it owns
 /// (a forest over the index order), publishing and subscribing topics
-/// `T0..`, with a method `m` and a handler per subscription; a main locus
-/// holding the roots.
+/// `T0..` (never both of one topic), with a method `m` and a handler per
+/// subscription; a main locus holding the roots.
 struct Program {
     loci: usize,
     topics: usize,
@@ -149,15 +149,21 @@ fn generate(seed: u64) -> Program {
     let mut subscribes: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); loci];
     for t in 0..topics {
         // Every topic has a publisher and a subscriber, so a count is never
-        // over nothing and a route always exists.
-        publishes[r.below(loci)].insert(t);
-        subscribes[r.below(loci)].insert(t);
+        // over nothing and a route always exists; no locus publishes a
+        // topic it subscribes, which the check refuses as a re-entrant
+        // synchronous cycle (a handler publishing onto itself).
+        let s = r.below(loci);
+        subscribes[s].insert(t);
         for l in 0..loci {
-            if r.chance(1, 4) {
-                publishes[l].insert(t);
-            }
-            if r.chance(1, 4) {
+            if l != s && r.chance(1, 4) {
                 subscribes[l].insert(t);
+            }
+        }
+        let p = (s + 1 + r.below(loci - 1)) % loci;
+        publishes[p].insert(t);
+        for l in 0..loci {
+            if !subscribes[l].contains(&t) && r.chance(1, 4) {
+                publishes[l].insert(t);
             }
         }
     }
