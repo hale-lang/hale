@@ -859,6 +859,81 @@ fn the_progress_pilot_proves_its_progress_and_conservation_claims() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Review (LN4 part 3): two variants of the progress pilot that both
+/// verifiers must accept. A relay that answers in a loop owes `Done`
+/// without bound, yet a count that does not read `Done` (`born(sink)`) is
+/// conserved: Lean's most-move skips a zero coefficient's unbounded end, as
+/// the checker does. And a relay with a `dissolve()` still drains under
+/// its fairness: the fair set leaves out its teardown and the teardown's
+/// sends, which no run takes.
+#[test]
+fn progress_variants_check_in_lean_too() {
+    let source = std::fs::read_to_string(pilot().join("progress.hl")).unwrap();
+    let looped = source
+        .replace("fn on_work(j: Job) { Done <- j; }", "fn on_work(j: Job) {\n        for i in 0..j.n { Done <- j; }\n    }")
+        .replace(
+            "        kept: require conserves(tokens(topic Work) + tokens(topic Done)) across relay;",
+            "        sinks: require conserves(born(sink)) across relay;",
+        )
+        .replace(
+            "        finished: require eventually(pending(topic Done at sink) == 0) under fair(sink)\n        decreases tokens(topic Done) + 2 * tokens(topic Work);\n",
+            "",
+        );
+    // (With a teardown, a send may reach none once it has begun, so the
+    // conservation is not claimed there.)
+    let torn = source
+        .replace("fn on_work(j: Job) { Done <- j; }", "fn on_work(j: Job) { Done <- j; }\n    dissolve() { }")
+        .replace("        kept: require conserves(tokens(topic Work) + tokens(topic Done)) across relay;\n", "");
+    for (name, src, theorems) in [("looped", looped, 2), ("torn", torn, 2)] {
+        let dir = scratch(&format!("progress-{name}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("progress.hl"), &src).unwrap();
+        let pkg = dir.join("pkg");
+        let (code, out, err) = run(&["verify", "progress.hl", "--lean", pkg.to_str().unwrap()], &dir);
+        assert_eq!(code, 0, "{name}: verify --lean failed:\n{out}\n{err}");
+        assert!(out.contains(&format!("{theorems} theorem(s)")), "{name}: {out}");
+        if name == "torn" {
+            // No teardown step in a fair set.
+            let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+            let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+            let torn_steps: Vec<u64> = model
+                .lines()
+                .filter(|l| l.contains("true⟩, -- step "))
+                .map(|l| l.split("-- step ").nth(1).unwrap().split(':').next().unwrap().parse().unwrap())
+                .collect();
+            assert!(!torn_steps.is_empty(), "the relay's dissolve is a teardown step:\n{model}");
+            for line in claims.lines().filter(|l| l.contains(".eventually [")) {
+                // `.eventually [P] [G] [born]`: G is the second list.
+                let rest = line.split(".eventually ").nth(1).unwrap();
+                let mut depth = 0;
+                let close = rest.char_indices().find(|(_, c)| {
+                    match c {
+                        '[' => depth += 1,
+                        ']' => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                });
+                let after = &rest[close.unwrap().0 + 1..];
+                let g = &after[after.find('[').unwrap() + 1..after.find(']').unwrap()];
+                let fair: Vec<u64> = g.split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().parse().unwrap()).collect();
+                assert!(!fair.is_empty(), "{line}");
+                for t in &torn_steps {
+                    assert!(!fair.contains(t), "{name}: teardown step {t} in a fair set: {line}");
+                }
+            }
+        }
+        if lake().is_some() {
+            let (code, out, err) = run(&["verify", "progress.hl", "--check-lean", pkg.to_str().unwrap()], &dir);
+            assert_eq!(code, 0, "{name}: Lean refused the package:\n{out}\n{err}");
+            assert!(out.contains(&format!("Lean checked {theorems} theorem(s)")), "{name}: {out}");
+        } else {
+            eprintln!("skipped the Lean half: `lake` is not installed");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     // `builds.hl` (F.69, GH #2224): GH #2224's two laws — the hosted fetch

@@ -24,15 +24,17 @@ disable. A run where `P` never holds then lowers a natural number
 infinitely often and never raises it. -/
 
 /-- The most a step moves `Σ d[i]·x(k+i)` by: each coefficient times its
-counter's high end when non-negative, its low end when negative; `none`
-when that end is unbounded. -/
+counter's high end when positive, its low end when negative, nothing when
+zero (a counter the expression does not read may move without bound);
+`none` when a read end is unbounded. -/
 def dmax (st : Transition) : List Int → Nat → Option Int
   | [], _ => some 0
   | c :: cs, k =>
     match dmax st cs (k + 1) with
     | none => none
     | some rest =>
-      if 0 ≤ c then
+      if c = 0 then some rest
+      else if 0 ≤ c then
         match (st.bounds k).2 with
         | some h => some (c * h + rest)
         | none => none
@@ -53,8 +55,10 @@ theorem dmax_ge (st : Transition) (s s' : State)
       have ihr := ih (k + 1) rest hrest
       simp only [dsum]
       obtain ⟨hlo, hhi⟩ := hp k
+      by_cases hz : c = 0
+      · subst hz; simp at h; subst h; omega
       by_cases hc : 0 ≤ c
-      · simp [hc] at h
+      · simp [hz, hc] at h
         split at h
         · rename_i hv heq
           simp at h; subst h
@@ -63,7 +67,7 @@ theorem dmax_ge (st : Transition) (s s' : State)
           rw [Int.mul_sub] at this
           omega
         · simp at h
-      · simp [hc] at h; subst h
+      · simp [hz, hc] at h; subst h
         have : c * ((s' k : Int) - (s k : Int)) ≤ c * (st.bounds k).1 :=
           Int.mul_le_mul_of_nonpos_left (by omega) hlo
         rw [Int.mul_sub] at this
@@ -89,18 +93,82 @@ theorem Lin.least_sound (l : Lin) (st : Transition) (n : Nat) (m : Int) (hw : l.
   rw [Lin.eval_dense l n s' hw, Lin.eval_dense l n s hw]
   omega
 
-/-- A run: every step a step of the system, none a teardown. -/
+/-- No step but a teardown can fire at `s`: the program has stopped short
+of its shutdown. -/
+def Sys.Halted (sys : Sys) (s : State) : Prop :=
+  ∀ st ∈ sys.steps, st.teardown = false → ∀ s', ¬ st.fires s s'
+
+/-- A run: each step of it a step of the system that is no teardown, or,
+at a state where none can fire, the state again — a finite execution
+that stops is a run that stays where it stopped. -/
 def Sys.Run (sys : Sys) (r : Nat → State) : Prop :=
+  ∀ i, (∃ st ∈ sys.steps, st.teardown = false ∧ st.fires (r i) (r (i + 1))) ∨ (sys.Halted (r i) ∧ r (i + 1) = r i)
+
+/-- Every step of it a step of the system (a run that never stops). -/
+def Sys.Moves (sys : Sys) (r : Nat → State) : Prop :=
   ∀ i, ∃ st ∈ sys.steps, st.teardown = false ∧ st.fires (r i) (r (i + 1))
 
-/-- Weakly fair to the steps `G` (by index): each one enabled at every
-state from some point on is taken at some point after it. -/
+/-- Weakly fair to the steps `G` (by index): each one, no teardown, that
+can fire at every state from some point on is taken at some point after
+it. -/
 def Sys.Fair (sys : Sys) (G : List Nat) (r : Nat → State) : Prop :=
-  ∀ k ∈ G, ∀ st, sys.steps[k]? = some st → ∀ i, (∀ j, i ≤ j → st.enabled (r j)) → ∃ j, i ≤ j ∧ st.fires (r j) (r (j + 1))
+  ∀ k ∈ G, ∀ st, sys.steps[k]? = some st → st.teardown = false →
+    ∀ i, (∀ j, i ≤ j → ∃ s', st.fires (r j) s') → ∃ j, i ≤ j ∧ st.fires (r j) (r (j + 1))
+
+/-- A step whose bounds are ordered and whose every negative move its
+guard covers (an atom `x + k ≥ 0` of its own counter with `k ≤ lo`):
+wherever it is enabled, it can fire. -/
+def Transition.fireable (st : Transition) : Bool :=
+  st.effect.all fun e =>
+    (match e.hi with
+      | some h => decide (e.lo ≤ h)
+      | none => true)
+    && (decide (0 ≤ e.lo) || st.guard.any fun g => g.terms == [(e.var, 1)] && decide (g.const ≤ e.lo))
+
+theorem Transition.fires_of_enabled (st : Transition) (hf : st.fireable = true) (s : State) (he : st.enabled s) :
+    ∃ s', st.fires s s' := by
+  have key : ∀ v, 0 ≤ (s v : Int) + (st.bounds v).1 ∧ ∀ h, (st.bounds v).2 = some h → (st.bounds v).1 ≤ h := by
+    intro v
+    unfold Transition.bounds
+    cases hfind : st.effect.find? (fun e => e.var == v) with
+    | none => simp
+    | some e =>
+      simp only
+      have hmem := List.mem_of_find?_eq_some hfind
+      have hvar : e.var = v := by simpa using List.find?_some hfind
+      have hall := List.all_eq_true.mp hf e hmem
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.any_eq_true] at hall
+      obtain ⟨hhi, hlo⟩ := hall
+      constructor
+      · rcases hlo with h0 | ⟨g, hg, hgc⟩
+        · omega
+        · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hgc
+          obtain ⟨hgt, hgk⟩ := hgc
+          have hh := he g hg
+          unfold Lin.holds Lin.eval at hh
+          rw [hgt] at hh
+          simp at hh
+          rw [hvar] at hh
+          omega
+      · intro h hh
+        rw [hh] at hhi
+        simpa using hhi
+  refine ⟨fun v => ((s v : Int) + (st.bounds v).1).toNat, he, ?_⟩
+  intro v
+  obtain ⟨h0, hle⟩ := key v
+  have e : (((s v : Int) + (st.bounds v).1).toNat : Int) = (s v : Int) + (st.bounds v).1 := Int.toNat_of_nonneg h0
+  show (st.bounds v).1 ≤ (((s v : Int) + (st.bounds v).1).toNat : Int) - (s v : Int)
+    ∧ ∀ h, (st.bounds v).2 = some h → (((s v : Int) + (st.bounds v).1).toNat : Int) - (s v : Int) ≤ h
+  rw [e]
+  refine ⟨by omega, ?_⟩
+  intro h hh
+  have := hle h hh
+  omega
 
 /-- `require eventually(P) under fair(G)`: from every reachable state at
 which the `born` facts hold (the static tower born, nothing torn down),
-every run fair to `G` reaches a state where every fact of `P` holds. -/
+every run fair to `G` — one that stops included, staying where it
+stopped — reaches a state where every fact of `P` holds. -/
 def Sys.eventually (sys : Sys) (P : List Lin) (G : List Nat) (born : List Lin) : Prop :=
   ∀ r, sys.Reach (r 0) → (∀ b ∈ born, b.holds (r 0)) → sys.Run r → sys.Fair G r → ∃ i, ∀ p ∈ P, p.holds (r i)
 
@@ -305,6 +373,7 @@ def helpOk (sys : Sys) (G : List Nat) (hyps : List Lin) (V : Lin) : List Lin →
     G.contains h &&
     (match sys.steps[h]? with
       | some st =>
+        !st.teardown && st.fireable &&
         (match V.rise st sys.vars with
           | some m => decide (m ≤ -1)
           | none => false)
@@ -315,7 +384,8 @@ def helpOk (sys : Sys) (G : List Nat) (hyps : List Lin) (V : Lin) : List Lin →
 
 theorem helpOk_mem (sys : Sys) (G : List Nat) (hyps : List Lin) (V : Lin) :
     ∀ (as : List Lin) (hs : List (Nat × List FCert × List (List FCert))), helpOk sys G hyps V as hs = true →
-      ∀ a ∈ as, ∃ h st gc kc, h ∈ G ∧ sys.steps[h]? = some st ∧ (∃ m, V.rise st sys.vars = some m ∧ m ≤ -1)
+      ∀ a ∈ as, ∃ h st gc kc, h ∈ G ∧ sys.steps[h]? = some st ∧ st.teardown = false ∧ st.fireable = true
+        ∧ (∃ m, V.rise st sys.vars = some m ∧ m ≤ -1)
         ∧ implOk sys.vars (hyps ++ [a.fails]) st.guard gc = true
         ∧ allKeepBut st sys.vars (hyps ++ st.guard) st.guard sys.steps kc = true := by
   intro as
@@ -334,13 +404,13 @@ theorem helpOk_mem (sys : Sys) (G : List Nat) (hyps : List Lin) (V : Lin) :
         cases hs' : sys.steps[h]? with
         | none => simp [hs'] at hst
         | some st =>
-          simp only [hs', Bool.and_eq_true] at hst
-          obtain ⟨⟨hrise, himpl⟩, hkeep⟩ := hst
+          simp only [hs', Bool.and_eq_true, Bool.not_eq_true'] at hst
+          obtain ⟨⟨⟨⟨htd, hfire⟩, hrise⟩, himpl⟩, hkeep⟩ := hst
           cases hr : V.rise st sys.vars with
           | none => simp [hr] at hrise
           | some m =>
             simp [hr] at hrise
-            exact ⟨h, st, gc, kc, by simpa using hG, hs', ⟨m, hr, hrise⟩, himpl, hkeep⟩
+            exact ⟨h, st, gc, kc, by simpa using hG, hs', htd, hfire, ⟨m, hr, hrise⟩, himpl, hkeep⟩
       | tail _ hb => exact ih hs hrest b hb
 
 def checkEventually (sys : Sys) (P : List Lin) (G : List Nat) (born : List Lin) (c : ProgressCert) : Bool :=
@@ -384,8 +454,9 @@ theorem Sys.run_reach (sys : Sys) (r : Nat → State) (h0 : sys.Reach (r 0)) (hr
   induction i with
   | zero => exact h0
   | succ i ih =>
-    obtain ⟨st, hmem, _, hf⟩ := hrun i
-    exact Sys.Reach.step st hmem ih hf
+    rcases hrun i with ⟨st, hmem, _, hf⟩ | ⟨_, heq⟩
+    · exact Sys.Reach.step st hmem ih hf
+    · rw [heq]; exact ih
 
 theorem checkEventually_sound (sys : Sys) (P : List Lin) (G : List Nat) (born : List Lin) (c : ProgressCert)
     (h : checkEventually sys P G born c = true) : sys.eventually P G born := by
@@ -411,23 +482,47 @@ theorem checkEventually_sound (sys : Sys) (P : List Lin) (G : List Nat) (born : 
     induction i with
     | zero => exact hborn0
     | succ i ih =>
-      obtain ⟨st, hmem, htd, hf⟩ := hrun i
-      obtain ⟨cs, hcs⟩ := allKeepRun_mem _ _ _ _ _ hkeep st hmem htd
-      have hh : ∀ x ∈ c.inv.inv ++ born, x.holds (r i) := by
-        intro x hx
-        rcases List.mem_append.mp hx with hi | hb
-        · exact hinvAt i x hi
-        · exact ih x hb
-      exact keepsOk_sound _ _ st (r i) (r (i + 1)) hh hf born cs hcs
+      rcases hrun i with ⟨st, hmem, htd, hf⟩ | ⟨_, heq⟩
+      · obtain ⟨cs, hcs⟩ := allKeepRun_mem _ _ _ _ _ hkeep st hmem htd
+        have hh : ∀ x ∈ c.inv.inv ++ born, x.holds (r i) := by
+          intro x hx
+          rcases List.mem_append.mp hx with hi | hb
+          · exact hinvAt i x hi
+          · exact ih x hb
+        exact keepsOk_sound _ _ st (r i) (r (i + 1)) hh hf born cs hcs
+      · rw [heq]; exact ih
   have hyps : ∀ i, ∀ x ∈ c.inv.inv ++ born, x.holds (r i) := by
     intro i x hx
     rcases List.mem_append.mp hx with hi | hb
     · exact hinvAt i x hi
     · exact hbornAt i x hb
+  -- Wherever a fact of `P` fails, its helpful step is enabled, so it can
+  -- fire: the run never stops, it moves.
+  have henabled : ∀ i, ∀ a ∈ P, ¬ a.holds (r i) → ∃ hix st kc, hix ∈ G ∧ sys.steps[hix]? = some st
+      ∧ st.teardown = false ∧ st.fireable = true ∧ (∃ m, c.V.rise st sys.vars = some m ∧ m ≤ -1)
+      ∧ allKeepBut st sys.vars (c.inv.inv ++ born ++ st.guard) st.guard sys.steps kc = true ∧ st.enabled (r i) := by
+    intro i a ha hna
+    obtain ⟨hix, st, gc, kc, hG, hst, htd, hfire, hm, himpl, hkc⟩ := helpOk_mem _ _ _ _ _ _ hhelp a ha
+    refine ⟨hix, st, kc, hG, hst, htd, hfire, hm, hkc, ?_⟩
+    have hh : ∀ x ∈ c.inv.inv ++ born ++ [a.fails], x.holds (r i) := by
+      intro x hx
+      rcases List.mem_append.mp hx with hi | hf
+      · exact hyps i x hi
+      · simp at hf; subst hf; exact Lin.fails_holds a (r i) hna
+    exact implOk_sound _ _ (r i) hh st.guard gc himpl
+  have hmoves : sys.Moves r := by
+    intro i
+    rcases hrun i with hm | ⟨hhalt, _⟩
+    · exact hm
+    · exfalso
+      obtain ⟨a, ha, hna⟩ := hfail i
+      obtain ⟨_, st, _, _, hst, htd, hfire, _, _, hen⟩ := henabled i a ha hna
+      obtain ⟨s', hf⟩ := Transition.fires_of_enabled st hfire (r i) hen
+      exact hhalt st (List.mem_of_getElem? hst) htd s' hf
   have hnn : ∀ i, 0 ≤ c.V.eval (r i) := fun i => FCert.sound _ _ _ _ hvnn (r i) (hinvAt i)
   have hmon : ∀ i, c.V.eval (r (i + 1)) ≤ c.V.eval (r i) := by
     intro i
-    obtain ⟨st, hmem, htd, hf⟩ := hrun i
+    obtain ⟨st, hmem, htd, hf⟩ := hmoves i
     rcases monoOk_mem _ _ _ _ _ hmono st hmem htd with ⟨m, hm, hle⟩ | ⟨fc, hfc⟩
     · have := Lin.rise_sound c.V st sys.vars m hVw hm (r i) (r (i + 1)) hf
       omega
@@ -441,15 +536,8 @@ theorem checkEventually_sound (sys : Sys) (P : List Lin) (G : List Nat) (born : 
   have hdec : ∀ i, ∃ j, i ≤ j ∧ c.V.eval (r (j + 1)) < c.V.eval (r j) := by
     intro i
     obtain ⟨a, ha, hna⟩ := hfail i
-    obtain ⟨hix, st, gc, kc, hG, hst, ⟨m, hm, hle⟩, himpl, hkc⟩ := helpOk_mem _ _ _ _ _ _ hhelp a ha
     -- the helpful step is enabled at `i`
-    have hen : st.enabled (r i) := by
-      have hh : ∀ x ∈ c.inv.inv ++ born ++ [a.fails], x.holds (r i) := by
-        intro x hx
-        rcases List.mem_append.mp hx with hi | hf
-        · exact hyps i x hi
-        · simp at hf; subst hf; exact Lin.fails_holds a (r i) hna
-      exact implOk_sound _ _ (r i) hh st.guard gc himpl
+    obtain ⟨hix, st, kc, hG, hst, htd, hfire, ⟨m, hm, hle⟩, hkc, hen⟩ := henabled i a ha hna
     -- taken at some `j ≥ i`: else it stays enabled, and fairness takes it
     have htaken : ∃ j, i ≤ j ∧ st.fires (r j) (r (j + 1)) := by
       apply Classical.byContradiction
@@ -462,7 +550,7 @@ theorem checkEventually_sound (sys : Sys) (P : List Lin) (G : List Nat) (born : 
         | succ j ih =>
           by_cases hji : i ≤ j
           · have hej := ih hji
-            obtain ⟨m', hmem', htd', hf'⟩ := hrun j
+            obtain ⟨m', hmem', htd', hf'⟩ := hmoves j
             by_cases hm' : m' = st
             · subst hm'
               exact absurd ⟨j, hji, hf'⟩ hnever
@@ -475,7 +563,7 @@ theorem checkEventually_sound (sys : Sys) (P : List Lin) (G : List Nat) (born : 
             exact keepsOk_sound _ _ m' (r j) (r (j + 1)) hh hf' st.guard cs hcs
           · have : i = j + 1 := by omega
             subst this; exact hen
-      obtain ⟨j, hij, hfj⟩ := hfair hix hG st hst i stays
+      obtain ⟨j, hij, hfj⟩ := hfair hix hG st hst htd i (fun j hj => Transition.fires_of_enabled st hfire (r j) (stays j hj))
       exact hnever ⟨j, hij, hfj⟩
     obtain ⟨j, hij, hfj⟩ := htaken
     have := Lin.rise_sound c.V st sys.vars m hVw hm (r j) (r (j + 1)) hfj
@@ -541,5 +629,65 @@ theorem checkConserves_sound (sys : Sys) (C : Lin) (G : List Nat) (inv : InvCert
             | tail _ h => exact h
           exact ih cs hc.2 this
   exact main G cs hcons hk
+
+/-! ## A run that stops
+
+The semantics is not vacuous for a system whose executions end: the run
+that stops stays where it stopped, and a goal still owed there fails. -/
+/-- One step, `x₀` from zero to one; then nothing can fire. -/
+def stopStep : Transition := { id := 0, guard := [⟨[(0, -1)], 0⟩], effect := [⟨0, 1, some 1⟩] }
+def stopSys : Sys := { vars := 1, steps := [stopStep] }
+def stopRun : Nat → State := fun i v => if i = 0 then 0 else if v = 0 then 1 else 0
+
+theorem stopStep_bounds (v : Nat) : stopStep.bounds v = if v = 0 then (1, some 1) else (0, some 0) := by
+  by_cases hv : v = 0
+  · subst hv; rfl
+  · simp [stopStep, Transition.bounds, List.find?, hv, Ne.symm hv]
+
+theorem stopRun_zero : stopRun 0 = State.zero := by funext v; simp [stopRun, State.zero]
+
+theorem stop_first : stopStep.fires (stopRun 0) (stopRun 1) := by
+  refine ⟨?_, ?_⟩
+  · intro g hg
+    simp [stopStep] at hg; subst hg
+    simp [Lin.holds, Lin.eval, stopRun]
+  · intro v
+    rw [stopStep_bounds]
+    by_cases hv : v = 0 <;> simp [hv, stopRun]
+
+theorem stop_halts (i : Nat) (hi : i ≠ 0) (s' : State) : ¬ stopStep.fires (stopRun i) s' := by
+  intro hf
+  have := hf.1 _ (List.mem_singleton_self _)
+  simp [stopRun, hi, Lin.holds, Lin.eval] at this
+
+/-- A run that stops is a run: this one stops at `x₀ = 1`, still owing
+`x₀ ≥ 2`, so the property fails — it is not vacuous for a system whose
+executions end. -/
+theorem stop_not_eventually : ¬ stopSys.eventually [⟨[(0, 1)], -2⟩] [0] [] := by
+  intro h
+  obtain ⟨i, hi⟩ := h stopRun (by rw [stopRun_zero]; exact Sys.Reach.start) (by simp)
+    (by
+      intro i
+      by_cases hi : i = 0
+      · subst hi
+        exact Or.inl ⟨stopStep, List.mem_singleton_self _, rfl, stop_first⟩
+      · right
+        refine ⟨?_, ?_⟩
+        · intro st hst _ s' hf
+          simp [stopSys] at hst
+          subst hst
+          exact stop_halts i hi s' hf
+        · funext v; simp [stopRun, hi])
+    (by
+      intro k hk st hst _ i hen
+      simp at hk; subst hk
+      simp [stopSys] at hst; subst hst
+      by_cases hi : i = 0
+      · subst hi
+        exact ⟨0, Nat.le_refl _, stop_first⟩
+      · obtain ⟨s', hf⟩ := hen i (Nat.le_refl _)
+        exact absurd hf (stop_halts i hi s'))
+  have := hi _ (List.mem_singleton_self _)
+  by_cases h0 : i = 0 <;> simp [stopRun, h0, Lin.holds, Lin.eval] at this
 
 end HaleCore

@@ -595,7 +595,7 @@ drained: require eventually(pending(topic Work at relay) == 0) under fair(relay)
 kept:    require conserves(tokens(topic Work) + tokens(topic Done)) across relay;
 ```
 
-`eventually(P) under fair(G)` says: once the program is up (every locus of the static tower born, nothing torn down), every run in which the steps of `G` are not starved — a handler of `G` that has work eventually runs — reaches a state where `P` holds. It is proved through the **ranking** after `decreases`, a count that no step raises and that a step of `G` lowers wherever `P` fails. `tokens(topic T [at G])` counts the messages of `T` in flight, queued or being sent, which is what a queue that empties is usually ranked by: here every job the source sends is a token, and only the relay's delivery takes one away.
+`eventually(P) under fair(G)` says: once the program is up (every locus of the static tower born, nothing torn down), every run in which the steps of `G` are not starved — a handler of `G` that has work eventually runs — reaches a state where `P` holds, and so does a run that stops: one that stops short of `P` breaks the claim. It is proved through the **ranking** after `decreases`, a count that no step raises and that a step of `G` lowers wherever `P` fails. `tokens(topic T [at G])` counts the messages of `T` in flight, queued or being sent, which is what a queue that empties is usually ranked by: here every job the source sends is a token, and only the relay's delivery takes one away.
 
 A wrong ranking is refused at the claim's line naming the step that raises it — `pending(topic Work at relay)` alone rises when the source's send lands — and a missing one asks for it.
 

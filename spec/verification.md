@@ -765,8 +765,11 @@ The remaining verbs (#382 phases 2–5):
   (`pending` plus `sending`). Read: **`eventually(P)`** — from every
   reachable state at which the static tower is born and nothing is torn
   down, every run that is weakly fair to `G`'s steps (the steps of `G`'s
-  loci, their sends included: a step that stays enabled is taken) and
-  takes no teardown reaches a state where `P` holds; **`conserves(C)`** —
+  loci, their sends included, but a teardown and its sends: a step that
+  can fire at every state from some point on is taken) and takes no
+  teardown reaches a state where `P` holds — a run that stops, at a
+  state where no step but a teardown can fire, included: it stays where
+  it stopped, so a goal still owed there is not reached; **`conserves(C)`** —
   every step of `G` leaves `C` where it was. Progress is proved through
   the **ranking** `V`, a linear expression over counts: the invariant
   (`Q`, and the structural facts) keeps `V` at or above zero; no step a
@@ -1973,7 +1976,7 @@ says `during`:
 | `always facts` | every fact (`Lin.holds`: `Σ c·x + k ≥ 0`, over the counters) holds at every state `Sys.Reach` reaches from `State.zero` by steps whose guards hold and whose counters move within their bounds | `always ⟨inv, steps⟩ impl` | each invariant fact holds at `State.zero`; for each step and fact, an `FCert` that the invariant and the step's guard give the fact shifted by the least the step moves it (`Lin.shift`, `none` when unbounded below); an `FCert` per claim fact from the invariant |
 | `before e₁ e₂` | at every reachable state, `e₂ ≥ 1` gives `e₁ ≥ 1` | `before ⟨inv, steps⟩ c` | the invariant as above, and `c`: the invariant and `−e₁ ≥ 0` give `−e₂ ≥ 0` |
 | `apart as bs` | no reachable state has a step of `as` and a step of `bs` (indexes into `sys.steps`) both enabled | `apart ⟨inv, steps⟩ cs` | the invariant as above, and for each pair, in order, an `FCert` that the invariant and both guards give `−1 ≥ 0` |
-| `eventually facts G born` | from every state `Sys.Reach` reaches at which the `born` facts hold (each locus of the static tower has all its instances born, nothing is torn down), every `Sys.Run` (an infinite sequence of steps, none a teardown) that is `Sys.Fair` to the steps `G` (each step of `G` enabled at every state from some point on is taken at some point after it) reaches a state where every fact holds | `eventually ⟨V, inv, keep, vnn, mono, help⟩` | `inv` is an `InvCert`; every step a run takes keeps the `born` facts; `inv` gives `V ≥ 0`; every step a run takes raises `V` by at most zero (`Lin.rise`), or the invariant, the `born` facts and its guard contradict; per fact, a step of `G` whose rise is at most `−1`, whose guard follows from the invariant, the `born` facts and the fact's failure (`Lin.fails`), and whose guard every other step a run takes keeps |
+| `eventually facts G born` | from every state `Sys.Reach` reaches at which the `born` facts hold (each locus of the static tower has all its instances born, nothing is torn down), every `Sys.Run` (a sequence of steps, none a teardown, that at a state where none can fire — `Sys.Halted` — stays there) that is `Sys.Fair` to the steps `G` (each step of `G`, no teardown, that can fire at every state from some point on is taken at some point after it) reaches a state where every fact holds | `eventually ⟨V, inv, keep, vnn, mono, help⟩` | `inv` is an `InvCert`; every step a run takes keeps the `born` facts; `inv` gives `V ≥ 0`; every step a run takes raises `V` by at most zero (`Lin.rise`), or the invariant, the `born` facts and its guard contradict; per fact, a step of `G`, no teardown and fireable wherever enabled (`Transition.fireable`), whose rise is at most `−1`, whose guard follows from the invariant, the `born` facts and the fact's failure (`Lin.fails`), and whose guard every other step a run takes keeps |
 | `conserves C G` | every step of `G` (by index) taken from a reachable state leaves `C` where it was | `conserves inv cs` | `inv` is an `InvCert`; per step of `G`, either its least and most moves of `C` are both zero, or an `FCert` that the invariant and its guard give `−1 ≥ 0` |
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
@@ -2022,11 +2025,17 @@ fair run from a reachable state where the `born` facts hold, and suppose
 no state of it satisfies the claim. Every state of the run is reachable,
 so the invariant holds there, and so do the `born` facts (every step a
 run takes keeps them); the ranking is a natural number there and never
-rises. At any point some fact fails, so its helpful step is enabled; no
-other step disables it, so it stays enabled until it is taken, and
-fairness takes it: the ranking falls. A natural number that never rises
-and falls infinitely often is impossible (`no_infinite_descent`). The
-fairness is weak and per step: the runtime does not starve a handler
+rises. At any point some fact fails, so its helpful step is enabled —
+and can fire there, for the check requires its guard to cover each of
+its negative moves (`Transition.fireable`) — so the run cannot have
+stopped there; no other step disables it, so it stays enabled until it
+is taken, and fairness takes it: the ranking falls. A natural number that never rises
+and falls infinitely often is impossible (`no_infinite_descent`). A run
+is `Sys.Run`: each step a step of the system and no teardown, or, at a
+state where none can fire (`Sys.Halted`), the state again — so a system
+whose executions end is not read vacuously, and HaleCore proves as much
+(`stop_not_eventually`: a one-step system that stops still owing its goal
+fails the property). The fairness is weak and per step: the runtime does not starve a handler
 that has work; nothing is assumed of a handler the claim's `fair(G)` does
 not name. `checkConserves_sound` is direct: a step's least and most moves
 of `C` bound its change.

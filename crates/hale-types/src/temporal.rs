@@ -351,6 +351,15 @@ pub fn group_steps(m: &ApplicationModel, sys: &Sys, g: &hale_model::GroupRef) ->
     (0..sys.steps.len()).filter(|i| r.transitions[sys.steps[*i].transition].locus.is_some_and(|l| loci.contains(&l))).collect()
 }
 
+/// A step that can fire wherever it is enabled: its bounds are ordered,
+/// and its guard covers each negative move (an atom `x + k ≥ 0` of its own
+/// counter with `k ≤ lo`). Lean's `Transition.fireable`, the same test.
+pub fn fireable(st: &sys::Step) -> bool {
+    st.effect.iter().all(|e| {
+        e.hi.is_none_or(|h| e.lo <= h) && (e.lo >= 0 || st.guard.iter().any(|g| g.terms == [(e.var, 1)] && g.konst <= e.lo))
+    })
+}
+
 /// The start facts of a progress claim: each locus of the static tower
 /// (exact instances, built nowhere else) has all its instances born —
 /// `born(L) − n ≥ 0` — and no locus has been torn down — `ended(L) ≤ 0`.
@@ -406,7 +415,10 @@ fn progress(
     };
     let v = lin_of(m, sys, dec);
     let facts: Vec<(Lin, usize)> = pred_facts(m, sys, pred);
-    let fair_steps = group_steps(m, sys, fair);
+    // A run takes no teardown, so fairness asks none of it: a teardown
+    // (or a teardown's send) in the fair set would be owed a turn the run
+    // can never give, and no run would be fair.
+    let fair_steps: Vec<usize> = group_steps(m, sys, fair).into_iter().filter(|i| !sys.steps[*i].teardown).collect();
     let born = born_facts(m, sys);
     let mut base: Vec<Lin> = inv.to_vec();
     base.extend(born.iter().cloned());
@@ -457,7 +469,7 @@ fn progress(
         let mut found = None;
         for &h in &fair_steps {
             let st = &sys.steps[h];
-            if st.teardown || !rise(sys, h, &v).is_some_and(|d| d <= -1) {
+            if st.teardown || !fireable(st) || !rise(sys, h, &v).is_some_and(|d| d <= -1) {
                 continue;
             }
             let Some(gc) = st.guard.iter().map(|g| farkas::implies(&hyps, g)).collect::<Option<Vec<Cert>>>() else {
