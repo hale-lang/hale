@@ -82,7 +82,7 @@ Every subcommand accepts `--help` (or `-h`) as its first argument.
 | `hale admin <endpoint>` | Launch a local web UI over a served exposure's description |
 | `hale api export --surface <S> [--out <dir> \| --check <dir> \| --tools-for <roles>]` | Export OpenAPI, JSON Schema, MCP tool definitions, and contract digest for `api` surface `<S>` |
 | `hale api client --surface <S> --lang hale\|ts [--out <file> \| --check <file>]` | Generate a typed Hale or TypeScript client for `api` surface `<S>` |
-| `hale api import <openapi-or-mcp> --as <S> [--out <file>]` | Generate an `api S from openapi\|mcp "..."` block and record types from an OpenAPI 3 JSON/YAML file/URL or MCP endpoint |
+| `hale api import <openapi-or-mcp> --as <S> [--out <file>]` | Generate an `api S from openapi\|mcp "..."` block and record types from an OpenAPI 3 JSON/YAML file/URL or MCP endpoint. An object schema is a record, an `allOf` of object schemas one record of all their properties (a `$ref` followed; the keywords beside a `$ref` fold in from OpenAPI 3.1), a string enum an enum, an array with `maxItems` a `bounded` list; what the codec cannot carry (a union, a map, an unbounded array, a composition a closed member contradicts) is `std::json::Value` with a comment saying why |
 | `hale api drift [<file\|dir>] [--surface <S>] [--document]` | Verify imported API surfaces against their upstream OpenAPI/MCP specs (exit 1 on drift) |
 
 ### Topology, Fleets, Observability & Editor Servers
