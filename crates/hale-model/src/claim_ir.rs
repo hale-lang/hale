@@ -444,6 +444,10 @@ pub enum ClaimIr {
         cmp: CountCmpIr,
         n: u64,
     },
+    /// F.69 (LN4): a temporal claim over the transition system — `require
+    /// always(P)`, `require before(e₁, e₂)`, `forbid concurrent(e₁, e₂)`
+    /// — with the `invariant` it is proved through, when one is written.
+    Temporal { form: TemporalIr, invariant: Option<Vec<TAtomIr>> },
 
     // ---------- fn/locus effect assertions (#265) ----------
     /// `@effects(none: {…})` — forbidden classes.
@@ -650,6 +654,188 @@ pub struct ClaimIrTable {
     /// force the lowering to mutate a finished model).
     pub provenance: ProvenanceTable,
 }
+
+/// F.69 (LN4): what a count of the transition system counts.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum TCountKindIr {
+    Published,
+    Pending,
+    Delivered,
+    Sending,
+    Born,
+    Ran,
+    Ended,
+}
+
+impl TCountKindIr {
+    /// Whether the operand is a topic (else a group).
+    pub fn takes_topic(self) -> bool {
+        matches!(self, TCountKindIr::Published | TCountKindIr::Pending | TCountKindIr::Delivered | TCountKindIr::Sending)
+    }
+
+    /// The count's word (`published`).
+    pub fn word(self) -> &'static str {
+        match self {
+            TCountKindIr::Published => "published",
+            TCountKindIr::Pending => "pending",
+            TCountKindIr::Delivered => "delivered",
+            TCountKindIr::Sending => "sending",
+            TCountKindIr::Born => "born",
+            TCountKindIr::Ran => "ran",
+            TCountKindIr::Ended => "ended",
+        }
+    }
+
+    /// The event's word, for a kind that counts an event (`publish`).
+    pub fn event_word(self) -> Option<&'static str> {
+        match self {
+            TCountKindIr::Published => Some("publish"),
+            TCountKindIr::Pending => None,
+            TCountKindIr::Delivered => Some("deliver"),
+            TCountKindIr::Sending => None,
+            TCountKindIr::Born => Some("birth"),
+            TCountKindIr::Ran => Some("run"),
+            TCountKindIr::Ended => Some("teardown"),
+        }
+    }
+
+    /// The kind a count's word names.
+    pub fn from_word(w: &str) -> Option<TCountKindIr> {
+        [
+            TCountKindIr::Published,
+            TCountKindIr::Pending,
+            TCountKindIr::Delivered,
+            TCountKindIr::Sending,
+            TCountKindIr::Born,
+            TCountKindIr::Ran,
+            TCountKindIr::Ended,
+        ]
+        .into_iter()
+        .find(|k| k.word() == w)
+    }
+}
+
+/// F.69 (LN4): one count, its operands resolved: the topic a message
+/// count counts on, and the group it is summed over (`at G`, or a locus
+/// count's operand).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct TCountIr {
+    /// What it counts.
+    pub kind: TCountKindIr,
+    /// Written as an event (`birth(G)`) rather than a count (`born(G)`).
+    pub event: bool,
+    /// The topic a message count counts on; `None` for a locus count.
+    pub topic: Option<TopicIrRef>,
+    /// The group it sums over: `at G`, or a locus count's operand.
+    pub group: Option<GroupRef>,
+}
+
+impl TCountIr {
+    /// The count's spelling (`delivered(topic Requests at server)`).
+    pub fn display(&self) -> String {
+        crate::claim_form::t_count(
+            if self.event { self.kind.event_word().unwrap_or(self.kind.word()) } else { self.kind.word() },
+            self.topic.as_ref().map(|t| t.name.display.as_str()),
+            self.group.as_ref().map(|g| g.name.display.as_str()),
+        )
+    }
+}
+
+/// F.69 (LN4): `Σ cᵢ·countᵢ + k`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct TLinIr {
+    /// Each count with its coefficient, as written.
+    pub terms: Vec<(i64, TCountIr)>,
+    /// The constant.
+    pub konst: i64,
+}
+
+impl TLinIr {
+    pub fn display(&self) -> String {
+        let terms: Vec<(i64, String)> = self.terms.iter().map(|(c, t)| (*c, t.display())).collect();
+        crate::claim_form::t_lin(&terms, self.konst)
+    }
+}
+
+/// F.69 (LN4): a comparison of an atom.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum TCmpIr {
+    Le,
+    Lt,
+    Ge,
+    Gt,
+    Eq,
+}
+
+impl TCmpIr {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TCmpIr::Le => "<=",
+            TCmpIr::Lt => "<",
+            TCmpIr::Ge => ">=",
+            TCmpIr::Gt => ">",
+            TCmpIr::Eq => "==",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<TCmpIr> {
+        [TCmpIr::Le, TCmpIr::Lt, TCmpIr::Ge, TCmpIr::Gt, TCmpIr::Eq].into_iter().find(|c| c.as_str() == w)
+    }
+}
+
+/// F.69 (LN4): `lhs ⋈ rhs`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct TAtomIr {
+    /// The left side.
+    pub lhs: TLinIr,
+    /// The comparison.
+    pub cmp: TCmpIr,
+    /// The right side.
+    pub rhs: TLinIr,
+}
+
+/// F.69 (LN4): a predicate's spelling, its atoms joined by `and`.
+pub fn t_pred_display(atoms: &[TAtomIr]) -> String {
+    let a: Vec<(String, &str, String)> = atoms.iter().map(|x| (x.lhs.display(), x.cmp.as_str(), x.rhs.display())).collect();
+    crate::claim_form::t_pred(&a)
+}
+
+/// F.69 (LN4): the temporal forms.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum TemporalIr {
+    Always(Vec<TAtomIr>),
+    Before(TCountIr, TCountIr),
+    Concurrent(TCountIr, TCountIr),
+}
+
+impl TemporalIr {
+    /// The form's word: `always`, `before`, `concurrent`.
+    pub fn word(&self) -> &'static str {
+        match self {
+            TemporalIr::Always(_) => "always",
+            TemporalIr::Before(..) => "before",
+            TemporalIr::Concurrent(..) => "concurrent",
+        }
+    }
+
+    /// Every count of the form, in source order.
+    pub fn counts(&self) -> Vec<&TCountIr> {
+        match self {
+            TemporalIr::Always(p) => p.iter().flat_map(|a| a.lhs.terms.iter().chain(a.rhs.terms.iter()).map(|(_, c)| c)).collect(),
+            TemporalIr::Before(a, b) | TemporalIr::Concurrent(a, b) => vec![a, b],
+        }
+    }
+}
+
+/// Every count a temporal law names, its invariant's included.
+pub fn temporal_counts<'a>(form: &'a TemporalIr, invariant: &'a Option<Vec<TAtomIr>>) -> Vec<&'a TCountIr> {
+    let mut v = form.counts();
+    if let Some(i) = invariant {
+        v.extend(i.iter().flat_map(|a| a.lhs.terms.iter().chain(a.rhs.terms.iter()).map(|(_, c)| c)));
+    }
+    v
+}
+
 
 /// The judgment family that owns a lowered row — the unit at which
 /// Change-5 migration, artifact adequacy, and the corpus
@@ -866,6 +1052,7 @@ impl ClaimIr {
             | ClaimIr::Cover { group, .. }
             | ClaimIr::RouteCoverage { group, .. } => vec![group],
             ClaimIr::RequireSeparateDomains { left, right } => vec![left, right],
+            ClaimIr::Temporal { form, invariant } => temporal_counts(form, invariant).into_iter().filter_map(|c| c.group.as_ref()).collect(),
             _ => Vec::new(),
         }
     }
@@ -1198,6 +1385,43 @@ impl ClaimRow {
                 json_str(cmp.as_str()),
                 n
             ),
+            ClaimIr::Temporal { form, invariant } => {
+                let count = |c: &TCountIr| -> String {
+                    format!(
+                        "{{\"count\": {}, \"event\": {}, \"topic\": {}, \"group\": {}}}",
+                        json_str(c.kind.word()),
+                        c.event,
+                        c.topic.as_ref().map_or_else(|| "null".to_string(), &tref),
+                        c.group.as_ref().map_or_else(|| "null".to_string(), &gref)
+                    )
+                };
+                let lin = |l: &TLinIr| -> String {
+                    format!(
+                        "{{\"terms\": [{}], \"const\": {}}}",
+                        l.terms.iter().map(|(k, c)| format!("[{}, {}]", k, count(c))).collect::<Vec<_>>().join(", "),
+                        l.konst
+                    )
+                };
+                let pred = |p: &[TAtomIr]| -> String {
+                    format!(
+                        "[{}]",
+                        p.iter()
+                            .map(|a| format!("{{\"lhs\": {}, \"cmp\": {}, \"rhs\": {}}}", lin(&a.lhs), json_str(a.cmp.as_str()), lin(&a.rhs)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                let body = match form {
+                    TemporalIr::Always(p) => format!("\"pred\": {}", pred(p)),
+                    TemporalIr::Before(a, b) | TemporalIr::Concurrent(a, b) => format!("\"events\": [{}, {}]", count(a), count(b)),
+                };
+                format!(
+                    "{{\"kind\": \"temporal\", \"form\": {}, {}, \"invariant\": {}}}",
+                    json_str(form.word()),
+                    body,
+                    invariant.as_ref().map_or_else(|| "null".to_string(), |i| pred(i))
+                )
+            }
             ClaimIr::EffectForbid { at, classes } => format!(
                 "{{\"kind\": \"effect_forbid\", \"at\": {}, \
                  \"classes\": {}}}",
@@ -1375,7 +1599,10 @@ impl ClaimRow {
             | ClaimIr::RequireNoSilentLossGroup { .. }
             | ClaimIr::Cover { .. }
             | ClaimIr::RouteCoverage { .. }
-            | ClaimIr::Count { .. } => JudgmentFamily::Endpoint,
+            | ClaimIr::Count { .. }
+            // F.69 (LN4): judged over the transition system its
+            // publish, subscribe and instance rows define.
+            | ClaimIr::Temporal { .. } => JudgmentFamily::Endpoint,
             ClaimIr::Bound { .. } => JudgmentFamily::Bound,
             ClaimIr::EffectForbid { .. }
             | ClaimIr::EffectOnly { .. }
@@ -1488,6 +1715,14 @@ impl ClaimRow {
                 cmp,
                 n,
             } => form::count(*publishers, &topic.name.display, *cmp, *n),
+            ClaimIr::Temporal { form: f, invariant } => form::temporal(
+                f.word(),
+                &match f {
+                    TemporalIr::Always(p) => t_pred_display(p),
+                    TemporalIr::Before(a, b) | TemporalIr::Concurrent(a, b) => format!("{}, {}", a.display(), b.display()),
+                },
+                invariant.as_ref().map(|i| t_pred_display(i)).as_deref(),
+            ),
             _ => return None,
         })
     }
@@ -2024,6 +2259,24 @@ impl ClaimIrTable {
                     group_ok(group)?;
                 }
                 ClaimIr::Count { topic, .. } => topic_ok(topic)?,
+                ClaimIr::Temporal { form, invariant } => {
+                    for c in temporal_counts(form, invariant) {
+                        if c.kind.takes_topic() != c.topic.is_some() || (c.kind == TCountKindIr::Published && c.group.is_some()) {
+                            return Err(dis("temporal count"));
+                        }
+                        if let Some(t) = &c.topic {
+                            topic_ok(t)?;
+                        }
+                        if let Some(g) = &c.group {
+                            group_ok(g)?;
+                        }
+                    }
+                    if let TemporalIr::Always(p) = form {
+                        if p.is_empty() {
+                            return Err(dis("temporal predicate"));
+                        }
+                    }
+                }
                 ClaimIr::EffectForbid { at, classes }
                 | ClaimIr::EffectCauses { at, classes }
                 | ClaimIr::EffectOnly { at, classes } => {

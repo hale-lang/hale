@@ -44,6 +44,7 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
     ("HaleCore.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore.lean"))),
     ("HaleCore/Version.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Version.lean"))),
     ("HaleCore/Sys.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Sys.lean"))),
+    ("HaleCore/Temporal.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Temporal.lean"))),
     ("HaleCore/Model.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Model.lean"))),
     ("HaleCore/Claim.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Claim.lean"))),
     ("HaleCore/Check.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Check.lean"))),
@@ -68,7 +69,11 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// reads them) and the `forbidFlows` claim with its `flows` certificate.
 /// Schema 8 (LN4, F.41's second phase): `HaleCore.Sys`, the transition
 /// system, and `Model.sys` (stated for a package with a temporal law).
-pub(crate) const PACKAGE_SCHEMA: u32 = 8;
+/// Schema 9 (LN4): the `always`, `before` and `apart` claims over `Sys`,
+/// their certificates (an inductive invariant with a linear certificate
+/// per step and fact), `HaleCore.Temporal`, and the manifest's `counters`
+/// table.
+pub(crate) const PACKAGE_SCHEMA: u32 = 9;
 
 /// The digest of the embedded HaleCore: its file names and contents.
 pub(crate) fn core_version() -> u64 {
@@ -409,6 +414,12 @@ struct Projection {
     /// F.69 (GH #2226): the data-dependence graphs, projected when a
     /// `forbid flows` law reads them
     flows: Option<FlowProj>,
+    /// F.69 (LN4): the transition system and its counters' spellings, for
+    /// a package with a temporal law.
+    sys: Option<(hale_types::sys::Sys, Vec<String>)>,
+    /// F.69 (LN4): each temporal law's claim and certificate, by ordinal,
+    /// or why the projection cannot state it.
+    temporal: BTreeMap<u32, Result<(String, String), String>>,
     /// (fn, phase)
     phase_of: Vec<(usize, usize)>,
     /// the package's atom table: every effect-class spelling the model
@@ -1276,6 +1287,8 @@ impl Projection {
             field_names,
             std_types,
             flows: None,
+            sys: None,
+            temporal: BTreeMap::new(),
             phase_of,
             atoms,
             labels,
@@ -1660,6 +1673,9 @@ enum Lowered {
     Causes { root: usize, classes: Vec<String>, allowed: Vec<usize>, closure: Vec<usize>, slice: Slice },
     /// `entries`: each selector as written, with the subject ids it resolved to.
     Depends { l: usize, entries: Vec<(String, Vec<usize>)>, declared: Vec<usize>, reached: Vec<usize>, slice: Slice },
+    /// F.69 (LN4): a temporal law — the claim and the certificate over the
+    /// stated system, and the law it was lowered from, which spells it.
+    Temporal { claim: String, cert: String, law: Box<hale_model::ClaimRow>, whole: Slice },
 }
 
 impl Lowered {
@@ -1683,7 +1699,8 @@ impl Lowered {
             | Lowered::ForbidFlows { whole, .. }
             | Lowered::RequireAttributed { whole, .. }
             | Lowered::SeparateDomains { whole, .. }
-            | Lowered::CoverSeed { whole, .. } => whole,
+            | Lowered::CoverSeed { whole, .. }
+            | Lowered::Temporal { whole, .. } => whole,
         }
     }
 
@@ -1728,6 +1745,7 @@ impl Lowered {
                 )
             }
             Lowered::RequireAttributed { atom, .. } => (format!(".requireAttributed {}", atom), ".none".to_string()),
+            Lowered::Temporal { claim, cert, .. } => (claim.clone(), cert.clone()),
             Lowered::SeparateDomains { a, b, .. } => (format!(".separateDomains {} {}", a, b), ".none".to_string()),
             Lowered::CoverSeed { seed, g, witnesses, .. } => {
                 let rendered: Vec<String> = witnesses.iter().map(|(t, l)| format!("({}, {})", t, l)).collect();
@@ -1763,6 +1781,10 @@ impl Lowered {
             Some(())
         };
         Some(match self {
+            // F.69 (LN4): the law the facts were lowered from spells it;
+            // the facts themselves are over the counters MANIFEST.json's
+            // `counters` names.
+            Lowered::Temporal { law, .. } => law.claims_form()?,
             Lowered::ForbidReaches { s, d, via, avoiding, during, .. } => {
                 let av = match avoiding {
                     Some(g) => Some(group(*g)?),
@@ -1927,7 +1949,53 @@ fn lower(p: &Projection, row: &hale_model::ClaimRow) -> Result<Lowered, String> 
             row.name
         ));
     }
+    // F.69 (LN4): a temporal law's claim and certificate were computed with
+    // the system the package states.
+    if matches!(row.law, ClaimIr::Temporal { .. }) {
+        return match p.temporal.get(&row.ordinal) {
+            Some(Ok((claim, cert))) => {
+                Ok(Lowered::Temporal { claim: claim.clone(), cert: cert.clone(), law: Box::new(row.clone()), whole: Slice::Whole })
+            }
+            Some(Err(why)) => Err(why.clone()),
+            None => Err("the projection computed no proof for this temporal law".to_string()),
+        };
+    }
     lower_law(p, &row.law)
+}
+
+/// F.69 (LN4): the Lean spelling of a linear fact, `⟨[(v, c), …], k⟩`.
+fn lean_lin(l: &hale_types::sys::Lin) -> String {
+    let terms: Vec<String> = l.terms.iter().map(|(v, c)| format!("({}, {})", v, c)).collect();
+    format!("⟨{}, {}⟩", lean_list(&terms), l.konst)
+}
+
+/// F.69 (LN4): a linear certificate, `⟨κ, [λ, …]⟩`.
+fn lean_fcert(c: &hale_types::farkas::Cert) -> String {
+    format!("⟨{}, {}⟩", c.kappa, lean_list(&c.lambdas))
+}
+
+/// F.69 (LN4): the claim and certificate of a temporal law proved over
+/// `sys`, or why there is none (the judgment certified it, so a failure
+/// here is a disagreement the manifest names).
+fn lower_temporal(model: &ApplicationModel, sys: &hale_types::sys::Sys, form: &hale_model::TemporalIr, invariant: &Option<Vec<hale_model::TAtomIr>>) -> Result<(String, String), String> {
+    use hale_types::temporal::{prove, Outcome, Tail};
+    if let Some(why) = hale_model::claim_ir::temporal_counts(form, invariant).into_iter().find_map(|c| hale_types::temporal::count_problem(model, c)) {
+        return Err(why);
+    }
+    let proof = match prove(model, sys, form, invariant) {
+        Outcome::Proved(p) => p,
+        Outcome::Broken(why) => return Err(format!("the projection's system breaks the claim: {}", why)),
+        Outcome::Unproved { reason, .. } => return Err(format!("the projection's system does not prove the claim: {}", reason)),
+    };
+    let lins = |xs: &[hale_types::sys::Lin]| lean_list(&xs.iter().map(lean_lin).collect::<Vec<_>>());
+    let certs = |xs: &[hale_types::farkas::Cert]| lean_list(&xs.iter().map(lean_fcert).collect::<Vec<_>>());
+    let steps: Vec<String> = proof.steps.iter().map(|cs| certs(cs)).collect();
+    let inv = format!("⟨{}, {}⟩", lins(&proof.inv), lean_list(&steps));
+    Ok(match &proof.tail {
+        Tail::Always { facts, certs: cs } => (format!(".always {}", lins(facts)), format!(".always {} {}", inv, certs(cs))),
+        Tail::Before { e1, e2, cert } => (format!(".before {} {}", lean_lin(e1), lean_lin(e2)), format!(".before {} {}", inv, lean_fcert(cert))),
+        Tail::Apart { a, b, certs: cs } => (format!(".apart {} {}", lean_list(a), lean_list(b)), format!(".apart {} {}", inv, certs(cs))),
+    })
 }
 
 fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
@@ -2623,6 +2691,18 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         }
         p.flows = Some(fp);
     }
+    // F.69 (LN4): the transition system, for a package with a temporal law
+    // alone, and each such law's claim and certificate over it.
+    if table.rows.iter().any(|r| matches!(r.law, ClaimIr::Temporal { .. })) {
+        let sys = hale_types::sys::derive(model);
+        let names: Vec<String> = (0..sys.vars.len()).map(|v| sys.describe(model, v)).collect();
+        for row in &table.rows {
+            if let ClaimIr::Temporal { form, invariant } = &row.law {
+                p.temporal.insert(row.ordinal, lower_temporal(model, &sys, form, invariant));
+            }
+        }
+        p.sys = Some((sys, names));
+    }
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
     for row in &law_rows {
@@ -2871,6 +2951,33 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         let expr = chunked(&mut m, name, ty, rows);
         fields.push(format!("  {} := {}", name, expr));
     }
+    // F.69 (LN4): the transition system, each step with what it is.
+    if let Some((sys, _)) = &p.sys {
+        let rows: Vec<String> = sys
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(i, st)| {
+                let guard: Vec<String> = st.guard.iter().map(lean_lin).collect();
+                let effect: Vec<String> = st
+                    .effect
+                    .iter()
+                    .map(|e| format!("⟨{}, {}, {}⟩", e.var, e.lo, e.hi.map_or_else(|| "none".to_string(), |h| format!("some ({})", h))))
+                    .collect();
+                format!(
+                    "⟨{}, {}, {}, {}⟩, -- step {}: {}",
+                    st.transition,
+                    lean_list(&guard),
+                    lean_list(&effect),
+                    st.teardown,
+                    i,
+                    hale_types::sys::describe_step(model, sys, i).replace('\n', " ")
+                )
+            })
+            .collect();
+        let expr = chunked(&mut m, "sysSteps", "Transition", &rows);
+        fields.push(format!("  sys := {{ vars := {}, steps := {} }}", sys.vars.len(), expr));
+    }
     fields.push("  edges := []".to_string());
     fields.push("  walk := []".to_string());
     fields.push("  upstream := []".to_string());
@@ -2958,8 +3065,14 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
     // F.69 (GH #2224): the type and field tables a `builds` row indexes.
     let types: Vec<String> = p.type_names.iter().map(|(_, d)| json_str(d)).collect();
     let field_names: Vec<String> = p.field_names.iter().map(|f| json_str(f)).collect();
+    // F.69 (LN4): the counters a temporal fact's terms index, for a package
+    // that states the system.
+    let counters = match &p.sys {
+        Some((_, names)) => format!("  \"counters\": [{}],\n", names.iter().map(|n| json_str(n)).collect::<Vec<_>>().join(", ")),
+        None => String::new(),
+    };
     let manifest = format!(
-        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"program\": {},\n  \"toolchain\": {{\"lean\": {}, \"compiler\": {}, \"inputs_digest\": \"{}\"}},\n  \"atoms\": [{}],\n  \"types\": [{}],\n  \"fields\": [{}],\n  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
+        "{{\n  \"schema\": {},\n  \"core_version\": \"{:016x}\",\n  \"analysis_semantics_version\": {},\n  \"shape_hash\": \"{}\",\n  \"law_digest\": \"{}\",\n  \"program\": {},\n  \"toolchain\": {{\"lean\": {}, \"compiler\": {}, \"inputs_digest\": \"{}\"}},\n  \"atoms\": [{}],\n  \"types\": [{}],\n  \"fields\": [{}],\n{}  \"theorems\": [\n{}\n  ],\n  \"not_emitted\": [\n{}\n  ],\n  \"files\": {{\n{}\n  }}\n}}\n",
         PACKAGE_SCHEMA,
         core_version(),
         compiler_semantics,
@@ -2972,6 +3085,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path) -> Result<Emission, String> {
         atoms.join(", "),
         types.join(", "),
         field_names.join(", "),
+        counters,
         manifest_theorems.join(",\n"),
         not.join(",\n"),
         digests.join(",\n"),

@@ -598,6 +598,53 @@ pub fn lower_claims_over(
                     sinks: group_ref(recs, &sinks.name, sinks.span),
                 }
             }
+            // F.69 (LN4): each count's topic and group resolve as the
+            // other forms' operands do.
+            ClaimForm::Temporal { form, invariant } => {
+                use hale_syntax::ast::{TCmp, TCountKind, TemporalForm as TF};
+                let kind = |k: TCountKind| match k {
+                    TCountKind::Published => hale_model::TCountKindIr::Published,
+                    TCountKind::Pending => hale_model::TCountKindIr::Pending,
+                    TCountKind::Delivered => hale_model::TCountKindIr::Delivered,
+                    TCountKind::Sending => hale_model::TCountKindIr::Sending,
+                    TCountKind::Born => hale_model::TCountKindIr::Born,
+                    TCountKind::Ran => hale_model::TCountKindIr::Ran,
+                    TCountKind::Ended => hale_model::TCountKindIr::Ended,
+                };
+                let count = |recs: &mut Vec<Provenance>, c: &hale_syntax::ast::TCount| hale_model::TCountIr {
+                    kind: kind(c.kind),
+                    event: c.event,
+                    topic: c.topic.as_ref().map(|t| topic_ref(recs, t)),
+                    group: c.group.as_ref().map(|g| group_ref(recs, &g.name, g.span)),
+                };
+                let lin = |recs: &mut Vec<Provenance>, l: &hale_syntax::ast::TLin| hale_model::TLinIr {
+                    terms: l.terms.iter().map(|(k, c)| (*k, count(recs, c))).collect(),
+                    konst: l.konst,
+                };
+                let cmp = |c: TCmp| match c {
+                    TCmp::Le => hale_model::TCmpIr::Le,
+                    TCmp::Lt => hale_model::TCmpIr::Lt,
+                    TCmp::Ge => hale_model::TCmpIr::Ge,
+                    TCmp::Gt => hale_model::TCmpIr::Gt,
+                    TCmp::Eq => hale_model::TCmpIr::Eq,
+                };
+                let pred = |recs: &mut Vec<Provenance>, p: &hale_syntax::ast::TPred| -> Vec<hale_model::TAtomIr> {
+                    p.atoms.iter().map(|a| hale_model::TAtomIr { lhs: lin(recs, &a.lhs), cmp: cmp(a.cmp), rhs: lin(recs, &a.rhs) }).collect()
+                };
+                let form_ir = match form {
+                    TF::Always(p) => hale_model::TemporalIr::Always(pred(recs, p)),
+                    TF::Before(a, b) => {
+                        let (a, b) = (count(recs, a), count(recs, b));
+                        hale_model::TemporalIr::Before(a, b)
+                    }
+                    TF::Concurrent(a, b) => {
+                        let (a, b) = (count(recs, a), count(recs, b));
+                        hale_model::TemporalIr::Concurrent(a, b)
+                    }
+                };
+                let invariant = invariant.as_ref().map(|p| pred(recs, p));
+                ClaimIr::Temporal { form: form_ir, invariant }
+            }
             ClaimForm::RequireNoSilentLossTopic { topic } => {
                 ClaimIr::RequireNoSilentLossTopic {
                     topic: topic_ref(recs, topic),

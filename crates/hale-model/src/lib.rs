@@ -246,6 +246,7 @@ pub use claim_ir::{
     LoweringIssue,
     NameRef, PhaseIrRef, QuantDimIr, SeedIrRef, SetIr,
     BusSelector, TopicIrRef,
+    TAtomIr, TCmpIr, TCountIr, TCountKindIr, TLinIr, TemporalIr,
 };
 pub use entity::{
     Binding, BindingRole, DeclKind, Declaration, EffectClassDecl, EffectClassDefinition, Function, FunctionKind, Group, InterfaceDecl,

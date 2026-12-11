@@ -1,4 +1,5 @@
 import HaleCore.Model
+import HaleCore.Temporal
 
 namespace HaleCore
 
@@ -289,6 +290,17 @@ inductive Claim where
   /-- `@effects(depends: {…})` on a locus: every subject a locus upstream
   of it (reflexively, through `upstream`) subscribes is declared. -/
   | depends (locus : Locus) (declared : List Subject)
+  /-- `require always(P)` (F.69, LN4): every fact of `P` (each `≥ 0`,
+  over the counters of the program's transition system) holds at every
+  state the system reaches. -/
+  | always (facts : List Lin)
+  /-- `require before(e₁, e₂)` (F.69, LN4): wherever the count `e₂` has
+  grown past zero, `e₁` has. -/
+  | before (e₁ e₂ : Lin)
+  /-- `forbid concurrent(e₁, e₂)` (F.69, LN4): no state the system
+  reaches has a step of `e₁` and a step of `e₂` (by index into its steps)
+  both enabled. -/
+  | apart (as bs : List Nat)
 deriving DecidableEq, Repr
 
 /-- One step of the reachability graph: a selected edge from `a` to `b`
@@ -449,5 +461,8 @@ def Claim.holds (m : Model) : Claim → Prop
         ∀ a ∈ m.effectsOf h, a ∈ allowed
   | .depends l declared =>
       ∀ l', Up m l l' → ∀ s ∈ m.subjectsOf l', s ∈ declared
+  | .always P => m.sys.always P
+  | .before e₁ e₂ => m.sys.before e₁ e₂
+  | .apart as bs => m.sys.apart as bs
 
 end HaleCore

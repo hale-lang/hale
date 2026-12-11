@@ -257,9 +257,26 @@ impl Shift for ClaimForm {
             ClaimForm::Cover { alias, group } => sh!(d; alias, group),
             ClaimForm::RouteCoverage { topic, range, group } => sh!(d; topic, range, group),
             ClaimForm::Count { publishers, topic, cmp, n } => sh!(d; publishers, topic, cmp, n),
+            ClaimForm::Temporal { form, invariant } => sh!(d; form, invariant),
         }
     }
 }
+
+impl Shift for TemporalForm {
+    fn shift(&mut self, d: Move) {
+        match self {
+            TemporalForm::Always(p) => p.shift(d),
+            TemporalForm::Before(a, b) | TemporalForm::Concurrent(a, b) => sh!(d; a, b),
+        }
+    }
+}
+
+shift_struct!(TPred { atoms, span });
+shift_struct!(TAtom { lhs, cmp, rhs, span });
+shift_struct!(TLin { terms, konst, span });
+shift_struct!(TCount { kind, event, topic, group, span });
+shift_unit_enum!(TCmp { Le, Lt, Ge, Gt, Eq });
+shift_unit_enum!(TCountKind { Published, Pending, Delivered, Sending, Born, Ran, Ended });
 
 shift_unit_enum!(CountCmp { Eq, Le, Ge });
 shift_struct!(TopicRef { segments, span });

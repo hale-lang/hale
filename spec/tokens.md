@@ -1278,3 +1278,11 @@ contextual: `principal` is the declaration at top level when a name
 follows it, `holds` only inside one, and `runs_under` only after `@` in a
 locus's decorator position. See `spec/verification.md` § The transition
 system.
+
+F.69 (LN4): the temporal claims' words — `always`, `before`,
+`concurrent`, `invariant`, `and`, `at`, the counts `published`,
+`pending`, `delivered`, `sending`, `born`, `ran`, `ended`, and the events
+`deliver` and `teardown` (beside `birth`, `publish` and `run`) — are
+contextual, words of a claim form only (`require always(published(topic
+Replies) <= delivered(topic Requests at server)) invariant …`). See
+`spec/verification.md` § Claims.

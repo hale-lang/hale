@@ -842,6 +842,9 @@ pub struct TransitionOutput {
     pub lo: u32,
     /// The sends a run makes at most; `None` for no bound.
     pub hi: Option<u32>,
+    /// The first of the step's send sites of the subject (`T <- v`), by
+    /// provenance; an arrival's binding.
+    pub site: ProvenanceId,
 }
 
 /// `transitions(locus, trigger)` (F.69, LN4; F.41's second phase): the

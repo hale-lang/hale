@@ -1241,6 +1241,13 @@ fn rewrite_claim_topic_refs(
             | ClaimForm::Count { topic, .. } => {
                 rewrite(topic);
             }
+            ClaimForm::Temporal { .. } => {
+                for c in e.form.temporal_counts_mut() {
+                    if let Some(t) = &mut c.topic {
+                        rewrite(t);
+                    }
+                }
+            }
             ClaimForm::ForbidReaches { .. }
             | ClaimForm::Bound { .. }
             | ClaimForm::RequireSealed { .. }
@@ -1911,6 +1918,22 @@ impl<'a> Mangler<'a> {
                         } else {
                             // GH #746
                             self.rewrite_alias_head(&mut topic.segments);
+                        }
+                    }
+                    // F.69 (LN4): each count's group and topic, as the
+                    // other forms rewrite theirs.
+                    ClaimForm::Temporal { .. } => {
+                        for c in e.form.temporal_counts_mut() {
+                            if let Some(g) = &mut c.group {
+                                self.rewrite_group_ident(&mut g.name, bind);
+                            }
+                            if let Some(topic) = &mut c.topic {
+                                if topic.segments.len() == 1 {
+                                    self.rewrite_ident(&mut topic.segments[0].name);
+                                } else {
+                                    self.rewrite_alias_head(&mut topic.segments);
+                                }
+                            }
                         }
                     }
                 }

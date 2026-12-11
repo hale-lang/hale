@@ -219,3 +219,58 @@ pub fn depends<'a>(
 fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     items.into_iter().collect::<Vec<_>>().join(", ")
 }
+
+/// F.69 (LN4): a count of the transition system — `published(topic T)`,
+/// `delivered(topic T at G)`, `born(G)`, or an event, `birth(G)`.
+pub fn t_count(word: &str, topic: Option<&str>, group: Option<&str>) -> String {
+    match (topic, group) {
+        (Some(t), Some(g)) => format!("{word}(topic {t} at {g})"),
+        (Some(t), None) => format!("{word}(topic {t})"),
+        (None, Some(g)) => format!("{word}({g})"),
+        (None, None) => format!("{word}()"),
+    }
+}
+
+/// F.69 (LN4): `c₁ * count₁ + count₂ - count₃ + k`: a coefficient of one
+/// is not written, a negative one is a `-`, a zero constant is dropped
+/// unless it is all there is.
+pub fn t_lin(terms: &[(i64, String)], konst: i64) -> String {
+    let mut out = String::new();
+    for (i, (c, t)) in terms.iter().enumerate() {
+        let mag = c.unsigned_abs();
+        if i == 0 {
+            if *c < 0 {
+                out.push('-');
+            }
+        } else {
+            out.push_str(if *c < 0 { " - " } else { " + " });
+        }
+        if mag != 1 {
+            out.push_str(&format!("{mag} * "));
+        }
+        out.push_str(t);
+    }
+    if terms.is_empty() {
+        out.push_str(&konst.to_string());
+    } else if konst != 0 {
+        out.push_str(&format!(" {} {}", if konst < 0 { "-" } else { "+" }, konst.unsigned_abs()));
+    }
+    out
+}
+
+/// F.69 (LN4): atoms `lhs ⋈ rhs` joined by `and`.
+pub fn t_pred(atoms: &[(String, &str, String)]) -> String {
+    atoms.iter().map(|(l, c, r)| format!("{l} {c} {r}")).collect::<Vec<_>>().join(" and ")
+}
+
+/// F.69 (LN4): `require always(P)`, `require before(e₁, e₂)`, `forbid
+/// concurrent(e₁, e₂)`, each `invariant Q` when one is written; `word`
+/// is the form's (`always`), `operands` what its parentheses hold.
+pub fn temporal(word: &str, operands: &str, invariant: Option<&str>) -> String {
+    let verb = if word == "concurrent" { "forbid" } else { "require" };
+    let mut out = format!("{verb} {word}({operands})");
+    if let Some(i) = invariant {
+        out.push_str(&format!(" invariant {i}"));
+    }
+    out
+}

@@ -1,0 +1,59 @@
+// The eighth pilot of `hale verify --lean` (RFC #2332, LN4): safety claims
+// over the program's transition system. A client asks a server once, at its
+// birth; the server answers every request. The compiler reads the program
+// as guarded steps over counters (spec/verification.md § The transition
+// system), proves each claim through an inductive invariant written in Hale
+// — it holds at the start, every step keeps it, and it implies the claim —
+// and Lean re-checks the linear certificate of every step.
+// `crates/hale-cli/tests/lean_verify.rs` emits this program's package and
+// holds every claim below to a theorem.
+
+type Ask { n: Int = 0; }
+
+topic Requests { payload: Ask; subject: "pilot.requests"; }
+topic Replies { payload: Ask; subject: "pilot.replies"; }
+
+locus Server {
+    params { served: Int = 0; }
+    bus { subscribe Requests as on_request; publish Replies; }
+    fn on_request(a: Ask) {
+        Replies <- a;
+        self.served = self.served + 1;
+    }
+}
+
+locus Client {
+    params { answers: Int = 0; }
+    bus { publish Requests; subscribe Replies as on_reply; }
+    fn on_reply(a: Ask) { self.answers = self.answers + a.n; }
+    birth() { Requests <- Ask { n: 1 }; }
+}
+
+group server = { Server };
+group client = { Client };
+
+main locus Desk {
+    params {
+        client: Client = Client { };
+        server: Server = Server { };
+    }
+    claims {
+        // No reply without a request: every reply the server sends, or
+        // has begun to, answers a request it was delivered.
+        answered: require always(published(topic Replies) <= delivered(topic Requests at server))
+        invariant published(topic Replies)
+            + sending(topic Replies) <= delivered(topic Requests at server);
+        // The client is born before the server (the static tower's order).
+        ordered: require before(birth(client), birth(server));
+        // A reply reaches the client only after a request reached the server.
+        replied: require before(deliver(topic Requests at server), deliver(topic Replies at client))
+        invariant pending(topic Replies at client) + delivered(topic Replies at client)
+            + sending(topic Replies) <= delivered(topic Requests at server);
+        // The server is never handed a request while the client is unborn.
+        apart: forbid concurrent(deliver(topic Requests at server), birth(client))
+        invariant pending(topic Requests at server) + delivered(topic Requests at server)
+            + sending(topic Requests) <= born(client);
+    }
+}
+
+fn main() { Desk { }; }

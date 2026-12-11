@@ -336,6 +336,15 @@ fn claim<'a>(c: &'a ClaimDecl, f: &mut Visit<'_, 'a>) {
             name(alias, f);
             name(group, f);
         }
+        ClaimForm::Temporal { .. } => {
+            for c in form.temporal_counts() {
+                let TCount { kind: _, event: _, topic, group, span: _ } = c;
+                if let Some(t) = topic {
+                    topic_ref(t, f);
+                }
+                opt_name(group, f);
+            }
+        }
         ClaimForm::RouteCoverage { topic, range: _, group } => {
             topic_ref(topic, f);
             name(group, f);

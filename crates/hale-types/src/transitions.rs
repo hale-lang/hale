@@ -150,6 +150,8 @@ fn max(a: Count, b: Count) -> Count {
 struct Reach {
     /// Subject → how many sends at most.
     sends: BTreeMap<SubjectId, Count>,
+    /// Subject → the first of its send sites reached (by provenance).
+    sites: BTreeMap<SubjectId, ProvenanceId>,
     /// The loci built outside the static tower.
     spawns: BTreeSet<LocusDeclId>,
     /// The fields of a locus written, by locus.
@@ -185,7 +187,10 @@ pub fn derive(
 
     // Each function's own sends, call sites and spawns.
     let mut own_sends: Vec<BTreeMap<SubjectId, Count>> = vec![BTreeMap::new(); nf];
+    let mut own_sites: Vec<BTreeMap<SubjectId, ProvenanceId>> = vec![BTreeMap::new(); nf];
     for p in &r.publishes {
+        let site = own_sites[p.function.index()].entry(p.subject).or_insert(p.provenance);
+        *site = (*site).min(p.provenance);
         let c = if p.in_loop { None } else { Some(1) };
         let slot = own_sends[p.function.index()].entry(p.subject).or_insert(Some(0));
         *slot = add(*slot, c);
@@ -280,6 +285,10 @@ pub fn derive(
     for (ci, c) in comps.iter().enumerate() {
         let mut out = Reach::default();
         for &f in &c.members {
+            for (s, p) in &own_sites[f] {
+                let site = out.sites.entry(*s).or_insert(*p);
+                *site = (*site).min(*p);
+            }
             for (s, n) in &own_sends[f] {
                 let n = if c.cyclic { None } else { *n };
                 let slot = out.sends.entry(*s).or_insert(Some(0));
@@ -302,6 +311,10 @@ pub fn derive(
                         continue;
                     }
                     let sub = &reach[cc];
+                    for (s, p) in &sub.sites {
+                        let site = out.sites.entry(*s).or_insert(*p);
+                        *site = (*site).min(*p);
+                    }
                     for (s, n) in &sub.sends {
                         let n = mul(*n, if c.cyclic { None } else { *rep });
                         let slot = site_sends.entry(*s).or_insert(Some(0));
@@ -334,12 +347,17 @@ pub fn derive(
 
     let row = |locus: Option<LocusDeclId>, trigger: Trigger, functions: Vec<FunctionId>, may: &[FunctionId], provenance: ProvenanceId| -> Transition {
         let mut sends: BTreeMap<SubjectId, Count> = BTreeMap::new();
+        let mut sites: BTreeMap<SubjectId, ProvenanceId> = BTreeMap::new();
         let mut spawns: BTreeSet<LocusDeclId> = BTreeSet::new();
         let mut written: BTreeSet<String> = BTreeSet::new();
         let mut unknown: Option<String> = None;
         let mut lo: BTreeMap<SubjectId, u32> = BTreeMap::new();
         for f in &functions {
             let x = reach[comp_of[f.index()]].clone();
+            for (s, p) in &x.sites {
+                let site = sites.entry(*s).or_insert(*p);
+                *site = (*site).min(*p);
+            }
             for (s, c) in x.sends {
                 let slot = sends.entry(s).or_insert(Some(0));
                 *slot = add(*slot, c);
@@ -359,6 +377,10 @@ pub fn derive(
         // of times.
         for f in may {
             let x = reach[comp_of[f.index()]].clone();
+            for (s, p) in &x.sites {
+                let site = sites.entry(*s).or_insert(*p);
+                *site = (*site).min(*p);
+            }
             for (s, c) in x.sends {
                 let slot = sends.entry(s).or_insert(Some(0));
                 *slot = add(*slot, if c == Some(0) { c } else { None });
@@ -384,7 +406,7 @@ pub fn derive(
                 // state: unbounded, never rounded down.
                 let hi = hi.and_then(|h| u32::try_from(h).ok());
                 let lo = lo.get(&subject).copied().unwrap_or(0).min(hi.unwrap_or(u32::MAX));
-                TransitionOutput { subject, lo, hi }
+                TransitionOutput { subject, lo, hi, site: sites.get(&subject).copied().unwrap_or(provenance) }
             })
             .filter(|o| o.hi != Some(0))
             .collect();
@@ -420,7 +442,7 @@ pub fn derive(
             locus: None,
             trigger: Trigger::Ingress { subject: s },
             functions: Vec::new(),
-            outputs: vec![TransitionOutput { subject: s, lo: 1, hi: Some(1) }],
+            outputs: vec![TransitionOutput { subject: s, lo: 1, hi: Some(1), site: p }],
             spawns: Vec::new(),
             writes: Vec::new(),
             unknown: None,
