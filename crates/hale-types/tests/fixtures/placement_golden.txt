@@ -1058,6 +1058,27 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.w	Worker	main	default
 
+== crates/hale-cli/tests/lean_verify.rs#b7697a6d
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.a	Wide	main	default
+row	App@literal1.e	Exact	main	default
+row	App@literal1.w	Writer	main	default
+
+== crates/hale-cli/tests/lean_verify.rs#c906e8ca
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.e	Exact	main	default
+row	App@literal1.g	Logs	main	default
+row	App@literal1.w	Writer	main	default
+
+== crates/hale-cli/tests/lean_verify.rs#c7dd9975
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.d	OnDotted	main	default
+row	App@literal1.o	OnOrders	main	default
+row	App@literal1.w	Writer	main	default
+
 == crates/hale-cli/tests/lsp.rs#a3f2ce15
 root	App
 row	App@literal1	App	main	default

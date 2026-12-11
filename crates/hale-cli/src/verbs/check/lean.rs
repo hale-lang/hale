@@ -414,10 +414,11 @@ fn pattern_of(s: &str) -> (Vec<String>, bool, bool) {
             return (Vec::new(), true, wild);
         }
         if let Some(root) = pre.strip_suffix('.') {
-            // `.**` has the empty root, which covers everything: no
-            // segment at all, not one empty segment.
-            let segs = if root.is_empty() { Vec::new() } else { root.split('.').map(str::to_string).collect() };
-            return (segs, true, wild);
+            // `.**` keeps its spelling: the one empty segment its dot
+            // leaves. `subjects_can_overlap` reads its root as empty against
+            // another `**` pattern (`Pattern.rootEmpty`), while against a
+            // concrete subject `wildcard_match` wants the dot.
+            return (root.split('.').map(str::to_string).collect(), true, wild);
         }
     }
     (s.split('.').map(str::to_string).collect(), false, wild)
@@ -3543,6 +3544,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
     })
 }
 
+/// The top-level modules an emission writes or not by its options (F.69,
+/// LN5: the derivation's), the only files a re-emission may remove.
+const OPTIONAL_MODULES: &[&str] = &["Lower.lean", "Derivation.lean"];
+
 /// Write an emission to `dir`, replacing the generated files; `.lake/` (the
 /// build directory) is left alone.
 pub(crate) fn write(em: &Emission, dir: &Path) -> Result<(), String> {
@@ -3559,7 +3564,10 @@ pub(crate) fn write(em: &Emission, dir: &Path) -> Result<(), String> {
         .and_then(|m| m.get("files")?.as_object().map(|files| files.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()))
         .unwrap_or_default();
     for (path, digest) in previous {
-        if em.files.contains_key(&path) {
+        // Only a module this emitter writes optionally, at the package's
+        // root, is ever removed: a manifest naming anything else names
+        // nothing the emitter owns, whatever digest it states.
+        if !OPTIONAL_MODULES.contains(&path.as_str()) || em.files.contains_key(&path) {
             continue;
         }
         let full = dir.join(&path);
@@ -3939,7 +3947,7 @@ mod tests {
     #[test]
     fn a_wire_pattern_is_read_as_the_matcher_reads_it() {
         assert_eq!(super::pattern_of("**"), (vec![], true, true));
-        assert_eq!(super::pattern_of(".**"), (vec![], true, true), "an empty root covers everything: no segment, not one empty segment");
+        assert_eq!(super::pattern_of(".**"), (vec![String::new()], true, true), "the dot's empty segment is kept: `.**` takes `.x` and not `orders.entry`");
         assert_eq!(super::pattern_of("log.**"), (vec!["log".to_string()], true, true));
         assert_eq!(super::pattern_of("log."), (vec!["log".to_string(), String::new()], false, false));
         assert_eq!(super::pattern_of("log**"), (vec!["log**".to_string()], false, true), "malformed: a literal, as wildcard_match reads it");

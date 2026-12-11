@@ -1382,7 +1382,7 @@ fn main() { App { }; }
     let m = manifest(&pkg);
     assert_eq!(m["derivation"]["mismatches"].as_array().unwrap().len(), 0, "{}", m["derivation"]);
     let lower = std::fs::read_to_string(pkg.join("Lower.lean")).unwrap();
-    assert!(lower.contains("⟨[], true, true⟩), -- L_subject_"), "the empty root is no segment at all: {lower}");
+    assert!(lower.contains("⟨[\"\"], true, true⟩), -- L_subject_"), "`.**` keeps its dot's empty segment: {lower}");
     let edges = &lower[lower.find("def edgesAll_0").expect("the edge table")..];
     assert!(edges.contains("on_line") && edges.contains("on_log"), "both subscribers are hops: {edges}");
     let Some(_) = lake() else {
@@ -1391,6 +1391,70 @@ fn main() { App { }; }
     };
     let (_, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
     assert!(out.contains("and the derivation of its relations"), "the kernel must agree with Rust on the empty root:\n{out}\n{err}");
+    assert!(!err.contains("soundness bug"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// F.69 (LN5): `".**"` and `"**"` are two spellings: against another `**`
+/// pattern both have the empty root and overlap everything, against a
+/// concrete subject `".**"` takes only subjects beginning with a dot. A topic
+/// on `".**"` and one on `"orders.entry"`, each with its own send and
+/// subscriber, derive no hop between them (codex review of #2384: the
+/// projection had folded the two spellings).
+#[test]
+fn a_dot_wildcard_and_a_literal_topic_derive_no_hop_between_them() {
+    let dir = scratch("dot_wildcard");
+    let src = program(
+        &dir,
+        "mixed.hl",
+        r#"
+type Line { n: Int = 0; }
+topic Dotted { payload: Line; subject: ".**"; }
+topic Orders { payload: Line; subject: "orders.entry"; }
+locus Writer {
+    params { n: Int = 0; }
+    bus { publish Dotted; publish Orders; }
+    fn dotted() { Dotted <- Line { }; }
+    fn order() { Orders <- Line { }; }
+}
+locus OnDotted {
+    params { n: Int = 0; }
+    bus { subscribe Dotted as on_dotted; }
+    fn on_dotted(l: Line) { self.n = self.n + 1; }
+}
+locus OnOrders {
+    params { n: Int = 0; }
+    bus { subscribe Orders as on_order; }
+    fn on_order(l: Line) { self.n = self.n + 1; }
+}
+main locus App {
+    params { w: Writer = Writer { }; d: OnDotted = OnDotted { }; o: OnOrders = OnOrders { }; }
+    claims { two: count publishers(topic Orders) == 1; }
+    run() { self.w.dotted(); self.w.order(); }
+}
+fn main() { App { }; }
+"#,
+    );
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--lean", pkg.to_str().unwrap(), "--lean-derive"], &dir);
+    assert!(out.contains("wrote the Lean package"), "{code}\n{out}\n{err}");
+    let m = manifest(&pkg);
+    assert_eq!(m["derivation"]["mismatches"].as_array().unwrap().len(), 0, "{}", m["derivation"]);
+    let lower = std::fs::read_to_string(pkg.join("Lower.lean")).unwrap();
+    assert!(lower.contains("⟨[\"\"], true, true⟩), -- L_subject_"), "`.**` keeps its dot's empty segment: {lower}");
+    let edges = &lower[lower.find("def edgesAll_0").expect("the edge table")..];
+    for row in edges.lines().filter(|l| l.contains("→")) {
+        let cross = (row.contains("Writer::dotted") && row.contains("on_order")) || (row.contains("Writer::order") && row.contains("on_dotted"));
+        assert!(!cross, "a hop between the dot wildcard and the literal topic: {row}");
+    }
+    assert!(edges.contains("Writer::dotted") && edges.contains("on_dotted"), "{edges}");
+    assert!(edges.contains("Writer::order") && edges.contains("on_order"), "{edges}");
+    let Some(_) = lake() else {
+        eprintln!("skipped: `lake` is not installed");
+        return;
+    };
+    let (_, out, err) = run(&["verify", src.file_name().unwrap().to_str().unwrap(), "--check-lean", pkg.to_str().unwrap()], &dir);
+    assert!(out.contains("and the derivation of its relations"), "the kernel must agree with Rust:\n{out}\n{err}");
     assert!(!err.contains("soundness bug"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1431,6 +1495,20 @@ fn re_emitting_without_the_derivation_removes_its_modules() {
     for f in ["README.md", "Extra.lean", "Derivation.lean"] {
         assert!(err.contains(f), "the gate names {f}:\n{err}");
     }
+    // A manifest that names a file the emitter does not own, with the
+    // file's own digest, does not make it the emitter's to remove.
+    let mut mj = manifest(&pkg);
+    let extra_digest: String = openssl::sha::sha256(b"-- mine\n").iter().map(|b| format!("{:02x}", b)).collect();
+    let outside = pkg.parent().unwrap().join("outside.txt");
+    std::fs::write(&outside, "outside\n").unwrap();
+    let outside_digest: String = openssl::sha::sha256(b"outside\n").iter().map(|b| format!("{:02x}", b)).collect();
+    mj["files"]["Extra.lean"] = serde_json::Value::String(extra_digest);
+    mj["files"]["../outside.txt"] = serde_json::Value::String(outside_digest);
+    std::fs::write(pkg.join("MANIFEST.json"), serde_json::to_string_pretty(&mj).unwrap()).unwrap();
+    let (code, _, err) = run(&["verify", "pilot.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(std::fs::read_to_string(pkg.join("Extra.lean")).unwrap(), "-- mine\n", "a file the manifest names but the emitter does not own was removed");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n", "a file outside the package was removed");
     for f in ["README.md", "Extra.lean", "Derivation.lean"] {
         std::fs::remove_file(pkg.join(f)).unwrap();
     }

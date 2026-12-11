@@ -44,13 +44,20 @@ def Pattern.matches (p : Pattern) (s : List String) : Bool :=
     p.segs.isEmpty || (p.segs.isPrefixOf s && s.drop p.segs.length != [""])
   else p.segs == s
 
+/-- A `**` pattern whose root text is empty: `**` (no segment) or `.**`
+(the one empty segment its dot leaves). `subjects_can_overlap` reads either
+as covering every other `**` pattern; against a concrete subject the two
+differ (`**` takes every subject, `.**` those beginning with a dot), which
+is why the spelling is kept and only this comparison folds it. -/
+def Pattern.rootEmpty (p : Pattern) : Bool := p.segs.isEmpty || p.segs == [""]
+
 /-- Some subject lies under both patterns (`hale_model::subjects_can_overlap`):
-two `**` patterns when one root is a prefix of the other on a segment
-boundary (an empty root covers everything), a `**` pattern and a literal
-when the literal lies under it, two literals when equal. -/
+two `**` patterns when either root is empty or one is a prefix of the
+other on a segment boundary, a `**` pattern and a literal when the literal
+lies under it, two literals when equal. -/
 def Pattern.overlaps (p q : Pattern) : Bool :=
   match p.rest, q.rest with
-  | true, true => p.segs.isPrefixOf q.segs || q.segs.isPrefixOf p.segs
+  | true, true => p.rootEmpty || q.rootEmpty || p.segs.isPrefixOf q.segs || q.segs.isPrefixOf p.segs
   | true, false => p.matches q.segs
   | false, true => q.matches p.segs
   | false, false => p.segs == q.segs
@@ -59,6 +66,12 @@ example : Pattern.matches ⟨["log"], true, true⟩ ["log", ""] = false := by de
 example : Pattern.matches ⟨["log"], true, true⟩ ["log"] = true := by decide
 example : Pattern.matches ⟨["log"], true, true⟩ ["log", "", "x"] = true := by decide
 example : Pattern.matches ⟨[], true, true⟩ [""] = true := by decide
+example : Pattern.matches ⟨[], true, true⟩ ["orders", "entry"] = true := by decide
+example : Pattern.matches ⟨[""], true, true⟩ ["orders", "entry"] = false := by decide
+example : Pattern.matches ⟨[""], true, true⟩ ["", "x"] = true := by decide
+example : Pattern.matches ⟨[""], true, true⟩ [""] = true := by decide
+example : Pattern.overlaps ⟨[""], true, true⟩ ⟨["log"], true, true⟩ = true := by decide
+example : Pattern.overlaps ⟨[""], true, true⟩ ⟨["orders", "entry"], false, false⟩ = false := by decide
 
 /-- Two patterns a subject lies under overlap: a publish the runtime hands a
 subscription is a hop the derivation states. -/
@@ -82,8 +95,10 @@ theorem Pattern.overlaps_of_matches {p q : Pattern} {s : List String}
     rcases hq with hq | ⟨hq, _⟩
     · simp [List.isEmpty_iff.mp hq]
     rw [List.isPrefixOf_iff_prefix] at hp hq
-    rw [Bool.or_eq_true, List.isPrefixOf_iff_prefix, List.isPrefixOf_iff_prefix]
-    exact List.prefix_or_prefix_of_prefix hp hq
+    rw [Bool.or_eq_true, Bool.or_eq_true, Bool.or_eq_true, List.isPrefixOf_iff_prefix, List.isPrefixOf_iff_prefix]
+    rcases List.prefix_or_prefix_of_prefix hp hq with h | h
+    · exact Or.inl (Or.inr h)
+    · exact Or.inr h
 
 /-- A call site as the checker typed it (F.69, LN5: a `flow_calls` row whose
 owner and callee are functions of the program): a call through an
