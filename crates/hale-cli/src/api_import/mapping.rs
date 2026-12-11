@@ -398,14 +398,30 @@ impl<'d> Mapper<'d> {
     fn all_of(&mut self, all: &'d [Value], enclosing: Option<&'d Value>, hint: &str) -> Ty {
         let mut props: Vec<(&'d String, &'d Value)> = Vec::new();
         let mut required: BTreeSet<&'d str> = BTreeSet::new();
+        let mut closed: Vec<BTreeSet<&'d str>> = Vec::new();
         let mut open: Vec<&'d str> = Vec::new();
         for member in all.iter().chain(enclosing) {
-            if let Err(why) = self.compose(member, &mut props, &mut required, &mut open) {
+            if let Err(why) = self.compose(member, &mut props, &mut required, &mut closed, &mut open) {
                 return Ty::Value(why);
             }
         }
         if props.is_empty() {
             return Ty::Value("an object with no declared properties".into());
+        }
+        // a key a member requires but none declares has no field a caller
+        // could set, so the record could never carry a conforming value
+        if let Some(k) = required.iter().find(|k| !props.iter().any(|(p, _)| p.as_str() == **k)) {
+            return Ty::Value(format!("`allOf` requires `{k}`, which no member declares as a property"));
+        }
+        // a member closed with `additionalProperties: false` forbids every
+        // key the others add, so the record would offer a field the wire
+        // refuses
+        for keys in &closed {
+            if let Some((k, _)) = props.iter().find(|(p, _)| !keys.contains(p.as_str())) {
+                return Ty::Value(format!(
+                    "`allOf` has a member closed with `additionalProperties: false` that forbids `{k}`, which another member declares"
+                ));
+            }
         }
         self.record(props, required, hint)
     }
@@ -421,6 +437,7 @@ impl<'d> Mapper<'d> {
         member: &'d Value,
         props: &mut Vec<(&'d String, &'d Value)>,
         required: &mut BTreeSet<&'d str>,
+        closed: &mut Vec<BTreeSet<&'d str>>,
         open: &mut Vec<&'d str>,
     ) -> Result<(), String> {
         let has_ref = if let Some(r) = member.get("$ref").and_then(Value::as_str) {
@@ -429,7 +446,7 @@ impl<'d> Mapper<'d> {
             }
             open.push(r);
             let target = self.deref(r).ok_or_else(|| format!("`{r}` is a reference outside the document"));
-            let folded = target.and_then(|t| self.compose(t, props, required, open));
+            let folded = target.and_then(|t| self.compose(t, props, required, closed, open));
             open.pop();
             folded?;
             // OpenAPI 3.1: the constraints written beside a reference apply
@@ -450,7 +467,7 @@ impl<'d> Mapper<'d> {
         }
         if let Some(inner) = member.get("allOf").and_then(Value::as_array) {
             for m in inner {
-                self.compose(m, props, required, open)?;
+                self.compose(m, props, required, closed, open)?;
             }
         }
         let composes = has_ref || member.get("allOf").is_some();
@@ -465,6 +482,9 @@ impl<'d> Mapper<'d> {
             );
         }
         if let Some(member_props) = member.get("properties").and_then(Value::as_object) {
+            if member.get("additionalProperties") == Some(&Value::Bool(false)) {
+                closed.push(member_props.keys().map(String::as_str).collect());
+            }
             for (key, prop) in member_props {
                 match props.iter().find(|(k, _)| *k == key) {
                     Some((_, seen)) if *seen != prop => {

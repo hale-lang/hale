@@ -91,6 +91,18 @@ const SHELF: &str = r##"{
         "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Forked"}}}}}
       }
     },
+    "/unsendable": {
+      "get": {
+        "operationId": "getUnsendable",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Unsendable"}}}}}
+      }
+    },
+    "/closed": {
+      "get": {
+        "operationId": "getClosed",
+        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Closed"}}}}}
+      }
+    },
     "/items/{itemId}": {
       "parameters": [{"name": "itemId", "in": "path", "required": true, "schema": {"type": "integer"}}],
       "get": {
@@ -168,6 +180,18 @@ const SHELF: &str = r##"{
         ],
         "oneOf": [{"type": "object", "required": ["b"], "properties": {"b": {"type": "integer"}}},
                   {"type": "object", "required": ["c"], "properties": {"c": {"type": "integer"}}}]
+      },
+      "Unsendable": {
+        "allOf": [
+          {"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}},
+          {"type": "object", "required": ["b", "token"], "properties": {"b": {"type": "integer"}}}
+        ]
+      },
+      "Closed": {
+        "allOf": [
+          {"type": "object", "required": ["a"], "additionalProperties": false, "properties": {"a": {"type": "string"}}},
+          {"type": "object", "properties": {"b": {"type": "integer"}}}
+        ]
       },
       "Clashing": {
         "allOf": [
@@ -247,6 +271,10 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
         // a union beside the composition is a union
         "// response: std::json::Value, `oneOf`: the codec has no union of shapes",
         "rpc get_forked() -> std::json::Value wire: \"GET /forked\";",
+        // a required key no member declares, and a closed member forbidding
+        // another's key, are compositions the record cannot carry
+        "// response: std::json::Value, `allOf` requires `token`, which no member declares as a property",
+        "// response: std::json::Value, `allOf` has a member closed with `additionalProperties: false` that forbids `b`, which another member declares",
         // a union inside a member is no record: the whole composition falls back
         "// response: std::json::Value, a member of the `allOf` is a `oneOf`: the codec has no union of shapes",
         "rpc get_branching() -> std::json::Value wire: \"GET /branching\";",
@@ -278,7 +306,7 @@ fn an_openapi_document_becomes_a_surface_the_checker_accepts() {
     assert!(api.status.success(), "check --api: {}", text(&api.stderr));
     assert!(text(&api.stdout).contains("\"name\": \"create_item\""));
     assert!(
-        text(&api.stderr).contains("Shelf: in step with ../shelf.json (10 rows)"),
+        text(&api.stderr).contains("Shelf: in step with ../shelf.json (12 rows)"),
         "{}",
         text(&api.stderr)
     );
@@ -290,7 +318,7 @@ fn drift_names_each_row_the_document_has_changed() {
     let dir = imported_seed("drift");
     let in_step = run(&dir, &["api", "drift", "seed"]);
     assert_eq!(in_step.status.code(), Some(0), "{}", text(&in_step.stderr));
-    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (10 rows)\n");
+    assert_eq!(text(&in_step.stdout), "Shelf: in step with ../shelf.json (12 rows)\n");
 
     // one row renamed, one removed, one shape widened
     let moved = SHELF
@@ -652,7 +680,7 @@ fn check_api_holds_a_dependency_seeds_imported_surface_to_its_source() {
     let in_step = run(&dir, &["check", "--api", "app"]);
     assert!(in_step.status.success(), "{}", text(&in_step.stderr));
     assert!(
-        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (10 rows)"),
+        text(&in_step.stderr).contains("Shelf: in step with ../shelf.json (12 rows)"),
         "{}",
         text(&in_step.stderr)
     );
