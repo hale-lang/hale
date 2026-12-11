@@ -126,7 +126,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 8);
+    assert_eq!(m["schema"], 9);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line, and the model it is
     // proved over: a slice for the edge-consuming claims, the shared model
@@ -516,7 +516,7 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 8);
+    assert_eq!(m["schema"], 9);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let rows = m["theorems"].as_array().unwrap();
     let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
@@ -569,7 +569,7 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 8);
+    assert_eq!(m["schema"], 9);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["server_quiet", "audited", "two_readers", "books_kept"] {
@@ -619,7 +619,7 @@ fn the_listens_pilot_proves_every_listener_on_loopback() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 8);
+    assert_eq!(m["schema"], 9);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["node_api_on_loopback", "local_listeners", "only_api_exposed"] {
@@ -670,7 +670,7 @@ fn the_flows_pilot_proves_no_source_value_reaches_a_sink() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 8);
+    assert_eq!(m["schema"], 9);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["no_prompt_in_the_stream", "no_credential_in_logs", "no_prompt_in_a_tag", "no_credential_in_the_stream"] {
@@ -712,6 +712,93 @@ fn the_flows_pilot_proves_no_source_value_reaches_a_sink() {
 }
 
 #[test]
+fn the_protocol_pilot_proves_its_safety_claims_through_their_invariants() {
+    // `protocol.hl` (F.69, LN4): a request/reply protocol's safety — no
+    // reply without a request — through a stated invariant, two `before`s
+    // (the birth order; a reply delivered only after a request) and a
+    // `forbid concurrent`. The package states the transition system and
+    // each claim's inductive invariant with a linear certificate per step.
+    let dir = scratch("protocol");
+    let pkg = dir.join("pkg");
+    let (code, out, err) = run(&["verify", "protocol.hl", "--lean", pkg.to_str().unwrap()], &pilot());
+    assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
+    assert!(out.contains("4 theorem(s)"), "{out}");
+    let m = manifest(&pkg);
+    assert_eq!(m["schema"], 9);
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
+    let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for c in ["answered", "ordered", "replied", "apart"] {
+        assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
+    }
+    // The counters every fact indexes are named.
+    let counters: Vec<&str> = m["counters"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
+    for c in ["published(Replies)", "delivered(Requests at Server::on_request)", "born(Client)"] {
+        assert!(counters.contains(&c), "no counter `{c}` in {counters:?}");
+    }
+    assert!(counters.iter().any(|c| c.starts_with("owed(Replies, the delivery of `Requests`")), "{counters:?}");
+    let model = std::fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let claims = std::fs::read_to_string(pkg.join("Claims.lean")).unwrap();
+    let certs = std::fs::read_to_string(pkg.join("Certs.lean")).unwrap();
+    assert!(model.contains("def sysSteps_0 : List Transition := ["), "{model}");
+    assert!(model.contains("-- step 7: a send of `Replies` by the delivery of `Requests` to `Server::on_request`") || model.contains("a send of `Replies` by the delivery of `Requests` to `Server::on_request`"), "{model}");
+    assert!(model.contains("sys := { vars := "), "{model}");
+    assert_eq!(claims.matches(".always ").count(), 1, "{claims}");
+    assert_eq!(claims.matches(".before ").count(), 2, "{claims}");
+    assert_eq!(claims.matches(".apart ").count(), 1, "{claims}");
+    assert_eq!(certs.matches("Cert := .always ").count() + certs.matches("Cert := .before ").count() + certs.matches("Cert := .apart ").count(), 4, "{certs}");
+    // The topology artifact states the system and the temporal law rows,
+    // and an artifact client admits them (the rows re-render to their
+    // forms).
+    let (code, artifact, err) = run(&["check", "--dump-topology", "protocol.hl"], &pilot());
+    assert_eq!(code, 0, "{err}");
+    let doc: serde_json::Value = serde_json::from_str(&artifact).unwrap();
+    assert_eq!(doc["schema"], "1.26");
+    assert!(doc["sys"]["steps"].as_array().is_some_and(|s| !s.is_empty()), "{}", doc["sys"]);
+    let laws: Vec<&str> = doc["law"]["rows"].as_array().unwrap().iter().filter_map(|r| r["law"]["form"].as_str()).collect();
+    assert_eq!(laws, vec!["always", "before", "before", "concurrent"]);
+    let art = dir.join("protocol.topology.json");
+    std::fs::write(&art, &artifact).unwrap();
+    let (code, out, err) = run(&["topology", "graph", art.to_str().unwrap(), "--format", "mermaid"], &pilot());
+    assert_eq!(code, 0, "the artifact client refused the temporal rows:\n{out}\n{err}");
+    // The committed package is a fresh emission, and the gate agrees.
+    let fresh = files_of(&pkg);
+    let kept = files_of(&pilot().join("protocol.lean"));
+    same_emission(&fresh, &kept, "protocol");
+    let (code, out, err) = run(&["verify", "protocol.hl", "--lean-check", "protocol.lean"], &pilot());
+    assert_eq!(code, 0, "--lean-check refused the committed package:\n{out}\n{err}");
+    if lake().is_some() {
+        let started = std::time::Instant::now();
+        let (code, out, err) = run(&["verify", "protocol.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 0, "Lean refused the protocol package:\n{out}\n{err}");
+        assert!(out.contains("Lean checked 4 theorem(s)"), "{out}");
+        eprintln!("lake build of the protocol pilot took {:.1} s", started.elapsed().as_secs_f64());
+        // Forge `answered`'s invariant: drop the in-flight replies, so a
+        // reply's send can leave it. Lean refuses the certificate.
+        let certs_path = pkg.join("Certs.lean");
+        let ordinal = m["theorems"].as_array().unwrap().iter().find(|t| t["name"] == "answered").unwrap()["ordinal"].as_u64().unwrap();
+        let needle = format!("def cert_{ordinal} : Cert := .always ⟨[⟨[");
+        let start = certs.find(&needle).expect("the answered certificate") + needle.len();
+        let end = start + certs[start..].find(']').unwrap();
+        // `(replies, -1), (delivered, 1), (in flight, -1)`: drop the last.
+        let terms: Vec<&str> = certs[start..end].split("), (").collect();
+        assert!(terms.len() == 3, "the invariant names the replies sent, the requests delivered and the replies in flight: {}", &certs[start..end]);
+        let forged_terms = format!("{})", terms[..2].join("), ("));
+        let forged = format!("{}{}{}", &certs[..start], forged_terms, &certs[end..]);
+        std::fs::write(&certs_path, &forged).unwrap();
+        let digest: String = openssl::sha::sha256(forged.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect();
+        let mut mj: serde_json::Value = manifest(&pkg);
+        mj["files"]["Certs.lean"] = serde_json::Value::String(digest);
+        std::fs::write(pkg.join("MANIFEST.json"), serde_json::to_string_pretty(&mj).unwrap()).unwrap();
+        let (code, out, err) = run(&["verify", "protocol.hl", "--check-lean", pkg.to_str().unwrap()], &pilot());
+        assert_eq!(code, 1, "a forged invariant must be refused:\n{out}\n{err}");
+        assert!(err.contains("claim `answered`") && err.contains("soundness bug"), "{err}");
+    } else {
+        eprintln!("skipped the Lean half: `lake` is not installed");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     // `builds.hl` (F.69, GH #2224): GH #2224's two laws — the hosted fetch
     // presents no credential, only the vault reader names a vault — and a
@@ -724,7 +811,7 @@ fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 8);
+    assert_eq!(m["schema"], 9);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["fetch_presents_no_credential", "only_vault_reader_names_vault", "no_std_reader_with_a_bearer", "fetch_names_no_vault"] {

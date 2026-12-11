@@ -51,7 +51,12 @@ it leaves out and the values the sources reach up and down.
 Schema 8 (LN4, F.41's second phase): `HaleCore.Sys` — the transition
 system, its counters, linear atoms, steps (guard, effect bounds, teardown)
 and `Sys.Reach`; `Model` gains `sys`, stated for a package with a temporal
-law and empty otherwise. -/
-def packageSchema : Nat := 8
+law and empty otherwise.
+Schema 9 (LN4, the safety claims): `HaleCore.Temporal` — linear
+certificates (`FCert`, checked densely over the counters and proved by
+`FCert.sound`), inductive invariants (`InvCert`), and `Claim` gains
+`always`, `before` and `apart` over `Model.sys`, each with its
+certificate. -/
+def packageSchema : Nat := 9
 
 end HaleCore

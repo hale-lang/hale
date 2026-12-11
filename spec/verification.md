@@ -713,6 +713,48 @@ The remaining verbs (#382 phases 2–5):
   states the graphs for a program that has a `forbid flows` law, and the
   generated Lean package re-checks the law over them with a summary
   certificate (§ Claims as theorems, `forbidFlows`).
+- **`require always(P)`, `require before(e₁, e₂)`, `forbid
+  concurrent(e₁, e₂)`** (F.69, LN4; RFC #2332 Tier 2) — temporal claims
+  over the program's transition system (§ The transition system), each
+  with an optional `invariant Q`. `P` and `Q` are predicates over
+  **counts** — atoms `L ⋈ R` (`<=`, `<`, `>=`, `>`, `==`) of linear
+  expressions with integer coefficients, joined by `and`:
+  `published(topic T)`, `pending(topic T [at G])`, `delivered(topic T [at
+  G])`, `sending(topic T [at G])` (sends begun and not yet made: a
+  handler's replies in flight), `born(G)`, `ran(G)`, `ended(G)`. An
+  **event** is a count of occurrences: `birth(G)`, `publish(topic T)`,
+  `deliver(topic T [at G])`, `run(G)`, `teardown(G)`. Read: `always(P)` —
+  `P` holds at every state the system reaches; `before(e₁, e₂)` — wherever
+  `e₂` has happened, `e₁` has; `concurrent(e₁, e₂)` — some state has a
+  step of each enabled, which `forbid` rules out. Each is proved through
+  an **inductive invariant**: `Q` when written, else `P` itself (always),
+  `e₂ <= e₁` (before), or nothing (concurrent). The invariant must hold
+  at the start, where every count is zero; every step must keep each of
+  its atoms — from the invariant and the step's guard, the atom moved by
+  the least the step can move it follows, by a linear certificate (§ The
+  transition system); and it must imply the claim: `P`'s atoms; with `e₁
+  <= 0`, `e₂ <= 0`; with a step of each event's guards, a contradiction.
+  A failure is `uncertified`, refused at the claim's line saying what
+  failed — the invariant atom the start breaks, **the step that leaves
+  it** (a related location at the step: a send at its send site, any
+  other at its declaration and where it sends), the claim atom the
+  invariant does not imply — and, when a short run of the system reaches
+  a state the claim rules out, the run, step by step. The system
+  over-approximates the program, so such a run is a lead, not a witness:
+  only a claim the start itself breaks is `violated`. A step whose
+  outputs are unknown (an `on_failure` body) moves its counters without
+  bound, and the refusal says so. A topic or group never declared is
+  `invalid`. A message count over a topic a subscription takes through a
+  pattern that takes other subjects too (`subscribe "rr.**"`) cannot be
+  stated — that subscription's counters mix the subjects — and the claim
+  is `uncertified` saying which subscription (under `at G`, only `G`'s
+  subscriptions are read). A constant or coefficient larger than 2³¹ in
+  size is past the checker's range and the claim is `uncertified` saying
+  so: the checker never wraps an intermediate value (the constants of one
+  side are summed exactly, and a sum past 64 bits is past the range). The topology artifact's unhashed `sys` section (schema 1.26)
+  states the system for a program with such a law, and the generated Lean
+  package re-checks each claim's invariant and certificates
+  (§ Claims as theorems, `always`, `before`, `apart`).
 - **`require separate_domains(all A, all B)`** (GH #1327 § 5) —
   every arranged instance of a locus selected by `A` is assigned an
   execution domain distinct from every arranged instance selected by
@@ -1869,6 +1911,7 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `fnodes` | `⟨id, kind, holds, read, site, input, ret, result⟩` | every `flow_nodes` row (F.69, GH #2226), stated for a package with a `forbid flows` law: its index, its kind (`.value` — a parameter, `self`, a call's value, a field read, a literal —, `.arg` — an argument or a receiver —, `.ret`, `.store`), the named types it holds by the `types` table (`none` when the checker left it untyped), a read of a field the `fields` table names (the receiver's type, `none` when untyped, and the field), and the call input (`(site, i + 1)` for argument `i`, `(site, 0)` for the receiver), function input (`(fn, i + 1)` for parameter `i`, `(fn, 0)` for `self`), function return or call value it is |
 | `fedges` | `(from, to)` | every `flow_edges` row: an explicit dependence within one declaration |
 | `fcalls` | `⟨site, callee⟩` | every `flow_calls` row, a call site by its index among the distinct (owner, call) pairs: `.fn f`, `.outside path` (a standard-library or builtin path, by its segments) or `.unknown` |
+| `sys` | `{ vars, steps }`, each step `⟨row, guard, effect, teardown⟩` | the transition system (§ The transition system), stated for a package with a temporal law: its counter count (`MANIFEST.json` `counters` spells each), and every step — the transition row it is, its guard's atoms `⟨[(counter, c), …], k⟩`, each counter's move `⟨counter, lo, hi⟩` (`hi` `none` unbounded), and whether it is a teardown or one of its sends |
 | `phaseOf` | `⟨fn, phase⟩` | `phase_of`: the hook or method phase a function's body belongs to |
 | `labels` | `⟨fn, atoms⟩` | the `labels` rows at a function: the expanded atoms it carries |
 | `attribution` | `⟨fn, classes⟩` | `Function.attribution`: the built-in classes a function directly performs an operation of |
@@ -1899,6 +1942,9 @@ says `during`:
 | `requireListens g cls` | every listener a member of `g` owns (`listensOf`: a `.fn` owner among the group's functions, a `.locus` owner among its loci) is admitted by the class | — | the group's listener rows |
 | `forbidBuilds g ty fields` | every row of a locus of `g`, and every row a build of its evaluates, is clean; and for every function `b` the construction walk reaches from `buildRoots g` (`g`'s functions and what its loci run; `BReach`: a `calls` edge, or `runTargets`: a run row of `b`, or of a locus `b` builds, under the params supplied), every row of `b`, and every row a build of `b`'s evaluates (`cleanBuilt`: all but those in the default of a supplied param), is clean — a row is clean when it builds a known type other than `ty` that is not an interior able to build `ty` (`stdTypes`), or sets none of `fields` | `closure S` | `S` holds the roots and is closed under `bstepTargets`; every row of the group's loci, of a member of `S` and of a locus a member builds is clean |
 | `forbidFlows ty field g mods` | there is a summary relation `R` — covering every input (`inputOf f i`) whose function's return (`retOf f`) it reaches by `SReach` (`FStep`: an `fedges` edge, or a call's value from an argument whose input a callee `.fn f` returns under `R`) — under which no value the sources reach is `bad`: `FUp` (from a source, along steps, and from a function's return to every call of it) or `FDown` (into a callee's input from an argument reached either way, and along steps); a source is `FNode.source` — for a field, a read of it on a receiver of `ty` or an untyped one, or an `.arg` holding `ty` (or untyped) at a sink or a call that leaves the program; for a whole type, a `.value` holding `ty` (or untyped), or such an `.arg` at a sink — and `bad` is a `.store`, or an `.arg` of a sink (`sinkSite`: a callee among `g`'s functions, or `.outside` under one of `mods`) or of a call with an `.unknown` callee. Clean under some summarizing `R` is clean under the least, the program's own: the taint grows with `R` | `flows R C U D` | every input is in `R` or has a set in `C` that holds it, is closed under `fstepTargets` and lacks the function's return; `U` holds every source and is closed under steps and `retTargets`; `D` holds what an argument of `U` or `D` enters and is closed under steps; nothing in `U` or `D` is `bad` |
+| `always facts` | every fact (`Lin.holds`: `Σ c·x + k ≥ 0`, over the counters) holds at every state `Sys.Reach` reaches from `State.zero` by steps whose guards hold and whose counters move within their bounds | `always ⟨inv, steps⟩ impl` | each invariant fact holds at `State.zero`; for each step and fact, an `FCert` that the invariant and the step's guard give the fact shifted by the least the step moves it (`Lin.shift`, `none` when unbounded below); an `FCert` per claim fact from the invariant |
+| `before e₁ e₂` | at every reachable state, `e₂ ≥ 1` gives `e₁ ≥ 1` | `before ⟨inv, steps⟩ c` | the invariant as above, and `c`: the invariant and `−e₁ ≥ 0` give `−e₂ ≥ 0` |
+| `apart as bs` | no reachable state has a step of `as` and a step of `bs` (indexes into `sys.steps`) both enabled | `apart ⟨inv, steps⟩ cs` | the invariant as above, and for each pair, in order, an `FCert` that the invariant and both guards give `−1 ≥ 0` |
 | `requireAttributed c` | every function whose `attribution` names `c` is in `userClassed` | — | the attribution rows |
 | `separateDomains a b` | no placed instance of a locus of `a` shares a domain with a placed instance of a locus of `b` (`placedOf`; an instance selected by both collides with itself) | — | the placement rows, pairwise |
 | `coverSeed s g` | every topic of seed `s` (`seedTopicsOf`) has a subscriber among `g`'s loci | `coverWitness [(topic, locus)]` | each topic's witness is in `g` and subscribes it |
@@ -1926,6 +1972,20 @@ least. The certificate re-checks its relation by a closed set for every
 input it leaves out — a set holding the input, closed under steps, without
 the function's return — so a relation the compiler computed too small is
 refused, never trusted.
+
+**What the temporal claims' certificates say.** An `FCert` `⟨κ, λ⟩` for
+hypotheses `hᵢ` and a target `t` checks, over dense coefficient lists
+(one entry per counter, so a counter named twice is summed once), that
+`κ·t − Σ λᵢ·hᵢ` has every coefficient non-negative and a constant above
+`−κ`; counters are naturals, so where the hypotheses hold `κ·t` exceeds
+`−κ`: `t ≥ 0` when `κ > 0`, and no such state when `κ = 0`
+(`FCert.sound`). An invariant whose facts hold at the start and whose
+every step has its certificates holds at every reachable state
+(`InvCert.sound`, by induction on `Sys.Reach`); the claim follows by its
+own certificates. The compiler finds the multipliers by Fourier–Motzkin
+elimination (complete over the rationals; integer reasoning beyond the
+final rounding is not attempted, and such a fact is reported unshown),
+and the kernel only checks them.
 
 A certified row outside this projection — a group with a stdlib-module
 selector (but as a `forbid flows` law's sinks, which the claim states by
@@ -2066,7 +2126,11 @@ its committed `builds.lean/`; `flows.hl` (GH #2226's two laws — a prompt
 kept off the stream, a credential kept out of log lines, the second's
 sinks a standard-library module — a tagger handed the model and never
 the prompt, and nothing of a credential on the stream) with its committed
-`flows.lean/`. `crates/hale-cli/tests/lean_verify.rs`
+`flows.lean/`; `protocol.hl` (LN4's safety claims over a request/reply
+protocol: no reply without a request through a stated invariant, the
+birth order, a reply delivered only after a request, and a `forbid
+concurrent`) with its committed `protocol.lean/`, whose forged invariant
+Lean refuses. `crates/hale-cli/tests/lean_verify.rs`
 emits the packages, holds the committed ones to a fresh emission,
 refuses a hand edit through both gates, holds the broken variant to its
 refusal at the `isolated` claim's line with no theorem for it, and —
@@ -2234,8 +2298,9 @@ counters, 10 ms).
 HaleCore defines it for the generated package (`HaleCore.Sys`, package
 schema 8: counters by index, linear atoms, steps with their guard,
 bounds and teardown mark, and `Sys.Reach`, the states reached from the
-start); `Model.sys` is empty until a claim of the program reads the
-system.
+start); a package states `Model.sys` for a program with a temporal
+law (§ Claims as theorems: the `sys` table and the `always`, `before` and
+`apart` claims), and it is empty otherwise.
 
 ## Fleet composition (GH #408 Phase 1)
 

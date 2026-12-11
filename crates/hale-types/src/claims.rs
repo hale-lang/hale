@@ -928,6 +928,15 @@ pub(crate) fn enumerate_clauses<'a>(
                 | ClaimForm::RequireNoSilentLossTopic { topic } => {
                     topic.segments.first().map(|s| &s.name)
                 }
+                // F.69 (LN4): its first group operand, else its first
+                // topic.
+                ClaimForm::Temporal { .. } => {
+                    let counts = e.form.temporal_counts();
+                    counts
+                        .iter()
+                        .find_map(|c| c.group.as_ref().map(|g| &g.name))
+                        .or_else(|| counts.iter().find_map(|c| c.topic.as_ref().and_then(|t| t.segments.first()).map(|s| &s.name)))
+                }
                 // Names no group: a universal over the whole world.
                 ClaimForm::RequireAttributed { .. } => None,
             }?;
@@ -963,6 +972,30 @@ fn render_form(f: &ClaimForm) -> String {
     // F.69 (GH #2223): a group operand written as an inline difference
     // reads as the author wrote it, never by its synthesized name.
     let g = |i: &hale_syntax::ast::Ident| hale_syntax::ast::inline_difference_display(&i.name);
+    // F.69 (LN4): a temporal claim reads through the shared spelling.
+    if let ClaimForm::Temporal { form, invariant } = f {
+        let count = |c: &hale_syntax::ast::TCount| {
+            let word = if c.event { c.kind.event_word().unwrap_or(c.kind.word()) } else { c.kind.word() };
+            let topic = c.topic.as_ref().map(|t| t.display());
+            let group = c.group.as_ref().map(&g);
+            hale_model::claim_form::t_count(word, topic.as_deref(), group.as_deref())
+        };
+        let lin = |l: &hale_syntax::ast::TLin| {
+            let terms: Vec<(i64, String)> = l.terms.iter().map(|(k, c)| (*k, count(c))).collect();
+            hale_model::claim_form::t_lin(&terms, l.konst)
+        };
+        let pred = |p: &hale_syntax::ast::TPred| {
+            let atoms: Vec<(String, &str, String)> = p.atoms.iter().map(|a| (lin(&a.lhs), a.cmp.as_str(), lin(&a.rhs))).collect();
+            hale_model::claim_form::t_pred(&atoms)
+        };
+        use hale_syntax::ast::TemporalForm as TF;
+        let (word, operands) = match form {
+            TF::Always(p) => ("always", pred(p)),
+            TF::Before(a, b) => ("before", format!("{}, {}", count(a), count(b))),
+            TF::Concurrent(a, b) => ("concurrent", format!("{}, {}", count(a), count(b))),
+        };
+        return hale_model::claim_form::temporal(word, &operands, invariant.as_ref().map(&pred).as_deref());
+    }
     match f {
         ClaimForm::RequireSealed { group } => {
             format!("require sealed(all {})", g(group))
@@ -1083,6 +1116,7 @@ fn render_form(f: &ClaimForm) -> String {
             *range,
             &g(group),
         ),
+        ClaimForm::Temporal { .. } => unreachable!("a temporal claim is rendered above"),
         ClaimForm::Count {
             publishers,
             topic,

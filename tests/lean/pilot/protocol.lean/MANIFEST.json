@@ -1,0 +1,39 @@
+{
+  "schema": 9,
+  "core_version": "74f7e243b41ddabd",
+  "analysis_semantics_version": 9,
+  "shape_hash": "e2d93216c701bae4",
+  "law_digest": "b27c3803130d919d",
+  "program": "protocol.hl",
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.41.0", "inputs_digest": "c1ca96a97121d138"},
+  "atoms": ["alloc", "publish"],
+  "types": ["Ask", "Client", "Desk", "Server"],
+  "fields": ["answers", "client", "n", "served", "server"],
+  "counters": ["published(Replies)", "published(Requests)", "pending(Replies at Client::on_reply)", "pending(Requests at Server::on_request)", "delivered(Replies at Client::on_reply)", "delivered(Requests at Server::on_request)", "born(Client)", "born(Desk)", "born(Server)", "ran(Client)", "ran(Desk)", "ran(Server)", "ended(Client)", "ended(Desk)", "ended(Server)", "spawned(Client)", "spawned(Desk)", "spawned(Server)", "settled(Client)", "settled(Desk)", "settled(Server)", "main", "torn", "owed(Requests, the birth of `Client`)", "owed(Replies, the delivery of `Requests` to `Server::on_request`)"],
+  "theorems": [
+    {"ordinal": 0, "name": "answered", "theorem": "c_0", "line": 9, "model": "model", "slice": null, "source": "protocol.hl", "start": 1526, "end": 1534, "source_line": 43, "source_column": 9},
+    {"ordinal": 1, "name": "ordered", "theorem": "c_1", "line": 10, "model": "model", "slice": null, "source": "protocol.hl", "start": 1820, "end": 1827, "source_line": 47, "source_column": 9},
+    {"ordinal": 2, "name": "replied", "theorem": "c_2", "line": 11, "model": "model", "slice": null, "source": "protocol.hl", "start": 1962, "end": 1969, "source_line": 49, "source_column": 9},
+    {"ordinal": 3, "name": "apart", "theorem": "c_3", "line": 12, "model": "model", "slice": null, "source": "protocol.hl", "start": 2304, "end": 2309, "source_line": 53, "source_column": 9}
+  ],
+  "not_emitted": [
+
+  ],
+  "files": {
+    "Certs.lean": "c262a78d8006f9af308b5d1032ccf7a5a7315a1321bb9cfe8d11aa1b13735f61",
+    "Claims.lean": "521ca2623c29b041d9d437c61bb178f48235ec302d01f8192d0b61700d698be6",
+    "HaleCore.lean": "a81d4e480376d31480bb57fe011849753ef3f8d5c89c9d3d947aa228a70f8923",
+    "HaleCore/Check.lean": "133fa8617f2e895ffa4049ccfe02111e34706c4c99e3d8c45a66070cdc10c072",
+    "HaleCore/Claim.lean": "023071a12fcc550c45dae7406cde1cb81b6775fb4aa2c6f0b27b7de50d301bdb",
+    "HaleCore/Model.lean": "4b7b0056e638e2652f86ec987f1fd718f1522369ec27b752188fa7aedd9ac813",
+    "HaleCore/Slice.lean": "e5b3b391e9cea58d6d8f79c425f44f8aa72968d8d3010b9764891f296b60b856",
+    "HaleCore/Sys.lean": "a61756cde786d7fb00b90d2633f371969efa965dcc6017fcbb97f3fa7d110338",
+    "HaleCore/Temporal.lean": "88ba9a59321bae7f06a70393ef71009d7d79a59f3a1a33239b599083c29d8166",
+    "HaleCore/Version.lean": "31ebf1f7d1244d93652d1a56eb4d0515b953fdec0b2446bfd41136148019d0d6",
+    "Main.lean": "a2f243886118fc80707ab17e6fb4e6e9ef2a70bb968ede89f0c7cc6f79a33092",
+    "Model.lean": "73f02e391c85027ce5eadd2b35e2eca60e0d38c0093162e9a214a0410a81f639",
+    "Proofs.lean": "e01d54331630ef89bd77a4138cbcb4dff8dbe5018ecf5a173f5b91099caae954",
+    "lakefile.toml": "ca4fe02cd734822e330683da6fd4c5767b19e5bb655e743a0267cfe6a01d218e",
+    "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
+  }
+}

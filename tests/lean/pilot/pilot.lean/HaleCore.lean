@@ -8,6 +8,7 @@
 -- `check_sound`.
 import HaleCore.Version
 import HaleCore.Sys
+import HaleCore.Temporal
 import HaleCore.Model
 import HaleCore.Claim
 import HaleCore.Check

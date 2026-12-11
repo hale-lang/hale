@@ -183,8 +183,12 @@ module (but as a `forbid flows` law's sinks, stated by the module's
 path), a flow law of an imported main's world, a key filter that is not an integer, an `effects(…)`
 destination whose walk enters a stdlib body or a locus build — is
 listed in `MANIFEST.json` under `not_emitted` with its reason, and is
-never a theorem the kernel did not check. The claim forms of the
-temporal tier, which read the transition system below, follow.
+never a theorem the kernel did not check. From LN4, the temporal
+claims — `require always(P)`, `require before(e₁, e₂)`, `forbid
+concurrent(e₁, e₂)` — are theorems over the transition system below, each
+proved from its inductive invariant: Lean checks that the invariant holds
+at the start and, for every step, a linear certificate that the step keeps
+it, then the claim's own certificate from it.
 
 ## The transition system
 
@@ -224,3 +228,13 @@ A locus without `@runs_under` runs under its owner's principal, and the
 main locus under the program's own. The check refuses a locus that runs
 under a principal its owner does not hold, so authority only narrows down
 the ownership tree. The model states one `runs_under` row per instance.
+
+A temporal claim's certificate is linear arithmetic, nothing more. For a
+step and an invariant atom, the compiler finds multipliers showing that
+the invariant and the step's guard imply the atom after the step — moved
+by the least the step can move it — and Lean re-checks the sum
+coefficient by coefficient (`FCert.sound`, proved once in HaleCore). A
+wrong invariant has no such certificate for some step, and the compiler
+names that step at the claim; a certificate tampered with in the package
+is refused by Lean, which is reported as a soundness bug, never a
+verdict.

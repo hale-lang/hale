@@ -2285,6 +2285,9 @@ impl ApplicationModel {
                 return Err(ModelError::DanglingId { table: "transitions", index: i });
             }
             prov("transitions", i, x.provenance)?;
+            for o in &x.outputs {
+                prov("transitions", i, o.site)?;
+            }
         }
         check_sorted_keys(
             "group_exclusions",

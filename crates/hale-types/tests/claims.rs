@@ -2277,7 +2277,7 @@ fn the_builds_form_names_what_it_expects() {
         }
     };
     let m = bad("x: forbid build(hosted_fetch, Reader { bearer });");
-    assert!(m.contains("expected `reaches`, `builds` or `flows` after `forbid`"), "{m}");
+    assert!(m.contains("expected `reaches`, `builds`, `flows` or `concurrent` after `forbid`"), "{m}");
     let m = bad("x: forbid builds(hosted_fetch, Reader);");
     assert!(m.contains("expected `{` and the fields a literal of `Reader` must not set"), "{m}");
     let m = bad("x: forbid builds(hosted_fetch, Reader { });");
@@ -3051,4 +3051,228 @@ fn the_flows_form_names_what_it_expects() {
     // A standard-library type resolves.
     let ds = diags(&flows_prog("stream_publish(\"tickets\", ticket_json(t));", "", "x: forbid flows(std::secret::Credential, args(stream_publish));"));
     assert!(!ds.iter().any(|m| m.contains("claim `x`")), "{ds:#?}");
+}
+
+// ---- F.69 (LN4): the temporal claims over the transition system ----
+
+/// A request/reply protocol: the client asks once at birth, the server
+/// answers each request. `// PROTO_CLAIMS` is the claims block; `//
+/// SERVER_EXTRA` adds members to the server. Both are comments, so the
+/// template parses as it stands (the corpus extracts it).
+const PROTOCOL: &str = r#"
+type Ask { n: Int = 0; }
+topic Requests { payload: Ask; subject: "rr.requests"; }
+topic Replies { payload: Ask; subject: "rr.replies"; }
+
+locus Server {
+    bus { subscribe Requests as on_request; publish Replies; }
+    fn on_request(a: Ask) { Replies <- a; }
+    // SERVER_EXTRA
+}
+
+locus Client {
+    bus { publish Requests; subscribe Replies as on_reply; }
+    fn on_reply(a: Ask) { }
+    birth() { Requests <- Ask { n: 1 }; }
+}
+
+group server = { Server };
+group client = { Client };
+
+main locus App {
+    params { client: Client = Client { }; server: Server = Server { }; }
+    claims {
+        // PROTO_CLAIMS
+    }
+}
+fn main() { App { }; }
+"#;
+
+fn protocol(server_extra: &str, claims: &str) -> String {
+    PROTOCOL.replace("// SERVER_EXTRA", server_extra).replace("// PROTO_CLAIMS", claims)
+}
+
+const NO_REPLY_WITHOUT_REQUEST: &str = "answered: require always(published(topic Replies) <= delivered(topic Requests at server))
+            invariant published(topic Replies) + sending(topic Replies) <= delivered(topic Requests at server);";
+
+/// The RFC's acceptance: a bus request protocol's safety — no reply
+/// without a request — holds through a stated invariant.
+#[test]
+fn no_reply_without_a_request_holds_through_its_invariant() {
+    let ds = diags(&protocol("", NO_REPLY_WITHOUT_REQUEST));
+    assert!(ds.is_empty(), "{ds:#?}");
+}
+
+/// Without the invariant the claim is not inductive on its own: the
+/// reply's send moves `published` before anything says a request came.
+#[test]
+fn a_claim_that_is_not_inductive_asks_for_an_invariant() {
+    let ds = diags(&protocol("", "answered: require always(published(topic Replies) <= delivered(topic Requests at server));"));
+    assert!(
+        ds.iter().any(|d| d.contains("claim `answered` is uncertified: it is not inductive: a send of `Replies` by the delivery of `Requests` to `Server::on_request` can leave `published(topic Replies) <= delivered(topic Requests at server)`; state an `invariant` it follows from")),
+        "{ds:#?}"
+    );
+}
+
+/// The canary: a server that also replies from its `run` breaks the
+/// protocol, and the refusal names that step and where it sends.
+#[test]
+fn a_reply_without_a_request_breaks_the_invariant_at_its_step() {
+    let broken = "fn nudge() { Replies <- Ask { n: 0 }; }\n    run() { self.nudge(); }";
+    let ds = diags(&protocol(broken, NO_REPLY_WITHOUT_REQUEST));
+    assert!(
+        ds.iter().any(|d| d.contains("claim `answered` is uncertified: the invariant is not inductive: `Server`'s `run` can leave `published(topic Replies) + sending(topic Replies) <= delivered(topic Requests at server)`")
+            && d.contains("A run of the transition system gets there")),
+        "{ds:#?}"
+    );
+}
+
+/// A wrong invariant is refused, naming the step that leaves it.
+#[test]
+fn a_wrong_invariant_is_refused_naming_the_step() {
+    let wrong = "answered: require always(published(topic Replies) <= delivered(topic Requests at server))
+            invariant published(topic Replies) <= delivered(topic Requests at server);";
+    let ds = diags(&protocol("", wrong));
+    assert!(
+        ds.iter().any(|d| d.contains("the invariant is not inductive: a send of `Replies` by the delivery of `Requests` to `Server::on_request` can leave")),
+        "{ds:#?}"
+    );
+    // An invariant the start breaks is refused as such.
+    let start = "answered: require always(published(topic Replies) <= delivered(topic Requests at server))
+            invariant born(client) >= 1;";
+    let ds = diags(&protocol("", start));
+    assert!(ds.iter().any(|d| d.contains("the invariant `born(client) >= 1` does not hold at the start, where every count is zero")), "{ds:#?}");
+    // An invariant that holds but does not give the claim.
+    let weak = "answered: require always(published(topic Replies) <= 0)
+            invariant published(topic Replies) + sending(topic Replies) <= delivered(topic Requests at server);";
+    let ds = diags(&protocol("", weak));
+    assert!(ds.iter().any(|d| d.contains("the invariant does not imply `published(topic Replies) <= 0`")), "{ds:#?}");
+}
+
+/// A claim the start breaks is violated, not merely unproved.
+#[test]
+fn a_claim_false_at_the_start_is_violated() {
+    let ds = diags(&protocol("", "nonsense: require always(born(server) >= 1);"));
+    assert!(ds.iter().any(|d| d.contains("claim `nonsense` is violated: `born(server) >= 1` does not hold at the start")), "{ds:#?}");
+}
+
+/// `before` over births follows the static tower's birth order, and is
+/// refused the other way round.
+#[test]
+fn before_follows_the_birth_order() {
+    assert!(diags(&protocol("", "ordered: require before(birth(client), birth(server));")).is_empty());
+    let ds = diags(&protocol("", "backwards: require before(birth(server), birth(client));"));
+    assert!(ds.iter().any(|d| d.contains("claim `backwards` is uncertified")), "{ds:#?}");
+    // Through an invariant: no reply is delivered before a request is.
+    let replied = "replied: require before(deliver(topic Requests at server), deliver(topic Replies at client))
+            invariant pending(topic Replies at client) + delivered(topic Replies at client) + sending(topic Replies) <= delivered(topic Requests at server);";
+    let ds = diags(&protocol("", replied));
+    assert!(ds.is_empty(), "{ds:#?}");
+}
+
+/// `forbid concurrent`: the server's handler is never enabled while the
+/// client is still to be born, shown through an invariant.
+#[test]
+fn concurrent_steps_are_ruled_out_through_an_invariant() {
+    let apart = "apart: forbid concurrent(deliver(topic Requests at server), birth(client))
+            invariant pending(topic Requests at server) + delivered(topic Requests at server) + sending(topic Requests) <= born(client);";
+    assert!(diags(&protocol("", apart)).is_empty(), "{:#?}", diags(&protocol("", apart)));
+    // Without one, the two may both be enabled as far as the system knows.
+    let ds = diags(&protocol("", "apart: forbid concurrent(deliver(topic Requests at server), birth(client));"));
+    assert!(ds.iter().any(|d| d.contains("can both be enabled in one state; state an `invariant` that rules it out")), "{ds:#?}");
+}
+
+/// An `on_failure` body is a step whose outputs are unknown: a claim over
+/// what it might send is refused, naming it.
+#[test]
+fn an_unknown_step_is_named_in_the_refusal() {
+    let src = protocol("", NO_REPLY_WITHOUT_REQUEST)
+        .replace("params { client: Client = Client { }; server: Server = Server { }; }", "params { client: Client = Client { }; server: Server = Server { }; failed: Int = 0; }\n    on_failure(c: Server, err: ClosureViolation) { self.failed = self.failed + 1; }");
+    let ds = diags(&src);
+    assert!(
+        ds.iter().any(|d| d.contains("can leave") && d.contains("without bound") && d.contains("its outputs are unknown")),
+        "{ds:#?}"
+    );
+}
+
+/// Every operand names something; a misspelt one is invalid, never
+/// vacuously held.
+#[test]
+fn a_temporal_claim_names_declared_topics_and_groups() {
+    let ds = diags(&protocol("", "bad: require always(published(topic Reply) <= delivered(topic Requests at servers));"));
+    assert!(ds.iter().any(|d| d.contains("names topic `Reply`, which is never declared")), "{ds:#?}");
+    assert!(ds.iter().any(|d| d.contains("names group `servers`, which is never declared") && d.contains("Did you mean `server`?")), "{ds:#?}");
+}
+
+/// The parser's refusals name what the forms expect.
+#[test]
+fn the_temporal_forms_parse_and_refuse_with_what_they_expect() {
+    let parse = |claims: &str| hale_syntax::parse_source(&protocol("", claims)).err().map(|d| format!("{d:?}")).unwrap_or_default();
+    assert!(parse("x: require always(published(topic Replies) <= 1);").is_empty());
+    assert!(parse("x: require always(2 * published(topic Replies) - 1 < pending(topic Requests at server) + 3 and born(client) == 1);").is_empty());
+    assert!(parse("x: require always(published(topic Replies));").contains("expected a comparison"));
+    assert!(parse("x: require always(publish(topic Replies) <= 1);").contains("expected a count"));
+    assert!(parse("x: require before(born(client), birth(server));").contains("expected an event"));
+    assert!(parse("x: require always(published(topic Replies at server) <= 1);").contains("`at G` belongs to `pending`, `delivered` and `sending`"));
+    assert!(parse("x: require always(pending(Replies) <= 1);").contains("expected `topic`"));
+    assert!(parse("x: forbid concurrent(run(client));").contains("the second event of `forbid concurrent(e₁, e₂)`"));
+}
+
+/// Review: a number past the checker's range is refused before any
+/// verdict, never wrapped (`9223372036854775807 <= -2` normalized past
+/// `i64` used to read as true in a release build and panic in a debug one).
+#[test]
+fn a_number_past_the_checker_s_range_is_refused() {
+    let ds = diags(&protocol("", "huge: require always(9223372036854775807 <= -2);"));
+    assert!(ds.iter().any(|d| d.contains("claim `huge` is uncertified: `9223372036854775807` is past the checker's range")), "{ds:#?}");
+    // Review: a sum past `i64` folded by the parser is pinned, never
+    // wrapped to a small number (2⁶⁴ read as 0 proved `0 == 0`).
+    let ds = diags(&protocol("", "sum: require always(9223372036854775807 + 9223372036854775807 + 2 == 0);"));
+    assert!(ds.iter().any(|d| d.contains("claim `sum` is uncertified") && d.contains("is past the checker's range")), "{ds:#?}");
+    let ds = diags(&protocol("", "back: require always(-9223372036854775807 - 9223372036854775807 - 2 == 0);"));
+    assert!(ds.iter().any(|d| d.contains("claim `back` is uncertified") && d.contains("is past the checker's range")), "{ds:#?}");
+    // Review: a diagnostic rendering a pinned `i64::MIN` beside a count
+    // (the missing comparison's) neither panics nor prints `- -`.
+    let src = protocol("", "edge: require always(published(topic Replies) - 9223372036854775807 - 9223372036854775807);");
+    let err = hale_syntax::parse_source(&src).err().map(|d| format!("{d:?}")).unwrap_or_default();
+    assert!(err.contains("published(topic Replies) - 9223372036854775808"), "{err}");
+    assert!(!err.contains("- -"), "{err}");
+    let err = hale_syntax::parse_source(&protocol("", "lead: require always(-9223372036854775807 * published(topic Replies) - 9223372036854775807 * published(topic Replies));"))
+        .err()
+        .map(|d| format!("{d:?}"))
+        .unwrap_or_default();
+    assert!(err.contains("expected a comparison"), "{err}");
+    // In range, the fold is exact.
+    let ds = diags(&protocol("", "exact: require always(4294967296 - 4294967295 >= 1);"));
+    assert!(ds.is_empty(), "{ds:#?}");
+    let ds = diags(&protocol("", "small: require always(7 <= -2);"));
+    assert!(ds.iter().any(|d| d.contains("claim `small` is violated")), "{ds:#?}");
+    let ds = diags(&protocol(
+        "",
+        "hinted: require always(published(topic Replies) >= 0) invariant published(topic Replies) >= -9223372036854775807;",
+    ));
+    assert!(ds.iter().any(|d| d.contains("is past the checker's range")), "{ds:#?}");
+}
+
+/// A subscription that takes a topic through a pattern taking other
+/// subjects too mixes them in one counter: a count over the topic cannot be
+/// stated, and the claim says so rather than counting what it cannot.
+#[test]
+fn a_count_a_wildcard_subscription_mixes_is_refused() {
+    let src = protocol("", "mixed: require always(delivered(topic Requests) <= published(topic Requests));")
+        .replace("locus Client {", "locus Tap {\n    bus { subscribe \"rr.**\" as on_any of type Ask; }\n    fn on_any(a: Ask) { }\n}\n\nlocus Client {")
+        .replace("params { client: Client = Client { }; server: Server = Server { }; }", "params { client: Client = Client { }; server: Server = Server { }; tap: Tap = Tap { }; }");
+    let ds = diags(&src);
+    assert!(
+        ds.iter().any(|d| d.contains("claim `mixed` is uncertified: `delivered(topic Requests)` cannot be counted: `Tap::on_any` takes it through the pattern `rr.**`")),
+        "{ds:#?}"
+    );
+    // Review: under `at G`, only `G`'s subscriptions are read — the tap
+    // outside `server` mixes nothing the count reads.
+    let scoped = src.replace(
+        "mixed: require always(delivered(topic Requests) <= published(topic Requests));",
+        "scoped: require always(delivered(topic Requests at server) >= 0);",
+    );
+    let ds = diags(&scoped);
+    assert!(ds.is_empty(), "{ds:#?}");
 }

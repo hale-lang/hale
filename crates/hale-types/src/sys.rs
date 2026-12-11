@@ -101,9 +101,11 @@ impl Lin {
     pub fn coeff(&self, v: usize) -> i64 {
         self.terms.iter().find(|(x, _)| *x == v).map_or(0, |(_, a)| *a)
     }
-    /// The value at a valuation.
+    /// The value at a valuation, held to the `i64` range (its sign is
+    /// exact: the sum is taken in 128 bits).
     pub fn eval(&self, at: &[i64]) -> i64 {
-        self.konst + self.terms.iter().map(|(v, a)| a * at[*v]).sum::<i64>()
+        let wide = self.terms.iter().fold(i128::from(self.konst), |acc, (v, a)| acc.saturating_add(i128::from(*a) * i128::from(at[*v])));
+        wide.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
     }
 }
 

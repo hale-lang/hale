@@ -38,6 +38,15 @@ inductive Cert where
   the function's return; the values the sources reach upward `U`, and the
   values an argument hands into a callee and what they reach there `D`. -/
   | flows (R : List (Fn × Nat)) (C : List (Fn × Nat × List Node)) (U D : List Node)
+  /-- `always`: an inductive invariant with a certificate per step and
+  fact, and a certificate per fact of the claim from the invariant. -/
+  | always (inv : InvCert) (impl : List FCert)
+  /-- `before`: the invariant, and a certificate that it and `e₁ ≤ 0`
+  give `e₂ ≤ 0`. -/
+  | before (inv : InvCert) (c : FCert)
+  /-- `apart`: the invariant, and a certificate per pair of steps that it
+  and their guards contradict. -/
+  | apart (inv : InvCert) (cs : List FCert)
   /-- `onlyEdges`, `coverKeys`, `noSilentLoss`, `noSilentLossGroup`,
   `requireSealed`, `requireListens`, `requireAttributed`,
   `separateDomains`: the stated rows are the certificate; the checker
@@ -193,6 +202,9 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
       S.contains l
       && S.all (fun a => (m.upstreamOf a).all (fun b => S.contains b))
       && S.all (fun a => (m.subjectsOf a).all (fun x => declared.contains x))
+  | .always P, .always inv impl => checkAlways m.sys P inv impl
+  | .before e₁ e₂, .before inv c => checkBefore m.sys e₁ e₂ inv c
+  | .apart as bs, .apart inv cs => checkApart m.sys as bs inv cs
   | _, _ => false
 
 /-! ## Soundness -/
@@ -571,6 +583,18 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
       have hl' : l' ∈ S := up_in_closure closed hup (by simpa using hl)
       have := hsubj l' hl' x hx
       simpa using this
+    | _ => simp [check] at h
+  | always P =>
+    cases k with
+    | always inv impl => exact checkAlways_sound m.sys P inv impl h
+    | _ => simp [check] at h
+  | before e₁ e₂ =>
+    cases k with
+    | before inv c => exact checkBefore_sound m.sys e₁ e₂ inv c h
+    | _ => simp [check] at h
+  | apart as bs =>
+    cases k with
+    | apart inv cs => exact checkApart_sound m.sys as bs inv cs h
     | _ => simp [check] at h
 
 end HaleCore

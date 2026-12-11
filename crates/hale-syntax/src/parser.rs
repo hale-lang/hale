@@ -2671,11 +2671,22 @@ impl Parser {
                 self.bump();
                 return self.parse_forbid_flows_rest();
             }
+            // F.69 (LN4): `forbid concurrent(e₁, e₂) [invariant Q]`.
+            TokenKind::Ident(s) if s == "concurrent" => {
+                self.bump();
+                self.expect(TokenKind::LParen, "(")?;
+                let a = self.parse_temporal_event("forbid concurrent(e₁, e₂)")?;
+                self.expect(TokenKind::Comma, "`,` and the second event of `forbid concurrent(e₁, e₂)`")?;
+                let b = self.parse_temporal_event("forbid concurrent(e₁, e₂)")?;
+                self.expect(TokenKind::RParen, ")")?;
+                let invariant = self.parse_temporal_invariant()?;
+                return Ok(ClaimForm::Temporal { form: TemporalForm::Concurrent(a, b), invariant });
+            }
             other => {
                 return Err(Diag::parse(
                     rel_tok.span,
                     format!(
-                        "expected `reaches`, `builds` or `flows` after `forbid`, got {:?}",
+                        "expected `reaches`, `builds`, `flows` or `concurrent` after `forbid`, got {:?}",
                         other
                     ),
                 ));
@@ -2931,6 +2942,30 @@ impl Parser {
     fn parse_require_form(&mut self) -> Result<ClaimForm, Diag> {
         self.bump(); // `require`
         let pred_tok = self.peek_token().clone();
+        // F.69 (LN4): `require always(P) [invariant Q]`.
+        if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "always")
+            && matches!(self.peek_at(1), TokenKind::LParen)
+        {
+            self.bump();
+            self.bump(); // `(`
+            let p = self.parse_temporal_pred("require always(P)")?;
+            self.expect(TokenKind::RParen, ")")?;
+            let invariant = self.parse_temporal_invariant()?;
+            return Ok(ClaimForm::Temporal { form: TemporalForm::Always(p), invariant });
+        }
+        // F.69 (LN4): `require before(e₁, e₂) [invariant Q]`.
+        if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "before")
+            && matches!(self.peek_at(1), TokenKind::LParen)
+        {
+            self.bump();
+            self.bump(); // `(`
+            let a = self.parse_temporal_event("require before(e₁, e₂)")?;
+            self.expect(TokenKind::Comma, "`,` and the second event of `require before(e₁, e₂)`")?;
+            let b = self.parse_temporal_event("require before(e₁, e₂)")?;
+            self.expect(TokenKind::RParen, ")")?;
+            let invariant = self.parse_temporal_invariant()?;
+            return Ok(ClaimForm::Temporal { form: TemporalForm::Before(a, b), invariant });
+        }
         if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "separate_domains")
         {
             self.bump();
@@ -3298,6 +3333,197 @@ impl Parser {
     }
 
     /// A topic reference: `T` or `alias::T`.
+    /// F.69 (LN4): `invariant Q` after a temporal claim's operands, when
+    /// it is there.
+    fn parse_temporal_invariant(&mut self) -> Result<Option<TPred>, Diag> {
+        if !matches!(self.peek(), TokenKind::Ident(s) if s == "invariant") {
+            return Ok(None);
+        }
+        self.bump();
+        Ok(Some(self.parse_temporal_pred("invariant Q")?))
+    }
+
+    /// F.69 (LN4): a predicate over the counts — atoms `L ⋈ R` joined by
+    /// `and`, `⋈` one of `<=`, `<`, `>=`, `>`, `==`.
+    fn parse_temporal_pred(&mut self, form: &str) -> Result<TPred, Diag> {
+        let start = self.peek_token().span;
+        let mut atoms = Vec::new();
+        loop {
+            let lhs = self.parse_temporal_lin(form)?;
+            let cmp_tok = self.peek_token().clone();
+            let cmp = match cmp_tok.kind {
+                TokenKind::LtEq => TCmp::Le,
+                TokenKind::Lt => TCmp::Lt,
+                TokenKind::GtEq => TCmp::Ge,
+                TokenKind::Gt => TCmp::Gt,
+                TokenKind::EqEq => TCmp::Eq,
+                ref other => {
+                    return Err(Diag::parse(
+                        cmp_tok.span,
+                        format!(
+                            "expected a comparison (`<=`, `<`, `>=`, `>`, `==`) after `{}` in `{form}`, got {:?}",
+                            lhs.display(),
+                            other
+                        ),
+                    ));
+                }
+            };
+            self.bump();
+            let rhs = self.parse_temporal_lin(form)?;
+            let span = lhs.span.merge(rhs.span);
+            atoms.push(TAtom { lhs, cmp, rhs, span });
+            if matches!(self.peek(), TokenKind::Ident(s) if s == "and") {
+                self.bump();
+                continue;
+            }
+            break;
+        }
+        let end = atoms.last().map_or(start, |a| a.span);
+        Ok(TPred { atoms, span: start.merge(end) })
+    }
+
+    /// F.69 (LN4): `[c *] count {(+|-) [c *] count | (+|-) INT}` — a
+    /// linear expression over the counts with integer coefficients.
+    fn parse_temporal_lin(&mut self, form: &str) -> Result<TLin, Diag> {
+        let start = self.peek_token().span;
+        let mut end;
+        // Folded in 128 bits, then held to `i64`: exact wherever the
+        // result is representable, and past it pinned to `i64`'s end,
+        // which the checker's range refuses — a sum never wraps.
+        let mut terms: Vec<(i64, TCount)> = Vec::new();
+        let mut konst: i128 = 0;
+        let mut sign: i128 = 1;
+        let pin = |x: i128| x.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+        if self.eat(&TokenKind::Minus) {
+            sign = -1;
+        }
+        loop {
+            let tok = self.peek_token().clone();
+            match tok.kind {
+                TokenKind::IntLit(n) => {
+                    self.bump();
+                    end = tok.span;
+                    if self.eat(&TokenKind::Star) {
+                        let c = self.parse_temporal_count(form, false)?;
+                        end = c.span;
+                        terms.push((pin(sign * i128::from(n)), c));
+                    } else {
+                        konst = konst.saturating_add(sign * i128::from(n));
+                    }
+                }
+                TokenKind::Ident(_) => {
+                    let c = self.parse_temporal_count(form, false)?;
+                    end = c.span;
+                    terms.push((pin(sign), c));
+                }
+                ref other => {
+                    return Err(Diag::parse(
+                        tok.span,
+                        format!(
+                            "expected a count (`published(topic T)`, `pending(topic T [at G])`, \
+                             `delivered(topic T [at G])`, `sending(topic T [at G])`, `born(G)`, `ran(G)`, \
+                             `ended(G)`) or an integer in `{form}`, got {:?}",
+                            other
+                        ),
+                    ));
+                }
+            }
+            if self.eat(&TokenKind::Plus) {
+                sign = 1;
+            } else if self.eat(&TokenKind::Minus) {
+                sign = -1;
+            } else {
+                break;
+            }
+        }
+        Ok(TLin { terms, konst: pin(konst), span: start.merge(end) })
+    }
+
+    /// F.69 (LN4): an event — `birth(G)`, `publish(topic T)`,
+    /// `deliver(topic T [at G])`, `run(G)`, `teardown(G)` — the count of
+    /// its occurrences.
+    fn parse_temporal_event(&mut self, form: &str) -> Result<TCount, Diag> {
+        self.parse_temporal_count(form, true)
+    }
+
+    fn parse_temporal_count(&mut self, form: &str, event: bool) -> Result<TCount, Diag> {
+        let tok = self.peek_token().clone();
+        let word = match &tok.kind {
+            TokenKind::Ident(s) => s.clone(),
+            // `run` lexes as a name; nothing else here is a keyword.
+            other => {
+                return Err(Diag::parse(tok.span, format!("expected {} in `{form}`, got {:?}", if event { "an event" } else { "a count" }, other)));
+            }
+        };
+        let kind = if event {
+            match word.as_str() {
+                "birth" => TCountKind::Born,
+                "publish" => TCountKind::Published,
+                "deliver" => TCountKind::Delivered,
+                "run" => TCountKind::Ran,
+                "teardown" => TCountKind::Ended,
+                _ => {
+                    return Err(Diag::parse(
+                        tok.span,
+                        format!(
+                            "expected an event in `{form}` — `birth(G)`, `publish(topic T)`, \
+                             `deliver(topic T [at G])`, `run(G)` or `teardown(G)` — got `{word}`"
+                        ),
+                    ));
+                }
+            }
+        } else {
+            match word.as_str() {
+                "published" => TCountKind::Published,
+                "pending" => TCountKind::Pending,
+                "delivered" => TCountKind::Delivered,
+                "sending" => TCountKind::Sending,
+                "born" => TCountKind::Born,
+                "ran" => TCountKind::Ran,
+                "ended" => TCountKind::Ended,
+                _ => {
+                    return Err(Diag::parse(
+                        tok.span,
+                        format!(
+                            "expected a count in `{form}` — `published(topic T)`, `pending(topic T [at G])`, \
+                             `delivered(topic T [at G])`, `sending(topic T [at G])`, `born(G)`, `ran(G)` or \
+                             `ended(G)` — got `{word}`"
+                        ),
+                    ));
+                }
+            }
+        };
+        self.bump();
+        self.expect(TokenKind::LParen, "(")?;
+        let (topic, group) = if kind.takes_topic() {
+            if !matches!(self.peek(), TokenKind::Ident(s) if s == "topic") {
+                return Err(Diag::parse(
+                    self.peek_token().span,
+                    format!("expected `topic` and a topic in `{word}(topic T)`"),
+                ));
+            }
+            self.bump();
+            let t = self.parse_topic_ref()?;
+            let g = if matches!(self.peek(), TokenKind::Ident(s) if s == "at") {
+                if kind == TCountKind::Published {
+                    return Err(Diag::parse(
+                        self.peek_token().span,
+                        format!("`{word}(topic T)` counts every send of the topic; `at G` belongs to `pending`, `delivered` and `sending`"),
+                    ));
+                }
+                self.bump();
+                Some(self.parse_group_operand("group name after `at`")?)
+            } else {
+                None
+            };
+            (Some(t), g)
+        } else {
+            (None, Some(self.parse_group_operand(&format!("group name in `{word}(G)`"))?))
+        };
+        let close = self.expect(TokenKind::RParen, ")")?;
+        Ok(TCount { kind, event, topic, group, span: tok.span.merge(close.span) })
+    }
+
     fn parse_topic_ref(&mut self) -> Result<TopicRef, Diag> {
         let head = self.expect_ident("topic name")?;
         let mut segments = vec![head.clone()];

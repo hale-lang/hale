@@ -79,6 +79,7 @@ For the development workflow of writing architectural claims before implementati
 | **Seed Topic Coverage** | `cover topic in seed(alias): subscribed_by(some G);` | Every topic declared in the seed imported as `alias` has at least one subscriber in group `G`. |
 | **Keyed Routing Partition** | `cover keys(topic T [in LO..=HI]): delivered_to(exactly_one G);` | Every permitted key on keyed topic `T` is delivered to **exactly one** arranged subscriber instance in group `G`. |
 | **Endpoint Cardinality** | `count publishers(topic T) (== \| <= \| >=) N;`<br>`count subscribers(topic T) (== \| <= \| >=) N;` | The number of distinct declared loci publishing or subscribing to topic `T` satisfies the comparison against `N`. |
+| **Temporal (safety)** | `require always(P) [invariant Q];`<br>`require before(e1, e2) [invariant Q];`<br>`forbid concurrent(e1, e2) [invariant Q];` | Over the program's transition system: `P` (a predicate over counts like `published(topic T)`, `delivered(topic T at G)`, `born(G)`) holds in every reachable state; event `e2` never happens before `e1` has; no state has a step of each event enabled. Proved through the inductive invariant `Q` (or `P` itself): a wrong or missing one is refused at the claim's line, naming the step that leaves it. |
 | **Constitution Adoption** | `adopt ConstitutionName;` | Includes all claim sentences from `ConstitutionName` (and its `extends` ancestors) into this `claims` block. |
 
 ---
@@ -568,6 +569,23 @@ capped:        count subscribers(topic t::Audit) <= 2;
 
 Counts the number of **distinct declared loci** that publish or subscribe to the topic. To count replicated runtime instances across a multi-binary deployment, use `count` inside a `fleet locus` ([Multi-Binary Services](./services/multi-binary.md#multi-binary-verification-fleet-locus)).
 
+### 10. Temporal Claims (`require always`, `require before`, `forbid concurrent`)
+
+```hale,fragment
+answered: require always(published(topic Replies) <= delivered(topic Requests at server))
+    invariant published(topic Replies) + sending(topic Replies) <= delivered(topic Requests at server);
+ordered:  require before(birth(client), birth(server));
+apart:    forbid concurrent(deliver(topic Requests at server), birth(client))
+    invariant pending(topic Requests at server) + delivered(topic Requests at server)
+        + sending(topic Requests) <= born(client);
+```
+
+These read the program as a transition system ([Claims as Theorems](./claims-as-theorems.md#the-transition-system)): counters for every subject, subscription and locus, and a step for every birth, `run`, delivery, teardown and send. A predicate compares linear expressions over **counts** — `published(topic T)`, `pending(topic T [at G])`, `delivered(topic T [at G])`, `sending(topic T [at G])` (sends a handler has begun and not yet made), `born(G)`, `ran(G)`, `ended(G)` — joined by `and`; an **event** — `birth(G)`, `publish(topic T)`, `deliver(topic T [at G])`, `run(G)`, `teardown(G)` — is the count of its occurrences.
+
+Each claim is proved through an **inductive invariant**: the `invariant` you write, or the claim itself. The compiler checks that it holds at the start (every count zero), that every step keeps it, and that it implies the claim. "No reply without a request" is not inductive on its own: the reply's send moves `published(topic Replies)` while nothing else says a request came. Counting the replies in flight closes it: every delivery adds one to `delivered` and one to `sending`, every send moves one from `sending` to `published`.
+
+When the check fails, the claim is `uncertified` at its line, and the message names what failed: an invariant atom the start breaks, **the step that leaves the invariant** (with its location — a send at the `T <- v` that makes it), or a claim atom the invariant does not imply. When a short run of the system reaches a state the claim rules out, the message shows the run. A claim false at the start is `violated`.
+
 ---
 
 ## Library-Tier Claims
@@ -856,11 +874,11 @@ law:
   + claim quiet: count publishers(topic Out) == 0  [violated]
 ```
 
-### Topology Artifact Schema (`1.25`)
+### Topology Artifact Schema (`1.26`)
 
 ```json
 {
-  "schema": "1.25",
+  "schema": "1.26",
   "semantics": 1,
   "shape_hash": "<fnv1a-64 over the model half>",
   "sorts":     { "loci": ["..."], "fns": ["..."], "topics": ["..."] },
@@ -890,6 +908,7 @@ law:
   "listens":   [ {"owner": "<fn or locus>", "transport": "std::http::Server", "host": "127.0.0.1", "loopback": true, "file": "...", "span": [0, 0]} ],
   "builds":    [ {"owner": "<fn or locus>", "type": "Reader", "opaque": false, "how": "literal|assign", "fields": ["bearer"], "default_of": "<param, when in a default>", "file": "...", "span": [0, 0]} ],
   "flows":     { "nodes": [ {"owner": "<fn or locus>", "node": "read 0", "holds": ["Request"], "receiver": "Request", "field": "prompt"} ], "calls": [ {"owner": "...", "call": 0, "fn": "stream_publish"} ], "edges": [ ["<owner>", "read 0", "arg 0.1"] ] },
+  "sys":       { "counters": ["published(Replies)", "..."], "transitions": [ {"row": 0, "locus": "Server", "trigger": "deliver", "step": "...", "functions": [], "outputs": [ {"subject": "Replies", "lo": 1, "hi": 1} ], "spawns": [], "writes": []} ], "runs_under": [ {"instance": "App.server", "principal": "program", "declared": false} ], "steps": [ {"row": 0, "send": "Replies", "guard": [ {"terms": [[0, 1]], "const": -1} ], "effect": [ [0, 1, 1] ], "teardown": false} ] },
   "claims":    [ {"name": "...", "form": "...", "result": "holds|violated|uncertified|invalid", "ordinal": 0, "source": "Core"} ],
   "lowered":   [ {"subject": "...", "form": "...", "result": "holds", "ordinal": 0} ],
   "law":       { "law_digest": "...", "inputs_digest": "...", "fn_universe": [], "loci": [], "groups": [ {"name": "...", "display": "...", "fns": ["<members a law is judged over>"]} ], "topics": [], "subjects": [], "effect_classes": [], "legacy": [], "issues": [], "rows": [] },

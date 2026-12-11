@@ -209,7 +209,16 @@ use crate::symbol::Bundle;
 // (`edges`). The `forbid flows` law row (`forbid_flows`, with its `source`,
 // `field` and `sinks`) is judged over these. Stated when the program has
 // such a law, absent otherwise; shapes are unchanged.
-pub const TOPOLOGY_SCHEMA: &str = "1.25";
+// 1.26 (F.69, LN4): an unhashed `sys` section — the transition system the
+// temporal claims read: its counters (`counters`, each spelled), its
+// transition rows (`transitions`: the locus, the trigger, the functions it
+// runs, what it sends `lo..=hi` times, builds and writes, or why its outputs
+// are `unknown`), the principal each instance runs under (`runs_under`), and
+// its steps (`steps`: the row, the subject a send step sends, the guard's
+// atoms and each counter's move). The temporal law row (`temporal`, with
+// its `form`, `pred` or `events`, and `invariant`) is judged over it. Stated
+// when the program has such a law, absent otherwise; shapes are unchanged.
+pub const TOPOLOGY_SCHEMA: &str = "1.26";
 
 /// GH #408 Phase 0: what the rows MEAN, as distinct from their shape.
 ///
@@ -949,6 +958,11 @@ pub fn dump_topology_over(
     // reads it, absent otherwise, and unhashed as `builds` is.
     if law_table.rows.iter().any(|r| matches!(r.law, hale_model::ClaimIr::ForbidFlows { .. })) {
         out.push_str(&format!(",\n  \"flows\": {}", flows_section(vmodel)));
+    }
+    // F.69, LN4 (schema 1.26): the transition system a temporal law reads,
+    // stated when one does, absent otherwise, and unhashed.
+    if law_table.rows.iter().any(|r| matches!(r.law, hale_model::ClaimIr::Temporal { .. })) {
+        out.push_str(&format!(",\n  \"sys\": {}", sys_section(vmodel)));
     }
     out.push_str(",\n  \"claims\": [\n");
     for o in &outcomes {
@@ -1839,6 +1853,7 @@ const CANONICAL_TOP_LEVEL: &[&str] = &[
     "listens",
     "builds",
     "flows",
+    "sys",
     "claims",
     "lowered",
     "law",
@@ -2102,5 +2117,108 @@ fn flows_section(m: &hale_model::ApplicationModel) -> String {
         nodes.join(", "),
         calls.join(", "),
         edges.join(", ")
+    )
+}
+
+/// F.69, LN4: the artifact's `sys` section — the transition rows, the
+/// principals each instance runs under, and the system read off them.
+fn sys_section(m: &hale_model::ApplicationModel) -> String {
+    use hale_model::Trigger;
+    let e = &m.entities;
+    let sys = crate::sys::derive(m);
+    let counters: Vec<String> = (0..sys.vars.len()).map(|v| quote(&sys.describe(m, v))).collect();
+    let fn_name = |f: &hale_model::FunctionId| quote(&e.functions[f.index()].display);
+    let transitions: Vec<String> = m
+        .relations
+        .transitions
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let locus = t.locus.map_or_else(|| "null".to_string(), |l| quote(&e.loci[l.index()].display));
+            let trigger = match &t.trigger {
+                Trigger::Main => "main".to_string(),
+                Trigger::Settle => "settle".to_string(),
+                Trigger::Birth => "birth".to_string(),
+                Trigger::Run => "run".to_string(),
+                Trigger::Teardown => "teardown".to_string(),
+                Trigger::Hook { phase } => phase.clone(),
+                Trigger::Deliver { .. } => "deliver".to_string(),
+                Trigger::Failure { .. } => "failure".to_string(),
+                Trigger::Serve { .. } => "serve".to_string(),
+                Trigger::Ingress { .. } => "ingress".to_string(),
+            };
+            let outputs: Vec<String> = t
+                .outputs
+                .iter()
+                .map(|o| {
+                    format!(
+                        "{{\"subject\": {}, \"lo\": {}, \"hi\": {}}}",
+                        quote(&crate::sys::subject_display(m, o.subject)),
+                        o.lo,
+                        o.hi.map_or_else(|| "null".to_string(), |h| h.to_string())
+                    )
+                })
+                .collect();
+            let unknown = t.unknown.as_ref().map_or_else(String::new, |u| format!(", \"unknown\": {}", quote(u)));
+            format!(
+                "{{\"row\": {}, \"locus\": {}, \"trigger\": \"{}\", \"step\": {}, \"functions\": [{}], \"outputs\": [{}], \"spawns\": [{}], \"writes\": [{}]{}}}",
+                i,
+                locus,
+                trigger,
+                quote(&crate::sys::describe_transition(m, i)),
+                t.functions.iter().map(fn_name).collect::<Vec<_>>().join(", "),
+                outputs.join(", "),
+                t.spawns.iter().map(|l| quote(&e.loci[l.index()].display)).collect::<Vec<_>>().join(", "),
+                t.writes.iter().map(|w| quote(w)).collect::<Vec<_>>().join(", "),
+                unknown
+            )
+        })
+        .collect();
+    let runs_under: Vec<String> = m
+        .relations
+        .runs_under
+        .iter()
+        .map(|r| {
+            format!(
+                "{{\"instance\": {}, \"principal\": {}, \"declared\": {}}}",
+                quote(&e.locus_instances[r.instance.index()].path),
+                quote(&e.principals[r.principal.index()].name),
+                r.declared
+            )
+        })
+        .collect();
+    let lin = |l: &crate::sys::Lin| {
+        format!(
+            "{{\"terms\": [{}], \"const\": {}}}",
+            l.terms.iter().map(|(v, c)| format!("[{}, {}]", v, c)).collect::<Vec<_>>().join(", "),
+            l.konst
+        )
+    };
+    let steps: Vec<String> = sys
+        .steps
+        .iter()
+        .map(|st| {
+            let effect: Vec<String> = st
+                .effect
+                .iter()
+                .map(|x| format!("[{}, {}, {}]", x.var, x.lo, x.hi.map_or_else(|| "null".to_string(), |h| h.to_string())))
+                .collect();
+            let send = st.send.map_or_else(String::new, |sub| format!(", \"send\": {}", quote(&crate::sys::subject_display(m, sub))));
+            format!(
+                "{{\"row\": {}{}, \"guard\": [{}], \"effect\": [{}], \"teardown\": {}}}",
+                st.transition,
+                send,
+                st.guard.iter().map(lin).collect::<Vec<_>>().join(", "),
+                effect.join(", "),
+                st.teardown
+            )
+        })
+        .collect();
+    format!(
+        "{{\"counters\": [{}], \"transitions\": [{}], \"runs_under\": [{}], \"steps\": [{}]}}",
+        counters.join(", "),
+        transitions.join(", "),
+        runs_under.join(", "),
+        steps.join(", ")
     )
 }

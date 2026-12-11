@@ -5466,8 +5466,15 @@ tier, began with the transition system (2026-12-10): `transitions` and
 `runs_under` leave Reserved (F.41's second phase), principals are declared
 (`principal P holds Q;`, `@runs_under(P)`), and `Sys` — counters, guarded
 steps with effect intervals — is read off the rows and defined in HaleCore
-(package schema 8); the claim forms over it follow. The pipeline's own
-proof is LN5.
+(package schema 8). Then the safety claims (2026-12-10): `require
+always(P)`, `require before(e₁, e₂)` and `forbid concurrent(e₁, e₂)`, each
+proved through an inductive invariant — the `invariant Q` an author
+writes, a Hale predicate over counts — that holds at the start, is kept by
+every step (a linear certificate per step, found by Fourier–Motzkin and
+re-checked by the package's `FCert.sound`) and implies the claim; a wrong
+invariant is refused at the claim's line naming the step that leaves it
+(package schema 9, topology artifact 1.26). Progress and conservation
+follow. The pipeline's own proof is LN5.
 
 **Problem.** Every claim is judged by one evaluator over one model,
 and the artifact replays its rows — but nothing checks the evaluator.

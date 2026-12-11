@@ -863,6 +863,271 @@ pub enum ClaimForm {
         cmp: CountCmp,
         n: u64,
     },
+    /// F.69 (LN4): a temporal claim over the program's transition system
+    /// (spec/verification.md § The transition system): `require
+    /// always(P)`, `require before(e₁, e₂)`, `forbid concurrent(e₁, e₂)`,
+    /// each with an optional `invariant Q` — the inductive invariant the
+    /// claim is proved through, a Hale predicate the compiler checks (it
+    /// holds at the start, every step keeps it, and it implies the claim).
+    Temporal {
+        form: TemporalForm,
+        invariant: Option<TPred>,
+    },
+}
+
+/// F.69 (LN4): the temporal claim forms.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TemporalForm {
+    /// `require always(P)`: `P` holds at every state the program passes
+    /// through.
+    Always(TPred),
+    /// `require before(e₁, e₂)`: wherever `e₂` has happened, `e₁` has.
+    Before(TCount, TCount),
+    /// `forbid concurrent(e₁, e₂)`: no state has a step of each enabled.
+    Concurrent(TCount, TCount),
+}
+
+/// A predicate over the counters: atoms joined by `and`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TPred {
+    pub atoms: Vec<TAtom>,
+    pub span: Span,
+}
+
+/// `lhs ⋈ rhs`, each side a linear expression over the counts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TAtom {
+    pub lhs: TLin,
+    pub cmp: TCmp,
+    pub rhs: TLin,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TCmp {
+    Le,
+    Lt,
+    Ge,
+    Gt,
+    Eq,
+}
+
+impl TCmp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TCmp::Le => "<=",
+            TCmp::Lt => "<",
+            TCmp::Ge => ">=",
+            TCmp::Gt => ">",
+            TCmp::Eq => "==",
+        }
+    }
+}
+
+/// `c₁·count₁ + c₂·count₂ + … + k`, as written (a `-` term carries a
+/// negative coefficient).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TLin {
+    pub terms: Vec<(i64, TCount)>,
+    pub konst: i64,
+    pub span: Span,
+}
+
+/// What a count counts (F.69, LN4): a counter family of the transition
+/// system, summed over what its operand selects. An event (`birth(G)`,
+/// `publish(topic T)`, `deliver(topic T at G)`, `run(G)`,
+/// `teardown(G)`) is the count of its occurrences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TCountKind {
+    /// `published(topic T)` / `publish(topic T)`.
+    Published,
+    /// `pending(topic T [at G])`.
+    Pending,
+    /// `delivered(topic T [at G])` / `deliver(topic T [at G])`.
+    Delivered,
+    /// `sending(topic T [at G])`: sends of `T` a step (of a locus of `G`)
+    /// has begun and not yet made — a handler's replies in flight.
+    Sending,
+    /// `born(G)` / `birth(G)`.
+    Born,
+    /// `ran(G)` / `run(G)`.
+    Ran,
+    /// `ended(G)` / `teardown(G)`.
+    Ended,
+}
+
+impl TCountKind {
+    /// The count's word.
+    pub fn word(self) -> &'static str {
+        match self {
+            TCountKind::Published => "published",
+            TCountKind::Pending => "pending",
+            TCountKind::Delivered => "delivered",
+            TCountKind::Sending => "sending",
+            TCountKind::Born => "born",
+            TCountKind::Ran => "ran",
+            TCountKind::Ended => "ended",
+        }
+    }
+
+    /// The event's word, for the kinds that count an event.
+    pub fn event_word(self) -> Option<&'static str> {
+        match self {
+            TCountKind::Published => Some("publish"),
+            TCountKind::Pending => None,
+            TCountKind::Delivered => Some("deliver"),
+            TCountKind::Sending => None,
+            TCountKind::Born => Some("birth"),
+            TCountKind::Ran => Some("run"),
+            TCountKind::Ended => Some("teardown"),
+        }
+    }
+
+    /// Whether the operand is a topic (else a group).
+    pub fn takes_topic(self) -> bool {
+        matches!(self, TCountKind::Published | TCountKind::Pending | TCountKind::Delivered | TCountKind::Sending)
+    }
+}
+
+/// One count: its kind, the topic it counts on (the message counts), and
+/// the group it is summed over (`at G` for a message count, the operand
+/// of a locus count).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TCount {
+    pub kind: TCountKind,
+    /// Written as an event (`birth(G)`) rather than a count (`born(G)`).
+    pub event: bool,
+    pub topic: Option<TopicRef>,
+    pub group: Option<Ident>,
+    pub span: Span,
+}
+
+impl TCount {
+    /// The count as written.
+    pub fn display(&self) -> String {
+        let word = if self.event { self.kind.event_word().unwrap_or(self.kind.word()) } else { self.kind.word() };
+        let mut inner = String::new();
+        if let Some(t) = &self.topic {
+            inner.push_str(&format!("topic {}", t.display()));
+            if let Some(g) = &self.group {
+                inner.push_str(&format!(" at {}", inline_difference_display(&g.name)));
+            }
+        } else if let Some(g) = &self.group {
+            inner.push_str(&inline_difference_display(&g.name));
+        }
+        format!("{word}({inner})")
+    }
+}
+
+impl TLin {
+    /// The expression as written, normalized: `2 * born(G) + 1`.
+    pub fn display(&self) -> String {
+        let mut out = String::new();
+        for (i, (c, t)) in self.terms.iter().enumerate() {
+            // `unsigned_abs`: `i64::MIN`'s magnitude has no `i64`.
+            let (sign, mag) = if *c < 0 { ("-", c.unsigned_abs()) } else { ("+", c.unsigned_abs()) };
+            if i == 0 {
+                if sign == "-" {
+                    out.push('-');
+                }
+            } else {
+                out.push_str(&format!(" {sign} "));
+            }
+            if mag != 1 {
+                out.push_str(&format!("{mag} * "));
+            }
+            out.push_str(&t.display());
+        }
+        if self.terms.is_empty() {
+            out.push_str(&self.konst.to_string());
+        } else if self.konst != 0 {
+            out.push_str(&format!(" {} {}", if self.konst < 0 { "-" } else { "+" }, self.konst.unsigned_abs()));
+        }
+        out
+    }
+
+    /// Every count it names.
+    pub fn counts(&self) -> impl Iterator<Item = &TCount> {
+        self.terms.iter().map(|(_, t)| t)
+    }
+
+    pub fn counts_mut(&mut self) -> impl Iterator<Item = &mut TCount> {
+        self.terms.iter_mut().map(|(_, t)| t)
+    }
+}
+
+impl TPred {
+    pub fn display(&self) -> String {
+        self.atoms
+            .iter()
+            .map(|a| format!("{} {} {}", a.lhs.display(), a.cmp.as_str(), a.rhs.display()))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    }
+
+    pub fn counts(&self) -> Vec<&TCount> {
+        self.atoms.iter().flat_map(|a| a.lhs.counts().chain(a.rhs.counts())).collect()
+    }
+
+    pub fn counts_mut(&mut self) -> Vec<&mut TCount> {
+        self.atoms.iter_mut().flat_map(|a| a.lhs.counts_mut().chain(a.rhs.counts_mut())).collect()
+    }
+}
+
+impl TemporalForm {
+    /// The verb and its parenthesized operands, as written.
+    pub fn display(&self) -> String {
+        match self {
+            TemporalForm::Always(p) => format!("require always({})", p.display()),
+            TemporalForm::Before(a, b) => format!("require before({}, {})", a.display(), b.display()),
+            TemporalForm::Concurrent(a, b) => format!("forbid concurrent({}, {})", a.display(), b.display()),
+        }
+    }
+
+    /// Every count of the form, in source order.
+    pub fn counts(&self) -> Vec<&TCount> {
+        match self {
+            TemporalForm::Always(p) => p.counts(),
+            TemporalForm::Before(a, b) | TemporalForm::Concurrent(a, b) => vec![a, b],
+        }
+    }
+
+    pub fn counts_mut(&mut self) -> Vec<&mut TCount> {
+        match self {
+            TemporalForm::Always(p) => p.counts_mut(),
+            TemporalForm::Before(a, b) | TemporalForm::Concurrent(a, b) => vec![a, b],
+        }
+    }
+}
+
+impl ClaimForm {
+    /// F.69 (LN4): every count of a temporal claim, its invariant's
+    /// included; none for another form.
+    pub fn temporal_counts(&self) -> Vec<&TCount> {
+        match self {
+            ClaimForm::Temporal { form, invariant } => {
+                let mut v = form.counts();
+                if let Some(i) = invariant {
+                    v.extend(i.counts());
+                }
+                v
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn temporal_counts_mut(&mut self) -> Vec<&mut TCount> {
+        match self {
+            ClaimForm::Temporal { form, invariant } => {
+                let mut v = form.counts_mut();
+                if let Some(i) = invariant {
+                    v.extend(i.counts_mut());
+                }
+                v
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -966,6 +1231,7 @@ impl ClaimForm {
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
             ClaimForm::RequireSeparateDomains { left, right } => vec![left, right],
+            ClaimForm::Temporal { .. } => self.temporal_counts_mut().into_iter().filter_map(|c| c.group.as_mut()).collect(),
             ClaimForm::RequireAttributed { .. }
             | ClaimForm::RequireNoSilentLossTopic { .. }
             | ClaimForm::Count { .. } => Vec::new(),
@@ -995,6 +1261,7 @@ impl ClaimForm {
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
             ClaimForm::RequireSeparateDomains { left, right } => vec![left, right],
+            ClaimForm::Temporal { .. } => self.temporal_counts().into_iter().filter_map(|c| c.group.as_ref()).collect(),
             ClaimForm::RequireAttributed { .. }
             | ClaimForm::RequireNoSilentLossTopic { .. }
             | ClaimForm::Count { .. } => Vec::new(),

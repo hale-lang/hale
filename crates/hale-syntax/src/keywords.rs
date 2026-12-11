@@ -75,6 +75,12 @@ pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
     // F.69 (LN4): a principal and its hierarchy (`principal operator holds
     // reviewer;`), and the locus annotation naming one (`@runs_under(P)`).
     "principal", "holds", "runs_under",
+    // F.69 (LN4): the temporal claims (`require always(P) invariant Q`,
+    // `require before(e₁, e₂)`, `forbid concurrent(e₁, e₂)`), their counts
+    // and events, and a predicate's `and`.
+    "always", "before", "concurrent", "invariant", "and", "at",
+    "published", "pending", "delivered", "sending", "born", "ran", "ended",
+    "deliver", "teardown",
     // GH #1417: a surface's rows (`api NAME { rpc L::f requires: [r]; }`,
     // `@rpc`), and a hub binding's `requires:`.
     "rpc", "requires",

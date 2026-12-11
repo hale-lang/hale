@@ -153,6 +153,39 @@ pub struct Selector {
     pub subjects: Vec<String>,
 }
 
+/// F.69 (LN4): a temporal count as a law row states it.
+pub struct TCountL {
+    pub word: String,
+    pub event: bool,
+    pub topic: Option<Ref>,
+    pub group: Option<Ref>,
+}
+
+impl TCountL {
+    fn render(&self) -> String {
+        let kind = hale_model::TCountKindIr::from_word(&self.word);
+        let word = if self.event { kind.and_then(|k| k.event_word()).unwrap_or(self.word.as_str()) } else { self.word.as_str() };
+        form::t_count(word, self.topic.as_ref().map(|t| t.display.as_str()), self.group.as_ref().map(|g| g.display.as_str()))
+    }
+}
+
+/// F.69 (LN4): one atom of a temporal predicate.
+pub struct TAtomL {
+    pub lhs: (Vec<(i64, TCountL)>, i64),
+    pub cmp: String,
+    pub rhs: (Vec<(i64, TCountL)>, i64),
+}
+
+fn t_lin_render(l: &(Vec<(i64, TCountL)>, i64)) -> String {
+    let terms: Vec<(i64, String)> = l.0.iter().map(|(k, c)| (*k, c.render())).collect();
+    form::t_lin(&terms, l.1)
+}
+
+fn t_pred_render(p: &[TAtomL]) -> String {
+    let atoms: Vec<(String, &str, String)> = p.iter().map(|a| (t_lin_render(&a.lhs), a.cmp.as_str(), t_lin_render(&a.rhs))).collect();
+    form::t_pred(&atoms)
+}
+
 /// The closed law vocabulary — every variant retains its operands.
 pub enum Law {
     ForbidReaches {
@@ -205,6 +238,15 @@ pub enum Law {
     RequireSeparateDomains {
         left: Ref,
         right: Ref,
+    },
+    /// F.69 (LN4): a temporal law — its form's word (`always`, `before`,
+    /// `concurrent`), its predicate's atoms or its two events, and the
+    /// invariant's atoms when one is written.
+    Temporal {
+        form: String,
+        pred: Vec<TAtomL>,
+        events: Vec<TCountL>,
+        invariant: Option<Vec<TAtomL>>,
     },
     RequireNoSilentLossTopic {
         topic: Ref,
@@ -433,7 +475,7 @@ impl RefContext {
                 // Schema 1.22 on: every group row carries its function-grain
                 // membership (`fns`, by display), each entry a function
                 // of the universe. An older row layout has no such key.
-                let with_fns = matches!(v["schema"].as_str(), Some("1.22" | "1.23" | "1.24" | "1.25"));
+                let with_fns = matches!(v["schema"].as_str(), Some("1.22" | "1.23" | "1.24" | "1.25" | "1.26"));
                 let rows = v["law"]["groups"].as_array().ok_or("law.groups must be an array")?;
                 let universe: std::collections::BTreeSet<&str> = v["law"]["fn_universe"]
                     .as_array()
@@ -1875,6 +1917,12 @@ pub fn has_unresolved(law: &Law) -> bool {
         Law::RequireListens { group, .. } => r(group),
         Law::ForbidBuilds { group, .. } => r(group),
         Law::ForbidFlows { sinks, .. } => r(sinks),
+        Law::Temporal { pred, events, invariant, .. } => {
+            let count = |c: &TCountL| c.topic.as_ref().is_some_and(&r) || c.group.as_ref().is_some_and(&r);
+            let lin = |l: &(Vec<(i64, TCountL)>, i64)| l.0.iter().any(|(_, c)| count(c));
+            let atoms = |p: &[TAtomL]| p.iter().any(|a| lin(&a.lhs) || lin(&a.rhs));
+            atoms(pred) || events.iter().any(count) || invariant.as_deref().is_some_and(atoms)
+        }
         Law::RequireSeparateDomains { left, right } => r(left) || r(right),
         Law::RequireNoSilentLossTopic { topic } => r(topic),
         Law::RequireNoSilentLossGroup { group } => r(group),
@@ -2141,6 +2189,72 @@ pub fn decode_law(
                 }
             };
             Ok(Law::ForbidFlows { ty: ty.to_string(), field, sinks: cx.group(&law["sinks"], "sinks")? })
+        }
+        Some("temporal") => {
+            let word = law["form"].as_str().ok_or("temporal form missing")?.to_string();
+            let count = |v: &Value| -> Result<TCountL, String> {
+                only_keys(v, "temporal count", &["count", "event", "topic", "group"], &[])?;
+                let w = v["count"].as_str().ok_or("temporal count word missing")?;
+                let kind = hale_model::TCountKindIr::from_word(w).ok_or_else(|| format!("`{w}` is no count"))?;
+                let event = v["event"].as_bool().ok_or("temporal count event missing")?;
+                if event && kind.event_word().is_none() {
+                    return Err(format!("`{w}` counts no event"));
+                }
+                let topic = match &v["topic"] {
+                    Value::Null => None,
+                    t => Some(cx.topic(t, "topic")?),
+                };
+                let group = match &v["group"] {
+                    Value::Null => None,
+                    g => Some(cx.group(g, "group")?),
+                };
+                if kind.takes_topic() != topic.is_some() || (kind == hale_model::TCountKindIr::Published && group.is_some()) {
+                    return Err(format!("`{w}` takes the wrong operands"));
+                }
+                Ok(TCountL { word: w.to_string(), event, topic, group })
+            };
+            let lin = |v: &Value| -> Result<(Vec<(i64, TCountL)>, i64), String> {
+                only_keys(v, "temporal expression", &["terms", "const"], &[])?;
+                let mut terms = Vec::new();
+                for t in v["terms"].as_array().ok_or("temporal terms missing")? {
+                    let pair = t.as_array().filter(|p| p.len() == 2).ok_or("a temporal term is a pair")?;
+                    terms.push((pair[0].as_i64().ok_or("a coefficient is an integer")?, count(&pair[1])?));
+                }
+                Ok((terms, v["const"].as_i64().ok_or("temporal constant missing")?))
+            };
+            let pred = |v: &Value| -> Result<Vec<TAtomL>, String> {
+                let mut out = Vec::new();
+                for a in v.as_array().ok_or("a temporal predicate is a list")? {
+                    only_keys(a, "temporal atom", &["lhs", "cmp", "rhs"], &[])?;
+                    let cmp = a["cmp"].as_str().ok_or("temporal comparison missing")?;
+                    if hale_model::TCmpIr::from_word(cmp).is_none() {
+                        return Err(format!("`{cmp}` is no comparison"));
+                    }
+                    out.push(TAtomL { lhs: lin(&a["lhs"])?, cmp: cmp.to_string(), rhs: lin(&a["rhs"])? });
+                }
+                Ok(out)
+            };
+            let invariant = match &law["invariant"] {
+                Value::Null => None,
+                i => Some(pred(i)?),
+            };
+            match word.as_str() {
+                "always" => {
+                    only_keys(law, "temporal", &["kind", "form", "pred", "invariant"], &[])?;
+                    let p = pred(&law["pred"])?;
+                    if p.is_empty() {
+                        return Err("an always predicate has an atom".to_string());
+                    }
+                    Ok(Law::Temporal { form: word, pred: p, events: Vec::new(), invariant })
+                }
+                "before" | "concurrent" => {
+                    only_keys(law, "temporal", &["kind", "form", "events", "invariant"], &[])?;
+                    let evs = law["events"].as_array().filter(|e| e.len() == 2).ok_or("two events")?;
+                    let events = vec![count(&evs[0])?, count(&evs[1])?];
+                    Ok(Law::Temporal { form: word, pred: Vec::new(), events, invariant })
+                }
+                other => Err(format!("`{other}` is no temporal form")),
+            }
         }
         Some("require_separate_domains") => {
             only_keys(
@@ -2427,6 +2541,7 @@ pub fn family_of(law: &Law) -> JudgmentFamily {
         | Law::RequireListens { .. }
         | Law::ForbidBuilds { .. }
         | Law::ForbidFlows { .. }
+        | Law::Temporal { .. }
         | Law::RequireNoSilentLossTopic { .. }
         | Law::RequireNoSilentLossGroup { .. }
         | Law::RequireAttributed { .. }
@@ -2491,6 +2606,10 @@ pub fn render_claims_form(law: &Law) -> Option<String> {
         Law::RequireListens { group, class } => form::require_listens(&group.display, class),
         Law::ForbidBuilds { group, ty, fields } => form::forbid_builds(&group.display, ty, fields),
         Law::ForbidFlows { ty, field, sinks } => form::forbid_flows(ty, field.as_deref(), &sinks.display),
+        Law::Temporal { form: word, pred, events, invariant } => {
+            let operands = if word == "always" { t_pred_render(pred) } else { events.iter().map(TCountL::render).collect::<Vec<_>>().join(", ") };
+            form::temporal(word, &operands, invariant.as_deref().map(t_pred_render).as_deref())
+        }
         Law::RequireSeparateDomains { left, right } => {
             form::require_separate_domains(&left.display, &right.display)
         }
@@ -2838,7 +2957,7 @@ pub fn validate_law_account(
             )
         })?;
         let fam = family_of(&decoded);
-        if fam == JF::Placement && !matches!(v["schema"].as_str(), Some("1.20" | "1.21" | "1.22" | "1.23" | "1.24" | "1.25")) {
+        if fam == JF::Placement && !matches!(v["schema"].as_str(), Some("1.20" | "1.21" | "1.22" | "1.23" | "1.24" | "1.25" | "1.26")) {
             return Err(format!(
                 "{}: malformed artifact — law.rows[{}] carries \
                  require_separate_domains, which requires schema 1.20 or later",
@@ -3500,8 +3619,9 @@ pub fn validate_law_account(
         // section and the `require_listens` law (F.69, GH #2227), 1.24 the
         // `builds` section and the `forbid_builds` law (F.69, GH #2224),
         // 1.25 the `flows` section and the `forbid_flows` law (F.69,
-        // GH #2226).
-        "1.25" | "1.24" | "1.23" | "1.22" | "1.21" | "1.20" => MIGRATED_120,
+        // GH #2226), 1.26 the `sys` section and the `temporal` law (F.69,
+        // LN4).
+        "1.26" | "1.25" | "1.24" | "1.23" | "1.22" | "1.21" | "1.20" => MIGRATED_120,
         // 1.18 added the per-locus `contracts` section (GH #527
         // B4), 1.19 the declared `bindings` (GH #528); the family
         // account is 1.17's.
