@@ -34,6 +34,17 @@ impl Kind {
     }
 }
 
+/// Whether an `additionalProperties` value restricts the keys a schema does
+/// not declare: `false` forbids them and a non-empty schema binds them;
+/// `true` and the empty schema `{}` allow anything, as its absence does.
+fn restricts(additional: &Value) -> bool {
+    match additional {
+        Value::Bool(false) => true,
+        Value::Object(m) => !m.is_empty(),
+        _ => false,
+    }
+}
+
 /// What one member of an `allOf` says about the keys it does not declare
 /// (`additionalProperties`): `None` forbids them, a schema binds them to it.
 struct Bound<'d> {
@@ -297,7 +308,9 @@ impl<'d> Mapper<'d> {
             // the enclosing schema's own `properties`, `required` and
             // `additionalProperties` are one more member of the composition
             // (review of GH #2366)
-            let encloses = ["properties", "required", "additionalProperties"].iter().any(|k| schema.get(*k).is_some());
+            let encloses = schema.get("properties").is_some()
+                || schema.get("required").is_some()
+                || schema.get("additionalProperties").is_some_and(restricts);
             if let ([one], false) = (all.as_slice(), encloses) {
                 return self.ty(one, hint);
             }
@@ -497,7 +510,9 @@ impl<'d> Mapper<'d> {
             }
         }
         let composes = has_ref || member.get("allOf").is_some();
-        let constrains = ["properties", "required", "additionalProperties"].iter().any(|k| member.get(*k).is_some());
+        let constrains = member.get("properties").is_some()
+            || member.get("required").is_some()
+            || member.get("additionalProperties").is_some_and(restricts);
         let is_object = match member.get("type") {
             Some(Value::String(t)) => t == "object",
             None => constrains || composes,
@@ -515,7 +530,7 @@ impl<'d> Mapper<'d> {
             .unwrap_or_default();
         match member.get("additionalProperties") {
             Some(Value::Bool(false)) => bounds.push(Bound { keys: keys.clone(), additional: None }),
-            Some(schema) if schema.is_object() => bounds.push(Bound { keys: keys.clone(), additional: Some(schema) }),
+            Some(schema) if restricts(schema) => bounds.push(Bound { keys: keys.clone(), additional: Some(schema) }),
             _ => {}
         }
         if let Some(member_props) = member.get("properties").and_then(Value::as_object) {
