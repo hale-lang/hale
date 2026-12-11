@@ -52,6 +52,7 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
     ("HaleCore/Slice.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Slice.lean"))),
     ("HaleCore/Lower.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Lower.lean"))),
     ("HaleCore/Derive.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Derive.lean"))),
+    ("HaleCore/Semantics.lean", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/HaleCore/HaleCore/Semantics.lean"))),
 ];
 
 /// `MANIFEST.json` `schema`: the layout and naming of the generated package.
@@ -83,7 +84,19 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// the subject and topic tables, `member_of`, and `full`, the model with
 /// every edge stated) and `Derivation.lean` (`derivation_checked :
 /// derivationOk lower full = true`); the manifest's `derivation` object.
-pub(crate) const PACKAGE_SCHEMA: u32 = 11;
+/// Schema 12 (LN5, the semantics): `HaleCore.Semantics`; `Lower.lean`
+/// states `prog` (the lower rows with the instances, the tower, the hooks
+/// and the supervision edges) and `Derivation.lean`, for each `forbid
+/// reaches` theorem inside budget, `c_<ordinal>_full` (the claim lifted
+/// from its slice to `full` through `sliceOk`) and `c_<ordinal>_runs`, its
+/// reading over the executions; the derivation's bus hops include an
+/// absorbed publish delivered to a subscription.
+pub(crate) const PACKAGE_SCHEMA: u32 = 12;
+
+/// The budget inside which a `forbid reaches` theorem's reading over the
+/// executions is stated: the stated edges times the roots and closure the
+/// kernel tests each edge against (`sliceOk`).
+pub(crate) const RUNS_DEFAULT_BUDGET: usize = 1_000_000;
 
 /// `--lean-derive` (F.69, LN5): whether the package states its lower rows
 /// and proves the stated relations are their reference derivation, and the
@@ -94,6 +107,9 @@ pub(crate) const PACKAGE_SCHEMA: u32 = 11;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LeanOptions {
     pub derive: Option<Option<usize>>,
+    /// `--lean-runs-budget <n>`: the most edges-times-closure a `forbid
+    /// reaches` theorem's reading over the executions may cost the kernel.
+    pub runs_budget: Option<usize>,
 }
 
 /// The budget `--lean-derive` applies when none is given: edges stated
@@ -108,8 +124,10 @@ pub(crate) enum Derivation {
     Off,
     /// `Lower.lean` and `Derivation.lean` are written; the compiler's own
     /// comparison found these mismatches (none when it agrees with
-    /// itself; the kernel's `derivation_checked` is the gate either way).
-    Emitted { rows: usize, mismatches: Vec<String> },
+    /// itself; the kernel's `derivation_checked` is the gate either way);
+    /// the `forbid reaches` theorems read over the executions, and those
+    /// left unread with why.
+    Emitted { rows: usize, mismatches: Vec<String>, runs: Vec<u32>, runs_skipped: Vec<(u32, String)> },
     /// Over budget: nothing stated, and why.
     Skipped(String),
 }
@@ -469,6 +487,16 @@ struct LowerRows {
     absorbed_holes: Vec<(usize, Vec<(Vec<String>, bool, bool)>)>,
     /// (fn, locus)
     member_of: Vec<(usize, usize)>,
+    /// F.69 (LN5b): the program as the semantics runs it — (instance,
+    /// locus) for every arranged instance
+    instances: Vec<(usize, usize)>,
+    /// (parent instance, child instance): the tower
+    owns: Vec<(usize, usize)>,
+    /// (owner locus, hook fn) for every lifecycle hook, and (None, fn)
+    /// for `fn main`
+    hooks: Vec<(Option<usize>, usize)>,
+    /// (parent locus, child locus, failure handler of the parent)
+    supervises: Vec<(usize, usize, usize)>,
 }
 
 struct Projection {
@@ -692,6 +720,27 @@ impl Projection {
             for s in &r.subscribes {
                 if hale_model::subjects_can_overlap(pattern(p.subject), pattern(s.subject)) {
                     edges.insert((EdgeKind::Bus, p.function.index(), s.handler.index(), topic_of(p.declared_topic, p.subject)));
+                }
+            }
+        }
+        // A known publish inside an absorbed stdlib body steps from the
+        // function that entered it to every subscription its wire overlaps
+        // (LN5b: the judgment walks these, `subs_for`; the semantics
+        // delivers them).
+        for a in &model.analyses.stdlib_absorption {
+            for node in &a.nodes {
+                for ev in &node.events {
+                    if let hale_model::AbsorbedEvent::Publish { subject, declared_topic, .. } = ev {
+                        let wire = match declared_topic {
+                            Some(t) => e.subjects[e.topics[t.index()].subject.index()].pattern.clone(),
+                            None => subject.clone(),
+                        };
+                        for s in &r.subscribes {
+                            if hale_model::subjects_can_overlap(&wire, pattern(s.subject)) {
+                                edges.insert((EdgeKind::Bus, a.from.index(), s.handler.index(), declared_topic.map(|t| t.index())));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1489,7 +1538,35 @@ impl Projection {
             absorbed_holes.sort();
             absorbed_holes.dedup();
             let member_of: Vec<(usize, usize)> = r.member_of.iter().map(|mo| (mo.function.index(), mo.locus.index())).collect();
-            LowerRows { subjects, topics, call_sites, carried, carried_dispatch, carried_stdlib, dispatch_sites, sends, subs, bindings, absorbed_sends, absorbed_holes, member_of }
+            // F.69 (LN5b): the instances, the tower, the hooks and the
+            // supervision edges the semantics runs.
+            let instances: Vec<(usize, usize)> = e.locus_instances.iter().enumerate().map(|(i, inst)| (i, inst.decl.index())).collect();
+            let mut owns: Vec<(usize, usize)> = r.owns.iter().map(|o| (o.parent.index(), o.child.index())).collect();
+            owns.sort_unstable();
+            owns.dedup();
+            let mut hooks: Vec<(Option<usize>, usize)> = e
+                .functions
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| match f.kind {
+                    hale_model::FunctionKind::Hook => Some((f.owner.map(|l| l.index()), i)),
+                    hale_model::FunctionKind::Free if f.name == "main" => Some((None, i)),
+                    _ => None,
+                })
+                .collect();
+            hooks.sort_unstable();
+            let mut supervises: Vec<(usize, usize, usize)> = Vec::new();
+            for sv in &r.supervises {
+                let hale_model::SupervisedRef::Locus(child) = &sv.child else { continue };
+                for (i, f) in e.functions.iter().enumerate() {
+                    if f.kind == hale_model::FunctionKind::FailureHandler && f.owner == Some(sv.parent) {
+                        supervises.push((sv.parent.index(), child.index(), i));
+                    }
+                }
+            }
+            supervises.sort_unstable();
+            supervises.dedup();
+            LowerRows { subjects, topics, call_sites, carried, carried_dispatch, carried_stdlib, dispatch_sites, sends, subs, bindings, absorbed_sends, absorbed_holes, member_of, instances, owns, hooks, supervises }
         };
         Projection {
             lower,
@@ -1582,6 +1659,13 @@ impl Projection {
             for q in &lo.subs {
                 if hale_model::subjects_can_overlap(&pat(s.1), &pat(q.1)) {
                     derived.insert((EdgeKind::Bus, s.0, q.0, topic_of(s.2, s.1)));
+                }
+            }
+        }
+        for (f, wire, topic) in &lo.absorbed_sends {
+            for q in &lo.subs {
+                if hale_model::subjects_can_overlap(&text(wire), &pat(q.1)) {
+                    derived.insert((EdgeKind::Bus, *f, q.0, *topic));
                 }
             }
         }
@@ -1939,6 +2023,20 @@ struct Theorem {
     slice: Slice,
     /// (source path, byte start, byte end) of the law row
     provenance: Option<(String, u32, u32)>,
+    /// F.69 (LN5b): a `forbid reaches` over a group destination — its
+    /// operands and its closure's size, for its reading over the
+    /// executions (`c_<ordinal>_runs`).
+    runs: Option<RunsOperands>,
+}
+
+/// The operands of a `forbid reaches` theorem's reading over the executions.
+struct RunsOperands {
+    s: usize,
+    d: usize,
+    via: (bool, bool),
+    avoid: Vec<usize>,
+    during: Option<usize>,
+    closure: usize,
 }
 
 /// A certified row the projection does not carry, named in the manifest.
@@ -3116,6 +3214,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
                     continue;
                 }
                 let (claim, cert) = lowered.lean();
+                let runs = match &lowered {
+                    Lowered::ForbidReaches { s, d, via, avoid, during, closure, .. } => {
+                        Some(RunsOperands { s: *s, d: *d, via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
+                    }
+                    _ => None,
+                };
                 let slice = std::mem::replace(lowered.slice_mut(), Slice::Whole);
                 theorems.push(Theorem {
                     ordinal: row.ordinal,
@@ -3124,6 +3228,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
                     cert,
                     slice,
                     provenance: row.provenance.clone(),
+                    runs,
                 });
             }
             Err(reason) => not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason }),
@@ -3139,9 +3244,11 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
             "over budget: the derivation would sort {} rows in the kernel, the budget is {} (raise it with --lean-derive-budget)",
             derive_rows, budget
         )),
-        Some(_) => Derivation::Emitted { rows: derive_rows, mismatches: p.derivation_mismatches() },
+        Some(_) => Derivation::Emitted { rows: derive_rows, mismatches: p.derivation_mismatches(), runs: Vec::new(), runs_skipped: Vec::new() },
     };
     let with_derivation = matches!(derivation, Derivation::Emitted { .. });
+    let mut runs_stated: Vec<u32> = Vec::new();
+    let mut runs_skipped: Vec<(u32, String)> = Vec::new();
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     for (path, text) in HALECORE {
         files.insert((*path).to_string(), (*text).to_string());
@@ -3423,12 +3530,50 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
         lw.push_str(&lower_fields.join(",\n"));
         lw.push_str("\n}\n\n");
         let all_edges = chunked(&mut lw, "edgesAll", "Edge", &edge_rows(&p.edges));
-        lw.push_str(&format!("/-- The model with every edge stated: what the derivation is held to. -/\ndef full : Model := {{ model with edges := {} }}\n", all_edges));
+        lw.push_str(&format!("/-- The model with every edge stated: what the derivation is held to. -/\ndef full : Model := {{ model with edges := {} }}\n\n", all_edges));
+        // F.69 (LN5b): the program the semantics runs.
+        let inst_rows: Vec<String> = lo.instances.iter().map(|(i, l)| format!("({}, {}), -- L_instance_{} ({}) of L_locus_{} ({})", i, l, i, p.instance_display[*i], l, p.locus_display[*l])).collect();
+        let owns_rows: Vec<String> = lo.owns.iter().map(|(a, b)| format!("({}, {}), -- L_instance_{} ({}) owns L_instance_{} ({})", a, b, a, p.instance_display[*a], b, p.instance_display[*b])).collect();
+        let hook_rows: Vec<String> = lo.hooks.iter().map(|(l, f)| format!("({}, {}), -- L_fn_{} ({})", opt(*l), f, f, p.fn_display[*f])).collect();
+        let sup_rows: Vec<String> = lo.supervises.iter().map(|(a, b, h)| format!("({}, {}, {}), -- L_locus_{} ({}) supervises L_locus_{} ({}) by L_fn_{} ({})", a, b, h, a, p.locus_display[*a], b, p.locus_display[*b], h, p.fn_display[*h])).collect();
+        let prog_tables: Vec<(&str, &str, Vec<String>)> = vec![
+            ("instances", "(Instance × Locus)", inst_rows),
+            ("owns", "(Instance × Instance)", owns_rows),
+            ("hooks", "(Option Locus × Fn)", hook_rows),
+            ("supervises", "(Locus × Locus × Fn)", sup_rows),
+        ];
+        let mut prog_fields: Vec<String> = vec!["  lower := lower".to_string()];
+        for (name, ty, rows) in &prog_tables {
+            let expr = chunked(&mut lw, &format!("prog_{}", name), ty, rows);
+            prog_fields.push(format!("  {} := {}", name, expr));
+        }
+        lw.push_str("/-- The program as the semantics runs it (HaleCore.Semantics): the lower rows\nwith the arranged instances, the tower, the lifecycle hooks and `fn main`, and the\nsupervision edges. -/\ndef prog : Prog := {\n");
+        lw.push_str(&prog_fields.join(",\n"));
+        lw.push_str("\n}\n");
         files.insert("Lower.lean".to_string(), lw);
-        files.insert(
-            "Derivation.lean".to_string(),
-            "-- Generated by `hale verify --lean --lean-derive`: the stated relations are the\n-- reference derivation's (spec/verification.md § The reference derivation).\n-- A refusal here is a soundness bug in the derivation or the projection.\nimport HaleCore\nimport Lower\nopen HaleCore\n\n/-- The edges, function publishes, subscribers, locus subjects and routes the\npackage states are exactly those HaleCore.Derive derives from the lower rows. -/\ntheorem derivation_checked : derivationOk lower full = true := by decide +kernel\n".to_string(),
-        );
+        let mut dv = String::from("-- Generated by `hale verify --lean --lean-derive`: the stated relations are the\n-- reference derivation's (spec/verification.md § The reference derivation).\n-- A refusal here is a soundness bug in the derivation or the projection.\nimport HaleCore\nimport Lower\nimport Claims\nimport Proofs\nopen HaleCore\n\n/-- The edges, function publishes, subscribers, locus subjects and routes the\npackage states are exactly those HaleCore.Derive derives from the lower rows. -/\ntheorem derivation_checked : derivationOk lower full = true := by decide +kernel\n");
+        // F.69 (LN5b): each `forbid reaches` theorem's reading over the
+        // executions, inside the budget `sliceOk` costs the kernel.
+        let runs_budget = opts.runs_budget.unwrap_or(RUNS_DEFAULT_BUDGET);
+        for t in &theorems {
+            let Some(ro) = &t.runs else { continue };
+            let cost = p.edges.len() * (ro.closure + p.roots(ro.s, ro.during).len()).max(1);
+            if cost > runs_budget {
+                runs_skipped.push((t.ordinal, format!("over budget: {} edges against {} roots and closure members, the budget is {}", p.edges.len(), ro.closure + p.roots(ro.s, ro.during).len(), runs_budget)));
+                continue;
+            }
+            let md = model_of.get(&t.ordinal).cloned().unwrap_or_else(|| "model".to_string());
+            let claim_terms = format!("{} {} ⟨{}, {}⟩ {} {}", ro.s, ro.d, ro.via.0, ro.via.1, lean_list(&ro.avoid), opt(ro.during));
+            dv.push_str(&format!(
+                "\n/-- `{}` (law ordinal {}), lifted from its slice to the whole model. -/\ntheorem c_{}_full : claim_{}.holds full :=\n  holds_full_of_slice (s := {}) (S := (match cert_{} with | .closure S => S | _ => [])) rfl rfl rfl rfl (by decide +kernel) c_{}\n\n/-- What `{}` means over the executions (HaleCore.Semantics): no running frame of a\nfunction of the destination carries a chain of calls and deliveries from a root. -/\ntheorem c_{}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, fr.fn ∈ full.groupFns {} →\n    ∀ a ∈ full.roots {} {}, ¬ Carries ⟨{}, {}⟩ {} a fr :=\n  fun _ he => forbidReaches_semantics (s := {}) (d := {}) (v := ⟨{}, {}⟩) (av := {}) (during := {}) derivation_checked (derivationOk_wf derivation_checked) c_{}_full he\n",
+                t.name, t.ordinal, t.ordinal, t.ordinal, md, t.ordinal, t.ordinal,
+                t.name, t.ordinal, ro.d, ro.s, opt(ro.during), ro.via.0, ro.via.1, lean_list(&ro.avoid),
+                ro.s, ro.d, ro.via.0, ro.via.1, lean_list(&ro.avoid), opt(ro.during), t.ordinal
+            ));
+            runs_stated.push(t.ordinal);
+            let _ = claim_terms;
+        }
+        files.insert("Derivation.lean".to_string(), dv);
     }
     // Claims.lean, Certs.lean, Proofs.lean: one definition per certified row.
     let mut c = String::from("-- Generated by `hale verify --lean`: the certified law rows as claims, in law\n-- ordinal order. A row the judgment did not certify, or the projection does\n-- not carry, is named in MANIFEST.json and has no claim here.\nimport HaleCore\nopen HaleCore\n\n");
@@ -3502,15 +3647,21 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
         None => String::new(),
     };
     // F.69 (LN5): what the package says about its derivation.
+    let derivation = match derivation {
+        Derivation::Emitted { rows, mismatches, .. } => Derivation::Emitted { rows, mismatches, runs: runs_stated.clone(), runs_skipped: runs_skipped.clone() },
+        other => other,
+    };
     let derivation_json = match &derivation {
         Derivation::Off => "null".to_string(),
-        Derivation::Emitted { rows, mismatches } => format!(
-            "{{\"theorem\": \"derivation_checked\", \"rows\": {}, \"carried\": {{\"dispatch\": {}, \"stdlib\": {}, \"dispatch_sites\": {}}}, \"mismatches\": [{}]}}",
+        Derivation::Emitted { rows, mismatches, runs, runs_skipped } => format!(
+            "{{\"theorem\": \"derivation_checked\", \"rows\": {}, \"carried\": {{\"dispatch\": {}, \"stdlib\": {}, \"dispatch_sites\": {}}}, \"mismatches\": [{}], \"runs\": [{}], \"runs_skipped\": [{}]}}",
             rows,
             p.lower.carried_dispatch,
             p.lower.carried_stdlib,
             p.lower.dispatch_sites,
-            mismatches.iter().map(|m| json_str(m)).collect::<Vec<_>>().join(", ")
+            mismatches.iter().map(|m| json_str(m)).collect::<Vec<_>>().join(", "),
+            runs.iter().map(|o| format!("{{\"ordinal\": {}, \"theorem\": \"c_{}_runs\"}}", o, o)).collect::<Vec<_>>().join(", "),
+            runs_skipped.iter().map(|(o, why)| format!("{{\"ordinal\": {}, \"reason\": {}}}", o, json_str(why))).collect::<Vec<_>>().join(", ")
         ),
         Derivation::Skipped(reason) => format!("{{\"skipped\": {}}}", json_str(reason)),
     };

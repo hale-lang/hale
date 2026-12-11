@@ -2124,8 +2124,9 @@ thousand call edges, and a closure of a few hundred vertices over them
 exhausted the kernel's budget; over its slice it checks in seconds. The
 manifest names each theorem's model and the rule its slice kept rows
 by. That the emitted slice keeps what the rule names is a fact about the
-projection, which the trusted base already carries; the lemma takes it
-as its hypothesis.
+projection, which the trusted base carries; the lemma takes it as its
+hypothesis — except for a `forbid reaches` theorem a package reads over
+the executions, whose `sliceOk` the kernel decides (§ The semantics).
 
 ### The lowering round-trip
 
@@ -2247,6 +2248,91 @@ derivation. A sample of ten cells runs in CI's `lean` job; the full
 matrix (`HALE_MATRIX=full`, 96 cells) runs in the nightly `lean-corpus`
 workflow. A violated claim has no refutation certificate yet: the
 kernel confirms only what the compiler certified.
+
+### The semantics
+
+`HaleCore.Semantics` (RFC #2332 P6 step 4, LN5b; package schema 12) is
+an operational semantics of the locus graph over the lower rows, and
+the **abstraction theorem** that ties a `forbid reaches` verdict to it.
+Lowering to LLVM and the C runtime stay outside, as the RFC bounds it.
+
+A program, `Prog`, is its lower rows with the arranged instances and
+their tower (`owns`), the lifecycle hooks of each locus and `fn main`,
+and the supervision edges (parent locus, child locus, the parent's
+failure handler). A configuration is the instances born and not torn
+down, the frames running, and the messages published and not yet
+delivered. A frame is a function entered on an instance with its
+**cause**: a hook the runtime starts or `fn main` (`root`); the frame
+whose body's site called it (`call`); the frame whose publish it handles,
+with the concrete subject (`deliver`); the frame whose failure it
+supervises (`failure`). The steps, `Trans`:
+
+| step | when | what |
+|---|---|---|
+| birth | an arranged instance not yet born whose every owned instance is born (the tower's order: children before parents, spec/semantics.md § Birth order) | born; a root frame per hook of its locus |
+| main | `fn main` | a root frame |
+| call | a running frame whose function has a call site (direct or carried) to `g` | a `call` frame of `g` |
+| publish | a running frame whose function has a send site whose wire the concrete subject lies under (`Pattern.matches`), or an absorbed publish charged to it | the message queued |
+| deliver | a queued message, and a subscription whose pattern it lies under on a born instance of the handler's locus, or an adapter whose bound wire it is (the runtime compares them exactly) | a `deliver` frame of the handler |
+| finish | a running frame | gone |
+| fail | a running frame on an instance of a locus the handler's locus supervises | a `failure` frame of the handler |
+| teardown | a born instance none of whose owned instances is born | not born |
+
+Payload values, keys, the order of a queue and time are abstracted away.
+`Exec P c` is a configuration reached from nothing born, nothing running,
+nothing queued.
+
+A frame **carries** a chain from function `a` (`Carries v avoid a fr`):
+one or more hops, each a `call` link of a selected kind or a `deliver`
+link of a selected kind, none entering an avoided function, the first
+from a frame of `a`. A hook's start and a failure handler are roots of
+chains, not links: the model's `calls` and bus edges state no edge into
+them, and the theorem says so.
+
+**The theorem.** `forbidReaches_semantics`: when the model's edges are
+the lower rows' derivation (`derivationOk`, which the package proves),
+`(forbidReaches s d v avoid during).holds m` gives that in every
+reachable configuration, no running frame of a function of `d` carries a
+chain from a root of `s`. Through `carries_reach`: every frame a
+reachable configuration runs or queues is well formed (`exec_wf`, by
+induction on `Exec`: each link is a site of the program); a well-formed
+chain is a path of derived edges — a `call` link is a call site or a
+carried call, a `deliver` link a bus hop, because two patterns one
+subject lies under overlap (`Pattern.overlaps_of_matches`) and a literal
+binding whose wire a subject is takes every well-formed pattern the
+subject lies under (`Binding.takes_of_matches`, which is why `Lower.wf`
+— every stated pattern's flags agree with its text — is part of
+`derivationOk`); and a path of the derived edges is a path of the
+model's (`derivationOk_edges`), which the claim's denotation forbids.
+
+**What a `forbid reaches` verdict means**, then: in every execution of
+the program's locus graph — instances born in the tower's order, messages
+delivered to the subscriptions their subjects lie under and to the
+adapters bound to them, handlers and hooks run, failures supervised — no
+function of the destination runs at the end of a chain of calls and
+deliveries from a root of the source. Not covered: a chain through a
+hook the runtime starts or a failure handler (the model states no such
+edge, so a `forbid reaches` says nothing about them), the carried calls
+(stated by the compiler, § The reference derivation), and anything the
+lowering and the runtime do that this semantics does not — the model of
+the runtime is the semantics', and the semantics is what the RFC bounds.
+
+**In a package.** With `--lean-derive`, `Lower.lean` also states `prog`
+(the lower rows with the instances, the tower, the hooks and the
+supervision edges), and `Derivation.lean` states, for each `forbid
+reaches` theorem over a group destination, `c_<ordinal>_full` — the
+theorem lifted from its slice to `full` through `sliceOk`, decided by the
+kernel: the slice's edges are the whole's, every edge from a root or the
+closure is kept, and every selected non-avoided edge from a root or the
+closure lands in them (`holds_full_of_slice`), so the slice's fidelity to
+the whole model is no longer the trusted base's to carry for these
+theorems — and `c_<ordinal>_runs`, its reading over the executions, an
+instance of `forbidReaches_semantics`. `sliceOk` costs the kernel the
+stated edges times the roots and closure; `--lean-runs-budget <n>`
+(default 1,000,000) leaves a theorem over it unread and the manifest's
+`derivation.runs_skipped` says so; `derivation.runs` names the theorems
+read. The generic theorem is checked when HaleCore builds, whatever a
+package states.
 
 ### The corpus run
 
