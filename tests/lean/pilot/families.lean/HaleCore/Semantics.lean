@@ -78,6 +78,15 @@ def Prog.publishes (P : Prog) (fr : Frame) (subj : List String) : Prop :=
   ∨ (∃ a ∈ P.lower.absorbedSends, a.src = fr.fn ∧ a.wire.matches subj = true)
   ∨ (∃ h ∈ P.lower.absorbedHoles, h.src = fr.fn ∧ ∃ pat ∈ h.patterns, pat.matches subj = true)
 
+/-- A frame of `f` runs on an instance born as `f`'s own locus — the method's,
+the handler's, the adapter's — and a free function (or `fn main`) on none:
+what every step that starts a frame holds its receiver to, so a frame is
+never tagged with a sibling's instance. -/
+def Prog.onLocus (P : Prog) (f : Fn) (i : Option (Instance × Locus)) : Prop :=
+  match P.lower.locusOf f with
+  | some l => ∃ j, i = some (j, l)
+  | none => i = none
+
 /-- Whom a subject is handed to: a subscription whose pattern it lies
 under, on an alive instance of the handler's locus (arranged or spawned);
 or the `send` of an adapter whose bound wire it is (the runtime compares
@@ -85,7 +94,7 @@ them exactly). -/
 def Prog.takes (P : Prog) (c : Config) (subj : List String) (h : Fn) (i : Option (Instance × Locus)) : Prop :=
   (∃ q ∈ P.lower.subs, q.handler = h ∧ (P.lower.pattern q.subject).matches subj = true
       ∧ ∃ j l, i = some (j, l) ∧ (j, l) ∈ c.born ∧ P.lower.locusOf h = some l)
-  ∨ (∃ b ∈ P.lower.bindings, b.send = h ∧ b.wire.wild = false ∧ b.wire.segs = subj)
+  ∨ (∃ b ∈ P.lower.bindings, b.send = h ∧ b.wire.wild = false ∧ b.wire.segs = subj ∧ P.onLocus h i)
 
 /-- An instance index is alive. -/
 def Config.alive (c : Config) (i : Instance) : Prop := ∃ l, (i, l) ∈ c.born
@@ -117,8 +126,11 @@ inductive Trans (P : Prog) : Config → Config → Prop
   | spawn {c : Config} (i : Instance) (l : Locus) :
       ¬ c.alive i → ¬ P.arranged i → Trans P c { c with born := (i, l) :: c.born, running := P.hookFrames l i ++ c.running }
   | main {c : Config} (f : Fn) : (none, f) ∈ P.hooks → Trans P c { c with running := .root f none :: c.running }
+  /-- A running frame calls a site of its function; the callee runs on an
+  instance of its own locus (a method on its receiver, a free function on
+  none). -/
   | call {c : Config} (fr : Frame) (g : Fn) (i : Option (Instance × Locus)) :
-      fr ∈ c.running → (⟨fr.fn, g⟩ : CallSite) ∈ P.lower.callSites ++ P.lower.carried →
+      fr ∈ c.running → (⟨fr.fn, g⟩ : CallSite) ∈ P.lower.callSites ++ P.lower.carried → P.onLocus g i →
       Trans P c { c with running := .call fr g i :: c.running }
   | publish {c : Config} (fr : Frame) (subj : List String) :
       fr ∈ c.running → P.publishes fr subj → Trans P c { c with queue := (fr, subj) :: c.queue }
@@ -136,7 +148,7 @@ inductive Trans (P : Prog) : Config → Config → Prop
   supervising locus declares for that child's locus — the locus the frame's
   instance was born as, whatever now holds its index — runs. -/
   | fail {c : Config} (fr : Frame) (j : Instance) (l pl : Locus) (h : Fn) (pi : Option (Instance × Locus)) :
-      fr ∈ c.running → fr.inst = some (j, l) → (pl, l, h) ∈ P.supervises →
+      fr ∈ c.running → fr.inst = some (j, l) → (pl, l, h) ∈ P.supervises → P.onLocus h pi →
       Trans P c { c with running := .failure fr h pi :: c.running }
   /-- An instance is torn down once nothing it owns is alive. -/
   | teardown {c : Config} (i : Instance) (l : Locus) : (i, l) ∈ c.born → (∀ j, (i, j) ∈ P.owns → ¬ c.alive j) →
@@ -163,14 +175,15 @@ inductive Carries (v : Via) (avoid : List Fn) : Fn → Frame → Prop
 inductive WF (P : Prog) : Frame → Prop
   | root (f : Fn) (i : Option (Instance × Locus)) : WF P (.root f i)
   | call (parent : Frame) (g : Fn) (i : Option (Instance × Locus)) :
-      WF P parent → (⟨parent.fn, g⟩ : CallSite) ∈ P.lower.callSites ++ P.lower.carried → WF P (.call parent g i)
+      WF P parent → (⟨parent.fn, g⟩ : CallSite) ∈ P.lower.callSites ++ P.lower.carried → P.onLocus g i →
+      WF P (.call parent g i)
   | deliver (sender : Frame) (subj : List String) (h : Fn) (i : Option (Instance × Locus)) :
       WF P sender → P.publishes sender subj →
       ((∃ q ∈ P.lower.subs, q.handler = h ∧ (P.lower.pattern q.subject).matches subj = true)
         ∨ (∃ b ∈ P.lower.bindings, b.send = h ∧ b.wire.wild = false ∧ b.wire.segs = subj)) →
-      WF P (.deliver sender subj h i)
+      P.onLocus h i → WF P (.deliver sender subj h i)
   | failure (child : Frame) (h : Fn) (i : Option (Instance × Locus)) (j : Instance) (l pl : Locus) :
-      WF P child → child.inst = some (j, l) → (pl, l, h) ∈ P.supervises → WF P (.failure child h i)
+      WF P child → child.inst = some (j, l) → (pl, l, h) ∈ P.supervises → P.onLocus h i → WF P (.failure child h i)
 
 /-- Every frame running or queued in a reachable configuration is well formed. -/
 theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
@@ -203,12 +216,12 @@ theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
       rcases hfr with rfl | hfr
       · exact WF.root _ _
       · exact hr fr hfr
-    | call fr g i hfr hsite =>
+    | call fr g i hfr hsite honl =>
       refine ⟨?_, hq⟩
       intro x hx
       simp only [List.mem_cons] at hx
       rcases hx with rfl | hx
-      · exact WF.call _ _ _ (hr fr hfr) hsite
+      · exact WF.call _ _ _ (hr fr hfr) hsite honl
       · exact hr x hx
     | publish fr subj hfr hpub =>
       refine ⟨hr, ?_⟩
@@ -223,22 +236,24 @@ theorem exec_wf {P : Prog} {c : Config} (h : Exec P c) :
         simp only [List.mem_cons] at hx
         rcases hx with rfl | hx
         · obtain ⟨hwf, hpub⟩ := hq _ hin
-          refine WF.deliver _ _ _ _ hwf hpub ?_
-          rcases htakes with ⟨q, hq', hh, hm, _⟩ | ⟨b, hb, hs, hw, he⟩
-          · exact Or.inl ⟨q, hq', hh, hm⟩
-          · exact Or.inr ⟨b, hb, hs, hw, he⟩
+          rcases htakes with ⟨q, hq', hh, hm, j, l, hi, _, hloc⟩ | ⟨b, hb, hs, hw, he, honl⟩
+          · refine WF.deliver _ _ _ _ hwf hpub (Or.inl ⟨q, hq', hh, hm⟩) ?_
+            unfold Prog.onLocus
+            rw [hloc]
+            exact ⟨j, hi⟩
+          · exact WF.deliver _ _ _ _ hwf hpub (Or.inr ⟨b, hb, hs, hw, he⟩) honl
         · exact hr x hx
       · exact hq
     | drop fr subj _ =>
       exact ⟨hr, fun x hx => hq x (List.mem_of_mem_erase hx)⟩
     | finish fr hfr =>
       exact ⟨fun x hx => hr x (List.mem_of_mem_erase hx), hq⟩
-    | fail fr j l pl h pi hfr hinst hsup =>
+    | fail fr j l pl h pi hfr hinst hsup honl =>
       refine ⟨?_, hq⟩
       intro x hx
       simp only [List.mem_cons] at hx
       rcases hx with rfl | hx
-      · exact WF.failure _ _ _ j l pl (hr fr hfr) hinst hsup
+      · exact WF.failure _ _ _ j l pl (hr fr hfr) hinst hsup honl
       · exact hr x hx
     | teardown i l _ _ => exact ⟨hr, hq⟩
 
@@ -343,17 +358,17 @@ theorem carries_reach {P : Prog} {m : Model} (hd : derivationOk P.lower m = true
   have edge : ∀ e, e ∈ P.lower.derivedEdges → e ∈ m.edges := fun e => (derivationOk_edges hd e).mp
   induction hc with
   | call_from parent g i hv hav =>
-    cases hfr with | call _ _ _ _ hsite =>
+    cases hfr with | call _ _ _ _ hsite _ =>
     exact ⟨g, step_of_edge (edge _ (call_edge_derived hsite)) hv hav, Reach.refl _⟩
   | deliver_from sender s h i hv hav =>
-    cases hfr with | deliver _ _ _ _ _ hpub htake =>
+    cases hfr with | deliver _ _ _ _ _ hpub htake _ =>
     obtain ⟨t, ht⟩ := bus_edge_derived hwf hpub htake
     exact ⟨h, step_of_edge (edge _ ht) hv hav, Reach.refl _⟩
   | call_step parent g i _ hv hav ih =>
-    cases hfr with | call _ _ _ hp hsite =>
+    cases hfr with | call _ _ _ hp hsite _ =>
     exact (ih hp).step' (step_of_edge (edge _ (call_edge_derived hsite)) hv hav)
   | deliver_step sender s h i _ hv hav ih =>
-    cases hfr with | deliver _ _ _ _ hp hpub htake =>
+    cases hfr with | deliver _ _ _ _ hp hpub htake _ =>
     obtain ⟨t, ht⟩ := bus_edge_derived hwf hpub htake
     exact (ih hp).step' (step_of_edge (edge _ ht) hv hav)
 
@@ -469,7 +484,7 @@ def demo3 : Prog :=
 example : ¬ WF demo3 (.failure (.root 0 (some (7, 0))) 3 (some (0, 2))) := by
   intro h
   cases h with
-  | failure _ _ _ j l pl _ hinst hsup =>
+  | failure _ _ _ j l pl _ hinst hsup _ =>
     simp only [Frame.inst, Option.some.injEq, Prod.mk.injEq] at hinst
     obtain ⟨rfl, rfl⟩ := hinst
     simp [demo3] at hsup
@@ -480,5 +495,36 @@ example : ¬ Trans demo3 {} { born := [(0, 1)], running := demo3.hookFrames 1 0 
   | spawn i l _ hna => exact hna ⟨2, by simp [demo3]⟩
   | birth i l hi _ _ => simp [demo3] at hi
   | _ => simp_all
+
+/-! ## A method runs on its own locus's instance (regression from the review
+of #2385)
+
+`Alpha::birth` (fn 0) calls `Alpha::touch` (fn 1), both of locus 0; `Beta`
+is locus 1; `Parent` (locus 2) declares `on_failure` for each (fns 2 and
+3). The legal call — `touch` on Alpha's own instance — is a step; a frame of
+`touch` tagged with Beta's instance is not well formed, so no reachable
+configuration runs it (`exec_wf`), and its failure cannot enter Beta's
+handler; nor may a handler frame or an adapter's `send` be tagged with an
+instance of another locus. -/
+def demo4 : Prog :=
+  { lower := { callSites := [⟨0, 1⟩], memberOf := [(0, 0), (1, 0), (2, 2), (3, 2)] },
+    instances := [(0, 2), (1, 0), (2, 1)], owns := [(0, 1), (0, 2)],
+    hooks := [(some 0, 0)], supervises := [(2, 0, 2), (2, 1, 3)] }
+
+example : Trans demo4 { born := [(1, 0)], running := [.root 0 (some (1, 0))] }
+    { born := [(1, 0)], running := [.call (.root 0 (some (1, 0))) 1 (some (1, 0)), .root 0 (some (1, 0))] } :=
+  Trans.call (.root 0 (some (1, 0))) 1 (some (1, 0)) (by simp) (by simp [demo4, Frame.fn]) (by simp [Prog.onLocus, Lower.locusOf, demo4])
+
+example : ¬ WF demo4 (.failure (.call (.root 0 (some (1, 0))) 1 (some (2, 1))) 3 (some (0, 2))) := by
+  intro h
+  cases h with
+  | failure _ _ _ _ _ _ hchild _ _ _ =>
+    cases hchild with
+    | call _ _ _ _ _ honl => simp [Prog.onLocus, Lower.locusOf, demo4] at honl
+
+example : ¬ WF demo4 (.failure (.root 0 (some (1, 0))) 2 (some (2, 1))) := by
+  intro h
+  cases h with
+  | failure _ _ _ _ _ _ _ _ _ honl => simp [Prog.onLocus, Lower.locusOf, demo4] at honl
 
 end HaleCore
