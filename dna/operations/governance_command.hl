@@ -8,6 +8,9 @@ type GovernanceContext {
     application_id: String = "";
     principal_mode: String = "";
     principal_name: String = "";
+    // RFC #2411: the positions the roles source says the principal may
+    // work as (a person's own; a delegate key's subtree), space-separated
+    principal_positions: String = "";
 }
 type GovernanceCommand {
     request_id: String = "";
@@ -125,7 +128,10 @@ locus GovernanceCommandCodec {
     }
     fn context_valid(context: GovernanceContext) -> Bool {
         return self.bounded(context.application_id, 256, true, false)
-            && (context.principal_mode == "local" || context.principal_mode == "oidc")
+        // RFC #2411: `key` is a head-issued key's; its rows say so
+            && (context.principal_mode == "local"
+                    || context.principal_mode == "oidc"
+                    || context.principal_mode == "key")
             && self.bounded(context.principal_name, 256, true, false);
     }
     fn valid(context: GovernanceContext, command: GovernanceCommand) -> Bool {

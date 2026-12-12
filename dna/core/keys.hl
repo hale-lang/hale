@@ -1,0 +1,205 @@
+// dna/core/keys.hl — the keys a head issues (RFC #2411, phases 1–2).
+//
+// A key is a long-lived bearer the head mints for a process. It carries
+// identity only: what it may do is read from the record at each request,
+// never from the key. A key row names the key (`name`), its `role`, its
+// `principal` (the person, for a delegate), its `scope` (the position, for
+// a delegate) and the SHA-256 of the key's bytes, hex; the key itself is
+// printed once at minting and kept nowhere. The rows sit in the record's
+// own local git config, one `dna.key` row per key, beside the mappings
+// `dna.unix.member`, `dna.oidc.member` and `dna.oidc.service`
+// (dna/core/roles.hl):
+//
+//     dna.key  <name>=<role>=<principal>=<scope>=<sha256hex>=<created>
+//
+// `created` is seconds since the epoch, for `hale dna key list`; a row
+// without it (five fields) still parses. A key is listed and revoked by
+// its name (`git config --local --fixed-value --unset dna.key "<row>"`);
+// there is no expiry, rotation is a new key and a revoke of the old, and a
+// revoke takes effect at the next request, since the head reads the rows
+// for each key it is presented (`KeyBearer`, dna/api/bearer.hl).
+//
+// The roles, as the record names them:
+//
+//   - `delegate` — a person's key, scoped to a position they hold. The
+//     head names its principal `delegate:<person>@<position>`, and the
+//     record's roles (`RecordRoles`) read that as the person, for the
+//     purpose of working any position in the subtree of the scope (the
+//     scope and every position under it by the chart's `unfold` edges),
+//     while the person holds the scope.
+//   - `node` and `service` are the RFC's next phases: the store and the
+//     principal shape take them, and `KeyBearer` names nobody for a row
+//     of a role it does not serve yet.
+//
+// A key's bytes are 32 from `std::os::getrandom`, base64url, under the
+// prefix `hk1_`, so a leaked one is recognisable in a log or a paste.
+
+const KEY_PREFIX: String = "hk1_";
+const KEY_CONFIG: String = "dna.key";
+const KEY_ROLE_DELEGATE: String = "delegate";
+
+// One key's row, parsed.
+type KeyRow {
+    present: Bool = false;
+    name: String = "";
+    role: String = "";
+    principal: String = "";
+    scope: String = "";
+    digest: String = ""; // sha256 hex of the key's bytes
+    created: Int = 0; // seconds since the epoch, 0 when the row has none
+}
+
+// Whether a presented token is a key at all: a token under the prefix.
+fn is_key(token: String) -> Bool {
+    return std::str::starts_with(token, KEY_PREFIX) && len(token) > len(KEY_PREFIX);
+}
+
+// A fresh key: 32 random bytes, base64url, under the prefix. "" when the
+// system gave no randomness, which the caller refuses.
+fn key_mint() -> String {
+    let b = std::os::getrandom(32) or { return ""; };
+    let text = std::text::base64::url_encode(b);
+    if len(text) == 0 { return ""; }
+    return KEY_PREFIX + text;
+}
+
+// The row's digest of a presented token: the SHA-256 of its bytes, hex.
+fn key_digest(token: String) -> String {
+    return std::hex::encode(std::crypto::sha256(std::bytes::from_string(token)));
+}
+
+// A key's name: 1 to 64 of letters, digits, `.`, `_` and `-`; never `=`,
+// the row's separator, and never empty.
+fn key_name_ok(name: String) -> Bool {
+    if len(name) == 0 || len(name) > 64 { return false; }
+    let mut i = 0;
+    while i < len(name) {
+        let b = std::str::byte_at_unchecked(name, i);
+        let ok = (b >= b'a' && b <= b'z')
+            || (b >= b'A' && b <= b'Z')
+            || (b >= b'0' && b <= b'9')
+            || b == b'.'
+            || b == b'_'
+            || b == b'-';
+        if !ok { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The row as the config holds it.
+fn key_row_text(r: KeyRow) -> String {
+    return r.name + "=" + r.role + "=" + r.principal + "=" + r.scope + "=" + r.digest + "="
+        + to_string(r.created);
+}
+
+// A row parsed; `present` false for a line that is not one (fewer than
+// five fields, or an empty name or digest).
+fn key_row_parse(line: String) -> KeyRow {
+    let t = std::str::trim(line);
+    if len(t) == 0 { return KeyRow { }; }
+    let mut fields = "";
+    let mut n = 0;
+    for part in std::str::split(t, "=") {
+        fields = fields + part + "\n";
+        n = n + 1;
+    }
+    if n < 5 { return KeyRow { }; }
+    let r = KeyRow {
+        present: true,
+        name: key_field(fields, 0),
+        role: key_field(fields, 1),
+        principal: key_field(fields, 2),
+        scope: key_field(fields, 3),
+        digest: key_field(fields, 4),
+        created: if n > 5 { std::str::parse_int(key_field(fields, 5)) or 0 } else { 0 },
+    };
+    if len(r.name) == 0 || len(r.digest) == 0 { return KeyRow { }; }
+    return r;
+}
+
+// The `n`th newline-separated field of `fields`.
+fn key_field(fields: String, n: Int) -> String {
+    let mut k = 0;
+    for line in std::str::lines(fields) {
+        if k == n { return line; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// The row named `name` among `rows` (one row a line), `present` false when none is.
+fn key_named(rows: String, name: String) -> KeyRow {
+    if len(name) == 0 { return KeyRow { }; }
+    for line in std::str::lines(rows) {
+        let r = key_row_parse(line);
+        if r.present && r.name == name { return r; }
+    }
+    return KeyRow { };
+}
+
+// The row a presented token is, by its digest: `present` false for a
+// token that is no key, or one no row names (revoked, or never issued here).
+fn key_resolve(rows: String, token: String) -> KeyRow {
+    if !is_key(token) { return KeyRow { }; }
+    let digest = key_digest(token);
+    for line in std::str::lines(rows) {
+        let r = key_row_parse(line);
+        if r.present && r.digest == digest { return r; }
+    }
+    return KeyRow { };
+}
+
+// The principal the head names for a key: `<role>:<principal>@<scope>`
+// (`delegate:alice@position:lead`). The record's roles read it back with
+// the three readers below; nothing else makes a name of this shape, so a
+// name a caller puts in a line is never one (a bearer's name is the
+// source's, a socket peer's the kernel's).
+fn key_principal_name(r: KeyRow) -> String {
+    return r.role + ":" + r.principal + "@" + r.scope;
+}
+
+// Whether a principal's name is a delegate key's.
+fn delegate_principal(name: String) -> Bool {
+    return std::str::starts_with(name, KEY_ROLE_DELEGATE + ":") && std::str::contains(name, "@");
+}
+
+// The person a delegate principal's name carries ("" when it is not one).
+fn delegate_person(name: String) -> String {
+    if !delegate_principal(name) { return ""; }
+    let rest = name[(len(KEY_ROLE_DELEGATE) + 1)..];
+    let at = std::str::index_of(rest, "@");
+    return if at <= 0 { "" } else { rest[0..at] };
+}
+
+// The position a delegate principal's name is scoped to ("" when it is not one).
+fn delegate_scope(name: String) -> String {
+    if !delegate_principal(name) { return ""; }
+    let rest = name[(len(KEY_ROLE_DELEGATE) + 1)..];
+    let at = std::str::index_of(rest, "@");
+    return if at < 0 { "" } else { rest[(at + 1)..] };
+}
+
+// The record's key rows, one a line, from its own local config — never a
+// global or an included file. "" when it holds none.
+fn record_key_rows(repo: String) -> String {
+    if len(repo) == 0 { return ""; }
+    let r = MemoryRecord { repo: repo }.git("config\n--local\n--get-all\n" + KEY_CONFIG);
+    return if r.code == 0 { r.stdout } else { "" };
+}
+
+// A key row added to the record's local config.
+fn record_key_add(repo: String, r: KeyRow) -> Bool {
+    let g = MemoryRecord { repo: repo }.git(
+        "config\n--local\n--add\n" + KEY_CONFIG + "\n" + key_row_text(r),
+    );
+    return g.code == 0;
+}
+
+// A key row taken out of the record's local config, by its exact text.
+fn record_key_remove(repo: String, r: KeyRow) -> Bool {
+    let g = MemoryRecord { repo: repo }.git(
+        "config\n--local\n--fixed-value\n--unset\n" + KEY_CONFIG + "\n" + key_row_text(r),
+    );
+    return g.code == 0;
+}

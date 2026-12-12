@@ -21,6 +21,17 @@
 //     config --local --add dna.oidc.service "<subject>=<service>"`. It
 //     is never a person: it holds no position and no role, so every
 //     gated command refuses it; what it may do is read (`service`).
+//   - a DELEGATE (RFC #2411, dna/core/keys.hl) is a person's key, scoped
+//     to a position they hold: the head's bearer source names its
+//     principal `delegate:<person>@<position>`, and this source reads it
+//     as that person — for the purpose of working any position in the
+//     SUBTREE of the scope: the scope and every position under it by the
+//     chart's live `unfold` edges — while the person holds the scope (in
+//     their own name or through an organization). It holds a role when
+//     the role's position is in that subtree; `positions` answers the
+//     subtree, so a leg's claim for a position in it is admitted and one
+//     outside it refused. A person whose scope was taken from them, or
+//     who retired, holds nothing through their key.
 //   - a `holds` edge is live from its `graph.edge` row — or from the
 //     ratification of the graph proposal that carries it (`hale dna
 //     fill`) — until a `graph.retired` row names the edge, its position
@@ -150,6 +161,20 @@ locus RecordRoles {
         self.scan();
         let person = self.person_named(p);
         if len(person) == 0 || self.seats.is_retired(person) { return false; }
+        // RFC #2411: a delegate holds a role when its position is in the
+        // key's subtree, never every position (local trust included)
+        if delegate_principal(p.name) {
+            let within = self.delegate_positions(person, delegate_scope(p.name));
+            if r == "position" { return len(within) > 0; }
+            return word_in(
+                if r == "owner" {
+                    "position:board"
+                } else {
+                    "position:" + std::str::replace(r, "_", "/")
+                },
+                within,
+            );
+        }
         if self.local_trust { return true; }
         if r == "position" { return self.seats.holds_any(person); }
         return self.seats.holds(
@@ -198,6 +223,9 @@ locus RecordRoles {
     // never acts as a person; any other principal is its account's by
     // `dna.unix.member` (GH #989).
     fn person_named(p: std::api::Principal) -> String {
+        // RFC #2411: a delegate key's principal carries its person; the
+        // bearer source made the name from the record's key row
+        if delegate_principal(p.name) { return delegate_person(p.name); }
         if std::str::starts_with(p.name, "oidc:") {
             let subject = p.name[5..len(p.name)];
             if len(member_of(self.services, subject)) > 0 { return ""; }
@@ -210,7 +238,19 @@ locus RecordRoles {
     // holds every position without an edge naming one).
     fn positions(p: std::api::Principal) -> String {
         let person = self.person(p);
-        return if len(person) == 0 { "" } else { self.seats.positions_of(person) };
+        if len(person) == 0 { return ""; }
+        if delegate_principal(p.name) {
+            return self.delegate_positions(person, delegate_scope(p.name));
+        }
+        return self.seats.positions_of(person);
+    }
+    // The positions a delegate of `person` scoped to `scope` may work as:
+    // the scope's subtree while the person holds the scope (in their own
+    // name, through an organization, or under local trust), "" otherwise.
+    fn delegate_positions(person: String, scope: String) -> String {
+        if len(person) == 0 || !std::str::starts_with(scope, "position:") { return ""; }
+        if !self.local_trust && !self.seats.holds(person, scope) { return ""; }
+        return self.seats.subtree(scope);
     }
 }
 
@@ -228,17 +268,23 @@ locus HoldsReader {
         location: String = ""; // the record whose stored documents a ratified proposal's rows are read from ("" = none)
         live: String = "\n"; // `<id>\t<position>\t<holder>` per line
         retired: String = "\n"; // people retired from the record, one per line
+        unfolds: String = "\n"; // RFC #2411: `<id>\t<parent>\t<child>` per live `unfold` edge
     }
     // Empty, to be fed the record again from its first row.
     fn reset(location: String) {
         self.location = location;
         self.live = "\n";
         self.retired = "\n";
+        self.unfolds = "\n";
     }
     @bounded_by(record)
     fn take(e: Event) {
         if e.kind == "graph.edge" && std::json::find_string_field(e.body, "kind") == "holds" {
             self.add(e.entity, e.body);
+            return;
+        }
+        if e.kind == "graph.edge" && std::json::find_string_field(e.body, "kind") == "unfold" {
+            self.add_unfold(e.entity, e.body);
             return;
         }
         // GH #2274: the rows a ratified graph proposal (read from the record
@@ -259,15 +305,25 @@ locus HoldsReader {
                 if kind == "graph.edge" && std::json::find_string_field(body, "kind") == "holds" {
                     self.add(entity, body);
                 }
+                if kind == "graph.edge" && std::json::find_string_field(body, "kind") == "unfold" {
+                    self.add_unfold(entity, body);
+                }
                 // a hold left (a batch's `vacate`, a re-ingest's retirement);
                 // a position an amendment closes takes its holds with it, as a
                 // row's retirement does
-                if kind == "graph.retired" { self.drop(entity, e.kind == "amendment.applied"); }
+                if kind == "graph.retired" {
+                    self.drop(entity, e.kind == "amendment.applied");
+                    self.drop_unfold(entity);
+                }
                 it = std::json::array_next(it);
             }
             return;
         }
-        if e.kind == "graph.retired" { self.drop(e.entity, true); return; }
+        if e.kind == "graph.retired" {
+            self.drop(e.entity, true);
+            self.drop_unfold(e.entity);
+            return;
+        }
         if e.kind == "hold.refused" { self.drop(e.entity, false); return; }
         if e.kind == "person.retired" {
             self.retired = self.retired + e.entity + "\n";
@@ -303,6 +359,67 @@ locus HoldsReader {
             if !gone { kept = kept + line + "\n"; }
         }
         self.live = kept;
+    }
+    // RFC #2411: an `unfold` edge of the chart, a position under another.
+    @bounded_by(record)
+    fn add_unfold(id: String, body: String) {
+        let parent = graph_member(body, "parent");
+        let child = graph_member(body, "child");
+        if !std::str::starts_with(parent, "position:")
+            || !std::str::starts_with(child, "position:")
+            || std::str::contains(self.unfolds, "\n" + id + "\t")
+        {
+            return;
+        }
+        self.unfolds = self.unfolds + id + "\t" + parent + "\t" + child + "\n";
+    }
+    // Every live `unfold` edge `what` names: its id, its parent or its child
+    // (a retired position leaves the chart with the edges that placed it).
+    @bounded_by(self.unfolds)
+    fn drop_unfold(what: String) {
+        let mut kept = "\n";
+        let mut rest = self.unfolds[1..len(self.unfolds)];
+        while len(rest) > 0 {
+            let nl = std::str::index_of(rest, "\n");
+            let line = rest[0..nl];
+            rest = rest[(nl + 1)..len(rest)];
+            let t1 = std::str::index_of(line, "\t");
+            let tail = line[(t1 + 1)..len(line)];
+            let t2 = std::str::index_of(tail, "\t");
+            let gone = line[0..t1] == what
+                || tail[0..t2] == what
+                || tail[(t2 + 1)..len(tail)] == what;
+            if !gone { kept = kept + line + "\n"; }
+        }
+        self.unfolds = kept;
+    }
+    // The subtree of `scope`: the position itself and every position under
+    // it by the live `unfold` edges, space-separated, the scope first and
+    // each level after the one above it. "" for a scope that is no position.
+    @bounded_by(self.unfolds)
+    fn subtree(scope: String) -> String {
+        if !std::str::starts_with(scope, "position:") || len(scope) < 10 { return ""; }
+        let mut out = scope;
+        let mut grew = true;
+        while grew {
+            grew = false;
+            let mut rest = self.unfolds[1..len(self.unfolds)];
+            while len(rest) > 0 {
+                let nl = std::str::index_of(rest, "\n");
+                let line = rest[0..nl];
+                rest = rest[(nl + 1)..len(rest)];
+                let t1 = std::str::index_of(line, "\t");
+                let tail = line[(t1 + 1)..len(line)];
+                let t2 = std::str::index_of(tail, "\t");
+                let parent = tail[0..t2];
+                let child = tail[(t2 + 1)..len(tail)];
+                if word_in(parent, out) && !word_in(child, out) {
+                    out = out + " " + child;
+                    grew = true;
+                }
+            }
+        }
+        return out;
     }
     // Who holds `position` in their own name, space-separated, in the
     // order the record seated them (GH #2274: the Board's persons, whose

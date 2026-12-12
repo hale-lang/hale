@@ -1,0 +1,189 @@
+// dna/host/keys.hl — `hale dna key new|list|revoke` (RFC #2411, phases 1–2).
+//
+// A key is a long-lived bearer the head issues to a process (dna/core/
+// keys.hl). Its row goes in the record's own local config, `dna.key`, beside
+// the record's other mappings, and the head reads the rows for each key it
+// is presented, so a revoke is in force at the next request. The key itself
+// is printed once, alone on stdout, and kept nowhere: the row holds its
+// SHA-256. The record gets `key.issued <name>` and `key.revoked <name>` in
+// the minter's name — the name, the role, the principal and the scope,
+// never the key or its digest.
+//
+// The one role built is `delegate`: a person's key, scoped to a position
+// they hold, under which a harness works any position in that position's
+// subtree as that person (`--as <who>` is who, as on every verb; the
+// record must seat them at the position, in their own name, through an
+// organization, or under local trust). `node` and `service` are the RFC's
+// next phases and are refused by name until they are built.
+
+import "../core" as dna;
+import "../operations" as ops;
+
+fn key_usage() -> String {
+    return "usage: hale dna key new --role delegate --position <position> --name <name> [--as <who>]  (prints the key once)\n       hale dna key list\n       hale dna key revoke <name> [--as <who>]";
+}
+
+// Whether `who` holds `position` as the record says now: a live `holds`
+// edge in their own name or through an organization they belong to, or
+// every position under local trust.
+fn key_holder_ok(root: String, who: String, position: String, memory: dna::Memory) -> Bool {
+    if dna::record_trust_local(root) { return true; }
+    let p = open_projection(root, ".", "", memory);
+    let seats = dna::HoldsReader { };
+    seats.reset(root);
+    let mut i = 0;
+    while i < p.rows() { seats.take(p.row(i)); i = i + 1; }
+    if seats.is_retired(who) { return false; }
+    return seats.holds(who, position);
+}
+
+fn key_verb(
+    root: String,
+    sub: String,
+    name_word: String,
+    role_flag: String,
+    position_flag: String,
+    name_flag: String,
+    who_flag: String,
+    memory: dna::Memory
+) -> Answer {
+    let no_head = record_refusal(root);
+    if len(no_head) > 0 { return fail(no_head); }
+    if sub == "list" { return key_list(root); }
+    if sub == "new" { return key_new(root, role_flag, position_flag, name_flag, who_flag, memory); }
+    if sub == "revoke" { return key_revoke(root, name_word, who_flag, memory); }
+    return fail(key_usage());
+}
+
+// `hale dna key list`: name, role, principal, scope and when it was
+// minted, a line each; never a digest.
+fn key_list(root: String) -> Answer {
+    let rows = dna::record_key_rows(root);
+    let mut out = "";
+    for line in std::str::lines(rows) {
+        let r = dna::key_row_parse(line);
+        if !r.present { continue; }
+        out = out + r.name + "\t" + r.role + "\t" + r.principal + "\t" + r.scope + "\t"
+            + (
+                if r.created > 0 {
+                    std::time::iso8601(std::time::time_from_unix(r.created))
+                } else {
+                    "-"
+                }
+            )
+            + "\n";
+    }
+    if len(out) == 0 { return answer("no keys (`hale dna key new` mints one)\n"); }
+    return answer("name\trole\tprincipal\tscope\tcreated\n" + out);
+}
+
+fn key_new(
+    root: String,
+    role: String,
+    position_flag: String,
+    name: String,
+    who_flag: String,
+    memory: dna::Memory
+) -> Answer {
+    if len(role) == 0 || len(position_flag) == 0 || len(name) == 0 { return fail(key_usage()); }
+    if role == "node" || role == "service" {
+        return fail(
+            "key new: the role `" + role
+                + "` is not built yet (RFC #2411 phases 3 and 4); `delegate` is the one role this toolchain mints",
+        );
+    }
+    if role != dna::KEY_ROLE_DELEGATE {
+        return fail("key new: `" + role + "` is no role of a key (delegate)");
+    }
+    if !dna::key_name_ok(name) {
+        return fail(
+            "key new: `" + name
+                + "` is not a key's name (1 to 64 of letters, digits, `.`, `_` and `-`)",
+        );
+    }
+    let position = if std::str::starts_with(position_flag, "position:") {
+        position_flag
+    } else {
+        ops::graph_node_id("position", position_flag)
+    };
+    if len(position) < 10 { return fail("key new: `" + position_flag + "` is not a position"); }
+    let rows = dna::record_key_rows(root);
+    if dna::key_named(rows, name).present {
+        return fail(
+            "key new: a key named `" + name + "` exists; revoke it first, or choose another name",
+        );
+    }
+    let who = if len(who_flag) > 0 { who_flag } else { who_am_i() };
+    if !key_holder_ok(root, who, position, memory) {
+        return fail(
+            "key new: " + who + " does not hold " + position
+                + ": a delegate key is scoped to a position its person holds (`hale dna fill`), and the record declares no local trust",
+        );
+    }
+    let key = dna::key_mint();
+    if len(key) == 0 { return fail("key new: the system gave no randomness; nothing was minted"); }
+    let row = dna::KeyRow {
+        present: true,
+        name: name,
+        role: role,
+        principal: who,
+        scope: position,
+        digest: dna::key_digest(key),
+        created: std::time::now(),
+    };
+    if !dna::record_key_add(root, row) {
+        return fail("key new: the record's config refused the row; nothing was minted");
+    }
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("name", name);
+    b.string_field("role", role);
+    b.string_field("principal", who);
+    b.string_field("scope", position);
+    b.string_field("by", who);
+    b.end_object();
+    if !append_as(root, "key.issued", name, b.result(), who, memory) {
+        let undone = dna::record_key_remove(root, row);
+        return fail("key new: the record refused the append; the key was not kept");
+    }
+    let s = sync_record(root, memory);
+    // the one time the key is shown: stdout carries it and nothing else
+    eprintln(
+        "hale dna key new: `",
+        name,
+        "` minted for ",
+        who,
+        " as a delegate at ",
+        position,
+        " (key.issued ",
+        name,
+        "). The key is printed once, below, and kept nowhere: store it in a vault slot, and give a leg the slot's name (`--key-slot <slot>`, HALE_DNA_KEY_SLOT)",
+    );
+    return answer(key + "\n");
+}
+
+fn key_revoke(root: String, name: String, who_flag: String, memory: dna::Memory) -> Answer {
+    if len(name) == 0 { return fail(key_usage()); }
+    let row = dna::key_named(dna::record_key_rows(root), name);
+    if !row.present {
+        return fail("key revoke: no key named `" + name + "` (`hale dna key list`)");
+    }
+    if !dna::record_key_remove(root, row) {
+        return fail("key revoke: the record's config refused to drop the row; the key stands");
+    }
+    let who = if len(who_flag) > 0 { who_flag } else { who_am_i() };
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("name", name);
+    b.string_field("role", row.role);
+    b.string_field("principal", row.principal);
+    b.string_field("scope", row.scope);
+    b.string_field("by", who);
+    b.end_object();
+    let kept = append_as(root, "key.revoked", name, b.result(), who, memory);
+    let s = sync_record(root, memory);
+    return answer(
+        "key revoke: `" + name + "` (" + row.role + ", " + row.principal + " at " + row.scope
+            + ") is revoked: the next request under it is refused (key.revoked " + name + ")\n",
+    );
+}

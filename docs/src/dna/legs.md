@@ -28,7 +28,7 @@ The leg binary is compiled once per project from `dna/org/work.hl` and `vendor/d
 
 Before running worker commands, start the organism ([The heart and the body](./heart.md)) and the edge API server ([The head and the face](./head.md)).
 
-All `hale dna work` subcommands connect to `--api` (defaulting to `HALE_DNA_API`, or `http://127.0.0.1:8793`). Read requests use HTTP (`Authorization: Bearer $HALE_DNA_ID_TOKEN` when OIDC is enabled), while mutations (`HeadCommands`) are sent over the local Unix domain socket advertised by the head, where the OS kernel authenticates your UID, or over the head's HTTP commands port.
+All `hale dna work` subcommands connect to `--api` (defaulting to `HALE_DNA_API`, or `http://127.0.0.1:8793`). Read requests use HTTP (`Authorization: Bearer $HALE_DNA_ID_TOKEN` when OIDC is enabled), while mutations (`HeadCommands`) are sent over the local Unix domain socket advertised by the head, where the OS kernel authenticates your UID, or over the head's HTTP commands port. A leg that holds a **key** the head issued (`--key-slot <slot>` or `HALE_DNA_KEY_SLOT=<slot>`, the name of the vault entry holding it, never the key itself) presents the key on its reads and sends every command to the head's relay route under it instead, so a habitat's head is reached from any machine ([Keys for a Harness](../habitat.md#keys-for-a-harness-delegates)).
 
 1. **Authenticate (OIDC heads):**
    When connected to the local stub OIDC issuer started by `hale dna head`, `login` reads the client secret from the vault and prints an `export HALE_DNA_ID_TOKEN=…` statement without exposing the secret:
@@ -36,6 +36,12 @@ All `hale dna work` subcommands connect to `--api` (defaulting to `HALE_DNA_API`
    eval "$(hale dna work login --as alice)"
    ```
    Against an external production OIDC issuer, `login` refuses to mint a token, prints the head's `/auth/login` URL for browser sign-in, and exits `1`.
+
+   A harness that works for a person without a browser takes a **delegate key** instead: the person mints it in the organization's directory (`hale dna key new --role delegate --position <p> --name <n>`, printed once), stores it in a vault slot, and the leg names the slot:
+   ```sh
+   hale dna work next --as position:<p or one under it> --key-slot <slot>
+   ```
+   The head reads the key as that person for every position in the subtree of `<p>`; a position outside it is refused, and `hale dna key revoke <n>` refuses the key from the next request.
 
 2. **Claim, inspect, submit, and settle an attempt step by step:**
    ```sh
@@ -54,7 +60,7 @@ All `hale dna work` subcommands connect to `--api` (defaulting to `HALE_DNA_API`
 
 ## `hale dna work` CLI Reference
 
-Every subcommand except `loop` outputs a single JSON object (`verb`, `state`, `reason`, and the receipt's `attempt`) and exits immediately. `submit` and `release` derive deterministic idempotency keys from the lease (`work-submit:<attempt>:<token>`), so repeating a command returns the original receipt; pass `--request-id` to override the key on any verb. Every verb accepts `--api`.
+Every subcommand except `loop` outputs a single JSON object (`verb`, `state`, `reason`, and the receipt's `attempt`) and exits immediately. `submit` and `release` derive deterministic idempotency keys from the lease (`work-submit:<attempt>:<token>`), so repeating a command returns the original receipt; pass `--request-id` to override the key on any verb. Every verb accepts `--api` and `--key-slot <slot>` (or `HALE_DNA_KEY_SLOT`), the vault slot holding a head-issued key; a slot the vault has nothing under is refused before anything is sent.
 
 | Subcommand | Description | Flags |
 | --- | --- | --- |

@@ -1281,7 +1281,8 @@ sync.
   `commands_unavailable`,
   as a POSTed line of
   the wire under the caller's bearer; no program forwards a line. The
-  head's bearer source (`dna/api/bearer.hl`, `OidcBearer`) verifies the
+  head's bearer source (`dna/api/bearer.hl`, `OidcBearer`; a key the head
+  issued is `KeyBearer`'s, below) verifies the
   token as above and names the principal `oidc:<subject>`; the
   binding's roles map that subject to its person by `dna.oidc.member` as
   they map a socket peer by `dna.unix.member`, the gates are the same,
@@ -1348,7 +1349,75 @@ sync.
   a command, and a command or a lookup is a person's: the handler
   refuses an issuer's subject that maps to no person (`forbidden`),
   whatever its row requires, and never records it as the account the head runs
-  under. A service holds no position, so no row's role is held by it. A sign-in's state is used once, expires in ten minutes, and is bound to
+  under. A service holds no position, so no row's role is held by it.
+  **A key is a bearer too** (RFC #2411, phases 1–2; `dna/core/keys.hl`): a
+  long-lived credential the head issues to a process, which carries
+  identity only — what it may do is read from the record at each request,
+  never from the key. `hale dna key new --role delegate --position <p>
+  --name <n> [--as <who>]` mints one: 32 bytes of `std::os::getrandom`,
+  base64url, under the prefix `hk1_` (so a leaked one is recognisable),
+  printed once, alone on stdout, and kept nowhere; its row goes in the
+  record's own local config beside the mappings above, `git config --local
+  --add dna.key "<name>=<role>=<principal>=<scope>=<sha256hex>=<created>"`
+  (the SHA-256 of the key's bytes, hex; `created` in seconds since the
+  epoch), and the record gets `key.issued <name>` in the minter's name,
+  naming the row's fields and never the key or its digest. `hale dna key
+  list` prints each key's name, role, principal, scope and when it was
+  minted (never a digest); `hale dna key revoke <name>` takes the row out
+  (`--fixed-value --unset`) and records `key.revoked <name>`. There is no
+  expiry: rotation is a new key and a revoke of the old, and a revoke is in
+  force at the next request, since the head's key source (`KeyBearer`,
+  `dna/api/bearer.hl`) reads the rows for each key it is presented. A
+  key's name is 1 to 64 of letters, digits, `.`, `_` and `-`; a second key
+  of a name in use is refused. The one role built is **`delegate`**: a
+  person's key, scoped to a position they hold (the minter, `--as <who>`,
+  must hold it — in their own name, through an organization, or under local
+  trust — or the mint is refused by name). Its principal is
+  `delegate:<person>@<position>`, which the record's roles
+  (`dna::RecordRoles`) read as that person **for the purpose of working any
+  position in the subtree of the scope**: the scope and every position
+  under it by the chart's live `unfold` edges (a position an amendment or a
+  retirement takes out leaves the subtree with the edges that placed it),
+  while the person holds the scope. `positions` answers the subtree and a
+  role is held when its position is in it, so every existing gate works
+  unchanged: a delegate scoped to `position:lead` holds `position` and
+  `lead_dev`, not `owner` (unless the board is in its subtree) and nothing
+  outside; a claim (`Commands::claim`), a renewal or a friction filed for a
+  position in the subtree is admitted (the admission's seat check reads the
+  principal's positions first, then the person's own holds) and one outside
+  it is refused `<person> does not hold <position>`; the receipt says
+  `principal_mode: key`, the person, and the subtree, and so does every row
+  the command writes (`attempt.claimed` and its kin), so a lease a key took
+  is renewed and settled under a key. The practice-review authority file's
+  grants (`mode`, `name`) match a key nowhere: a delegate claims, renews,
+  files friction and hands outcomes back as its person, and proposes no
+  practice and gives no verdict under that file. A key whose person no
+  longer holds its scope, or retired, works and reads nothing (403 on a
+  read; its commands hold no role), and the key stays listed until revoked.
+  `node` and `service` are the RFC's next phases: the store and the
+  principal shape take them, `hale dna key new` refuses them by name, and
+  the head names nobody for a row of a role it does not serve. On the head,
+  a token under the prefix goes to the key source and nothing else, every
+  other token to the mode's source (`KeyedBearer`: `OidcBearer` under OIDC,
+  `LaunchBearer` in a fixture's trusted-local session), on the commands
+  port, the MCP transport and the reads alike: `/capabilities` under a key
+  answers the key's person (`principal.mode` `key`), with no bearer a head
+  under OIDC reads nothing, and a token with the prefix that no row matches
+  is 401 with the reason naming `key`. A leg takes its key by **vault slot
+  name**, `hale dna work … --key-slot <slot>` or `HALE_DNA_KEY_SLOT=<slot>`
+  (a `std::secret` vault entry, the key's exact bytes with no line break),
+  never the key on argv or in the environment; the slot is read on the one
+  line that writes each request's head. With a key the leg presents it on
+  its reads and sends every command as one line of the face's wire to the
+  head's relay (`POST …/applications/<id>/commands`, `{"call":
+  "AttemptClaim", "payload": {…}}`) under the key, which the head relays to
+  its exposure (a caller's own bearer is not asked the CSRF guard a cookie
+  session needs); the socket path a leg beside its head uses is unchanged.
+  The project head admits a key on the project's API routes when a `dna.key`
+  row of the attached record matches it, forwarding it as the bearer for the
+  child to resolve again (401 otherwise, naming `key`); on its own routes a
+  bearer is still refused, and a person still signs in through OIDC in a
+  browser. A sign-in's state is used once, expires in ten minutes, and is bound to
   the browser that started it by an `HttpOnly; SameSite=Lax` `dna_signin`
   cookie: a callback carrying the state from any other browser is refused
   and leaves the sign-in for the browser that started it (so a callback
@@ -1806,6 +1875,7 @@ record's.
 | `body.provisioned` | record | a machine made able to run it |
 | `body.credential_missing` / `body.credential_present` | ledger | whether the model's key is in the vault where the body runs |
 | `secret.rotated` | record | a credential set or rotated — the name and the place, never the value (a family's member: `<name>--<label>`) |
+| `key.issued` / `key.revoked` | record | a key the head issues (RFC #2411) minted or revoked, entity its name: `name`, `role`, `principal`, `scope`, `by` — never the key or its digest, which is a `dna.key` row of the record's local config (**The principal source**) |
 | `secret.removed` | record | a family's member taken out of the vault (`<name>--<label>`), never its value |
 | `schedule.requested` / `schedule.answered` | ledger | a schedule asked of the organization (`hale dna schedule declare`), relayed by the host; its answer under the request's id: `declared`, `why` |
 | `schedule.declared` / `schedule.refused` | ledger | a schedule a ratified practice or a request declares (`every_ms`, `cron`, `definition`, `args`, `convener`, `from`); or one that would not be declared (`why`, and `hole` for a convener nobody holds), or an occurrence whose admission was refused (`occurrence`, `why`) |
@@ -4187,6 +4257,15 @@ organization's (`[claims] no_base = true`; each adopts its own law).
   implementation, not by `if`. Nothing in the host spells `ssh`,
   `systemctl`, `journalctl` or `docker compose` outside that one
   implementation.
+- **Keys.** `hale dna key new --role delegate --position <p> --name <n>
+  [--as <who>]` mints a key the head issues to a process (RFC #2411; **The
+  principal source**): printed once, alone on stdout, its SHA-256 a
+  `dna.key` row of the record's local config, `key.issued <n>` in the
+  record. The minter must hold the position. `hale dna key list` prints
+  name, role, principal, scope and created (never a digest); `hale dna key
+  revoke <n>` drops the row and records `key.revoked <n>`, in force at the
+  head's next request. `--role node|service` is refused by name until
+  those phases are built.
 - **Secrets.** `hale dna secret set <NAME> [--body <user@host>]`
   reads the value from stdin — never argv (a `NAME=value` argument is
   refused), never the record — and fills that name's slot of the vault

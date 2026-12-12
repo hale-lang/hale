@@ -592,6 +592,18 @@ fn main() {
             host::flag(a, "--convener"),
             memory,
         );
+    } else if verb == "key" {
+        // RFC #2411: a key the head issues, minted, listed and revoked by name
+        ans = host::key_verb(
+            root,
+            host::word(a, 0),
+            host::word(a, 1),
+            host::flag(a, "--role"),
+            host::flag(a, "--position"),
+            host::flag(a, "--name"),
+            host::flag(a, "--as"),
+            memory,
+        );
     } else if verb == "secret" {
         ans = host::secret_verb(
             root,

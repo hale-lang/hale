@@ -36,7 +36,7 @@
 import ".." as dna;
 
 // The flags with a value; every other `--flag` stands alone.
-const VALUED: String = " --api --as --kind --capabilities --classes --orgs --ttl --attempt --work --worker --token --disposition --result --result-file --narrative --evidence-file --receipt-file --receipt-class --render --request-id --wait --why --text --hat-digest --hat-head --hat-watermark --prompt-digest --renderer --renewal --effect --performer --parallel --only --idle-ms --socket --name --args ";
+const VALUED: String = " --api --as --kind --capabilities --classes --orgs --ttl --attempt --work --worker --token --disposition --result --result-file --narrative --evidence-file --receipt-file --receipt-class --render --request-id --wait --why --text --hat-digest --hat-head --hat-watermark --prompt-digest --renderer --renewal --effect --performer --parallel --only --idle-ms --socket --name --args --key-slot ";
 
 type Args {
     verb: String = "";
@@ -281,7 +281,7 @@ locus Leg {
     fn usage(why: String) -> Int {
         eprintln("hale dna work: ", why);
         eprintln(
-            "usage: hale dna work next|brief|login|renew|allowance|submit|settle|release|friction|hand|run|loop [--api <origin>] [--as position:<name>] …",
+            "usage: hale dna work next|brief|login|renew|allowance|submit|settle|release|friction|hand|run|loop [--api <origin>] [--as position:<name>] [--key-slot <slot>] …",
         );
         return 2;
     }
@@ -1273,6 +1273,7 @@ locus Leg {
         if len(flag(self.a, "--socket")) > 0 {
             common = common + "\n--socket\n" + flag(self.a, "--socket");
         }
+        if self.head.keyed() { common = common + "\n--key-slot\n" + self.head.key_slot; }
         let passed = " --performer --capabilities --classes --orgs --ttl ";
         let mut k = 0;
         while k < dna::word_count(passed) {
@@ -1502,6 +1503,19 @@ locus Leg {
                 "http://127.0.0.1:8793"
             },
         );
+        // RFC #2411: the key a harness works under, by its vault slot's name
+        // (never the key itself on argv or in the environment)
+        self.head.key_slot = flag_or(
+            self.a,
+            "--key-slot",
+            if std::env::var_exists("HALE_DNA_KEY_SLOT") {
+                std::env::var("HALE_DNA_KEY_SLOT")
+            } else {
+                ""
+            },
+        );
+        let bad_key = self.head.key_refusal();
+        if len(bad_key) > 0 { return self.fail(verb, bad_key); }
         if !self.head.attach() { return self.fail(verb, self.head.error); }
         if verb == "loop" { return self.worker_loop(); }
         if verb == "next" { return self.next(); }

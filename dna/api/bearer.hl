@@ -16,7 +16,15 @@
 //     so no row's role is held by it and admission refuses its commands;
 //   - under a fixture's trusted-local session the token is the head's
 //     launch token, and its principal is the head's own account,
-//     `uid:<n>`, which `dna.unix.member` maps like any socket peer.
+//     `uid:<n>`, which `dna.unix.member` maps like any socket peer;
+//   - under either, a token with the prefix `hk1_` is a KEY the head
+//     issued (RFC #2411, dna/core/keys.hl): `KeyBearer` reads the record's
+//     `dna.key` rows for each one presented and names the row's principal
+//     — a delegate's `delegate:<person>@<position>`, which the roles read
+//     as that person for the positions in the scope's subtree — so a
+//     revoke is in force at the next request. `KeyedBearer` puts it in
+//     front of the session's source: a key goes to `KeyBearer` and nothing
+//     else, every other token to the source the head's mode has.
 //
 // A token neither names is nobody: the exposure refuses the request.
 //
@@ -50,6 +58,57 @@ locus OidcBearer {
     fn refused() -> String { return self.auth.bearer_refused; }
 }
 
+// RFC #2411: who a key is, by the record's `dna.key` rows, read for each
+// key presented (a git config read; a leg makes a handful of calls a
+// task, and a revoke must be in force at the next request). A token that
+// is no key names nobody here — `KeyedBearer` never asks for one — and a
+// row of a role this head does not serve yet (`node`, `service`) names
+// nobody too, saying so.
+locus KeyBearer {
+    params {
+        root: String = "."; // the record whose rows the keys are
+        why: String = ""; // why the last token named nobody
+    }
+    fn principal(token: String) -> std::api::Principal {
+        if !dna::is_key(token) {
+            self.why = "key: not a key (a key starts with `hk1_`)";
+            return std::api::Principal { mode: "bearer", name: "" };
+        }
+        let row = dna::key_resolve(dna::record_key_rows(self.root), token);
+        if !row.present {
+            self.why = "key: no key of this record matches: revoked, or never issued here (`hale dna key list`)";
+            return std::api::Principal { mode: "bearer", name: "" };
+        }
+        if row.role != dna::KEY_ROLE_DELEGATE {
+            // (a literal: this runs per request, and a built string would stay)
+            self.why = "key: the key's role is not one this head serves (delegate is the one role built; `hale dna key list` names each key's role)";
+            return std::api::Principal { mode: "bearer", name: "" };
+        }
+        return std::api::Principal { mode: "bearer", name: dna::key_principal_name(row) };
+    }
+    fn refused() -> String { return self.why; }
+}
+
+// The head's bearer source under either mode: a key (`hk1_…`) is
+// `KeyBearer`'s and nothing else's; any other token is the session
+// source's (`OidcBearer` under OIDC, `LaunchBearer` in a fixture's
+// trusted-local session).
+locus KeyedBearer {
+    params {
+        keys: KeyBearer = KeyBearer { };
+        inner: std::api::BearerSource = std::api::NoBearer { };
+        last_key: Bool = false;
+    }
+    fn principal(token: String) -> std::api::Principal {
+        self.last_key = dna::is_key(token);
+        if self.last_key { return self.keys.principal(token); }
+        return self.inner.principal(token);
+    }
+    fn refused() -> String {
+        return if self.last_key { self.keys.refused() } else { self.inner.refused() };
+    }
+}
+
 locus LaunchBearer {
     params { token: String = ""; }
     fn principal(token: String) -> std::api::Principal {
@@ -60,6 +119,15 @@ locus LaunchBearer {
         return std::api::Principal { mode: "bearer", name: "uid:" + to_string(uid), uid: uid };
     }
     fn refused() -> String { return "not this head's launch token"; }
+}
+
+// Why a key's principal reads nothing: its person no longer holds the
+// position the key is scoped to, or retired (RFC #2411). The key itself
+// still exists; `hale dna key revoke` takes it out.
+fn key_unseated(p: std::api::Principal) -> String {
+    return "the key is `" + dna::delegate_person(p.name) + "`'s, scoped to `"
+        + dna::delegate_scope(p.name)
+        + "`, and the record no longer seats them there (or they retired): the key reads and works nothing until they hold it again (`hale dna key revoke` retires the key)";
 }
 
 // The port the head's api binding serves its HTTP transport on, when the

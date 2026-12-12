@@ -165,6 +165,7 @@ locus KnowledgeAdmission {
             application_id: context.source.identity,
             principal_mode: context.principal_mode,
             principal_name: context.principal_name,
+            principal_positions: context.principal_positions,
         };
         if !self.codec.valid(native, c) { return self.refused("invalid_command"); }
         if !self.provider.supported() { return self.refused("commands_unsupported"); }

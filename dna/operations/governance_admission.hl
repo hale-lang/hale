@@ -653,9 +653,19 @@ locus GovernanceCommands {
     // holds are read whole from `rj`, again only when its revision moved,
     // by a reader that lives for one command's attempts and is emptied in
     // place when the revision moves.
-    fn seat_refusal(rj: dna::RoutedJournal, person: String, holder: String) -> String {
+    // RFC #2411: `within` is what the roles source said the principal may
+    // work as (`principal_positions`): for a delegate key, its scope's
+    // subtree, which its person need not hold seat by seat; for a person,
+    // the positions they hold, which the holds below admit anyway.
+    fn seat_refusal(
+        rj: dna::RoutedJournal,
+        person: String,
+        holder: String,
+        within: String
+    ) -> String {
         // the trust is the record's config, not a row: asked each time
         if dna::record_trust_local(self.record.location()) { return ""; }
+        if dna::word_in(holder_base(holder), within) { return ""; }
         if rj.revision() != self.seats_at {
             self.seats.reset(self.record.location());
             let mut i = 0;
@@ -1767,7 +1777,12 @@ locus GovernanceCommands {
                         );
                     }
                     // GH #1162: a position's friction is filed by one who holds it
-                    let unseated = self.seat_refusal(rj, context.principal_name, command.performer);
+                    let unseated = self.seat_refusal(
+                        rj,
+                        context.principal_name,
+                        command.performer,
+                        context.principal_positions,
+                    );
                     if len(unseated) > 0 {
                         return self.refusal(s, attempts.refused(context, command, unseated));
                     }
@@ -1834,7 +1849,12 @@ locus GovernanceCommands {
                     // GH #1162: the lease's position is one the principal's person
                     // holds — by the graph's `holds` edges, or every position under
                     // a record that declares `dna.trust = local`
-                    let unseated = self.seat_refusal(rj, context.principal_name, command.performer);
+                    let unseated = self.seat_refusal(
+                        rj,
+                        context.principal_name,
+                        command.performer,
+                        context.principal_positions,
+                    );
                     if len(unseated) > 0 {
                         return self.refusal(s, attempts.refused(context, command, unseated));
                     }
@@ -2238,7 +2258,12 @@ locus GovernanceCommands {
                     // its position; one whose seat was retired lapses (a release
                     // stays open to give it back)
                     let unseated = if command.operation == "dna.attempt.renew" {
-                        self.seat_refusal(rj, context.principal_name, command.holder)
+                        self.seat_refusal(
+                            rj,
+                            context.principal_name,
+                            command.holder,
+                            context.principal_positions,
+                        )
                     } else {
                         ""
                     };

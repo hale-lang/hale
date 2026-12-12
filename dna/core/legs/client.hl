@@ -13,6 +13,15 @@
 // is the peer's credentials, mapped to a person by the record
 // (`dna.unix.member`), and a verb outside what that person holds is not
 // in the description the socket gives it (a call to it is `unauthorized`).
+// With a KEY (RFC #2411: `--key-slot <slot>` or `HALE_DNA_KEY_SLOT`, the
+// vault entry holding a key the head issued; never the key on argv or in
+// the environment) the leg presents it as `Authorization: Bearer` on its
+// reads and on every command, which then goes to the head's relay route
+// (`POST …/applications/<id>/commands`, the face's wire) under the key:
+// the head names the key's principal — a delegate's person, for the
+// positions in the key's subtree — and holds each call to its row. A
+// habitat's head is reached that way from any machine; the socket path
+// is unchanged for a leg beside its head.
 // The commands are the generated client of `HeadCommands` (`head_commands/`,
 // `hale api client --lang hale`, held current by scripts/api-clients.sh): a
 // typed request per member, the five outcomes as an enum, the surface's digest
@@ -142,6 +151,7 @@ locus Head {
     params {
         api: String = "http://127.0.0.1:8793"; // the API's origin: the reads
         socket: String = ""; // the head's api socket: the commands (--socket, HALE_DNA_SOCKET, or as /capabilities names it)
+        key_slot: String = ""; // RFC #2411: the vault entry holding the head-issued key the leg presents; "" = none
         application: String = "";
         record_head: String = "";
         record_revision: String = "";
@@ -209,10 +219,89 @@ locus Head {
         let safe = std::str::starts_with(self.api, "https://")
             || std::str::starts_with(self.api, "http://127.0.0.1:")
             || std::str::starts_with(self.api, "http://localhost:");
+        if safe && self.keyed() { return self.reply(self.keyed_request("GET", path, "")); }
         let token = if safe { std::env::var("HALE_DNA_ID_TOKEN") } else { "" };
         let headers = "Accept: application/json"
             + (if len(token) > 0 { "\r\nAuthorization: Bearer " + token } else { "" });
         let r = self.http("GET", self.api + path, headers, "") or self.transport_failed(err);
+        return self.reply(r);
+    }
+    // Whether the leg works under a key (RFC #2411).
+    fn keyed() -> Bool { return len(self.key_slot) > 0; }
+    // Why the key slot cannot be used, "" when it can: the vault holds no
+    // value under that name. (A value that is no key, or one with a line
+    // break in it, is refused where it is sent: the transport refuses a
+    // header holding a line break before anything leaves, and the head
+    // refuses a bearer that is no key of its record, naming `key`.)
+    fn key_refusal() -> String {
+        if !self.keyed() { return ""; }
+        if !std::secret::Credential { vault: self.key_slot }.ready() {
+            return "the vault slot `" + self.key_slot
+                + "` holds no key: `hale dna key new` prints one, once; store it in that slot of the vault (`HALE_VAULT_DIR`, else the toolchain's vault directory), mode 600, with no line break (`printf '%s'`)";
+        }
+        return "";
+    }
+    // One request under the key: the key leaves the vault on the line that
+    // writes the request's head and nowhere else (spec/semantics.md
+    // § "@sealed"). A reply with status 0 is the transport's failure, its
+    // kind and detail in the body.
+    @effects(is: { secret_use })
+    fn keyed_request(method: String, path: String, body: String) -> std::http::ClientResponse {
+        let u = std::http::parse_url(self.api + path) or {
+            return std::http::ClientResponse {
+                status: 0,
+                body: std::bytes::from_string("not a URL: " + self.api + path),
+            };
+        };
+        return std::http::request(
+            std::http::ClientRequest {
+                method: method,
+                url: u,
+                headers: "Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: Bearer "
+                    + std::secret::Credential { vault: self.key_slot }.reveal_text(),
+                body: std::bytes::from_string(body),
+                ca_file: dna::habitat_ca_for(self.api),
+            },
+        ) or std::http::ClientResponse {
+            status: 0,
+            body: std::bytes::from_string(err.kind + " " + err.detail),
+        };
+    }
+    // RFC #2411: a command under a key goes to the head's relay route,
+    // `POST <api>/api/hale/v1/applications/<id>/commands`, as one line of
+    // the face's wire (`{"call": <name>, "payload": {…}}`) under the key as
+    // the bearer. The head relays it to its exposure, which names the key's
+    // principal and holds the call to its row; the answer is the exposure's
+    // byte for byte, read here as a socket's would be.
+    fn relay(call: String, payload: String) -> Reply {
+        let line = "{\"call\":" + hc::api_str(call) + ",\"payload\":" + payload + "}";
+        let r = self.keyed_request("POST", self.prefix() + "/commands", line);
+        let text = std::str::from_bytes(r.body);
+        if r.status == 0 {
+            return Reply {
+                status: 0,
+                error: "the head at " + self.api + " cannot be reached: " + text,
+            };
+        }
+        if r.status == 200 {
+            let value = hc::CommandReply::api_decode(text) or {
+                return Reply {
+                    status: 200,
+                    error: "the head's answer did not decode: " + err.kind + ": " + err.field,
+                };
+            };
+            return command_reply(value);
+        }
+        let refusal = std::json::find_field_raw(text, "refusal");
+        if len(refusal) > 0 {
+            return refusal_reply(
+                hc::ApiRefusal {
+                    kind: std::json::find_string_field(refusal, "kind"),
+                    reason: std::json::find_string_field(refusal, "reason"),
+                },
+            );
+        }
+        if r.status >= 500 { return server_reply(); }
         return self.reply(r);
     }
     fn prefix() -> String { return "/api/hale/v1/applications/" + self.application; }
@@ -255,6 +344,26 @@ locus Head {
                 "socket",
             );
         }
+        if self.keyed() {
+            // the relay serves the description the key's principal is
+            // admitted to, by the face's names (`AttemptClaim`)
+            let described = self.relay_describe();
+            if std::str::contains(described, "\"name\":\"AttemptClaim\"") {
+                self.claim_member = CLAIM_MEMBER;
+            }
+            if std::str::contains(described, "\"name\":\"AttemptAllowance\"") {
+                self.allowance_member = ALLOWANCE_MEMBER;
+            }
+            if len(self.claim_member) == 0 {
+                // what the relay said, on stderr: the verb's stdout is its answer
+                eprintln("hale dna work: the head's relay answered: ", described);
+                self.error = "the head lists no `" + CLAIM_MEMBER + "` for " + self.principal_name
+                    + ": the key's person holds no position the record knows, or the head serves no commands (its answer is on stderr)";
+                return false;
+            }
+            self.attached = true;
+            return true;
+        }
         if len(self.socket) == 0 {
             self.error = "the head at " + self.api
                 + " names no socket for its commands (an older head: `hale dna upgrade` the toolchain that serves it)";
@@ -275,6 +384,45 @@ locus Head {
         }
         self.attached = true;
         return true;
+    }
+    // The description the relay serves the key's principal: `{"commands":
+    // [{"name": …}]}` by the face's names; "" when it refuses.
+    fn relay_describe() -> String {
+        let r = self.keyed_request("POST", self.prefix() + "/commands", "{\"describe\":true}");
+        if r.status != 200 {
+            return "HTTP " + to_string(r.status) + " " + std::str::from_bytes(r.body);
+        }
+        return std::str::from_bytes(r.body);
+    }
+    // One call of each member: on the socket as its peer, or, under a key,
+    // through the head's relay as the key's principal.
+    fn claim_call(req: hc::Claim) -> Reply {
+        if self.keyed() { return self.relay("AttemptClaim", hc::Claim::api_encode(req)); }
+        return claim_reply(self.socket, hc::commands_claim(self.socket, "", req));
+    }
+    fn renew_call(req: hc::Renewal) -> Reply {
+        if self.keyed() { return self.relay("AttemptRenew", hc::Renewal::api_encode(req)); }
+        return renew_reply(self.socket, hc::commands_renew(self.socket, "", req));
+    }
+    fn release_call(req: hc::Release) -> Reply {
+        if self.keyed() { return self.relay("AttemptRelease", hc::Release::api_encode(req)); }
+        return release_reply(self.socket, hc::commands_release_attempt(self.socket, "", req));
+    }
+    fn outcome_call(req: hc::Outcome) -> Reply {
+        if self.keyed() { return self.relay("AttemptOutcome", hc::Outcome::api_encode(req)); }
+        return outcome_reply(self.socket, hc::commands_outcome(self.socket, "", req));
+    }
+    fn allowance_call(req: hc::Allowance) -> Reply {
+        if self.keyed() { return self.relay("AttemptAllowance", hc::Allowance::api_encode(req)); }
+        return allowance_reply(self.socket, hc::commands_ask_allowance(self.socket, "", req));
+    }
+    fn friction_call(req: hc::Friction) -> Reply {
+        if self.keyed() { return self.relay("FrictionFile", hc::Friction::api_encode(req)); }
+        return friction_reply(self.socket, hc::commands_file_friction(self.socket, "", req));
+    }
+    fn lookup_call(req: hc::Lookup) -> Reply {
+        if self.keyed() { return self.relay("CommandLookup", hc::Lookup::api_encode(req)); }
+        return lookup_reply(self.socket, hc::commands_lookup(self.socket, "", req));
     }
     // The commands, each one call on its member of the generated client, the
     // receipt as the verbs read it. A head that read its record while another
@@ -308,10 +456,10 @@ locus Head {
             organizations: organizations,
             ttl: ttl,
         };
-        let mut r = claim_reply(self.socket, hc::commands_claim(self.socket, "", req));
+        let mut r = self.claim_call(req);
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);
-            r = claim_reply(self.socket, hc::commands_claim(self.socket, "", req));
+            r = self.claim_call(req);
         }
         return r;
     }
@@ -330,10 +478,10 @@ locus Head {
             token: token,
             ttl: ttl,
         };
-        let mut r = renew_reply(self.socket, hc::commands_renew(self.socket, "", req));
+        let mut r = self.renew_call(req);
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);
-            r = renew_reply(self.socket, hc::commands_renew(self.socket, "", req));
+            r = self.renew_call(req);
         }
         return r;
     }
@@ -352,10 +500,10 @@ locus Head {
             token: token,
             why: why,
         };
-        let mut r = release_reply(self.socket, hc::commands_release_attempt(self.socket, "", req));
+        let mut r = self.release_call(req);
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);
-            r = release_reply(self.socket, hc::commands_release_attempt(self.socket, "", req));
+            r = self.release_call(req);
         }
         return r;
     }
@@ -400,10 +548,10 @@ locus Head {
             prompt_digest: if worn { prompt_digest } else { "" },
             renderer: if worn { renderer } else { "" },
         };
-        let mut r = outcome_reply(self.socket, hc::commands_outcome(self.socket, "", req));
+        let mut r = self.outcome_call(req);
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);
-            r = outcome_reply(self.socket, hc::commands_outcome(self.socket, "", req));
+            r = self.outcome_call(req);
         }
         return r;
     }
@@ -418,10 +566,10 @@ locus Head {
             holder: holder,
             token: token,
         };
-        let mut r = allowance_reply(self.socket, hc::commands_ask_allowance(self.socket, "", req));
+        let mut r = self.allowance_call(req);
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);
-            r = allowance_reply(self.socket, hc::commands_ask_allowance(self.socket, "", req));
+            r = self.allowance_call(req);
         }
         return r;
     }
@@ -434,10 +582,10 @@ locus Head {
             attempt_id: attempt_id,
             text: text,
         };
-        let mut r = friction_reply(self.socket, hc::commands_file_friction(self.socket, "", req));
+        let mut r = self.friction_call(req);
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);
-            r = friction_reply(self.socket, hc::commands_file_friction(self.socket, "", req));
+            r = self.friction_call(req);
         }
         return r;
     }
@@ -445,10 +593,10 @@ locus Head {
     fn lookup(request_id: String) -> Reply {
         let until = std::time::monotonic_ns() + HEAD_MOVED_NS;
         let req = hc::Lookup { request_id: request_id };
-        let mut r = lookup_reply(self.socket, hc::commands_lookup(self.socket, "", req));
+        let mut r = self.lookup_call(req);
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);
-            r = lookup_reply(self.socket, hc::commands_lookup(self.socket, "", req));
+            r = self.lookup_call(req);
         }
         return r;
     }

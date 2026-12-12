@@ -117,9 +117,14 @@ fn head_up(
             roles: dna::RecordRoles { root: root },
             served: api::served_socket(socket),
             http_port: api::commands_port(),
-            bearer: api::OidcBearer {
-                auth: api::oidc_ui(record, port, "hale dna practice-review api"),
-                token: token,
+            // RFC #2411: a key the head issued goes to `KeyBearer`, every
+            // other token to the mode's source
+            bearer: api::KeyedBearer {
+                keys: api::KeyBearer { root: root },
+                inner: api::OidcBearer {
+                    auth: api::oidc_ui(record, port, "hale dna practice-review api"),
+                    token: token,
+                },
             },
             commands: api::Commands {
                 admission: api::CommandAdmission {
@@ -177,7 +182,10 @@ fn head_up(
         roles: dna::RecordRoles { root: root },
         served: api::served_socket(socket),
         http_port: api::commands_port(),
-        bearer: api::LaunchBearer { token: token },
+        bearer: api::KeyedBearer {
+            keys: api::KeyBearer { root: root },
+            inner: api::LaunchBearer { token: token },
+        },
         commands: api::Commands {
             admission: api::CommandAdmission {
                 root: root,

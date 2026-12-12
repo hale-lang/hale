@@ -1,0 +1,645 @@
+// dna/tests/keys_test.hl — head-issued keys and the delegate role (RFC
+// #2411, phases 1–2).
+//
+// First the key store as pure functions: a row's text and its parse, a
+// key's shape and its digest, the principal a key names and what the roles
+// read back from it. Then the head, under OIDC (the stub provider serves in
+// this process, as oidc_head_test's does), over a record whose chart seats
+// alice at `position:lead` with `position:lead/dev` under it and
+// `position:other` beside it. alice mints a delegate key scoped to `lead`
+// (`hale dna key new`); bob, who holds nothing, cannot; the key is printed
+// once and `key list` never shows its digest. A leg with the key in a vault
+// slot (`--key-slot`, never the key itself) reads `/capabilities` as alice,
+// claims an attempt for the child position through the head's relay, hands
+// its outcome back under the lease, and is refused a position outside the
+// subtree. A key with the prefix and nothing behind it is refused naming
+// `key`; with no bearer the head reads nothing. `key revoke` makes the next
+// request 401, and the record carries `key.issued` and `key.revoked`.
+
+import "../core" as dna;
+import "../operations" as ops;
+import "../api" as api;
+import "../oidc" as oidc;
+
+fn toolchain() -> String {
+    if std::env::var_exists("HALE_BIN") { return std::env::var("HALE_BIN"); }
+    return "hale";
+}
+
+fn source() -> String {
+    let given = if std::env::var_exists("HALE_DNA_SOURCE") {
+        std::env::var("HALE_DNA_SOURCE")
+    } else {
+        "."
+    };
+    return dna::trim_nl(dna::run_tool("sh\n-c\ncd \"$1\" && pwd\nsh\n" + given).stdout);
+}
+
+fn head_binary() -> String {
+    if std::env::var_exists("HALE_NATIVE_HEAD_API")
+        && std::io::fs::file_exists(std::env::var("HALE_NATIVE_HEAD_API"))
+    {
+        return std::env::var("HALE_NATIVE_HEAD_API");
+    }
+    let seed = source() + "/dna/api/practice_review";
+    // built OUT of the tree (`-o`): nothing is written beside the sources
+    let out = dna::scratch_root("head") + "/practice_review";
+    let built = dna::run_tool(toolchain() + "\nbuild\n" + seed + "\n-o\n" + out);
+    std::test::assert_eq_int(
+        built.code,
+        0,
+        "the head builds (HALE_DNA_SOURCE names the repository): " + built.stderr,
+    );
+    return out;
+}
+
+// A command run in `dir` with the environment every fixture command has, and
+// `HALE_DNA_ID_TOKEN` never set: a leg here authenticates by its key alone.
+fn in_dir(dir: String, argv: String) -> dna::RunResult {
+    return dna::run_tool(
+        "sh\n-c\ncd \"$1\" && shift && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null && unset HALE_DNA_ID_TOKEN && exec \"$@\"\nsh\n"
+            + dir + "\n" + argv,
+    );
+}
+
+// One read of the head's HTTP under `bearer` ("" sends none): the status
+// line last, the body before it.
+fn get(url: String, bearer: String) -> dna::RunResult {
+    let auth = if len(bearer) > 0 { "-H\nAuthorization: Bearer " + bearer + "\n" } else { "" };
+    return dna::run_tool("curl\n-s\n-w\n\\n%{http_code}\n" + auth + url);
+}
+fn last_of(s: String, c: String) -> Int {
+    let mut i = len(s) - 1;
+    while i >= 0 { if s[i..(i + 1)] == c { return i; } i = i - 1; }
+    return -1;
+}
+fn status_of(r: dna::RunResult) -> String {
+    let t = dna::trim_nl(r.stdout);
+    let nl = last_of(t, "\n");
+    return if nl < 0 { t } else { t[(nl + 1)..len(t)] };
+}
+fn body_of(r: dna::RunResult) -> String {
+    let t = dna::trim_nl(r.stdout);
+    let nl = last_of(t, "\n");
+    return if nl < 0 { "" } else { t[0..nl] };
+}
+
+const FIXED_WORK: String = "// a deterministic performer for the fixture\nimport \"vendor/dna/legs\" as legs;\nfn performers() -> legs::PerformerCatalog {\n    return legs::PerformerCatalog { person: legs::Person { effect: \"idempotent\" }, deterministic: legs::FixedAnswer { kinds: \"agent software\", effect: \"effect_free\", result: \"assessment: fixed\", narrative: \"a program answered\" }, model: legs::NoModel { } };\n}\nfn hands() -> legs::Hands { return legs::Hands { }; }\n";
+
+// ---- the key store, as pure functions
+fn unit() {
+    let row = dna::key_row_parse("harness=delegate=alice=position:lead=ab12=1700000000");
+    std::test::assert(
+        row.present
+            && row.name == "harness"
+            && row.role == "delegate"
+            && row.principal == "alice"
+            && row.scope == "position:lead"
+            && row.digest == "ab12"
+            && row.created == 1700000000,
+        "a six-field row parses",
+    );
+    std::test::assert_eq_str(
+        dna::key_row_text(row),
+        "harness=delegate=alice=position:lead=ab12=1700000000",
+        "and prints back as itself",
+    );
+    let five = dna::key_row_parse("h=delegate=alice=position:lead=ab12");
+    std::test::assert(five.present && five.created == 0, "a five-field row parses, created 0");
+    std::test::assert(!dna::key_row_parse("h=delegate=alice").present, "too few fields is no row");
+    std::test::assert(!dna::key_row_parse("=delegate=alice=position:lead=ab12").present, "no name");
+    std::test::assert(!dna::key_row_parse("").present, "nothing is no row");
+    let rows = "a=delegate=alice=position:lead=d1=1\nb=delegate=bob=position:other=d2=2\n";
+    std::test::assert_eq_str(dna::key_named(rows, "b").principal, "bob", "a row by its name");
+    std::test::assert(!dna::key_named(rows, "c").present, "none by another name");
+    // a key's shape, and its digest
+    let k = dna::key_mint();
+    std::test::assert(
+        dna::is_key(k) && len(k) == len(dna::KEY_PREFIX) + 43,
+        "a key is the prefix and 32 bytes base64url, unpadded: " + k,
+    );
+    std::test::assert(dna::key_mint() != k, "two keys differ");
+    std::test::assert_eq_int(len(dna::key_digest(k)), 64, "the digest is sha256 hex");
+    std::test::assert_eq_str(
+        dna::key_digest("hk1_x"),
+        std::hex::encode(std::crypto::sha256(std::bytes::from_string("hk1_x"))),
+        "over the key's bytes, prefix included",
+    );
+    let minted = dna::KeyRow {
+        present: true,
+        name: "m",
+        role: "delegate",
+        principal: "alice",
+        scope: "position:lead",
+        digest: dna::key_digest(k),
+    };
+    let found = dna::key_resolve(rows + dna::key_row_text(minted) + "\n", k);
+    std::test::assert(found.present && found.name == "m", "a presented key resolves to its row");
+    std::test::assert(!dna::key_resolve(rows, k).present, "none when no row has its digest");
+    std::test::assert(!dna::key_resolve(rows, "not-a-key").present, "a token with no prefix");
+    std::test::assert(!dna::is_key("hk1_") && !dna::is_key(""), "the prefix alone is no key");
+    // a key's name
+    std::test::assert(
+        dna::key_name_ok("harness-1.a_b") && !dna::key_name_ok("") && !dna::key_name_ok("a=b")
+            && !dna::key_name_ok("a b"),
+        "a name is letters, digits, `.`, `_`, `-`",
+    );
+    // the principal a key names, and what the roles read back
+    let name = dna::key_principal_name(minted);
+    std::test::assert_eq_str(name, "delegate:alice@position:lead", "the principal's name");
+    std::test::assert(dna::delegate_principal(name), "is a delegate's");
+    std::test::assert_eq_str(dna::delegate_person(name), "alice", "its person");
+    std::test::assert_eq_str(dna::delegate_scope(name), "position:lead", "its scope");
+    std::test::assert(
+        !dna::delegate_principal("oidc:alice-sub") && !dna::delegate_principal("uid:1000")
+            && !dna::delegate_principal("delegate:alice"),
+        "no other principal is one",
+    );
+}
+
+main locus App {
+    params {
+        issuer: String = "";
+        repo: String = "";
+        api: String = "";
+        head: std::process::Child = std::process::Child { };
+        server: std::http::Server = std::http::Server { port: 1, handler: oidc::StubIssuer { } };
+        journal: dna::RoutedJournal = dna::RoutedJournal { };
+        core: dna::Dna = dna::Dna {
+            verification: dna::HaleVerification {
+                receipts: dna::FileReceipts { dir: dna::scratch_root("keys-placeholder") },
+            },
+        };
+        asks: Int = 0;
+    }
+    placement { server: cooperative(pool = io); }
+    dissolve() { if self.head.pid > 0 { std::process::kill(self.head) or discard; } }
+    fn head_up(announced: String) -> Bool {
+        let probe = dna::run_tool(
+            "curl\n-s\n-o\n/dev/null\n-w\n%{http_code}\n" + self.api + "/api/hale/v1/applications",
+        );
+        if probe.code == 0
+            && dna::trim_nl(probe.stdout) != "000"
+            && std::str::contains(
+                std::io::fs::read_file(self.repo + "/.hale/head.log") or "",
+                announced,
+            )
+        {
+            return true;
+        }
+        let state = std::process::try_wait(self.head) or - 1;
+        std::test::assert_eq_int(
+            state,
+                -2,
+            "the head exited before listening: "
+                + (std::io::fs::read_file(self.repo + "/.hale/head.log") or ""),
+        );
+        return false;
+    }
+    fn has_row(kind: String, entity: String) -> Bool {
+        let moved = self.journal.refresh();
+        let mut i = 0;
+        while i < self.journal.revision() {
+            let e = self.journal.read(i);
+            if e.kind == kind && e.entity == entity { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    fn row_body(kind: String, entity: String) -> String {
+        let moved = self.journal.refresh();
+        let mut out = "";
+        let mut i = 0;
+        while i < self.journal.revision() {
+            let e = self.journal.read(i);
+            if e.kind == kind && e.entity == entity { out = e.body; }
+            i = i + 1;
+        }
+        return out;
+    }
+    fn wait_row(kind: String, entity: String, what: String) {
+        let mut tries = 0;
+        while tries < 400 * dna::wait_scale() && !self.has_row(kind, entity) {
+            std::time::sleep(25ms);
+            tries = tries + 1;
+        }
+        std::test::assert(
+            self.has_row(kind, entity),
+            what + ": no `" + kind + " " + entity + "` row within the deadline",
+        );
+    }
+    // ---- the owner, in this process: a judgment asked, its attempt admitted
+    // and handed to the leg relay, as legs_test's is
+    fn start_owner() {
+        self.journal = dna::RoutedJournal {
+            record: dna::RecordJournal { repo: self.repo },
+            ledger: dna::MemoryLedger { repo: self.repo, dsn_env: dna::SPINE_DSN_ENV },
+        };
+        self.core = dna::Dna {
+            journal: self.journal,
+            work: dna::WorkSystem {
+                agent: dna::LegRelay { name: "legs" }, agent_reconciler: dna::RelayReplay { },
+                software: dna::LegRelay { name: "legs-software", performer_kind: "software" },
+                software_reconciler: dna::RelayReplay { }
+            },
+            verification: dna::HaleVerification {
+                hale_bin: toolchain(),
+                receipts: dna::MemoryReceipts { repo: self.repo },
+                scratch: self.repo + "/.hale/dna/scratch",
+                repo: self.repo,
+            },
+            claims: dna::MemoryLeases { repo: self.repo },
+            knowledge_client: dna::MemoryKnowledge { repo: self.repo },
+            budget: dna::Budget { policy: dna::BudgetPolicy { window: "none" } },
+            org_id: "keys"
+        };
+        std::test::assert_eq_str(
+            self.core.catalog.define("judge", 1, "record", "one judgment"),
+            "",
+            "judge",
+        );
+        std::test::assert_eq_str(
+            self.core.catalog.leaf(
+                "judge",
+                1,
+                0,
+                "j",
+                dna::WorkRequest {
+                    objective: "assess the storage migration",
+                    requires: "judgment",
+                    output_contract: "Assessment",
+                },
+                2,
+            ),
+            "",
+            "j",
+        );
+    }
+    fn ask() -> String {
+        self.asks = self.asks + 1;
+        let t = self.core.run_workflow(
+            dna::WorkflowAsk {
+                id: "i" + to_string(self.asks),
+                definition: "judge",
+                revision: 1,
+                from: "test",
+            },
+        );
+        let attempt = dna::attempt_id_of(t + "/wf1/s0/j", 0);
+        self.wait_row("attempt.admitted", attempt, "the engine admits the attempt");
+        self.wait_row("effect.relayed", "attempt:" + attempt, "and asks the leg relay for it");
+        return attempt;
+    }
+    // ---- the leg: `hale dna work …` in the project, against the head, with
+    // no ID token in its environment; its exit code checked
+    fn work_rc(args: String, rc: Int) -> String {
+        let r = in_dir(
+            self.repo,
+            "env\nHALE_DNA_API=" + self.api + "\n" + toolchain() + "\ndna\nwork\n" + args,
+        );
+        std::test::assert_eq_int(
+            r.code,
+            rc,
+            "hale dna work " + std::str::replace(args, "\n", " ") + ": " + r.stdout + r.stderr,
+        );
+        return dna::trim_nl(r.stdout);
+    }
+    fn attempt_of(answer: String) -> String { return std::json::find_field_raw(answer, "attempt"); }
+    @bounded_by(fixture)
+    run() {
+        let scratch = dna::scratch_root("keys");
+        let made = dna::run_tool(
+            "sh\n-c\ncd \"$1\" && export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HALE_DNA_DISCOVER=off && exec env HALE_DNA_HABITAT=\"$3\" \"$2\" habitat graft app --no-pack\nsh\n"
+                + scratch + "\n" + toolchain() + "\n" + dna::test_habitat(),
+        );
+        std::test::assert_eq_int(made.code, 0, "hale habitat graft: " + made.stdout + made.stderr);
+        self.repo = scratch + "/app";
+        let repo = self.repo;
+        let u1 = in_dir(repo, "git\nconfig\nuser.name\nalice");
+        let u2 = in_dir(repo, "git\nconfig\nuser.email\nalice@local");
+        std::test::assert_eq_str(
+            dna::memory_fixture(repo),
+            "",
+            "the record is born in memory (GH #1590)",
+        );
+        std::test::assert(
+            std::io::fs::file_exists(repo + "/vendor/dna/legs/verbs.hl"),
+            "the graft vendored the legs seed",
+        );
+        std::io::fs::write_file(repo + "/dna/org/work.hl", FIXED_WORK) or discard;
+        let git = dna::MemoryRecord { repo: repo };
+        let identity = git.identity();
+        // the graph says who holds what: no local trust, alice at lead, bob nowhere
+        let cfg = "sh\n-c\ncd \"$1\" && git config --local --unset-all dna.trust; git config --local dna.principal oidc && git config --local dna.oidc.issuer \"$2\" && git config --local dna.oidc.client dna-local && git config --local --add dna.oidc.member alice-sub=alice && git config --local --add dna.oidc.member bob-sub=bob && git config --local dna.oidc.key \"$3\"\nsh\n"
+            + repo + "\n" + self.issuer + "\n" + oidc::stub_pin();
+        std::test::assert_eq_int(dna::run_tool(cfg).code, 0, "the record's OIDC configuration");
+        let as_alice = dna::RecordJournal { repo: repo, author: "alice" };
+        std::test::assert(
+            as_alice.append(as_alice.revision(), "note.kept", "n-alice", "alice was here").ok,
+            "alice is a person the record knows",
+        );
+        let as_bob = dna::RecordJournal { repo: repo, author: "bob" };
+        std::test::assert(
+            as_bob.append(as_bob.revision(), "note.kept", "n-bob", "bob was here").ok,
+            "and so is bob",
+        );
+        // the chart: lead, lead/dev under it, other beside it; alice holds lead
+        let j = dna::RoutedJournal {
+            record: dna::RecordJournal { repo: repo },
+            ledger: dna::MemoryLedger { repo: repo },
+        };
+        let positions = "lead lead/dev other";
+        let mut k = 0;
+        while k < 3 {
+            let name = dna::nth_word(positions, k);
+            std::test::assert(
+                j.append(
+                    j.revision(),
+                    "graph.node",
+                    ops::graph_node_id("position", name),
+                    ops::graph_node_body("position", name, "The " + name + ".", ""),
+                ).ok,
+                "position:" + name,
+            );
+            k = k + 1;
+        }
+        let under = ops::GraphEdge { kind: "unfold" };
+        under.member("parent", "position:lead");
+        under.member("child", "position:lead/dev");
+        std::test::assert(
+            j.append(j.revision(), "graph.edge", under.id(), under.body()).ok,
+            "lead/dev unfolds from lead",
+        );
+        let seat = ops::GraphEdge { kind: "holds" };
+        seat.member("position", "position:lead");
+        seat.member("holder", "alice");
+        std::test::assert(
+            j.append(j.revision(), "graph.edge", seat.id(), seat.body()).ok,
+            "alice holds position:lead",
+        );
+        std::io::fs::write_file(
+            repo + "/.hale/dna/authority.json",
+            "{\"format\":\"dna.practice-review-authority/1\",\"application_id\":\"" + identity
+                + "\",\"grants\":[{\"mode\":\"oidc\",\"name\":\"alice\",\"authority\":\"board\",\"practice_propose\":false,\"review_verdict\":false,\"recover\":true}]}",
+        ) or discard;
+
+        // ---- minting: alice, who holds lead, mints a delegate key scoped to it
+        let bobs = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nbobs\n--as\nbob",
+        );
+        std::test::assert(
+            bobs.code == 1 && std::str::contains(bobs.stderr, "bob does not hold position:lead"),
+            "bob, who holds nothing, mints no key for lead: " + bobs.stdout + bobs.stderr,
+        );
+        let node = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\nnode\n--position\nlead\n--name\nn1\n--as\nalice",
+        );
+        std::test::assert(
+            node.code == 1 && std::str::contains(node.stderr, "not built yet"),
+            "the node role is refused by name until it is built: " + node.stderr,
+        );
+        let bad_name = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\na=b\n--as\nalice",
+        );
+        std::test::assert(bad_name.code == 1, "`a=b` is no key's name: " + bad_name.stderr);
+        let minted = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nharness\n--as\nalice",
+        );
+        std::test::assert_eq_int(minted.code, 0, "alice mints: " + minted.stdout + minted.stderr);
+        let key = dna::trim_nl(minted.stdout);
+        std::test::assert(
+            dna::is_key(key) && !std::str::contains(key, "\n") && !std::str::contains(key, " "),
+            "stdout is the key and nothing else: " + minted.stdout,
+        );
+        std::test::assert(
+            std::str::contains(minted.stderr, "key.issued harness")
+                && !std::str::contains(minted.stderr, key),
+            "the log names the row, never the key: " + minted.stderr,
+        );
+        let twice = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nharness\n--as\nalice",
+        );
+        std::test::assert(
+            twice.code == 1 && std::str::contains(twice.stderr, "exists"),
+            "a second key of the same name is refused: " + twice.stderr,
+        );
+        let digest = dna::key_digest(key);
+        let listed = in_dir(repo, toolchain() + "\ndna\nkey\nlist");
+        std::test::assert(
+            listed.code == 0
+                && std::str::contains(listed.stdout, "harness\tdelegate\talice\tposition:lead\t")
+                && !std::str::contains(listed.stdout, digest)
+                && !std::str::contains(listed.stdout, key),
+            "key list names the key, its role, its person and its scope, never a digest: "
+                + listed.stdout + listed.stderr,
+        );
+        let row = dna::key_named(dna::record_key_rows(repo), "harness");
+        std::test::assert(
+            row.present && row.digest == digest && row.created > 0,
+            "the record's row holds the digest and when",
+        );
+        // the key goes into a vault slot; the leg is told the slot's name only
+        let slot = "harness-key";
+        let vault = std::secret::vault_local_dir();
+        let made_vault = dna::run_tool("mkdir\n-p\n-m\n700\n" + vault);
+        std::io::fs::write_file(vault + "/" + slot, key) or discard;
+        let mode = dna::run_tool("chmod\n600\n" + vault + "/" + slot);
+
+        // ---- the head, under OIDC
+        let ports = repo + "/.hale/api.ports";
+        let argv = "sh\n-c\ncd \"$1\" && export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HALE_DNA_API_PORTS=\"$1/.hale/api.ports\" HALE_DNA_COMMAND_POLICY=\"$1/.hale/dna/authority.json\" && unset HALE_DNA_COMMANDS_PORT HALE_DNA_TRUSTED_LOCAL HALE_DNA_MEMORY_DSN_OWNER HALE_DNA_MEMORY_DSN_SPINE && exec \"$2\" \"$1\" \"$3\" >\"$1/.hale/head.log\" 2>&1\nsh\n"
+            + repo + "\n" + head_binary() + "\n0";
+        let child = std::process::spawn(argv) or std::process::Child { };
+        self.head = std::process::Child {
+            argv: argv,
+            pid: child.pid,
+            stdin_fd: child.stdin_fd,
+            stdout_fd: child.stdout_fd,
+            stderr_fd: child.stderr_fd,
+        };
+        child.pid = -1; child.stdin_fd = -1; child.stdout_fd = -1; child.stderr_fd = -1;
+        let watched = dna::run_tool(
+            "sh\n-c\n(while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; kill \"$2\" 2>/dev/null) </dev/null >/dev/null 2>&1 &\nsh\n"
+                + to_string(std::process::pid()) + "\n" + to_string(self.head.pid),
+        );
+        let deadline = std::time::now() + dna::wait_secs(30);
+        let mut port = 0;
+        let mut commands_port = 0;
+        while (port <= 0 || commands_port <= 0) && std::time::now() < deadline {
+            port = api::port_in(ports, "api");
+            commands_port = api::port_in(ports, "commands");
+            if port <= 0 || commands_port <= 0 {
+                let state = std::process::try_wait(self.head) or - 1;
+                std::test::assert_eq_int(
+                    state,
+                        -2,
+                    "the head exited before it reported its ports: "
+                        + (std::io::fs::read_file(repo + "/.hale/head.log") or ""),
+                );
+                std::time::sleep(100ms);
+            }
+        }
+        std::test::assert(port > 0 && commands_port > 0, "the head reported the ports it got");
+        self.api = "http://127.0.0.1:" + to_string(port);
+        let announced = "hale dna api: commands http://127.0.0.1:" + to_string(commands_port) + "/";
+        let mut up = false;
+        while !up && std::time::now() < deadline {
+            up = self.head_up(announced);
+            if !up { std::time::sleep(200ms); }
+        }
+        std::test::assert(
+            up,
+            "the head came up: " + (std::io::fs::read_file(repo + "/.hale/head.log") or ""),
+        );
+        let caps = self.api + "/api/hale/v1/applications/" + identity + "/capabilities";
+
+        // ---- the reads: no bearer reads nothing; a key reads as its person
+        std::test::assert_eq_str(status_of(get(caps, "")), "401", "no bearer: 401");
+        let garbage = get(caps, "hk1_nothing-behind-it");
+        std::test::assert(
+            status_of(garbage) == "401" && std::str::contains(body_of(garbage), "key"),
+            "a token with the prefix and no row is refused, naming `key`: " + garbage.stdout,
+        );
+        let read = get(caps, key);
+        let principal = std::json::find_field_raw(
+            std::json::find_field_raw(body_of(read), "data"),
+            "principal",
+        );
+        std::test::assert(
+            status_of(read) == "200"
+                && std::json::find_string_field(principal, "mode") == "key"
+                && std::json::find_string_field(principal, "name") == "alice",
+            "the key reads /capabilities as alice, mode key: " + read.stdout,
+        );
+
+        // ---- the leg, under the key by its slot: the claim for a position
+        // in the subtree lands through the relay, as alice
+        self.start_owner();
+        std::test::assert(self.has_row("key.issued", "harness"), "the record says key.issued");
+        let a1 = self.ask();
+        let no_key = self.work_rc("next\n--as\nposition:lead/dev", 1);
+        std::test::assert(
+            std::str::contains(no_key, "unauthenticated") || std::str::contains(no_key, "401"),
+            "with no key and no token the head reads nothing: " + no_key,
+        );
+        let claimed = self.work_rc("next\n--as\nposition:lead/dev\n--key-slot\n" + slot, 0);
+        let attempt = self.attempt_of(claimed);
+        std::test::assert_eq_str(
+            std::json::find_string_field(attempt, "state"),
+            "claimed",
+            "next claims for the child position: " + claimed,
+        );
+        std::test::assert_eq_str(
+            std::json::find_string_field(attempt, "attempt_id"),
+            a1,
+            "the attempt that awaited a leg",
+        );
+        std::test::assert_eq_str(
+            std::json::find_string_field(attempt, "holder"),
+            "position:lead/dev",
+            "held as the child position",
+        );
+        // the lease's row says who took it: a key, and alice
+        self.wait_row("attempt.claimed", a1, "the claim is a row");
+        let taken = self.row_body("attempt.claimed", a1);
+        std::test::assert(
+            std::json::find_string_field(taken, "principal_mode") == "key"
+                && std::json::find_string_field(taken, "principal_name") == "alice",
+            "the row says a key took it, as alice: " + taken,
+        );
+        let token = std::json::find_string_field(attempt, "token");
+        // a position outside the subtree: refused at the seat, with the receipt
+        let outside = self.work_rc(
+            "next\n--as\nposition:other\n--kind\nagent\n--key-slot\n" + slot,
+            1,
+        );
+        std::test::assert(
+            std::json::find_string_field(outside, "state") == "refused"
+                && std::str::contains(
+                    std::json::find_string_field(outside, "reason"),
+                    "alice does not hold position:other",
+                ),
+            "a position outside the subtree is refused: " + outside,
+        );
+        // the slot by its environment variable, and the outcome handed back
+        // under the lease, through the relay
+        let submitted = in_dir(
+            repo,
+            "env\nHALE_DNA_API=" + self.api + "\nHALE_DNA_KEY_SLOT=" + slot + "\n" + toolchain()
+                + "\ndna\nwork\nsubmit\n--as\nposition:lead/dev\n--attempt\n" + a1 + "\n--token\n"
+                + token + "\n--result\nassessment: by a delegate",
+        );
+        std::test::assert(
+            submitted.code == 0
+                && std::json::find_string_field(
+                    self.attempt_of(dna::trim_nl(submitted.stdout)),
+                    "state",
+                )
+                == "requested",
+            "submit under HALE_DNA_KEY_SLOT hands the outcome back: " + submitted.stdout
+                + submitted.stderr,
+        );
+        self.wait_row("attempt.outcome_requested", a1, "the outcome is requested in the record");
+        // an empty slot is refused before anything is sent
+        let empty = self.work_rc("next\n--as\nposition:lead/dev\n--key-slot\nno-such-slot", 1);
+        std::test::assert(
+            std::str::contains(empty, "holds no key"),
+            "a slot the vault has nothing under is refused by name: " + empty,
+        );
+
+        // ---- revoked: the next request is refused
+        let revoked = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nharness\n--as\nalice");
+        std::test::assert(
+            revoked.code == 0 && std::str::contains(revoked.stdout, "key.revoked harness"),
+            "alice revokes the key: " + revoked.stdout + revoked.stderr,
+        );
+        std::test::assert(self.has_row("key.revoked", "harness"), "the record says key.revoked");
+        let gone = get(caps, key);
+        std::test::assert(
+            status_of(gone) == "401" && std::str::contains(body_of(gone), "key"),
+            "the revoked key is refused at the next request: " + gone.stdout,
+        );
+        let after = self.work_rc("next\n--as\nposition:lead/dev\n--key-slot\n" + slot, 1);
+        std::test::assert(
+            std::str::contains(after, "key"),
+            "and the leg is refused with it: " + after,
+        );
+        let none = in_dir(repo, toolchain() + "\ndna\nkey\nlist");
+        std::test::assert(
+            none.code == 0 && std::str::contains(none.stdout, "no keys"),
+            "key list has none left: " + none.stdout,
+        );
+        let again = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nharness\n--as\nalice");
+        std::test::assert(again.code == 1, "revoking it again names no key: " + again.stderr);
+
+        if self.head.pid > 0 { std::process::kill(self.head) or discard; }
+        self.head.pid = -1;
+        std::io::fs::unlink(vault + "/" + slot) or discard;
+        dna::scratch_done(scratch);
+        dna::scratch_done("/tmp/dna-keys-placeholder-" + to_string(std::process::pid()));
+    }
+}
+
+fn main() {
+    unit();
+    let port = dna::free_port(81);
+    let url = "http://127.0.0.1:" + to_string(port);
+    App {
+        issuer: url,
+        server: std::http::Server {
+            host: "127.0.0.1",
+            port: port,
+            handler: oidc::StubIssuer { base: url, secret: "keys-test-secret" },
+        },
+    };
+}
