@@ -440,7 +440,10 @@ fn host() {
     // `habitat_address` and `habitat_apply_verb`, reach imported code (the
     // core's `run_tool` and `ComposeProvider`), so the correction changes them.
     // `secret_value` (a secret's value, piped or typed) adds one row on each
-    // side and reaches nothing imported. The exchange's inbox sized to what
+    // side and reaches nothing imported.
+    // GH #2399: `secret_whitespace_warning`, the warning for a value that
+    // still ends in whitespace, adds one row on each side and reaches
+    // nothing imported. The exchange's inbox sized to what
     // the nerves' server can reserve adds three rows on each side; two of
     // them, `stream_put` and `exchange_stream_place`, reach pond's NATS
     // client, as `nerves_migrate` does, so the correction changes them.
@@ -469,8 +472,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        607,
-        615,
+        608,
+        616,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
