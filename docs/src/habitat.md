@@ -285,7 +285,7 @@ The one role today is the **delegate**: a person's key, scoped to a position the
 
 ```sh
 hale dna key new --role delegate --position lead --name harness --as alice
-hk1_…      # the key, printed once on stdout and kept nowhere (its SHA-256 is the record's row)
+hk1_…      # the key, printed once on stdout and kept nowhere (its SHA-256 is the record's `dna.key.harness` row)
 ```
 
 Store the key in a vault slot (`HALE_VAULT_DIR`, else the toolchain's vault directory; mode `600`, no trailing newline) and give the leg the slot's **name**, never the key:
@@ -296,7 +296,7 @@ hale dna work next --as position:lead/dev --api https://<head> --key-slot harnes
 HALE_DNA_KEY_SLOT=harness-key hale dna work loop --as position:lead/dev --api https://<head>
 ```
 
-With a key the leg presents it on its reads and sends every command to the head's relay route under it, so a habitat's head is reached from any machine; a claim for a position outside the subtree is refused (`alice does not hold position:other`), and the receipt says `principal_mode: key`, the person, and the positions they delegated. `hale dna key list` shows each key's name, role, principal, scope and when it was minted (never a digest); `hale dna key revoke <name>` refuses it from the next request. The record carries `key.issued` and `key.revoked` rows in the minter's name. `node` and `service` keys are the next phases of RFC #2411 and are refused by name until they ship.
+With a key the leg presents it on its reads and sends every command to the head's relay route under it, so a habitat's head is reached from any machine; a claim for a position outside the subtree is refused (`alice does not hold position:other`), and the receipt says `principal_mode: key`, the person, and the positions they delegated. `hale dna key list` shows each key's name, role, principal, scope and when it was minted (never a digest); `hale dna key revoke <name>` refuses it from the next request (the row goes first, the `key.revoked` event after: if the event cannot be written the verb exits 1 with the key revoked, and the same command again writes it). A key's name is lowercase letters, digits and `-`, and a name in use is refused until revoked. Under a key the head admits only positions in the delegated subtree, even where the person holds another position directly. The record carries `key.issued` and `key.revoked` rows in the minter's name. `node` and `service` keys are the next phases of RFC #2411 and are refused by name until they ship.
 
 ### Publishing to GitHub (`hale habitat forge publish`)
 

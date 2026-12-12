@@ -2260,8 +2260,8 @@ is read from the organization's record at each request, never from the key,
 so a verb that ships with its rows naming its roles is reached by every key
 of those roles the moment the record has it, and a change to the record is
 in force at the next request. Keys are rows of the head's record clone
-(`dna.key` in its local config: the key's name, its role, its principal,
-its scope and the SHA-256 of its bytes), listed and revoked by name; there
+(`dna.key.<name>` in its local config: its role, its principal, its scope
+and the SHA-256 of its bytes), listed and revoked by name; there
 is no expiry, rotation is a new key and a revoke of the old, and the key
 itself is printed once at minting and kept nowhere.
 
@@ -2285,6 +2285,13 @@ hale dna key list                       # name, role, principal, scope, created
 hale dna key revoke harness             # refused from the next request on
 ```
 
+The head checks a claim under a key against the subtree alone: a position
+the person holds in their own name outside the scope is refused through the
+key, as is every position under local trust that is not in the subtree. A
+revoke drops the row first and writes `key.revoked` after; if the event
+cannot be written the verb exits 1 with the key revoked, and run again it
+writes the missing event.
+
 A leg takes the key by **vault slot name**, never the key itself on argv or
 in the environment: `hale dna work next --as position:lead/dev --key-slot
 harness-key`, or `HALE_DNA_KEY_SLOT=harness-key`, names the `std::secret`
@@ -2293,7 +2300,7 @@ the leg presents it as the bearer on its reads and sends every command to
 the head's relay route (`POST …/applications/<id>/commands`) under it, so a
 habitat's head is reached from any machine; the socket path a leg beside
 its head uses is unchanged. The project head forwards a key on the
-project's API routes when a `dna.key` row of the attached record matches
+project's API routes when a `dna.key.<name>` row of the attached record matches
 it, and keeps its refusal of a person's ID token as a bearer on the browser
 routes. The record carries `key.issued <name>` and `key.revoked <name>` in
 the minter's name, never the key or its digest.

@@ -1,13 +1,16 @@
 // dna/host/keys.hl — `hale dna key new|list|revoke` (RFC #2411, phases 1–2).
 //
 // A key is a long-lived bearer the head issues to a process (dna/core/
-// keys.hl). Its row goes in the record's own local config, `dna.key`, beside
-// the record's other mappings, and the head reads the rows for each key it
-// is presented, so a revoke is in force at the next request. The key itself
-// is printed once, alone on stdout, and kept nowhere: the row holds its
-// SHA-256. The record gets `key.issued <name>` and `key.revoked <name>` in
-// the minter's name — the name, the role, the principal and the scope,
-// never the key or its digest.
+// keys.hl). Its row goes in the record's own local config, `dna.key.<name>`,
+// beside the record's other mappings, and the head reads the rows for each
+// key it is presented, so a revoke is in force at the next request. The key
+// itself is printed once, alone on stdout, and kept nowhere: the row holds
+// its SHA-256. The record gets `key.issued <name>` and `key.revoked <name>`
+// in the minter's name — the name, the role, the principal and the scope,
+// never the key or its digest. A revoke drops the row first and writes the
+// event after: when the event cannot be written the verb says so and exits
+// 1 with the key revoked, and `key revoke <name>` run again writes the
+// missing event, so a revoke is idempotent and its audit recoverable.
 //
 // The one role built is `delegate`: a person's key, scoped to a position
 // they hold, under which a harness works any position in that position's
@@ -61,7 +64,7 @@ fn key_list(root: String) -> Answer {
     let rows = dna::record_key_rows(root);
     let mut out = "";
     for line in std::str::lines(rows) {
-        let r = dna::key_row_parse(line);
+        let r = dna::key_line_parse(line);
         if !r.present { continue; }
         out = out + r.name + "\t" + r.role + "\t" + r.principal + "\t" + r.scope + "\t"
             + (
@@ -98,7 +101,7 @@ fn key_new(
     if !dna::key_name_ok(name) {
         return fail(
             "key new: `" + name
-                + "` is not a key's name (1 to 64 of letters, digits, `.`, `_` and `-`)",
+                + "` is not a key's name (1 to 64 of lowercase letters, digits and `-`, starting with a letter)",
         );
     }
     let position = if std::str::starts_with(position_flag, "position:") {
@@ -107,8 +110,9 @@ fn key_new(
         ops::graph_node_id("position", position_flag)
     };
     if len(position) < 10 { return fail("key new: `" + position_flag + "` is not a position"); }
-    let rows = dna::record_key_rows(root);
-    if dna::key_named(rows, name).present {
+    // the name is the config variable: asked for, then SET (never added), so
+    // two issuances racing under one name end as one row
+    if dna::record_key_exists(root, name) {
         return fail(
             "key new: a key named `" + name + "` exists; revoke it first, or choose another name",
         );
@@ -131,7 +135,7 @@ fn key_new(
         digest: dna::key_digest(key),
         created: std::time::now(),
     };
-    if !dna::record_key_add(root, row) {
+    if !dna::record_key_set(root, row) {
         return fail("key new: the record's config refused the row; nothing was minted");
     }
     let b = std::json::Builder { };
@@ -143,7 +147,7 @@ fn key_new(
     b.string_field("by", who);
     b.end_object();
     if !append_as(root, "key.issued", name, b.result(), who, memory) {
-        let undone = dna::record_key_remove(root, row);
+        let undone = dna::record_key_unset(root, name);
         return fail("key new: the record refused the append; the key was not kept");
     }
     let s = sync_record(root, memory);
@@ -162,25 +166,106 @@ fn key_new(
     return answer(key + "\n");
 }
 
-fn key_revoke(root: String, name: String, who_flag: String, memory: dna::Memory) -> Answer {
-    if len(name) == 0 { return fail(key_usage()); }
-    let row = dna::key_named(dna::record_key_rows(root), name);
-    if !row.present {
-        return fail("key revoke: no key named `" + name + "` (`hale dna key list`)");
+// The record's last word on the key `name`: `issued` while its latest
+// `key.issued` is after its latest `key.revoked` (the body of that issue
+// carries the row's fields), `revoked` when a `key.revoked` is the latest,
+// "" when the record never issued it.
+type KeyAudit {
+    state: String = "";
+    body: String = ""; // the latest `key.issued` body
+}
+
+fn key_audit(root: String, name: String, memory: dna::Memory) -> KeyAudit {
+    let p = open_projection(root, ".", "", memory);
+    let mut a = KeyAudit { };
+    let mut i = 0;
+    while i < p.rows() {
+        let e = p.row(i);
+        if e.entity == name && e.kind == "key.issued" { a.state = "issued"; a.body = e.body; }
+        if e.entity == name && e.kind == "key.revoked" { a.state = "revoked"; }
+        i = i + 1;
     }
-    if !dna::record_key_remove(root, row) {
-        return fail("key revoke: the record's config refused to drop the row; the key stands");
-    }
-    let who = if len(who_flag) > 0 { who_flag } else { who_am_i() };
+    return a;
+}
+
+fn key_revoked_body(
+    name: String,
+    role: String,
+    principal: String,
+    scope: String,
+    who: String
+) -> String {
     let b = std::json::Builder { };
     b.begin_object();
     b.string_field("name", name);
-    b.string_field("role", row.role);
-    b.string_field("principal", row.principal);
-    b.string_field("scope", row.scope);
+    b.string_field("role", role);
+    b.string_field("principal", principal);
+    b.string_field("scope", scope);
     b.string_field("by", who);
     b.end_object();
-    let kept = append_as(root, "key.revoked", name, b.result(), who, memory);
+    return b.result();
+}
+
+// `hale dna key revoke <name>`: the row dropped first, the event after. A
+// row already gone is a revoke that happened — by a run whose event write
+// failed, or by hand — so the missing `key.revoked` is written then, and a
+// name the record shows revoked already is answered as such; a name it
+// never issued is refused.
+fn key_revoke(root: String, name: String, who_flag: String, memory: dna::Memory) -> Answer {
+    if len(name) == 0 { return fail(key_usage()); }
+    let who = if len(who_flag) > 0 { who_flag } else { who_am_i() };
+    let row = dna::key_named(dna::record_key_rows(root), name);
+    if !row.present {
+        let audit = key_audit(root, name, memory);
+        if len(audit.state) == 0 {
+            return fail("key revoke: no key named `" + name + "` (`hale dna key list`)");
+        }
+        if audit.state == "revoked" {
+            return answer(
+                "key revoke: `" + name + "` is revoked already (key.revoked " + name
+                    + " is recorded); nothing to do\n",
+            );
+        }
+        // revoked, with no event: the retry path
+        let body = key_revoked_body(
+            name,
+            std::json::find_string_field(audit.body, "role"),
+            std::json::find_string_field(audit.body, "principal"),
+            std::json::find_string_field(audit.body, "scope"),
+            who,
+        );
+        if !append_as(root, "key.revoked", name, body, who, memory) {
+            return fail(
+                "key revoke: `" + name
+                    + "` is revoked (its row is gone), and the record still refused the audit row key.revoked "
+                    + name + "; run `hale dna key revoke " + name + "` again to write it",
+            );
+        }
+        let s = sync_record(root, memory);
+        return answer(
+            "key revoke: `" + name
+                + "` was revoked already (its row was gone) and its audit row was missing: key.revoked "
+                + name + " is recorded now\n",
+        );
+    }
+    if !dna::record_key_unset(root, name) {
+        return fail("key revoke: the record's config refused to drop the row; the key stands");
+    }
+    // from here the key is revoked: the next request under it is refused
+    if !append_as(
+        root,
+        "key.revoked",
+        name,
+        key_revoked_body(name, row.role, row.principal, row.scope, who),
+        who,
+        memory,
+    ) {
+        return fail(
+            "key revoke: `" + name
+                + "` is revoked (the next request under it is refused), and the record refused the audit row key.revoked "
+                + name + "; run `hale dna key revoke " + name + "` again to write it",
+        );
+    }
     let s = sync_record(root, memory);
     return answer(
         "key revoke: `" + name + "` (" + row.role + ", " + row.principal + " at " + row.scope

@@ -1357,19 +1357,30 @@ sync.
   --name <n> [--as <who>]` mints one: 32 bytes of `std::os::getrandom`,
   base64url, under the prefix `hk1_` (so a leaked one is recognisable),
   printed once, alone on stdout, and kept nowhere; its row goes in the
-  record's own local config beside the mappings above, `git config --local
-  --add dna.key "<name>=<role>=<principal>=<scope>=<sha256hex>=<created>"`
-  (the SHA-256 of the key's bytes, hex; `created` in seconds since the
-  epoch), and the record gets `key.issued <name>` in the minter's name,
-  naming the row's fields and never the key or its digest. `hale dna key
-  list` prints each key's name, role, principal, scope and when it was
-  minted (never a digest); `hale dna key revoke <name>` takes the row out
-  (`--fixed-value --unset`) and records `key.revoked <name>`. There is no
-  expiry: rotation is a new key and a revoke of the old, and a revoke is in
-  force at the next request, since the head's key source (`KeyBearer`,
-  `dna/api/bearer.hl`) reads the rows for each key it is presented. A
-  key's name is 1 to 64 of letters, digits, `.`, `_` and `-`; a second key
-  of a name in use is refused. The one role built is **`delegate`**: a
+  record's own local config beside the mappings above, the key's name the
+  variable: `git config --local dna.key.<name>
+  "<role>=<principal>=<scope>=<sha256hex>=<created>"` (the SHA-256 of the
+  key's bytes, hex; `created` in seconds since the epoch, and a value
+  without it still parses). The row is SET after `--get` found none, never
+  `--add`ed, so a name is one row however many issuances race for it; the
+  record gets `key.issued <name>` in the minter's name, naming the row's
+  fields and never the key or its digest. `hale dna key list` prints each
+  key (`--get-regexp '^dna\.key\.'`): name, role, principal, scope and when
+  it was minted, never a digest. `hale dna key revoke <name>` takes the row
+  out by its name (`--unset dna.key.<name>`, whatever its value's text),
+  then records `key.revoked <name>`: the row goes first, so the key is
+  revoked even when the event cannot be written, and the verb then exits 1
+  saying the key is revoked and the audit row missing; run again, it finds
+  the row gone, writes the missing `key.revoked` (the record's latest
+  `key.issued` for the name after its latest `key.revoked`) and says so, and
+  a name the record shows revoked already is answered as such (exit 0); a
+  name it never issued is refused. There is no expiry: rotation is a new key
+  and a revoke of the old, and a revoke is in force at the next request,
+  since the head's key source (`KeyBearer`, `dna/api/bearer.hl`) reads the
+  rows for each key it is presented. A key's name is 1 to 64 of lowercase
+  letters, digits and `-`, starting with a letter (a git config variable's
+  grammar); a second key of a name in use is refused. The one role built is
+  **`delegate`**: a
   person's key, scoped to a position they hold (the minter, `--as <who>`,
   must hold it — in their own name, through an organization, or under local
   trust — or the mint is refused by name). Its principal is
@@ -1383,9 +1394,12 @@ sync.
   unchanged: a delegate scoped to `position:lead` holds `position` and
   `lead_dev`, not `owner` (unless the board is in its subtree) and nothing
   outside; a claim (`Commands::claim`), a renewal or a friction filed for a
-  position in the subtree is admitted (the admission's seat check reads the
-  principal's positions first, then the person's own holds) and one outside
-  it is refused `<person> does not hold <position>`; the receipt says
+  position in the subtree is admitted and one outside it is refused
+  `<person> does not hold <position> through this key` — for a key
+  principal the admission's seat check is the subtree alone, as the roles
+  read it for this request: never local trust, and never a position the
+  person holds in their own name outside the scope (a person's own
+  bearer keeps the person's checks); the receipt says
   `principal_mode: key`, the person, and the subtree, and so does every row
   the command writes (`attempt.claimed` and its kin), so a lease a key took
   is renewed and settled under a key. The practice-review authority file's
@@ -1875,7 +1889,7 @@ record's.
 | `body.provisioned` | record | a machine made able to run it |
 | `body.credential_missing` / `body.credential_present` | ledger | whether the model's key is in the vault where the body runs |
 | `secret.rotated` | record | a credential set or rotated — the name and the place, never the value (a family's member: `<name>--<label>`) |
-| `key.issued` / `key.revoked` | record | a key the head issues (RFC #2411) minted or revoked, entity its name: `name`, `role`, `principal`, `scope`, `by` — never the key or its digest, which is a `dna.key` row of the record's local config (**The principal source**) |
+| `key.issued` / `key.revoked` | record | a key the head issues (RFC #2411) minted or revoked, entity its name: `name`, `role`, `principal`, `scope`, `by` — never the key or its digest, which is the `dna.key.<name>` row of the record's local config (**The principal source**); a `key.revoked` written by a later `key revoke` of a row already gone is the audit of the revoke whose write failed |
 | `secret.removed` | record | a family's member taken out of the vault (`<name>--<label>`), never its value |
 | `schedule.requested` / `schedule.answered` | ledger | a schedule asked of the organization (`hale dna schedule declare`), relayed by the host; its answer under the request's id: `declared`, `why` |
 | `schedule.declared` / `schedule.refused` | ledger | a schedule a ratified practice or a request declares (`every_ms`, `cron`, `definition`, `args`, `convener`, `from`); or one that would not be declared (`why`, and `hole` for a convener nobody holds), or an occurrence whose admission was refused (`occurrence`, `why`) |
@@ -4259,13 +4273,15 @@ organization's (`[claims] no_base = true`; each adopts its own law).
   implementation.
 - **Keys.** `hale dna key new --role delegate --position <p> --name <n>
   [--as <who>]` mints a key the head issues to a process (RFC #2411; **The
-  principal source**): printed once, alone on stdout, its SHA-256 a
-  `dna.key` row of the record's local config, `key.issued <n>` in the
-  record. The minter must hold the position. `hale dna key list` prints
-  name, role, principal, scope and created (never a digest); `hale dna key
-  revoke <n>` drops the row and records `key.revoked <n>`, in force at the
-  head's next request. `--role node|service` is refused by name until
-  those phases are built.
+  principal source**): printed once, alone on stdout, its SHA-256 the
+  `dna.key.<n>` row of the record's local config, `key.issued <n>` in the
+  record. The minter must hold the position; a name in use is refused. `hale
+  dna key list` prints name, role, principal, scope and created (never a
+  digest); `hale dna key revoke <n>` drops the row by name, then records
+  `key.revoked <n>`, in force at the head's next request — exit 1, the key
+  revoked, when the event could not be written, and the same verb again
+  writes it. `--role node|service` is refused by name until those phases
+  are built.
 - **Secrets.** `hale dna secret set <NAME> [--body <user@host>]`
   reads the value from stdin — never argv (a `NAME=value` argument is
   refused), never the record — and fills that name's slot of the vault

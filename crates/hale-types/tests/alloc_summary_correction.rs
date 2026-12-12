@@ -1029,9 +1029,9 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/host/verb",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
-        // RFC #2411: 42 more call lines, the key store and the key verb; the
-        // rows parsed and listed are 16 more sites in the verb program's loops
-        6024,
+        // RFC #2411: 41 more call lines, the key store and the key verb; the
+        // rows parsed and listed are 19 more sites in the verb program's loops
+        6023,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1208,7 +1208,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 88),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3247),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3250),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1526,12 +1526,15 @@ fn verdict_changes() {
             "__lib_dna__core___journal__MemJournal::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
             "__lib_dna__core___journal__hex StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___journal__hex StringConcat #2 InUnboundedLoop",
+            "__lib_dna__core___keys__key_line_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #1 InvokedUnboundedly",
+            "__lib_dna__core___keys__key_line_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #2 InvokedUnboundedly",
             "__lib_dna__core___keys__key_row_parse StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___keys__key_row_parse StringConcat #2 InUnboundedLoop",
             "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #1 InvokedUnboundedly",
             "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #2 InvokedUnboundedly",
             "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #3 InvokedUnboundedly",
             "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #4 InvokedUnboundedly",
+            "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #5 InvokedUnboundedly",
             "__lib_dna__core___knowledge__knowledge_review_id StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___memory_ledger__PqLedger::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #1 InvokedUnboundedly",
@@ -3013,8 +3016,8 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/host",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
-        // RFC #2411: 35 more, the key store and the key verb
-        5688,
+        // RFC #2411: 34 more, the key store and the key verb
+        5687,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",

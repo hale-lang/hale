@@ -6,18 +6,24 @@
 // `principal` (the person, for a delegate), its `scope` (the position, for
 // a delegate) and the SHA-256 of the key's bytes, hex; the key itself is
 // printed once at minting and kept nowhere. The rows sit in the record's
-// own local git config, one `dna.key` row per key, beside the mappings
-// `dna.unix.member`, `dna.oidc.member` and `dna.oidc.service`
-// (dna/core/roles.hl):
+// own local git config beside the mappings `dna.unix.member`,
+// `dna.oidc.member` and `dna.oidc.service` (dna/core/roles.hl), the key's
+// NAME the config variable, so a name is one row by construction:
 //
-//     dna.key  <name>=<role>=<principal>=<scope>=<sha256hex>=<created>
+//     dna.key.<name>  <role>=<principal>=<scope>=<sha256hex>=<created>
 //
-// `created` is seconds since the epoch, for `hale dna key list`; a row
-// without it (five fields) still parses. A key is listed and revoked by
-// its name (`git config --local --fixed-value --unset dna.key "<row>"`);
-// there is no expiry, rotation is a new key and a revoke of the old, and a
-// revoke takes effect at the next request, since the head reads the rows
-// for each key it is presented (`KeyBearer`, dna/api/bearer.hl).
+// `created` is seconds since the epoch, for `hale dna key list`; a value
+// without it (four fields) still parses. A row is written with `git config
+// --local dna.key.<name> <value>` — a SET, never an `--add`, after `--get`
+// found none, so two issuances racing under one name end as one row, not
+// two — listed with `--get-regexp '^dna\.key\.'`, and revoked by name with
+// `--unset dna.key.<name>`, so the stored text is never re-serialized to be
+// removed. A name is 1 to 64 of lowercase letters, digits and `-`, starting
+// with a letter: what a git config variable may be (git lowercases one, and
+// refuses `_`; a `.` would start a subsection). There is no expiry,
+// rotation is a new key and a revoke of the old, and a revoke takes effect
+// at the next request, since the head reads the rows for each key it is
+// presented (`KeyBearer`, dna/api/bearer.hl).
 //
 // The roles, as the record names them:
 //
@@ -36,6 +42,7 @@
 
 const KEY_PREFIX: String = "hk1_";
 const KEY_CONFIG: String = "dna.key";
+const KEY_CONFIG_PREFIX: String = "dna.key.";
 const KEY_ROLE_DELEGATE: String = "delegate";
 
 // One key's row, parsed.
@@ -68,35 +75,34 @@ fn key_digest(token: String) -> String {
     return std::hex::encode(std::crypto::sha256(std::bytes::from_string(token)));
 }
 
-// A key's name: 1 to 64 of letters, digits, `.`, `_` and `-`; never `=`,
-// the row's separator, and never empty.
+// A key's name: 1 to 64 of lowercase letters, digits and `-`, starting with
+// a letter — a git config variable's grammar, so `dna.key.<name>` is one
+// variable (git lowercases a name and refuses `_`; a `.` starts a subsection).
 fn key_name_ok(name: String) -> Bool {
     if len(name) == 0 || len(name) > 64 { return false; }
+    let first = std::str::byte_at_unchecked(name, 0);
+    if !(first >= b'a' && first <= b'z') { return false; }
     let mut i = 0;
     while i < len(name) {
         let b = std::str::byte_at_unchecked(name, i);
-        let ok = (b >= b'a' && b <= b'z')
-            || (b >= b'A' && b <= b'Z')
-            || (b >= b'0' && b <= b'9')
-            || b == b'.'
-            || b == b'_'
-            || b == b'-';
+        let ok = (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'-';
         if !ok { return false; }
         i = i + 1;
     }
     return true;
 }
 
-// The row as the config holds it.
-fn key_row_text(r: KeyRow) -> String {
-    return r.name + "=" + r.role + "=" + r.principal + "=" + r.scope + "=" + r.digest + "="
-        + to_string(r.created);
+// The row's value as the config holds it (its name is the variable).
+fn key_value_text(r: KeyRow) -> String {
+    return r.role + "=" + r.principal + "=" + r.scope + "=" + r.digest + "=" + to_string(r.created);
 }
 
-// A row parsed; `present` false for a line that is not one (fewer than
-// five fields, or an empty name or digest).
-fn key_row_parse(line: String) -> KeyRow {
-    let t = std::str::trim(line);
+// A row parsed from its name and its value; `present` false for a value
+// that is not one (fewer than four fields, an empty digest) or a name that
+// is not a key's.
+fn key_row_parse(name: String, value: String) -> KeyRow {
+    if !key_name_ok(name) { return KeyRow { }; }
+    let t = std::str::trim(value);
     if len(t) == 0 { return KeyRow { }; }
     let mut fields = "";
     let mut n = 0;
@@ -104,18 +110,29 @@ fn key_row_parse(line: String) -> KeyRow {
         fields = fields + part + "\n";
         n = n + 1;
     }
-    if n < 5 { return KeyRow { }; }
+    if n < 4 { return KeyRow { }; }
     let r = KeyRow {
         present: true,
-        name: key_field(fields, 0),
-        role: key_field(fields, 1),
-        principal: key_field(fields, 2),
-        scope: key_field(fields, 3),
-        digest: key_field(fields, 4),
-        created: if n > 5 { std::str::parse_int(key_field(fields, 5)) or 0 } else { 0 },
+        name: name,
+        role: key_field(fields, 0),
+        principal: key_field(fields, 1),
+        scope: key_field(fields, 2),
+        digest: key_field(fields, 3),
+        created: if n > 4 { std::str::parse_int(key_field(fields, 4)) or 0 } else { 0 },
     };
-    if len(r.name) == 0 || len(r.digest) == 0 { return KeyRow { }; }
+    if len(r.digest) == 0 { return KeyRow { }; }
     return r;
+}
+
+// One line of the config's listing (`dna.key.<name> <value>`, as `git
+// config --get-regexp` prints it) parsed; `present` false for any other line.
+fn key_line_parse(line: String) -> KeyRow {
+    let t = std::str::trim(line);
+    if !std::str::starts_with(t, KEY_CONFIG_PREFIX) { return KeyRow { }; }
+    let rest = t[len(KEY_CONFIG_PREFIX)..];
+    let sp = std::str::index_of(rest, " ");
+    if sp <= 0 { return KeyRow { }; }
+    return key_row_parse(rest[0..sp], rest[(sp + 1)..]);
 }
 
 // The `n`th newline-separated field of `fields`.
@@ -128,11 +145,12 @@ fn key_field(fields: String, n: Int) -> String {
     return "";
 }
 
-// The row named `name` among `rows` (one row a line), `present` false when none is.
+// The row named `name` among `rows` (the config's listing, one row a
+// line), `present` false when none is.
 fn key_named(rows: String, name: String) -> KeyRow {
     if len(name) == 0 { return KeyRow { }; }
     for line in std::str::lines(rows) {
-        let r = key_row_parse(line);
+        let r = key_line_parse(line);
         if r.present && r.name == name { return r; }
     }
     return KeyRow { };
@@ -144,7 +162,7 @@ fn key_resolve(rows: String, token: String) -> KeyRow {
     if !is_key(token) { return KeyRow { }; }
     let digest = key_digest(token);
     for line in std::str::lines(rows) {
-        let r = key_row_parse(line);
+        let r = key_line_parse(line);
         if r.present && r.digest == digest { return r; }
     }
     return KeyRow { };
@@ -180,26 +198,43 @@ fn delegate_scope(name: String) -> String {
     return if at < 0 { "" } else { rest[(at + 1)..] };
 }
 
-// The record's key rows, one a line, from its own local config — never a
+// The record's key rows, one a line as `git config --get-regexp` prints
+// them (`dna.key.<name> <value>`), from its own local config — never a
 // global or an included file. "" when it holds none.
 fn record_key_rows(repo: String) -> String {
     if len(repo) == 0 { return ""; }
-    let r = MemoryRecord { repo: repo }.git("config\n--local\n--get-all\n" + KEY_CONFIG);
+    let r = MemoryRecord { repo: repo }.git(
+        "config\n--local\n--get-regexp\n^dna\\.key\\.",
+    );
     return if r.code == 0 { r.stdout } else { "" };
 }
 
-// A key row added to the record's local config.
-fn record_key_add(repo: String, r: KeyRow) -> Bool {
+// Whether the record's local config holds a row named `name` now.
+fn record_key_exists(repo: String, name: String) -> Bool {
+    if !key_name_ok(name) { return false; }
     let g = MemoryRecord { repo: repo }.git(
-        "config\n--local\n--add\n" + KEY_CONFIG + "\n" + key_row_text(r),
+        "config\n--local\n--get\n" + KEY_CONFIG_PREFIX + name,
     );
     return g.code == 0;
 }
 
-// A key row taken out of the record's local config, by its exact text.
-fn record_key_remove(repo: String, r: KeyRow) -> Bool {
+// A key row set in the record's local config under its name: a SET, so a
+// name is one row however many issuances race for it.
+fn record_key_set(repo: String, r: KeyRow) -> Bool {
+    if !key_name_ok(r.name) { return false; }
     let g = MemoryRecord { repo: repo }.git(
-        "config\n--local\n--fixed-value\n--unset\n" + KEY_CONFIG + "\n" + key_row_text(r),
+        "config\n--local\n" + KEY_CONFIG_PREFIX + r.name + "\n" + key_value_text(r),
+    );
+    return g.code == 0;
+}
+
+// The key row named `name` taken out of the record's local config, whatever
+// its value's text: true when it was there and is gone; false when it was
+// not there, or the config refused.
+fn record_key_unset(repo: String, name: String) -> Bool {
+    if !key_name_ok(name) { return false; }
+    let g = MemoryRecord { repo: repo }.git(
+        "config\n--local\n--unset\n" + KEY_CONFIG_PREFIX + name,
     );
     return g.code == 0;
 }

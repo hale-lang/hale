@@ -88,7 +88,7 @@ const FIXED_WORK: String = "// a deterministic performer for the fixture\nimport
 
 // ---- the key store, as pure functions
 fn unit() {
-    let row = dna::key_row_parse("harness=delegate=alice=position:lead=ab12=1700000000");
+    let row = dna::key_row_parse("harness", "delegate=alice=position:lead=ab12=1700000000");
     std::test::assert(
         row.present
             && row.name == "harness"
@@ -97,19 +97,37 @@ fn unit() {
             && row.scope == "position:lead"
             && row.digest == "ab12"
             && row.created == 1700000000,
-        "a six-field row parses",
+        "a five-field value parses under its name",
     );
     std::test::assert_eq_str(
-        dna::key_row_text(row),
-        "harness=delegate=alice=position:lead=ab12=1700000000",
+        dna::key_value_text(row),
+        "delegate=alice=position:lead=ab12=1700000000",
         "and prints back as itself",
     );
-    let five = dna::key_row_parse("h=delegate=alice=position:lead=ab12");
-    std::test::assert(five.present && five.created == 0, "a five-field row parses, created 0");
-    std::test::assert(!dna::key_row_parse("h=delegate=alice").present, "too few fields is no row");
-    std::test::assert(!dna::key_row_parse("=delegate=alice=position:lead=ab12").present, "no name");
-    std::test::assert(!dna::key_row_parse("").present, "nothing is no row");
-    let rows = "a=delegate=alice=position:lead=d1=1\nb=delegate=bob=position:other=d2=2\n";
+    let four = dna::key_row_parse("h", "delegate=alice=position:lead=ab12");
+    std::test::assert(four.present && four.created == 0, "a four-field value parses, created 0");
+    std::test::assert(
+        !dna::key_row_parse("h", "delegate=alice").present,
+        "too few fields is no row",
+    );
+    std::test::assert(
+        !dna::key_row_parse("", "delegate=alice=position:lead=ab12").present,
+        "no name is no row",
+    );
+    std::test::assert(
+        !dna::key_row_parse("a.b", "delegate=alice=position:lead=ab12").present,
+        "a name that is no key's is no row",
+    );
+    std::test::assert(!dna::key_row_parse("h", "").present, "nothing is no row");
+    // the config's listing, a line per key, as `git config --get-regexp` prints it
+    let rows = "dna.key.a delegate=alice=position:lead=d1=1\ndna.key.b delegate=bob=position:other=d2=2\n";
+    let b = dna::key_line_parse("dna.key.b delegate=bob=position:other=d2=2");
+    std::test::assert(b.present && b.name == "b" && b.principal == "bob", "a listing line parses");
+    std::test::assert(
+        !dna::key_line_parse("dna.oidc.member x=y").present,
+        "another variable is no row",
+    );
+    std::test::assert(!dna::key_line_parse("dna.key.b").present, "a line with no value is no row");
     std::test::assert_eq_str(dna::key_named(rows, "b").principal, "bob", "a row by its name");
     std::test::assert(!dna::key_named(rows, "c").present, "none by another name");
     // a key's shape, and its digest
@@ -133,16 +151,22 @@ fn unit() {
         scope: "position:lead",
         digest: dna::key_digest(k),
     };
-    let found = dna::key_resolve(rows + dna::key_row_text(minted) + "\n", k);
+    let found = dna::key_resolve(rows + "dna.key.m " + dna::key_value_text(minted) + "\n", k);
     std::test::assert(found.present && found.name == "m", "a presented key resolves to its row");
     std::test::assert(!dna::key_resolve(rows, k).present, "none when no row has its digest");
     std::test::assert(!dna::key_resolve(rows, "not-a-key").present, "a token with no prefix");
     std::test::assert(!dna::is_key("hk1_") && !dna::is_key(""), "the prefix alone is no key");
     // a key's name
     std::test::assert(
-        dna::key_name_ok("harness-1.a_b") && !dna::key_name_ok("") && !dna::key_name_ok("a=b")
-            && !dna::key_name_ok("a b"),
-        "a name is letters, digits, `.`, `_`, `-`",
+        dna::key_name_ok("harness-1")
+            && !dna::key_name_ok("")
+            && !dna::key_name_ok("a=b")
+            && !dna::key_name_ok("a b")
+            && !dna::key_name_ok("a_b")
+            && !dna::key_name_ok("a.b")
+            && !dna::key_name_ok("Harness")
+            && !dna::key_name_ok("1a"),
+        "a name is a git config variable's: lowercase letters, digits and `-`, a letter first",
     );
     // the principal a key names, and what the roles read back
     let name = dna::key_principal_name(minted);
@@ -377,6 +401,15 @@ main locus App {
             j.append(j.revision(), "graph.edge", seat.id(), seat.body()).ok,
             "alice holds position:lead",
         );
+        // and `other`, in her own name: a position outside the key's subtree
+        // that its person does hold, which the key must still not reach
+        let aside = ops::GraphEdge { kind: "holds" };
+        aside.member("position", "position:other");
+        aside.member("holder", "alice");
+        std::test::assert(
+            j.append(j.revision(), "graph.edge", aside.id(), aside.body()).ok,
+            "alice holds position:other too",
+        );
         std::io::fs::write_file(
             repo + "/.hale/dna/authority.json",
             "{\"format\":\"dna.practice-review-authority/1\",\"application_id\":\"" + identity
@@ -408,6 +441,15 @@ main locus App {
                 + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\na=b\n--as\nalice",
         );
         std::test::assert(bad_name.code == 1, "`a=b` is no key's name: " + bad_name.stderr);
+        let cased = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nHarness\n--as\nalice",
+        );
+        std::test::assert(
+            cased.code == 1 && std::str::contains(cased.stderr, "not a key's name"),
+            "a name git would lowercase is refused as written: " + cased.stderr,
+        );
         let minted = in_dir(
             repo,
             toolchain()
@@ -447,6 +489,34 @@ main locus App {
         std::test::assert(
             row.present && row.digest == digest && row.created > 0,
             "the record's row holds the digest and when",
+        );
+        let variable = in_dir(repo, "git\nconfig\n--local\n--get\ndna.key.harness");
+        std::test::assert(
+            variable.code == 0
+                && dna::trim_nl(variable.stdout) == dna::key_value_text(row)
+                && std::str::starts_with(
+                    variable.stdout,
+                    "delegate=alice=position:lead=" + digest + "=",
+                ),
+            "the name is the config variable, one row by construction: " + variable.stdout,
+        );
+        // a row written by hand without `created` (four fields): read, listed
+        // and revoked like any other, by its name
+        let legacy_key = dna::key_mint();
+        let legacy_set = in_dir(
+            repo,
+            "git\nconfig\n--local\ndna.key.legacy\ndelegate=alice=position:lead="
+                + dna::key_digest(legacy_key),
+        );
+        std::test::assert_eq_int(legacy_set.code, 0, "a four-field row set by hand");
+        let listed_both = in_dir(repo, toolchain() + "\ndna\nkey\nlist");
+        std::test::assert(
+            std::str::contains(listed_both.stdout, "legacy\tdelegate\talice\tposition:lead\t-\n")
+                && std::str::contains(
+                    listed_both.stdout,
+                    "harness\tdelegate\talice\tposition:lead\t",
+                ),
+            "key list has both, the four-field one with no created: " + listed_both.stdout,
         );
         // the key goes into a vault slot; the leg is told the slot's name only
         let slot = "harness-key";
@@ -567,9 +637,10 @@ main locus App {
             std::json::find_string_field(outside, "state") == "refused"
                 && std::str::contains(
                     std::json::find_string_field(outside, "reason"),
-                    "alice does not hold position:other",
+                    "alice does not hold position:other through this key",
                 ),
-            "a position outside the subtree is refused: " + outside,
+            "a position outside the subtree is refused under the key, though alice holds it in her own name: "
+                + outside,
         );
         // the slot by its environment variable, and the outcome handed back
         // under the lease, through the relay
@@ -597,13 +668,30 @@ main locus App {
             "a slot the vault has nothing under is refused by name: " + empty,
         );
 
-        // ---- revoked: the next request is refused
-        let revoked = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nharness\n--as\nalice");
+        // ---- revoked: the next request is refused. First the four-field row,
+        // by its name (the stored text is never re-serialized to be removed)
+        let legacy_read = get(caps, legacy_key);
+        std::test::assert_eq_str(status_of(legacy_read), "200", "the four-field row's key reads");
+        let legacy_gone = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nlegacy\n--as\nalice");
         std::test::assert(
-            revoked.code == 0 && std::str::contains(revoked.stdout, "key.revoked harness"),
-            "alice revokes the key: " + revoked.stdout + revoked.stderr,
+            legacy_gone.code == 0 && std::str::contains(legacy_gone.stdout, "key.revoked legacy"),
+            "the four-field row is revoked by name: " + legacy_gone.stdout + legacy_gone.stderr,
         );
-        std::test::assert(self.has_row("key.revoked", "harness"), "the record says key.revoked");
+        std::test::assert(self.has_row("key.revoked", "legacy"), "and the record says key.revoked");
+        let legacy_after = get(caps, legacy_key);
+        std::test::assert(
+            status_of(legacy_after) == "401" && std::str::contains(body_of(legacy_after), "key"),
+            "its key is refused at the next request: " + legacy_after.stdout,
+        );
+        std::test::assert(
+            in_dir(repo, "git\nconfig\n--local\n--get\ndna.key.legacy").code != 0,
+            "and its variable is gone",
+        );
+        // the harness key: its row taken out as a revoke whose audit write
+        // failed leaves it (the row goes first, the event after) — the key is
+        // refused at once, and `key revoke` run again writes the missing event
+        let unset = in_dir(repo, "git\nconfig\n--local\n--unset\ndna.key.harness");
+        std::test::assert_eq_int(unset.code, 0, "the row dropped, as a revoke drops it first");
         let gone = get(caps, key);
         std::test::assert(
             status_of(gone) == "401" && std::str::contains(body_of(gone), "key"),
@@ -614,13 +702,59 @@ main locus App {
             std::str::contains(after, "key"),
             "and the leg is refused with it: " + after,
         );
+        std::test::assert(!self.has_row("key.revoked", "harness"), "no audit row yet");
+        let retried = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nharness\n--as\nalice");
+        std::test::assert(
+            retried.code == 0
+                && std::str::contains(retried.stdout, "audit row was missing")
+                && std::str::contains(retried.stdout, "key.revoked harness is recorded now"),
+            "revoke run again writes the missing audit row and says so: " + retried.stdout
+                + retried.stderr,
+        );
+        std::test::assert(self.has_row("key.revoked", "harness"), "the record says key.revoked");
+        let revoked_body = self.row_body("key.revoked", "harness");
+        std::test::assert(
+            std::json::find_string_field(revoked_body, "principal") == "alice"
+                && std::json::find_string_field(revoked_body, "scope") == "position:lead"
+                && std::json::find_string_field(revoked_body, "by") == "alice",
+            "with the row's fields from its key.issued: " + revoked_body,
+        );
+        let again = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nharness\n--as\nalice");
+        std::test::assert(
+            again.code == 0 && std::str::contains(again.stdout, "revoked already"),
+            "revoking it once more is idempotent: " + again.stdout + again.stderr,
+        );
+        let never = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nghost\n--as\nalice");
+        std::test::assert(
+            never.code == 1 && std::str::contains(never.stderr, "no key named"),
+            "a name the record never issued is refused: " + never.stderr,
+        );
         let none = in_dir(repo, toolchain() + "\ndna\nkey\nlist");
         std::test::assert(
             none.code == 0 && std::str::contains(none.stdout, "no keys"),
             "key list has none left: " + none.stdout,
         );
-        let again = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nharness\n--as\nalice");
-        std::test::assert(again.code == 1, "revoking it again names no key: " + again.stderr);
+        // a name revoked may be issued again, and is one row again
+        let reissued = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nharness\n--as\nalice",
+        );
+        std::test::assert_eq_int(
+            reissued.code,
+            0,
+            "a revoked name is free again: " + reissued.stderr,
+        );
+        let rows_now = dna::run_tool(
+            "sh\n-c\ncd \"$1\" && git config --local --get-regexp \"^dna\\.key\\.\" | wc -l | tr -d \" \"\nsh\n"
+                + repo,
+        );
+        std::test::assert_eq_str(dna::trim_nl(rows_now.stdout), "1", "one row under the name");
+        let final_revoke = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nharness\n--as\nalice");
+        std::test::assert(
+            final_revoke.code == 0 && std::str::contains(final_revoke.stdout, "is revoked:"),
+            "and revoked the ordinary way: " + final_revoke.stdout + final_revoke.stderr,
+        );
 
         if self.head.pid > 0 { std::process::kill(self.head) or discard; }
         self.head.pid = -1;

@@ -1489,10 +1489,10 @@ fn startable_only_the_verb_program_runs_to_exit() {
                 // could not be written, and replacing itself whole
                 // GH #2274: HostAuthority's one site moved here from
                 // dna/organization_runtime
-                // RFC #2411: 6 more in the core, the key store's rows read,
+                // RFC #2411: 9 more in the core, the key store's rows read,
                 // parsed and printed (`keys.hl`), and 10 more in the host, the
                 // key verb's rows, bodies and answers (`host/keys.hl`)
-                "dna__core: 654",
+                "dna__core: 657",
                 "dna__core__pond__pq: 21",
                 "dna__core__pond__realtime__nats: 3",
                 // GH #2094: 6 fewer in the host, the sites its free fns'
