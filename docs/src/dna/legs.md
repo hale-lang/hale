@@ -20,7 +20,7 @@ hale dna work loop --as position:agent --parallel 1 --once
 | **Hands** (`legs::Hands`) | Sandboxed execution interfaces for Git, GitHub (`gh`), Hale/Go toolchains, and lease management | `dna/core/legs/hands.hl`, `dna/core/contracts.hl`, `dna/core/tools.hl` |
 | **Voice** (`ModelBackend`) | LLM client router, credential vault bindings, budget gate, and record/replay tape | `dna/org/models.hl`, `dna/core/models.hl`, `dna/core/tape.hl` |
 
-The leg binary is compiled once per project from `dna/org/work.hl` and `vendor/dna/legs` into `.hale/dna/legs/<key>`. When running an MCP server via `hale mcp`, the leg verbs are exposed as the `hale_dna_work` tool and the current Work's hands as `hale_dna_hand` (under MCP, `loop` only runs with `--once` or `--drain`).
+The leg binary is compiled once per project from `dna/org/work.hl` and `vendor/dna/legs` into `.hale/dna/legs/<key>`; the key names the host and the toolchain as well as the sources, so a tree carried between machines builds a leg for each and a toolchain upgrade rebuilds it. When running an MCP server via `hale mcp`, the leg verbs are exposed as the `hale_dna_work` tool and the current Work's hands as `hale_dna_hand` (under MCP, `loop` only runs with `--once` or `--drain`).
 
 ---
 

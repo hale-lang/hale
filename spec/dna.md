@@ -2956,7 +2956,9 @@ memory is named to it.
   toolchain; deploy and the heart's API refuse,
   naming #987 — and answers a performance (a result struct until #732).
   The verb is the project's own program, built beside the vendored
-  seed under `.hale/dna/legs` by the host; `hale mcp` exposes it as
+  seed under `.hale/dna/legs` by the host, under a key that names the
+  sources, the host's kernel and machine and the toolchain (a leg another
+  host built is never run here, GH #2375); `hale mcp` exposes it as
   `hale_dna_work`, and a Work's hands as `hale_dna_hand`. The commands go over the head's api socket (GH
   #1104 piece 5): each verb a `call` on a member of the head's surface —
   `Commands::claim`, `Commands::renew`, `Commands::outcome`,
