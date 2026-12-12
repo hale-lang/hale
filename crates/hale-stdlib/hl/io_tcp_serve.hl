@@ -693,7 +693,10 @@ fn __http_handle_one_conn(
     let mut total = 0;
     // the header terminator may straddle two reads: the last three bytes
     // of what came before are searched with each new chunk
-    let mut carry = "";
+    let mut carry = b"";
+    // the header block's text, kept from the read that completed it: the
+    // request is parsed from it alone, the body never through a String
+    let mut head_text = "";
     let mut header_end = 0 - 1;
     let mut need = 0;
     let mut too_large = false;
@@ -739,23 +742,31 @@ fn __http_handle_one_conn(
         // #209: recv is fallible(IoError); a genuine read error
         // is folded into the same "stop reading, serve what we
         // have" shape as EOF/timeout (empty chunk).
-        let chunk = s.recv(8192) or "";
+        // GH #2388: the request is read as bytes, never a String, so a body
+        // holding a NUL arrives whole (a String view stops at the NUL)
+        let chunk = s.recv_bytes(8192) or b"";
         if len(chunk) == 0 {
             // EOF or recv timeout: serve what we have.
             break;
         }
         if header_end < 0 {
-            buf.append_str(chunk);
-            let probe = carry + chunk;
-            let at = std::str::index_of(probe, "\r\n\r\n");
+            buf.append(chunk);
+            let probe = std::bytes::concat(carry, chunk);
+            let at = __http_find_hdr_end(probe);
             if at >= 0 {
                 header_end = total - len(carry) + at;
                 // the framing the header block declares, read once it
                 // is whole and before any body byte is
                 let snap = buf.snapshot() or std::bytes::from_string("");
-                let framing = __http_framing(
-                    std::str::from_bytes(std::bytes::slice(snap, 0, header_end)),
-                );
+                // a NUL before the head's end is no HTTP head (its text
+                // would end there, as the Rest listener refuses it too)
+                let nul = std::bytes::find_byte(snap, 0, 0);
+                if nul >= 0 && nul < header_end {
+                    bad_request = "a request head holds a NUL byte";
+                    break;
+                }
+                head_text = std::str::from_bytes(std::bytes::slice(snap, 0, header_end));
+                let framing = __http_framing(head_text);
                 if len(framing.bad) > 0 {
                     bad_request = framing.bad;
                     break;
@@ -765,18 +776,18 @@ fn __http_handle_one_conn(
                 if chunked {
                     // the body's first bytes, after the terminator
                     let off = header_end + 4 - total;
-                    pend.append_str(chunk[off..len(chunk)]);
+                    pend.append(std::bytes::slice(chunk, off, len(chunk)));
                 }
             } else {
                 let n = len(probe);
-                carry = if n > 3 { probe[(n - 3)..n] } else { probe };
+                carry = if n > 3 { std::bytes::slice(probe, n - 3, n) } else { probe };
             }
         } else if chunked {
             // past the header block a chunked request's bytes go through
             // the framing, never to `buf`
-            pend.append_str(chunk);
+            pend.append(chunk);
         } else {
-            buf.append_str(chunk);
+            buf.append(chunk);
         }
         total = total + len(chunk);
         reads = reads + 1;
@@ -832,19 +843,25 @@ fn __http_handle_one_conn(
         });
         return;
     }
-    let full = buf.finish() or std::bytes::from_string("");
-    let raw = if chunked {
-        // the header block less the chunked framing's headers, under the
-        // de-chunked body's own Content-Length, then that body
-        let body_len = body.len();
-        __http_strip_framing(
-            std::str::from_bytes(std::bytes::slice(full, 0, header_end)),
-            body_len,
-        ) + std::str::from_bytes(body.finish() or std::bytes::from_string(""))
+    // GH #2388: the head alone is parsed; the body is the bytes as they
+    // came, `body_bytes`, with `body` the String view of them (which stops
+    // at a NUL), as the Rest listener hands its fallback
+    let mut req = std::http::parse_request(
+        if chunked {
+            // the header block less the chunked framing's headers, under
+            // the de-chunked body's own Content-Length
+            __http_strip_framing(head_text, body.len())
+        } else {
+            head_text + "\r\n\r\n"
+        },
+    );
+    if chunked {
+        req.body_bytes = body.finish() or std::bytes::from_string("");
     } else {
-        std::str::from_bytes(full)
-    };
-    let mut req = std::http::parse_request(raw);
+        buf.shift_front(header_end + 4);
+        req.body_bytes = buf.finish() or std::bytes::from_string("");
+    }
+    req.body = std::str::from_bytes(req.body_bytes);
     // A TLS connection's fd is no handler's to write: bytes written to it
     // would bypass the session. Its `conn_fd` is -1, so a streamed body
     // (which writes `req.conn_fd`) reaches nothing; a takeover writes and

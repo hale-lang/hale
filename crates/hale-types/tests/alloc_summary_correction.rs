@@ -423,7 +423,7 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
 
 /// The targets whose verdicts, fns invoked unboundedly or advisory sites
 /// move, each pinned in `verdict_changes`.
-const VERDICT_TARGETS: [&str; 24] = [
+const VERDICT_TARGETS: [&str; 25] = [
     "crates/hale-codegen/tests/fixtures/examples/69-http-router",
     "crates/hale-codegen/tests/fixtures/examples/92-build-an-api",
     "dna/api",
@@ -442,6 +442,7 @@ const VERDICT_TARGETS: [&str; 24] = [
     "tests/hale/coro_stack_bounded_test.hl",
     "tests/hale/http_client_stream_test.hl",
     "tests/hale/http_request_cap_test.hl",
+    "tests/hale/http_server_body_bytes_test.hl",
     "tests/hale/http_stream_test.hl",
     "tests/hale/rest_fallback_body_copies_test.hl",
     "tests/hale/rest_fallback_nested_test.hl",
@@ -3581,6 +3582,20 @@ fn verdict_changes() {
         &[
             "Front::handle StringConcat #3 InvokedUnboundedly",
             "Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly",
+        ],
+    );
+    // GH #2388: a plain Server handler answering with a body's length and bytes
+    pinned(
+        "tests/hale/http_server_body_bytes_test.hl",
+        2,
+        &[
+            "Echo::handle",
+        ],
+        &[
+            // the handler answers with the body's lengths and two of its bytes
+            ("once-per-invocation -> per-iteration-reclaim", 2),
+        ],
+        &[
         ],
     );
     // the fallback once more, over one large upload (GH #2391)

@@ -1,0 +1,103 @@
+// tests/hale/http_server_body_bytes_test.hl — GH #2388: `std::http::Server`
+// reads a request as bytes, so a body holding a NUL reaches the handler
+// whole in `body_bytes`, with `body` the String view that stops at the NUL,
+// framed by Content-Length and chunked alike. Before, the request was
+// read into a String and the body cut at the first NUL, `body_bytes` too.
+
+locus Echo {
+    fn handle(req: std::http::Request) -> std::http::Response {
+        let z = std::bytes::at(req.body_bytes, 2) or - 1;
+        let d = std::bytes::at(req.body_bytes, 4) or - 1;
+        return std::http::Response {
+            status: 200,
+            body: to_string(len(req.body_bytes)) + ":" + to_string(len(req.body)) + ":"
+                + to_string(z) + ":"
+                + to_string(d),
+        };
+    }
+}
+
+// Send `request` on a fresh connection and read until the server closes.
+fn raw_exchange(port: Int, request: Bytes) -> String {
+    let fd = std::io::tcp::connect("127.0.0.1", port) or - 1;
+    if fd < 0 {
+        return "no connection";
+    }
+    std::io::tcp::__set_recv_timeout_ns(fd, 5000000000);
+    let s = std::io::tcp::Stream { conn_fd: fd };
+    s.send_bytes(request) or discard;
+    let mut got = "";
+    let mut i = 0;
+    while i < 1000 {
+        let chunk = s.recv(4096) or "";
+        if len(chunk) == 0 {
+            break;
+        }
+        got = got + chunk;
+        i = i + 1;
+    }
+    return got;
+}
+
+// "ab", a NUL, "d", "e": five bytes, two of them the String view's
+fn nul_body() -> Bytes {
+    return std::bytes::concat(
+        std::bytes::concat(std::bytes::from_string("ab"), std::bytes::from_int(0)),
+        std::bytes::from_string("de"),
+    );
+}
+
+main locus App {
+    params {
+        plain: std::http::Server = std::http::Server { port: 0, handler: Echo { } };
+    }
+    placement {
+        plain: cooperative(pool = io) where async_io;
+    }
+    run() {
+        let port = std::io::tcp::__local_port(self.plain.listen_fd);
+        std::test::assert(port > 0, "the server is bound");
+        let body = nul_body();
+        std::test::assert_eq_int(len(body), 5, "the body is five bytes");
+        // Content-Length framing
+        let framed = std::bytes::concat(
+            std::bytes::from_string("POST /x HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\n\r\n"),
+            body,
+        );
+        let got = raw_exchange(port, framed);
+        std::test::assert(
+            std::str::ends_with(got, "\r\n\r\n5:2:0:101"),
+            "a Content-Length body holding a NUL arrives whole in body_bytes: " + got,
+        );
+        // chunked framing: one chunk of five, then the last
+        let chunked = std::bytes::concat(
+            std::bytes::concat(
+                std::bytes::from_string(
+                    "POST /x HTTP/1.1\r\nHost: t\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n",
+                ),
+                body,
+            ),
+            std::bytes::from_string("\r\n0\r\n\r\n"),
+        );
+        let got2 = raw_exchange(port, chunked);
+        std::test::assert(
+            std::str::ends_with(got2, "\r\n\r\n5:2:0:101"),
+            "a chunked body holding a NUL arrives whole in body_bytes: " + got2,
+        );
+        // a NUL in the head is refused
+        let bad = std::bytes::concat(
+            std::bytes::concat(
+                std::bytes::from_string("GET /x HTTP/1.1\r\nHost: t"),
+                std::bytes::from_int(0),
+            ),
+            std::bytes::from_string("\r\n\r\n"),
+        );
+        let refused = raw_exchange(port, bad);
+        std::test::assert(
+            std::str::starts_with(refused, "HTTP/1.1 400"),
+            "a head holding a NUL is refused: " + refused,
+        );
+    }
+}
+
+fn main() { App { }; }
