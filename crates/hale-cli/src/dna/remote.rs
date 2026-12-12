@@ -861,17 +861,39 @@ fn write_remote_ca(ca: &str) -> Result<(), String> {
     std::fs::write(&path, ca).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
+/// The head's launch token kept beside the pointer (`face-state/head.token`,
+/// mode 0600): the bearer every verb here presents to the head.
+fn write_head_token(token: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let state = face_state_dir();
+    std::fs::create_dir_all(&state).map_err(|e| format!("create {}: {e}", state.display()))?;
+    let path = state.join("head.token");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).map_err(|e| format!("write {}: {e}", path.display()))?;
+    f.write_all(format!("{token}\n").as_bytes()).map_err(|e| format!("write {}: {e}", path.display()))
+}
+/// GH #2393: the head mints a new launch token at every start, so a
+/// restart of the habitat's head (a `docker restart`, an image update, a
+/// crash) leaves every pointer's copy refused as unauthenticated. A verb
+/// that reads the habitat's machine anyway refreshes the copy from there
+/// first: the token the machine holds now, written here when it differs.
+/// Says whether it changed; a machine that cannot be reached changes
+/// nothing (the verb goes on with the copy it has, and the head's refusal
+/// names the fix).
+pub(super) fn refresh_head_token(p: &serde_json::Value) -> bool {
+    let t = Target::of(p);
+    let Ok(m) = probe(&t) else { return false };
+    let Ok((_, token, _)) = remote_state(&t, &m) else { return false };
+    if token.is_empty() || token == super::head_token() {
+        return false;
+    }
+    write_head_token(&token).is_ok()
+}
 fn write_pointer(p: &serde_json::Value, token: &str) -> Result<(), String> {
     std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
     std::fs::write(head_url_file(), format!("{}\n", p["head"].as_str().unwrap_or(""))).map_err(|e| format!("write {}: {e}", head_url_file().display()))?;
-    let state = face_state_dir();
-    std::fs::create_dir_all(&state).map_err(|e| format!("create {}: {e}", state.display()))?;
     if !token.is_empty() {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let path = state.join("head.token");
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).map_err(|e| format!("write {}: {e}", path.display()))?;
-        f.write_all(format!("{token}\n").as_bytes()).map_err(|e| format!("write {}: {e}", path.display()))?;
+        write_head_token(token)?;
     }
     std::fs::write(pointer_path(), format!("{}\n", serde_json::to_string_pretty(p).unwrap_or_default())).map_err(|e| format!("write {}: {e}", pointer_path().display()))
 }
@@ -1077,6 +1099,11 @@ pub(super) fn status(p: &serde_json::Value) -> ExitCode {
     println!("{:<8}{}", "name", p["name"].as_str().unwrap_or(""));
     let identity = p["identity"].as_str().unwrap_or("");
     println!("{:<8}on {} (record {}…)", "genome", p["host"].as_str().unwrap_or(""), &identity[..12.min(identity.len())]);
+    // GH #2393: the launch token this machine presents, refreshed from the
+    // habitat's machine before the head is asked anything
+    if refresh_head_token(p) {
+        println!("{:<8}the head's launch token changed since this machine was pointed at it (the head restarted); the pointer's copy is refreshed", "note");
+    }
     let up = answers(head);
     let face_up = answers(p["face"].as_str().unwrap_or(""));
     println!("{:<8}{}/ ({})", "face", p["face"].as_str().unwrap_or(""), if face_up { "up" } else { "down: `hale habitat up --host` starts it" });
@@ -1883,6 +1910,20 @@ pub(super) fn refuse_local_up(p: &serde_json::Value) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    /// GH #2393: an unauthenticated refusal through a pointer names the
+    /// stale launch token and the verbs that refresh it; the same refusal
+    /// with no pointer, or any other status, is left as the head said it.
+    #[test]
+    fn a_refusal_through_a_pointer_names_the_stale_token() {
+        let p = serde_json::json!({ "host": "rack-a.lan" });
+        let through = crate::dna::habitat::refusal_message("Commands::index", "sign in at /auth/login", 401, Some(&p));
+        assert!(through.starts_with("the habitat's head refused Commands::index: sign in at /auth/login; the head's launch token may have changed"), "{through}");
+        assert!(through.contains("`hale habitat status` refreshes the pointer's copy, `hale habitat up --host rack-a.lan --attach` re-points this machine"), "{through}");
+        let local = crate::dna::habitat::refusal_message("Commands::index", "sign in at /auth/login", 401, None);
+        assert_eq!(local, "the habitat's head refused Commands::index: sign in at /auth/login");
+        let other = crate::dna::habitat::refusal_message("Commands::index", "no such organism", 404, Some(&p));
+        assert_eq!(other, "the habitat's head refused Commands::index: no such organism");
+    }
     /// Every SSH connection the habitat makes pins post-quantum key
     /// exchange: the exchanges this ssh knows, in order, and the whole
     /// list (for ssh to refuse) when it knows neither, never a classical one.

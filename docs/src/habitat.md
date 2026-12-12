@@ -16,6 +16,11 @@ hale habitat graft voice
 hale habitat status
 ```
 
+A `status` run from another machine first refreshes that machine's copy of the
+head's launch token from the habitat's host, because the head mints a new one
+every time it starts; before that, a restart of the head left every pointer
+refused with "sign in at /auth/login" until it was re-pointed.
+
 ### More than one habitat on a machine
 
 A laptop can administer several habitats: a home one and a work one, a throwaway habitat to try a branch beside the real one, or a laptop-only habitat beside one on a server. Each lives in a directory of its own under `${XDG_DATA_HOME:-~/.local/share}/hale/habitat/`, and one of them is **current**: the one every `hale habitat` and `hale dna` verb acts on.
