@@ -44,10 +44,12 @@ fn main() {
     let s = std::bytes::builder::__snapshot(k);
     let x = std::bytes::builder::__xor_mask_into(k, b, 305419896);
     let sf = std::bytes::builder::__shift_front(k, 1);
+    let kept = std::bytes::builder::__truncate(k, 1);
     let cl = std::bytes::builder::__clear(k);
     let fin = std::bytes::builder::__finish(k);
     let fr = std::bytes::builder::__free(k);
     std::bytes::builder::__shift_front(h, 1);
+    std::bytes::builder::__truncate(h, 1);
     std::bytes::builder::__clear(h);
     std::bytes::builder::__free(h);
 
