@@ -1586,7 +1586,12 @@ pub fn judge_forbid_reaches(
                     absorption[*a as usize].nodes[*n as usize].decl.as_str(),
                 ),
             },
-            Some(crate::callgraph::MAX_STEPS),
+            // GH #2407: no step cap. The walk visits each vertex once (the
+            // engine's `seen` set), so its steps are the graph's vertices
+            // and a cap only bounded the size of program a claim could be
+            // certified over; `callgraph::MAX_STEPS` stays with the per-path
+            // counting walks it was made for.
+            None,
             HolePolicy::Halt,
         );
         let verdict = match search {

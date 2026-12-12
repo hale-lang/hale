@@ -368,6 +368,24 @@ mod tests {
         g
     }
 
+    /// GH #2407: a visited-set walk is linear in the graph, so the claims
+    /// evaluator runs it with no step cap and a program past 20,000
+    /// reachable vertices is certified like a small one; the cap, when a
+    /// caller asks for one, still says so rather than spinning.
+    #[test]
+    fn a_walk_past_twenty_thousand_vertices_completes_without_a_cap() {
+        let n: u32 = 25_000;
+        let successors = |v: &u32| -> Visit<u32, (), ()> {
+            if *v + 1 < n { Visit::edges(vec![(*v + 1, ())]) } else { Visit::edges(Vec::new()) }
+        };
+        let uncapped = search([0u32], successors, |v: &u32| *v == n, |_: &u32| false, None, HolePolicy::Halt);
+        assert!(matches!(uncapped, Search::NotFound), "the whole chain is walked and the absent vertex is not found");
+        let found = search([0u32], successors, |v: &u32| *v == n - 1, |_: &u32| false, None, HolePolicy::Halt);
+        assert!(matches!(found, Search::Found { hit, .. } if hit == n - 1), "the last vertex is reached");
+        let capped = search([0u32], successors, |v: &u32| *v == n, |_: &u32| false, Some(crate::callgraph::MAX_STEPS), HolePolicy::Halt);
+        assert!(matches!(capped, Search::Saturated { .. }), "a caller's cap still trips at the ceiling");
+    }
+
     #[test]
     fn a_path_names_the_label_of_each_hop() {
         let g = chain();

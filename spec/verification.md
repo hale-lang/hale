@@ -1392,7 +1392,9 @@ through-stdlib reachability, `require`/`count` cardinality,
 alternatives group by (from, interface, method) and fold with
 max). Remaining compiler-certified: `bound` over built-in classes
 (site counting through the stdlib interior, deliberately not
-serialized) and any walk past the step ceiling. The derivation
+serialized) and any counting walk past its step ceiling (the
+reachability walk and the interior absorption have none: each visits
+a vertex once, GH #2407). The derivation
 (source → model) remains the trust root.
 
 **§8 — one schema of record** (#392): every fn-grained certificate

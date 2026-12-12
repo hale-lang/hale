@@ -3105,15 +3105,16 @@ pub fn derive_application_model_over(
         };
         index.insert(next.clone(), 0);
         order.push(next.clone());
+        // GH #2407: no cap on the worklist. `index` admits each vertex
+        // once, so the walk is the interior's own size; the cap it had
+        // (`callgraph::MAX_STEPS`, from the per-path counting walks) only
+        // bounded the program a claim could be certified over, and a
+        // large api met it as "reachability walk exceeded 20000 steps".
+        // `AbsorbedEvent::Truncated` stays in the schema for a model that
+        // carries one, and the evaluator still refuses to certify past it;
+        // this builder no longer writes it.
         let mut cursor = 0usize;
-        let mut truncated = false;
         while cursor < order.len() {
-            if order.len() as u32 > crate::callgraph::MAX_STEPS {
-                // Explicit residue: a judgment must not treat a
-                // truncated interior as fully explored.
-                truncated = true;
-                break;
-            }
             let n = order[cursor].clone();
             cursor += 1;
             let mut events: Vec<hale_model::AbsorbedEvent> =
@@ -3389,26 +3390,6 @@ pub fn derive_application_model_over(
                 carries,
                 events,
             });
-        }
-        if truncated {
-            // Truncation lands at the actual UNEXPANDED
-            // frontier (review round 3): every discovered-but-
-            // unwalked node materializes with a lone Truncated
-            // event, so (a) interior targets referencing it stay
-            // in range, (b) the known prefix keeps its complete
-            // event lists, and (c) a walk surfaces saturation
-            // exactly where knowledge ends — not on entry.
-            for k in order.iter().skip(nodes.len()) {
-                nodes.push(hale_model::AbsorbedNode {
-                    display: disp(k),
-                    decl: k.decl(),
-                    carries: Vec::new(),
-                    direct_effects: Vec::new(),
-                    events: vec![
-                        hale_model::AbsorbedEvent::Truncated,
-                    ],
-                });
-            }
         }
         nodes
     };
