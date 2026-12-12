@@ -4,7 +4,8 @@
 // twice, five copies of the body beyond the receive buffer, and a
 // downstream api's peak grew by four more bodies a request than v0.40.0's.
 // The fallback now parses the head alone and takes one slice for
-// `body_bytes` and one String view for `body`. The handler reports the
+// `body_bytes` and one String view for `body`; since GH #2397 the
+// received buffer is `body_bytes` itself, no slice. The handler reports the
 // process's resident size while it runs, when every copy the listener
 // made is still live; the client (same process) compares it with the
 // resident size just before the upload. Current RSS, not the peak: the
@@ -84,6 +85,14 @@ locus Driver {
 
         let body = big(8);
         let n = len(body);
+        let warm = post_bytes(base + "/upload", body);
+        std::test::assert_eq_int(warm.status, 200, "the fallback answers");
+        let warm_text = std::str::from_bytes(warm.body);
+        std::test::assert(
+            std::str::starts_with(warm_text, to_string(n) + " "),
+            "and saw the body: " + warm_text,
+        );
+
         let before = std::process::rss_bytes();
         let r = post_bytes(base + "/upload", body);
         std::test::assert_eq_int(r.status, 200, "the large upload is answered");
@@ -97,12 +106,16 @@ locus Driver {
         let during = std::str::parse_int(answer[(sp + 1)..len(answer)]) or 0;
         std::test::assert(during > 0, "the handler reported the resident size: " + answer);
         let grown = during - before;
-        // live while the handler runs: the client's request bytes, and on
-        // the listener the received buffer, the body's slice and its
-        // String view; v0.42.0 held three more copies of the body there
+        // live while the handler runs: on the listener the received
+        // buffer, which is `body_bytes` itself, and its String view (GH
+        // #2397). Resident pages are a coarse oracle (the buffer's freed
+        // doubling steps stay resident on glibc: Linux reads 2.07 bodies
+        // where macOS reads 1.25), so this bound only refuses v0.42.0's
+        // shape (5.2); the exact count, in arena bytes, is
+        // `api_rest_body_residency` in the codegen suite
         std::test::assert(
-            grown < 4 * n,
-            "while the handler runs, fewer than four bodies more are resident than before the upload: "
+            grown < 3 * n,
+            "while the handler runs, fewer than three bodies more are resident than before the upload: "
                 + to_string(grown) + " more, for a body of " + to_string(n),
         );
         "rest.done" <- Done { ok: true };

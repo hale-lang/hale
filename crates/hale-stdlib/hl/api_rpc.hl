@@ -2401,18 +2401,23 @@ locus __StdApiHttpPeer {
                     // answers it on this connection, as a Server's would
                     self.published = true;
                     self.answered = true;
-                    let whole = body.finish() or std::bytes::from_string("");
-                    // GH #2391: the head alone is parsed (as the routing
-                    // `head` was); the body is one slice of the received
-                    // buffer, and `body` the String view of that slice, so a
-                    // large request is copied twice here, not five times
+                    // GH #2391, #2397: the head alone is parsed, from the
+                    // head buffer the routing read (`raw` holds it whole);
+                    // the receive buffer, its head shifted off, IS the body
+                    // (`finish` hands the buffer over, no slice), and `body`
+                    // the String view of it: through the handler call a
+                    // large request is resident twice, where v0.42.0 held
+                    // it five times and v0.42.1 three
                     let mut req = std::http::parse_request(
-                        std::str::from_bytes(std::bytes::slice(whole, 0, head_end + 4)),
+                        std::str::from_bytes(std::bytes::slice(raw, 0, head_end + 4)),
                     );
                     req.conn_fd = self.fd;
-                    // GH #2356: the body as received, every byte; `body`
-                    // is the String view of the same bytes
-                    req.body_bytes = std::bytes::slice(whole, head_end + 4, head_end + 4 + want);
+                    body.shift_front(head_end + 4);
+                    // GH #2356: the body as received, every byte, and no
+                    // more: what a client pipelined after it is cut off in
+                    // place, so no slice copy sits beside the buffer
+                    body.truncate(want);
+                    req.body_bytes = body.finish() or std::bytes::from_string("");
                     req.body = std::str::from_bytes(req.body_bytes);
                     // a name no program binds: a program's own `serve`
                     // would otherwise be the one called

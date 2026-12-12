@@ -329,11 +329,12 @@ fn own_scope_let_block_scope_test() {
             // (`__tls_recv`, #2312 review); 555 since `std::secret::Credential`
             // signs with the Ed25519 + ML-DSA-65 composite (`sign_hybrid`,
             // `hybrid_public`, its seed helper, and the composite's six
-            // framing fns in `crypto.hl`)
+            // framing fns in `crypto.hl`); 557 since `BytesBuilder.truncate`
+            // came (GH #2397)
             changed_lines(&stable_dump(&old.render()), &stable_dump(&now.render())),
             [
-                "- # 556 fns, 32 entry points, 133 invoked-unboundedly",
-                "+ # 556 fns, 32 entry points, 132 invoked-unboundedly",
+                "- # 557 fns, 32 entry points, 133 invoked-unboundedly",
+                "+ # 557 fns, 32 entry points, 132 invoked-unboundedly",
                 "- call  count loop_depth=0 result=local",
                 "+ call  <unresolved: count> loop_depth=0 result=local",
                 "- call  count loop_depth=0 result=local",

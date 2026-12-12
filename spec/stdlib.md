@@ -215,7 +215,8 @@ The discipline that follows:
    `append` (chunk: Bytes) / `append_str` (s: String — append the
    string's bytes verbatim in one strlen + memcpy; `String` only,
    a non-NUL-terminated `StringView` must be materialized first) /
-   `len` / `shift_front` / `clear` / `snapshot` /
+   `len` / `shift_front` / `truncate` (n: Int — keep the first n
+   bytes, in place) / `clear` / `snapshot` /
    `finish` / `view` / `text_view`, plus the binary-pack writers
    below) or a `Bytes` (immutable length-prefixed blob with
    functions `at` / `slice` / `len` / `concat`). The typechecker

@@ -31405,6 +31405,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             Id::BytesBuilderShiftFrontRaw => {
                 self.lower_std_bytes_builder_shift_front(args, scope)
             }
+            Id::BytesBuilderTruncateRaw => {
+                self.lower_std_bytes_builder_truncate(args, scope)
+            }
             Id::BytesBuilderClearRaw => {
                 self.lower_std_bytes_builder_clear(args, scope)
             }
@@ -32532,6 +32535,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::BytesBuilderNewRaw
             | Id::BytesBuilderShiftFrontRaw
             | Id::BytesBuilderSnapshotRaw
+            | Id::BytesBuilderTruncateRaw
             | Id::BytesBuilderTextViewRaw
             | Id::BytesBuilderViewRaw
             | Id::BytesBuilderXorMaskIntoRaw

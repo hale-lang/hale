@@ -75,6 +75,7 @@ ns std::bytes::builder open_prefixes=[]
   __new pure
   __shift_front pure
   __snapshot pure
+  __truncate pure
   __text_view pure
   __view pure
   __xor_mask_into pure
@@ -885,6 +886,7 @@ std::bytes::builder::__new | lookup=bytes::builder@3 | locus=false | effects=pur
 std::bytes::builder::__shift_front | lookup=bytes::builder@3 | locus=false | effects=pure | sig=(Int, Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__shift_front
 std::bytes::builder::__snapshot | lookup=bytes::builder@3 | locus=false | effects=pure | sig=(Int) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=__snapshot
 std::bytes::builder::__text_view | lookup=bytes::builder@3 | locus=false | effects=pure | sig=(Int) -> StrView | ret_ty=StringView | or=- | parks=false | holds=false | unknown=- | suggest=__text_view
+std::bytes::builder::__truncate | lookup=bytes::builder@3 | locus=false | effects=pure | sig=(Int, Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__truncate
 std::bytes::builder::__view | lookup=bytes::builder@3 | locus=false | effects=pure | sig=(Int) -> BytesView | ret_ty=BytesView | or=- | parks=false | holds=false | unknown=- | suggest=__view
 std::bytes::builder::__xor_mask_into | lookup=bytes::builder@3 | locus=false | effects=pure | sig=(Int, Bytes, Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__xor_mask_into
 std::bytes::clone | lookup=bytes@2 | locus=false | effects=pure | sig=(Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=false | holds=false | unknown=- | suggest=clone

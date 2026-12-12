@@ -36726,6 +36726,20 @@ void lotus_bytes_builder_shift_front(void *handle, int64_t n) {
     b->mutation_epoch += 1;
 }
 
+/* GH #2397: drop everything past the first n bytes, in place (the tail
+ * of a receive buffer that holds what a client pipelined after the body
+ * it declared), so `finish` hands over exactly the body and no slice
+ * copy is made beside it. n at or past the length is a no-op. */
+void lotus_bytes_builder_truncate(void *handle, int64_t n) {
+    if (!handle) return;
+    lotus_bytes_builder_t *b = (lotus_bytes_builder_t *)handle;
+    if (n < 0) n = 0;
+    int64_t cur_len = lotus_bb_len(b);
+    if (n >= cur_len) return;
+    lotus_bb_set_len(b, n);
+    b->buf[n] = '\0';
+    b->mutation_epoch += 1;
+}
 void lotus_bytes_builder_clear(void *handle) {
     if (!handle) return;
     lotus_bytes_builder_t *b = (lotus_bytes_builder_t *)handle;

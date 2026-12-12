@@ -41,6 +41,8 @@ mod api_pb_codec;
 mod api_rest;
 #[path = "api_rest_conc.rs"]
 mod api_rest_conc;
+#[path = "api_rest_body_residency.rs"]
+mod api_rest_body_residency;
 #[path = "api_runtime.rs"]
 mod api_runtime;
 #[path = "api_serve_build.rs"]

@@ -80,6 +80,11 @@ pub(crate) trait BytesStdlib<'ctx> {
         args: &[Expr],
         scope: &Scope<'ctx>,
     ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError>;
+    fn lower_std_bytes_builder_truncate(
+        &mut self,
+        args: &[Expr],
+        scope: &Scope<'ctx>,
+    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError>;
     fn lower_std_bytes_builder_clear(
         &mut self,
         args: &[Expr],
@@ -1174,6 +1179,42 @@ impl<'ctx, 'p> BytesStdlib<'ctx> for Cx<'ctx, 'p> {
             .expect("lotus_bytes_builder_shift_front declared");
         self.builder
             .build_call(f, &[handle_ptr.into(), n_val.into()], "bb.shift")
+            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        Ok((h_int, CodegenTy::Int))
+    }
+
+    /// GH #2397: `std::bytes::builder::__truncate(handle, n)`: keeps the
+    /// first n bytes in place, capacity preserved; n at or past the length
+    /// changes nothing. Returns the handle, as `__shift_front` does.
+    fn lower_std_bytes_builder_truncate(
+        &mut self,
+        args: &[Expr],
+        scope: &Scope<'ctx>,
+    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+        if args.len() != 2 {
+            return Err(CodegenError::Unsupported(format!(
+                "std::bytes::builder::__truncate takes 2 args (handle, n), got {}",
+                args.len()
+            )));
+        }
+        let (h_int, handle_ptr) = self.lower_bytes_builder_handle_arg(
+            &args[0],
+            scope,
+            "std::bytes::builder::__truncate",
+        )?;
+        let (n_val, n_ty) = self.lower_expr(&args[1], scope)?;
+        if n_ty != CodegenTy::Int {
+            return Err(CodegenError::Unsupported(format!(
+                "std::bytes::builder::__truncate: n must be Int, got {}",
+                n_ty
+            )));
+        }
+        let f = self
+            .module
+            .get_function("lotus_bytes_builder_truncate")
+            .expect("lotus_bytes_builder_truncate declared");
+        self.builder
+            .build_call(f, &[handle_ptr.into(), n_val.into()], "bb.truncate")
             .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
         Ok((h_int, CodegenTy::Int))
     }
