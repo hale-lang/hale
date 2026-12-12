@@ -423,7 +423,7 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
 
 /// The targets whose verdicts, fns invoked unboundedly or advisory sites
 /// move, each pinned in `verdict_changes`.
-const VERDICT_TARGETS: [&str; 23] = [
+const VERDICT_TARGETS: [&str; 24] = [
     "crates/hale-codegen/tests/fixtures/examples/69-http-router",
     "crates/hale-codegen/tests/fixtures/examples/92-build-an-api",
     "dna/api",
@@ -439,12 +439,13 @@ const VERDICT_TARGETS: [&str; 23] = [
     "tests/hale/api_enum_field_test.hl",
     "tests/hale/api_map_field_test.hl",
     "tests/hale/api_optional_field_test.hl",
+    "tests/hale/coro_stack_bounded_test.hl",
     "tests/hale/http_client_stream_test.hl",
     "tests/hale/http_request_cap_test.hl",
     "tests/hale/http_stream_test.hl",
+    "tests/hale/rest_fallback_body_copies_test.hl",
     "tests/hale/rest_fallback_nested_test.hl",
     "tests/hale/rest_fallback_self_test.hl",
-    "tests/hale/rest_fallback_body_copies_test.hl",
     "tests/hale/rest_fallback_test.hl",
     "tests/hale/router_middleware_test.hl",
 ];
@@ -3560,6 +3561,26 @@ fn verdict_changes() {
             "Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly",
             "Front::handle StructLit(\"std::http::Response\") #2 InvokedUnboundedly",
             "Front::handle StructLit(\"std::http::Response\") #3 InvokedUnboundedly",
+        ],
+    );
+    // GH #2395: a fallback renewing a bounded[Row; 4096] place on each request
+    pinned(
+        "tests/hale/coro_stack_bounded_test.hl",
+        0,
+        &[
+            "Front::handle",
+            "Store::count",
+            "Store::renew",
+            "Tokens::principal",
+            "Tokens::refused",
+        ],
+        &[
+            ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 2),
+            ("once-per-invocation -> per-iteration-reclaim", 2),
+        ],
+        &[
+            "Front::handle StringConcat #3 InvokedUnboundedly",
+            "Front::handle StructLit(\"std::http::Response\") #1 InvokedUnboundedly",
         ],
     );
     // the fallback once more, over one large upload (GH #2391)

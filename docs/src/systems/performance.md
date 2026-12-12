@@ -62,6 +62,7 @@ Because a non-scratch free `fn` allocates from its caller's region, stack placem
 - Every use of the binding is a direct index read or write (`t[i]`). Passing the array to a function, returning it, storing it in a field, aliasing it with `let`, or iterating over it with `for` moves it to the arena.
 - The element type is a scalar primitive.
 - Total stack-table storage in the function does not exceed 8 KiB (cooperative coroutine stacks are 64 KiB). Larger tables remain valid but allocate on the arena.
+  The same cap holds for the compiler's own frame copies of a `bounded` list (the list a `for` walks, the old list on a locus field's assignment): past 8 KiB they take the arena, so a `bounded[T; 4096]` field never puts ~100 KiB on a coroutine stack. Each coroutine stack has a guard page below it, so an overrun faults instead of corrupting the heap.
 
 ## Avoiding Loop Accumulation
 

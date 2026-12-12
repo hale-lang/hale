@@ -81,8 +81,15 @@ fn alloca_extent(line: &str) -> usize {
     }
     // An aggregate type contains its own commas — `{ i64, i64 }` was
     // matching the explicit-count branch below and reporting its
-    // alignment as a size. Only a SIMPLE type can carry a count.
+    // alignment as a size. Only a SIMPLE type can carry a count. An
+    // aggregate holding an array (`{ i64, [4096 x { ptr, ptr, i1 }] }`,
+    // a `bounded` list's storage, GH #2395) is as big as that array.
     if rest.starts_with('{') || rest.starts_with('<') {
+        if let Some((_, inner)) = rest.split_once('[') {
+            if let Some((n, _)) = inner.split_once(" x ") {
+                return n.trim().parse::<usize>().unwrap_or(0);
+            }
+        }
         return 0;
     }
     // `i8, i64 65536, align 16`
@@ -96,10 +103,25 @@ fn alloca_extent(line: &str) -> usize {
     0
 }
 
+/// An `alloca %type.Held` names a type the module defines
+/// (`%type.Held = type { { i64, [4096 x ptr] } }`, GH #2395): its extent
+/// is the definition's.
+fn named_alloca_extent(ir: &str, line: &str) -> usize {
+    let Some(rest) = line.split_once("alloca %").map(|(_, r)| r) else {
+        return 0;
+    };
+    let name: String = rest.chars().take_while(|c| !c.is_whitespace() && *c != ',').collect();
+    let def_prefix = format!("%{name} = type ");
+    ir.lines()
+        .find_map(|l| l.strip_prefix(&def_prefix))
+        .map(|body| alloca_extent(&format!("alloca {body}")))
+        .unwrap_or(0)
+}
+
 fn big_allocas(ir: &str, min_elems: usize) -> Vec<String> {
     ir.lines()
         .filter(|l| l.contains("alloca"))
-        .filter(|l| alloca_extent(l) > min_elems)
+        .filter(|l| alloca_extent(l).max(named_alloca_extent(ir, l)) > min_elems)
         .map(|l| l.trim().to_string())
         .collect()
 }
@@ -276,5 +298,92 @@ fn the_detector_recognises_a_stack_buffer() {
         !big_allocas("  %buf = alloca [4096 x i64], align 8", 1024)
             .is_empty(),
         "big_allocas must report a genuine 4096-element buffer"
+    );
+}
+
+/// `Store.renew` over a `bounded[Row; cap]` place: a walk of the list it
+/// owns and an assignment of the new list to the field, the shape of a
+/// data plane's row renewal.
+fn bounded_program(cap: usize) -> String {
+    format!(
+        "type Row {{ id: String = \"\"; key: String = \"\"; present: Bool = false; }}\n\
+         type Held {{ rows: bounded[Row; {cap}]; }}\n\
+         locus Store {{\n\
+             params {{ rows: Held = Held {{ }}; }}\n\
+             @bounded_by(self.rows)\n\
+             fn renew(row: Row) -> Row {{\n\
+                 let mut next = Held {{ }};\n\
+                 let mut out = Row {{ }};\n\
+                 for held in self.rows.rows {{\n\
+                     if held.key == row.key {{ out = held; }}\n\
+                     next.rows.push(held) or discard;\n\
+                 }}\n\
+                 if !out.present {{ out = row; out.present = true; next.rows.push(out) or discard; }}\n\
+                 self.rows = next;\n\
+                 return out;\n\
+             }}\n\
+         }}\n\
+         main locus App {{\n\
+             params {{ store: Store = Store {{ }}; }}\n\
+             run() {{ let r = self.store.renew(Row {{ id: \"r\", key: \"k\" }}); println(r.id); }}\n\
+         }}\n\
+         fn main() {{ App {{ }}; }}"
+    )
+}
+
+/// GH #2395: the frame copies the compiler makes of a `bounded` list (the
+/// walk of an owned place's list, the old list on a locus place's
+/// assignment) take the arena past the same cap. `bounded[Row; 4096]` of
+/// a three-field row is about 98 KiB of storage; as a frame slot it
+/// overran a 64 KiB coroutine stack into the heap.
+#[test]
+fn a_large_bounded_snapshot_is_not_on_the_stack() {
+    let ir = ir_for("bounded", &bounded_program(4096));
+    let big = big_allocas(&ir, 1024);
+    assert!(
+        big.is_empty(),
+        "a bounded list's frame copy became a stack allocation past the cap:\n{}",
+        big.join("\n")
+    );
+}
+
+/// The detector sees a `bounded` storage's shape and a named record type's
+/// definition (GH #2395), and still not a plain aggregate's alignment.
+#[test]
+fn the_detector_recognises_a_bounded_storage() {
+    assert_eq!(alloca_extent("  %snap = alloca { i64, [4096 x { ptr, ptr, i1 }] }, align 8"), 4096);
+    assert_eq!(alloca_extent("  %s = alloca { i64, i64 }, align 8"), 0);
+    let ir = "%type.Held = type { { i64, [4096 x ptr] } }\n%type.Row = type { ptr, ptr, i1 }\n";
+    assert_eq!(named_alloca_extent(ir, "  %snap = alloca %type.Held, align 8"), 4096);
+    assert_eq!(named_alloca_extent(ir, "  %r = alloca %type.Row, align 8"), 0);
+}
+
+/// The cap is the fn's, not the copy's (GH #2395 review): with a
+/// capacity of 640 each copy is about 5 KiB and fits alone, and three of
+/// them would be 15 KiB of frame. Only what fits under 8 KiB in total
+/// stays a frame slot; the rest take the arena.
+#[test]
+fn frame_copies_share_the_fn_cap() {
+    let ir = ir_for(
+        "bounded640",
+        &bounded_program(640),
+    );
+    let renew: String = ir
+        .lines()
+        .skip_while(|l| !(l.starts_with("define ") && l.contains("Store") && l.contains("renew")))
+        .take_while(|l| !l.starts_with('}'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!renew.is_empty(), "Store.renew is in the IR");
+    let copies: Vec<&str> = renew
+        .lines()
+        .filter(|l| l.contains("alloca") && (l.contains("for.bounded.owned") || l.contains("self_field.snap") || l.contains("self_field.old_snap")))
+        .filter(|l| alloca_extent(l).max(named_alloca_extent(&ir, l)) >= 640)
+        .collect();
+    assert!(
+        copies.len() <= 1,
+        "frame copies that fit alone still share the fn's 8 KiB cap; {} are stack slots:\n{}",
+        copies.len(),
+        copies.join("\n")
     );
 }

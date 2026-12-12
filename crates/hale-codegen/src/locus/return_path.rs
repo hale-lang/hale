@@ -1501,7 +1501,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     || nested_desc.is_some()
                     || tinfo.fields.values().any(|(_, f)| self.field_needs_anchor(f));
                 if rewrites {
-                    let snap = self.alloca_in_entry(tinfo.struct_ty.into(), "self_field.snap")?;
+                    // GH #2395: in the arena past the frame cap
+                    let snap = self.frame_copy_slot(tinfo.struct_ty.into(), "self_field.snap")?;
                     let snap_size = tinfo.struct_ty.size_of().expect("struct has known size");
                     self.builder
                         .build_memcpy(snap, 8, rhs.into_pointer_value(), 8, snap_size)
@@ -1529,7 +1530,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         let old_snap = match &nested_desc {
             Some(desc) if !desc.is_empty() => {
                 let storage = self.self_field_block_type(slot_ty)?;
-                let snap = self.alloca_in_entry(storage, "self_field.old_snap")?;
+                let snap = self.frame_copy_slot(storage, "self_field.old_snap")?;
                 self.emit_memcpy_call(snap, existing_ptr, size, "self_field.old_snap.memcpy")?;
                 Some(snap)
             }

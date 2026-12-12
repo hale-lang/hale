@@ -9094,6 +9094,25 @@ row	App@literal1	App	main	default
 row	~	Board	main	default
 row	~.w	Worker	main	inherited
 
+== tests/hale/coro_stack_bounded_test.hl
+root	App
+domain	pool:work	async_io
+domain	pool:edge	async_io
+domain	pool:client	async_io
+hole	App@literal1.__rpc_h_1.held.h	reuse `self.fallback`
+hole	App@literal1.__rpc_h_1.held.h	unresolved declaration `std::http::Handler`
+hole	App@literal1.__rpc_h_1.conns.handler.fallback	reuse `self.held`
+hole	App@literal1.__rpc_h_1.conns.handler.mounts	reuse `self.held_mounts`
+row	App@literal1	App	main	default
+row	App@literal1.driver	Driver	pool:client	entry	off owner
+row	App@literal1.probe	Probe	pool:work	entry	off owner
+row	App@literal1.tokens	Tokens	main	default
+shared	App@literal1.__rpc_h_1	__StdApiHttpListener #e62e7499
+-- App@literal1.front	Front
+row	~	Front	pool:edge	entry	off owner
+row	~.store	Store	pool:edge	inherited
+shared	dynamic	sites in the seed #46e1773c
+
 == tests/hale/crypto_hybrid_test.hl
 row	__StdCryptoHybridX25519Mlkem768DecapsKey@main1	__StdCryptoHybridX25519Mlkem768DecapsKey	main	default
 row	__StdCryptoHybridX25519Mlkem768DecapsKey@main5	__StdCryptoHybridX25519Mlkem768DecapsKey	main	default

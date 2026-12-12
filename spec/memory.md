@@ -310,6 +310,15 @@ cooperative-pool coroutine stack, and whether a given function
 runs on one is not knowable at its definition, so the cap holds
 everywhere. An array past the cap keeps the arena.
 
+The same cap holds for the frame copies the compiler makes of a
+`bounded` list's storage — the list a `for` walks when the place it
+came from may be written in the loop's body, and the old list when
+a locus field holding one is assigned — which take the arena past
+8 KiB (a `bounded[Row; 4096]` of a three-field row is about 98 KiB,
+more than a coroutine stack). A cooperative-pool coroutine stack has
+a guard page below it: a frame that outgrows it faults at once rather
+than writing into the heap beneath.
+
 This is a placement rule, not a semantic one: the values, the
 indexing, and the reclamation order a program can observe are
 unchanged.
