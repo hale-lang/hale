@@ -8,6 +8,53 @@ behavior.
 
 ## Unreleased
 
+## v0.43.0 — claims certified at any program size, and a leg that travels between hosts (2026-12-12)
+
+The release a downstream api was waiting on: a `reaches` claim is
+certified over a program of any size. The claims reachability search,
+the stdlib-interior absorption and the through-stdlib contraction are
+each a visited-once walk, so the 20,000-step ceiling the per-path
+counting walks need only bounded how large a program a claim could be
+certified over; an api a few thousand functions wide was being bent to
+fit under it (downstream handoff, #2407). The three walks run uncapped
+and the cap stays with the counting walks it was made for (#2408).
+
+The rest is the week's friction, closed: `std::http::Server` reads a
+request as bytes, so a body with a NUL byte reaches its handler whole
+(#2406), and `http::Rest`'s fallback keeps a large request resident
+twice rather than three times, with `BytesBuilder.truncate(n)` added
+for it (#2398); a method's large bounded copies take the arena instead
+of the 64 KiB coroutine stack, and every coroutine stack has a guard
+page (#2396); `hale habitat status` through a pointer refreshes the
+launch token the head re-mints at every start (#2402); a leg's binary
+cache is keyed by host and toolchain and built for the portable
+baseline, so a project tree carried between machines runs on both
+(#2403); and `hale dna secret set` warns about a value that still ends
+in whitespace (#2404). The README is current (#2400).
+
+### Breaking
+
+None.
+
+### Added
+
+- `std::bytes::BytesBuilder.truncate(n)`: keep the first `n` bytes, in place; `n` at or past the length changes nothing.
+
+### Fixed
+
+- A method that walks a `bounded` list it owns, assigns a `bounded` place or assigns a record to a locus field no longer copies the whole storage onto its frame when the storage is over 8 KiB: those copies take the arena, as a large array literal does. A record holding `bounded[Row; 4096]` put 32 KiB per copy on a cooperative pool's 64 KiB coroutine stack and overran it into the heap, a segfault on the next request on Linux (downstream handoff, #2395).
+- Every coroutine stack has a guard page below it: a frame that outgrows the stack faults where it happens instead of writing over the heap.
+- `http::Rest`'s fallback hands its receive buffer over as the request's `body_bytes` instead of slicing a copy out of it and keeping both through the handler call, so a large request is resident twice while the handler runs (the Bytes and its String view), not three times; a request a client pipelined behind the body is cut off in place, not by a slice (downstream handoff, #2397).
+- `hale habitat status` run through a pointer refreshes the pointer's copy of the head's launch token from the habitat's machine before asking the head, since the head mints a new one at every start; an unauthenticated refusal through a pointer names the stale token and the verbs that refresh it instead of "sign in at /auth/login" (#2393).
+- `hale dna work`: the leg binary's cache key names the host (`uname -sm`) and the toolchain beside the leg's sources, so a project tree carried between machines builds a leg for each instead of failing to run the other host's; an exec-format failure says whose binary sits there and what to remove (#2375).
+- `hale dna secret set` warns when a piped value still ends in whitespace after its one line end is taken off (a second line end, `echo -e`, a blank last line, a trailing space): the value is stored as is, and a bearer with a line break in it is refused when presented (#2399).
+- `std::http::Server` reads a request as bytes, so a body holding a NUL byte reaches the handler whole in `body_bytes` (with `body` the String view that stops at the NUL), under Content-Length and chunked framing alike; a request head holding a NUL is refused as malformed, as the Rest listener refuses it (#2388).
+- A `reaches` claim and the stdlib interior behind it are certified over a program of any size: the claims reachability search and the interior absorption, both visited-once walks, no longer stop at the 20,000-step ceiling that bounded the per-path counting walks, which used to fail a large program's claims with "reachability walk exceeded 20000 steps" (#2407).
+
+### Docs
+
+- The README is current at v0.42.1: what has shipped and what is next, the eleven claim forms, a paragraph on the Lean package, the real example counts; the altitude aside, the duplicated deployment paragraph, the LSP wall of text and the break history trimmed.
+
 ## v0.42.1 — a request's body copied twice, not five times (2026-12-11)
 
 A patch release for a memory regression v0.42.0 introduced in
