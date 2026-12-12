@@ -1405,88 +1405,34 @@ pub fn derive_application_model_over(
             }
         }
     }
-    // Through-stdlib contraction — with a TWO-component lattice.
-    // "Inside a loop" and "unbounded" are separate facts (a path
-    // through a statically bounded loop is looped but NOT
-    // unbounded), and a node is revisited whenever EITHER component
-    // strengthens, so results cannot depend on traversal order.
-    #[derive(Clone, Copy, PartialEq, Eq, Default)]
-    struct PathFlags {
-        in_loop: bool,
-        unbounded: bool,
-    }
-    impl PathFlags {
-        fn join(self, o: PathFlags) -> PathFlags {
-            PathFlags {
-                in_loop: self.in_loop || o.in_loop,
-                unbounded: self.unbounded || o.unbounded,
-            }
-        }
-        fn strengthens(self, prev: PathFlags) -> bool {
-            (self.in_loop && !prev.in_loop)
-                || (self.unbounded && !prev.unbounded)
-        }
-    }
-    let mut via_stdlib: BTreeMap<(FunctionId, FunctionId), PathFlags> =
-        BTreeMap::new();
-    for (k, fs) in &merged.fns {
-        if !user_key(k) {
-            continue;
-        }
-        let from = fid(k);
-        let mut stack: Vec<(FnKey, PathFlags)> = Vec::new();
-        let mut seen: BTreeMap<FnKey, PathFlags> = BTreeMap::new();
-        let edge_flags = |edge: &crate::alloc_summary::CallEdge| {
-            PathFlags {
-                in_loop: edge.loop_depth > 0,
-                unbounded: edge.in_unbounded_loop,
-            }
-        };
-        for edge in &fs.calls {
-            if let Callee::Resolved(next) = &edge.callee {
-                if !user_key(next) {
-                    let f = edge_flags(edge);
-                    let prev =
-                        seen.get(next).copied().unwrap_or_default();
-                    if !seen.contains_key(next) || f.strengthens(prev)
-                    {
-                        seen.insert(next.clone(), f.join(prev));
-                        stack.push((next.clone(), f));
-                    }
-                }
-            }
-        }
-        let mut steps = 0u32;
-        while let Some((n, lp)) = stack.pop() {
-            steps += 1;
-            if steps > crate::callgraph::MAX_STEPS {
-                break;
-            }
-            let Some(nfs) = merged.fns.get(&n) else { continue };
-            for edge in &nfs.calls {
-                let Callee::Resolved(next) = &edge.callee else {
-                    continue;
-                };
-                let f2 = lp.join(edge_flags(edge));
-                if user_key(next) {
-                    let to = fid(next);
-                    let e = via_stdlib
-                        .entry((from, to))
-                        .or_insert_with(PathFlags::default);
-                    *e = e.join(f2);
-                } else {
-                    let prev =
-                        seen.get(next).copied().unwrap_or_default();
-                    if !seen.contains_key(next)
-                        || f2.strengthens(prev)
-                    {
-                        seen.insert(next.clone(), f2.join(prev));
-                        stack.push((next.clone(), f2));
-                    }
-                }
-            }
-        }
-    }
+    // Through-stdlib contraction: which user fns a user fn reaches
+    // through the stdlib's bodies, with the path's loop facts
+    // (`contract_via_stdlib`).
+    let edge_flags = |edge: &alloc_summary::CallEdge| PathFlags {
+        in_loop: edge.loop_depth > 0,
+        unbounded: edge.in_unbounded_loop,
+    };
+    let calls_of = |k: &FnKey| -> Vec<(FnKey, PathFlags)> {
+        merged
+            .fns
+            .get(k)
+            .map(|fs| {
+                fs.calls
+                    .iter()
+                    .filter_map(|e| match &e.callee {
+                        Callee::Resolved(next) => Some((next.clone(), edge_flags(e))),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let via_stdlib = contract_via_stdlib(
+        merged.fns.keys().filter(|k| user_key(k)).cloned(),
+        &calls_of,
+        &user_key,
+        &fid,
+    );
     // Contracted edges get site ordinals AFTER the direct sites of
     // their caller (deterministic: sorted by callee id), with
     // synthetic provenance — no single authored location exists.
@@ -3105,15 +3051,16 @@ pub fn derive_application_model_over(
         };
         index.insert(next.clone(), 0);
         order.push(next.clone());
+        // GH #2407: no cap on the worklist. `index` admits each vertex
+        // once, so the walk is the interior's own size; the cap it had
+        // (`callgraph::MAX_STEPS`, from the per-path counting walks) only
+        // bounded the program a claim could be certified over, and a
+        // large api met it as "reachability walk exceeded 20000 steps".
+        // `AbsorbedEvent::Truncated` stays in the schema for a model that
+        // carries one, and the evaluator still refuses to certify past it;
+        // this builder no longer writes it.
         let mut cursor = 0usize;
-        let mut truncated = false;
         while cursor < order.len() {
-            if order.len() as u32 > crate::callgraph::MAX_STEPS {
-                // Explicit residue: a judgment must not treat a
-                // truncated interior as fully explored.
-                truncated = true;
-                break;
-            }
             let n = order[cursor].clone();
             cursor += 1;
             let mut events: Vec<hale_model::AbsorbedEvent> =
@@ -3389,26 +3336,6 @@ pub fn derive_application_model_over(
                 carries,
                 events,
             });
-        }
-        if truncated {
-            // Truncation lands at the actual UNEXPANDED
-            // frontier (review round 3): every discovered-but-
-            // unwalked node materializes with a lone Truncated
-            // event, so (a) interior targets referencing it stay
-            // in range, (b) the known prefix keeps its complete
-            // event lists, and (c) a walk surfaces saturation
-            // exactly where knowledge ends — not on entry.
-            for k in order.iter().skip(nodes.len()) {
-                nodes.push(hale_model::AbsorbedNode {
-                    display: disp(k),
-                    decl: k.decl(),
-                    carries: Vec::new(),
-                    direct_effects: Vec::new(),
-                    events: vec![
-                        hale_model::AbsorbedEvent::Truncated,
-                    ],
-                });
-            }
         }
         nodes
     };
@@ -4497,6 +4424,83 @@ pub fn derive_application_model_over(
 /// inspection, corpus snapshots, and the Change-2 differential
 /// tests; the lossless external encoding is Change 3's projection.
 /// Canonical table order in, deterministic text out.
+/// The loop facts of a path through the stdlib: a TWO-component
+/// lattice. "Inside a loop" and "unbounded" are separate facts (a path
+/// through a statically bounded loop is looped but NOT unbounded), and
+/// a node is revisited whenever EITHER component strengthens, so the
+/// result cannot depend on traversal order.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) struct PathFlags {
+    pub(crate) in_loop: bool,
+    pub(crate) unbounded: bool,
+}
+impl PathFlags {
+    fn join(self, o: PathFlags) -> PathFlags {
+        PathFlags {
+            in_loop: self.in_loop || o.in_loop,
+            unbounded: self.unbounded || o.unbounded,
+        }
+    }
+    fn strengthens(self, prev: PathFlags) -> bool {
+        (self.in_loop && !prev.in_loop)
+            || (self.unbounded && !prev.unbounded)
+    }
+}
+
+/// Through-stdlib contraction: for each user fn, the user fns its
+/// calls into the stdlib re-emerge at, with the strongest loop facts
+/// of any path there. `calls_of` is a fn's resolved callees with each
+/// edge's own flags; `user_key` says which keys are the program's.
+///
+/// GH #2407: no step cap. A vertex is revisited only when one of its
+/// two path flags strengthens, so it is expanded at most three times
+/// and the walk is linear in the stdlib interior; the cap it carried
+/// (`callgraph::MAX_STEPS`, from the per-path counting walks) cut a
+/// callback past 20,000 vertices out of the call table while the
+/// absorption kept it, which the validator's `via_stdlib_agreement`
+/// refuses.
+pub(crate) fn contract_via_stdlib(
+    user_fns: impl Iterator<Item = FnKey>,
+    calls_of: &dyn Fn(&FnKey) -> Vec<(FnKey, PathFlags)>,
+    user_key: &dyn Fn(&FnKey) -> bool,
+    fid: &dyn Fn(&FnKey) -> FunctionId,
+) -> BTreeMap<(FunctionId, FunctionId), PathFlags> {
+    let mut via_stdlib: BTreeMap<(FunctionId, FunctionId), PathFlags> =
+        BTreeMap::new();
+    for k in user_fns {
+        let from = fid(&k);
+        let mut stack: Vec<(FnKey, PathFlags)> = Vec::new();
+        let mut seen: BTreeMap<FnKey, PathFlags> = BTreeMap::new();
+        for (next, f) in calls_of(&k) {
+            if !user_key(&next) {
+                let prev = seen.get(&next).copied().unwrap_or_default();
+                if !seen.contains_key(&next) || f.strengthens(prev) {
+                    seen.insert(next.clone(), f.join(prev));
+                    stack.push((next, f));
+                }
+            }
+        }
+        while let Some((n, lp)) = stack.pop() {
+            for (next, ef) in calls_of(&n) {
+                let f2 = lp.join(ef);
+                if user_key(&next) {
+                    let e = via_stdlib
+                        .entry((from, fid(&next)))
+                        .or_insert_with(PathFlags::default);
+                    *e = e.join(f2);
+                } else {
+                    let prev = seen.get(&next).copied().unwrap_or_default();
+                    if !seen.contains_key(&next) || f2.strengthens(prev) {
+                        seen.insert(next.clone(), f2.join(prev));
+                        stack.push((next, f2));
+                    }
+                }
+            }
+        }
+    }
+    via_stdlib
+}
+
 pub fn render_internal(m: &ApplicationModel) -> String {
     let mut s = String::new();
     s.push_str("# hale ApplicationModel (internal dump — not a stable format)\n");
@@ -4863,5 +4867,40 @@ impl Vertex {
             Vertex::Fn(k) => k.locus.clone().unwrap_or_else(|| k.fn_name.clone()),
             Vertex::Build(l, _) | Vertex::Path(l) => l.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod contraction_tests {
+    use super::*;
+
+    /// GH #2407: a callback past 20,000 stdlib vertices reaches the
+    /// call table, with the loop facts of its path, as the absorption
+    /// records it; the two accounts agree whatever the interior's size.
+    #[test]
+    fn a_callback_past_twenty_thousand_stdlib_vertices_is_contracted() {
+        let n: usize = 20_001;
+        let app = FnKey::free_fn(None, "app");
+        let cb = FnKey::free_fn(None, "cb");
+        let std_fn = |i: usize| FnKey::free_fn(None, format!("std::chain::f{i}"));
+        let user_key = |k: &FnKey| !k.fn_name.starts_with("std::");
+        let fid = |k: &FnKey| FunctionId(if k.fn_name == "app" { 0 } else { 1 });
+        let calls_of = |k: &FnKey| -> Vec<(FnKey, PathFlags)> {
+            if *k == app {
+                // The entry into the stdlib sits in a bounded loop.
+                return vec![(std_fn(0), PathFlags { in_loop: true, unbounded: false })];
+            }
+            let Some(i) = k.fn_name.strip_prefix("std::chain::f").and_then(|d| d.parse::<usize>().ok()) else {
+                return Vec::new();
+            };
+            if i + 1 < n { vec![(std_fn(i + 1), PathFlags::default())] } else { vec![(cb.clone(), PathFlags::default())] }
+        };
+        let via = contract_via_stdlib([app.clone(), cb.clone()].into_iter(), &calls_of, &user_key, &fid);
+        assert_eq!(
+            via.get(&(FunctionId(0), FunctionId(1))).copied(),
+            Some(PathFlags { in_loop: true, unbounded: false }),
+            "the callback is reached through the whole interior, carrying the entry's loop"
+        );
+        assert_eq!(via.len(), 1, "no other contracted edge: {via:?}");
     }
 }
