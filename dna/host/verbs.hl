@@ -1847,9 +1847,40 @@ fn secret_value(name: String, target: String) -> String {
         } else if std::str::ends_with(value, "\n") {
             value = value[0..(len(value) - 1)];
         }
+        // GH #2399: what remains is stored byte for byte. A value that still
+        // ends in whitespace (a second line end, `echo -e`, a file whose
+        // last line is blank, a pasted trailing space) is almost never meant,
+        // and a bearer presented with a line break in it is refused by the
+        // client before anything is sent, with nothing to see at the host.
+        secret_whitespace_warning(name, value);
         return value;
     }
     return dna::trim_nl(std::io::stdin::read_line());
+}
+
+// The warning for a value that ends in whitespace after its one line end
+// is taken off: says what trails it, never the value.
+fn secret_whitespace_warning(name: String, value: String) {
+    if len(value) == 0 { return; }
+    let last = value[(len(value) - 1)..len(value)];
+    let what = if last == "\n" {
+        "a second line end"
+    } else if last == "\r" {
+        "a carriage return"
+    } else if last == " " || last == "\t" {
+        "a space or a tab"
+    } else {
+        ""
+    };
+    if len(what) > 0 {
+        eprintln(
+            "warning: the value for ",
+            name,
+            " ends in ",
+            what,
+            ", stored as is; a key with a trailing line break is refused when presented (`printf '%s'` writes one without)",
+        );
+    }
 }
 
 fn secret_verb(
