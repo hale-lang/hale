@@ -872,22 +872,57 @@ fn write_head_token(token: &str) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).map_err(|e| format!("write {}: {e}", path.display()))?;
     f.write_all(format!("{token}\n").as_bytes()).map_err(|e| format!("write {}: {e}", path.display()))
 }
+/// What a refresh of the pointer's launch token decides (GH #2393, and its
+/// review): the machine's token is written here only when the record there
+/// is the one this pointer names, since a habitat recreated on the same
+/// host answers with its own record and its own token, and that token
+/// would sign this pointer in to the wrong habitat.
+#[derive(Debug, PartialEq)]
+pub(super) enum Refresh {
+    /// the token the machine holds is the copy here already
+    Unchanged,
+    /// the machine's token differs and the record is this pointer's: written
+    Refreshed,
+    /// not written, and why: the record there is not this pointer's, or the
+    /// machine could not be read
+    Skipped(String),
+}
+
+/// The decision alone, from what the machine said: testable without SSH.
+pub(super) fn refresh_decision(host: &str, expected_identity: &str, found_identity: &str, kept_token: &str, found_token: &str) -> Refresh {
+    if let Some(why) = pointer_refusal(host, expected_identity, found_identity) {
+        return Refresh::Skipped(why);
+    }
+    if found_token.is_empty() || found_token == kept_token {
+        return Refresh::Unchanged;
+    }
+    Refresh::Refreshed
+}
+
 /// GH #2393: the head mints a new launch token at every start, so a
 /// restart of the habitat's head (a `docker restart`, an image update, a
 /// crash) leaves every pointer's copy refused as unauthenticated. A verb
 /// that reads the habitat's machine anyway refreshes the copy from there
-/// first: the token the machine holds now, written here when it differs.
-/// Says whether it changed; a machine that cannot be reached changes
-/// nothing (the verb goes on with the copy it has, and the head's refusal
-/// names the fix).
-pub(super) fn refresh_head_token(p: &serde_json::Value) -> bool {
+/// first: the token the machine holds now, written here when it differs
+/// and the record there is this pointer's. A machine that cannot be
+/// reached changes nothing (the verb goes on with the copy it has, and the
+/// head's refusal names the fix).
+pub(super) fn refresh_head_token(p: &serde_json::Value) -> Refresh {
     let t = Target::of(p);
-    let Ok(m) = probe(&t) else { return false };
-    let Ok((_, token, _)) = remote_state(&t, &m) else { return false };
-    if token.is_empty() || token == super::head_token() {
-        return false;
+    let m = match probe(&t) {
+        Ok(m) => m,
+        Err(why) => return Refresh::Skipped(format!("the habitat's machine could not be read: {why}")),
+    };
+    let (_, token, identity) = match remote_state(&t, &m) {
+        Ok(state) => state,
+        Err(why) => return Refresh::Skipped(format!("the habitat's state could not be read: {why}")),
+    };
+    let expected = p["identity"].as_str().unwrap_or("");
+    let decision = refresh_decision(&t.host, expected, &identity, &super::head_token(), &token);
+    if decision == Refresh::Refreshed && write_head_token(&token).is_err() {
+        return Refresh::Skipped("the pointer's copy could not be written".to_string());
     }
-    write_head_token(&token).is_ok()
+    decision
 }
 fn write_pointer(p: &serde_json::Value, token: &str) -> Result<(), String> {
     std::fs::create_dir_all(local_habitat_dir()).map_err(|e| format!("create {}: {e}", local_habitat_dir()))?;
@@ -1101,8 +1136,10 @@ pub(super) fn status(p: &serde_json::Value) -> ExitCode {
     println!("{:<8}on {} (record {}…)", "genome", p["host"].as_str().unwrap_or(""), &identity[..12.min(identity.len())]);
     // GH #2393: the launch token this machine presents, refreshed from the
     // habitat's machine before the head is asked anything
-    if refresh_head_token(p) {
-        println!("{:<8}the head's launch token changed since this machine was pointed at it (the head restarted); the pointer's copy is refreshed", "note");
+    match refresh_head_token(p) {
+        Refresh::Refreshed => println!("{:<8}the head's launch token changed since this machine was pointed at it (the head restarted); the pointer's copy is refreshed", "note"),
+        Refresh::Skipped(why) => println!("{:<8}the pointer's launch token was not refreshed: {why}", "note"),
+        Refresh::Unchanged => {}
     }
     let up = answers(head);
     let face_up = answers(p["face"].as_str().unwrap_or(""));
@@ -1910,6 +1947,27 @@ pub(super) fn refuse_local_up(p: &serde_json::Value) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    /// GH #2393 review: the machine's token is taken only when the record
+    /// there is this pointer's; a habitat recreated on the same host (another
+    /// record) keeps the copy here and says why, and a token already held is
+    /// no change.
+    #[test]
+    fn a_refresh_takes_the_token_of_the_pointers_record_alone() {
+        use super::{refresh_decision, Refresh};
+        let same = "a26a9a5f4d03b1c2";
+        assert_eq!(refresh_decision("rack-a.lan", same, same, "old-token", "new-token"), Refresh::Refreshed);
+        assert_eq!(refresh_decision("rack-a.lan", same, same, "same-token", "same-token"), Refresh::Unchanged);
+        assert_eq!(refresh_decision("rack-a.lan", same, same, "old-token", ""), Refresh::Unchanged);
+        match refresh_decision("rack-a.lan", same, "ffffffffffffffff", "old-token", "new-token") {
+            Refresh::Skipped(why) => assert!(why.contains("not the one this machine points at"), "{why}"),
+            other => panic!("a replacement habitat's token is not taken: {other:?}"),
+        }
+        match refresh_decision("rack-a.lan", same, "", "old-token", "new-token") {
+            Refresh::Skipped(_) => {}
+            other => panic!("a machine with no record is not a source: {other:?}"),
+        }
+    }
+
     /// GH #2393: an unauthenticated refusal through a pointer names the
     /// stale launch token and the verbs that refresh it; the same refusal
     /// with no pointer, or any other status, is left as the head said it.
