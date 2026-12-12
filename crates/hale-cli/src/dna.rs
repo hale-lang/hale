@@ -1471,11 +1471,20 @@ fn work_exec(dir: &Path, args: &[String]) -> ExitCode {
             cmd.env("HALE_DNA_HEAD_URL", habitat::head_now(&u));
         }
     }
+    // GH #2375: a leg another host built is named before any exec. `exec`
+    // of a foreign binary never comes back here with ENOEXEC: the standard
+    // library retries it as a shell script and the shell says "cannot
+    // execute binary file", so the format is read from the file first.
+    if let Some(whose) = foreign_leg(&leg) {
+        let dir = std::path::Path::new(&leg).parent().map(|p| p.display().to_string()).unwrap_or_else(|| leg.clone());
+        eprintln!("hale dna work: the leg {leg} is {whose}, built for another host (a tree carried between machines): remove `{dir}` and run the verb again to build this host's");
+        return ExitCode::from(1);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         let e = cmd.exec();
-        eprintln!("hale dna work: cannot run the leg {leg}: {e}{}", leg_exec_hint(&e, &leg));
+        eprintln!("hale dna work: cannot run the leg {leg}: {e}");
         ExitCode::from(1)
     }
     #[cfg(not(unix))]
@@ -4539,15 +4548,39 @@ mod catalog_tests {
     }
 }
 
-/// GH #2375: a leg the host cannot execute is almost always one another
-/// host built, in a tree carried between machines (the cache key names the
-/// host now, so a new tree builds its own); the message says what sits
-/// there and how to clear it.
-fn leg_exec_hint(e: &std::io::Error, leg: &str) -> String {
-    let exec_format = e.raw_os_error() == Some(8) || format!("{e}").contains("Exec format error");
-    if !exec_format {
-        return String::new();
+/// GH #2375: what the leg at `path` was built for, when it is not a binary
+/// of this host's kind: a Linux ELF read on macOS, a macOS Mach-O read on
+/// Linux. `None` for a binary of this kind, or a file that cannot be read.
+fn foreign_leg(path: &str) -> Option<&'static str> {
+    let mut head = [0u8; 4];
+    let n = std::fs::File::open(path).and_then(|mut f| { use std::io::Read; f.read(&mut head) }).ok()?;
+    binary_kind_mismatch(&head[..n], cfg!(target_os = "macos"))
+}
+
+/// The classifier alone: the file's first bytes against the host's kind.
+fn binary_kind_mismatch(magic: &[u8], host_is_macos: bool) -> Option<&'static str> {
+    let elf = magic.starts_with(b"\x7fELF");
+    let mach_o = matches!(magic, [0xcf, 0xfa, 0xed, 0xfe, ..] | [0xce, 0xfa, 0xed, 0xfe, ..] | [0xca, 0xfe, 0xba, 0xbe, ..]);
+    match (host_is_macos, elf, mach_o) {
+        (true, true, _) => Some("a Linux ELF"),
+        (false, _, true) => Some("a macOS Mach-O"),
+        _ => None,
     }
-    let dir = std::path::Path::new(leg).parent().map(|p| p.display().to_string()).unwrap_or_else(|| leg.to_string());
-    format!("; the binary there was built for another host (a tree carried between machines): remove `{dir}` and run the verb again to build this host's")
+}
+
+#[cfg(test)]
+mod leg_binary_tests {
+    use super::binary_kind_mismatch;
+    /// GH #2375: a Linux ELF on macOS and a Mach-O on Linux are named; a
+    /// binary of the host's own kind, or an unreadable head, is not.
+    #[test]
+    fn a_foreign_leg_is_named_by_its_magic() {
+        assert_eq!(binary_kind_mismatch(b"\x7fELF\x02\x01", true), Some("a Linux ELF"));
+        assert_eq!(binary_kind_mismatch(b"\x7fELF\x02\x01", false), None);
+        assert_eq!(binary_kind_mismatch(&[0xcf, 0xfa, 0xed, 0xfe, 0x0c], false), Some("a macOS Mach-O"));
+        assert_eq!(binary_kind_mismatch(&[0xcf, 0xfa, 0xed, 0xfe, 0x0c], true), None);
+        assert_eq!(binary_kind_mismatch(&[0xca, 0xfe, 0xba, 0xbe], false), Some("a macOS Mach-O"));
+        assert_eq!(binary_kind_mismatch(b"#!/b", true), None);
+        assert_eq!(binary_kind_mismatch(b"", false), None);
+    }
 }
