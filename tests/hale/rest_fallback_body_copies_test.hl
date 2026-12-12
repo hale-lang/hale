@@ -4,7 +4,8 @@
 // twice, five copies of the body beyond the receive buffer, and a
 // downstream api's peak grew by four more bodies a request than v0.40.0's.
 // The fallback now parses the head alone and takes one slice for
-// `body_bytes` and one String view for `body`. The handler reports the
+// `body_bytes` and one String view for `body`; since GH #2397 the
+// received buffer is `body_bytes` itself, no slice. The handler reports the
 // process's resident size while it runs, when every copy the listener
 // made is still live; the client (same process) compares it with the
 // resident size just before the upload. Current RSS, not the peak: the
@@ -97,12 +98,13 @@ locus Driver {
         let during = std::str::parse_int(answer[(sp + 1)..len(answer)]) or 0;
         std::test::assert(during > 0, "the handler reported the resident size: " + answer);
         let grown = during - before;
-        // live while the handler runs: the client's request bytes, and on
-        // the listener the received buffer, the body's slice and its
-        // String view; v0.42.0 held three more copies of the body there
+        // live while the handler runs: on the listener the received
+        // buffer, which is `body_bytes` itself, and its String view (GH
+        // #2397); v0.42.1 held a slice copy beside them (2.2 bodies here),
+        // v0.42.0 three more (5.2)
         std::test::assert(
-            grown < 4 * n,
-            "while the handler runs, fewer than four bodies more are resident than before the upload: "
+            grown < 2 * n,
+            "while the handler runs, fewer than two bodies more are resident than before the upload: "
                 + to_string(grown) + " more, for a body of " + to_string(n),
         );
         "rest.done" <- Done { ok: true };
