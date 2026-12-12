@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#126973f8
+== crates/hale-stdlib/hl/api_rpc.hl#4118c2d8
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -1661,6 +1661,23 @@ row	Svc@literal1.ops	Ops	main	default
 row	Svc@literal1.probe	Probe	main	default
 shared	Svc@literal1.__rpc_h_1	__StdApiHttpListener #80abdd5b
 shared	dynamic	sites in the seed #042a0a8b
+
+== crates/hale-codegen/tests/api_rest_body_residency.rs#5085d242
+root	App
+domain	pool:work	async_io
+domain	pool:edge	async_io
+domain	pool:client	async_io
+hole	App@literal1.__rpc_h_1.held.h	reuse `self.fallback`
+hole	App@literal1.__rpc_h_1.held.h	unresolved declaration `std::http::Handler`
+hole	App@literal1.__rpc_h_1.conns.handler.fallback	reuse `self.held`
+hole	App@literal1.__rpc_h_1.conns.handler.mounts	reuse `self.held_mounts`
+row	App@literal1	App	main	default
+row	App@literal1.driver	Driver	pool:client	entry	off owner
+row	App@literal1.front	Front	pool:edge	entry	off owner
+row	App@literal1.probe	Probe	pool:work	entry	off owner
+row	App@literal1.tokens	Tokens	main	default
+shared	App@literal1.__rpc_h_1	__StdApiHttpListener #e62e7499
+shared	dynamic	sites in the seed #7a2f9a67
 
 == crates/hale-codegen/tests/api_rest_conc.rs#b15f4f35
 root	Svc
@@ -9556,14 +9573,7 @@ row	App@literal1.front	Front	pool:edge	entry	off owner
 row	App@literal1.probe	Probe	pool:work	entry	off owner
 row	App@literal1.tokens	Tokens	main	default
 shared	App@literal1.__rpc_h_1	__StdApiHttpListener #e62e7499
--- dynamic	sites in the seed
-dynamic	__StdApiHttpConns	on pool:edge
-dynamic	__StdApiHttpPeer	on pool:edge
-dynamic	__StdBytesBytesBuilder	on pool:client|pool:edge
-dynamic	__StdIoTcpConnFlow	on pool:edge
-dynamic	__StdIoTcpConnInline	on pool:edge
-dynamic	__StdIoTcpConnections	on pool:edge|unknown (no instance)
-dynamic	__StdIoTcpStream	on pool:edge|unknown (no instance)
+shared	dynamic	sites in the seed #7a2f9a67
 
 == tests/hale/rest_fallback_nested_test.hl
 root	App
@@ -21903,6 +21913,15 @@ dynamic	__StdIoTcpStream	on pool:one|pool:zero
 == shared sites in the seed #49573352
 dynamic	__StdBytesBytesBuilder	on main
 dynamic	__StdCryptoSha256	on main
+
+== shared sites in the seed #7a2f9a67
+dynamic	__StdApiHttpConns	on pool:edge
+dynamic	__StdApiHttpPeer	on pool:edge
+dynamic	__StdBytesBytesBuilder	on pool:client|pool:edge
+dynamic	__StdIoTcpConnFlow	on pool:edge
+dynamic	__StdIoTcpConnInline	on pool:edge
+dynamic	__StdIoTcpConnections	on pool:edge|unknown (no instance)
+dynamic	__StdIoTcpStream	on pool:edge|unknown (no instance)
 
 == shared sites in the seed #8900d651
 dynamic	Child	on pinned:App@literal1.w
