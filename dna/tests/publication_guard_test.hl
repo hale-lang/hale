@@ -70,9 +70,12 @@ locus PublicationGuardCases {
             "the record is born in memory (GH #1590)",
         );
         let record = dna::MemoryRecord { repo: self.repo };
+        // the fixture's memory already holds the record's genesis and key
+        // rows (`memory_fixture`), so the append follows the journal's head
+        // rather than expecting an empty journal (#2294 review)
         let genesis = record.append(
             "journal",
-            "",
+            record.head("journal").id,
             dna::Row { kind: "fixture.started", entity: "guard", body: "{}", author: "fixture" },
             false,
             "",
@@ -327,10 +330,14 @@ fn main() {
         };
         cases.exercise(); return;
     }
-    let made = dna::run_tool("mktemp\n-d\n/tmp/hale-organization-publication-test.XXXXXXXX");
+    // the root as the guard will spell it: resolved (`/tmp` is a link to
+    // `/private/tmp` on macOS, and the sidecar's path is compared whole)
+    let made = dna::run_tool(
+        "sh\n-c\ncd \"$(mktemp -d /tmp/hale-organization-publication-test.XXXXXXXX)\" && pwd -P\nsh",
+    );
     let root = dna::trim_nl(made.stdout);
     std::test::assert(
-        made.code == 0 && std::str::starts_with(root, "/tmp/hale-organization-publication-test."),
+        made.code == 0 && std::str::contains(root, "/tmp/hale-organization-publication-test."),
         "owned guard fixture",
     );
     let clean = "unset LOTUS_OBS GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS; export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0; exec \"$@\"";
