@@ -14371,6 +14371,12 @@ static size_t lotus_coro_guard_bytes(void) {
     return page > 0 ? (size_t)page : 4096;
 }
 static void *lotus_coro_stack_map(void) {
+    /* Under the no-pool knob (GH #816: a completed coro is freed outright
+     * so ASan owns its stack at once) a stack is a plain allocation, as
+     * before: the knob hands memory straight back to libc, and a mapping
+     * plus a guard per delivery would be three syscalls a delivery where
+     * a flood used to cost a malloc (bus_same_thread_payload_reclaim). */
+    if (lotus_no_chunk_pool()) return malloc(LOTUS_CORO_STACK_BYTES);
     size_t guard = lotus_coro_guard_bytes();
     size_t total = guard + LOTUS_CORO_STACK_BYTES;
     void *base = mmap(NULL, total, PROT_READ | PROT_WRITE,
@@ -14383,6 +14389,7 @@ static void *lotus_coro_stack_map(void) {
     return (char *)base + guard;
 }
 static void lotus_coro_stack_unmap(void *stack) {
+    if (lotus_no_chunk_pool()) { free(stack); return; }
     size_t guard = lotus_coro_guard_bytes();
     munmap((char *)stack - guard, guard + LOTUS_CORO_STACK_BYTES);
 }
