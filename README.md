@@ -392,13 +392,14 @@ under sequential consistency but not yet under the release-acquire model
 matching the runtime's orderings. Read it before trusting a result.
 
 **A claim's verdict is a theorem.** `hale verify --lean <dir>` writes the
-judgment out as a Lean 4 package: the program's model as a definition,
-every certified claim as a theorem, and every proof a certificate the
-compiler emits and a verified checker re-checks, so the law is confirmed
-by a kernel that shares nothing with the compiler. No Lean is written by
-hand, the package is regenerated from the source on every emission, and a
-claim the vocabulary cannot state is stated by growing the vocabulary,
-never by a proof written elsewhere.
+judgment out as a Lean 4 package: the program's model as a definition, a
+theorem for every certified claim the Lean model can state, and every
+proof a certificate the compiler emits and a verified checker re-checks,
+so the law is confirmed by a kernel that shares nothing with the
+compiler. A certified claim the model cannot yet carry is named in the
+package's `MANIFEST.json` under `not_emitted`, with its verdict, rather
+than proven elsewhere; no Lean is written by hand, and the package is
+regenerated from the source on every emission.
 [Claims as theorems →](https://hale-lang.org/docs/claims-as-theorems)
 
 Above the substrate, the compiler walks your bus topology as a typed graph
