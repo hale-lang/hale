@@ -9295,13 +9295,14 @@ domain	pool:io	async_io
 row	App@literal1	App	main	default
 shared	App@literal1.plain	__StdHttpServer #578e2388
 shared	App@literal1.small	__StdHttpServer #578e2388
--- dynamic	sites in the seed
-dynamic	__StdBytesBytesBuilder	on pool:io
-dynamic	__StdHttpResponder	on pool:io
-dynamic	__StdIoTcpConnFlow	on pool:io
-dynamic	__StdIoTcpConnInline	on pool:io
-dynamic	__StdIoTcpConnections	on pool:io
-dynamic	__StdIoTcpStream	on main|pool:io
+shared	dynamic	sites in the seed #44ffc1a6
+
+== tests/hale/http_server_body_bytes_test.hl
+root	App
+domain	pool:io	async_io
+row	App@literal1	App	main	default
+shared	App@literal1.plain	__StdHttpServer #578e2388
+shared	dynamic	sites in the seed #44ffc1a6
 
 == tests/hale/http_status_phrase_test.hl
 dynamic	__StdIoTcpStream	on main	in the seed
@@ -21894,6 +21895,14 @@ dynamic	__StdIoTcpConnFlow	on pool:__api_ws
 dynamic	__StdIoTcpConnInline	on pool:__api_ws
 dynamic	__StdIoTcpConnections	on pool:__api_ws|unknown (no instance)
 dynamic	__StdIoTcpStream	on pool:__api_ws|unknown (no instance)
+
+== shared sites in the seed #44ffc1a6
+dynamic	__StdBytesBytesBuilder	on pool:io
+dynamic	__StdHttpResponder	on pool:io
+dynamic	__StdIoTcpConnFlow	on pool:io
+dynamic	__StdIoTcpConnInline	on pool:io
+dynamic	__StdIoTcpConnections	on pool:io
+dynamic	__StdIoTcpStream	on main|pool:io
 
 == shared sites in the seed #46e1773c
 dynamic	__StdApiHttpConns	on pool:edge
