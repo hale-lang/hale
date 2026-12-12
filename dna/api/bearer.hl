@@ -91,21 +91,29 @@ locus KeyBearer {
 
 // The head's bearer source under either mode: a key (`hk1_…`) is
 // `KeyBearer`'s and nothing else's; any other token is the session
-// source's (`OidcBearer` under OIDC, `LaunchBearer` in a fixture's
-// trusted-local session).
+// source's — `OidcBearer` under OIDC (`mode` `oidc`), `LaunchBearer` in a
+// fixture's trusted-local session (any other mode). Both are held as
+// themselves, not behind the interface, so the program's own rows resolve
+// the calls (a call through a `std::api::BearerSource` field would resolve
+// into the stdlib's copy in one summary and not the other).
 locus KeyedBearer {
     params {
+        mode: String = "local";
         keys: KeyBearer = KeyBearer { };
-        inner: std::api::BearerSource = std::api::NoBearer { };
+        oidc: OidcBearer = OidcBearer { };
+        launch: LaunchBearer = LaunchBearer { };
         last_key: Bool = false;
     }
     fn principal(token: String) -> std::api::Principal {
         self.last_key = dna::is_key(token);
         if self.last_key { return self.keys.principal(token); }
-        return self.inner.principal(token);
+        if self.mode == "oidc" { return self.oidc.principal(token); }
+        return self.launch.principal(token);
     }
     fn refused() -> String {
-        return if self.last_key { self.keys.refused() } else { self.inner.refused() };
+        if self.last_key { return self.keys.refused(); }
+        if self.mode == "oidc" { return self.oidc.refused(); }
+        return self.launch.refused();
     }
 }
 

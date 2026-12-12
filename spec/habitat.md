@@ -2288,9 +2288,12 @@ hale dna key revoke harness             # refused from the next request on
 The head checks a claim under a key against the subtree alone: a position
 the person holds in their own name outside the scope is refused through the
 key, as is every position under local trust that is not in the subtree. A
-revoke drops the row first and writes `key.revoked` after; if the event
-cannot be written the verb exits 1 with the key revoked, and run again it
-writes the missing event.
+revoke drops the row first (a tombstone in its place: no key matches it and
+the name is held) and writes `key.revoked` after; if the event cannot be
+written the verb exits 1 with the key revoked, and run again it writes the
+missing event and frees the name. Minting and revoking hold the record's
+key lock, so a name is never issued twice, and a config read that fails
+changes nothing.
 
 A leg takes the key by **vault slot name**, never the key itself on argv or
 in the environment: `hale dna work next --as position:lead/dev --key-slot

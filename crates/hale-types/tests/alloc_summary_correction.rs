@@ -569,10 +569,11 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        // RFC #2411: 24 more call lines and ten more fns reached, the key
+        // RFC #2411: 14 more call lines and ten more fns reached, the key
         // store (`keys.hl`) and the head's key sources (`KeyBearer`,
-        // `KeyedBearer`, `key_unseated`); 8 more sites reclaimed per iteration
-        4900,
+        // `KeyedBearer` over its two concrete sources, `key_unseated`); 8 more
+        // sites reclaimed per iteration
+        4890,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1029,9 +1030,9 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/host/verb",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
-        // RFC #2411: 41 more call lines, the key store and the key verb; the
-        // rows parsed and listed are 19 more sites in the verb program's loops
-        6023,
+        // RFC #2411: 49 more call lines, the key store, its lock and the key
+        // verb; the rows parsed and listed are 19 more sites in its loops
+        6031,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1059,6 +1060,7 @@ fn verdict_changes() {
             "__lib_dna__core___infrastructure__forge_allocated",
             "__lib_dna__core___infrastructure__forge_cache_path",
             "__lib_dna__core___infrastructure__profile_provider",
+            "__lib_dna__core___keys__key_tombstone",
             "__lib_dna__core___memory_ledger__row_json",
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_keys",
@@ -3016,8 +3018,8 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/host",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
-        // RFC #2411: 34 more, the key store and the key verb
-        5687,
+        // RFC #2411: 42 more, the key store, its lock and the key verb
+        5695,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3045,6 +3047,7 @@ fn verdict_changes() {
             "__lib_dna__core___infrastructure__forge_allocated",
             "__lib_dna__core___infrastructure__forge_cache_path",
             "__lib_dna__core___infrastructure__profile_provider",
+            "__lib_dna__core___keys__key_tombstone",
             "__lib_dna__core___memory_ledger__row_json",
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_keys",

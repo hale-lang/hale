@@ -735,9 +735,10 @@ fn per_target_moves() {
 /// targets `fixed_int_storage_test`, `or_substitute_interface_test` and
 /// `type_alias_test` join on that column alone. No leak site goes or
 /// appears.
-/// RFC #2411 (`keys.hl`): every seed that imports the core carries 7 more
+/// RFC #2411 (`keys.hl`): every seed that imports the core carries 8 more
 /// dump tags and 11 more reclaim columns, the key store's rows read and
-/// printed; `dna/host` and the verb program 8 and 11, the key verb's too.
+/// printed and its lock taken; `dna/host` and the verb program 9 and 11,
+/// the key verb's too.
 const PINNED: &[&str] = &[
     "crates/hale-codegen/tests/fixtures/examples/09-functions: 0 go, 0 appear; dump 3 tags, 0 reclaim, 0 verdicts",
     "crates/hale-codegen/tests/fixtures/examples/23-ranges: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
@@ -752,17 +753,17 @@ const PINNED: &[&str] = &[
     "crates/hale-codegen/tests/fixtures/examples/92-build-an-api: 0 go, 0 appear; dump 7 tags, 14 reclaim, 0 verdicts",
     "crates/hale-codegen/tests/fixtures/examples/docs-server: 0 go, 0 appear; dump 4 tags, 9 reclaim, 0 verdicts",
     "crates/hale-codegen/tests/fixtures/examples/multi-file-seed: 0 go, 0 appear; dump 2 tags, 1 reclaim, 0 verdicts",
-    "dna/api: 1 go, 0 appear, 1 move their reason; dump 762 tags, 2510 reclaim, 1 verdicts",
-    "dna/core: 0 go, 0 appear; dump 523 tags, 1495 reclaim, 0 verdicts",
-    "dna/host: 2 go, 0 appear; dump 737 tags, 1878 reclaim, 4 verdicts",
-    "dna/host/verb: 0 go, 0 appear; dump 737 tags, 1616 reclaim, 1793 verdicts",
+    "dna/api: 1 go, 0 appear, 1 move their reason; dump 763 tags, 2510 reclaim, 1 verdicts",
+    "dna/core: 0 go, 0 appear; dump 524 tags, 1495 reclaim, 0 verdicts",
+    "dna/host: 2 go, 0 appear; dump 738 tags, 1878 reclaim, 4 verdicts",
+    "dna/host/verb: 0 go, 0 appear; dump 738 tags, 1616 reclaim, 1793 verdicts",
     "dna/oidc: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
-    "dna/operations: 0 go, 0 appear; dump 616 tags, 1730 reclaim, 0 verdicts",
-    "dna/organism: 0 go, 0 appear; dump 541 tags, 1517 reclaim, 0 verdicts",
-    "dna/organization_runtime: 0 go, 0 appear; dump 616 tags, 1730 reclaim, 0 verdicts",
-    "dna/organization_source: 0 go, 0 appear; dump 523 tags, 1495 reclaim, 0 verdicts",
+    "dna/operations: 0 go, 0 appear; dump 617 tags, 1730 reclaim, 0 verdicts",
+    "dna/organism: 0 go, 0 appear; dump 542 tags, 1517 reclaim, 0 verdicts",
+    "dna/organization_runtime: 0 go, 0 appear; dump 617 tags, 1730 reclaim, 0 verdicts",
+    "dna/organization_source: 0 go, 0 appear; dump 524 tags, 1495 reclaim, 0 verdicts",
     "dna/reflexes: 0 go, 0 appear; dump 23 tags, 27 reclaim, 0 verdicts",
-    "dna/ui: 1 go, 0 appear, 1 move their reason; dump 525 tags, 1494 reclaim, 1 verdicts",
+    "dna/ui: 1 go, 0 appear, 1 move their reason; dump 526 tags, 1494 reclaim, 1 verdicts",
     "tests/hale/accept_interface_fallible_test.hl: 0 go, 0 appear; dump 1 tags, 0 reclaim, 0 verdicts",
     "tests/hale/api_bearer_roles_test.hl: 0 go, 0 appear; dump 3 tags, 41 reclaim, 0 verdicts",
     "tests/hale/api_big_reply_test.hl: 0 go, 0 appear; dump 1 tags, 20 reclaim, 0 verdicts",

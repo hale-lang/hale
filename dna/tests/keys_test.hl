@@ -14,7 +14,11 @@
 // its outcome back under the lease, and is refused a position outside the
 // subtree. A key with the prefix and nothing behind it is refused naming
 // `key`; with no bearer the head reads nothing. `key revoke` makes the next
-// request 401, and the record carries `key.issued` and `key.revoked`.
+// request 401, and the record carries `key.issued` and `key.revoked`. The
+// key lock holds a second minter off a name and is taken over when stale;
+// a config read that fails (not an absence) mints and revokes nothing; a
+// revoke whose audit row could not be written leaves a tombstone that no
+// key matches and `key new` refuses, until `key revoke` again records it.
 
 import "../core" as dna;
 import "../operations" as ops;
@@ -518,6 +522,86 @@ main locus App {
                 ),
             "key list has both, the four-field one with no created: " + listed_both.stdout,
         );
+        // the record's key lock: a minter that finds it held is refused; one
+        // that finds it stale (its holder gone, older than a minute) takes it
+        let lock = dna::key_lock_path(repo);
+        std::test::assert(len(lock) > 0, "the lock lives in the git directory: " + lock);
+        let held = dna::run_tool("mkdir\n" + lock);
+        std::io::fs::write_file(
+            lock + "/owner",
+            to_string(std::process::pid()) + " " + to_string(std::time::now()) + "\n",
+        ) or discard;
+        let blocked = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
+        );
+        std::test::assert(
+            blocked.code == 1 && std::str::contains(blocked.stderr, "holds the record's key lock"),
+            "a held lock refuses a second minter: " + blocked.stdout + blocked.stderr,
+        );
+        std::test::assert(
+            dna::record_key_get(repo, "locked").state == "absent",
+            "and nothing was minted under the name",
+        );
+        std::io::fs::write_file(lock + "/owner", "999999 1\n") or discard;
+        let took = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
+        );
+        std::test::assert_eq_int(
+            took.code,
+            0,
+            "a stale lock (its pid gone, older than a minute) is taken: " + took.stderr,
+        );
+        std::test::assert(
+            dna::run_tool("test\n-e\n" + lock).code != 0,
+            "and released when the verb ends",
+        );
+        let unlocked = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nlocked\n--as\nalice");
+        std::test::assert_eq_int(unlocked.code, 0, "revoked again: " + unlocked.stderr);
+        // a variable read three ways: present, absent, and a read that failed
+        std::test::assert_eq_str(
+            dna::record_key_get(repo, "harness").state,
+            "present",
+            "a row present",
+        );
+        std::test::assert_eq_str(dna::record_key_get(repo, "nothing").state, "absent", "none");
+        let unreadable = dna::record_key_get(scratch + "/no-such-repo", "harness");
+        std::test::assert(
+            unreadable.state == "error" && std::str::contains(unreadable.why, "git config exited"),
+            "a read that failed is an error, never an absence: " + unreadable.why,
+        );
+        // the verbs act on a confirmed absence only: with the config unreadable
+        // they exit 1 naming the read and change nothing
+        let config = dna::trim_nl(in_dir(repo, "git\nrev-parse\n--absolute-git-dir").stdout)
+            + "/config";
+        let shut = dna::run_tool("chmod\n000\n" + config);
+        let no_read_revoke = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nharness\n--as\nalice");
+        let no_read_new = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nunread\n--as\nalice",
+        );
+        let open_again = dna::run_tool("chmod\n644\n" + config);
+        std::test::assert(
+            no_read_revoke.code == 1
+                && std::str::contains(no_read_revoke.stderr, "could not be read")
+                && std::str::contains(no_read_revoke.stderr, "nothing was changed"),
+            "revoke on a config it cannot read changes nothing: " + no_read_revoke.stdout
+                + no_read_revoke.stderr,
+        );
+        std::test::assert(
+            no_read_new.code == 1 && std::str::contains(no_read_new.stderr, "could not be read"),
+            "and so does new: " + no_read_new.stdout + no_read_new.stderr,
+        );
+        std::test::assert(
+            dna::record_key_get(repo, "harness").state == "present"
+                && dna::record_key_get(repo, "unread").state == "absent"
+                && !self.has_row("key.revoked", "harness"),
+            "the row and the record are as they were",
+        );
         // the key goes into a vault slot; the leg is told the slot's name only
         let slot = "harness-key";
         let vault = std::secret::vault_local_dir();
@@ -728,6 +812,85 @@ main locus App {
         std::test::assert(
             never.code == 1 && std::str::contains(never.stderr, "no key named"),
             "a name the record never issued is refused: " + never.stderr,
+        );
+        // a revoke whose audit row could not be written leaves a tombstone in
+        // the row's place (what a revoke that failed between its two writes
+        // leaves): no key matches it, the name is held, `key new` refuses it,
+        // and `key revoke` again records the event from its fields and clears it
+        let pending = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\npending\n--as\nalice",
+        );
+        std::test::assert_eq_int(pending.code, 0, "a key to revoke: " + pending.stderr);
+        let pending_key = dna::trim_nl(pending.stdout);
+        let pending_row = dna::key_named(dna::record_key_rows(repo), "pending");
+        let entombed = in_dir(
+            repo,
+            "git\nconfig\n--local\ndna.key.pending\nrevoked=alice=position:lead="
+                + pending_row.digest
+                + "=" + to_string(pending_row.created),
+        );
+        std::test::assert_eq_int(entombed.code, 0, "the tombstone, as a failed revoke leaves it");
+        let entombed_read = get(caps, pending_key);
+        std::test::assert(
+            status_of(entombed_read) == "401" && std::str::contains(body_of(entombed_read), "key"),
+            "a tombstone matches no key: " + entombed_read.stdout,
+        );
+        let listed_tomb = in_dir(repo, toolchain() + "\ndna\nkey\nlist");
+        std::test::assert(
+            std::str::contains(
+                listed_tomb.stdout,
+                "pending\trevoked (audit pending)\talice\tposition:lead\t",
+            ),
+            "key list shows it revoked, audit pending: " + listed_tomb.stdout,
+        );
+        let reserved = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\npending\n--as\nalice",
+        );
+        std::test::assert(
+            reserved.code == 1
+                && std::str::contains(
+                    reserved.stderr,
+                    "revocation of `pending` is not recorded yet",
+                ),
+            "the name is held until the revocation is recorded: " + reserved.stderr,
+        );
+        std::test::assert(!self.has_row("key.revoked", "pending"), "no audit row yet");
+        let recorded = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\npending\n--as\nalice");
+        std::test::assert(
+            recorded.code == 0
+                && std::str::contains(recorded.stdout, "key.revoked pending is recorded now")
+                && std::str::contains(recorded.stdout, "the name is free again"),
+            "revoke again records the event from the tombstone and clears it: " + recorded.stdout
+                + recorded.stderr,
+        );
+        let tomb_body = self.row_body("key.revoked", "pending");
+        std::test::assert(
+            std::json::find_string_field(tomb_body, "principal") == "alice"
+                && std::json::find_string_field(tomb_body, "scope") == "position:lead",
+            "with the tombstone's fields: " + tomb_body,
+        );
+        std::test::assert(
+            dna::record_key_get(repo, "pending").state == "absent",
+            "and the variable is gone",
+        );
+        let freed = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\npending\n--as\nalice",
+        );
+        std::test::assert_eq_int(freed.code, 0, "the name mints again: " + freed.stderr);
+        let freed_gone = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\npending\n--as\nalice");
+        std::test::assert(
+            freed_gone.code == 0 && std::str::contains(freed_gone.stdout, "is revoked:"),
+            "and is revoked the ordinary way: " + freed_gone.stdout + freed_gone.stderr,
+        );
+        std::test::assert(
+            dna::record_key_get(repo, "pending").state == "absent",
+            "an ordinary revoke leaves no tombstone",
         );
         let none = in_dir(repo, toolchain() + "\ndna\nkey\nlist");
         std::test::assert(

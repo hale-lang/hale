@@ -172,7 +172,7 @@ fn head_up(
         http_port: api::commands_port(),
         bearer: api::KeyedBearer {
             keys: api::KeyBearer { root: root },
-            inner: api::LaunchBearer { token: token },
+            launch: api::LaunchBearer { token: token },
         },
         commands: api::Commands {
             admission: api::CommandAdmission {

@@ -1362,19 +1362,36 @@ sync.
   "<role>=<principal>=<scope>=<sha256hex>=<created>"` (the SHA-256 of the
   key's bytes, hex; `created` in seconds since the epoch, and a value
   without it still parses). The row is SET after `--get` found none, never
-  `--add`ed, so a name is one row however many issuances race for it; the
-  record gets `key.issued <name>` in the minter's name, naming the row's
-  fields and never the key or its digest. `hale dna key list` prints each
-  key (`--get-regexp '^dna\.key\.'`): name, role, principal, scope and when
-  it was minted, never a digest. `hale dna key revoke <name>` takes the row
-  out by its name (`--unset dna.key.<name>`, whatever its value's text),
-  then records `key.revoked <name>`: the row goes first, so the key is
-  revoked even when the event cannot be written, and the verb then exits 1
-  saying the key is revoked and the audit row missing; run again, it finds
-  the row gone, writes the missing `key.revoked` (the record's latest
-  `key.issued` for the name after its latest `key.revoked`) and says so, and
-  a name the record shows revoked already is answered as such (exit 0); a
-  name it never issued is refused. There is no expiry: rotation is a new key
+  `--add`ed, under the record's **key lock** — an atomic `mkdir <git
+  dir>/hale-keys.lock` with the holder's pid and time in `owner` inside,
+  held by `key new` and `key revoke` across the whole act (the read, the
+  set, the audit row, any rollback), removed on every exit path, and taken
+  over when it is older than 60 s and its pid is gone (a minter that finds
+  it held is refused, naming the holder) — so a name is one row however
+  many issuances race for it; the record gets `key.issued <name>` in the
+  minter's name, naming the row's fields and never the key or its digest. A
+  `key.issued` the record refused rolls the row back only while its value
+  is still the one that issuance wrote. A variable is read three ways
+  (`record_key_get`): `present`, `absent` (git's exit 1) or `error` (any
+  other exit, or no git), and either verb on an `error` exits 1 naming the
+  read and changes nothing. `hale dna key list` prints each key
+  (`--get-regexp '^dna\.key\.'`): name, role, principal, scope and when it
+  was minted, never a digest. `hale dna key revoke <name>` drops the row
+  first and records `key.revoked <name>` after: the drop is a **tombstone**
+  SET in the row's place, `dna.key.<name> =
+  "revoked=<principal>=<scope>=<sha256hex>=<created>"`, which no key matches
+  (401) and which holds the name — `key new <name>` is refused ("the
+  revocation of `<name>` is not recorded yet; run `hale dna key revoke
+  <name>`") and `key list` shows it `revoked (audit pending)` — then the
+  event, then the tombstone cleared (`--unset dna.key.<name>`). An event
+  that could not be written leaves the tombstone and the verb exits 1
+  saying the key is revoked and the audit row missing; run again, it writes
+  `key.revoked` from the tombstone's own fields and clears it, and says so.
+  A row absent is a key revoked before tombstones (or by hand): the
+  record's events decide — latest `key.issued` after latest `key.revoked`
+  → the missing event is written from the issue's fields; revoked already →
+  answered as such (exit 0); never issued → refused. There is no expiry:
+  rotation is a new key
   and a revoke of the old, and a revoke is in force at the next request,
   since the head's key source (`KeyBearer`, `dna/api/bearer.hl`) reads the
   rows for each key it is presented. A key's name is 1 to 64 of lowercase
@@ -1889,7 +1906,7 @@ record's.
 | `body.provisioned` | record | a machine made able to run it |
 | `body.credential_missing` / `body.credential_present` | ledger | whether the model's key is in the vault where the body runs |
 | `secret.rotated` | record | a credential set or rotated — the name and the place, never the value (a family's member: `<name>--<label>`) |
-| `key.issued` / `key.revoked` | record | a key the head issues (RFC #2411) minted or revoked, entity its name: `name`, `role`, `principal`, `scope`, `by` — never the key or its digest, which is the `dna.key.<name>` row of the record's local config (**The principal source**); a `key.revoked` written by a later `key revoke` of a row already gone is the audit of the revoke whose write failed |
+| `key.issued` / `key.revoked` | record | a key the head issues (RFC #2411) minted or revoked, entity its name: `name`, `role`, `principal`, `scope`, `by` — never the key or its digest, which is the `dna.key.<name>` row of the record's local config (**The principal source**); a `key.revoked` written by a later `key revoke` of a tombstone (or of a row already gone) is the audit of the revoke whose write failed |
 | `secret.removed` | record | a family's member taken out of the vault (`<name>--<label>`), never its value |
 | `schedule.requested` / `schedule.answered` | ledger | a schedule asked of the organization (`hale dna schedule declare`), relayed by the host; its answer under the request's id: `declared`, `why` |
 | `schedule.declared` / `schedule.refused` | ledger | a schedule a ratified practice or a request declares (`every_ms`, `cron`, `definition`, `args`, `convener`, `from`); or one that would not be declared (`why`, and `hole` for a convener nobody holds), or an occurrence whose admission was refused (`occurrence`, `why`) |
@@ -4277,11 +4294,13 @@ organization's (`[claims] no_base = true`; each adopts its own law).
   `dna.key.<n>` row of the record's local config, `key.issued <n>` in the
   record. The minter must hold the position; a name in use is refused. `hale
   dna key list` prints name, role, principal, scope and created (never a
-  digest); `hale dna key revoke <n>` drops the row by name, then records
-  `key.revoked <n>`, in force at the head's next request — exit 1, the key
-  revoked, when the event could not be written, and the same verb again
-  writes it. `--role node|service` is refused by name until those phases
-  are built.
+  digest); `hale dna key revoke <n>` drops the row by name (a tombstone in
+  its place, which holds the name), then records `key.revoked <n>`, in
+  force at the head's next request — exit 1, the key revoked, when the
+  event could not be written, and the same verb again writes it and clears
+  the name. Both verbs hold the record's key lock, and a config read that
+  fails changes nothing. `--role node|service` is refused by name until
+  those phases are built.
 - **Secrets.** `hale dna secret set <NAME> [--body <user@host>]`
   reads the value from stdin — never argv (a `NAME=value` argument is
   refused), never the record — and fills that name's slot of the vault
@@ -7886,6 +7905,7 @@ otherwise.
 | `HALE_DNA_ONESHOT` | off | A `hale dna run` application returns after the ping instead of staying up. |
 | `HALE_DNA_API=<url>` | `http://127.0.0.1:8793` | The head API a leg's verbs (`hale dna work …`) talk to when `--api` is not given. |
 | `HALE_DNA_ID_TOKEN=<token>` | unset | The bearer token a leg presents to the head; sent only over `https://` or loopback, never plain http off this machine. |
+| `HALE_DNA_KEY_SLOT=<slot>` | unset | The vault entry holding a key the head issued (RFC #2411; **The principal source**), the leg's bearer in place of an ID token: `hale dna work … --key-slot <slot>` when given wins. The name of the slot only, never the key; the key leaves the vault on the line that writes each request's head, over `https://` or loopback alone, and every command then goes to the head's relay route under it. A slot the vault has nothing under is refused before anything is sent. |
 | `HALE_DNA_HOST_NAME=<name>` | unset | The name of the `ssh` host a compose project is applied on, handed to that project's environment by the habitat (`spec/habitat.md`, The handover); a project maps it in its compose file. Unset on this machine. |
 | `HALE_DNA_HOST_LISTEN=<addr>` | unset | That host's listen address (the first IPv4 address its name resolves to on the habitat's machine), handed beside `HALE_DNA_HOST_NAME`, through the toolchain's own resolver (`hale habitat resolve`); an apply on a host whose name resolves to none is refused. Unset on this machine. |
 | `HALE_DNA_HABITAT_NAME=<name>` | unset | The habitat's name (its `name` file, `hale habitat up --name`; `local` when it was born with none), handed by the habitat to the environment of every organism of its own: the compose project of its services, wherever they are applied, a repository body's compose services when the habitat grafted it, the body and the face of each organism it keeps (`body-<key>`, `face-<key>`, beside `HALE_DNA_HABITAT_FACE`), and each run of a host command (`spec/habitat.md`, The handover; A sapling's body; Host commands). A project maps it in its compose file; a provider names what it keeps for the habitat it serves by it (voice's projects, `<name>-<label>`). Unset for a repository body outside a habitat. |

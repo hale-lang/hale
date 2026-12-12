@@ -121,7 +121,7 @@ fn head_up(
             // other token to the mode's source
             bearer: api::KeyedBearer {
                 keys: api::KeyBearer { root: root },
-                inner: api::OidcBearer {
+                mode: "oidc", oidc: api::OidcBearer {
                     auth: api::oidc_ui(record, port, "hale dna practice-review api"),
                     token: token,
                 },
@@ -184,7 +184,7 @@ fn head_up(
         http_port: api::commands_port(),
         bearer: api::KeyedBearer {
             keys: api::KeyBearer { root: root },
-            inner: api::LaunchBearer { token: token },
+            launch: api::LaunchBearer { token: token },
         },
         commands: api::Commands {
             admission: api::CommandAdmission {

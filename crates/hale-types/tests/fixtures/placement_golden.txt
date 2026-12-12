@@ -16406,7 +16406,7 @@ hole	Head@literal1.commands.admission.provider	reuse `commands`
 hole	Head@literal1.commands.admission.provider	unresolved declaration `CommandProvider`
 hole	Head@literal1.commands.knowledge.provider	reuse `knowledge_commands`
 hole	Head@literal1.commands.knowledge.provider	unresolved declaration `KnowledgeCommandProvider`
-hole	Head@literal1.bearer.inner.auth	unenumerable initializer
+hole	Head@literal1.bearer.oidc.auth	unenumerable initializer
 hole	Head@literal1.__rpc_h_2.conns.handler.fallback	reuse `self.held`
 hole	Head@literal1.__rpc_h_2.conns.handler.mounts	reuse `self.held_mounts`
 hole	Head@literal1.__rpc_h_3.conns.handler.fallback	reuse `self.held`
@@ -16432,14 +16432,16 @@ row	Head@literal2	Head	main	default
 row	Http@main1	Http	main	default
 row	WebAssets@main2	WebAssets	main	default
 row	__lib_dna__operations___definitions__ProjectWorkflowCatalog@main3	__lib_dna__operations___definitions__ProjectWorkflowCatalog	main	default
+dynamic	__StdSecretCredential	on main	in ui
 shared	Head@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	Head@literal1.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	Head@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
 -- Head@literal1.bearer	KeyedBearer
 row	~	KeyedBearer	main	default
-row	~.inner	OidcBearer	main	inherited
-row	~.inner.auth	__lib_dna__ui___main__Ui	main	inherited
 row	~.keys	KeyBearer	main	inherited
+row	~.launch	LaunchBearer	main	inherited
+row	~.oidc	OidcBearer	main	inherited
+row	~.oidc.auth	__lib_dna__ui___main__Ui	main	inherited
 shared	Head@literal1.commands	Commands #02d4bef0
 shared	Head@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
 shared	Head@literal1.srv	__StdHttpServer #d5539dd0
@@ -16448,8 +16450,13 @@ shared	Head@literal2.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	Head@literal2.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
 -- Head@literal2.bearer	KeyedBearer
 row	~	KeyedBearer	main	default
-row	~.inner	LaunchBearer	main	inherited
 row	~.keys	KeyBearer	main	inherited
+row	~.launch	LaunchBearer	main	inherited
+row	~.oidc	OidcBearer	main	inherited
+row	~.oidc.auth	__lib_dna__ui___main__Ui	main	inherited
+row	~.oidc.auth.exchange	__lib_dna__ui___main__CodeExchange	main	inherited
+row	~.oidc.auth.pending	__lib_dna__ui___main__PendingSignIns	main	inherited
+row	~.oidc.auth.sessions	__lib_dna__ui___main__Sessions	main	inherited
 shared	Head@literal2.commands	Commands #02d4bef0
 shared	Head@literal2.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
 shared	Head@literal2.srv	__StdHttpServer #d5539dd0
@@ -16610,7 +16617,7 @@ hole	PracticeReviewHead@literal1.commands.admission.provider	reuse `commands`
 hole	PracticeReviewHead@literal1.commands.admission.provider	unresolved declaration `__lib_dna__api___commands__CommandProvider`
 hole	PracticeReviewHead@literal1.commands.knowledge.provider	reuse `knowledge_commands`
 hole	PracticeReviewHead@literal1.commands.knowledge.provider	unresolved declaration `__lib_dna__api___knowledge_commands__KnowledgeCommandProvider`
-hole	PracticeReviewHead@literal1.bearer.inner.auth	unenumerable initializer
+hole	PracticeReviewHead@literal1.bearer.oidc.auth	unenumerable initializer
 hole	PracticeReviewHead@literal1.__rpc_h_2.conns.handler.fallback	reuse `self.held`
 hole	PracticeReviewHead@literal1.__rpc_h_2.conns.handler.mounts	reuse `self.held_mounts`
 hole	PracticeReviewHead@literal1.__rpc_h_3.conns.handler.fallback	reuse `self.held`
@@ -16632,21 +16639,23 @@ hole	PracticeReviewHead@literal2.__rpc_h_3.conns.handler.mounts	reuse `self.held
 row	PracticeReviewHead@literal1	PracticeReviewHead	main	default
 row	PracticeReviewHead@literal2	PracticeReviewHead	main	default
 row	__lib_dna__api___http__Http@main1	__lib_dna__api___http__Http	main	default
+dynamic	__StdSecretCredential	on main	in ui
 shared	PracticeReviewHead@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal1.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
 -- PracticeReviewHead@literal1.bearer	__lib_dna__api___bearer__KeyedBearer
 row	~	__lib_dna__api___bearer__KeyedBearer	main	default
-row	~.inner	__lib_dna__api___bearer__OidcBearer	main	inherited
-row	~.inner.auth	__lib_dna__ui___main__Ui	main	inherited
 row	~.keys	__lib_dna__api___bearer__KeyBearer	main	inherited
+row	~.launch	__lib_dna__api___bearer__LaunchBearer	main	inherited
+row	~.oidc	__lib_dna__api___bearer__OidcBearer	main	inherited
+row	~.oidc.auth	__lib_dna__ui___main__Ui	main	inherited
 shared	PracticeReviewHead@literal1.commands	__lib_dna__api___commands__Commands #653e4c7d
 shared	PracticeReviewHead@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
 shared	PracticeReviewHead@literal1.srv	__StdHttpServer #56e876df
 shared	PracticeReviewHead@literal2.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal2.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal2.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
-shared	PracticeReviewHead@literal2.bearer	__lib_dna__api___bearer__KeyedBearer #b4980f94
+shared	PracticeReviewHead@literal2.bearer	__lib_dna__api___bearer__KeyedBearer #07957aa7
 shared	PracticeReviewHead@literal2.commands	__lib_dna__api___commands__Commands #653e4c7d
 shared	PracticeReviewHead@literal2.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
 shared	PracticeReviewHead@literal2.srv	__StdHttpServer #56e876df
@@ -17142,10 +17151,10 @@ hole	FixtureProvider@main4.updated.catalog	reuse `updated`
 row	FixtureHead@literal1	FixtureHead	main	default
 row	__lib_dna__api___commands__NoCommands@main5	__lib_dna__api___commands__NoCommands	main	default
 row	__lib_dna__api___web__WebAssets@main1	__lib_dna__api___web__WebAssets	main	default
-dynamic	__StdSecretCredential	on pool:io	in ui
+dynamic	__StdSecretCredential	on main|pool:io	in ui
 shared	FixtureHead@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	FixtureHead@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
-shared	FixtureHead@literal1.bearer	__lib_dna__api___bearer__KeyedBearer #b4980f94
+shared	FixtureHead@literal1.bearer	__lib_dna__api___bearer__KeyedBearer #07957aa7
 shared	FixtureHead@literal1.commands	__lib_dna__api___commands__Commands #a58a458c
 shared	FixtureHead@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
 shared	FixtureHead@literal1.srv	__StdHttpServer #0e5c22de
@@ -17221,10 +17230,10 @@ row	FixtureHead@literal1	FixtureHead	main	default
 row	ScriptedCommands@main2	ScriptedCommands	main	default
 row	__lib_dna__api___web__WebAssets@main1	__lib_dna__api___web__WebAssets	main	default
 row	__lib_dna__operations___definitions__NoWorkflowCatalog@main3	__lib_dna__operations___definitions__NoWorkflowCatalog	main	default
-dynamic	__StdSecretCredential	on pool:io	in ui
+dynamic	__StdSecretCredential	on main|pool:io	in ui
 shared	FixtureHead@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	FixtureHead@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
-shared	FixtureHead@literal1.bearer	__lib_dna__api___bearer__KeyedBearer #b4980f94
+shared	FixtureHead@literal1.bearer	__lib_dna__api___bearer__KeyedBearer #07957aa7
 shared	FixtureHead@literal1.commands	__lib_dna__api___commands__Commands #a58a458c
 shared	FixtureHead@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
 shared	FixtureHead@literal1.srv	__StdHttpServer #0e5c22de
@@ -19746,10 +19755,15 @@ row	~.seat_rows	__lib____store__SeatTable	main	inherited
 row	~.seat_state_rows	__lib____store__SeatStateTable	main	inherited
 row	~.window_rows	__lib____store__WindowTable	main	inherited
 
-== shared __lib_dna__api___bearer__KeyedBearer #b4980f94
+== shared __lib_dna__api___bearer__KeyedBearer #07957aa7
 row	~	__lib_dna__api___bearer__KeyedBearer	main	default
-row	~.inner	__lib_dna__api___bearer__LaunchBearer	main	inherited
 row	~.keys	__lib_dna__api___bearer__KeyBearer	main	inherited
+row	~.launch	__lib_dna__api___bearer__LaunchBearer	main	inherited
+row	~.oidc	__lib_dna__api___bearer__OidcBearer	main	inherited
+row	~.oidc.auth	__lib_dna__ui___main__Ui	main	inherited
+row	~.oidc.auth.exchange	__lib_dna__ui___main__CodeExchange	main	inherited
+row	~.oidc.auth.pending	__lib_dna__ui___main__PendingSignIns	main	inherited
+row	~.oidc.auth.sessions	__lib_dna__ui___main__Sessions	main	inherited
 
 == shared __lib_dna__api___commands__Commands #653e4c7d
 row	~	__lib_dna__api___commands__Commands	pool:commands	entry	off owner

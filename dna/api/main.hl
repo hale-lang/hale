@@ -1529,7 +1529,8 @@ fn serve_with_people(
             http_port: commands_port(),
             bearer: KeyedBearer {
                 keys: KeyBearer { root: root },
-                inner: OidcBearer { auth: oidc_ui(record, port, "hale dna api"), token: token },
+                mode: "oidc",
+                oidc: OidcBearer { auth: oidc_ui(record, port, "hale dna api"), token: token },
             },
             served: served_socket(socket),
             srv: std::http::Server {
@@ -1589,7 +1590,7 @@ fn serve_with_people(
         http_port: commands_port(),
         bearer: KeyedBearer {
             keys: KeyBearer { root: root },
-            inner: LaunchBearer { token: token },
+            launch: LaunchBearer { token: token },
         },
         served: served_socket(socket),
         srv: std::http::Server {

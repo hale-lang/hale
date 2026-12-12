@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        852,
         856,
+        860,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -316,6 +316,8 @@ fn api() {
         Commands::saplings  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ContextWire::read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         HeadBoard::define  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        KeyBearer::principal  does={syscall,block,env,alloc}
+        KeyedBearer::principal  does={syscall,block,time,env,alloc}
         KnowledgeWire::texts  does={alloc}
         LocalKnowledge::supported  does={env}
         LocalKnowledgeCommands::admit  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -400,8 +402,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        2079,
-        2079,
+        2101,
+        2101,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -472,8 +474,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        608,
-        616,
+        615,
+        623,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -606,6 +608,7 @@ fn host() {
         host_main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
         host_owner  does={syscall,block,env,alloc}
         include_names  does={syscall,block,env,alloc}
+        key_list  does={syscall,block,env,alloc}
         kill_tree  does={syscall,block,alloc}
         ledger_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio}
