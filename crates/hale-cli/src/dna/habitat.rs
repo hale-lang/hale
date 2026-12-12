@@ -906,7 +906,25 @@ pub(super) fn http_surface_call(endpoint: &str, member: &str, payload: &serde_js
         .or_else(|| parsed["error"].as_str())
         .unwrap_or_else(|| body.trim())
         .to_string();
-    Err(format!("the habitat's head refused {member}: {why}"))
+    Err(refusal_message(member, &why, status, remote::pointer().as_ref()))
+}
+
+/// How a head's refusal reads. GH #2393: through a pointer, an
+/// unauthenticated refusal is almost always a launch token the head minted
+/// anew at a restart, which the pointer's copy no longer matches; the
+/// message names that and the two verbs that refresh it, since "sign in at
+/// /auth/login" names nothing this machine can do.
+pub(crate) fn refusal_message(member: &str, why: &str, status: u16, pointer: Option<&serde_json::Value>) -> String {
+    let mut msg = format!("the habitat's head refused {member}: {why}");
+    if status == 401 {
+        if let Some(p) = pointer {
+            let host = p["host"].as_str().unwrap_or("<host>");
+            msg.push_str(&format!(
+                "; the head's launch token may have changed since this machine was pointed at it (a restart mints a new one): `hale habitat status` refreshes the pointer's copy, `hale habitat up --host {host} --attach` re-points this machine"
+            ));
+        }
+    }
+    msg
 }
 
 fn host(args: &[String]) -> ExitCode {

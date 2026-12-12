@@ -281,7 +281,12 @@ reaches the habitat this machine points at.
 Every verb on the admin machine reaches the habitat's head through the
 pointer (`--head`, `HALE_DNA_HEAD_URL` and `head.url` resolve as they do
 locally). `status` prints the pointer and asks the head
-(`Commands::index`, `Commands::allocations`). `down` and `down --forget`
+(`Commands::index`, `Commands::allocations`). Before it asks, it refreshes
+the pointer's copy of the launch token from the habitat's machine: the head
+mints a new one at every start, so a restart of the head left every
+pointer's copy refused as unauthenticated (GH #2393). Through a pointer, an
+unauthenticated refusal from the head names that and the two verbs that
+refresh the copy, `status` and `up --host <host> --attach`. `down` and `down --forget`
 run there over SSH, in the image, only on the record the pointer names:
 the identity there is read first, and the run there checks it again
 (`HALE_DNA_HABITAT_EXPECT`), so a habitat made there again from another
