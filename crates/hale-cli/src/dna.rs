@@ -1475,7 +1475,7 @@ fn work_exec(dir: &Path, args: &[String]) -> ExitCode {
     {
         use std::os::unix::process::CommandExt;
         let e = cmd.exec();
-        eprintln!("hale dna work: cannot run the leg {leg}: {e}");
+        eprintln!("hale dna work: cannot run the leg {leg}: {e}{}", leg_exec_hint(&e, &leg));
         ExitCode::from(1)
     }
     #[cfg(not(unix))]
@@ -4537,4 +4537,17 @@ mod catalog_tests {
         assert!(anthropic.contains("fn editor_models() -> dna::ModelRouter {\n    return dna::ModelRouter { quick: harness(), deep: frontier(), private: desk() };"), "{anthropic}");
         assert!(!work_hl(&found(true, false, false)).contains("mapped_only"));
     }
+}
+
+/// GH #2375: a leg the host cannot execute is almost always one another
+/// host built, in a tree carried between machines (the cache key names the
+/// host now, so a new tree builds its own); the message says what sits
+/// there and how to clear it.
+fn leg_exec_hint(e: &std::io::Error, leg: &str) -> String {
+    let exec_format = e.raw_os_error() == Some(8) || format!("{e}").contains("Exec format error");
+    if !exec_format {
+        return String::new();
+    }
+    let dir = std::path::Path::new(leg).parent().map(|p| p.display().to_string()).unwrap_or_else(|| leg.to_string());
+    format!("; the binary there was built for another host (a tree carried between machines): remove `{dir}` and run the verb again to build this host's")
 }
