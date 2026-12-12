@@ -108,24 +108,11 @@ further out — composing certified artifacts rather than source-level loci.
 Each closure emits evidence the next one composes, and the direction of
 uncertainty is fixed at every scale: it may add a path, never erase one.
 
-### Scale is not altitude
-
-Hale moves along two independent axes, and it is worth keeping them apart
-because the docs teach one while the table above walks the other:
-
-- **Scale** — how large the composed system is, from function scope out to
-  a fleet. The six rows above.
-- **Altitude** — how much of the machinery you are choosing to control,
-  from everyday code down to explicit systems work. Four steps: a clean
-  scripting language, then Python/Node, then Go/Erlang concurrency, then
-  Rust/C++ control.
-
-They are independent: a single locus participates at every scale while
-being written at whichever altitude the job needs. The
-[docs](https://hale-lang.org/docs) descend the altitudes in order, so you
-go only as deep as you need — and a function you wrote at the top still
-works at the bottom; you've just learned to see more of what was always
-there.
+Scale is not altitude: the six rows are how large the composed system is,
+and separately the [docs](https://hale-lang.org/docs) descend four
+altitudes of control, from a scripting language down to Rust-class
+systems work. A locus takes part at every scale whichever altitude it was
+written at.
 
 ## Deploy the same system anywhere, by editing `main`
 
@@ -164,13 +151,6 @@ whether `MatchReady` is an in-process queue or a Unix socket, or whether
 `region_us` owns a NUMA node or shares the main thread. You design the
 system once and redeploy it as a test, a single binary, or many hosts, by
 editing `main`.
-
-This isn't aspirational: the same source runs as a test, one binary, or a
-mesh of binaries wired over sockets and shared memory, with the loci
-themselves oblivious to how they're deployed. Only `main` changes.
-
-`topology { }` describes the machine and `placement { }` maps components
-onto its cores and memory: Kubernetes-shaped, in a single address space.
 
 It all comes from one idea, **you declare intent and the compiler picks
 the mechanism**, applied on every axis where other languages make you
@@ -280,24 +260,21 @@ claim `tenant_iso` violated: `billing` reaches `research_wing` — witness:
 crosses the boundary, the subscription that receives it, and the
 declaration of the destination.
 
-Six forms cover the shapes worth stating. `forbid reaches(A, B)` for
-absence, optionally narrowed `via { calls }` or `via { bus }`;
-`require subscribes(some G, topic T)` for existence; `count
-publishers(topic T) <= 1` for cardinality; `cover topic in seed(a):
-subscribed_by(some G)` so a new topic can't be quietly orphaned;
-`only edges A -> B { publish T; }` for a reviewable boundary
-inventory; and `bound llm <= N on paths from G` for cost. `bound`
-counts a **user-declared** effect class (`effect llm;`): the
-counted built-ins keep their `@budget` spellings.
-
-Two more quantify over the whole closed world rather than a path, so
-code written next month is covered without editing the claim:
-`require sealed(all G)`, every locus in the group keeps its state to
-itself, and `require attributed(all syscall)`, every place the
-program touches the OS names a purpose. That second one is
-independent of routing all I/O through a vetted component
-(`forbid reaches(app, effects(syscall)) avoiding gate`): one
-constrains *where* a boundary is crossed, the other *what for*.
+Eleven sentence forms cover the shapes worth stating, and every one is
+checked over the closed graph, never a sample: `forbid reaches(A, B)`
+for absence, narrowed `via { calls }` or `via { bus }` or `avoiding G`;
+`forbid flows(F, sinks)` for data a field must never reach; `require
+subscribes` / `sealed` / `attributed` for existence, encapsulation and
+purpose; `count publishers(topic T) <= 1` for cardinality; `cover topic`
+and `cover keys` so a new topic or routing key cannot be quietly
+orphaned; `only edges A -> B { publish T; }` for a reviewable boundary
+inventory; `bound llm <= N on paths from G` for cost over a declared
+effect; `require separate_domains` and `require no_silent_loss` for the
+data plane; and the temporal tier, `require always`, `require before`,
+`forbid concurrent`, `require eventually` and `require conserves`,
+evaluated over the program's transition system. Groups quantify over
+the whole closed world (`all G`, `some G`), so code written next month
+is covered without editing the claim.
 
 **Secrets** are the worked example. `@sealed` on a locus makes its
 `params` reachable only from inside it: loci are otherwise not
@@ -414,6 +391,16 @@ dated list of the surfaces that have drifted and one model that verifies
 under sequential consistency but not yet under the release-acquire model
 matching the runtime's orderings. Read it before trusting a result.
 
+**A claim's verdict is a theorem.** `hale verify --lean <dir>` writes the
+judgment out as a Lean 4 package: the program's model as a definition,
+every certified claim as a theorem, and every proof a certificate the
+compiler emits and a verified checker re-checks, so the law is confirmed
+by a kernel that shares nothing with the compiler. No Lean is written by
+hand, the package is regenerated from the source on every emission, and a
+claim the vocabulary cannot state is stated by growing the vocabulary,
+never by a proof written elsewhere.
+[Claims as theorems →](https://hale-lang.org/docs/claims-as-theorems)
+
 Above the substrate, the compiler walks your bus topology as a typed graph
 at build time. `hale check` **rejects** payload type-mismatches and
 unconditional intra-locus re-entry; it reports orphaned topics, cross-locus
@@ -482,30 +469,16 @@ hale lsp                     # stdio Language Server — live diagnostics
 hale mcp                     # stdio MCP server — the same tools for shell-less agent hosts
 ```
 
-Point any LSP-speaking editor (or coding-agent harness, they speak
-LSP natively now) at `hale lsp` and you get the full `hale check`
-surface as you type: type errors, plus the analyses no generic
-tooling has, the unbounded-allocation survey, the hot-path
-allocation lint, placement/starvation warnings. Hover shows a
-symbol's signature *with its contracts*: fallibility
-(`fallible(IoError)`), `@hot` / `@budget` enforcement status,
-a topic's routing key. Completion offers `self.` members with
-signatures, the `std::` surface namespace-by-namespace, and the
-seed's own symbols. Go-to-definition, find-references, document
-outlines, and format-on-save (the same canonical form as
-`hale fmt`) work across the seed. The custom methods return what agents
-otherwise grep for: `hale/busGraph` (the whole message topology: who publishes and subscribes every topic, with placements),
-`hale/placement` (every component's thread/pool assignment), and
-`hale/allocSummary` (the allocation-bound survey's leak sites,
-with positions). The whole program re-checks in ~10 ms
-per keystroke, so there's no indexing step, no warm-up, no
-configuration. (Scripted integrations can use
-`hale check app.hl --json`: one JSON object per diagnostic: instead.) Agent hosts without a shell (Claude Desktop, MCP
-clients) get the same toolchain via `hale mcp`: check/verify/
-build/run/test/bench/fmt/doc as typed tools, the bus-graph/
-placement/enforcement analyses as direct calls, and a spec
-search over the language specification embedded in the binary: `claude mcp add hale -- hale mcp` and there is nothing else to
-install or keep in sync.
+Point an LSP-speaking editor or agent harness at `hale lsp` and the whole
+`hale check` surface arrives as you type, in about 10 ms a keystroke with
+no indexing step: type errors, the unbounded-allocation survey, the
+hot-path allocation lint, placement warnings, hover with a symbol's
+contracts, completion over `self.`, `std::` and the seed, go-to-definition,
+references and format-on-save. Three custom methods answer what agents
+otherwise grep for: `hale/busGraph`, `hale/placement` and
+`hale/allocSummary`. A host without a shell gets the same toolchain over
+`hale mcp` (`claude mcp add hale -- hale mcp`), and scripts take
+`hale check app.hl --json`, one object per diagnostic.
 
 Platform-specific setup (Linux, macOS/Apple Silicon) is in
 [the install guide](./docs/src/getting-started/install.md).
@@ -523,10 +496,7 @@ listing each break with a one-line migration (or `None.`).
 still moving (**experimental**: the unit dialect, the api binding,
 `U256`, observability, DNA's surfaces among others); at 1.0 the stable
 tier becomes the compatibility promise. The keyword list is pinned
-behind a golden, and changing it takes a decision entry. Breaks have been frequent: v0.22.0, for one, carried
-nine (a bare call to a fallible stdlib function became an error, a
-revealed secret is consumed in the statement that reveals it, a second
-`on_failure` for one child type is refused). 1.0 waits on the exit
+behind a golden, and changing it takes a decision entry. 1.0 waits on the exit
 gates in `STABILITY.md`, among them three consecutive minor releases
 with no breaking change.
 
@@ -553,12 +523,14 @@ is its own program, built from the same building block; the compiler
 and the library are developed against each other.
 
 The **frontier**, in the order it lands: the compiler restructured as
-layers over one graph, with every semantic fact derived once and every
-migration checked by shadow diff ([RFC #1212](https://github.com/hale-lang/hale/issues/1212),
-delivered as a PR series on `main`); the habitat, the shared
-environment organisms are born into ([#602](https://github.com/hale-lang/hale/issues/602));
-and, once the graph is in place, `@evented` loci and a UI emitted from
-the same tables.
+layers over one graph ([RFC #1212](https://github.com/hale-lang/hale/issues/1212),
+shipped), the habitat organisms are born into ([#602](https://github.com/hale-lang/hale/issues/602),
+shipped: `hale habitat`), post-quantum signing and key exchange through
+the toolchain ([#2298](https://github.com/hale-lang/hale/issues/2298),
+shipped), organizations as a chart, a board and hats ([#2274](https://github.com/hale-lang/hale/issues/2274),
+shipped), and claims as theorems ([RFC #2332](https://github.com/hale-lang/hale/issues/2332),
+shipped in v0.42.0). Next: a cheaper call and spawn path, and copy
+elision for by-value records.
 
 **Performance, scoped honestly:** Hale is faster than Go at message
 dispatch, JSON parsing and `@form` collections, and slower at raw
@@ -584,10 +556,8 @@ not general loop speed.
 
 The split is the design showing through: every locus owns an arena, so
 calls and spawns pay region setup that dispatch and collections
-amortize away. On the roadmap: a cheaper call protocol and spawn path,
-and extending static devirtualization across pipeline hops. The full
-grid, including the losses, plus C and Rust comparators and
-reproduction instructions, lives in
+amortize away. The full grid, including the losses, plus C and Rust
+comparators and reproduction instructions, lives in
 [hale-lang/bench](https://github.com/hale-lang/bench).
 
 ## Opinionated by design
@@ -623,8 +593,8 @@ They mean things, and they fit together:
   what it describes.
 - **[`AGENTS.md`](./AGENTS.md)**: the load-bearing prompt for coding models
   writing `.hl` (and a tight read for humans).
-- **[Examples](./crates/hale-codegen/tests/fixtures/examples/)**: 97
-  working example programs (106 `.hl` files), compiled and run in CI.
+- **[Examples](./crates/hale-codegen/tests/fixtures/examples/)**: 92
+  working example programs (101 `.hl` files), compiled and run in CI.
 - **[pond](https://github.com/hale-lang/pond)** · contributed libraries.
   **[CONTRIBUTING](./CONTRIBUTING.md)** · how to build + send a change.
   **[Issues](https://github.com/hale-lang/hale/issues)** · questions, ideas,
