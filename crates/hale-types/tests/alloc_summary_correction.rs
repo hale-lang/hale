@@ -1014,7 +1014,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host/verb",
-        5978,
+        // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
+        5982,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -2979,7 +2980,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/host",
-        5649,
+        // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
+        5653,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
