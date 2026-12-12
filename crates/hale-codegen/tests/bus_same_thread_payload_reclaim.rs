@@ -15,7 +15,8 @@
 //!
 //! The oracle is the subscriber's own arena, to the byte: the residency
 //! dump's `used=` (`LOTUS_ARENA_RESIDENCY=1`) after a warm-up and again
-//! after many more deliveries. A handler that keeps a payload field copies
+//! after many more deliveries, each taken once the sink has handled them
+//! (not after a fixed delay a slow host misses). A handler that keeps a payload field copies
 //! it into the locus, so the field kept from the first delivery still
 //! reads back whole after its region is gone (with the chunk pool off, so
 //! a freed region's bytes are not handed out again intact).
@@ -52,6 +53,10 @@ const FLOOD: &str = r#"
         fn on_key(m: Payload) {
             self.kgot = self.kgot + len(m.body);
         }
+        // both subscriptions have handled n deliveries
+        fn reached(n: Int) -> Bool {
+            return self.got >= n && self.kgot >= n * 1024;
+        }
     }
     locus Flood {
         params { }
@@ -72,10 +77,20 @@ const FLOOD: &str = r#"
                     std::time::sleep(1ms);
                 }
             }
-            std::time::sleep(50ms);
-            println("mark");
-            let _ = std::process::dump_arena_residency();
         }
+    }
+    // The snapshot waits for the deliveries it is about, with a bound (ten
+    // seconds) that leaves the counts to the report line, not a fixed delay
+    // a slow host misses: the comparison is over the same completed work
+    // on every host.
+    fn settle(sink: Sink, n: Int) {
+        let mut i = 0;
+        while !sink.reached(n) && i < 400 {
+            std::time::sleep(25ms);
+            i = i + 1;
+        }
+        println("mark");
+        let _ = std::process::dump_arena_residency();
     }
     RUNNER
 "#;
@@ -85,7 +100,9 @@ const ON_MAIN: &str = r#"
         params { sink: Sink = Sink { }; flood: Flood = Flood { }; }
         run() {
             self.flood.go(WARM);
+            settle(self.sink, WARM);
             self.flood.go(MORE);
+            settle(self.sink, WARM + MORE);
             println("kept ", self.sink.kept == std::str::repeat("ab", 512), " got ", self.sink.got, " kgot ", self.sink.kgot);
         }
     }
@@ -98,7 +115,9 @@ const ON_POOL: &str = r#"
         params { sink: Sink = Sink { }; flood: Flood = Flood { }; }
         run() {
             self.flood.go(WARM);
+            settle(self.sink, WARM);
             self.flood.go(MORE);
+            settle(self.sink, WARM + MORE);
             println("kept ", self.sink.kept == std::str::repeat("ab", 512), " got ", self.sink.got, " kgot ", self.sink.kgot);
             std::process::exit(0);
         }
