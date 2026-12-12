@@ -4960,6 +4960,16 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             bb_shift_ty,
             None,
         );
+        // declare void @lotus_bytes_builder_truncate(ptr handle, i64 n)
+        let bb_truncate_ty = self
+            .context
+            .void_type()
+            .fn_type(&[ptr_t.into(), i64_t.into()], false);
+        self.module.add_function(
+            "lotus_bytes_builder_truncate",
+            bb_truncate_ty,
+            None,
+        );
         // declare void @lotus_bytes_builder_clear(ptr handle)
         let bb_clear_ty =
             self.context.void_type().fn_type(&[ptr_t.into()], false);

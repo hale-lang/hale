@@ -239,6 +239,13 @@ locus __StdBytesBytesBuilder {
     fn shift_front(n: Int) {
         std::bytes::builder::__shift_front(self.handle, n);
     }
+    // GH #2397: keep the first n bytes, drop the rest in place (the tail
+    // of a receive buffer past the body a request declared), so `finish`
+    // hands over exactly those bytes and no slice copy is made beside
+    // them. n at or past `len()` changes nothing.
+    fn truncate(n: Int) {
+        std::bytes::builder::__truncate(self.handle, n);
+    }
     fn clear() {
         std::bytes::builder::__clear(self.handle);
     }

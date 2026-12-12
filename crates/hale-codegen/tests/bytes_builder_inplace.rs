@@ -57,6 +57,45 @@ fn builder_shift_front_past_len_empties() {
     assert!(stdout.contains("len=0"), "got: {:?}", stdout);
 }
 
+/// GH #2397: `truncate(n)` keeps the first n bytes in place.
+#[test]
+fn builder_truncate_keeps_leading_bytes() {
+    let src = r#"
+        fn main() {
+            let b = std::bytes::BytesBuilder { initial_cap: 64 };
+            b.append(std::bytes::from_string("hello world"));
+            b.truncate(5);
+            let snap = b.snapshot() or raise;
+            println("len=", b.len());
+            println("body=", std::str::from_bytes(snap));
+        }
+    "#;
+    let (stdout, status) = build_and_run("bb_truncate", src);
+    assert!(status.success(), "non-zero: {:?}", status);
+    assert!(stdout.contains("len=5"), "got: {:?}", stdout);
+    assert!(stdout.contains("body=hello"), "got: {:?}", stdout);
+}
+
+/// `truncate` at or past the length changes nothing.
+#[test]
+fn builder_truncate_past_len_is_a_no_op() {
+    let src = r#"
+        fn main() {
+            let b = std::bytes::BytesBuilder { initial_cap: 64 };
+            b.append(std::bytes::from_string("hello"));
+            b.truncate(100);
+            b.truncate(5);
+            let snap = b.snapshot() or raise;
+            println("len=", b.len());
+            println("body=", std::str::from_bytes(snap));
+        }
+    "#;
+    let (stdout, status) = build_and_run("bb_truncate_noop", src);
+    assert!(status.success(), "non-zero: {:?}", status);
+    assert!(stdout.contains("len=5"), "got: {:?}", stdout);
+    assert!(stdout.contains("body=hello"), "got: {:?}", stdout);
+}
+
 #[test]
 fn builder_clear_keeps_capacity_drops_len() {
     let src = r#"

@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#4118c2d8
+== crates/hale-stdlib/hl/api_rpc.hl#126973f8
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -2737,6 +2737,12 @@ row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
 == crates/hale-codegen/tests/bytes_builder_inplace.rs#bf737fb8
+row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
+
+== crates/hale-codegen/tests/bytes_builder_inplace.rs#43579db0
+row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
+
+== crates/hale-codegen/tests/bytes_builder_inplace.rs#6aa358e6
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
 == crates/hale-codegen/tests/bytes_builder_inplace.rs#8df90a20

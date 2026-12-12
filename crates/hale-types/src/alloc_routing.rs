@@ -2014,6 +2014,7 @@ const NONALLOC_STDLIB_PATHS: &[&[&str]] = &[
     &["std", "bytes", "builder", "__clear"],
     &["std", "bytes", "builder", "__len"],
     &["std", "bytes", "builder", "__shift_front"],
+    &["std", "bytes", "builder", "__truncate"],
     &["std", "bytes", "builder", "__xor_mask_into"],
     &["std", "crypto", "__sha256_update"],
 ];

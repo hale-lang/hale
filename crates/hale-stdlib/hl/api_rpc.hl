@@ -2413,14 +2413,11 @@ locus __StdApiHttpPeer {
                     );
                     req.conn_fd = self.fd;
                     body.shift_front(head_end + 4);
-                    let got = body.finish() or std::bytes::from_string("");
                     // GH #2356: the body as received, every byte, and no
-                    // more: what a client pipelined after it is not the body
-                    req.body_bytes = if len(got) > want {
-                        std::bytes::slice(got, 0, want)
-                    } else {
-                        got
-                    };
+                    // more: what a client pipelined after it is cut off in
+                    // place, so no slice copy sits beside the buffer
+                    body.truncate(want);
+                    req.body_bytes = body.finish() or std::bytes::from_string("");
                     req.body = std::str::from_bytes(req.body_bytes);
                     // a name no program binds: a program's own `serve`
                     // would otherwise be the one called

@@ -254,6 +254,18 @@ locus Driver {
                 && std::str::contains(split, "plain POST /plain [] abcd"),
             "a head split across reads: " + split,
         );
+        // GH #2397: a request pipelined behind the upload in the same write
+        // is not the body: the handler sees exactly the bytes declared
+        let piped = raw_request(
+            self.web,
+            std::bytes::from_string(
+                "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabcdefGET /healthz HTTP/1.1\r\nHost: x\r\n\r\n",
+            ),
+        );
+        std::test::assert(
+            std::str::starts_with(piped, "HTTP/1.1 200") && std::str::contains(piped, "6:99:100:6"),
+            "an upload with a request pipelined behind it: " + piped,
+        );
         // parse_request fills body_bytes from the body it parses
         let parsed = std::http::parse_request("POST /x HTTP/1.1\r\nContent-Length: 3\r\n\r\nabc");
         std::test::assert_eq_int(len(parsed.body_bytes), 3, "parse_request fills body_bytes");
