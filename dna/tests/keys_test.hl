@@ -15,7 +15,9 @@
 // subtree. A key with the prefix and nothing behind it is refused naming
 // `key`; with no bearer the head reads nothing. `key revoke` makes the next
 // request 401, and the record carries `key.issued` and `key.revoked`. The
-// key lock holds a second minter off a name and is taken over when stale;
+// key lock holds a second minter off a name, is never seen without its
+// owner, is released by its holder alone, is one lock for every linked
+// worktree of the repository, and is taken over when stale;
 // a config read that fails (not an absence) mints and revokes nothing; a
 // revoke whose audit row could not be written leaves a tombstone that no
 // key matches and `key new` refuses, until `key revoke` again records it.
@@ -123,6 +125,21 @@ fn unit() {
         "a name that is no key's is no row",
     );
     std::test::assert(!dna::key_row_parse("h", "").present, "nothing is no row");
+    let tomb = dna::key_row_parse("h", "revoked=alice=position:lead=ab12=1700000000=carol");
+    std::test::assert(
+        dna::key_tombstone(tomb) && tomb.by == "carol",
+        "a tombstone carries its revoker as a sixth field",
+    );
+    std::test::assert_eq_str(
+        dna::key_value_text(tomb),
+        "revoked=alice=position:lead=ab12=1700000000=carol",
+        "and prints it back",
+    );
+    std::test::assert(
+        dna::key_tombstone(dna::key_row_parse("h", "revoked=alice=position:lead=ab12=1"))
+            && dna::key_row_parse("h", "revoked=alice=position:lead=ab12=1").by == "",
+        "an older five-field tombstone parses with no revoker",
+    );
     // the config's listing, a line per key, as `git config --get-regexp` prints it
     let rows = "dna.key.a delegate=alice=position:lead=d1=1\ndna.key.b delegate=bob=position:other=d2=2\n";
     let b = dna::key_line_parse("dna.key.b delegate=bob=position:other=d2=2");
@@ -525,11 +542,14 @@ main locus App {
         // the record's key lock: a minter that finds it held is refused; one
         // that finds it stale (its holder gone, older than a minute) takes it
         let lock = dna::key_lock_path(repo);
-        std::test::assert(len(lock) > 0, "the lock lives in the git directory: " + lock);
+        std::test::assert(
+            std::str::ends_with(lock, "/.git/hale-keys.lock"),
+            "the lock lives in the common git directory: " + lock,
+        );
         let held = dna::run_tool("mkdir\n" + lock);
         std::io::fs::write_file(
             lock + "/owner",
-            to_string(std::process::pid()) + " " + to_string(std::time::now()) + "\n",
+            to_string(std::process::pid()) + " " + to_string(std::time::now()) + " abcd\n",
         ) or discard;
         let blocked = in_dir(
             repo,
@@ -544,7 +564,41 @@ main locus App {
             dna::record_key_get(repo, "locked").state == "absent",
             "and nothing was minted under the name",
         );
-        std::io::fs::write_file(lock + "/owner", "999999 1\n") or discard;
+        // the initialization window: a lock directory with no owner yet and a
+        // fresh mtime is an acquirer mid-way, never stale — refused, and left
+        std::io::fs::unlink(lock + "/owner") or discard;
+        let touched = dna::run_tool("touch\n" + lock);
+        let window = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
+        );
+        std::test::assert(
+            window.code == 1 && std::str::contains(window.stderr, "being taken"),
+            "a fresh lock with no owner is being taken, not stale: " + window.stderr,
+        );
+        std::test::assert(dna::run_tool("test\n-d\n" + lock).code == 0, "and is left where it is");
+        // the same directory a day old by mtime is stale: taken, and released
+        let aged = dna::run_tool("touch\n-t\n200101010000\n" + lock);
+        let took_aged = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
+        );
+        std::test::assert_eq_int(
+            took_aged.code,
+            0,
+            "an ownerless lock older than a minute is taken: " + took_aged.stderr,
+        );
+        std::test::assert(
+            dna::run_tool("test\n-e\n" + lock).code != 0,
+            "and released when the verb ends",
+        );
+        let unlocked = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nlocked\n--as\nalice");
+        std::test::assert_eq_int(unlocked.code, 0, "revoked again: " + unlocked.stderr);
+        // a stale owner (its pid gone, older than a minute) is taken too
+        let held_again = dna::run_tool("mkdir\n" + lock);
+        std::io::fs::write_file(lock + "/owner", "999999 1 dead\n") or discard;
         let took = in_dir(
             repo,
             toolchain()
@@ -555,12 +609,57 @@ main locus App {
             0,
             "a stale lock (its pid gone, older than a minute) is taken: " + took.stderr,
         );
+        std::test::assert(dna::run_tool("test\n-e\n" + lock).code != 0, "and released");
+        let unlocked_again = in_dir(
+            repo,
+            toolchain() + "\ndna\nkey\nrevoke\nlocked\n--as\nalice",
+        );
+        std::test::assert_eq_int(unlocked_again.code, 0, "revoked: " + unlocked_again.stderr);
+        // release is the holder's alone: a release under another identity
+        // leaves the lock; the holder's takes it away
+        let mine = dna::record_key_lock(repo);
+        std::test::assert(mine.held, "this process takes the lock: " + mine.why);
+        std::test::assert(
+            std::str::starts_with(dna::key_lock_owner(lock), to_string(std::process::pid()) + " "),
+            "the owner is this process: " + dna::key_lock_owner(lock),
+        );
+        dna::record_key_unlock(dna::KeyLock { held: true, path: lock, identity: "1 nobody" });
+        std::test::assert(
+            dna::run_tool("test\n-d\n" + lock).code == 0,
+            "a release by a non-owner leaves the lock",
+        );
+        let second = dna::record_key_lock(repo);
+        std::test::assert(
+            !second.held && std::str::contains(second.why, "holds the record's key lock"),
+            "and a second acquirer is refused meanwhile: " + second.why,
+        );
+        // linked worktrees of one repository lock in one place: the common git dir
+        let wt = scratch + "/app-wt";
+        let added = in_dir(repo, "git\nworktree\nadd\n-q\n" + wt + "\n-b\nkeys-wt");
+        std::test::assert_eq_int(added.code, 0, "a linked worktree: " + added.stderr);
+        std::test::assert_eq_str(
+            dna::key_lock_path(wt),
+            lock,
+            "the worktree's lock is the repository's",
+        );
+        let from_wt = dna::record_key_lock(wt);
+        std::test::assert(
+            !from_wt.held && std::str::contains(from_wt.why, "holds the record's key lock"),
+            "an acquirer in the worktree is refused while the repository's holder has it: "
+                + from_wt.why,
+        );
+        dna::record_key_unlock(mine);
         std::test::assert(
             dna::run_tool("test\n-e\n" + lock).code != 0,
-            "and released when the verb ends",
+            "the holder's release takes the lock away",
         );
-        let unlocked = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nlocked\n--as\nalice");
-        std::test::assert_eq_int(unlocked.code, 0, "revoked again: " + unlocked.stderr);
+        let from_wt_free = dna::record_key_lock(wt);
+        std::test::assert(
+            from_wt_free.held,
+            "and the worktree acquires it then: " + from_wt_free.why,
+        );
+        dna::record_key_unlock(from_wt_free);
+        let removed = in_dir(repo, "git\nworktree\nremove\n--force\n" + wt);
         // a variable read three ways: present, absent, and a read that failed
         std::test::assert_eq_str(
             dna::record_key_get(repo, "harness").state,
@@ -829,7 +928,7 @@ main locus App {
             repo,
             "git\nconfig\n--local\ndna.key.pending\nrevoked=alice=position:lead="
                 + pending_row.digest
-                + "=" + to_string(pending_row.created),
+                + "=" + to_string(pending_row.created) + "=alice",
         );
         std::test::assert_eq_int(entombed.code, 0, "the tombstone, as a failed revoke leaves it");
         let entombed_read = get(caps, pending_key);
@@ -859,7 +958,9 @@ main locus App {
             "the name is held until the revocation is recorded: " + reserved.stderr,
         );
         std::test::assert(!self.has_row("key.revoked", "pending"), "no audit row yet");
-        let recorded = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\npending\n--as\nalice");
+        // retried by another person: the event's `by` is the revoker the
+        // tombstone names, `recorded_by` the one who retried
+        let recorded = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\npending\n--as\nbob");
         std::test::assert(
             recorded.code == 0
                 && std::str::contains(recorded.stdout, "key.revoked pending is recorded now")
@@ -870,8 +971,11 @@ main locus App {
         let tomb_body = self.row_body("key.revoked", "pending");
         std::test::assert(
             std::json::find_string_field(tomb_body, "principal") == "alice"
-                && std::json::find_string_field(tomb_body, "scope") == "position:lead",
-            "with the tombstone's fields: " + tomb_body,
+                && std::json::find_string_field(tomb_body, "scope") == "position:lead"
+                && std::json::find_string_field(tomb_body, "by") == "alice"
+                && std::json::find_string_field(tomb_body, "recorded_by") == "bob",
+            "with the tombstone's fields, by the revoker, recorded by the one who retried: "
+                + tomb_body,
         );
         std::test::assert(
             dna::record_key_get(repo, "pending").state == "absent",

@@ -60,14 +60,15 @@ fn key_verb(
     if sub == "list" { return key_list(root); }
     if sub != "new" && sub != "revoke" { return fail(key_usage()); }
     // the writers, under the record's key lock, released however they end
-    let held = dna::record_key_lock(root);
-    if len(held) > 0 { return fail("key " + sub + ": " + held); }
+    // (only by its holder: the release reads the owner first)
+    let lock = dna::record_key_lock(root);
+    if !lock.held { return fail("key " + sub + ": " + lock.why); }
     let a = if sub == "new" {
         key_new(root, role_flag, position_flag, name_flag, who_flag, memory)
     } else {
         key_revoke(root, name_word, who_flag, memory)
     };
-    dna::record_key_unlock(root);
+    dna::record_key_unlock(lock);
     return a;
 }
 
@@ -221,12 +222,15 @@ fn key_audit(root: String, name: String, memory: dna::Memory) -> KeyAudit {
     return a;
 }
 
+// A `key.revoked` body: `by` is who revoked; `recorded_by`, when it differs,
+// is who wrote the event later (a retry after the revoke's own write failed).
 fn key_revoked_body(
     name: String,
     role: String,
     principal: String,
     scope: String,
-    who: String
+    by: String,
+    recorded_by: String
 ) -> String {
     let b = std::json::Builder { };
     b.begin_object();
@@ -234,7 +238,8 @@ fn key_revoked_body(
     b.string_field("role", role);
     b.string_field("principal", principal);
     b.string_field("scope", scope);
-    b.string_field("by", who);
+    b.string_field("by", by);
+    if len(recorded_by) > 0 && recorded_by != by { b.string_field("recorded_by", recorded_by); }
     b.end_object();
     return b.result();
 }
@@ -276,6 +281,7 @@ fn key_revoke(root: String, name: String, who_flag: String, memory: dna::Memory)
             std::json::find_string_field(audit.body, "principal"),
             std::json::find_string_field(audit.body, "scope"),
             who,
+            "",
         );
         if !append_as(root, "key.revoked", name, body, who, memory) {
             return fail(
@@ -302,11 +308,14 @@ fn key_revoke(root: String, name: String, who_flag: String, memory: dna::Memory)
         // the retry: the event from the tombstone's own fields, then the name cleared
         let audit = key_audit(root, name, memory);
         if audit.state != "revoked" {
+            // `by` is the tombstone's revoker (an older tombstone names none:
+            // then whoever retries); `recorded_by` is whoever retries
             let body = key_revoked_body(
                 name,
                 dna::KEY_ROLE_DELEGATE,
                 row.principal,
                 row.scope,
+                if len(row.by) > 0 { row.by } else { who },
                 who,
             );
             if !append_as(root, "key.revoked", name, body, who, memory) {
@@ -346,6 +355,7 @@ fn key_revoke(root: String, name: String, who_flag: String, memory: dna::Memory)
         scope: row.scope,
         digest: row.digest,
         created: row.created,
+        by: who,
     };
     if !dna::record_key_set(root, tomb) {
         return fail("key revoke: the record's config refused to drop the row; the key stands");
@@ -354,7 +364,7 @@ fn key_revoke(root: String, name: String, who_flag: String, memory: dna::Memory)
         root,
         "key.revoked",
         name,
-        key_revoked_body(name, row.role, row.principal, row.scope, who),
+        key_revoked_body(name, row.role, row.principal, row.scope, who, ""),
         who,
         memory,
     ) {

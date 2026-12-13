@@ -1362,13 +1362,27 @@ sync.
   "<role>=<principal>=<scope>=<sha256hex>=<created>"` (the SHA-256 of the
   key's bytes, hex; `created` in seconds since the epoch, and a value
   without it still parses). The row is SET after `--get` found none, never
-  `--add`ed, under the record's **key lock** — an atomic `mkdir <git
-  dir>/hale-keys.lock` with the holder's pid and time in `owner` inside,
-  held by `key new` and `key revoke` across the whole act (the read, the
-  set, the audit row, any rollback), removed on every exit path, and taken
-  over when it is older than 60 s and its pid is gone (a minter that finds
-  it held is refused, naming the holder) — so a name is one row however
-  many issuances race for it; the record gets `key.issued <name>` in the
+  `--add`ed, under the record's **key lock** — `<common git
+  dir>/hale-keys.lock`, a directory holding `owner` (`<pid> <unix time>
+  <rand>`), held by `key new` and `key revoke` across the whole act (the
+  read, the set, the audit row, any rollback). It is never visible without
+  its owner: the acquirer makes `hale-keys.lock.<pid>.<rand>`, writes
+  `owner` inside (a write that fails is an acquisition that failed: the
+  staging directory is removed and the verb exits 1), then renames it to
+  `hale-keys.lock` — a rename onto a directory that holds anything fails,
+  so of two acquirers one wins and the other is refused naming the holder.
+  A lock is stale when its owner is older than 60 s and its pid is gone, or,
+  with no readable owner, when the directory itself is older than 60 s by
+  its mtime (a fresh ownerless directory is an acquirer mid-way); a stale
+  lock is taken over by renaming it aside first (which claims it), reading
+  its owner again to confirm it is the one judged (else it is put back and
+  the acquirer refused), then removing it. Release reads `owner` and removes
+  the lock only when it is this process's pid and rand. The common git
+  directory is found without asking git — `<repo>/.git`, or the `gitdir:` a
+  worktree's `.git` file names, then its `commondir` — so linked worktrees
+  of one repository share one lock, and a config that cannot be read is
+  still reported as a read error. So a name is one row however many
+  issuances race for it; the record gets `key.issued <name>` in the
   minter's name, naming the row's fields and never the key or its digest. A
   `key.issued` the record refused rolls the row back only while its value
   is still the one that issuance wrote. A variable is read three ways
@@ -1379,14 +1393,18 @@ sync.
   was minted, never a digest. `hale dna key revoke <name>` drops the row
   first and records `key.revoked <name>` after: the drop is a **tombstone**
   SET in the row's place, `dna.key.<name> =
-  "revoked=<principal>=<scope>=<sha256hex>=<created>"`, which no key matches
+  "revoked=<principal>=<scope>=<sha256hex>=<created>=<by>"` (`by` the
+  revoker; a five-field tombstone from before it parses with none), which
+  no key matches
   (401) and which holds the name — `key new <name>` is refused ("the
   revocation of `<name>` is not recorded yet; run `hale dna key revoke
   <name>`") and `key list` shows it `revoked (audit pending)` — then the
   event, then the tombstone cleared (`--unset dna.key.<name>`). An event
   that could not be written leaves the tombstone and the verb exits 1
-  saying the key is revoked and the audit row missing; run again, it writes
-  `key.revoked` from the tombstone's own fields and clears it, and says so.
+  saying the key is revoked and the audit row missing; run again (by
+  anyone), it writes `key.revoked` from the tombstone's own fields — `by`
+  the tombstone's revoker, `recorded_by` whoever retried, when they differ —
+  and clears it, and says so.
   A row absent is a key revoked before tombstones (or by hand): the
   record's events decide — latest `key.issued` after latest `key.revoked`
   → the missing event is written from the issue's fields; revoked already →
@@ -1906,7 +1924,7 @@ record's.
 | `body.provisioned` | record | a machine made able to run it |
 | `body.credential_missing` / `body.credential_present` | ledger | whether the model's key is in the vault where the body runs |
 | `secret.rotated` | record | a credential set or rotated — the name and the place, never the value (a family's member: `<name>--<label>`) |
-| `key.issued` / `key.revoked` | record | a key the head issues (RFC #2411) minted or revoked, entity its name: `name`, `role`, `principal`, `scope`, `by` — never the key or its digest, which is the `dna.key.<name>` row of the record's local config (**The principal source**); a `key.revoked` written by a later `key revoke` of a tombstone (or of a row already gone) is the audit of the revoke whose write failed |
+| `key.issued` / `key.revoked` | record | a key the head issues (RFC #2411) minted or revoked, entity its name: `name`, `role`, `principal`, `scope`, `by` (who minted or revoked) — never the key or its digest, which is the `dna.key.<name>` row of the record's local config (**The principal source**); a `key.revoked` written by a later `key revoke` of a tombstone (or of a row already gone) is the audit of the revoke whose write failed: `by` stays the tombstone's revoker and `recorded_by` names who retried, when they differ |
 | `secret.removed` | record | a family's member taken out of the vault (`<name>--<label>`), never its value |
 | `schedule.requested` / `schedule.answered` | ledger | a schedule asked of the organization (`hale dna schedule declare`), relayed by the host; its answer under the request's id: `declared`, `why` |
 | `schedule.declared` / `schedule.refused` | ledger | a schedule a ratified practice or a request declares (`every_ms`, `cron`, `definition`, `args`, `convener`, `from`); or one that would not be declared (`why`, and `hole` for a convener nobody holds), or an occurrence whose admission was refused (`occurrence`, `why`) |

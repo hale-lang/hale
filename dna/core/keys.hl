@@ -30,13 +30,26 @@
 // exit, or no git), so a verb acts on a confirmed absence and changes
 // nothing on a read it could not make. The verbs that write hold the
 // record's KEY LOCK across the whole act — the check, the set, the audit
-// row and any rollback — an atomic `mkdir <git-dir>/hale-keys.lock` with
-// the holder's pid and time inside, taken over when it is older than
-// `KEY_LOCK_STALE_SECS` and its pid is gone, and removed on every exit
-// path. A revoke whose audit row could not be written leaves a TOMBSTONE
-// under the name, the row with the role `revoked`: no key matches it, the
-// name stays reserved, and the next `hale dna key revoke <name>` writes the
-// event from the tombstone's own fields and clears it.
+// row and any rollback: `<common git dir>/hale-keys.lock`, a directory
+// holding `owner` (`<pid> <unix time> <rand>`). It is never visible without
+// its owner: the acquirer makes `hale-keys.lock.<pid>.<rand>`, writes
+// `owner` inside, then RENAMES it to `hale-keys.lock` — a rename onto a
+// directory that holds something fails, so of two acquirers one wins and
+// the other is refused naming the holder. A lock is stale when its owner
+// is older than `KEY_LOCK_STALE_SECS` and its pid is gone, or, with no
+// readable owner, when the directory itself is older than that; a stale
+// lock is taken over by renaming it aside first (which claims it), reading
+// its owner again to confirm it is the one judged, and only then removing
+// it. Release reads `owner` and removes the lock only when it is this
+// process's identity (pid and rand). The common git dir is found without
+// asking git (`<repo>/.git`, a worktree's `gitdir:` pointer, then its
+// `commondir`), so linked worktrees of one repository share one lock and a
+// config that cannot be read still reports as a read error. A revoke whose
+// audit row could not be written leaves a TOMBSTONE under the name, the row
+// with the role `revoked` and the revoker as a sixth field: no key matches
+// it, the name stays reserved, and the next `hale dna key revoke <name>`
+// writes the event from the tombstone's own fields (`by` the original
+// revoker, `recorded_by` whoever retried) and clears it.
 //
 // The roles, as the record names them:
 //
@@ -71,6 +84,7 @@ type KeyRow {
     scope: String = "";
     digest: String = ""; // sha256 hex of the key's bytes
     created: Int = 0; // seconds since the epoch, 0 when the row has none
+    by: String = ""; // a tombstone's revoker (its sixth field); "" on a live row or an older tombstone
 }
 
 // Whether a presented token is a key at all: a token under the prefix.
@@ -109,9 +123,11 @@ fn key_name_ok(name: String) -> Bool {
     return true;
 }
 
-// The row's value as the config holds it (its name is the variable).
+// The row's value as the config holds it (its name is the variable). A
+// tombstone carries its revoker as a sixth field.
 fn key_value_text(r: KeyRow) -> String {
-    return r.role + "=" + r.principal + "=" + r.scope + "=" + r.digest + "=" + to_string(r.created);
+    return r.role + "=" + r.principal + "=" + r.scope + "=" + r.digest + "=" + to_string(r.created)
+        + (if r.role == KEY_ROLE_REVOKED && len(r.by) > 0 { "=" + r.by } else { "" });
 }
 
 // A row parsed from its name and its value; `present` false for a value
@@ -136,6 +152,7 @@ fn key_row_parse(name: String, value: String) -> KeyRow {
         scope: key_field(fields, 2),
         digest: key_field(fields, 3),
         created: if n > 4 { std::str::parse_int(key_field(fields, 4)) or 0 } else { 0 },
+        by: if n > 5 { key_field(fields, 5) } else { "" },
     };
     if len(r.digest) == 0 { return KeyRow { }; }
     return r;
@@ -284,62 +301,158 @@ fn record_key_unset(repo: String, name: String) -> Bool {
 
 // ---- the key lock -------------------------------------------------------
 
-// Where the record's key lock is: `<git dir>/hale-keys.lock`, "" when the
-// repository cannot say. The git directory is found without asking git to
-// read its config (`<repo>/.git`, or the `gitdir:` a worktree's `.git` file
-// names; `rev-parse` only when neither is there), so the lock is taken even
-// when the config cannot be read, and the read is what the verb then
-// reports.
-fn key_lock_path(repo: String) -> String {
+// The git directory of `repo`, found without asking git (so a config that
+// cannot be read is still reported as that): `<repo>/.git` when it is a
+// directory, else the `gitdir:` a worktree's `.git` file names. "" when
+// neither is there.
+fn key_git_dir(repo: String) -> String {
     if len(repo) == 0 { return ""; }
     let dot = repo + "/.git";
-    if run_tool("test\n-d\n" + dot).code == 0 { return dot + "/hale-keys.lock"; }
+    if run_tool("test\n-d\n" + dot).code == 0 { return dot; }
     let pointer = std::str::trim(std::io::fs::read_file(dot) or "");
-    if std::str::starts_with(pointer, "gitdir:") {
-        let named = std::str::trim(pointer[7..]);
-        let dir = if std::str::starts_with(named, "/") { named } else { repo + "/" + named };
-        return dir + "/hale-keys.lock";
-    }
-    let dir = MemoryRecord { repo: repo }.git_out("rev-parse\n--absolute-git-dir");
-    return if len(dir) == 0 { "" } else { dir + "/hale-keys.lock" };
+    if !std::str::starts_with(pointer, "gitdir:") { return ""; }
+    let named = std::str::trim(pointer[7..]);
+    return if std::str::starts_with(named, "/") { named } else { repo + "/" + named };
 }
 
-// The record's key lock taken: "" when this process holds it now, else why
-// not. An atomic `mkdir`; the holder's `<pid> <unix time>` in `owner`
-// inside. A lock older than `KEY_LOCK_STALE_SECS` whose pid is gone is
-// stale: removed and taken.
-fn record_key_lock(repo: String) -> String {
+// The COMMON git directory: the git directory itself, or, for a linked
+// worktree, the one its `commondir` names (relative to the git directory),
+// so every worktree of one repository locks in one place — spelled
+// canonically (`pwd -P`: `..` collapsed, symlinks resolved), so the path is
+// one string however the repository was named.
+fn key_common_dir(repo: String) -> String {
+    let dir = key_git_dir(repo);
+    if len(dir) == 0 { return ""; }
+    let common = std::str::trim(std::io::fs::read_file(dir + "/commondir") or "");
+    let named = if len(common) == 0 {
+        dir
+    } else if std::str::starts_with(common, "/") {
+        common
+    } else {
+        dir + "/" + common
+    };
+    let canonical = run_tool("sh\n-c\ncd \"$1\" && pwd -P\nsh\n" + named);
+    return if canonical.code == 0 { trim_nl(canonical.stdout) } else { named };
+}
+
+// Where the record's key lock is: `<common git dir>/hale-keys.lock`, ""
+// when the repository names no git directory.
+fn key_lock_path(repo: String) -> String {
+    let common = key_common_dir(repo);
+    return if len(common) == 0 { "" } else { common + "/hale-keys.lock" };
+}
+
+// A key lock held (or not): where it is, this holder's identity (`<pid>
+// <rand>`, what `owner` carries beside the time), and why not when it is
+// not held.
+type KeyLock {
+    held: Bool = false;
+    path: String = "";
+    identity: String = "";
+    why: String = "";
+}
+
+// The lock's `owner` line as its directory holds it ("" when none is readable).
+fn key_lock_owner(path: String) -> String {
+    return std::str::trim(std::io::fs::read_file(path + "/owner") or "");
+}
+
+// Whether the lock at `path` is stale: its owner's pid gone and its time
+// older than `KEY_LOCK_STALE_SECS`; or, with no readable owner, the
+// directory itself older than that (by its mtime). A fresh directory with
+// no owner is an acquirer mid-way, never stale.
+fn key_lock_stale(path: String, owner: String) -> Bool {
+    if len(owner) == 0 {
+        // `find -mmin +1`: the path printed when it is older than a minute, on BSD and GNU alike
+        let aged = run_tool("find\n" + path + "\n-maxdepth\n0\n-mmin\n+1");
+        return aged.code == 0 && len(trim_nl(aged.stdout)) > 0;
+    }
+    let pid = std::str::parse_int(nth_word(owner, 0)) or 0;
+    let since = std::str::parse_int(nth_word(owner, 1)) or 0;
+    let old = std::time::now() - since > KEY_LOCK_STALE_SECS;
+    let gone = pid <= 0 || run_tool("kill\n-0\n" + to_string(pid)).code != 0;
+    return old && gone;
+}
+
+// The record's key lock taken: `held` when this process holds it now, else
+// `why` not. The lock is made aside with its owner inside and renamed into
+// place, so it is never seen without its owner; a lock already there is the
+// holder's unless stale, and a stale one is renamed aside (claimed), read
+// again to confirm it is the one judged, and removed before this acquirer's
+// is renamed in.
+fn record_key_lock(repo: String) -> KeyLock {
     let path = key_lock_path(repo);
-    if len(path) == 0 { return "the repository at " + repo + " names no git directory to lock in"; }
-    let mut made = run_tool("mkdir\n" + path);
+    if len(path) == 0 {
+        return KeyLock { why: "the repository at " + repo + " names no git directory to lock in" };
+    }
+    let rand = std::hex::encode(std::os::getrandom(8) or b"");
+    if len(rand) == 0 { return KeyLock { why: "the system gave no randomness for the lock" }; }
+    let identity = to_string(std::process::pid()) + " " + rand;
+    let staging = path + "." + to_string(std::process::pid()) + "." + rand;
+    let made = run_tool("mkdir\n" + staging);
     if made.code != 0 {
-        let owner = std::str::trim(std::io::fs::read_file(path + "/owner") or "");
-        let sp = std::str::index_of(owner, " ");
-        let pid = std::str::parse_int(if sp > 0 { owner[0..sp] } else { owner }) or 0;
-        let since = std::str::parse_int(if sp > 0 { owner[(sp + 1)..] } else { "" }) or 0;
-        let old = std::time::now() - since > KEY_LOCK_STALE_SECS;
-        let gone = pid <= 0 || run_tool("kill\n-0\n" + to_string(pid)).code != 0;
-        if !(old && gone) {
-            return "another `hale dna key` holds the record's key lock (" + path + ", pid "
-                + to_string(pid) + " since " + to_string(since)
-                + "); try again when it is done, or remove the lock if that process is gone";
-        }
-        let swept = run_tool("rm\n-rf\n" + path);
-        made = run_tool("mkdir\n" + path);
-        if made.code != 0 {
-            return "the record's key lock (" + path + ") was stale, and taking it failed: "
-                + trim_nl(made.stderr);
-        }
+        return KeyLock {
+            why: "the record's key lock could not be staged at " + staging + ": "
+                + trim_nl(made.stderr),
+        };
     }
     std::io::fs::write_file(
-        path + "/owner",
-        to_string(std::process::pid()) + " " + to_string(std::time::now()) + "\n",
-    ) or discard;
-    return "";
+        staging + "/owner",
+        to_string(std::process::pid()) + " " + to_string(std::time::now()) + " " + rand + "\n",
+    ) or {
+        let dropped = run_tool("rm\n-rf\n" + staging);
+        return KeyLock { why: "the record's key lock's owner could not be written at " + staging };
+    };
+    // a lock already there: the holder's, unless stale
+    if run_tool("test\n-e\n" + path).code == 0 {
+        let owner = key_lock_owner(path);
+        if !key_lock_stale(path, owner) {
+            let dropped = run_tool("rm\n-rf\n" + staging);
+            return KeyLock {
+                why: "another `hale dna key` holds the record's key lock (" + path
+                    + (if len(owner) > 0 { ", owner " + owner } else { ", being taken" })
+                    + "); try again when it is done, or remove the lock if that process is gone",
+            };
+        }
+        // stale: claimed by renaming it aside, confirmed, then removed
+        let aside = path + ".stale." + to_string(std::process::pid()) + "." + rand;
+        let claimed = run_tool("mv\n" + path + "\n" + aside);
+        if claimed.code != 0 {
+            let dropped = run_tool("rm\n-rf\n" + staging);
+            return KeyLock {
+                why: "the record's key lock (" + path
+                    + ") was stale, and another acquirer took it first; try again",
+            };
+        }
+        if key_lock_owner(aside) != owner {
+            // not the lock judged: put it back, and refuse
+            let restored = run_tool("mv\n" + aside + "\n" + path);
+            let dropped = run_tool("rm\n-rf\n" + staging);
+            return KeyLock {
+                why: "the record's key lock (" + path
+                    + ") changed hands while it was judged stale; try again",
+            };
+        }
+        let swept = run_tool("rm\n-rf\n" + aside);
+    }
+    // into place: a rename onto a directory holding anything fails, so of
+    // two acquirers one wins
+    std::io::fs::rename(staging, path) or {
+        let dropped = run_tool("rm\n-rf\n" + staging);
+        return KeyLock {
+            why: "another `hale dna key` holds the record's key lock (" + path
+                + ", owner " + key_lock_owner(path) + "); try again when it is done",
+        };
+    };
+    return KeyLock { held: true, path: path, identity: identity };
 }
 
-// The record's key lock released.
-fn record_key_unlock(repo: String) {
-    let path = key_lock_path(repo);
-    if len(path) > 0 { let gone = run_tool("rm\n-rf\n" + path); }
+// The record's key lock released — only when its owner is this holder.
+fn record_key_unlock(lock: KeyLock) {
+    if !lock.held || len(lock.path) == 0 { return; }
+    let owner = key_lock_owner(lock.path);
+    let pid = nth_word(owner, 0);
+    let rand = nth_word(owner, 2);
+    if pid + " " + rand != lock.identity { return; }
+    let gone = run_tool("rm\n-rf\n" + lock.path);
 }
