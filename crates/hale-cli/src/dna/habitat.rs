@@ -3934,19 +3934,21 @@ fn status() -> ExitCode {
     }
     // the habitat's Forgejo (GH #2414): the one `up` provisioned, whatever
     // the habitat's own forge is, by the compose file it wrote the first
-    // time it came up; its UI is served over HTTPS on the port chosen once
+    // time it came up. Its UI is published on this machine's loopback alone
+    // (`127.0.0.1:<port>`, the certificate's names are local), whatever
+    // address the habitat itself listens on, so the probe and the URL are
+    // loopback's and a remote reader is told to tunnel.
     let hab_dir = local_habitat_dir();
     let hab = Path::new(&hab_dir);
     if hab.join("forge/compose.yaml").is_file() {
         match tls::forge_port(hab) {
             Some(port) => {
-                let answers = std::net::TcpStream::connect_timeout(&listen_socket(port), std::time::Duration::from_millis(500)).is_ok();
-                println!(
-                    "{:<8}https://{}:{port}/ ({}; admin `hale-admin`, its password the vault's `forgejo-admin`)",
-                    "forge",
-                    habitat_address(),
-                    if answers { "up, compose service forge" } else { "down: `hale habitat up` starts it" }
-                );
+                let answers = std::net::TcpStream::connect_timeout(
+                    &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+                    std::time::Duration::from_millis(500),
+                )
+                .is_ok();
+                println!("{}", forge_status_line(port, answers));
             }
             None => println!("{:<8}provisioned, no port chosen yet: `hale habitat up` chooses it", "forge"),
         }
@@ -4102,6 +4104,17 @@ fn organism_face_line(key: &str, graft: Option<&serde_json::Value>, habitat_face
 
 /// `status`'s `head` line: the head at `url`, and whether it answered its
 /// read of the allocations (in `took`) or why not.
+/// The `forge` line of `status` (GH #2414): the Forgejo UI is published on
+/// the habitat machine's loopback alone, so the URL is `127.0.0.1`'s and a
+/// reader elsewhere reaches it through a tunnel to that machine.
+fn forge_status_line(port: u16, answers: bool) -> String {
+    format!(
+        "{:<8}https://127.0.0.1:{port}/ ({}; on the habitat's machine only: from elsewhere, `ssh -L {port}:127.0.0.1:{port} <host>`; admin `hale-admin`, its password the vault's `forgejo-admin`)",
+        "forge",
+        if answers { "up, compose service forge" } else { "down: `hale habitat up` starts it" }
+    )
+}
+
 fn head_line(url: &str, read: Result<(), &str>, took: std::time::Duration) -> String {
     let url = url.trim_end_matches('/');
     match read {
@@ -6328,5 +6341,23 @@ mod tests {
         assert!(commit_seed(&g).unwrap().is_none());
         assert_eq!(genome_git(&g, &["rev-parse", "HEAD"]).unwrap(), head);
         let _ = std::fs::remove_dir_all(&g);
+    }
+}
+
+#[cfg(test)]
+mod forge_status_line_tests {
+    use super::forge_status_line;
+
+    /// GH #2414: the forge is published on loopback alone, so the line names
+    /// `127.0.0.1` whatever the habitat's advertised address is, says how a
+    /// remote reader reaches it, and never carries the admin password.
+    #[test]
+    fn the_forge_line_is_loopbacks_and_names_the_tunnel() {
+        let up = forge_status_line(16001, true);
+        assert!(up.starts_with("forge   https://127.0.0.1:16001/ (up, compose service forge;"), "{up}");
+        assert!(up.contains("ssh -L 16001:127.0.0.1:16001"), "{up}");
+        assert!(up.contains("vault's `forgejo-admin`") && !up.contains("password:"), "{up}");
+        let down = forge_status_line(16001, false);
+        assert!(down.contains("(down: `hale habitat up` starts it;"), "{down}");
     }
 }
