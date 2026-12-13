@@ -151,7 +151,8 @@ locus OrganizationSourceRequestCodec {
             || !text.bounded(r.application_id, 256, true, false)
             || !text.bounded(r.request_id, 256, true, false)
             || !digest_well_formed(r.command_fingerprint)
-            || (r.principal_mode != "local" && r.principal_mode != "oidc")
+            || (r.principal_mode != "local" && r.principal_mode != "oidc"
+                    && r.principal_mode != "key")
             || !text.bounded(r.by, 256, true, false) || !text.bounded(r.authority, 256, true, false)
             || !text.bounded(r.authority_basis, 2048, true, false)
             || !self.owner_token(r.source_owner)

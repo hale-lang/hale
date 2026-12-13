@@ -2206,8 +2206,8 @@ as `mcp://127.0.0.1:<port>`. It is a binding, not a new path: the
 exposure's bearer source and roles are the commands port's, so an agent
 pairing with a person is a client of the head under that person's bearer,
 the ID token the face's session holds under OIDC (the launch token in a
-fixture's trusted-local session). There is no service account and no other
-gate. `tools/list` answers a tool per row the person may call
+fixture's trusted-local session), or a key the head issued (§ Keys: a
+process's bearer). There is no service account and no other gate. `tools/list` answers a tool per row the person may call
 (`Commands__hosts`, `Commands__add_nursery`, …); a row whose role they do
 not hold is refused `unauthorized` (`-32005`) exactly as the commands port
 refuses it (`403`). `hale mcp --app mcp://127.0.0.1:<port>` with the token
@@ -2254,6 +2254,65 @@ id; the page follows the graft's log through `Commands::graft_log` (`{graft,
 from}` answering `{text, next, done, exit}`, the Board's like the graft; it
 reads only the log of a graft this head started, by its id, and refuses any
 other name or path) until it is done, then refreshes the lists.
+
+## Keys: a process's bearer
+
+A person signs in through OIDC in a browser; a process holds a **key**
+(RFC #2411, phases 1–2; `spec/dna.md` § The principal source). A key is a
+long-lived bearer the head issues, carrying identity only: what it may do
+is read from the organization's record at each request, never from the key,
+so a verb that ships with its rows naming its roles is reached by every key
+of those roles the moment the record has it, and a change to the record is
+in force at the next request. Keys are rows of the head's record clone
+(`dna.key.<name>` in its local config: its role, its principal, its scope
+and the SHA-256 of its bytes), listed and revoked by name; there
+is no expiry, rotation is a new key and a revoke of the old, and the key
+itself is printed once at minting and kept nowhere.
+
+The one role built is the **delegate**: a person's key, scoped to a
+position they hold. Under it, a legs process authenticates as that person
+for the purpose of working any position in that person's subtree of the
+chart — the scoped position and every position under it by the chart's
+`unfold` edges — performing as the task's position. The head checks a
+claim against the subtree, not against who holds the position, and refuses
+one outside it; a key whose person no longer holds its scope works nothing
+until they do again. `node` (a habitat node's own identity, in place of the
+launch token a pointer carried) and `service` (an external system on named
+routes, retiring `dna.oidc.service`) are the RFC's next phases: refused by
+name until they are built.
+
+```sh
+# in the organization's directory, as a person who holds the position
+hale dna key new --role delegate --position lead --name harness --as alice
+hk1_…                                   # printed once; store it in a vault slot
+hale dna key list                       # name, role, principal, scope, created
+hale dna key revoke harness             # refused from the next request on
+```
+
+The head checks a claim under a key against the subtree alone: a position
+the person holds in their own name outside the scope is refused through the
+key, as is every position under local trust that is not in the subtree. A
+revoke drops the row first (a tombstone in its place: no key matches it and
+the name is held) and writes `key.revoked` after; if the event cannot be
+written the verb exits 1 with the key revoked, and run again it writes the
+missing event (`by` the original revoker, `recorded_by` who retried) and
+frees the name. Minting and revoking hold the record's key lock in the
+common git directory (one lock for every worktree of the repository), never
+visible without its owner and released by its holder alone, so a name is
+never issued twice, and a config read that fails changes nothing.
+
+A leg takes the key by **vault slot name**, never the key itself on argv or
+in the environment: `hale dna work next --as position:lead/dev --key-slot
+harness-key`, or `HALE_DNA_KEY_SLOT=harness-key`, names the `std::secret`
+vault entry holding the key (its exact bytes, no line break). With a key
+the leg presents it as the bearer on its reads and sends every command to
+the head's relay route (`POST …/applications/<id>/commands`) under it, so a
+habitat's head is reached from any machine; the socket path a leg beside
+its head uses is unchanged. The project head forwards a key on the
+project's API routes when a `dna.key.<name>` row of the attached record matches
+it, and keeps its refusal of a person's ID token as a bearer on the browser
+routes. The record carries `key.issued <name>` and `key.revoked <name>` in
+the minter's name, never the key or its digest.
 
 ## The solo path: no model
 

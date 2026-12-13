@@ -628,6 +628,7 @@ locus LocalKnowledgeCommands {
             application_id: context.source.identity,
             principal_mode: context.principal_mode,
             principal_name: context.principal_name,
+            principal_positions: context.principal_positions,
         };
         if recovery { return commands.lookup(native, command.request_id); }
         return commands.submit(native, command);

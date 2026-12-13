@@ -491,7 +491,11 @@ fn head_up(
         socket: socket,
         served: api::served_socket(socket),
         roles: dna::RecordRoles { root: root },
-        http_port: api::commands_port(), bearer: api::LaunchBearer { token: token },
+        http_port: api::commands_port(),
+        bearer: api::KeyedBearer {
+            keys: api::KeyBearer { root: root },
+            launch: api::LaunchBearer { token: token },
+        },
         commands: api::Commands {
             admission: api::CommandAdmission {
                 root: root,

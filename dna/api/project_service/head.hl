@@ -1741,9 +1741,28 @@ locus Head {
                     return self.error(
                         401,
                         "unauthenticated",
-                        "a bearer is a service's, on the project's API routes only; a person signs in at /auth/login",
+                        "a bearer is a service's or a key's, on the project's API routes only; a person signs in at /auth/login",
                         false,
                     );
+                }
+                // RFC #2411: a key the attached project's head issued (`hk1_…`)
+                // is forwarded as the bearer when a `dna.key` row of that
+                // record matches it; the child resolves it again and holds it
+                // to the row. A key no row matches is refused here, by name.
+                let presented = dna::bearer_token(std::http::header(req, "Authorization"));
+                if dna::is_key(presented) {
+                    let ctx = context_of(self.cfg);
+                    if len(ctx.active_id) == 0 { return self.command_error("head_detached"); }
+                    let row = dna::key_resolve(dna::record_key_rows(ctx.active_root), presented);
+                    if !row.present {
+                        return self.error(
+                            401,
+                            "unauthenticated",
+                            "the bearer is refused: key: no key of the attached project's record matches: revoked, or never issued there (`hale dna key list`)",
+                            false,
+                        );
+                    }
+                    return self.proxy(req);
                 }
                 let subject = self.auth.bearer_subject(req);
                 if len(subject) == 0 {

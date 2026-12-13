@@ -63,6 +63,7 @@ locus PracticeReviewCommands {
             application_id: context.source.identity,
             principal_mode: context.principal_mode,
             principal_name: context.principal_name,
+            principal_positions: context.principal_positions,
         };
     }
     fn receipt(value: ops::GovernanceReceipt) -> api::CommandReceipt {

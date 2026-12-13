@@ -345,6 +345,7 @@ The table below lists environment variables set by operators; internal child-pro
 | `HALE_DNA_RECEIPT_KEY` | Optional (16+ characters): seeds the record's receipt key in the vault (`dna-receipt-<schema>`) at `hale dna memory migrate` when the vault holds none. The key seals `customer` and `confidential` evidence in the organism's process; it is never written to Postgres, and one that is not the vault's is refused. |
 | `HALE_DNA_OWNER_KEYS` | Space-separated `<owner>=<key>` pairs defining organization owners on a shared record during `hale dna memory migrate`. |
 | `HALE_DNA_API`, `HALE_DNA_ID_TOKEN` | Default head HTTP URL and OIDC bearer token used by `hale dna work` when `--api` is omitted. |
+| `HALE_DNA_KEY_SLOT` | The vault slot holding a head-issued key (`hale dna key new`) that `hale dna work` presents instead of an ID token when `--key-slot` is omitted; the slot's name only, never the key. |
 | `HALE_DNA_GENOME_POLL` | Interval in seconds (default `300`) between polls of the remote Git repository for genome updates. |
 | `HALE_DNA_NO_BUILD_CACHE` | When set, forces fresh compilation of every seed instead of reusing cached binaries. |
 | `HALE_DNA_COMPOSE=off` | Prevents a repository's body from automatically starting and stopping its `compose.yaml` services. |

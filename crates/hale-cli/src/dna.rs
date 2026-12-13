@@ -1345,6 +1345,9 @@ pub fn run(raw_args: &[String]) -> ExitCode {
             }
         }
         Some("secret") => host_exec("secret", Path::new("."), &args[1..]),
+        // RFC #2411: a key the head issues to a process, minted, listed and
+        // revoked by name; the key is printed once
+        Some("key") => host_exec("key", Path::new("."), &args[1..]),
         // the secrets the seed declares ([dna.secrets.<name>]), a line each:
         // what the DNA's own code reads the declaration through
         Some("declared-secrets") => secrets::declared_cmd(&args[1..]),
@@ -1678,6 +1681,14 @@ fn usage(code: u8) -> ExitCode {
     eprintln!("       hale dna secret show <name> [--member <label>]");
     eprintln!("                                    the value of a secret the seed declares with person = \"read\" (any other is refused)");
     eprintln!("       hale dna secrets [dir]       every secret the organism requires, and whether the vault holds it (never a value)");
+    eprintln!("       hale dna key new --role delegate --position <position> --name <name> [--as <who>]");
+    eprintln!("                                    a key the head issues (RFC #2411): a long-lived bearer for a process, printed once on stdout and kept");
+    eprintln!("                                    nowhere (its SHA-256 is the `dna.key.<name>` row of the record's local config); a delegate works any position in");
+    eprintln!("                                    the subtree of a position its person holds, as that person; a leg takes it by vault slot (--key-slot)");
+    eprintln!("       hale dna key list            every key: name, role, principal, scope, created (never a digest)");
+    eprintln!("       hale dna key revoke <name> [--as <who>]");
+    eprintln!("                                    the key is refused from the next request; the record gets `key.revoked <name>` (the row goes first:");
+    eprintln!("                                    when the event cannot be written the verb exits 1 and the same verb again writes it)");
     eprintln!("       hale dna declared-secrets [dir]");
     eprintln!("                                    the secrets <dir>/hale.toml declares, a line each: name, kind, person, programs, host commands, family");
     eprintln!("       hale dna declared-provides [dir]");

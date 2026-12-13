@@ -12566,7 +12566,7 @@ dynamic	__lib_dna__core__legs___hands__Hands	on main
 root	App
 row	App@literal1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
-shared	dynamic	sites in core/legs #df5504df
+shared	dynamic	sites in core/legs #79d3262d
 -- dynamic	sites in tests
 dynamic	__lib_dna__core___forge__MemForge	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
@@ -12578,7 +12578,7 @@ dynamic	__lib_dna__core__legs___hands__GoToolchain	on main
 dynamic	__lib_dna__core__legs___hands__Hands	on main
 dynamic	__lib_dna__core__legs___model__ModelPerformer	on main
 dynamic	__lib_dna__core__legs___tool_loop__ToolBench	on main
-shared	dynamic	sites in the stdlib #919aadb4
+shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/command_relay_trust_test.hl
 row	App@main1	App	main	default
@@ -13324,7 +13324,7 @@ shared	App@literal1.forge	__lib_dna__core___forge__MemForge #6b5090a1
 shared	__lib_dna__core___memory_record__RecordJournal@main1	__lib_dna__core___memory_record__RecordJournal #8053e680
 shared	__lib_dna__operations___memory_tail__MemoryProjection@main2	__lib_dna__operations___memory_tail__MemoryProjection #92e5fe40
 shared	dynamic	sites in core #9c16b42f
-shared	dynamic	sites in core/legs #df5504df
+shared	dynamic	sites in core/legs #79d3262d
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in operations #bbf7cafe
 -- dynamic	sites in tests
@@ -13378,6 +13378,42 @@ dynamic	__lib_dna__core___memory_spine__MemoryLeases	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/k8s_workloads_test.hl
+
+== dna/tests/keys_test.hl
+root	App
+domain	pool:io
+row	App@literal1	App	main	default
+row	App@literal1.head	__StdProcessChild	main	default
+dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
+shared	App@literal1.core	__lib_dna__core___assembly__Dna #e869ff42
+shared	App@literal1.journal	__lib_dna__core___routing__RoutedJournal #d907b0f2
+shared	App@literal1.server	__StdHttpServer #e3960846
+shared	dynamic	sites in core #eb567904
+shared	dynamic	sites in core/pond/pq #39e83e0a
+shared	dynamic	sites in oidc #d7cadd78
+-- dynamic	sites in tests
+dynamic	__StdBytesBytesBuilder	on pool:io|unknown (no instance)
+dynamic	__StdHttpResponder	on pool:io
+dynamic	__StdIoTcpConnFlow	on pool:io
+dynamic	__StdIoTcpConnInline	on pool:io
+dynamic	__StdIoTcpConnections	on pool:io|unknown (no instance)
+dynamic	__StdIoTcpStream	on pool:io|unknown (no instance)
+dynamic	__StdProcessChild	on main
+dynamic	__lib_dna__core___assembly__Dna	on main
+dynamic	__lib_dna__core___budget__Budget	on main
+dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main
+dynamic	__lib_dna__core___memory_spine__MemoryKnowledge	on main
+dynamic	__lib_dna__core___memory_spine__MemoryLeases	on main
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__core___verification__HaleVerification	on main
+dynamic	__lib_dna__core___work_system__LegRelay	on main
+dynamic	__lib_dna__core___work_system__RelayReplay	on main
+dynamic	__lib_dna__core___work_system__WorkSystem	on main
+dynamic	__lib_dna__operations___graph__GraphEdge	on main
+shared	dynamic	sites in the stdlib #a037c975
 
 == dna/tests/knowledge_binding_recovery_test.hl
 root	App
@@ -13688,25 +13724,25 @@ row	App@literal1	App	main	default
 == dna/tests/model_map_route_test.hl
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
-shared	dynamic	sites in core/legs #df5504df
+shared	dynamic	sites in core/legs #79d3262d
 -- dynamic	sites in tests
 dynamic	__lib_dna__core___models__FakeModel	on main
 dynamic	__lib_dna__core___models__ModelRouter	on main
 dynamic	__lib_dna__core__legs___model__ModelPerformer	on main
-shared	dynamic	sites in the stdlib #919aadb4
+shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/model_map_test.hl
 root	App
 row	App@literal1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
-shared	dynamic	sites in core/legs #df5504df
+shared	dynamic	sites in core/legs #79d3262d
 -- dynamic	sites in tests
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___models__FakeModel	on main
 dynamic	__lib_dna__core___models__ModelRouter	on main
 dynamic	__lib_dna__core__legs___hands__Hands	on main
 dynamic	__lib_dna__core__legs___model__ModelPerformer	on main
-shared	dynamic	sites in the stdlib #919aadb4
+shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/mutation_review_test.hl
 root	App
@@ -15143,7 +15179,7 @@ shared	App@literal1.forge	__lib_dna__core___forge__MemForge #6b5090a1
 shared	__lib_dna__core___memory_record__RecordJournal@main1	__lib_dna__core___memory_record__RecordJournal #8053e680
 shared	__lib_dna__operations___memory_tail__MemoryProjection@main2	__lib_dna__operations___memory_tail__MemoryProjection #92e5fe40
 shared	dynamic	sites in core #9c16b42f
-shared	dynamic	sites in core/legs #df5504df
+shared	dynamic	sites in core/legs #79d3262d
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in operations #bbf7cafe
 -- dynamic	sites in tests
@@ -15268,7 +15304,7 @@ row	~.credential	__StdSecretCredential	main	inherited
 root	App
 row	App@literal1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
-shared	dynamic	sites in core/legs #df5504df
+shared	dynamic	sites in core/legs #79d3262d
 -- dynamic	sites in tests
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___models__FakeModel	on main
@@ -15276,7 +15312,7 @@ dynamic	__lib_dna__core___models__ModelRouter	on main
 dynamic	__lib_dna__core___tape__RecordedModel	on main
 dynamic	__lib_dna__core__legs___hands__Hands	on main
 dynamic	__lib_dna__core__legs___model__ModelPerformer	on main
-shared	dynamic	sites in the stdlib #919aadb4
+shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/two_owners_test.hl
 root	App
@@ -16370,7 +16406,7 @@ hole	Head@literal1.commands.admission.provider	reuse `commands`
 hole	Head@literal1.commands.admission.provider	unresolved declaration `CommandProvider`
 hole	Head@literal1.commands.knowledge.provider	reuse `knowledge_commands`
 hole	Head@literal1.commands.knowledge.provider	unresolved declaration `KnowledgeCommandProvider`
-hole	Head@literal1.bearer.auth	unenumerable initializer
+hole	Head@literal1.bearer.oidc.auth	unenumerable initializer
 hole	Head@literal1.__rpc_h_2.conns.handler.fallback	reuse `self.held`
 hole	Head@literal1.__rpc_h_2.conns.handler.mounts	reuse `self.held_mounts`
 hole	Head@literal1.__rpc_h_3.conns.handler.fallback	reuse `self.held`
@@ -16393,25 +16429,37 @@ hole	Head@literal2.__rpc_h_3.conns.handler.fallback	reuse `self.held`
 hole	Head@literal2.__rpc_h_3.conns.handler.mounts	reuse `self.held_mounts`
 row	Head@literal1	Head	main	default
 row	Head@literal2	Head	main	default
-row	Head@literal2.bearer	LaunchBearer	main	default
 row	Http@main1	Http	main	default
 row	WebAssets@main2	WebAssets	main	default
 row	__lib_dna__operations___definitions__ProjectWorkflowCatalog@main3	__lib_dna__operations___definitions__ProjectWorkflowCatalog	main	default
+dynamic	__StdSecretCredential	on main	in ui
 shared	Head@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	Head@literal1.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	Head@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
--- Head@literal1.bearer	OidcBearer
-row	~	OidcBearer	main	default
-row	~.auth	__lib_dna__ui___main__Ui	main	inherited
+-- Head@literal1.bearer	KeyedBearer
+row	~	KeyedBearer	main	default
+row	~.keys	KeyBearer	main	inherited
+row	~.launch	LaunchBearer	main	inherited
+row	~.oidc	OidcBearer	main	inherited
+row	~.oidc.auth	__lib_dna__ui___main__Ui	main	inherited
 shared	Head@literal1.commands	Commands #02d4bef0
 shared	Head@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
-shared	Head@literal1.srv	__StdHttpServer #899b7cff
+shared	Head@literal1.srv	__StdHttpServer #d5539dd0
 shared	Head@literal2.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	Head@literal2.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	Head@literal2.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
+-- Head@literal2.bearer	KeyedBearer
+row	~	KeyedBearer	main	default
+row	~.keys	KeyBearer	main	inherited
+row	~.launch	LaunchBearer	main	inherited
+row	~.oidc	OidcBearer	main	inherited
+row	~.oidc.auth	__lib_dna__ui___main__Ui	main	inherited
+row	~.oidc.auth.exchange	__lib_dna__ui___main__CodeExchange	main	inherited
+row	~.oidc.auth.pending	__lib_dna__ui___main__PendingSignIns	main	inherited
+row	~.oidc.auth.sessions	__lib_dna__ui___main__Sessions	main	inherited
 shared	Head@literal2.commands	Commands #02d4bef0
 shared	Head@literal2.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
-shared	Head@literal2.srv	__StdHttpServer #899b7cff
+shared	Head@literal2.srv	__StdHttpServer #d5539dd0
 -- dynamic	sites in api
 dynamic	CommandWire	on pool:io
 dynamic	ContextWire	on pool:io
@@ -16569,7 +16617,7 @@ hole	PracticeReviewHead@literal1.commands.admission.provider	reuse `commands`
 hole	PracticeReviewHead@literal1.commands.admission.provider	unresolved declaration `__lib_dna__api___commands__CommandProvider`
 hole	PracticeReviewHead@literal1.commands.knowledge.provider	reuse `knowledge_commands`
 hole	PracticeReviewHead@literal1.commands.knowledge.provider	unresolved declaration `__lib_dna__api___knowledge_commands__KnowledgeCommandProvider`
-hole	PracticeReviewHead@literal1.bearer.auth	unenumerable initializer
+hole	PracticeReviewHead@literal1.bearer.oidc.auth	unenumerable initializer
 hole	PracticeReviewHead@literal1.__rpc_h_2.conns.handler.fallback	reuse `self.held`
 hole	PracticeReviewHead@literal1.__rpc_h_2.conns.handler.mounts	reuse `self.held_mounts`
 hole	PracticeReviewHead@literal1.__rpc_h_3.conns.handler.fallback	reuse `self.held`
@@ -16590,23 +16638,27 @@ hole	PracticeReviewHead@literal2.__rpc_h_3.conns.handler.fallback	reuse `self.he
 hole	PracticeReviewHead@literal2.__rpc_h_3.conns.handler.mounts	reuse `self.held_mounts`
 row	PracticeReviewHead@literal1	PracticeReviewHead	main	default
 row	PracticeReviewHead@literal2	PracticeReviewHead	main	default
-row	PracticeReviewHead@literal2.bearer	__lib_dna__api___bearer__LaunchBearer	main	default
 row	__lib_dna__api___http__Http@main1	__lib_dna__api___http__Http	main	default
+dynamic	__StdSecretCredential	on main	in ui
 shared	PracticeReviewHead@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal1.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
--- PracticeReviewHead@literal1.bearer	__lib_dna__api___bearer__OidcBearer
-row	~	__lib_dna__api___bearer__OidcBearer	main	default
-row	~.auth	__lib_dna__ui___main__Ui	main	inherited
+-- PracticeReviewHead@literal1.bearer	__lib_dna__api___bearer__KeyedBearer
+row	~	__lib_dna__api___bearer__KeyedBearer	main	default
+row	~.keys	__lib_dna__api___bearer__KeyBearer	main	inherited
+row	~.launch	__lib_dna__api___bearer__LaunchBearer	main	inherited
+row	~.oidc	__lib_dna__api___bearer__OidcBearer	main	inherited
+row	~.oidc.auth	__lib_dna__ui___main__Ui	main	inherited
 shared	PracticeReviewHead@literal1.commands	__lib_dna__api___commands__Commands #653e4c7d
 shared	PracticeReviewHead@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
-shared	PracticeReviewHead@literal1.srv	__StdHttpServer #f02629a8
+shared	PracticeReviewHead@literal1.srv	__StdHttpServer #56e876df
 shared	PracticeReviewHead@literal2.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal2.__rpc_h_3	__StdApiHttpListener #80abdd5b
 shared	PracticeReviewHead@literal2.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
+shared	PracticeReviewHead@literal2.bearer	__lib_dna__api___bearer__KeyedBearer #07957aa7
 shared	PracticeReviewHead@literal2.commands	__lib_dna__api___commands__Commands #653e4c7d
 shared	PracticeReviewHead@literal2.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
-shared	PracticeReviewHead@literal2.srv	__StdHttpServer #f02629a8
+shared	PracticeReviewHead@literal2.srv	__StdHttpServer #56e876df
 -- dynamic	sites in api
 dynamic	__StdBytesBytesBuilder	on main|pool:commands|pool:io
 dynamic	__StdIoTcpStream	on pool:io
@@ -17097,15 +17149,15 @@ hole	FixtureHead@literal1.__rpc_h_2.conns.handler.mounts	reuse `self.held_mounts
 hole	FixtureProvider@main4.original.catalog	reuse `original`
 hole	FixtureProvider@main4.updated.catalog	reuse `updated`
 row	FixtureHead@literal1	FixtureHead	main	default
-row	FixtureHead@literal1.bearer	__lib_dna__api___bearer__LaunchBearer	main	default
 row	__lib_dna__api___commands__NoCommands@main5	__lib_dna__api___commands__NoCommands	main	default
 row	__lib_dna__api___web__WebAssets@main1	__lib_dna__api___web__WebAssets	main	default
-dynamic	__StdSecretCredential	on pool:io	in ui
+dynamic	__StdSecretCredential	on main|pool:io	in ui
 shared	FixtureHead@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	FixtureHead@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
+shared	FixtureHead@literal1.bearer	__lib_dna__api___bearer__KeyedBearer #07957aa7
 shared	FixtureHead@literal1.commands	__lib_dna__api___commands__Commands #a58a458c
 shared	FixtureHead@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
-shared	FixtureHead@literal1.srv	__StdHttpServer #88a8b5a6
+shared	FixtureHead@literal1.srv	__StdHttpServer #0e5c22de
 -- FixtureProvider@main4	FixtureProvider
 row	~	FixtureProvider	main	default
 row	~.original	__lib_dna__operations___definitions__DeclaredWorkflowCatalog	main	inherited
@@ -17175,16 +17227,16 @@ hole	FixtureHead@literal1.commands.admission.provider	unresolved declaration `__
 hole	FixtureHead@literal1.__rpc_h_2.conns.handler.fallback	reuse `self.held`
 hole	FixtureHead@literal1.__rpc_h_2.conns.handler.mounts	reuse `self.held_mounts`
 row	FixtureHead@literal1	FixtureHead	main	default
-row	FixtureHead@literal1.bearer	__lib_dna__api___bearer__LaunchBearer	main	default
 row	ScriptedCommands@main2	ScriptedCommands	main	default
 row	__lib_dna__api___web__WebAssets@main1	__lib_dna__api___web__WebAssets	main	default
 row	__lib_dna__operations___definitions__NoWorkflowCatalog@main3	__lib_dna__operations___definitions__NoWorkflowCatalog	main	default
-dynamic	__StdSecretCredential	on pool:io	in ui
+dynamic	__StdSecretCredential	on main|pool:io	in ui
 shared	FixtureHead@literal1.__rpc_h_2	__StdApiHttpListener #80abdd5b
 shared	FixtureHead@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
+shared	FixtureHead@literal1.bearer	__lib_dna__api___bearer__KeyedBearer #07957aa7
 shared	FixtureHead@literal1.commands	__lib_dna__api___commands__Commands #a58a458c
 shared	FixtureHead@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
-shared	FixtureHead@literal1.srv	__StdHttpServer #88a8b5a6
+shared	FixtureHead@literal1.srv	__StdHttpServer #0e5c22de
 shared	dynamic	sites in api #6d0c0b7b
 -- dynamic	sites in api/tests/commands
 dynamic	__StdApiHttpConns	on pool:__api_http
@@ -19361,25 +19413,7 @@ row	~.entries	__StdHttpEntryList	main	inherited
 row	~.mws	__StdHttpMwList	main	inherited
 row	~.not_found	__StdHttpNotFound404	main	inherited
 
-== shared __StdHttpServer #578e2388
-row	~	__StdHttpServer	pool:io	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:io	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
-row	~.conns.handler	__StdHttpResponder	pool:io	inherited
-row	~.conns.handler.handler	Echo	pool:io	inherited
-row	~.handler	Echo	pool:io	inherited
-row	~.relay	__StdIoTcpRelay	pool:io	inherited
-
-== shared __StdHttpServer #7ea4240c
-row	~	__StdHttpServer	pool:io	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:io	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
-row	~.conns.handler	__StdHttpResponder	pool:io	inherited
-row	~.conns.handler.handler	Streams	pool:io	inherited
-row	~.handler	Streams	pool:io	inherited
-row	~.relay	__StdIoTcpRelay	pool:io	inherited
-
-== shared __StdHttpServer #88a8b5a6
+== shared __StdHttpServer #0e5c22de
 row	~	__StdHttpServer	pool:io	entry	off owner
 row	~.conns	__StdIoTcpConnections	pool:io	inherited
 row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
@@ -19391,6 +19425,7 @@ row	~.handler.auth.exchange	__lib_dna__ui___main__CodeExchange	pool:io	inherited
 row	~.handler.auth.pending	__lib_dna__ui___main__PendingSignIns	pool:io	inherited
 row	~.handler.auth.sessions	__lib_dna__ui___main__Sessions	pool:io	inherited
 row	~.handler.definitions	<hole>	pool:io	inherited
+row	~.handler.keys	__lib_dna__api___bearer__KeyBearer	pool:io	inherited
 row	~.handler.knowledge	__lib_dna__api___knowledge_memory__LocalKnowledge	pool:io	inherited
 row	~.handler.knowledge.memory	__lib_dna__core___memory_spine__Memory	pool:io	inherited
 row	~.handler.knowledge.memory.leases	__lib_dna__core___memory_spine__MemoryLeases	pool:io	inherited
@@ -19426,70 +19461,7 @@ row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
 row	~.handler.web	__lib_dna__api___web__WebAssets	pool:io	inherited
 row	~.relay	__StdIoTcpRelay	pool:io	inherited
 
-== shared __StdHttpServer #899b7cff
-row	~	__StdHttpServer	pool:io	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:io	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
-row	~.conns.handler	__StdHttpResponder	pool:io	inherited
-row	~.conns.handler.handler	Api	pool:io	inherited
-row	~.handler	Api	pool:io	inherited
-row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
-row	~.handler.definitions	<hole>	pool:io	inherited
-row	~.handler.knowledge	<hole>	pool:io	inherited
-row	~.handler.organization	__lib_dna__organization_source___organization_source__OrganizationSource	pool:io	inherited
-row	~.handler.people	<hole>	pool:io	inherited
-row	~.handler.roles	__lib_dna__core___roles__RecordRoles	pool:io	inherited
-row	~.handler.roles.git	__lib_dna__core___memory_record__RecordJournal	pool:io	inherited
-row	~.handler.roles.git.signer	__lib_dna__core___memory_record__RecordSigner	pool:io	inherited
-row	~.handler.roles.git.store	__lib_dna__core___memory_record__PqRecord	pool:io	inherited
-row	~.handler.roles.git.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.git.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
-row	~.handler.roles.git.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
-row	~.handler.roles.git.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	inherited
-row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
-row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
-row	~.handler.web	WebAssets	pool:io	inherited
-row	~.relay	__StdIoTcpRelay	pool:io	inherited
-
-== shared __StdHttpServer #969ca977
-row	~	__StdHttpServer	pool:web	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:web	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:web	inherited
-row	~.conns.handler	__StdHttpResponder	pool:web	inherited
-row	~.conns.handler.handler	Slow	pool:web	inherited
-row	~.handler	Slow	pool:web	inherited
-row	~.relay	__StdIoTcpRelay	pool:web	inherited
-
-== shared __StdHttpServer #a194964f
-row	~	__StdHttpServer	main	default
-row	~.conns	__StdIoTcpConnections	main	inherited
-row	~.conns.flows	__StdIoTcpFlows	main	inherited
-row	~.conns.handler	__StdHttpResponder	main	inherited
-row	~.conns.handler.handler	Count	main	inherited
-row	~.handler	Count	main	inherited
-row	~.relay	__StdIoTcpRelay	main	inherited
-
-== shared __StdHttpServer #a56eb774
-row	~	__StdHttpServer	main	default
-row	~.conns	__StdIoTcpConnections	main	inherited
-row	~.conns.flows	__StdIoTcpFlows	main	inherited
-row	~.conns.handler	__StdHttpResponder	main	inherited
-row	~.conns.handler.handler	Echo	main	inherited
-row	~.handler	Echo	main	inherited
-row	~.relay	__StdIoTcpRelay	main	inherited
-
-== shared __StdHttpServer #e3960846
-row	~	__StdHttpServer	pool:io	entry	off owner
-row	~.conns	__StdIoTcpConnections	pool:io	inherited
-row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
-row	~.conns.handler	__StdHttpResponder	pool:io	inherited
-row	~.conns.handler.handler	__lib_dna__oidc___stub__StubIssuer	pool:io	inherited
-row	~.handler	__lib_dna__oidc___stub__StubIssuer	pool:io	inherited
-row	~.handler.codes	__lib_dna__oidc___stub__IssuedCodes	pool:io	inherited
-row	~.relay	__StdIoTcpRelay	pool:io	inherited
-
-== shared __StdHttpServer #f02629a8
+== shared __StdHttpServer #56e876df
 row	~	__StdHttpServer	pool:io	entry	off owner
 row	~.conns	__StdIoTcpConnections	pool:io	inherited
 row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
@@ -19498,6 +19470,7 @@ row	~.conns.handler.handler	__lib_dna__api___main__Api	pool:io	inherited
 row	~.handler	__lib_dna__api___main__Api	pool:io	inherited
 row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
 row	~.handler.definitions	<hole>	pool:io	inherited
+row	~.handler.keys	__lib_dna__api___bearer__KeyBearer	pool:io	inherited
 row	~.handler.knowledge	__lib_dna__api___knowledge_memory__LocalKnowledge	pool:io	inherited
 row	~.handler.knowledge.memory	__lib_dna__core___memory_spine__Memory	pool:io	inherited
 row	~.handler.knowledge.memory.leases	__lib_dna__core___memory_spine__MemoryLeases	pool:io	inherited
@@ -19531,6 +19504,88 @@ row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	in
 row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
 row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
 row	~.handler.web	__lib_dna__api___web__WebAssets	pool:io	inherited
+row	~.relay	__StdIoTcpRelay	pool:io	inherited
+
+== shared __StdHttpServer #578e2388
+row	~	__StdHttpServer	pool:io	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:io	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
+row	~.conns.handler	__StdHttpResponder	pool:io	inherited
+row	~.conns.handler.handler	Echo	pool:io	inherited
+row	~.handler	Echo	pool:io	inherited
+row	~.relay	__StdIoTcpRelay	pool:io	inherited
+
+== shared __StdHttpServer #7ea4240c
+row	~	__StdHttpServer	pool:io	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:io	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
+row	~.conns.handler	__StdHttpResponder	pool:io	inherited
+row	~.conns.handler.handler	Streams	pool:io	inherited
+row	~.handler	Streams	pool:io	inherited
+row	~.relay	__StdIoTcpRelay	pool:io	inherited
+
+== shared __StdHttpServer #969ca977
+row	~	__StdHttpServer	pool:web	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:web	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:web	inherited
+row	~.conns.handler	__StdHttpResponder	pool:web	inherited
+row	~.conns.handler.handler	Slow	pool:web	inherited
+row	~.handler	Slow	pool:web	inherited
+row	~.relay	__StdIoTcpRelay	pool:web	inherited
+
+== shared __StdHttpServer #a194964f
+row	~	__StdHttpServer	main	default
+row	~.conns	__StdIoTcpConnections	main	inherited
+row	~.conns.flows	__StdIoTcpFlows	main	inherited
+row	~.conns.handler	__StdHttpResponder	main	inherited
+row	~.conns.handler.handler	Count	main	inherited
+row	~.handler	Count	main	inherited
+row	~.relay	__StdIoTcpRelay	main	inherited
+
+== shared __StdHttpServer #a56eb774
+row	~	__StdHttpServer	main	default
+row	~.conns	__StdIoTcpConnections	main	inherited
+row	~.conns.flows	__StdIoTcpFlows	main	inherited
+row	~.conns.handler	__StdHttpResponder	main	inherited
+row	~.conns.handler.handler	Echo	main	inherited
+row	~.handler	Echo	main	inherited
+row	~.relay	__StdIoTcpRelay	main	inherited
+
+== shared __StdHttpServer #d5539dd0
+row	~	__StdHttpServer	pool:io	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:io	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
+row	~.conns.handler	__StdHttpResponder	pool:io	inherited
+row	~.conns.handler.handler	Api	pool:io	inherited
+row	~.handler	Api	pool:io	inherited
+row	~.handler.auth	__lib_dna__ui___main__Ui	pool:io	inherited
+row	~.handler.definitions	<hole>	pool:io	inherited
+row	~.handler.keys	KeyBearer	pool:io	inherited
+row	~.handler.knowledge	<hole>	pool:io	inherited
+row	~.handler.organization	__lib_dna__organization_source___organization_source__OrganizationSource	pool:io	inherited
+row	~.handler.people	<hole>	pool:io	inherited
+row	~.handler.roles	__lib_dna__core___roles__RecordRoles	pool:io	inherited
+row	~.handler.roles.git	__lib_dna__core___memory_record__RecordJournal	pool:io	inherited
+row	~.handler.roles.git.signer	__lib_dna__core___memory_record__RecordSigner	pool:io	inherited
+row	~.handler.roles.git.store	__lib_dna__core___memory_record__PqRecord	pool:io	inherited
+row	~.handler.roles.git.store.authors	__lib_dna__core___journal__Authors	pool:io	inherited
+row	~.handler.roles.git.store.conn	__lib_dna__core__pond__pq___pq__PgConn	pool:io	inherited
+row	~.handler.roles.git.store.conn.rx_buf	__StdBytesBytesBuilder	pool:io	inherited
+row	~.handler.roles.git.store.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
+row	~.handler.roles.git.store.sigs	__lib_dna__core___journal__Authors	pool:io	inherited
+row	~.handler.roles.rows	__lib_dna__core___journal__EventRows	pool:io	inherited
+row	~.handler.roles.seats	__lib_dna__core___roles__HoldsReader	pool:io	inherited
+row	~.handler.web	WebAssets	pool:io	inherited
+row	~.relay	__StdIoTcpRelay	pool:io	inherited
+
+== shared __StdHttpServer #e3960846
+row	~	__StdHttpServer	pool:io	entry	off owner
+row	~.conns	__StdIoTcpConnections	pool:io	inherited
+row	~.conns.flows	__StdIoTcpFlows	pool:io	inherited
+row	~.conns.handler	__StdHttpResponder	pool:io	inherited
+row	~.conns.handler.handler	__lib_dna__oidc___stub__StubIssuer	pool:io	inherited
+row	~.handler	__lib_dna__oidc___stub__StubIssuer	pool:io	inherited
+row	~.handler.codes	__lib_dna__oidc___stub__IssuedCodes	pool:io	inherited
 row	~.relay	__StdIoTcpRelay	pool:io	inherited
 
 == shared __StdHttpServer #f0b4fa8d
@@ -19699,6 +19754,16 @@ row	~.seat_order	__lib____store__IdOrder	main	inherited
 row	~.seat_rows	__lib____store__SeatTable	main	inherited
 row	~.seat_state_rows	__lib____store__SeatStateTable	main	inherited
 row	~.window_rows	__lib____store__WindowTable	main	inherited
+
+== shared __lib_dna__api___bearer__KeyedBearer #07957aa7
+row	~	__lib_dna__api___bearer__KeyedBearer	main	default
+row	~.keys	__lib_dna__api___bearer__KeyBearer	main	inherited
+row	~.launch	__lib_dna__api___bearer__LaunchBearer	main	inherited
+row	~.oidc	__lib_dna__api___bearer__OidcBearer	main	inherited
+row	~.oidc.auth	__lib_dna__ui___main__Ui	main	inherited
+row	~.oidc.auth.exchange	__lib_dna__ui___main__CodeExchange	main	inherited
+row	~.oidc.auth.pending	__lib_dna__ui___main__PendingSignIns	main	inherited
+row	~.oidc.auth.sessions	__lib_dna__ui___main__Sessions	main	inherited
 
 == shared __lib_dna__api___commands__Commands #653e4c7d
 row	~	__lib_dna__api___commands__Commands	pool:commands	entry	off owner
@@ -21314,8 +21379,9 @@ dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
 dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 
-== shared sites in core/legs #df5504df
+== shared sites in core/legs #79d3262d
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
+dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core__legs___client__Head	on main|unknown (no instance)
 dynamic	__lib_dna__core__legs___codebase__CodebaseWork	on main
 dynamic	__lib_dna__core__legs___tool_loop__ToolBench	on main|unknown (no instance)

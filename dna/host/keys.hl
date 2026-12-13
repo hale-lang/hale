@@ -1,0 +1,389 @@
+// dna/host/keys.hl — `hale dna key new|list|revoke` (RFC #2411, phases 1–2).
+//
+// A key is a long-lived bearer the head issues to a process (dna/core/
+// keys.hl). Its row goes in the record's own local config, `dna.key.<name>`,
+// beside the record's other mappings, and the head reads the rows for each
+// key it is presented, so a revoke is in force at the next request. The key
+// itself is printed once, alone on stdout, and kept nowhere: the row holds
+// its SHA-256. The record gets `key.issued <name>` and `key.revoked <name>`
+// in the minter's name — the name, the role, the principal and the scope,
+// never the key or its digest. A revoke drops the row first and writes the
+// event after: when the event cannot be written the verb says so and exits
+// 1 with the key revoked — its name held by a TOMBSTONE, the row with the
+// role `revoked`, which no key matches and `key new` refuses — and `key
+// revoke <name>` run again writes the missing event from the tombstone's
+// fields and clears it, so a revoke is idempotent and its audit
+// recoverable. Both verbs hold the record's key lock across the whole
+// act (`dna::record_key_lock`), so two issuances cannot race one name, and
+// a config read that fails (not an absence: git's exit 1) changes nothing.
+//
+// The one role built is `delegate`: a person's key, scoped to a position
+// they hold, under which a harness works any position in that position's
+// subtree as that person (`--as <who>` is who, as on every verb; the
+// record must seat them at the position, in their own name, through an
+// organization, or under local trust). `node` and `service` are the RFC's
+// next phases and are refused by name until they are built.
+
+import "../core" as dna;
+import "../operations" as ops;
+
+fn key_usage() -> String {
+    return "usage: hale dna key new --role delegate --position <position> --name <name> [--as <who>]  (prints the key once)\n       hale dna key list\n       hale dna key revoke <name> [--as <who>]";
+}
+
+// Whether `who` holds `position` as the record says now: a live `holds`
+// edge in their own name or through an organization they belong to, or
+// every position under local trust.
+fn key_holder_ok(root: String, who: String, position: String, memory: dna::Memory) -> Bool {
+    if dna::record_trust_local(root) { return true; }
+    let p = open_projection(root, ".", "", memory);
+    let seats = dna::HoldsReader { };
+    seats.reset(root);
+    let mut i = 0;
+    while i < p.rows() { seats.take(p.row(i)); i = i + 1; }
+    if seats.is_retired(who) { return false; }
+    return seats.holds(who, position);
+}
+
+fn key_verb(
+    root: String,
+    sub: String,
+    name_word: String,
+    role_flag: String,
+    position_flag: String,
+    name_flag: String,
+    who_flag: String,
+    memory: dna::Memory
+) -> Answer {
+    let no_head = record_refusal(root);
+    if len(no_head) > 0 { return fail(no_head); }
+    if sub == "list" { return key_list(root); }
+    if sub != "new" && sub != "revoke" { return fail(key_usage()); }
+    // the writers, under the record's key lock, released however they end
+    // (only by its holder: the release reads the owner first)
+    let lock = dna::record_key_lock(root);
+    if !lock.held { return fail("key " + sub + ": " + lock.why); }
+    let a = if sub == "new" {
+        key_new(root, role_flag, position_flag, name_flag, who_flag, memory)
+    } else {
+        key_revoke(root, name_word, who_flag, memory)
+    };
+    dna::record_key_unlock(lock);
+    return a;
+}
+
+// `hale dna key list`: name, role, principal, scope and when it was
+// minted, a line each; never a digest.
+fn key_list(root: String) -> Answer {
+    let rows = dna::record_key_rows(root);
+    let mut out = "";
+    for line in std::str::lines(rows) {
+        let r = dna::key_line_parse(line);
+        if !r.present { continue; }
+        // a tombstone: revoked, its audit row pending (`key revoke` again writes it)
+        let role = if dna::key_tombstone(r) { "revoked (audit pending)" } else { r.role };
+        out = out + r.name + "\t" + role + "\t" + r.principal + "\t" + r.scope + "\t"
+            + (
+                if r.created > 0 {
+                    std::time::iso8601(std::time::time_from_unix(r.created))
+                } else {
+                    "-"
+                }
+            )
+            + "\n";
+    }
+    if len(out) == 0 { return answer("no keys (`hale dna key new` mints one)\n"); }
+    return answer("name\trole\tprincipal\tscope\tcreated\n" + out);
+}
+
+fn key_new(
+    root: String,
+    role: String,
+    position_flag: String,
+    name: String,
+    who_flag: String,
+    memory: dna::Memory
+) -> Answer {
+    if len(role) == 0 || len(position_flag) == 0 || len(name) == 0 { return fail(key_usage()); }
+    if role == "node" || role == "service" {
+        return fail(
+            "key new: the role `" + role
+                + "` is not built yet (RFC #2411 phases 3 and 4); `delegate` is the one role this toolchain mints",
+        );
+    }
+    if role != dna::KEY_ROLE_DELEGATE {
+        return fail("key new: `" + role + "` is no role of a key (delegate)");
+    }
+    if !dna::key_name_ok(name) {
+        return fail(
+            "key new: `" + name
+                + "` is not a key's name (1 to 64 of lowercase letters, digits and `-`, starting with a letter)",
+        );
+    }
+    let position = if std::str::starts_with(position_flag, "position:") {
+        position_flag
+    } else {
+        ops::graph_node_id("position", position_flag)
+    };
+    if len(position) < 10 { return fail("key new: `" + position_flag + "` is not a position"); }
+    // the name is the config variable: read three ways, then SET (never
+    // added), under the record's key lock, so two issuances cannot race one
+    // name and a read that failed mints nothing
+    let look = dna::record_key_get(root, name);
+    if look.state == "error" {
+        return fail(
+            "key new: the record's config could not be read: " + look.why + "; nothing was minted",
+        );
+    }
+    if look.state == "present" && dna::key_tombstone(look.row) {
+        return fail(
+            "key new: the revocation of `" + name
+                + "` is not recorded yet; run `hale dna key revoke " + name
+                + "` to record it, then mint",
+        );
+    }
+    if look.state == "present" {
+        return fail(
+            "key new: a key named `" + name + "` exists; revoke it first, or choose another name",
+        );
+    }
+    let who = if len(who_flag) > 0 { who_flag } else { who_am_i() };
+    if !key_holder_ok(root, who, position, memory) {
+        return fail(
+            "key new: " + who + " does not hold " + position
+                + ": a delegate key is scoped to a position its person holds (`hale dna fill`), and the record declares no local trust",
+        );
+    }
+    let key = dna::key_mint();
+    if len(key) == 0 { return fail("key new: the system gave no randomness; nothing was minted"); }
+    let row = dna::KeyRow {
+        present: true,
+        name: name,
+        role: role,
+        principal: who,
+        scope: position,
+        digest: dna::key_digest(key),
+        created: std::time::now(),
+    };
+    if !dna::record_key_set(root, row) {
+        return fail("key new: the record's config refused the row; nothing was minted");
+    }
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("name", name);
+    b.string_field("role", role);
+    b.string_field("principal", who);
+    b.string_field("scope", position);
+    b.string_field("by", who);
+    b.end_object();
+    if !append_as(root, "key.issued", name, b.result(), who, memory) {
+        // rolled back only while the row is still the one this issuance wrote
+        let now = dna::record_key_get(root, name);
+        if now.state == "present" && now.value == dna::key_value_text(row) {
+            let undone = dna::record_key_unset(root, name);
+        }
+        return fail("key new: the record refused the append; the key was not kept");
+    }
+    let s = sync_record(root, memory);
+    // the one time the key is shown: stdout carries it and nothing else
+    eprintln(
+        "hale dna key new: `",
+        name,
+        "` minted for ",
+        who,
+        " as a delegate at ",
+        position,
+        " (key.issued ",
+        name,
+        "). The key is printed once, below, and kept nowhere: store it in a vault slot, and give a leg the slot's name (`--key-slot <slot>`, HALE_DNA_KEY_SLOT)",
+    );
+    return answer(key + "\n");
+}
+
+// The record's last word on the key `name`: `issued` while its latest
+// `key.issued` is after its latest `key.revoked` (the body of that issue
+// carries the row's fields), `revoked` when a `key.revoked` is the latest,
+// "" when the record never issued it.
+type KeyAudit {
+    state: String = "";
+    body: String = ""; // the latest `key.issued` body
+}
+
+fn key_audit(root: String, name: String, memory: dna::Memory) -> KeyAudit {
+    let p = open_projection(root, ".", "", memory);
+    let mut a = KeyAudit { };
+    let mut i = 0;
+    while i < p.rows() {
+        let e = p.row(i);
+        if e.entity == name && e.kind == "key.issued" { a.state = "issued"; a.body = e.body; }
+        if e.entity == name && e.kind == "key.revoked" { a.state = "revoked"; }
+        i = i + 1;
+    }
+    return a;
+}
+
+// A `key.revoked` body: `by` is who revoked; `recorded_by`, when it differs,
+// is who wrote the event later (a retry after the revoke's own write failed).
+fn key_revoked_body(
+    name: String,
+    role: String,
+    principal: String,
+    scope: String,
+    by: String,
+    recorded_by: String
+) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("name", name);
+    b.string_field("role", role);
+    b.string_field("principal", principal);
+    b.string_field("scope", scope);
+    b.string_field("by", by);
+    if len(recorded_by) > 0 && recorded_by != by { b.string_field("recorded_by", recorded_by); }
+    b.end_object();
+    return b.result();
+}
+
+// `hale dna key revoke <name>`: the row dropped first, the event after.
+// The drop is a tombstone SET in the row's place (the row with the role
+// `revoked`: no key matches it, and the name stays reserved); the event
+// is appended; the tombstone is cleared. An event that could not be
+// written leaves the tombstone, and the verb exits 1 saying so; run
+// again, it finds the tombstone and writes the event from its fields,
+// then clears it. A row absent is a key revoked before tombstones (or by
+// hand): the record's own events say whether its `key.revoked` is missing.
+// A read that failed changes nothing.
+fn key_revoke(root: String, name: String, who_flag: String, memory: dna::Memory) -> Answer {
+    if len(name) == 0 { return fail(key_usage()); }
+    let who = if len(who_flag) > 0 { who_flag } else { who_am_i() };
+    let look = dna::record_key_get(root, name);
+    if look.state == "error" {
+        return fail(
+            "key revoke: the record's config could not be read: " + look.why
+                + "; nothing was changed",
+        );
+    }
+    if look.state == "absent" {
+        let audit = key_audit(root, name, memory);
+        if len(audit.state) == 0 {
+            return fail("key revoke: no key named `" + name + "` (`hale dna key list`)");
+        }
+        if audit.state == "revoked" {
+            return answer(
+                "key revoke: `" + name + "` is revoked already (key.revoked " + name
+                    + " is recorded); nothing to do\n",
+            );
+        }
+        // revoked before tombstones, with no event: the record's latest issue
+        let body = key_revoked_body(
+            name,
+            std::json::find_string_field(audit.body, "role"),
+            std::json::find_string_field(audit.body, "principal"),
+            std::json::find_string_field(audit.body, "scope"),
+            who,
+            "",
+        );
+        if !append_as(root, "key.revoked", name, body, who, memory) {
+            return fail(
+                "key revoke: `" + name
+                    + "` is revoked (its row is gone), and the record still refused the audit row key.revoked "
+                    + name + "; run `hale dna key revoke " + name + "` again to write it",
+            );
+        }
+        let s = sync_record(root, memory);
+        return answer(
+            "key revoke: `" + name
+                + "` was revoked already (its row was gone) and its audit row was missing: key.revoked "
+                + name + " is recorded now\n",
+        );
+    }
+    let row = look.row;
+    if !row.present {
+        return fail(
+            "key revoke: the row dna.key." + name + " is not a key's (`" + look.value
+                + "`); nothing was changed",
+        );
+    }
+    if dna::key_tombstone(row) {
+        // the retry: the event from the tombstone's own fields, then the name cleared
+        let audit = key_audit(root, name, memory);
+        if audit.state != "revoked" {
+            // `by` is the tombstone's revoker (an older tombstone names none:
+            // then whoever retries); `recorded_by` is whoever retries
+            let body = key_revoked_body(
+                name,
+                dna::KEY_ROLE_DELEGATE,
+                row.principal,
+                row.scope,
+                if len(row.by) > 0 { row.by } else { who },
+                who,
+            );
+            if !append_as(root, "key.revoked", name, body, who, memory) {
+                return fail(
+                    "key revoke: `" + name
+                        + "` is revoked (its name is held until its audit row is written), and the record still refused key.revoked "
+                        + name + "; run `hale dna key revoke " + name + "` again",
+                );
+            }
+        }
+        if !dna::record_key_unset(root, name) {
+            return fail(
+                "key revoke: key.revoked " + name
+                    + " is recorded, and the record's config refused to clear the name; run `hale dna key revoke "
+                    + name + "` again",
+            );
+        }
+        let s = sync_record(root, memory);
+        return answer(
+            "key revoke: `" + name + "` was revoked already and its audit row was "
+                + (
+                    if audit.state == "revoked" {
+                        "recorded"
+                    } else {
+                        "missing: key.revoked " + name + " is recorded now"
+                    }
+                ) + "; the name is free again\n",
+        );
+    }
+    // the live row: a tombstone in its place first — from here the key is
+    // revoked, the next request under it refused, and the name held
+    let tomb = dna::KeyRow {
+        present: true,
+        name: name,
+        role: dna::KEY_ROLE_REVOKED,
+        principal: row.principal,
+        scope: row.scope,
+        digest: row.digest,
+        created: row.created,
+        by: who,
+    };
+    if !dna::record_key_set(root, tomb) {
+        return fail("key revoke: the record's config refused to drop the row; the key stands");
+    }
+    if !append_as(
+        root,
+        "key.revoked",
+        name,
+        key_revoked_body(name, row.role, row.principal, row.scope, who, ""),
+        who,
+        memory,
+    ) {
+        return fail(
+            "key revoke: `" + name
+                + "` is revoked (the next request under it is refused, and the name is held), and the record refused the audit row key.revoked "
+                + name + "; run `hale dna key revoke " + name + "` again to write it",
+        );
+    }
+    if !dna::record_key_unset(root, name) {
+        return fail(
+            "key revoke: `" + name + "` is revoked and key.revoked " + name
+                + " is recorded, and the record's config refused to clear the name; run `hale dna key revoke "
+                + name + "` again",
+        );
+    }
+    let s = sync_record(root, memory);
+    return answer(
+        "key revoke: `" + name + "` (" + row.role + ", " + row.principal + " at " + row.scope
+            + ") is revoked: the next request under it is refused (key.revoked " + name + ")\n",
+    );
+}

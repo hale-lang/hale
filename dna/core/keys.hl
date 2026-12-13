@@ -1,0 +1,478 @@
+// dna/core/keys.hl — the keys a head issues (RFC #2411, phases 1–2).
+//
+// A key is a long-lived bearer the head mints for a process. It carries
+// identity only: what it may do is read from the record at each request,
+// never from the key. A key row names the key (`name`), its `role`, its
+// `principal` (the person, for a delegate), its `scope` (the position, for
+// a delegate) and the SHA-256 of the key's bytes, hex; the key itself is
+// printed once at minting and kept nowhere. The rows sit in the record's
+// own local git config beside the mappings `dna.unix.member`,
+// `dna.oidc.member` and `dna.oidc.service` (dna/core/roles.hl), the key's
+// NAME the config variable, so a name is one row by construction:
+//
+//     dna.key.<name>  <role>=<principal>=<scope>=<sha256hex>=<created>
+//
+// `created` is seconds since the epoch, for `hale dna key list`; a value
+// without it (four fields) still parses. A row is written with `git config
+// --local dna.key.<name> <value>` — a SET, never an `--add`, after `--get`
+// found none, so two issuances racing under one name end as one row, not
+// two — listed with `--get-regexp '^dna\.key\.'`, and revoked by name with
+// `--unset dna.key.<name>`, so the stored text is never re-serialized to be
+// removed. A name is 1 to 64 of lowercase letters, digits and `-`, starting
+// with a letter: what a git config variable may be (git lowercases one, and
+// refuses `_`; a `.` would start a subsection). There is no expiry,
+// rotation is a new key and a revoke of the old, and a revoke takes effect
+// at the next request, since the head reads the rows for each key it is
+// presented (`KeyBearer`, dna/api/bearer.hl).
+//
+// Three readings of a variable, never two: `record_key_get` answers
+// `present` (with the row), `absent` (git's exit 1) or `error` (any other
+// exit, or no git), so a verb acts on a confirmed absence and changes
+// nothing on a read it could not make. The verbs that write hold the
+// record's KEY LOCK across the whole act — the check, the set, the audit
+// row and any rollback: `<common git dir>/hale-keys.lock`, a directory
+// holding `owner` (`<pid> <unix time> <rand>`). It is never visible without
+// its owner: the acquirer makes `hale-keys.lock.<pid>.<rand>`, writes
+// `owner` inside, then RENAMES it to `hale-keys.lock` — a rename onto a
+// directory that holds something fails, so of two acquirers one wins and
+// the other is refused naming the holder. A lock is stale when its owner
+// is older than `KEY_LOCK_STALE_SECS` and its pid is gone, or, with no
+// readable owner, when the directory itself is older than that; a stale
+// lock is NEVER taken over (no takeover can be told from displacing a live
+// acquirer between judging and moving it), it is refused like a held one,
+// and the refusal names the remedy: `rm -rf <lock>` once that process is
+// gone. Release reads `owner` and removes the lock only when it is this
+// process's identity (pid and rand). The common git dir is found without
+// asking git (`<repo>/.git`, a worktree's `gitdir:` pointer, then its
+// `commondir`), so linked worktrees of one repository share one lock and a
+// config that cannot be read still reports as a read error. A revoke whose
+// audit row could not be written leaves a TOMBSTONE under the name, the row
+// with the role `revoked` and the revoker as a sixth field: no key matches
+// it, the name stays reserved, and the next `hale dna key revoke <name>`
+// writes the event from the tombstone's own fields (`by` the original
+// revoker, `recorded_by` whoever retried) and clears it.
+//
+// The roles, as the record names them:
+//
+//   - `delegate` — a person's key, scoped to a position they hold. The
+//     head names its principal `delegate:<person>@<position>`, and the
+//     record's roles (`RecordRoles`) read that as the person, for the
+//     purpose of working any position in the subtree of the scope (the
+//     scope and every position under it by the chart's `unfold` edges),
+//     while the person holds the scope.
+//   - `node` and `service` are the RFC's next phases: the store and the
+//     principal shape take them, and `KeyBearer` names nobody for a row
+//     of a role it does not serve yet.
+//
+// A key's bytes are 32 from `std::os::getrandom`, base64url, under the
+// prefix `hk1_`, so a leaked one is recognisable in a log or a paste.
+
+const KEY_PREFIX: String = "hk1_";
+const KEY_CONFIG: String = "dna.key";
+const KEY_CONFIG_PREFIX: String = "dna.key.";
+const KEY_ROLE_DELEGATE: String = "delegate";
+// The role of a tombstone: a revoked key whose `key.revoked` is not written yet.
+const KEY_ROLE_REVOKED: String = "revoked";
+// A key lock older than this whose holder is gone is stale: refused with
+// the remedy named, never taken.
+const KEY_LOCK_STALE_SECS: Int = 60;
+
+// One key's row, parsed.
+type KeyRow {
+    present: Bool = false;
+    name: String = "";
+    role: String = "";
+    principal: String = "";
+    scope: String = "";
+    digest: String = ""; // sha256 hex of the key's bytes
+    created: Int = 0; // seconds since the epoch, 0 when the row has none
+    by: String = ""; // a tombstone's revoker (its sixth field); "" on a live row or an older tombstone
+}
+
+// Whether a presented token is a key at all: a token under the prefix.
+fn is_key(token: String) -> Bool {
+    return std::str::starts_with(token, KEY_PREFIX) && len(token) > len(KEY_PREFIX);
+}
+
+// A fresh key: 32 random bytes, base64url, under the prefix. "" when the
+// system gave no randomness, which the caller refuses.
+fn key_mint() -> String {
+    let b = std::os::getrandom(32) or { return ""; };
+    let text = std::text::base64::url_encode(b);
+    if len(text) == 0 { return ""; }
+    return KEY_PREFIX + text;
+}
+
+// The row's digest of a presented token: the SHA-256 of its bytes, hex.
+fn key_digest(token: String) -> String {
+    return std::hex::encode(std::crypto::sha256(std::bytes::from_string(token)));
+}
+
+// A key's name: 1 to 64 of lowercase letters, digits and `-`, starting with
+// a letter — a git config variable's grammar, so `dna.key.<name>` is one
+// variable (git lowercases a name and refuses `_`; a `.` starts a subsection).
+fn key_name_ok(name: String) -> Bool {
+    if len(name) == 0 || len(name) > 64 { return false; }
+    let first = std::str::byte_at_unchecked(name, 0);
+    if !(first >= b'a' && first <= b'z') { return false; }
+    let mut i = 0;
+    while i < len(name) {
+        let b = std::str::byte_at_unchecked(name, i);
+        let ok = (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'-';
+        if !ok { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The row's value as the config holds it (its name is the variable). A
+// tombstone carries its revoker as a sixth field.
+fn key_value_text(r: KeyRow) -> String {
+    return r.role + "=" + r.principal + "=" + r.scope + "=" + r.digest + "=" + to_string(r.created)
+        + (if r.role == KEY_ROLE_REVOKED && len(r.by) > 0 { "=" + r.by } else { "" });
+}
+
+// A row parsed from its name and its value; `present` false for a value
+// that is not one (fewer than four fields, an empty digest) or a name that
+// is not a key's.
+fn key_row_parse(name: String, value: String) -> KeyRow {
+    if !key_name_ok(name) { return KeyRow { }; }
+    let t = std::str::trim(value);
+    if len(t) == 0 { return KeyRow { }; }
+    let mut fields = "";
+    let mut n = 0;
+    for part in std::str::split(t, "=") {
+        fields = fields + part + "\n";
+        n = n + 1;
+    }
+    if n < 4 { return KeyRow { }; }
+    let r = KeyRow {
+        present: true,
+        name: name,
+        role: key_field(fields, 0),
+        principal: key_field(fields, 1),
+        scope: key_field(fields, 2),
+        digest: key_field(fields, 3),
+        created: if n > 4 { std::str::parse_int(key_field(fields, 4)) or 0 } else { 0 },
+        by: if n > 5 { key_field(fields, 5) } else { "" },
+    };
+    if len(r.digest) == 0 { return KeyRow { }; }
+    return r;
+}
+
+// One line of the config's listing (`dna.key.<name> <value>`, as `git
+// config --get-regexp` prints it) parsed; `present` false for any other line.
+fn key_line_parse(line: String) -> KeyRow {
+    let t = std::str::trim(line);
+    if !std::str::starts_with(t, KEY_CONFIG_PREFIX) { return KeyRow { }; }
+    let rest = t[len(KEY_CONFIG_PREFIX)..];
+    let sp = std::str::index_of(rest, " ");
+    if sp <= 0 { return KeyRow { }; }
+    return key_row_parse(rest[0..sp], rest[(sp + 1)..]);
+}
+
+// The `n`th newline-separated field of `fields`.
+fn key_field(fields: String, n: Int) -> String {
+    let mut k = 0;
+    for line in std::str::lines(fields) {
+        if k == n { return line; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// The row named `name` among `rows` (the config's listing, one row a
+// line), `present` false when none is.
+fn key_named(rows: String, name: String) -> KeyRow {
+    if len(name) == 0 { return KeyRow { }; }
+    for line in std::str::lines(rows) {
+        let r = key_line_parse(line);
+        if r.present && r.name == name { return r; }
+    }
+    return KeyRow { };
+}
+
+// The row a presented token is, by its digest: `present` false for a
+// token that is no key, or one no row names (revoked, or never issued
+// here). A tombstone (role `revoked`) names no key: it holds the name.
+fn key_resolve(rows: String, token: String) -> KeyRow {
+    if !is_key(token) { return KeyRow { }; }
+    let digest = key_digest(token);
+    for line in std::str::lines(rows) {
+        let r = key_line_parse(line);
+        if r.present && r.digest == digest && r.role != KEY_ROLE_REVOKED { return r; }
+    }
+    return KeyRow { };
+}
+
+// Whether a row is a tombstone: revoked, its audit row pending.
+fn key_tombstone(r: KeyRow) -> Bool { return r.present && r.role == KEY_ROLE_REVOKED; }
+
+// The principal the head names for a key: `<role>:<principal>@<scope>`
+// (`delegate:alice@position:lead`). The record's roles read it back with
+// the three readers below; nothing else makes a name of this shape, so a
+// name a caller puts in a line is never one (a bearer's name is the
+// source's, a socket peer's the kernel's).
+fn key_principal_name(r: KeyRow) -> String {
+    return r.role + ":" + r.principal + "@" + r.scope;
+}
+
+// Whether a principal's name is a delegate key's.
+fn delegate_principal(name: String) -> Bool {
+    return std::str::starts_with(name, KEY_ROLE_DELEGATE + ":") && std::str::contains(name, "@");
+}
+
+// The person a delegate principal's name carries ("" when it is not one).
+fn delegate_person(name: String) -> String {
+    if !delegate_principal(name) { return ""; }
+    let rest = name[(len(KEY_ROLE_DELEGATE) + 1)..];
+    let at = std::str::index_of(rest, "@");
+    return if at <= 0 { "" } else { rest[0..at] };
+}
+
+// The position a delegate principal's name is scoped to ("" when it is not one).
+fn delegate_scope(name: String) -> String {
+    if !delegate_principal(name) { return ""; }
+    let rest = name[(len(KEY_ROLE_DELEGATE) + 1)..];
+    let at = std::str::index_of(rest, "@");
+    return if at < 0 { "" } else { rest[(at + 1)..] };
+}
+
+// The record's key rows, one a line as `git config --get-regexp` prints
+// them (`dna.key.<name> <value>`), from its own local config — never a
+// global or an included file. "" when it holds none.
+fn record_key_rows(repo: String) -> String {
+    if len(repo) == 0 { return ""; }
+    let r = MemoryRecord { repo: repo }.git(
+        "config\n--local\n--get-regexp\n^dna\\.key\\.",
+    );
+    return if r.code == 0 { r.stdout } else { "" };
+}
+
+// One variable of the record's local config, read three ways: `present`
+// (its row, and the value as stored), `absent` (git answered exit 1: no
+// such variable) or `error` (any other exit, or no git to ask), with why.
+type KeyLookup {
+    state: String = "error";
+    row: KeyRow = KeyRow { };
+    value: String = "";
+    why: String = "";
+}
+
+fn record_key_get(repo: String, name: String) -> KeyLookup {
+    if !key_name_ok(name) { return KeyLookup { state: "absent" }; }
+    let g = MemoryRecord { repo: repo }.git("config\n--local\n--get\n" + KEY_CONFIG_PREFIX + name);
+    if g.code == 0 {
+        let value = trim_nl(g.stdout);
+        return KeyLookup { state: "present", row: key_row_parse(name, value), value: value };
+    }
+    if g.code == 1 { return KeyLookup { state: "absent" }; }
+    return KeyLookup {
+        state: "error",
+        why: "git config exited " + to_string(g.code) + " reading " + KEY_CONFIG_PREFIX + name
+            + (if len(trim_nl(g.stderr)) > 0 { ": " + trim_nl(g.stderr) } else { "" }),
+    };
+}
+
+// Whether the record's local config holds a row named `name` now (a read
+// error reads as absent here; a writer asks `record_key_get` instead).
+fn record_key_exists(repo: String, name: String) -> Bool {
+    return record_key_get(repo, name).state == "present";
+}
+
+// A key row set in the record's local config under its name: a SET, so a
+// name is one row however many issuances race for it.
+fn record_key_set(repo: String, r: KeyRow) -> Bool {
+    if !key_name_ok(r.name) { return false; }
+    let g = MemoryRecord { repo: repo }.git(
+        "config\n--local\n" + KEY_CONFIG_PREFIX + r.name + "\n" + key_value_text(r),
+    );
+    return g.code == 0;
+}
+
+// The key row named `name` taken out of the record's local config, whatever
+// its value's text: true when it was there and is gone; false when it was
+// not there, or the config refused.
+fn record_key_unset(repo: String, name: String) -> Bool {
+    if !key_name_ok(name) { return false; }
+    let g = MemoryRecord { repo: repo }.git(
+        "config\n--local\n--unset\n" + KEY_CONFIG_PREFIX + name,
+    );
+    return g.code == 0;
+}
+
+// ---- the key lock -------------------------------------------------------
+
+// The git directory of `repo`, found without asking git (so a config that
+// cannot be read is still reported as that): `<repo>/.git` when it is a
+// directory, else the `gitdir:` a worktree's `.git` file names. "" when
+// neither is there.
+fn key_git_dir(repo: String) -> String {
+    if len(repo) == 0 { return ""; }
+    let dot = repo + "/.git";
+    if run_tool("test\n-d\n" + dot).code == 0 { return dot; }
+    let pointer = std::str::trim(std::io::fs::read_file(dot) or "");
+    if !std::str::starts_with(pointer, "gitdir:") { return ""; }
+    let named = std::str::trim(pointer[7..]);
+    return if std::str::starts_with(named, "/") { named } else { repo + "/" + named };
+}
+
+// The COMMON git directory: the git directory itself, or, for a linked
+// worktree, the one its `commondir` names (relative to the git directory),
+// so every worktree of one repository locks in one place — spelled
+// canonically (`pwd -P`: `..` collapsed, symlinks resolved), so the path is
+// one string however the repository was named.
+fn key_common_dir(repo: String) -> String {
+    let dir = key_git_dir(repo);
+    if len(dir) == 0 { return ""; }
+    let common = std::str::trim(std::io::fs::read_file(dir + "/commondir") or "");
+    let named = if len(common) == 0 {
+        dir
+    } else if std::str::starts_with(common, "/") {
+        common
+    } else {
+        dir + "/" + common
+    };
+    let canonical = run_tool("sh\n-c\ncd \"$1\" && pwd -P\nsh\n" + named);
+    return if canonical.code == 0 { trim_nl(canonical.stdout) } else { named };
+}
+
+// Where the record's key lock is: `<common git dir>/hale-keys.lock`, ""
+// when the repository names no git directory.
+fn key_lock_path(repo: String) -> String {
+    let common = key_common_dir(repo);
+    return if len(common) == 0 { "" } else { common + "/hale-keys.lock" };
+}
+
+// A key lock held (or not): where it is, this holder's identity (`<pid>
+// <rand>`, what `owner` carries beside the time), and why not when it is
+// not held.
+type KeyLock {
+    held: Bool = false;
+    path: String = "";
+    identity: String = "";
+    why: String = "";
+}
+
+// The lock's `owner` line as its directory holds it ("" when none is readable).
+fn key_lock_owner(path: String) -> String {
+    return std::str::trim(std::io::fs::read_file(path + "/owner") or "");
+}
+
+// Whether the lock at `path` is stale: its owner's pid gone and its time
+// older than `KEY_LOCK_STALE_SECS`; or, with no readable owner, the
+// directory itself older than that (by its mtime). A fresh directory with
+// no owner is an acquirer mid-way, never stale.
+fn key_lock_stale(path: String, owner: String) -> Bool {
+    if len(owner) == 0 {
+        // `find -mmin +1`: the path printed when it is older than a minute, on BSD and GNU alike
+        let aged = run_tool("find\n" + path + "\n-maxdepth\n0\n-mmin\n+1");
+        return aged.code == 0 && len(trim_nl(aged.stdout)) > 0;
+    }
+    let pid = std::str::parse_int(nth_word(owner, 0)) or 0;
+    let since = std::str::parse_int(nth_word(owner, 1)) or 0;
+    let old = std::time::now() - since > KEY_LOCK_STALE_SECS;
+    return old && key_lock_holder_liveness(pid) == "gone";
+}
+
+// Whether the lock's holder is `alive`, `gone`, or `unknown`: `kill -0`
+// answers 0 for a live process this user may signal, "No such process"
+// for one that exited, and anything else (a live process of another
+// user, a probe that failed) is inconclusive — never read as gone, since
+// the remedy for gone is removing a lock that might be live.
+fn key_lock_holder_liveness(pid: Int) -> String {
+    if pid <= 0 { return "gone"; }
+    let probe = run_tool("kill\n-0\n" + to_string(pid));
+    if probe.code == 0 { return "alive"; }
+    if std::str::contains(probe.stderr, "No such process") { return "gone"; }
+    return "unknown";
+}
+
+// A path as one shell argument: single-quoted, a quote inside spelled
+// '\\'' — so a remedy pasted into a shell names exactly this path.
+fn shell_quoted(path: String) -> String {
+    return "'" + std::str::replace(path, "'", "'\\''") + "'";
+}
+
+// The record's key lock taken: `held` when this process holds it now, else
+// `why` not. The lock is made aside with its owner inside and renamed into
+// place, so it is never seen without its owner; a lock already there is the
+// holder's, refused; a stale one (its holder gone) is refused too, naming
+// the remedy, and never taken: a takeover could displace a live acquirer
+// between judging it and moving it.
+fn record_key_lock(repo: String) -> KeyLock {
+    let path = key_lock_path(repo);
+    if len(path) == 0 {
+        return KeyLock { why: "the repository at " + repo + " names no git directory to lock in" };
+    }
+    let rand = std::hex::encode(std::os::getrandom(8) or b"");
+    if len(rand) == 0 { return KeyLock { why: "the system gave no randomness for the lock" }; }
+    let identity = to_string(std::process::pid()) + " " + rand;
+    let staging = path + "." + to_string(std::process::pid()) + "." + rand;
+    let made = run_tool("mkdir\n" + staging);
+    if made.code != 0 {
+        return KeyLock {
+            why: "the record's key lock could not be staged at " + staging + ": "
+                + trim_nl(made.stderr),
+        };
+    }
+    std::io::fs::write_file(
+        staging + "/owner",
+        to_string(std::process::pid()) + " " + to_string(std::time::now()) + " " + rand + "\n",
+    ) or {
+        let dropped = run_tool("rm\n-rf\n" + staging);
+        return KeyLock { why: "the record's key lock's owner could not be written at " + staging };
+    };
+    // a lock already there: the holder's, or a stale one; either refuses,
+    // and a stale one names its remedy
+    if run_tool("test\n-e\n" + path).code == 0 {
+        let owner = key_lock_owner(path);
+        let dropped = run_tool("rm\n-rf\n" + staging);
+        if key_lock_stale(path, owner) {
+            return KeyLock {
+                why: "the record's key lock (" + path + ") is stale"
+                    + (if len(owner) > 0 {
+                        ": its holder " + nth_word(owner, 0) + " is gone"
+                    } else {
+                        ": no owner, older than a minute"
+                    })
+                    + "; remove the lock directory (one shell argument: rm -rf "
+                    + shell_quoted(path) + ") and try again",
+            };
+        }
+        let holder = std::str::parse_int(nth_word(owner, 0)) or 0;
+        if len(owner) > 0 && key_lock_holder_liveness(holder) == "unknown" {
+            return KeyLock {
+                why: "another `hale dna key` holds the record's key lock (" + path + ", owner "
+                    + owner
+                    + "), and whether that process still runs could not be verified from here"
+                    + " (not this user's, or the probe failed); try again when it is done, or check it where it runs",
+            };
+        }
+        return KeyLock {
+            why: "another `hale dna key` holds the record's key lock (" + path
+                + (if len(owner) > 0 { ", owner " + owner } else { ", being taken" })
+                + "); try again when it is done",
+        };
+    }
+    // into place: a rename onto a directory holding anything fails, so of
+    // two acquirers one wins
+    std::io::fs::rename(staging, path) or {
+        let dropped = run_tool("rm\n-rf\n" + staging);
+        return KeyLock {
+            why: "another `hale dna key` holds the record's key lock (" + path
+                + ", owner " + key_lock_owner(path) + "); try again when it is done",
+        };
+    };
+    return KeyLock { held: true, path: path, identity: identity };
+}
+
+// The record's key lock released — only when its owner is this holder.
+fn record_key_unlock(lock: KeyLock) {
+    if !lock.held || len(lock.path) == 0 { return; }
+    let owner = key_lock_owner(lock.path);
+    let pid = nth_word(owner, 0);
+    let rand = nth_word(owner, 2);
+    if pid + " " + rand != lock.identity { return; }
+    let gone = run_tool("rm\n-rf\n" + lock.path);
+}

@@ -569,7 +569,11 @@ fn verdict_changes() {
     // batch steps' concat sites (`set`, a bare `under`).
     pinned_with_inserts(
         "dna/api",
-        4876,
+        // RFC #2411: 14 more call lines and ten more fns reached, the key
+        // store (`keys.hl`) and the head's key sources (`KeyBearer`,
+        // `KeyedBearer` over its two concrete sources, `key_unseated`); 8 more
+        // sites reclaimed per iteration
+        4890,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -593,6 +597,11 @@ fn verdict_changes() {
             "__lib_dna__core___hat__hat_kind_of",
             "__lib_dna__core___hat__hat_organization_change",
             "__lib_dna__core___infrastructure__forge_cache_path",
+            "__lib_dna__core___keys__is_key",
+            "__lib_dna__core___keys__key_digest",
+            "__lib_dna__core___keys__key_principal_name",
+            "__lib_dna__core___keys__key_resolve",
+            "__lib_dna__core___keys__record_key_rows",
             "__lib_dna__core___knowledge__url_encode",
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_keys",
@@ -684,6 +693,7 @@ fn verdict_changes() {
             "exchange",
             "exchange_on",
             "graph_read",
+            "key_unseated",
             "listed_commands",
             "port_in",
             "ports_file",
@@ -740,6 +750,10 @@ fn verdict_changes() {
             "Http::success",
             "Http::task_query",
             "Http::unreadable",
+            "KeyBearer::principal",
+            "KeyBearer::refused",
+            "KeyedBearer::principal",
+            "KeyedBearer::refused",
             "KnowledgeWire::basis",
             "KnowledgeWire::basis_snapshot",
             "KnowledgeWire::failure",
@@ -913,7 +927,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
-            ("once-per-invocation -> per-iteration-reclaim", 299),
+            ("once-per-invocation -> per-iteration-reclaim", 307),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
         ],
         &[
@@ -1016,7 +1030,9 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/host/verb",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
-        5982,
+        // RFC #2411: 49 more call lines, the key store, its lock and the key
+        // verb; the rows parsed and listed are 19 more sites in its loops
+        6032,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1044,6 +1060,7 @@ fn verdict_changes() {
             "__lib_dna__core___infrastructure__forge_allocated",
             "__lib_dna__core___infrastructure__forge_cache_path",
             "__lib_dna__core___infrastructure__profile_provider",
+            "__lib_dna__core___keys__key_tombstone",
             "__lib_dna__core___memory_ledger__row_json",
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_keys",
@@ -1193,7 +1210,7 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 88),
             ("once-per-invocation -> per-iteration-reclaim", 138),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3231),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3250),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -1511,6 +1528,15 @@ fn verdict_changes() {
             "__lib_dna__core___journal__MemJournal::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
             "__lib_dna__core___journal__hex StringConcat #1 InUnboundedLoop",
             "__lib_dna__core___journal__hex StringConcat #2 InUnboundedLoop",
+            "__lib_dna__core___keys__key_line_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #1 InvokedUnboundedly",
+            "__lib_dna__core___keys__key_line_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #2 InvokedUnboundedly",
+            "__lib_dna__core___keys__key_row_parse StringConcat #1 InUnboundedLoop",
+            "__lib_dna__core___keys__key_row_parse StringConcat #2 InUnboundedLoop",
+            "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #1 InvokedUnboundedly",
+            "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #2 InvokedUnboundedly",
+            "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #3 InvokedUnboundedly",
+            "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #4 InvokedUnboundedly",
+            "__lib_dna__core___keys__key_row_parse StructLit(\"__lib_dna__core___keys__KeyRow\") #5 InvokedUnboundedly",
             "__lib_dna__core___knowledge__knowledge_review_id StringConcat #1 InvokedUnboundedly",
             "__lib_dna__core___memory_ledger__PqLedger::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #1 InvokedUnboundedly",
@@ -2100,6 +2126,16 @@ fn verdict_changes() {
             "__lib_dna__host___holes__hole_rows StringConcat #3 InvokedUnboundedly",
             "__lib_dna__host___holes__nursery_sources_verb StringConcat #1 InUnboundedLoop",
             "__lib_dna__host___holes__nursery_sources_verb StringConcat #2 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #1 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #10 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #2 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #3 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #4 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #5 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #6 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #7 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #8 InUnboundedLoop",
+            "__lib_dna__host___keys__key_list StringConcat #9 InUnboundedLoop",
             "__lib_dna__host___main__join_words StringConcat #1 InUnboundedLoop",
             "__lib_dna__host___main__join_words StringConcat #2 InUnboundedLoop",
             "__lib_dna__host___main__rest_args StringConcat #1 InUnboundedLoop",
@@ -2982,7 +3018,8 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/host",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
-        5653,
+        // RFC #2411: 42 more, the key store, its lock and the key verb
+        5696,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3010,6 +3047,7 @@ fn verdict_changes() {
             "__lib_dna__core___infrastructure__forge_allocated",
             "__lib_dna__core___infrastructure__forge_cache_path",
             "__lib_dna__core___infrastructure__profile_provider",
+            "__lib_dna__core___keys__key_tombstone",
             "__lib_dna__core___memory_ledger__row_json",
             "__lib_dna__core___memory_record__enrolled_keys",
             "__lib_dna__core___memory_record__record_keys",
@@ -3183,7 +3221,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/operations",
-        3415,
+        // RFC #2411: one more, the seat check's `word_in` over the principal's positions
+        3416,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3242,7 +3281,8 @@ fn verdict_changes() {
     // made advisory sites are none; no other site, verdict or call moves.
     pinned_with_inserts(
         "dna/organization_runtime",
-        3459,
+        // RFC #2411: one more, the seat check's `word_in` over the principal's positions
+        3460,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",

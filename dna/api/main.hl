@@ -197,7 +197,10 @@ locus Api {
         // GH #989: who a verified subject is, as the record says now — its
         // own `dna.oidc.member`, and nobody retired
         roles: dna::RecordRoles = dna::RecordRoles { };
+        // RFC #2411: who a key the head issued is, by the record's `dna.key` rows
+        keys: KeyBearer = KeyBearer { };
     }
+    birth() { self.keys.root = self.root; }
     // The origin a browser's command must come from: this process's own,
     // given at start, or — when the launcher handed it port 0 — the one it
     // reported once its listener was bound (`report_ports`). "" before
@@ -318,7 +321,14 @@ locus Api {
         // GH #1135: the local session's command, relayed to the binding
         // under the launch token (the head's own account), past the CSRF
         // guard its cookie needs
+        // RFC #2411: a key the head issued, presented as the bearer, is the
+        // caller's own under either mode: the exposure names its principal
+        // (`KeyBearer`) and the record's roles read it as the key's person
+        // for the positions in its scope's subtree
+        let presented = dna::bearer_token(std::http::header(req, "Authorization"));
+        let mut keyed = std::api::Principal { mode: "bearer", name: "" };
         if commands_path && self.mode != "oidc" {
+            if dna::is_key(presented) { return relay_command(req, self.relay_port(), presented); }
             let guard = command_guard(req, self.origin());
             if len(guard) > 0 { let wire = CommandWire { }; return wire.error(guard); }
             return relay_command(req, self.relay_port(), self.token);
@@ -329,6 +339,14 @@ locus Api {
         let mut actor = self.local_name;
         let mut subject = "";
         let mut serviced = false;
+        if self.mode != "oidc" && dna::is_key(presented) {
+            keyed = self.keys.principal(presented);
+            if len(keyed.name) == 0 {
+                return self.unauthenticated("the bearer is refused: " + self.keys.refused());
+            }
+            actor = self.roles.person(keyed);
+            if len(actor) == 0 { return http.error(403, "forbidden", key_unseated(keyed), false); }
+        }
         if self.mode == "oidc" {
             // which issuer signs this head's people in, for a leg that has no token
             // yet (`hale dna work login`): what the sign-in redirect says anyway
@@ -380,7 +398,19 @@ locus Api {
             // GH #989: a caller that is not a browser presents its ID token
             // as a bearer, verified against the issuer's keys; a browser
             // carries the session its sign-in set
-            if len(std::http::header(req, "Authorization")) > 0 {
+            if len(std::http::header(req, "Authorization")) > 0 && dna::is_key(presented) {
+                keyed = self.keys.principal(presented);
+                if len(keyed.name) == 0 {
+                    return self.unauthenticated("the bearer is refused: " + self.keys.refused());
+                }
+                // the key is the leg's own bearer on the relay: the exposure
+                // resolves it again and holds it to the row
+                if commands_path { return relay_command(req, self.relay_port(), presented); }
+                actor = self.roles.person(keyed);
+                if len(actor) == 0 {
+                    return http.error(403, "forbidden", key_unseated(keyed), false);
+                }
+            } else if len(std::http::header(req, "Authorization")) > 0 {
                 subject = self.auth.bearer_subject(req);
                 if len(subject) == 0 {
                     return self.unauthenticated(
@@ -405,9 +435,11 @@ locus Api {
                 if len(guard) > 0 { let wire = CommandWire { }; return wire.error(guard); }
                 return relay_command(req, self.relay_port(), self.auth.session_token(req));
             }
-            actor = self.roles.person(
-                std::api::Principal { mode: "bearer", name: "oidc:" + subject },
-            );
+            if len(keyed.name) == 0 {
+                actor = self.roles.person(
+                    std::api::Principal { mode: "bearer", name: "oidc:" + subject },
+                );
+            }
             // a service's bearer (the issuer's `client_credentials` grant):
             // the service the record maps it to, which reads; its only
             // POST is a command, and the socket's gate decides that — a
@@ -532,7 +564,7 @@ locus Api {
             let live = if socket_live(self.socket) { self.socket } else { "" };
             let capabilities = wire.capabilities(
                 source,
-                self.mode,
+                if len(keyed.name) > 0 { "key" } else { self.mode },
                 actor,
                 self.organization.declared(),
                 self.definitions.supported(),
@@ -1495,7 +1527,11 @@ fn serve_with_people(
                 },
             },
             http_port: commands_port(),
-            bearer: OidcBearer { auth: oidc_ui(record, port, "hale dna api"), token: token },
+            bearer: KeyedBearer {
+                keys: KeyBearer { root: root },
+                mode: "oidc",
+                oidc: OidcBearer { auth: oidc_ui(record, port, "hale dna api"), token: token },
+            },
             served: served_socket(socket),
             srv: std::http::Server {
                 host: "127.0.0.1",
@@ -1552,7 +1588,10 @@ fn serve_with_people(
             },
         },
         http_port: commands_port(),
-        bearer: LaunchBearer { token: token },
+        bearer: KeyedBearer {
+            keys: KeyBearer { root: root },
+            launch: LaunchBearer { token: token },
+        },
         served: served_socket(socket),
         srv: std::http::Server {
             host: "127.0.0.1",

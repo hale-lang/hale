@@ -168,6 +168,65 @@ locus App {
             "a holds edge written again holds again: " + ada_again + " " + ada_board + " "
                 + grace_rev,
         );
+
+        // ---- RFC #2411: a delegate key's principal is its person, for the
+        // subtree of the position it is scoped to, while the person holds it
+        self.position("lead");
+        self.position("lead/dev");
+        self.position("lead/dev/intern");
+        self.position("other");
+        let under = ops::GraphEdge { kind: "unfold" };
+        under.member("parent", "position:lead");
+        under.member("child", "position:lead/dev");
+        self.append("graph.edge", under.id(), under.body());
+        let deeper = ops::GraphEdge { kind: "unfold" };
+        deeper.member("parent", "position:lead/dev");
+        deeper.member("child", "position:lead/dev/intern");
+        self.append("graph.edge", deeper.id(), deeper.body());
+        let ada_lead = self.holds("lead", "ada");
+        let delegate = std::api::Principal { mode: "bearer", name: "delegate:ada@position:lead" };
+        std::test::assert_eq_str(self.roles.person(delegate), "ada", "the key's person");
+        std::test::assert_eq_str(
+            self.roles.positions(delegate),
+            "position:lead position:lead/dev position:lead/dev/intern",
+            "its positions are the scope's subtree, level by level",
+        );
+        std::test::assert(
+            self.roles.holds(delegate, "position")
+                && self.roles.holds(delegate, "lead_dev")
+                && self.roles.holds(delegate, "lead_dev_intern"),
+            "it holds a role whose position is in the subtree",
+        );
+        std::test::assert(
+            !self.roles.holds(delegate, "other") && !self.roles.holds(delegate, "owner"),
+            "and none outside it: ada holds the board, her delegate at lead does not",
+        );
+        let narrow = std::api::Principal {
+            mode: "bearer",
+            name: "delegate:ada@position:lead/dev",
+        };
+        std::test::assert_eq_str(
+            self.roles.positions(narrow),
+            "",
+            "a key scoped to a position its person does not hold works nothing",
+        );
+        let stranger = std::api::Principal { mode: "bearer", name: "delegate:zed@position:lead" };
+        std::test::assert_eq_str(self.roles.person(stranger), "zed", "a name is read as given");
+        std::test::assert(
+            !self.roles.holds(stranger, "position") && len(self.roles.positions(stranger)) == 0,
+            "but holds nothing: zed does not hold lead",
+        );
+        self.append("graph.retired", deeper.id(), "{}");
+        std::test::assert_eq_str(
+            self.roles.positions(delegate),
+            "position:lead position:lead/dev",
+            "a retired unfold edge takes its branch out of the subtree",
+        );
+        self.append("graph.retired", ada_lead, "{}");
+        std::test::assert(
+            !self.roles.holds(delegate, "position") && len(self.roles.positions(delegate)) == 0,
+            "the seat retired, the key works nothing",
+        );
     }
 }
 
