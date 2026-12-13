@@ -143,6 +143,52 @@ fn a_claim_over_secret_use_sees_the_stdlib_signer() {
 }
 
 #[test]
+fn a_revealed_secret_may_pass_through_hex_and_base64_to_a_wire_write() {
+    // GH #2422: the SigV4 and Basic-Auth shapes — a revealed secret
+    // hashed or encoded on its way into a request header — are value
+    // fns the gate admits; the list once spelled them under a
+    // `std::encoding` namespace the surface no longer has.
+    let src = "
+        locus Signer {
+            params {
+                c: std::secret::Credential =
+                    std::secret::Credential { vault: \"s3-secret\" };
+            }
+            fn hex(msg: Bytes) -> std::http::ClientResponse fallible(std::http::HttpError) {
+                let u = std::http::parse_url(\"https://example.invalid/\") or raise;
+                return std::http::request(std::http::ClientRequest {
+                    method: \"GET\",
+                    url: u,
+                    headers: \"Authorization: AWS4-HMAC-SHA256 \"
+                        + std::hex::encode(std::crypto::hmac_sha256(std::bytes::from_string(self.c.reveal_text()), msg)),
+                    body: std::bytes::from_string(\"\")
+                }) or raise;
+            }
+            fn basic() -> std::http::ClientResponse fallible(std::http::HttpError) {
+                let u = std::http::parse_url(\"https://example.invalid/\") or raise;
+                return std::http::request(std::http::ClientRequest {
+                    method: \"GET\",
+                    url: u,
+                    headers: \"Authorization: Basic \"
+                        + std::text::base64::encode(std::bytes::from_string(self.c.reveal_text())),
+                    body: std::bytes::from_string(\"\")
+                }) or raise;
+            }
+        }
+        main locus App {
+            params { s: Signer = Signer { }; }
+        }
+        fn main() { App { }; }
+    ";
+    let es = errors(src);
+    assert!(
+        !es.iter().any(|m| m.contains("must be consumed in the statement that reveals it")),
+        "hex and base64 are value fns the reveal gate admits: {es:?}"
+    );
+    assert!(es.is_empty(), "the program checks clean: {es:?}");
+}
+
+#[test]
 fn a_claim_over_secret_use_sees_credential_reveal() {
     // GH #989: `reveal`/`reveal_text` are an intentional, named
     // exception to "never becomes a value the application can name"
