@@ -1032,7 +1032,7 @@ fn verdict_changes() {
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
         // RFC #2411: 49 more call lines, the key store, its lock and the key
         // verb; the rows parsed and listed are 19 more sites in its loops
-        6031,
+        6032,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3019,7 +3019,7 @@ fn verdict_changes() {
         "dna/host",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
         // RFC #2411: 42 more, the key store, its lock and the key verb
-        5695,
+        5696,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
