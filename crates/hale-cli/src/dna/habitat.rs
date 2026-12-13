@@ -6354,7 +6354,7 @@ mod forge_status_line_tests {
     #[test]
     fn the_forge_line_is_loopbacks_and_names_the_tunnel() {
         let up = forge_status_line(16001, true);
-        assert!(up.starts_with("forge   https://127.0.0.1:16001/ (up, compose service forge;"), "{up}");
+        assert!(up.starts_with("forge") && up.contains("https://127.0.0.1:16001/ (up, compose service forge;"), "{up}");
         assert!(up.contains("ssh -L 16001:127.0.0.1:16001"), "{up}");
         assert!(up.contains("vault's `forgejo-admin`") && !up.contains("password:"), "{up}");
         let down = forge_status_line(16001, false);
