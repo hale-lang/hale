@@ -38,9 +38,10 @@
 // the other is refused naming the holder. A lock is stale when its owner
 // is older than `KEY_LOCK_STALE_SECS` and its pid is gone, or, with no
 // readable owner, when the directory itself is older than that; a stale
-// lock is taken over by renaming it aside first (which claims it), reading
-// its owner again to confirm it is the one judged, and only then removing
-// it. Release reads `owner` and removes the lock only when it is this
+// lock is NEVER taken over (no takeover can be told from displacing a live
+// acquirer between judging and moving it), it is refused like a held one,
+// and the refusal names the remedy: `rm -rf <lock>` once that process is
+// gone. Release reads `owner` and removes the lock only when it is this
 // process's identity (pid and rand). The common git dir is found without
 // asking git (`<repo>/.git`, a worktree's `gitdir:` pointer, then its
 // `commondir`), so linked worktrees of one repository share one lock and a
@@ -72,7 +73,8 @@ const KEY_CONFIG_PREFIX: String = "dna.key.";
 const KEY_ROLE_DELEGATE: String = "delegate";
 // The role of a tombstone: a revoked key whose `key.revoked` is not written yet.
 const KEY_ROLE_REVOKED: String = "revoked";
-// A key lock older than this whose holder is gone is stale, and taken.
+// A key lock older than this whose holder is gone is stale: refused with
+// the remedy named, never taken.
 const KEY_LOCK_STALE_SECS: Int = 60;
 
 // One key's row, parsed.
@@ -377,9 +379,9 @@ fn key_lock_stale(path: String, owner: String) -> Bool {
 // The record's key lock taken: `held` when this process holds it now, else
 // `why` not. The lock is made aside with its owner inside and renamed into
 // place, so it is never seen without its owner; a lock already there is the
-// holder's unless stale, and a stale one is renamed aside (claimed), read
-// again to confirm it is the one judged, and removed before this acquirer's
-// is renamed in.
+// holder's, refused; a stale one (its holder gone) is refused too, naming
+// the remedy, and never taken: a takeover could displace a live acquirer
+// between judging it and moving it.
 fn record_key_lock(repo: String) -> KeyLock {
     let path = key_lock_path(repo);
     if len(path) == 0 {
@@ -403,37 +405,29 @@ fn record_key_lock(repo: String) -> KeyLock {
         let dropped = run_tool("rm\n-rf\n" + staging);
         return KeyLock { why: "the record's key lock's owner could not be written at " + staging };
     };
-    // a lock already there: the holder's, unless stale
+    // a lock already there: the holder's, or a stale one; either refuses,
+    // and a stale one names its remedy
     if run_tool("test\n-e\n" + path).code == 0 {
         let owner = key_lock_owner(path);
-        if !key_lock_stale(path, owner) {
-            let dropped = run_tool("rm\n-rf\n" + staging);
+        let dropped = run_tool("rm\n-rf\n" + staging);
+        if key_lock_stale(path, owner) {
             return KeyLock {
-                why: "another `hale dna key` holds the record's key lock (" + path
-                    + (if len(owner) > 0 { ", owner " + owner } else { ", being taken" })
-                    + "); try again when it is done, or remove the lock if that process is gone",
+                why: "the record's key lock (" + path + ") is stale"
+                    + (
+                        if len(owner) > 0 {
+                            ": its holder " + nth_word(owner, 0) + " is gone"
+                        } else {
+                            ": no owner, older than a minute"
+                        }
+                    )
+                    + "; remove it with `rm -rf " + path + "` and try again",
             };
         }
-        // stale: claimed by renaming it aside, confirmed, then removed
-        let aside = path + ".stale." + to_string(std::process::pid()) + "." + rand;
-        let claimed = run_tool("mv\n" + path + "\n" + aside);
-        if claimed.code != 0 {
-            let dropped = run_tool("rm\n-rf\n" + staging);
-            return KeyLock {
-                why: "the record's key lock (" + path
-                    + ") was stale, and another acquirer took it first; try again",
-            };
-        }
-        if key_lock_owner(aside) != owner {
-            // not the lock judged: put it back, and refuse
-            let restored = run_tool("mv\n" + aside + "\n" + path);
-            let dropped = run_tool("rm\n-rf\n" + staging);
-            return KeyLock {
-                why: "the record's key lock (" + path
-                    + ") changed hands while it was judged stale; try again",
-            };
-        }
-        let swept = run_tool("rm\n-rf\n" + aside);
+        return KeyLock {
+            why: "another `hale dna key` holds the record's key lock (" + path
+                + (if len(owner) > 0 { ", owner " + owner } else { ", being taken" })
+                + "); try again when it is done",
+        };
     }
     // into place: a rename onto a directory holding anything fails, so of
     // two acquirers one wins

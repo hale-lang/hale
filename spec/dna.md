@@ -1373,10 +1373,11 @@ sync.
   so of two acquirers one wins and the other is refused naming the holder.
   A lock is stale when its owner is older than 60 s and its pid is gone, or,
   with no readable owner, when the directory itself is older than 60 s by
-  its mtime (a fresh ownerless directory is an acquirer mid-way); a stale
-  lock is taken over by renaming it aside first (which claims it), reading
-  its owner again to confirm it is the one judged (else it is put back and
-  the acquirer refused), then removing it. Release reads `owner` and removes
+  its mtime (a fresh ownerless directory is an acquirer mid-way). A stale
+  lock is never taken over — between judging it and moving it a live
+  acquirer could have replaced it, and no takeover can tell the two apart —
+  it is refused like a held one, and the refusal names the remedy: remove
+  the lock directory once that process is gone. Release reads `owner` and removes
   the lock only when it is this process's pid and rand. The common git
   directory is found without asking git — `<repo>/.git`, or the `gitdir:` a
   worktree's `.git` file names, then its `commondir` — so linked worktrees

@@ -17,7 +17,7 @@
 // request 401, and the record carries `key.issued` and `key.revoked`. The
 // key lock holds a second minter off a name, is never seen without its
 // owner, is released by its holder alone, is one lock for every linked
-// worktree of the repository, and is taken over when stale;
+// worktree of the repository, and a stale one is refused naming its remedy, never taken;
 // a config read that fails (not an absence) mints and revokes nothing; a
 // revoke whose audit row could not be written leaves a tombstone that no
 // key matches and `key new` refuses, until `key revoke` again records it.
@@ -540,7 +540,8 @@ main locus App {
             "key list has both, the four-field one with no created: " + listed_both.stdout,
         );
         // the record's key lock: a minter that finds it held is refused; one
-        // that finds it stale (its holder gone, older than a minute) takes it
+        // that finds it stale (its holder gone, older than a minute) is
+        // refused too, told the remedy, and the lock is left where it is
         let lock = dna::key_lock_path(repo);
         std::test::assert(
             std::str::ends_with(lock, "/.git/hale-keys.lock"),
@@ -578,38 +579,56 @@ main locus App {
             "a fresh lock with no owner is being taken, not stale: " + window.stderr,
         );
         std::test::assert(dna::run_tool("test\n-d\n" + lock).code == 0, "and is left where it is");
-        // the same directory a day old by mtime is stale: taken, and released
+        // the same directory a day old by mtime is stale: refused naming the
+        // remedy, and left where it is — never taken
         let aged = dna::run_tool("touch\n-t\n200101010000\n" + lock);
-        let took_aged = in_dir(
+        let refused_aged = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
+        );
+        std::test::assert(
+            refused_aged.code == 1
+                && std::str::contains(refused_aged.stderr, "is stale")
+                && std::str::contains(refused_aged.stderr, "rm -rf " + lock),
+            "an ownerless lock older than a minute is refused with the remedy: "
+                + refused_aged.stderr,
+        );
+        std::test::assert(dna::run_tool("test\n-d\n" + lock).code == 0, "and is left where it is");
+        // a stale owner (its pid gone, older than a minute) is refused the same way
+        std::io::fs::write_file(lock + "/owner", "999999 1 dead\n") or discard;
+        let refused_dead = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
+        );
+        std::test::assert(
+            refused_dead.code == 1
+                && std::str::contains(refused_dead.stderr, "its holder 999999 is gone")
+                && std::str::contains(refused_dead.stderr, "rm -rf " + lock),
+            "a stale lock (its pid gone, older than a minute) is refused with the remedy: "
+                + refused_dead.stderr,
+        );
+        std::test::assert(
+            dna::record_key_get(repo, "locked").state == "absent",
+            "and nothing was minted under the name",
+        );
+        // the remedy: the operator removes it, and the next minter proceeds
+        let removed = dna::run_tool("rm\n-rf\n" + lock);
+        let after = in_dir(
             repo,
             toolchain()
                 + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
         );
         std::test::assert_eq_int(
-            took_aged.code,
+            after.code,
             0,
-            "an ownerless lock older than a minute is taken: " + took_aged.stderr,
+            "minted once the stale lock is removed: " + after.stderr,
         );
         std::test::assert(
             dna::run_tool("test\n-e\n" + lock).code != 0,
-            "and released when the verb ends",
+            "and the lock is released when the verb ends",
         );
-        let unlocked = in_dir(repo, toolchain() + "\ndna\nkey\nrevoke\nlocked\n--as\nalice");
-        std::test::assert_eq_int(unlocked.code, 0, "revoked again: " + unlocked.stderr);
-        // a stale owner (its pid gone, older than a minute) is taken too
-        let held_again = dna::run_tool("mkdir\n" + lock);
-        std::io::fs::write_file(lock + "/owner", "999999 1 dead\n") or discard;
-        let took = in_dir(
-            repo,
-            toolchain()
-                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
-        );
-        std::test::assert_eq_int(
-            took.code,
-            0,
-            "a stale lock (its pid gone, older than a minute) is taken: " + took.stderr,
-        );
-        std::test::assert(dna::run_tool("test\n-e\n" + lock).code != 0, "and released");
         let unlocked_again = in_dir(
             repo,
             toolchain() + "\ndna\nkey\nrevoke\nlocked\n--as\nalice",
