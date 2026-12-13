@@ -3932,6 +3932,25 @@ fn status() -> ExitCode {
         }
         None => println!("{:<8}not assigned: `hale habitat up` assigns its address", "face"),
     }
+    // the habitat's Forgejo (GH #2414): the one `up` provisioned, whatever
+    // the habitat's own forge is, by the compose file it wrote the first
+    // time it came up; its UI is served over HTTPS on the port chosen once
+    let hab_dir = local_habitat_dir();
+    let hab = Path::new(&hab_dir);
+    if hab.join("forge/compose.yaml").is_file() {
+        match tls::forge_port(hab) {
+            Some(port) => {
+                let answers = std::net::TcpStream::connect_timeout(&listen_socket(port), std::time::Duration::from_millis(500)).is_ok();
+                println!(
+                    "{:<8}https://{}:{port}/ ({}; admin `hale-admin`, its password the vault's `forgejo-admin`)",
+                    "forge",
+                    habitat_address(),
+                    if answers { "up, compose service forge" } else { "down: `hale habitat up` starts it" }
+                );
+            }
+            None => println!("{:<8}provisioned, no port chosen yet: `hale habitat up` chooses it", "forge"),
+        }
+    }
     // the head behind the face, and whether it answers its commands: its
     // read of the allocations is the one the organisms' services are shown
     // from below, so a head that does not answer says why here

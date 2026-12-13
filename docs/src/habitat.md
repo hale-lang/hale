@@ -105,6 +105,7 @@ A **Grafana** runs behind the face at `/grafana/` (the `dashboards` link in the 
 
 ```text
 grafana https://<habitat>:<port>/grafana/ (compose service grafana, behind the face's sign-in; started at its first use, stopped after 15 minutes unused)
+forge   https://<habitat>:<forge port>/ (up, compose service forge; admin `hale-admin`, its password the vault's `forgejo-admin`)
 node    local: node_exporter 1.11.1 on :9100, a container of the habitat's (hale-node-exporter)
 ```
 
