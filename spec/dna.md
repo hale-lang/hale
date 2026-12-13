@@ -1377,7 +1377,11 @@ sync.
   lock is never taken over — between judging it and moving it a live
   acquirer could have replaced it, and no takeover can tell the two apart —
   it is refused like a held one, and the refusal names the remedy: remove
-  the lock directory once that process is gone. Release reads `owner` and removes
+  the lock directory once that process is gone (its path quoted as one
+  shell argument). A holder is gone only when `kill -0` says "No such
+  process"; a holder this user may not signal, or a probe that failed, is
+  inconclusive, and the refusal then says the holder could not be verified
+  and gives no removal step. Release reads `owner` and removes
   the lock only when it is this process's pid and rand. The common git
   directory is found without asking git — `<repo>/.git`, or the `gitdir:` a
   worktree's `.git` file names, then its `commondir` — so linked worktrees

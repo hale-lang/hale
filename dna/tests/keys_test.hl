@@ -590,7 +590,7 @@ main locus App {
         std::test::assert(
             refused_aged.code == 1
                 && std::str::contains(refused_aged.stderr, "is stale")
-                && std::str::contains(refused_aged.stderr, "rm -rf " + lock),
+                && std::str::contains(refused_aged.stderr, "rm -rf '" + lock + "'"),
             "an ownerless lock older than a minute is refused with the remedy: "
                 + refused_aged.stderr,
         );
@@ -605,13 +605,43 @@ main locus App {
         std::test::assert(
             refused_dead.code == 1
                 && std::str::contains(refused_dead.stderr, "its holder 999999 is gone")
-                && std::str::contains(refused_dead.stderr, "rm -rf " + lock),
+                && std::str::contains(refused_dead.stderr, "rm -rf '" + lock + "'"),
             "a stale lock (its pid gone, older than a minute) is refused with the remedy: "
                 + refused_dead.stderr,
         );
         std::test::assert(
             dna::record_key_get(repo, "locked").state == "absent",
             "and nothing was minted under the name",
+        );
+        // a holder whose liveness cannot be told from here (pid 1 is another
+        // user's: `kill -0` is refused, or answers alive) is never called gone:
+        // refused as held, no removal step
+        std::io::fs::write_file(lock + "/owner", "1 1 init\n") or discard;
+        let unverifiable = in_dir(
+            repo,
+            toolchain()
+                + "\ndna\nkey\nnew\n--role\ndelegate\n--position\nlead\n--name\nlocked\n--as\nalice",
+        );
+        std::test::assert(
+            unverifiable.code == 1
+                && std::str::contains(unverifiable.stderr, "holds the record's key lock")
+                && !std::str::contains(unverifiable.stderr, "rm -rf"),
+            "an owner this user cannot probe is held, with no removal step: " + unverifiable.stderr,
+        );
+        std::io::fs::write_file(lock + "/owner", "999999 1 dead\n") or discard;
+        // a repository whose path holds a space: the remedy quotes the lock
+        // path as one shell argument
+        let spaced = std::str::replace(repo, "/app", "/review workspace");
+        let made_spaced = dna::run_tool("mkdir\n-p\n" + spaced);
+        let init_spaced = dna::run_tool("git\ninit\n-q\n" + spaced);
+        let lock_spaced = dna::key_lock_path(spaced);
+        let held_spaced = dna::run_tool("mkdir\n-p\n" + lock_spaced);
+        std::io::fs::write_file(lock_spaced + "/owner", "999999 1 dead\n") or discard;
+        let refused_spaced = dna::record_key_lock(spaced);
+        std::test::assert(
+            !refused_spaced.held
+                && std::str::contains(refused_spaced.why, "rm -rf '" + lock_spaced + "'"),
+            "the remedy quotes a path with a space as one argument: " + refused_spaced.why,
         );
         // the remedy: the operator removes it, and the next minter proceeds
         let removed = dna::run_tool("rm\n-rf\n" + lock);

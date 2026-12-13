@@ -372,8 +372,26 @@ fn key_lock_stale(path: String, owner: String) -> Bool {
     let pid = std::str::parse_int(nth_word(owner, 0)) or 0;
     let since = std::str::parse_int(nth_word(owner, 1)) or 0;
     let old = std::time::now() - since > KEY_LOCK_STALE_SECS;
-    let gone = pid <= 0 || run_tool("kill\n-0\n" + to_string(pid)).code != 0;
-    return old && gone;
+    return old && key_lock_holder_liveness(pid) == "gone";
+}
+
+// Whether the lock's holder is `alive`, `gone`, or `unknown`: `kill -0`
+// answers 0 for a live process this user may signal, "No such process"
+// for one that exited, and anything else (a live process of another
+// user, a probe that failed) is inconclusive — never read as gone, since
+// the remedy for gone is removing a lock that might be live.
+fn key_lock_holder_liveness(pid: Int) -> String {
+    if pid <= 0 { return "gone"; }
+    let probe = run_tool("kill\n-0\n" + to_string(pid));
+    if probe.code == 0 { return "alive"; }
+    if std::str::contains(probe.stderr, "No such process") { return "gone"; }
+    return "unknown";
+}
+
+// A path as one shell argument: single-quoted, a quote inside spelled
+// '\\'' — so a remedy pasted into a shell names exactly this path.
+fn shell_quoted(path: String) -> String {
+    return "'" + std::str::replace(path, "'", "'\\''") + "'";
 }
 
 // The record's key lock taken: `held` when this process holds it now, else
@@ -413,14 +431,22 @@ fn record_key_lock(repo: String) -> KeyLock {
         if key_lock_stale(path, owner) {
             return KeyLock {
                 why: "the record's key lock (" + path + ") is stale"
-                    + (
-                        if len(owner) > 0 {
-                            ": its holder " + nth_word(owner, 0) + " is gone"
-                        } else {
-                            ": no owner, older than a minute"
-                        }
-                    )
-                    + "; remove it with `rm -rf " + path + "` and try again",
+                    + (if len(owner) > 0 {
+                        ": its holder " + nth_word(owner, 0) + " is gone"
+                    } else {
+                        ": no owner, older than a minute"
+                    })
+                    + "; remove the lock directory (one shell argument: rm -rf "
+                    + shell_quoted(path) + ") and try again",
+            };
+        }
+        let holder = std::str::parse_int(nth_word(owner, 0)) or 0;
+        if len(owner) > 0 && key_lock_holder_liveness(holder) == "unknown" {
+            return KeyLock {
+                why: "another `hale dna key` holds the record's key lock (" + path + ", owner "
+                    + owner
+                    + "), and whether that process still runs could not be verified from here"
+                    + " (not this user's, or the probe failed); try again when it is done, or check it where it runs",
             };
         }
         return KeyLock {
