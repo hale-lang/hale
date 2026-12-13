@@ -621,7 +621,11 @@ habitat's compose project, its image pinned by digest and pulled from the
 project's mirror, `ghcr.io/hale-lang/forgejo` (upstream
 `codeberg.org/forgejo/forgejo`, copied by the same digest, so the image is
 upstream's byte for byte), published on a loopback port chosen once (`<habitat>/forge/port`), its data in the
-project's volume. Its administrator (`hale-admin`) has a password drawn
+project's volume. `hale habitat status` prints it as a `forge` line while the
+compose file exists: the UI's URL on the habitat machine's loopback
+(`https://127.0.0.1:<port>/`, the only interface it is published on, so a
+reader elsewhere tunnels to it), whether it answers, and the admin's name
+and vault slot, never the password (GH #2414). Its administrator (`hale-admin`) has a password drawn
 into the vault the first time (`forgejo-admin`); the server reads it from
 the file compose mounts, inside the container, never from a command line,
 and the habitat's forge row names the slot, never the value. On an
