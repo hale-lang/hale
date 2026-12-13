@@ -123,7 +123,6 @@ const COMPARE_METHODS: &[(&str, &str)] = &[(CREDENTIAL, "matches")];
 /// handed).
 const VALUE_FNS: &[&[&str]] = &[
     &["std", "bytes", "from_string"],
-    &["std", "bytes", "to_string"],
     &["std", "json", "escape_string"],
     &["std", "str", "trim"],
     &["std", "str", "index_of"],
@@ -134,11 +133,18 @@ const VALUE_FNS: &[&[&str]] = &[
     &["std", "bytes", "slice"],
     &["std", "str", "lower"],
     &["std", "str", "upper"],
-    &["std", "encoding", "base64", "encode"],
-    &["std", "encoding", "base64", "encode_url"],
-    &["std", "encoding", "hex", "encode"],
+    // the encodings as the surface spells them (GH #2422: the list once
+    // named a `std::encoding` namespace that no longer exists, so a
+    // revealed secret could not reach `std::hex::encode` or
+    // `std::text::base64::encode` — the SigV4 and Basic-Auth shapes)
+    &["std", "text", "base64", "encode"],
+    &["std", "text", "base64", "url_encode"],
+    &["std", "hex", "encode"],
     &["std", "crypto", "sha256"],
+    &["std", "crypto", "sha512"],
     &["std", "crypto", "hmac_sha256"],
+    &["std", "crypto", "hmac_sha384"],
+    &["std", "crypto", "hmac_sha512"],
     // percent-encoding (url.hl): a fresh String built from the
     // argument's bytes, nothing of it kept
     &["std", "url", "encode"],
@@ -1505,5 +1511,21 @@ impl<'a> Body<'a> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod value_fns_exist {
+    /// GH #2422: every path on the value-fn list is a row of the stdlib
+    /// surface, so a renamed namespace cannot silently drop a consumer a
+    /// revealed secret may pass through.
+    #[test]
+    fn every_value_fn_is_a_stdlib_row() {
+        let missing: Vec<String> = super::VALUE_FNS
+            .iter()
+            .filter(|segs| crate::stdlib_surface::row(&segs[1..]).is_none() && crate::stdlib_surface::row(segs).is_none())
+            .map(|segs| segs.join("::"))
+            .collect();
+        assert!(missing.is_empty(), "value fns the stdlib surface does not spell: {missing:?}");
     }
 }

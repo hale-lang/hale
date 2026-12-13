@@ -166,7 +166,7 @@ locus ApiClient {
 | `cred.fingerprint()` / `cred.sign_ed25519(m)` / `cred.ed25519_public()` / `cred.sign_hybrid(m)` / `cred.hybrid_public()` | Safe operations that never expose the underlying secret bytes. `sign_hybrid` is the Ed25519 + ML-DSA-65 composite over the same credential, its Ed25519 half the key `ed25519_public` answers. |
 | `cred. matches(candidate)` | Constant-time full-value comparison (`==` and slice comparisons are rejected). |
 | `cred.write_private(path)` | Writes the secret to a `0600` file in a private directory without revealing it to caller code. |
-| `cred.reveal()` / `cred.reveal_text()` | **Single-statement wire rule:** Must be called inside a locus method and consumed in the *same statement* by an outbound wire payload (HTTP request `body` or `headers`, never `url`), `matches`, or a `@secret` parameter. May pass only through pure transforms (`+`, `std::url::encode`, `std::json::escape_string`, hashes). Cannot be bound to `let`, matched, stored, logged, or returned. |
+| `cred.reveal()` / `cred.reveal_text()` | **Single-statement wire rule:** Must be called inside a locus method and consumed in the *same statement* by an outbound wire payload (HTTP request `body` or `headers`, never `url`), `matches`, or a `@secret` parameter. May pass only through pure transforms (`+`, `std::url::encode`, `std::json::escape_string`, hashes). Cannot be bound to `let`, matched, stored, logged, or returned. On its way there it may pass through the value functions: the encodings (`std::hex::encode`, `std::text::base64::encode`), the hashes (`std::crypto::hmac_sha256` and the other SHA-2 forms) and percent-encoding, which is how an AWS SigV4 signature or a Basic-Auth header is built from a credential. |
 
 ---
 
