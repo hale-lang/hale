@@ -275,7 +275,7 @@
           "const": {
             "field": "error",
             "data": "refusal",
-            "code": { "malformed": -32602, "digest_mismatch": -32003, "unauthenticated": -32004, "unauthorized": -32005, "full": -32006, "shutting_down": -32007, "unavailable": -32008 }
+            "code": { "malformed": -32602, "digest_mismatch": -32003, "unauthenticated": -32004, "unauthorized": -32005, "full": -32006, "shutting_down": -32007, "unavailable": -32008, "forbidden": -32009 }
           }
         },
         "server_error": { "const": { "field": "error", "code": -32603, "data": "refusal" } },
