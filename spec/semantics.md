@@ -968,8 +968,10 @@ type Side = enum {
   template, so `{x:?}` always has a form to show.
 - **Where:** a record `type`, not generic; an enum's variants, each
   its own (a variant without one renders structurally, except under
-  `@wire_case`: there a payload-free variant without a template renders
-  as its wire name, the spelling the enum declared, GH #2451), not of a
+  `@wire_case` on a non-generic enum: there a payload-free variant
+  without a template renders as its wire name, the spelling the enum
+  declared, GH #2451; a generic enum's variants stay structural, as
+  they take no template), not of a
   generic enum. Not on an enum as a whole, a set (a set renders as
   its member does), an alias or a scalar (each renders as what it
   names) or a locus (never printable). Each is refused at the

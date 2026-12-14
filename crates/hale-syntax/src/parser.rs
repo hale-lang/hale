@@ -1091,6 +1091,10 @@ impl Parser {
                     ));
                 }
                 let mut td = self.parse_type_decl()?;
+                // a generic enum's variants take no template (spec: `@display`
+                // is not of a generic enum; the generated rendering would name
+                // the bare type), so its text stays structural for now
+                let generic = !td.generics.is_empty();
                 match &mut td.body {
                     TypeDeclBody::Enum(vs) if !vs.iter().all(|v| v.member) => {
                         crate::enum_names::apply_wire_case(vs, case);
@@ -1102,7 +1106,7 @@ impl Parser {
                         // `Type::Variant`. A variant with a payload keeps the
                         // structural form unless it declares a template.
                         for v in vs.iter_mut() {
-                            if v.member || v.template.is_some() || !v.fields.is_empty() {
+                            if generic || v.member || v.template.is_some() || !v.fields.is_empty() {
                                 continue;
                             }
                             let Some(key) = crate::json_gen::json_tag_key(v.tag.as_deref()) else { continue };

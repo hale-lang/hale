@@ -49,6 +49,10 @@ fn parse_failure(s: String) -> String {
 @wire_case(snake)
 type Mode = enum { Chat, Goal, @display("the other one") Other, Carry(Int) };
 type Plain = enum { Chat, Goal };
+// a generic `@wire_case` enum takes no template (GH #2453 review): it builds
+// and stays structural
+@wire_case(snake)
+type Outcome<T> = enum { Empty, Present(T) };
 
 // GH #2451: a `@wire_case` enum's payload-free variant renders as its wire
 // name in text, `@display` still wins, a payload variant stays structural,
