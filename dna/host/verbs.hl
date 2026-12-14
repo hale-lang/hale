@@ -2867,11 +2867,7 @@ fn redaction_line(root: String, digest: String) -> String {
     let r = rec(root);
     let text = r.text_at(r.head(JOURNAL).id);
     let needle = "\"entity\": \"" + digest + "\"";
-    let mut rest = text;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for line in std::str::lines(text) {
         if std::str::contains(line, needle)
             && std::json::find_string_field(line, "kind") == "receipt.redacted"
         {

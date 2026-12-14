@@ -916,11 +916,7 @@ type S3Connection {
 
 // Whether `journal` holds a row of `kind` about `entity`.
 fn s3_has_row(journal: String, kind: String, entity: String) -> Bool {
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for line in std::str::lines(journal) {
         if len(line) == 0 { continue; }
         let e = dna::parse_row(line, "");
         if e.kind == kind && e.entity == entity { return true; }
@@ -931,11 +927,7 @@ fn s3_has_row(journal: String, kind: String, entity: String) -> Bool {
 // The connection names the record holds, first-proposed first.
 fn s3_connection_names(journal: String) -> String {
     let mut names = "\n";
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for line in std::str::lines(journal) {
         if len(line) == 0 { continue; }
         let e = dna::parse_row(line, "");
         if e.kind == "connection.proposed" && std::str::starts_with(e.entity, "connection:") {
@@ -959,11 +951,7 @@ fn s3_connection_names(journal: String) -> String {
 fn s3_connection_of(journal: String, name: String) -> S3Connection {
     let ent = "connection:" + name;
     let mut c = S3Connection { };
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for line in std::str::lines(journal) {
         if len(line) == 0 { continue; }
         let e = dna::parse_row(line, "");
         if e.kind == "connection.proposed" && e.entity == ent {
@@ -1005,11 +993,7 @@ fn s3_connection_state(c: S3Connection) -> String {
 
 // The name of the connection in force to record `peer` ("" when none).
 fn s3_connection_to(journal: String, peer: String) -> String {
-    let mut rest = s3_connection_names(journal);
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let name = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for name in std::str::lines(s3_connection_names(journal)) {
         if len(name) == 0 { continue; }
         let c = s3_connection_of(journal, name);
         if c.present && len(c.approved_by) > 0 && len(c.closed) == 0 && c.peer == peer {
@@ -1039,11 +1023,7 @@ fn s3_classes_json(joined: String) -> String {
 fn s3_connections_json(journal: String) -> String {
     let b = std::json::Builder { };
     b.begin_array();
-    let mut rest = s3_connection_names(journal);
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let name = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for name in std::str::lines(s3_connection_names(journal)) {
         if len(name) == 0 { continue; }
         let c = s3_connection_of(journal, name);
         b.begin_object();
@@ -1092,11 +1072,7 @@ fn s3_handoff_item(
 fn s3_handoffs_json(root: String, journal: String) -> String {
     let mut items = "";
     let mut seen = "\n";
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for line in std::str::lines(journal) {
         if len(line) == 0 { continue; }
         let e = dna::parse_row(line, "");
         if e.kind != "handoff.published"
@@ -1158,11 +1134,7 @@ fn s3_secrets_json(journal: String) -> String {
     let b = std::json::Builder { };
     b.begin_array();
     let mut seen = "\n";
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for line in std::str::lines(journal) {
         if len(line) == 0 { continue; }
         let e = dna::parse_row(line, "");
         if e.kind != "secret.rotated" || std::str::contains(seen, "\n" + e.entity + "\n") {
