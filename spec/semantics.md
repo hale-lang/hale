@@ -1822,6 +1822,11 @@ holds no per-child handle and relies on flow/`terminate` reclaim.)
 
 ### Locus method dispatch
 
+**A locus declares each method once.** A second `fn` of one name in a
+locus is a type error at the second declaration, naming the first, as
+a second param, field or variant is (GH #1141, #2452); until then one
+of the two won the call and the source could not say which.
+
 **Methods on loci may not return locus values.** This is the
 load-bearing rule for locus method dispatch in Hale. The
 compiler rejects any `fn` member of a locus whose declared
