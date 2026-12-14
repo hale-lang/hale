@@ -3750,8 +3750,8 @@ void lotus_arena_iteration_leave(lotus_arena_t *cur) {
  *   — children share a bump space, so per-child release is a no-op
  *   and child structs + arena allocations interleave in the slab.
  *   Whole slab frees at parent dissolve. cap_count is recorded but
- *   not enforced at the C layer (codegen's birth-cap check is what
- *   limits concurrent children — the slab is a memory budget, not
+ *   enforced here: `lotus_recpool_fixed_acquire` raises the hard error
+ *   itself when the bitmap is full (GH #2433); no codegen check exists.
  *   a child-count budget).
  *
  * In both cases the arena returned by acquire has `fixed_size=1`,
@@ -3875,7 +3875,36 @@ lotus_arena_t *lotus_recpool_fixed_acquire(lotus_recpool_fixed_t *p) {
     int slot = lotus_recpool_bitmap_first_zero(p->bitmap,
                                                p->bitmap_words,
                                                p->cap_count);
-    if (slot < 0) return NULL;
+    if (slot < 0) {
+        /* GH #2433: the declared cap is the one hard limit of a
+         * recognition pool (spec/memory.md, fixed_cell: "Overflow is a
+         * hard runtime error"). Codegen stores what this returns as the
+         * child's arena unchecked, so a NULL here was a SIGSEGV on the
+         * child's first allocation; the error is raised here, named. */
+#ifdef __wasm__
+        /* the shim's fprintf is inert and abort() is a trap, so the cap
+         * would never be seen: `puts` is a host import the generated
+         * loader serves on its console, written before the trap */
+        extern int puts(const char *);
+        char msg[192];
+        /* size_t is 32 bits here and the shim's snprintf reads %zu as
+         * 64: widen explicitly */
+        snprintf(msg, sizeof msg,
+                 "hale: recognition pool: child %llu cannot be born, the "
+                 "declared cap (projection recognition(cap = %llu, fixed_cell)) "
+                 "is full; raise the cap or release a child first",
+                 (unsigned long long)(p->cap_count + 1), (unsigned long long)p->cap_count);
+        puts(msg);
+#else
+        fprintf(stderr,
+                "hale: recognition pool: child %llu cannot be born, the "
+                "declared cap (projection recognition(cap = %llu, fixed_cell)) "
+                "is full; raise the cap or release a child first\n",
+                (unsigned long long)(p->cap_count + 1), (unsigned long long)p->cap_count);
+        fflush(stderr);
+#endif
+        abort();
+    }
     p->bitmap[slot / 64] |= ((uint64_t)1 << (slot % 64));
     char *cell_base = p->cells + (size_t)slot * p->cell_stride;
     lotus_recpool_init_cell_arena(cell_base, p->cell_bytes);
