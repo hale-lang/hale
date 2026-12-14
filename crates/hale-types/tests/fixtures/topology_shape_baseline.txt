@@ -1410,6 +1410,7 @@ crates/hale-codegen/tests/recpool_codegen.rs#0 c40e57d43dfdabcc
 crates/hale-codegen/tests/recpool_codegen.rs#1 f07c094f3f92c7c2
 crates/hale-codegen/tests/recpool_codegen.rs#2 fb2ff0675fe56662
 crates/hale-codegen/tests/recpool_codegen.rs#3 f65c641c5d2397bc
+crates/hale-codegen/tests/recpool_codegen.rs#4 943cb9f82230479f
 crates/hale-codegen/tests/recv_into.rs#0 b32b366c8225f102
 crates/hale-codegen/tests/recv_into.rs#1 b32b366c8225f102
 crates/hale-codegen/tests/recv_stamped.rs#0 b32b366c8225f102
@@ -1789,6 +1790,7 @@ crates/hale-codegen/tests/wasm_target.rs#21 24d144539c4d28a6
 crates/hale-codegen/tests/wasm_target.rs#22 538b1364817465e5
 crates/hale-codegen/tests/wasm_target.rs#23 7409ee5e1bea5782
 crates/hale-codegen/tests/wasm_target.rs#24 9e7240d456a5a42c
+crates/hale-codegen/tests/wasm_target.rs#25 943cb9f82230479f
 crates/hale-codegen/tests/wasm_target.rs#5 3218fa9dbdc01510
 crates/hale-codegen/tests/ws1_ffi_handle_reassign.rs#1 ac36da3dad549a38
 crates/hale-codegen/tests/ws3_int_float_conversion.rs#0 f21fbc665a9c2254

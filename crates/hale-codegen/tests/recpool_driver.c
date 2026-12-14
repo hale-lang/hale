@@ -74,11 +74,6 @@ static int run_fixed_basic(void) {
             }
         }
     }
-    /* fifth acquire fails — cap exhausted */
-    if (lotus_recpool_fixed_acquire(p) != NULL) {
-        lotus_recpool_fixed_destroy(p);
-        return fail(m, "expected_null_on_overflow");
-    }
     /* release all and re-acquire — slots should be reusable */
     for (int i = 0; i < 4; i++) lotus_recpool_fixed_release(p, a[i]);
     lotus_arena_t *r = lotus_recpool_fixed_acquire(p);
@@ -88,19 +83,18 @@ static int run_fixed_basic(void) {
     return pass(m);
 }
 
-/* fixed_overflow: cap=2 hits NULL on third acquire. */
+/* fixed_overflow: cap=2: the third acquire is the hard error (GH #2433),
+ * named on stderr, then abort; the Rust side asserts the abort. */
 static int run_fixed_overflow(void) {
     const char *m = "fixed_overflow";
     lotus_recpool_fixed_t *p = lotus_recpool_fixed_create(2, 64);
     if (!p) return fail(m, "create_null");
     if (!lotus_recpool_fixed_acquire(p)) { lotus_recpool_fixed_destroy(p); return fail(m, "a1_null"); }
     if (!lotus_recpool_fixed_acquire(p)) { lotus_recpool_fixed_destroy(p); return fail(m, "a2_null"); }
-    if (lotus_recpool_fixed_acquire(p) != NULL) {
-        lotus_recpool_fixed_destroy(p);
-        return fail(m, "a3_should_be_null");
-    }
+    /* nothing after this call runs: the pool is full */
+    lotus_recpool_fixed_acquire(p);
     lotus_recpool_fixed_destroy(p);
-    return pass(m);
+    return fail(m, "a3_returned_instead_of_aborting");
 }
 
 /* fixed_alloc: arena_alloc inside one cell, verify the pointer

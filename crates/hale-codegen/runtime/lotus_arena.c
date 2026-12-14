@@ -3881,12 +3881,28 @@ lotus_arena_t *lotus_recpool_fixed_acquire(lotus_recpool_fixed_t *p) {
          * hard runtime error"). Codegen stores what this returns as the
          * child's arena unchecked, so a NULL here was a SIGSEGV on the
          * child's first allocation; the error is raised here, named. */
+#ifdef __wasm__
+        /* the shim's fprintf is inert and abort() is a trap, so the cap
+         * would never be seen: `puts` is a host import the generated
+         * loader serves on its console, written before the trap */
+        extern int puts(const char *);
+        char msg[192];
+        /* size_t is 32 bits here and the shim's snprintf reads %zu as
+         * 64: widen explicitly */
+        snprintf(msg, sizeof msg,
+                 "hale: recognition pool: child %llu cannot be born, the "
+                 "declared cap (projection recognition(cap = %llu, fixed_cell)) "
+                 "is full; raise the cap or release a child first",
+                 (unsigned long long)(p->cap_count + 1), (unsigned long long)p->cap_count);
+        puts(msg);
+#else
         fprintf(stderr,
-                "hale: recognition pool: a %zu-th child cannot be born, the "
-                "declared cap (projection recognition(cap = %zu, fixed_cell)) "
+                "hale: recognition pool: child %llu cannot be born, the "
+                "declared cap (projection recognition(cap = %llu, fixed_cell)) "
                 "is full; raise the cap or release a child first\n",
-                p->cap_count + 1, p->cap_count);
+                (unsigned long long)(p->cap_count + 1), (unsigned long long)p->cap_count);
         fflush(stderr);
+#endif
         abort();
     }
     p->bitmap[slot / 64] |= ((uint64_t)1 << (slot % 64));
