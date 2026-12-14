@@ -153,6 +153,27 @@ fn stdlib_lookup_cuts_the_page_to_a_module_an_entry_or_a_word() {
     // nothing matching: exit 1, the nearest leaves named
     let (ok, _, err) = run(&["doc", "std::str::splitlines_everything"]);
     assert!(!ok && err.contains("no entry of the standard library matches"), "{err}");
+    // the exact leaf match comes first, in both forms, and a file named like
+    // the word in the working directory does not turn the search off
+    let dir = std::env::temp_dir().join(format!("hale_doc_test_{}_split", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hale")).args(args).current_dir(&dir).output().expect("run doc");
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string())
+    };
+    // the bare word, in a directory holding nothing by that name
+    let (ok, md) = from(&["doc", "split"]);
+    let first = md.find("\n### ").map(|i| &md[i..]).unwrap_or("");
+    assert!(ok && first.starts_with("\n### std::str::split\n"), "bare word, exact match first: {}", &md[..md.len().min(300)]);
+    // with a file named like the word present, --stdlib still searches
+    // (and the bare word documents the file, as a path should)
+    std::fs::write(dir.join("split"), "").unwrap();
+    let (ok, js) = from(&["doc", "--stdlib", "split", "--json"]);
+    assert!(ok, "search with a file named split present");
+    let items: Vec<serde_json::Value> = serde_json::from_str(&js).expect("json");
+    assert_eq!(items.first().and_then(|i| i["name"].as_str()), Some("std::str::split"), "{js}");
+    assert!(items.len() < 100, "a search, not the whole page: {} items", items.len());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// GH #1076: `hale doc` parses and does not check, so the unit

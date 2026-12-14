@@ -52,7 +52,16 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
                 query = Some(other.to_string());
                 i += 1;
             }
-            other if stdlib && query.is_none() && !Path::new(other).exists() => {
+            // after --stdlib the positional is the query, whatever the
+            // filesystem holds under that name (review on #2425)
+            other if stdlib && query.is_none() => {
+                query = Some(other.to_string());
+                i += 1;
+            }
+            // a bare word that names no file or directory is a word of the
+            // standard library (`hale doc split`)
+            other if !Path::new(other).exists() && !other.contains('/') && !other.ends_with(".hl") => {
+                stdlib = true;
                 query = Some(other.to_string());
                 i += 1;
             }
@@ -429,6 +438,7 @@ pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>, query: Optio
     // that order of closeness. Nothing matching is exit 1 with the
     // nearest leaf names, so a guess costs one round, not a search.
     let mut title = String::from("# API — std\n");
+    let mut ranked: Option<Vec<(String, Vec<DocEntry>)>> = None;
     if let Some(q) = query {
         let ql = q.to_ascii_lowercase();
         let leaf_of = |name: &str| name.rsplit("::").next().unwrap_or(name).to_ascii_lowercase();
@@ -499,18 +509,21 @@ pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>, query: Optio
                 return ExitCode::from(1);
             }
             hits.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.name.cmp(&b.2.name)));
-            let mut kept: BTreeMap<String, Vec<DocEntry>> = BTreeMap::new();
-            for (_, ns, e) in hits {
-                kept.entry(ns).or_default().push(e);
-            }
-            groups = kept;
+            // the ranking survives rendering: one section per hit, in
+            // rank order, instead of the namespace map's order (review on
+            // #2425)
+            ranked = Some(hits.into_iter().map(|(_, ns, e)| (ns, vec![e])).collect());
         }
         title = format!("# API — std: `{}`\n", q);
     }
+    let ordered: Vec<(String, Vec<DocEntry>)> = match ranked {
+        Some(r) => r,
+        None => groups.into_iter().collect(),
+    };
     // Render.
     let mut md = title;
     let mut json_items: Vec<serde_json::Value> = Vec::new();
-    for (ns, entries) in &groups {
+    for (ns, entries) in &ordered {
         md.push_str(&format!("\n## {}\n", ns));
         for e in entries {
             md.push_str(&format!(
