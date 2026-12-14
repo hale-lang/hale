@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::path::{Path, PathBuf};
 use std::env;
 use std::fs;
-/// `hale doc [file | dir | std::<path> | --stdlib [<query>]] [--json] [-o <path>]` — the API-reference
+/// `hale doc [file | dir | std::<path> | --stdlib [<query>] | --query <q>] [--json] [-o <path>]` — the API-reference
 /// generator (spec/testing.md). Zero config: the convention is
 /// `///` doc comments on the lines directly above a declaration
 /// (decorator lines like `@hot` may sit between); the generator
@@ -33,6 +33,20 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
                 stdlib = true;
                 i += 1;
             }
+            // GH #2417: the query as an option that takes its value
+            // literally, so a tool forwarding a word can never select a
+            // flag with it (review on #2425)
+            "--query" => match rest.get(i + 1) {
+                Some(v) => {
+                    stdlib = true;
+                    query = Some(v.clone());
+                    i += 2;
+                }
+                None => {
+                    eprintln!("hale doc: --query requires a module, an entry or a word");
+                    return ExitCode::from(2);
+                }
+            },
             "-o" | "--out" => match rest.get(i + 1) {
                 Some(v) => {
                     out_path = Some(PathBuf::from(v));

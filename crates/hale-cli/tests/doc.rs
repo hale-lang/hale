@@ -173,6 +173,12 @@ fn stdlib_lookup_cuts_the_page_to_a_module_an_entry_or_a_word() {
     let items: Vec<serde_json::Value> = serde_json::from_str(&js).expect("json");
     assert_eq!(items.first().and_then(|i| i["name"].as_str()), Some("std::str::split"), "{js}");
     assert!(items.len() < 100, "a search, not the whole page: {} items", items.len());
+    // --query takes its value literally: a word spelled like an option is a
+    // word nothing matches, never the option
+    let out = Command::new(env!("CARGO_BIN_EXE_hale")).args(["doc", "--stdlib", "--query", "--json"]).current_dir(&dir).output().expect("run doc");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("no entry of the standard library matches `--json`"), "the option-shaped value is a word, not the flag: {err}");
+    assert!(out.stdout.is_empty(), "nothing rendered as JSON");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
