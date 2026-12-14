@@ -50,6 +50,24 @@ fn public(bound: u32) -> PathBuf {
         .clone()
 }
 
+/// GH #2428 / #2430: the Public program over `mcp::Rpc` with `origins`
+/// listing one browser origin and a 2 KiB body cap, built once per process.
+fn public_guarded() -> PathBuf {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let src = source(16).replace(
+                "mcp::Rpc { bind: std::env::var(\"BIND\"),",
+                "mcp::Rpc { bind: std::env::var(\"BIND\"), origins: \"http://ok.example\", max_request_bytes: 2048,",
+            );
+            assert_ne!(src, source(16), "the guards were written");
+            let bin = harness::unique_bin("api_mcp_public_guarded");
+            build_opts::build_source(&src, &bin, &build_opts::options()).expect("build the guarded Public program over mcp::Rpc");
+            bin
+        })
+        .clone()
+}
+
 /// A JSON string's content: `text` with `\` and `"` escaped.
 fn esc(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
@@ -361,4 +379,56 @@ fn a_listener_that_cannot_bind_fails_the_boot() {
     let done = server.wait(Duration::from_secs(30));
     assert_eq!(done.status.code(), Some(2), "the boot fails: {:?}\n{}\n{}", done.status, done.stdout, done.stderr);
     assert!(done.stderr.contains("api: mcp::Rpc could not listen on 127.0.0.1:"), "the diagnostic:\n{}", done.stderr);
+}
+
+/// GH #2428: a browser's `Origin` is validated before the bearer is read
+/// (MCP Streamable HTTP, Transports § Security Warning): one `origins` does
+/// not list is 403 with the `forbidden` error object, one it lists and
+/// none at all are served. GH #2430: `max_request_bytes` caps a body as
+/// `http::Rest`'s does.
+#[test]
+fn an_origin_the_transport_does_not_allow_is_refused_before_the_bearer() {
+    let server = Server::start(&public_guarded(), &[]);
+    server.ready();
+    let rec = recording("result");
+    let token = "t-alice";
+    let call = |id: u32, extra: Vec<(String, String)>| {
+        let mut headers = vec![
+            h("Content-Type", "application/json"),
+            h("Accept", "application/json, text/event-stream"),
+            bearer(token),
+            h("Hale-Surface-Digest", DIGEST),
+        ];
+        headers.extend(extra);
+        request(server.port, "POST", "/mcp", &headers, Some(&tools_call(&rec, id)))
+    };
+    // an Origin that is not listed: 403, the forbidden error object, no result
+    let got = call(1, vec![h("Origin", "http://evil.example")]);
+    assert_eq!(got.status, 403, "{}", got.body);
+    assert!(got.body.contains("\"code\":-32009") && got.body.contains("\"message\":\"forbidden\""), "{}", got.body);
+    assert!(!got.body.contains("\"result\""), "{}", got.body);
+    // the same with no bearer at all is still the Origin refusal, not 401:
+    // the Origin is judged first
+    let mut no_bearer = vec![h("Content-Type", "application/json"), h("Origin", "http://evil.example")];
+    no_bearer.push(h("Accept", "application/json"));
+    let got = request(server.port, "POST", "/mcp", &no_bearer, Some(&tools_call(&rec, 2)));
+    assert_eq!(got.status, 403, "{}", got.body);
+    // the listed Origin, and no Origin: served
+    let got = call(3, vec![h("Origin", "http://ok.example")]);
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(got.body.contains("\"id\":3,\"result\""), "{}", got.body);
+    let got = call(4, vec![]);
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(got.body.contains("\"id\":4,\"result\""), "{}", got.body);
+    // GH #2430: a body over the cap is refused before it is read
+    let big = format!("{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\",\"params\":{{\"pad\":\"{}\"}}}}", "x".repeat(4096));
+    let got = request(
+        server.port,
+        "POST",
+        "/mcp",
+        &[h("Content-Type", "application/json"), bearer(token)],
+        Some(&big),
+    );
+    assert_eq!(got.status, 413, "{}", got.body);
+    assert!(server.finish().status.success());
 }

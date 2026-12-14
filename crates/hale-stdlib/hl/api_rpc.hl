@@ -3775,6 +3775,7 @@ fn __api_mcp_code(kind: String, reason: String) -> Int {
     if kind == "full" { return -32006; }
     if kind == "shutting_down" { return -32007; }
     if kind == "unavailable" { return -32008; }
+    if kind == "forbidden" { return -32009; }
     return -32603;
 }
 
@@ -3909,6 +3910,16 @@ locus __StdApiMcpRpc {
         bind: String;
         principals: std::api::BearerSource;
         roles: std::api::RoleSource = __StdApiNoRoles { };
+        /// GH #2428: the origins a browser client may send (MCP Streamable
+        /// HTTP, Transports § Security Warning: a server validates `Origin`
+        /// against DNS rebinding), in `cors`'s grammar: comma-separated,
+        /// each matched whole, `*` for any. A request whose `Origin` is
+        /// present and not listed is refused 403 before its bearer is read;
+        /// one with no `Origin` (a non-browser client) is not asked.
+        origins: String = "";
+        /// GH #2430: the body cap the listener's connections hold, as
+        /// `http::Rest`'s (default 1 MiB, at most 1 GiB).
+        max_request_bytes: Int = 1048576;
         tid: Int = 0;
         closed: Int = 0;
         stops: Int = 0;
@@ -3936,7 +3947,13 @@ locus __StdApiMcpRpc {
                     body: o.body,
                 };
             }
-            __ApiHttpOutT <- __StdApiHttpOut { key: self.tid, kind: 3, status: 0, body: "" };
+            // the answer carries the body cap the listener's connections hold
+            __ApiHttpOutT <- __StdApiHttpOut {
+                key: self.tid,
+                kind: 3,
+                status: __api_rest_cap(self.max_request_bytes),
+                body: "",
+            };
         }
     }
     fn note(corr: Int, kind: Int, id: String, version: String) {
@@ -3980,6 +3997,19 @@ locus __StdApiMcpRpc {
                 correlation: correlation,
                 peer: nobody,
                 reason: "invalid request: not an HTTP request",
+            };
+        }
+        // GH #2428: a browser's `Origin` is judged first, before the bearer
+        // is so much as read; a request without one is a non-browser client
+        let origin = std::http::header(req, "Origin");
+        if len(origin) > 0 && !__api_cors_allows(self.origins, origin) {
+            self.note(correlation, 7, "null", "");
+            return std::api::Request {
+                kind: 2,
+                bytes: raw,
+                correlation: correlation,
+                peer: nobody,
+                reason: "forbidden: the request's Origin is not one this transport allows",
             };
         }
         let auth = std::http::header(req, "Authorization");
@@ -4181,6 +4211,15 @@ locus __StdApiMcpRpc {
                 if k == "unauthenticated" { status = 401; }
                 if p.kind == 6 {
                     status = 405;
+                } else if p.kind == 7 {
+                    // GH #2428: an Origin the transport does not allow
+                    status = 403;
+                    body = __api_mcp_error(
+                        p.id,
+                            -32009,
+                        "forbidden",
+                        "{\"kind\":\"forbidden\",\"reason\":\"the request's Origin is not one this transport allows\"}",
+                    );
                 } else {
                     body = __api_mcp_error(
                         p.id,

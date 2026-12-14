@@ -1190,7 +1190,8 @@ Context Protocol server over the Streamable HTTP transport's plain-JSON
 form: a JSON-RPC 2.0 message in the body of `POST /mcp`, its answer in the
 response, one request to a connection. It is written at a serve site, or
 held as a param and named, with the fields `bind` (`host:port`),
-`principals` (the bearer source, required) and `roles` (the role source):
+`principals` (the bearer source, required), `roles` (the role source),
+`origins` and `max_request_bytes`:
 
 ```hale,fragment
 public: api::Exposure = api::serve(Public, mcp::Rpc { bind: "127.0.0.1:8090", principals: self.bearer, roles: self.public_roles }, as: "public", receivers: { Orders: self.orders }, bound: 64, on_full: refuse);
@@ -1224,6 +1225,18 @@ and the encoding.
   `Hale-Surface-Digest` or `params._meta["hale/digest"]`. The tool is
   found, not decoded: the member is the row whose tool name it is, and a
   name no row has is `malformed`, `unknown_member`.
+- **`Origin` is validated** (GH #2428; MCP Streamable HTTP, Transports
+  § Security Warning). `origins: String` lists the origins a browser
+  client may send, in `cors`'s grammar (comma-separated, each matched
+  whole, `*` for any; `""`, the default, lists none). A request whose
+  `Origin` is present and not listed is refused `403` with the error
+  object `-32009`, `"forbidden"`, before its bearer is read; a request
+  with no `Origin` (a non-browser client) is not asked. The transport
+  answers no CORS headers: a browser page is not a client of it.
+- **`max_request_bytes`** (GH #2430) is the body cap the listener's
+  connections hold, with § The REST transport's semantics (default 1 MiB,
+  at most 1 GiB): a declared body over it is refused `413` before a byte
+  of it is read.
 - **The session methods are the transport's.** `initialize` answers the
   client's `protocolVersion` (the current one, `2025-06-18`, when it
   names none), the capability `tools` and `serverInfo` as the surface's
