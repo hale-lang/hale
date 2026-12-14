@@ -29,6 +29,30 @@ fn error_msgs(src: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_far_guess_lists_the_names_it_shares_a_word_with() {
+    // GH #2420: `splitlines` is no edit-distance neighbour of anything,
+    // so the old message named nothing; the names it is made of are
+    // what the reader wants.
+    let m = msgs(
+        r#"
+        fn main() {
+            let parts = std::str::splitlines("a b");
+            println(parts);
+        }
+    "#,
+    );
+    assert!(
+        m.iter().any(|s| s.contains("unknown stdlib function `std::str::splitlines`")
+            && s.contains("`std::str` has")
+            && s.contains("`split`")
+            && s.contains("`lines`")
+            && !s.contains("did you mean")),
+        "got: {:?}",
+        m
+    );
+}
+
+#[test]
 fn typo_in_tabled_namespace_is_caught_with_suggestion() {
     let m = msgs(
         r#"

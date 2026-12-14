@@ -32,6 +32,26 @@ fn arg_type_mismatch_is_caught() {
 }
 
 #[test]
+fn a_string_for_a_byte_view_names_bytes_view() {
+    // GH #2420: the mismatch a model hits first when scanning bytes
+    let m = msgs(
+        r#"
+        fn main() {
+            let b = std::str::byte_at("abc", 0);
+            println(b);
+        }
+    "#,
+    );
+    assert!(
+        m.iter().any(|s| s.contains("std::str::byte_at")
+            && s.contains("got `String`")
+            && s.contains("`std::str::bytes_view(s)` makes a String's byte view")),
+        "got: {:?}",
+        m
+    );
+}
+
+#[test]
 fn arity_mismatch_is_caught() {
     let m = msgs(
         r#"

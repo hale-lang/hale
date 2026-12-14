@@ -2725,6 +2725,26 @@ pub fn suggest(surface: &NsSurface, name: &str) -> Option<&'static str> {
     }
 }
 
+/// GH #2420: up to three public fns of `surface` that share a word with
+/// `name` — one contains the other (at least three characters) — nearest
+/// first. For a guess no row is within edit distance of, these are what
+/// the reader meant to find; an unrelated name is never offered.
+pub fn related(surface: &NsSurface, name: &str) -> Vec<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    let mut found: Vec<(&'static str, usize)> = surface
+        .public()
+        .filter(|e| !e.name.starts_with("__"))
+        .filter(|e| {
+            let c = e.name.to_ascii_lowercase();
+            (c.len() >= 3 && lower.contains(&c)) || (lower.len() >= 3 && c.contains(&lower))
+        })
+        .map(|e| (e.name, edit_distance(name, e.name)))
+        .collect();
+    found.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(b.0)));
+    found.dedup_by(|a, b| a.0 == b.0);
+    found.into_iter().take(3).map(|(n, _)| n).collect()
+}
+
 /// GH #241: generic nearest-name suggestion for user-scope
 /// diagnostics (unknown field/method/type names), same threshold
 /// policy as the stdlib `suggest` above: distance ≤ 2 on names of
@@ -2906,7 +2926,7 @@ pub fn receiver_namespace(recv: &Ty) -> Option<&'static str> {
 }
 
 /// The merged name of `std::str::ByteView` (GH #720).
-fn byte_view_name() -> Option<&'static str> {
+pub fn byte_view_name() -> Option<&'static str> {
     hale_stdlib::PATH_RENAMES.iter().find(|(p, _)| *p == ["std", "str", "ByteView"]).map(|(_, m)| *m)
 }
 
@@ -2979,7 +2999,21 @@ pub fn unknown_fn_error(segs: &[&str]) -> Option<String> {
     let ns_path = format!("std::{}", surface.ns.join("::"));
     let hint = match suggest(surface, name) {
         Some(s) => format!(" — did you mean `{}::{}`?", ns_path, s),
-        None => String::new(),
+        None => {
+            // GH #2420: no near miss, but names that share a word with the
+            // guess are the ones a reader wants listed (`splitlines` →
+            // `split`, `lines`), never a far edit-distance guess.
+            let rel = related(surface, name);
+            if rel.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " — `{}` has {}",
+                    ns_path,
+                    rel.iter().map(|r| format!("`{r}`")).collect::<Vec<_>>().join(", ")
+                )
+            }
+        }
     };
     Some(format!(
         "unknown stdlib function `{}::{}`{}",

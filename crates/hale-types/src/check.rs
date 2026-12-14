@@ -409,6 +409,23 @@ fn narrowing_hint(want: &Ty, got: &Ty) -> String {
     if narrow(want) || narrow(got) {
         wide_conversion_hint(want, got)
     } else {
+        byte_view_hint(want, got)
+    }
+}
+
+/// GH #2420: the one-call fix a String-for-`ByteView` mismatch names. A
+/// `std::str::ByteView` is a String's byte view, made by
+/// `std::str::bytes_view(s)`; a program handing the String itself to a
+/// fn that reads bytes was told only the types.
+fn byte_view_hint(want: &Ty, got: &Ty) -> String {
+    let is_view = matches!(want, Ty::Named(n)
+        if Some(n.as_str()) == crate::stdlib_surface::byte_view_name() || n == "std::str::ByteView");
+    // a String only: `bytes_view` takes a String, so for a StringView the
+    // hint would name a call that fails in turn (review on #2424)
+    let is_text = matches!(got, Ty::Prim(PrimType::String));
+    if is_view && is_text {
+        " — `std::str::bytes_view(s)` makes a String's byte view".to_string()
+    } else {
         String::new()
     }
 }
@@ -25924,11 +25941,12 @@ impl<'a> Checker<'a> {
                                                 format!(
                                                     "`{}` argument {}: \
                                                      expected `{}`, \
-                                                     got `{}`",
+                                                     got `{}`{}",
                                                     segs.join("::"),
                                                     i + 1,
                                                     want.display(),
-                                                    got.display()
+                                                    got.display(),
+                                                    narrowing_hint(want, &got)
                                                 ),
                                             ));
                                         }
@@ -26017,11 +26035,12 @@ impl<'a> Checker<'a> {
                                             a.span(),
                                             format!(
                                                 "`{}` argument {}: expected \
-                                                 `{}`, got `{}`",
+                                                 `{}`, got `{}`{}",
                                                 segs.join("::"),
                                                 i + 1,
                                                 want.to_ty().display(),
-                                                got.display()
+                                                got.display(),
+                                                narrowing_hint(&want.to_ty(), &got)
                                             ),
                                         ));
                                     }
