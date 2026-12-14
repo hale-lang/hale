@@ -3901,6 +3901,15 @@ fn __api_mcp_tools(doc: String) -> String {
                     }
                     o = std::json::object_next(o, schemas);
                 }
+                // a reference back to the request's own type, from itself
+                // (a recursive record) or from a type it reaches, is the
+                // schema's root: `#`, which resolves whether or not any
+                // other type is listed
+                input = std::str::replace(
+                    input,
+                    "\"$ref\":\"#/schemas/" + rname + "\"",
+                    "\"$ref\":\"#\"",
+                );
                 if len(defs) > 0 {
                     // the reference token whole: a wire name spelled like
                     // one, and its `required` entry, are left as declared
