@@ -130,6 +130,58 @@ fn stdlib_mode_renders_public_surface() {
     assert!(md.contains("`fn render() -> String`"), "method member missing");
 }
 
+/// GH #2417: the standard library cut to one module, one entry, or the
+/// entries a word matches, instead of the whole page.
+#[test]
+fn stdlib_lookup_cuts_the_page_to_a_module_an_entry_or_a_word() {
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hale")).args(args).output().expect("run doc");
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+    };
+    // one module: its entries and no other namespace
+    let (ok, md, _) = run(&["doc", "std::metrics"]);
+    assert!(ok && md.contains("### std::metrics::Registry") && !md.contains("## std::str"), "{}", &md[..md.len().min(400)]);
+    // one entry: that heading alone
+    let (ok, md, _) = run(&["doc", "std::str::parse_int"]);
+    assert!(ok && md.contains("### std::str::parse_int") && !md.contains("### std::metrics::Registry"), "{}", &md[..md.len().min(400)]);
+    assert_eq!(md.matches("\n### ").count(), 1, "one entry only: {}", &md[..md.len().min(400)]);
+    // a word, as JSON: every item names it
+    let (ok, js, _) = run(&["doc", "--stdlib", "parse_int", "--json"]);
+    assert!(ok, "json lookup failed");
+    let items: Vec<serde_json::Value> = serde_json::from_str(&js).expect("json");
+    assert!(!items.is_empty() && items.iter().all(|i| i["name"].as_str().unwrap_or("").contains("parse_int")), "{js}");
+    // nothing matching: exit 1, the nearest leaves named
+    let (ok, _, err) = run(&["doc", "std::str::splitlines_everything"]);
+    assert!(!ok && err.contains("no entry of the standard library matches"), "{err}");
+    // the exact leaf match comes first, in both forms, and a file named like
+    // the word in the working directory does not turn the search off
+    let dir = std::env::temp_dir().join(format!("hale_doc_test_{}_split", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hale")).args(args).current_dir(&dir).output().expect("run doc");
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string())
+    };
+    // the bare word, in a directory holding nothing by that name
+    let (ok, md) = from(&["doc", "split"]);
+    let first = md.find("\n### ").map(|i| &md[i..]).unwrap_or("");
+    assert!(ok && first.starts_with("\n### std::str::split\n"), "bare word, exact match first: {}", &md[..md.len().min(300)]);
+    // with a file named like the word present, --stdlib still searches
+    // (and the bare word documents the file, as a path should)
+    std::fs::write(dir.join("split"), "").unwrap();
+    let (ok, js) = from(&["doc", "--stdlib", "split", "--json"]);
+    assert!(ok, "search with a file named split present");
+    let items: Vec<serde_json::Value> = serde_json::from_str(&js).expect("json");
+    assert_eq!(items.first().and_then(|i| i["name"].as_str()), Some("std::str::split"), "{js}");
+    assert!(items.len() < 100, "a search, not the whole page: {} items", items.len());
+    // --query takes its value literally: a word spelled like an option is a
+    // word nothing matches, never the option
+    let out = Command::new(env!("CARGO_BIN_EXE_hale")).args(["doc", "--stdlib", "--query", "--json"]).current_dir(&dir).output().expect("run doc");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("no entry of the standard library matches `--json`"), "the option-shaped value is a word, not the flag: {err}");
+    assert!(out.stdout.is_empty(), "nothing rendered as JSON");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// GH #1076: `hale doc` parses and does not check, so the unit
 /// dialect's declarations document before the checker accepts them,
 /// each rendered as written.

@@ -214,6 +214,7 @@ fn tool_list() -> Vec<Value> {
                 "properties": {
                     "path": { "type": "string" },
                     "stdlib": { "type": "boolean" },
+                    "query": { "type": "string", "description": "with stdlib: one module (std::str), one entry (std::str::split) or a word to search for, instead of the whole reference" },
                     "json": { "type": "boolean" }
                 }
             }
@@ -411,6 +412,17 @@ fn dispatch(name: &str, args: &Value) -> Result<(String, bool), String> {
             let mut cli = vec!["doc".into()];
             if arg_bool(args, "stdlib") {
                 cli.push("--stdlib".into());
+                // GH #2417: the cut; `path` stands in for it when a client
+                // sends the word there
+                if let Some(q) = arg_str(args, "query").or_else(|| arg_str(args, "path")) {
+                    // a word, never an option: the value rides behind
+                    // --query, which takes it literally (review on #2425)
+                    if q.starts_with('-') {
+                        return Err("hale_doc: query is a module, an entry or a word of the standard library, not an option".to_string());
+                    }
+                    cli.push("--query".into());
+                    cli.push(q.to_string());
+                }
             } else if let Some(p) = arg_str(args, "path") {
                 cli.push(resolve_path(p)?.display().to_string());
             }

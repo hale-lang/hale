@@ -1,10 +1,10 @@
 use hale_lsp as lsp;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::env;
 use std::fs;
-/// `hale doc [file | dir] [--json] [-o <path>]` — the API-reference
+/// `hale doc [file | dir | std::<path> | --stdlib [<query>] | --query <q>] [--json] [-o <path>]` — the API-reference
 /// generator (spec/testing.md). Zero config: the convention is
 /// `///` doc comments on the lines directly above a declaration
 /// (decorator lines like `@hot` may sit between); the generator
@@ -19,6 +19,9 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
     let mut stdlib = false;
     let mut out_path: Option<PathBuf> = None;
     let mut target: Option<PathBuf> = None;
+    // GH #2417: one module, one entry or a word of the standard library,
+    // instead of the whole page
+    let mut query: Option<String> = None;
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -30,6 +33,20 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
                 stdlib = true;
                 i += 1;
             }
+            // GH #2417: the query as an option that takes its value
+            // literally, so a tool forwarding a word can never select a
+            // flag with it (review on #2425)
+            "--query" => match rest.get(i + 1) {
+                Some(v) => {
+                    stdlib = true;
+                    query = Some(v.clone());
+                    i += 2;
+                }
+                None => {
+                    eprintln!("hale doc: --query requires a module, an entry or a word");
+                    return ExitCode::from(2);
+                }
+            },
             "-o" | "--out" => match rest.get(i + 1) {
                 Some(v) => {
                     out_path = Some(PathBuf::from(v));
@@ -44,6 +61,24 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
                 eprintln!("hale doc: unknown flag {}", other);
                 return ExitCode::from(2);
             }
+            other if other.starts_with("std::") => {
+                stdlib = true;
+                query = Some(other.to_string());
+                i += 1;
+            }
+            // after --stdlib the positional is the query, whatever the
+            // filesystem holds under that name (review on #2425)
+            other if stdlib && query.is_none() => {
+                query = Some(other.to_string());
+                i += 1;
+            }
+            // a bare word that names no file or directory is a word of the
+            // standard library (`hale doc split`)
+            other if !Path::new(other).exists() && !other.contains('/') && !other.ends_with(".hl") => {
+                stdlib = true;
+                query = Some(other.to_string());
+                i += 1;
+            }
             other => {
                 target = Some(PathBuf::from(other));
                 i += 1;
@@ -51,7 +86,7 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
         }
     }
     if stdlib {
-        return run_doc_stdlib(json, out_path);
+        return run_doc_stdlib(json, out_path, query.as_deref());
     }
     let target = target
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -164,14 +199,15 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `hale doc --stdlib` — the `std::` API reference. Merges three
+/// `hale doc --stdlib [<query>]` / `hale doc std::<path>` — the `std::` API reference (GH #2417:
+/// cut to one module, one entry or the entries a word matches). Merges three
 /// sources of truth: the rename table (public `std::` path per
 /// mangled decl), the bundled stdlib source (decl shapes + `///`
 /// doc comments — public method surface of each locus), and the
 /// typecheck signature table (the C-primitive-backed free fns that
 /// have no .hl decl). Grouped by namespace; Markdown or JSON like
 /// the seed mode.
-pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>) -> ExitCode {
+pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>, query: Option<&str>) -> ExitCode {
     use hale_syntax::ast::{LocusMember, TopDecl};
     let src = hale_codegen::stdlib_doc_source();
     let program = match hale_syntax::parse_source(src) {
@@ -410,10 +446,98 @@ pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>) -> ExitCode 
         }
     }
 
+    // GH #2417: the cut. A namespace keeps its group; a full path keeps
+    // its entry; anything else is a word, matched case-insensitively
+    // against each entry's leaf name, then its path, then its doc, in
+    // that order of closeness. Nothing matching is exit 1 with the
+    // nearest leaf names, so a guess costs one round, not a search.
+    let mut title = String::from("# API — std\n");
+    let mut ranked: Option<Vec<(String, Vec<DocEntry>)>> = None;
+    if let Some(q) = query {
+        let ql = q.to_ascii_lowercase();
+        let leaf_of = |name: &str| name.rsplit("::").next().unwrap_or(name).to_ascii_lowercase();
+        if let Some(entries) = groups.get(q) {
+            let kept = entries.clone();
+            groups = BTreeMap::new();
+            groups.insert(q.to_string(), kept);
+        } else if groups.values().flatten().any(|e| e.name == q) {
+            let mut kept: BTreeMap<String, Vec<DocEntry>> = BTreeMap::new();
+            for (ns, entries) in &groups {
+                for e in entries {
+                    if e.name == q {
+                        kept.entry(ns.clone()).or_default().push(e.clone());
+                    }
+                }
+            }
+            groups = kept;
+        } else {
+            let rank = |e: &DocEntry| -> Option<u8> {
+                let leaf = leaf_of(&e.name);
+                if leaf == ql {
+                    Some(0)
+                } else if leaf.starts_with(&ql) {
+                    Some(1)
+                } else if e.name.to_ascii_lowercase().contains(&ql) {
+                    Some(2)
+                } else if e.doc.to_ascii_lowercase().contains(&ql)
+                    || e.members.iter().any(|m| {
+                        m.signature.to_ascii_lowercase().contains(&ql)
+                            || m.doc.to_ascii_lowercase().contains(&ql)
+                    })
+                {
+                    Some(3)
+                } else {
+                    None
+                }
+            };
+            let mut hits: Vec<(u8, String, DocEntry)> = Vec::new();
+            for (ns, entries) in &groups {
+                for e in entries {
+                    if let Some(r) = rank(e) {
+                        hits.push((r, ns.clone(), e.clone()));
+                    }
+                }
+            }
+            if hits.is_empty() {
+                let mut near: Vec<String> = groups
+                    .values()
+                    .flatten()
+                    .map(|e| e.name.clone())
+                    .filter(|n| {
+                        let l = leaf_of(n);
+                        (l.len() >= 3 && ql.contains(&l)) || (ql.len() >= 3 && l.contains(&ql))
+                    })
+                    .collect();
+                near.sort();
+                near.dedup();
+                near.truncate(5);
+                eprintln!(
+                    "hale doc: no entry of the standard library matches `{}`{}",
+                    q,
+                    if near.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; near it: {}", near.join(", "))
+                    }
+                );
+                return ExitCode::from(1);
+            }
+            hits.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.name.cmp(&b.2.name)));
+            // the ranking survives rendering: one section per hit, in
+            // rank order, instead of the namespace map's order (review on
+            // #2425)
+            ranked = Some(hits.into_iter().map(|(_, ns, e)| (ns, vec![e])).collect());
+        }
+        title = format!("# API — std: `{}`\n", q);
+    }
+    let ordered: Vec<(String, Vec<DocEntry>)> = match ranked {
+        Some(r) => r,
+        None => groups.into_iter().collect(),
+    };
     // Render.
-    let mut md = String::from("# API — std\n");
+    let mut md = title;
     let mut json_items: Vec<serde_json::Value> = Vec::new();
-    for (ns, entries) in &groups {
+    for (ns, entries) in &ordered {
         md.push_str(&format!("\n## {}\n", ns));
         for e in entries {
             md.push_str(&format!(
@@ -471,11 +595,13 @@ pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>) -> ExitCode 
     ExitCode::SUCCESS
 }
 
+#[derive(Clone)]
 pub(crate) struct DocMember {
     pub(crate) signature: String,
     pub(crate) doc: String,
 }
 
+#[derive(Clone)]
 pub(crate) struct DocEntry {
     pub(crate) kind: &'static str,
     pub(crate) name: String,
