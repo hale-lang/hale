@@ -1232,20 +1232,25 @@ and the encoding.
   § Security Warning). `origins: String` lists the origins a browser
   client may send, in `cors`'s grammar (comma-separated, each matched
   whole, `*` for any; `""`, the default, lists none). A request whose
-  `Origin` is present and not listed is refused `403` with the error
-  object `-32009`, `"forbidden"`, before its bearer is read; a request
-  with no `Origin` (a non-browser client) is not asked. The transport
+  `Origin` is present and not listed (its value trimmed of HTTP field
+  whitespace; an empty value is present and not listed) is refused `403`
+  with the error object `-32009`, `"forbidden"`, carrying the message's
+  `id`, before its bearer is read; a request with no `Origin` header at
+  all (a non-browser client) is not asked. The transport
   answers no CORS headers: a browser page is not a client of it.
 - **`max_request_bytes`** (GH #2430) is the body cap the listener's
   connections hold, with § The REST transport's semantics (default 1 MiB,
   at most 1 GiB): a declared body over it is refused `413` before a byte
   of it is read.
 - **The session methods are the transport's.** `initialize` answers the
-  client's `protocolVersion` when it is one the transport speaks
-  (`2025-06-18`, `2025-03-26`, `2024-11-05`), else the newest of them (GH
-  #2432; Lifecycle § Version negotiation); every later message's
-  `MCP-Protocol-Version` header naming any other version is refused `400`
-  with the `-32600` error object, and no header is taken as `2025-03-26`
+  client's `protocolVersion` when it is the one version the transport
+  speaks, `2025-06-18`, else that version, so a client falls back or
+  disconnects (GH #2432; Lifecycle § Version negotiation; the earlier
+  revisions are not advertised: `2025-03-26` requires a receiver to take
+  a batch and `2024-11-05` an SSE endpoint, neither of which this listener
+  serves); every later message's `MCP-Protocol-Version` header, a
+  notification's included, naming any other version is refused `400` with
+  the `-32600` error object, and a message with no such header is served
   (Transports § Protocol Version Header). `initialize` answers the capability `tools` and `serverInfo` as the surface's
   name and digest; `ping` answers `{}`; a notification (a message with no
   `id`) is answered `202` with no body; any other method is `-32601`. All
@@ -1264,7 +1269,7 @@ and the encoding.
   unknown method `-32601`, and an unknown tool or a payload that does not
   decode `-32602`), `digest_mismatch` `-32003`, `unauthenticated` `-32004`,
   `unauthorized` `-32005`, `full` `-32006`, `shutting_down` `-32007`,
-  `unavailable` `-32008`; the server error is `-32603`, `"server_error"`,
+  `unavailable` `-32008`, `forbidden` `-32009` (GH #2428); the server error is `-32603`, `"server_error"`,
   `D` = `{"kind": "server"}`. The answer carries the request's `id`
   verbatim (`null` when the message had none that could be read) and is
   HTTP `200`, except `unauthenticated`, which is `401` as MCP's

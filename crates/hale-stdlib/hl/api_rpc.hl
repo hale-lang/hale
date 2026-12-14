@@ -3781,7 +3781,7 @@ fn __api_mcp_code(kind: String, reason: String) -> Int {
 
 /// The outcome encoding the MCP transport states in a description.
 fn __api_mcp_outcomes() -> String {
-    return "{\"transport\":\"mcp\",\"result\":{\"field\":\"result\",\"body\":\"response\"},\"handler_error\":{\"field\":\"error\",\"code\":-32001,\"data\":\"error\"},\"refusal\":{\"field\":\"error\",\"data\":\"refusal\",\"code\":{\"malformed\":-32602,\"digest_mismatch\":-32003,\"unauthenticated\":-32004,\"unauthorized\":-32005,\"full\":-32006,\"shutting_down\":-32007,\"unavailable\":-32008}},\"server_error\":{\"field\":\"error\",\"code\":-32603,\"data\":\"refusal\"},\"transport_failure\":\"the transport's own: the connection ends without a response\"}";
+    return "{\"transport\":\"mcp\",\"result\":{\"field\":\"result\",\"body\":\"response\"},\"handler_error\":{\"field\":\"error\",\"code\":-32001,\"data\":\"error\"},\"refusal\":{\"field\":\"error\",\"data\":\"refusal\",\"code\":{\"malformed\":-32602,\"digest_mismatch\":-32003,\"unauthenticated\":-32004,\"unauthorized\":-32005,\"full\":-32006,\"shutting_down\":-32007,\"unavailable\":-32008,\"forbidden\":-32009}},\"server_error\":{\"field\":\"error\",\"code\":-32603,\"data\":\"refusal\"},\"transport_failure\":\"the transport's own: the connection ends without a response\"}";
 }
 
 /// A JSON-RPC error answer.
@@ -3812,12 +3812,26 @@ fn __api_mcp_type_name(raw: String) -> String {
     return "nothing";
 }
 
-/// GH #2432: the MCP protocol versions this transport speaks, newest
-/// first. `initialize` answers the client's proposal when it is one of
-/// them, else the newest; a request's `MCP-Protocol-Version` header naming
-/// any other is refused 400.
+/// GH #2432: the one MCP protocol version this transport speaks. Earlier
+/// revisions are not advertised: 2025-03-26 requires a receiver to take a
+/// batch, and 2024-11-05's HTTP transport an SSE endpoint, neither of which
+/// this listener serves. `initialize` answers the proposal when it is this
+/// version, else this version, so a client falls back or disconnects; a
+/// message's `MCP-Protocol-Version` header naming any other is refused
+/// 400, and a message with no such header is served (the specification's
+/// compatibility rule).
 fn __api_mcp_version_ok(v: String) -> Bool {
-    return v == "2025-06-18" || v == "2025-03-26" || v == "2024-11-05";
+    return v == "2025-06-18";
+}
+
+/// Whether a header is present in a request's CRLF-joined header block,
+/// whatever its value: `std::http::header` answers "" for an absent and
+/// an empty field alike, and a present field is judged, an absent one is
+/// not. `name` is lower case.
+fn __api_mcp_header_present(headers: String, name: String) -> Bool {
+    let block = std::str::lower(headers);
+    return std::str::starts_with(block, name + ":")
+        || std::str::index_of(block, "\r\n" + name + ":") >= 0;
 }
 
 /// One identifier of a member in a tool name: itself, unless it holds `__`
@@ -4014,9 +4028,17 @@ locus __StdApiMcpRpc {
         }
         // GH #2428: a browser's `Origin` is judged first, before the bearer
         // is so much as read; a request without one is a non-browser client
-        let origin = std::http::header(req, "Origin");
-        if len(origin) > 0 && !__api_cors_allows(self.origins, origin) {
-            self.note(correlation, 7, "null", "");
+        // (its presence is tracked apart from its value: HTTP field
+        // whitespace is trimmed, and an empty value is present and not
+        // listed). The message's id, when the body has one, goes into the
+        // error object so the client can correlate the refusal.
+        let origin = std::str::trim(std::http::header(req, "Origin"));
+        if __api_mcp_header_present(req.headers, "origin")
+            && (len(origin) == 0 || !__api_cors_allows(self.origins, origin))
+        {
+            let mut early_id = std::json::find_field_raw(req.body, "id");
+            if len(early_id) == 0 { early_id = "null"; }
+            self.note(correlation, 7, early_id, "");
             return std::api::Request {
                 kind: 2,
                 bytes: raw,
@@ -4077,6 +4099,27 @@ locus __StdApiMcpRpc {
         if !has_id { id = "null"; }
         let method = std::json::find_string_field(body, "method");
         let pm = std::json::find_field_raw(body, "params");
+        // GH #2432: after initialization a client names the negotiated
+        // version in `MCP-Protocol-Version` on every message, a
+        // notification included; a present header (its field whitespace
+        // trimmed) naming one this transport does not speak is refused
+        // 400, and a message with no such header is served
+        let pv = std::str::trim(std::http::header(req, "MCP-Protocol-Version"));
+        if method != "initialize"
+            && __api_mcp_header_present(req.headers, "mcp-protocol-version")
+            && !__api_mcp_version_ok(pv)
+        {
+            self.note(correlation, 8, id, "");
+            return std::api::Request {
+                kind: 2,
+                bytes: raw,
+                correlation: correlation,
+                credential: token,
+                peer: nobody,
+                reason: "invalid request: MCP-Protocol-Version " + pv
+                    + " is not one this server speaks",
+            };
+        }
         if len(method) == 0 && has_id {
             self.note(correlation, 0, id, "");
             return std::api::Request {
@@ -4099,22 +4142,6 @@ locus __StdApiMcpRpc {
                 credential: token,
                 peer: nobody,
                 reason: "",
-            };
-        }
-        // GH #2432: after initialization a client names the negotiated
-        // version in `MCP-Protocol-Version`; one this transport does not
-        // speak is refused 400, and no header is taken as 2025-03-26
-        let pv = std::http::header(req, "MCP-Protocol-Version");
-        if method != "initialize" && len(pv) > 0 && !__api_mcp_version_ok(pv) {
-            self.note(correlation, 8, id, "");
-            return std::api::Request {
-                kind: 2,
-                bytes: raw,
-                correlation: correlation,
-                credential: token,
-                peer: nobody,
-                reason: "invalid request: MCP-Protocol-Version " + pv
-                    + " is not one this server speaks",
             };
         }
         if method == "initialize" {
