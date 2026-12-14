@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#167f2fcd
+== crates/hale-stdlib/hl/api_rpc.hl#bd4a8f34
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -1635,17 +1635,6 @@ row	D@literal1	D	main	default
 row	D@literal1.a	A	main	default
 row	D@literal1.ab	A__b	main	default
 row	D@literal1.t	Tok	main	default
-shared	D@literal1.__rpc_h_1	__StdApiHttpListener #80abdd5b
-shared	dynamic	sites in the seed #042a0a8b
-
-== crates/hale-codegen/tests/api_mcp.rs#b8eb26fe
-root	D
-domain	pool:__api_http	async_io
-hole	D@literal1.__rpc_h_1.conns.handler.fallback	reuse `self.held`
-hole	D@literal1.__rpc_h_1.conns.handler.mounts	reuse `self.held_mounts`
-row	D@literal1	D	main	default
-row	D@literal1.n	Nester	main	default
-row	D@literal1.t	Tokens	main	default
 shared	D@literal1.__rpc_h_1	__StdApiHttpListener #80abdd5b
 shared	dynamic	sites in the seed #042a0a8b
 

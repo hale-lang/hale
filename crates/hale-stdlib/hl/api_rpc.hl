@@ -3827,22 +3827,25 @@ fn __api_mcp_tool(member: String) -> String {
 }
 
 /// GH #2429: the names of the schemas a schema reaches through
-/// `#/schemas/<name>` references, transitively, as `,A,B,` (each name
+/// `"$ref":"#/schemas/<name>"` references, transitively, as `,A,B,` (each name
 /// between commas, so a whole-name test is a substring test). `root` is the
 /// request's own name, walked but not listed.
 fn __api_mcp_reached(input: String, root: String, schemas: String) -> String {
     let mut reached = ",";
     let mut frontier = input;
-    let mut rounds = 0;
-    // @unbounded: one round per level of nesting the request's types have
-    while len(frontier) > 0 && rounds < 64 {
-        rounds = rounds + 1;
+    // one round per level of nesting the request's types have; the visited
+    // set (`reached`) ends a cycle, and the frontier drains however deep
+    // the types go (a 64-round cutoff left a chain's tail dangling)
+    while len(frontier) > 0 {
         let mut next = "";
         let mut from = 0;
         while true {
-            let at = std::str::index_of(frontier[from..len(frontier)], "#/schemas/");
+            // the reference token whole, `"$ref":"#/schemas/<name>"`: a
+            // property NAMED like a reference is a wire name, not a
+            // reference, and stays out of the walk
+            let at = std::str::index_of(frontier[from..len(frontier)], "\"$ref\":\"#/schemas/");
             if at < 0 { break; }
-            let start = from + at + 10;
+            let start = from + at + 18;
             let close = std::str::index_of(frontier[start..len(frontier)], "\"");
             if close < 0 { break; }
             let name = frontier[start..(start + close)];
@@ -3899,10 +3902,12 @@ fn __api_mcp_tools(doc: String) -> String {
                     o = std::json::object_next(o, schemas);
                 }
                 if len(defs) > 0 {
+                    // the reference token whole: a wire name spelled like
+                    // one, and its `required` entry, are left as declared
                     input = std::str::replace(
                         input[0..(len(input) - 1)] + ",\"$defs\":{" + defs + "}}",
-                        "#/schemas/",
-                        "#/$defs/",
+                        "\"$ref\":\"#/schemas/",
+                        "\"$ref\":\"#/$defs/",
                     );
                 }
             }

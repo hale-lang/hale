@@ -365,11 +365,11 @@ fn a_listener_that_cannot_bind_fails_the_boot() {
 
 /// GH #2429: a tool's `$defs` holds the types its request reaches, through
 /// every level, and nothing another member's request reaches.
-const NESTED: &str = r#"
+const NESTED: &str = r##"
 type Inner { n: Int; }
 type Deep { tag: String; }
 type Middle { deep: Deep; }
-type WithInner { inner: Inner; }
+type WithInner { inner: Inner `json:"#/schemas/Middle"`; }
 type WithMiddle { middle: Middle; }
 type Out { ok: Bool; }
 locus Nester {
@@ -400,7 +400,7 @@ main locus D {
     }
 }
 fn main() { D { }; }
-"#;
+"##;
 
 #[test]
 fn a_tools_defs_hold_only_the_types_its_request_reaches() {
@@ -416,7 +416,78 @@ fn a_tools_defs_hold_only_the_types_its_request_reaches() {
         let t = tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("tool {name}: {}", got.body));
         t["inputSchema"]["$defs"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
     };
-    assert_eq!(defs_of("Nester__one"), vec!["Inner".to_string()], "{}", got.body);
+    assert_eq!(defs_of("Nester__one"), vec!["Inner".to_string()], "a wire name spelled like a reference is not one: {}", got.body);
+    let one = tools.iter().find(|t| t["name"] == "Nester__one").expect("Nester__one");
+    assert!(one["inputSchema"]["properties"].get("#/schemas/Middle").is_some(), "the wire name survives as the property key: {}", got.body);
+    assert_eq!(one["inputSchema"]["required"], serde_json::json!(["#/schemas/Middle"]), "{}", got.body);
     assert_eq!(defs_of("Nester__two"), vec!["Deep".to_string(), "Middle".to_string()], "two levels, nothing of the other member: {}", got.body);
+    assert!(server.finish().status.success());
+}
+
+/// GH #2429 (review): a request whose types chain deeper than any fixed
+/// round count is listed whole, every local reference in the returned
+/// schema resolving to a member of its `$defs`.
+#[test]
+fn a_deep_chain_of_types_is_listed_whole() {
+    let depth = 70;
+    let mut types = String::new();
+    for i in 0..depth {
+        if i + 1 < depth {
+            types.push_str(&format!("type Level{i} {{ next: Level{}; }}\n", i + 1));
+        } else {
+            types.push_str(&format!("type Level{i} {{ tag: String; }}\n"));
+        }
+    }
+    let src = format!(r#"
+{types}
+type Out {{ ok: Bool; }}
+locus Deep {{
+    fn walk(w: Level0) -> Out {{ return Out {{ ok: true }}; }}
+}}
+api Chain {{
+    rpc Deep::walk;
+}}
+locus Tokens {{
+    fn principal(token: String) -> std::api::Principal {{
+        return std::api::Principal {{ mode: "bearer", name: token }};
+    }}
+    fn refused() -> String {{ return "no such token"; }}
+}}
+main locus D {{
+    params {{
+        d: Deep = Deep {{ }};
+        t: Tokens = Tokens {{ }};
+        h: api::Exposure = api::serve(Chain, mcp::Rpc {{ bind: std::env::var("BIND"), principals: self.t }}, as: "c", bound: 4, on_full: refuse);
+    }}
+    run() {{
+        let trigger = std::env::var("TRIGGER");
+        while (std::io::fs::read_file(trigger) or "") == "" {{ std::time::sleep(10ms); }}
+        self.h.stop();
+        println("stopped");
+    }}
+}}
+fn main() {{ D {{ }}; }}
+"#);
+    let bin = harness::unique_bin("api_mcp_deep_chain");
+    build_opts::build_source(&src, &bin, &build_opts::options()).expect("build the deep chain over mcp::Rpc");
+    let server = Server::start(&bin, &[]);
+    server.ready();
+    let got = rpc(server.port, Some("t-anyone"), &message(1, "tools/list", "{}"));
+    assert_eq!(got.status, 200, "{}", got.body);
+    let v: serde_json::Value = serde_json::from_str(&got.body).expect("json");
+    let tool = &v["result"]["tools"][0];
+    let defs = tool["inputSchema"]["$defs"].as_object().expect("$defs");
+    assert_eq!(defs.len(), depth - 1, "every level but the root is listed: {}", got.body);
+    // every local reference resolves
+    let text = tool.to_string();
+    let mut at = 0;
+    while let Some(i) = text[at..].find("\"$ref\":\"#/$defs/") {
+        let start = at + i + "\"$ref\":\"#/$defs/".len();
+        let end = start + text[start..].find('"').expect("closing quote");
+        let name = &text[start..end];
+        assert!(defs.contains_key(name), "`{name}` is referenced and not defined: {}", got.body);
+        at = end;
+    }
+    assert!(!text.contains("#/schemas/"), "no description-form reference leaks: {}", got.body);
     assert!(server.finish().status.success());
 }
