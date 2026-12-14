@@ -420,7 +420,9 @@ fn narrowing_hint(want: &Ty, got: &Ty) -> String {
 fn byte_view_hint(want: &Ty, got: &Ty) -> String {
     let is_view = matches!(want, Ty::Named(n)
         if Some(n.as_str()) == crate::stdlib_surface::byte_view_name() || n == "std::str::ByteView");
-    let is_text = matches!(got, Ty::Prim(PrimType::String | PrimType::StringView));
+    // a String only: `bytes_view` takes a String, so for a StringView the
+    // hint would name a call that fails in turn (review on #2424)
+    let is_text = matches!(got, Ty::Prim(PrimType::String));
     if is_view && is_text {
         " — `std::str::bytes_view(s)` makes a String's byte view".to_string()
     } else {
