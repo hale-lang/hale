@@ -66,7 +66,7 @@ Passing a directory (`hale run .`, `hale check .`, `hale build .`) compiles all 
 | `hale test <file\|dir>` | Compile and run `*_test.hl` test suites |
 | `hale bench <file\|dir>` | Compile and run `*_bench.hl` benchmarks (`ns/op`, `allocs/op`) |
 | `hale fmt <file\|dir>` | Format source code in place (zero-config, 100-column structural line breaking) |
-| `hale doc [<file\|dir> \| --stdlib]` | Render documentation from `///` comments or inspect the standard library (`--stdlib`) |
+| `hale doc [<file\|dir> \| --stdlib [<word>] \| std::<path>]` | Render documentation from `///` comments or inspect the standard library (`--stdlib`) |
 | `hale lsp` | Start the built-in Language Server Protocol (LSP) server over stdio |
 | `hale mcp [--app <endpoint>]` | Start the Model Context Protocol (MCP) server for AI agents |
 

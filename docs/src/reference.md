@@ -67,7 +67,7 @@ Every subcommand accepts `--help` (or `-h`) as its first argument.
 | `hale test <file\|dir>` | Build and execute `*_test.hl` files |
 | `hale bench <file\|dir>` | Build and execute `*_bench.hl` benchmarks (`ns/op`, `allocs/op`) |
 | `hale fmt <file\|dir>` | Canonical zero-config formatter (100-column structural line breaking; skips `vendor/`, dot-dirs, and directories containing `.hale-fmt-frozen`) |
-| `hale doc [<file\|dir> \| --stdlib]` | Render documentation from `///` comments or print the standard library reference |
+| `hale doc [<file\|dir> \| --stdlib [<word>] \| std::<path>]` | Render documentation from `///` comments, or the standard library reference: the whole page, one module (`std::str`), one entry (`std::str::split`) or the entries a word matches (`--stdlib split`); `--json` for tools |
 | `hale fetch` | Clone and pin git dependencies from `hale.toml` into `vendor/` and `hale.lock` |
 | `hale inputs <seed>` | List every source file read by a build of `<seed>`, following all `import` edges |
 | `hale targets` | List all target triples known to the compiler and their support status |
