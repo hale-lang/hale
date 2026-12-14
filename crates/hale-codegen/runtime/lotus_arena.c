@@ -7351,6 +7351,13 @@ void lotus_form_retire_replaced_flat(void *arena_ptr, void *old_blob,
     lotus_arena_t *a = (lotus_arena_t *)arena_ptr;
     if (!a || !old_blob || old_blob == new_blob) return;
     if (!lotus_arena_contains_ptr(a, old_blob)) return;
+    /* GH #2421: a replace (not a pop or a truncate) — the vec's Strings
+     * become field blocks of their size class from here on, as a map's
+     * do at its first replace: a text grown by a few bytes a set took a
+     * fresh exact-size block every time and its old one, filed on the
+     * near-exact freelist, never fit a later value (one record replaced
+     * 20,000 times, 24 bytes longer each, held every version: 4.8 GB). */
+    if (new_blob) lotus_slot_reuse_begin(a);
     const char *old_v = (const char *)old_blob;
     const char *new_v = (const char *)new_blob;
     for (int64_t i = 0; i < n_offs; i++) {
@@ -7402,6 +7409,7 @@ void lotus_form_retire_replaced(void *arena_ptr, void *old_blob,
     lotus_arena_t *a = (lotus_arena_t *)arena_ptr;
     if (!a || !old_blob || old_blob == new_blob) return;
     if (!lotus_arena_contains_ptr(a, old_blob)) return;
+    if (new_blob) lotus_slot_reuse_begin(a);   /* GH #2421, as the flat retire */
     if (n_offs > 0) {
         lotus_retire_blocks_t olds, news;
         lotus_retire_blocks_init(&olds);
