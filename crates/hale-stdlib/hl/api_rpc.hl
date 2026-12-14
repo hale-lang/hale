@@ -3901,24 +3901,23 @@ fn __api_mcp_tools(doc: String) -> String {
                     }
                     o = std::json::object_next(o, schemas);
                 }
-                // a reference back to the request's own type, from itself
-                // (a recursive record) or from a type it reaches, is the
-                // schema's root: `#`, which resolves whether or not any
-                // other type is listed
+                // the whole schema first, its definitions appended, then
+                // the references: one back to the request's own type, from
+                // itself (a recursive record) or from a type it reaches
+                // (a two-type cycle), is the schema's root `#`, which
+                // resolves whether or not any other type is listed; every
+                // other one is a definition's. The reference token is
+                // matched whole, so a wire name spelled like one, and its
+                // `required` entry, are left as declared.
+                if len(defs) > 0 {
+                    input = input[0..(len(input) - 1)] + ",\"$defs\":{" + defs + "}}";
+                }
                 input = std::str::replace(
                     input,
                     "\"$ref\":\"#/schemas/" + rname + "\"",
                     "\"$ref\":\"#\"",
                 );
-                if len(defs) > 0 {
-                    // the reference token whole: a wire name spelled like
-                    // one, and its `required` entry, are left as declared
-                    input = std::str::replace(
-                        input[0..(len(input) - 1)] + ",\"$defs\":{" + defs + "}}",
-                        "\"$ref\":\"#/schemas/",
-                        "\"$ref\":\"#/$defs/",
-                    );
-                }
+                input = std::str::replace(input, "\"$ref\":\"#/schemas/", "\"$ref\":\"#/$defs/");
             }
             let err = std::json::find_field_raw(el, "error");
             let mut fails = "";

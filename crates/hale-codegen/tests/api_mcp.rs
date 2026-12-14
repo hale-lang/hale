@@ -371,7 +371,8 @@ type Deep { tag: String; }
 type Middle { deep: Deep; }
 type WithInner { inner: Inner `json:"#/schemas/Middle"`; }
 type WithMiddle { middle: Middle; }
-type Tree { kids: bounded[Tree; 2]; }
+type Tree { kids: bounded[Branch; 2]; }
+type Branch { kids: bounded[Tree; 2]; }
 type Out { ok: Bool; }
 locus Nester {
     fn one(w: WithInner) -> Out { return Out { ok: w.inner.n > 0 }; }
@@ -424,11 +425,13 @@ fn a_tools_defs_hold_only_the_types_its_request_reaches() {
     assert!(one["inputSchema"]["properties"].get("#/schemas/Middle").is_some(), "the wire name survives as the property key: {}", got.body);
     assert_eq!(one["inputSchema"]["required"], serde_json::json!(["#/schemas/Middle"]), "{}", got.body);
     assert_eq!(defs_of("Nester__two"), vec!["Deep".to_string(), "Middle".to_string()], "two levels, nothing of the other member: {}", got.body);
-    // GH #2429 (review): a recursive request refers to itself as the
-    // schema's root, `#`, listed or not
+    // GH #2429 (review): a request in a two-type cycle lists the other
+    // type, and the other type's reference back to the request is the
+    // schema's root, `#`
     let three = tools.iter().find(|t| t["name"] == "Nester__three").expect("Nester__three");
-    assert_eq!(three["inputSchema"]["properties"]["kids"]["items"]["$ref"], serde_json::json!("#"), "{}", got.body);
-    assert!(three["inputSchema"].get("$defs").is_none(), "nothing else is reached: {}", got.body);
+    assert_eq!(three["inputSchema"]["properties"]["kids"]["items"]["$ref"], serde_json::json!("#/$defs/Branch"), "{}", got.body);
+    assert_eq!(defs_of("Nester__three"), vec!["Branch".to_string()], "{}", got.body);
+    assert_eq!(three["inputSchema"]["$defs"]["Branch"]["properties"]["kids"]["items"]["$ref"], serde_json::json!("#"), "the way back to the root: {}", got.body);
     assert!(!three.to_string().contains("#/schemas/"), "no description-form reference leaks: {}", got.body);
     assert!(server.finish().status.success());
 }
