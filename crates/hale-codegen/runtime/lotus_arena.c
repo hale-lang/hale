@@ -838,10 +838,14 @@ static void lotus_chunk_pool_stats_install(void) {
  * leaves behind, to the byte, where `bytes=` moves a chunk at a
  * time), and the construction backtrace.
  *
- * Subregions (`lotus_arena_create_subregion`) are intentionally
- * skipped — they're method scratch with method-bounded lifetimes,
- * not the long-lived residency we care about. Their parent's
- * total is what shows up in the dump.
+ * Subregions (`lotus_arena_create_subregion`) are skipped by
+ * default — they're method scratch with method-bounded lifetimes,
+ * not the long-lived residency we care about; their parent's total
+ * is what shows up in the dump. `LOTUS_ARENA_RESIDENCY=subs` lists
+ * them too (rows with `parent=` set, under the parent's label), for
+ * a method that runs long and whose scratch grows: a turn's tool
+ * loop, where the growth is otherwise only the gap between
+ * `chunk_bytes_live` and the rows' sum (downstream handoff).
  *
  * Programs that exit via `_exit(N)` skip atexit; callers wanting
  * a dump on signal / panic / explicit checkpoint can invoke
@@ -880,15 +884,25 @@ static _Atomic size_t g_residency_chunk_live = 0;
 static _Atomic size_t g_residency_chunk_peak = 0;
 
 static int g_arena_residency_enabled_cached = 0;
+/* `LOTUS_ARENA_RESIDENCY=subs`: method-scratch subregions register too
+ * (their row carries `parent=`), so a method that runs for a long time
+ * and whose scratch grows (a turn's tool loop) is a row of its own
+ * instead of a gap between `chunk_bytes_live` and the rows' sum. */
+static int g_arena_residency_subs_cached = 0;
 static void lotus_arena_residency_enabled_init(void) {
     const char *env = getenv("LOTUS_ARENA_RESIDENCY");
     g_arena_residency_enabled_cached =
         env && env[0] && env[0] != '0';
+    g_arena_residency_subs_cached =
+        g_arena_residency_enabled_cached && strstr(env, "sub") != NULL;
 }
 static int lotus_arena_residency_enabled(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, lotus_arena_residency_enabled_init);
     return g_arena_residency_enabled_cached;
+}
+static int lotus_arena_residency_subs(void) {
+    return lotus_arena_residency_enabled() && g_arena_residency_subs_cached;
 }
 
 static void lotus_arena_residency_register(struct lotus_arena *a,
@@ -3001,6 +3015,13 @@ lotus_arena_t *lotus_arena_create_subregion(lotus_arena_t *parent) {
     lotus_arena_t *a = lotus_arena_alloc_struct(__builtin_return_address(0));
     if (!a) return NULL;
     a->parent = parent;
+    /* LOTUS_ARENA_RESIDENCY=subs: the scratch is a row of its own, under
+     * its parent's label; destroy unregisters it as any arena. */
+    if (lotus_arena_residency_subs()) {
+        const char *owner = lotus_arena_resolve_label(parent);
+        if (!owner) owner = parent->cap_diag_name;
+        lotus_arena_residency_register(a, owner ? owner : "<scratch>");
+    }
     /* Topology arena-on-node (2026-07-05): a sub-region holds its
      * own chunks, so it must inherit the parent's NUMA binding for
      * co-location to reach the hot path — method scratch (the
@@ -3617,8 +3638,8 @@ void lotus_arena_destroy(lotus_arena_t *a) {
     }
 
     /* LOTUS_ARENA_RESIDENCY: drop the registry entry (if any)
-     * before freeing the arena struct. Subregions never
-     * registered so the unregister walk no-ops on them; the
+     * before freeing the arena struct. A subregion registers only
+     * under `=subs`, so the unregister walk mostly no-ops; the
      * registry's linear scan is fine here since arena destroys
      * are rare and unregister is only meaningful for the env-var
      * enabled diagnostic path anyway. */
