@@ -814,7 +814,7 @@ std | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | u
 std::api::BearerSource | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::BearerSource` | suggest=-
 std::api::Client | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Client` | suggest=-
 std::api::ClientPrincipals | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::ClientPrincipals` | suggest=-
-std::api::Context | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Context` | suggest=-
+std::api::Context | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Context` — `std::api` has `local_context` | suggest=-
 std::api::ErrorClass | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::ErrorClass` | suggest=-
 std::api::ExpiringBearerSource | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::ExpiringBearerSource` | suggest=-
 std::api::Exposure | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Exposure` | suggest=-
@@ -1366,7 +1366,7 @@ std::json::Builder | lookup=json@2 | locus=true | effects=- | sig=- | parks=fals
 std::json::JsonFieldRange | lookup=json@2 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
 std::json::JsonString | lookup=json@2 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
 std::json::ObjectIterSpan | lookup=json@2 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
-std::json::Value | lookup=json@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::json::Value` | suggest=-
+std::json::Value | lookup=json@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::json::Value` — `std::json` has `obj_value_int`, `obj_value_raw`, `obj_value_bool` | suggest=-
 std::json::Value::null | lookup=json::Value@3 | locus=false | effects=pure | sig=() -> Named(__StdJsonValue) | ret_ty=__StdJsonValue | or=- | parks=false | holds=false | unknown=- | suggest=null
 std::json::Value::parse | lookup=json::Value@3 | locus=false | effects=pure | sig=(Str) -> Named(__StdJsonValue) ! ParseError | ret_ty=? | or=(__StdJsonValue, ParseError) | parks=false | holds=false | unknown=- | suggest=parse
 std::json::array_first | lookup=json@2 | locus=false | effects=pure | sig=(Str) -> Named(__JsonArrayIter) | ret_ty=__JsonArrayIter | or=- | parks=false | holds=false | unknown=- | suggest=array_first
