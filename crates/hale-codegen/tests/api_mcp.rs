@@ -432,3 +432,34 @@ fn an_origin_the_transport_does_not_allow_is_refused_before_the_bearer() {
     assert_eq!(got.status, 413, "{}", got.body);
     assert!(server.finish().status.success());
 }
+
+/// GH #2432: `initialize` answers a version this transport speaks, never
+/// an arbitrary proposal; a later message naming an unknown
+/// `MCP-Protocol-Version` is 400, a known one or none is served.
+#[test]
+fn the_protocol_version_is_negotiated_not_echoed() {
+    let server = Server::start(&public(16), &[]);
+    server.ready();
+    let token = "t-alice";
+    let init = |id: u32, proposed: &str| rpc(server.port, Some(token), &message(id, "initialize", &format!("{{\"protocolVersion\":\"{proposed}\",\"capabilities\":{{}},\"clientInfo\":{{\"name\":\"t\",\"version\":\"0\"}}}}")));
+    let got = init(1, "2099-01-01");
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(got.body.contains("\"protocolVersion\":\"2025-06-18\""), "an unknown proposal is answered with the newest spoken: {}", got.body);
+    let got = init(2, "2025-03-26");
+    assert!(got.body.contains("\"protocolVersion\":\"2025-03-26\""), "a spoken proposal is echoed: {}", got.body);
+    let ping = |id: u32, header: Option<&str>| {
+        let mut headers = vec![h("Content-Type", "application/json"), h("Accept", "application/json"), bearer(token)];
+        if let Some(v) = header {
+            headers.push(h("MCP-Protocol-Version", v));
+        }
+        request(server.port, "POST", "/mcp", &headers, Some(&message(id, "ping", "{}")))
+    };
+    let got = ping(3, Some("2099-01-01"));
+    assert_eq!(got.status, 400, "{}", got.body);
+    assert!(got.body.contains("\"code\":-32600"), "{}", got.body);
+    let got = ping(4, Some("2025-03-26"));
+    assert_eq!((got.status, got.body.contains("\"result\":{}")), (200, true), "{}", got.body);
+    let got = ping(5, None);
+    assert_eq!((got.status, got.body.contains("\"result\":{}")), (200, true), "{}", got.body);
+    assert!(server.finish().status.success());
+}

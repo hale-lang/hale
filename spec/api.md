@@ -1212,7 +1212,10 @@ and the encoding.
   holds `__` or starts or ends with `_` writes each of its `_` as `_-`, a
   `-` being no part of an identifier, so no two members share a tool
   name), described as `hale
-  check --api --mcp` describes it, its `inputSchema` the request's schema
+  check --api --mcp` describes it (a member's error written inline, an
+  enum with payload variants, is named by its `x-hale-type`, so the
+  "its failure is the handler error" clause is served as the static form
+  prints it: GH #2430), its `inputSchema` the request's schema
   made self-contained (a type it reaches under `$defs`), `x-hale-requires`
   the roles. A caller holding no role sees the members that require none.
   A member whose request is not an object (an MCP tool's input is one)
@@ -1238,8 +1241,12 @@ and the encoding.
   at most 1 GiB): a declared body over it is refused `413` before a byte
   of it is read.
 - **The session methods are the transport's.** `initialize` answers the
-  client's `protocolVersion` (the current one, `2025-06-18`, when it
-  names none), the capability `tools` and `serverInfo` as the surface's
+  client's `protocolVersion` when it is one the transport speaks
+  (`2025-06-18`, `2025-03-26`, `2024-11-05`), else the newest of them (GH
+  #2432; Lifecycle § Version negotiation); every later message's
+  `MCP-Protocol-Version` header naming any other version is refused `400`
+  with the `-32600` error object, and no header is taken as `2025-03-26`
+  (Transports § Protocol Version Header). `initialize` answers the capability `tools` and `serverInfo` as the surface's
   name and digest; `ping` answers `{}`; a notification (a message with no
   `id`) is answered `202` with no body; any other method is `-32601`. All
   of them need a caller the bearer names, as every request does. There is
