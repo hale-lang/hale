@@ -8,6 +8,53 @@ behavior.
 
 ## Unreleased
 
+## v0.44.0 — head-issued keys for a harness, and the standard library found from the binary (2026-12-14)
+
+A process that works a habitat's positions now authenticates with a
+**key the head issues** rather than a person's sign-in (RFC #2411, the
+first two phases). A key is a long-lived bearer that carries identity
+alone: what it may do is read from the record at each request, so a
+role gains a new verb the moment the record does, and a revoked key is
+refused at its next request. The first role is the **delegate**: a
+person's key scoped to a position they hold, under which a harness's
+legs take work from any position in that person's subtree and perform
+as the task's position (#2378, #2412). `hale dna key new | list |
+revoke` manage them, the leg verbs take the key by vault slot
+(`--key-slot`), and the project head keeps refusing a person's ID token
+on its browser routes. Node and service roles follow.
+
+The toolchain also serves itself better to a program written by a
+model. `hale doc std::str` prints one module of the standard library,
+`hale doc std::str::split` one entry, `hale doc --stdlib split` the
+entries a word matches, with `--json` for tools (#2417, #2425), where
+before the only reference was the whole page. Two diagnostics name
+their fix: a String handed where a `ByteView` is wanted is told
+`std::str::bytes_view(s)`, and an unknown `std::<ns>::<name>` lists the
+namespace's functions that share a word with it (#2420, #2424). A
+credential revealed into a request header may pass through the
+encodings and hashes again (`std::hex::encode`, `std::text::base64`,
+the SHA-2 forms): the reveal gate's list named a namespace the library
+no longer has, which refused the SigV4 and Basic-Auth shapes (#2422,
+#2423). And `hale habitat status` prints the habitat's Forgejo as a
+`forge` line (#2414, #2415).
+
+### Breaking
+
+None.
+
+### Added
+
+- `hale doc std::<ns>` prints one module of the standard library, `hale doc std::<ns>::<fn>` one entry, and `hale doc --stdlib <word>` the entries the word matches, nearest first (`--json` for tools); a word nothing matches is exit 1 naming the nearest entries (#2417).
+
+### Habitat
+
+- `hale habitat status` prints a `forge` line while the habitat has a provisioned Forgejo: the UI's URL, whether it answers, and the admin's name and vault slot, never the password (#2414).
+
+### Fixed
+
+- A revealed credential may pass through `std::hex::encode`, `std::text::base64::encode` and `url_encode`, and the SHA-2 hashes and HMACs, on its way into a request header: the reveal gate's list of value functions named an encoding namespace the standard library no longer has, so an AWS SigV4 signature or a Basic-Auth header built from a credential was refused as not consumed (#2422).
+- Two diagnostics say the fix: an argument mismatch of `std::str::ByteView` against `String` names `std::str::bytes_view(s)`, and an unknown `std::<ns>::<name>` with no near miss lists the namespace's fns that share a word with the guess (`splitlines` → `split`, `lines`) instead of nothing (#2420).
+
 ## v0.43.0 — claims certified at any program size, and a leg that travels between hosts (2026-12-12)
 
 The release a downstream api was waiting on: a `reaches` claim is
