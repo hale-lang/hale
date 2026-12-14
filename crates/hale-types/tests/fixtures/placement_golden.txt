@@ -722,7 +722,7 @@ row	~.acc	Acc	main	inherited
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
-== crates/hale-stdlib/hl/crypto_monocypher.hl#429331bf
+== crates/hale-stdlib/hl/crypto_monocypher.hl#8cf78d1d
 dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
 
 == crates/hale-stdlib/hl/crypto_pqc.hl#e8ea16b6

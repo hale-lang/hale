@@ -1096,9 +1096,14 @@ locus __StdHttpServer {
             tls: self.tls
         };
         if len(self.ready_signal) > 0 {
-            // GH #2443: a kernel-picked port is read from the ready line
+            // GH #2443: a kernel-picked port is read from the ready line,
+            // as the bound address (the registry name, when one is set,
+            // is for `stop`, not for a supervisor looking for the port)
             if self.port == 0 {
-                __std_log_out(self.ready_signal + " on " + self.listener);
+                __std_log_out(
+                    self.ready_signal + " on "
+                        + __tcp_listener_name("", self.host, self.port, "", self.listen_fd),
+                );
             } else {
                 __std_log_out(self.ready_signal);
             }

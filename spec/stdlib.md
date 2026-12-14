@@ -1160,7 +1160,7 @@ always does.
   it cannot bind is its `listen_failed` violation; a restart binds
   afresh), enters its name (`name`, or `host:<bound port>`, or
   `unix:<path>`; one taken is `name_taken`) for `stop`,
-  prints `ready_signal` (with ` on <name>` appended when `port` is 0, so a kernel-picked port is read from that line: GH #2443), and accepts until
+  prints `ready_signal`, and accepts until
   stopped or `max_accepts`, relaying each connection. It serves
   nothing. **Two address families, one substrate:** with `path` set it
   binds a Unix stream socket there in place of `host:port` (a stale
@@ -1640,6 +1640,12 @@ std::http::Server {
 Pair with the line-buffered stdout setup (the prelude installs
 `setvbuf(stdout, NULL, _IOLBF, 0)`) so a single `println` is
 flushed even under pipes.
+
+When `port` is 0 the line is `<ready_signal> on <host>:<bound port>`,
+whatever `name` the server registers for `stop`, so a supervisor or a
+test that piped the server reads the kernel-picked port from the line
+(GH #2443: `hale run --observe=0`'s session prints where it listens). A
+`std::io::tcp::Acceptor` prints its `ready_signal` bare.
 
 ## `std::json::Builder` — streaming output API
 
