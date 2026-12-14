@@ -10139,6 +10139,19 @@ fn check_duplicate_members(programs: &[&Program], diags: &mut Vec<Diag>) {
                         _ => {}
                     }
                 }
+                // GH #2452: a locus's methods declare each name once too; a
+                // second `fn` of one name passed, the table kept one summary
+                // and codegen emitted the first, so the copy a person edited
+                // next did nothing
+                once(
+                    "method",
+                    &format!("locus `{}`", l.name.name),
+                    l.members.iter().filter_map(|m| match m {
+                        LocusMember::Fn(f) => Some((f.name.name.clone(), f.name.span)),
+                        _ => None,
+                    }),
+                    diags,
+                );
             }
             _ => {}
         });

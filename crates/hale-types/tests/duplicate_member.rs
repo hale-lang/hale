@@ -1,5 +1,6 @@
 //! GH #1141: a struct, an enum, a locus's `params`,
-//! a `contract` and an `interface` declare each name once. A second
+//! a `contract` and an `interface` declare each name once (GH #2452: a
+//! locus's methods too). A second
 //! declaration used to pass `hale check` silently — one of the two
 //! won the slot and the source could not say which — while the json
 //! codecs and the api description assumed one slot per name. It is a
@@ -85,4 +86,21 @@ fn distinct_names_raise_nothing() {
         "{:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
+}
+
+/// GH #2452: a locus's `fn` members declare each name once; the second
+/// `label` is the error, naming the first.
+#[test]
+fn a_locus_method_declared_twice_is_an_error() {
+    let src = r#"
+        locus Counter {
+            params { n: Int = 0; }
+            fn label() -> String { return "first"; }
+            fn label() -> String { return "second"; }
+        }
+        fn main() { let c = Counter { }; println(c.label()); }
+    "#;
+    let hit = diag_naming(src, "method `label` is already declared in locus `Counter`");
+    let second = src.rfind("fn label()").expect("the second declaration");
+    assert_eq!(hit.span.start.0 as usize, second + "fn ".len(), "at the second declaration");
 }
