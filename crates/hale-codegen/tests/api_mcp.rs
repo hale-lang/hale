@@ -362,3 +362,61 @@ fn a_listener_that_cannot_bind_fails_the_boot() {
     assert_eq!(done.status.code(), Some(2), "the boot fails: {:?}\n{}\n{}", done.status, done.stdout, done.stderr);
     assert!(done.stderr.contains("api: mcp::Rpc could not listen on 127.0.0.1:"), "the diagnostic:\n{}", done.stderr);
 }
+
+/// GH #2429: a tool's `$defs` holds the types its request reaches, through
+/// every level, and nothing another member's request reaches.
+const NESTED: &str = r#"
+type Inner { n: Int; }
+type Deep { tag: String; }
+type Middle { deep: Deep; }
+type WithInner { inner: Inner; }
+type WithMiddle { middle: Middle; }
+type Out { ok: Bool; }
+locus Nester {
+    fn one(w: WithInner) -> Out { return Out { ok: w.inner.n > 0 }; }
+    fn two(w: WithMiddle) -> Out { return Out { ok: len(w.middle.deep.tag) > 0 }; }
+}
+api Nested {
+    rpc Nester::one;
+    rpc Nester::two;
+}
+locus Tokens {
+    fn principal(token: String) -> std::api::Principal {
+        return std::api::Principal { mode: "bearer", name: token };
+    }
+    fn refused() -> String { return "no such token"; }
+}
+main locus D {
+    params {
+        n: Nester = Nester { };
+        t: Tokens = Tokens { };
+        h: api::Exposure = api::serve(Nested, mcp::Rpc { bind: std::env::var("BIND"), principals: self.t }, as: "n", bound: 4, on_full: refuse);
+    }
+    run() {
+        let trigger = std::env::var("TRIGGER");
+        while (std::io::fs::read_file(trigger) or "") == "" { std::time::sleep(10ms); }
+        self.h.stop();
+        println("stopped");
+    }
+}
+fn main() { D { }; }
+"#;
+
+#[test]
+fn a_tools_defs_hold_only_the_types_its_request_reaches() {
+    let bin = harness::unique_bin("api_mcp_nested");
+    build_opts::build_source(NESTED, &bin, &build_opts::options()).expect("build the nested surface over mcp::Rpc");
+    let server = Server::start(&bin, &[]);
+    server.ready();
+    let got = rpc(server.port, Some("t-anyone"), &message(1, "tools/list", "{}"));
+    assert_eq!(got.status, 200, "{}", got.body);
+    let v: serde_json::Value = serde_json::from_str(&got.body).expect("json");
+    let tools = v["result"]["tools"].as_array().expect("tools");
+    let defs_of = |name: &str| -> Vec<String> {
+        let t = tools.iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("tool {name}: {}", got.body));
+        t["inputSchema"]["$defs"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default()
+    };
+    assert_eq!(defs_of("Nester__one"), vec!["Inner".to_string()], "{}", got.body);
+    assert_eq!(defs_of("Nester__two"), vec!["Deep".to_string(), "Middle".to_string()], "two levels, nothing of the other member: {}", got.body);
+    assert!(server.finish().status.success());
+}
