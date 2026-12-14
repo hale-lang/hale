@@ -364,7 +364,7 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
     // which only the renames name, and its seven calls of a `fn(Int) ->
     // Int` a `Use(f)` pattern binds, which name the fn values of that type
     ("tests/hale/dot_variant_patterns_test.hl", 8),
-    ("tests/hale/enum_names_test.hl", 2),
+    ("tests/hale/enum_names_test.hl", 20),
     // GH #2228: four calls on a file handle an `or raise` unwraps
     // (`let w = std::io::file::open(path, "w") or raise; w.write_line(…)`),
     // whose type only the check names

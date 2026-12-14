@@ -2909,7 +2909,7 @@ An enum's names gives the word rule); a variant's own key wins, a lossless
 catch-all keeps none, and the spelling is the tag's in every respect: the
 codecs, the description and its `"x-hale-variants"`, the digest, and
 `E::name` / `E::parse` all read it, and two variants it spells alike are
-refused as one wire name.
+refused as one wire name. A payload-free variant of such an enum renders as that same name in text (`to_string`, `String + x`, an f-string; spec/semantics.md § Rendering values as text) unless it declares its own `@display`: an enum that declares how it is spelled on the wire has said how it is spelled (GH #2451).
 
 The description lists the wire names: a payload-free enum's `enum` holds
 them, an object variant's property is keyed by its wire name, and an
