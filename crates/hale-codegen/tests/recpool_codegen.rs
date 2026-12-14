@@ -208,3 +208,46 @@ fn recognition_fixed_cell_slots_reusable_after_release() {
     assert!(stdout.contains("leaf birth 1"), "missing leaf birth 1: {:?}", stdout);
     assert!(stdout.contains("leaf birth 2"), "missing leaf birth 2: {:?}", stdout);
 }
+
+/// GH #2433: the declared cap is a hard runtime error, named, not a NULL
+/// arena the child segfaults on at its first allocation.
+#[test]
+fn a_child_past_the_declared_cap_is_a_hard_error() {
+    let src = r#"
+        locus Leaf {
+            params {
+                value: Int = 0;
+                label: String = "";
+            }
+            contract {
+                expose value: Int;
+            }
+            birth() { self.label = "leaf " + to_string(self.value); }
+        }
+        locus Parent : projection recognition(cap=2, fixed_cell) {
+            contract { consume value: Int; }
+            accept(c: Leaf) { }
+            run() {
+                let _a = Leaf { value: 1 };
+                let _b = Leaf { value: 2 };
+                println("two fit");
+                let _c = Leaf { value: 3 };
+                println("three fit");
+            }
+        }
+        fn main() {
+            Parent { };
+        }
+    "#;
+    let bin = build("fixed_cell_over_cap", src);
+    let out = Command::new(&bin).output().expect("run");
+    let _ = std::fs::remove_file(&bin);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "the third child must not be born: {stdout}");
+    assert!(stdout.contains("two fit") && !stdout.contains("three fit"), "{stdout}");
+    assert!(
+        stderr.contains("recognition pool") && stderr.contains("cap = 2"),
+        "the error names the pool and its cap, not a segfault: {stderr}"
+    );
+}
