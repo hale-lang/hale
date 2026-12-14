@@ -17,8 +17,9 @@ alone: what it may do is read from the record at each request, so a
 role gains a new verb the moment the record does, and a revoked key is
 refused at its next request. The first role is the **delegate**: a
 person's key scoped to a position they hold, under which a harness's
-legs take work from any position in that person's subtree and perform
-as the task's position (#2378, #2412). `hale dna key new | list |
+legs take work from any position in the scoped position's subtree (that
+position and its descendants, not every position the person holds) and
+perform as the task's position (#2378, #2412). `hale dna key new | list |
 revoke` manage them, the leg verbs take the key by vault slot
 (`--key-slot`), and the project head keeps refusing a person's ID token
 on its browser routes. Node and service roles follow.
@@ -44,6 +45,7 @@ None.
 
 ### Added
 
+- **Head-issued keys and the delegate role** (RFC #2411, phases 1–2; #2378). A key is a long-lived bearer the head issues to a process, carrying identity only: `hale dna key new --role delegate --position <p> --name <n>` prints it once (`hk1_…`), its SHA-256 is a `dna.key` row of the record's local config, `hale dna key list` names each key (never a digest) and `hale dna key revoke <n>` refuses it from the next request; the record gets `key.issued` / `key.revoked`. A **delegate** is a person's key scoped to a position they hold: the head reads it as that person for every position in the scope's subtree of the chart (its `unfold` edges), so a claim for a position in the subtree is admitted and one outside it refused. The leg verbs take the key by vault slot (`hale dna work … --key-slot <slot>`, `HALE_DNA_KEY_SLOT`), present it on their reads and send their commands through the head's relay route under it, so a habitat's head is reached from any machine. The project head forwards a key the attached record knows on the project's API routes; `node` and `service` keys are refused by name until their phases ship.
 - `hale doc std::<ns>` prints one module of the standard library, `hale doc std::<ns>::<fn>` one entry, and `hale doc --stdlib <word>` the entries the word matches, nearest first (`--json` for tools); a word nothing matches is exit 1 naming the nearest entries (#2417).
 
 ### Habitat
