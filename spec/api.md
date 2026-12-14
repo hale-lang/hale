@@ -3403,7 +3403,7 @@ program declares, in an order the rows fix (members by name as bytes, schemas
 by name).
 
 **`hale api client --surface NAME --lang hale|ts|js [--out FILE | --check FILE]
-[target]`** writes a client of the surface (to stdout without `--out`). A
+[target]`** writes a client of the surface (to stdout without `--out`; the file's missing parent directories are made, as `export --out`'s are: GH #2443). A
 client:
 
 - is typed by the rows: a type for every struct a member or a stream names (a

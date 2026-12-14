@@ -157,6 +157,7 @@ encrypted. It is libsodium's `crypto_aead_xchacha20poly1305_ietf`.
 ```text
 keygen() -> Key fallible(CryptoError)
 derive_key(secret: std::crypto::SharedSecret, salt: Bytes, info: Bytes) -> Key fallible(CryptoError)
+derive_key_mlkem(secret: std::crypto::mlkem::SharedSecret, salt: Bytes, info: Bytes) -> Key fallible(CryptoError)
 credential_key(credential: std::secret::Credential, salt: Bytes, info: Bytes) -> Key fallible(CryptoError)
 seal(key: Key, nonce: Bytes, plaintext: Bytes, ad: Bytes) -> Bytes fallible(CryptoError)
 open(key: Key, nonce: Bytes, sealed: Bytes, ad: Bytes) -> Bytes fallible(CryptoError)

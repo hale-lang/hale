@@ -411,6 +411,26 @@ fn __std_crypto_xchacha20poly1305_derive_key(
     return __StdCryptoXChaCha20Poly1305Key { key: key };
 }
 
+/// `derive_key` from an ML-KEM shared secret alone (GH #2443): the same
+/// derivation, so an ML-KEM agreement goes into the cipher as the hybrid's
+/// does, without a program holding the secret. The ML-KEM secret is its
+/// own sealed locus, readable only by its methods, so it is taken here by
+/// name rather than converted.
+fn __std_crypto_xchacha20poly1305_derive_key_mlkem(
+    secret: __StdCryptoMlkemSharedSecret,
+    salt: Bytes,
+    info: Bytes
+) -> __StdCryptoXChaCha20Poly1305Key fallible(CryptoError) {
+    let key = secret.derive(salt, info, 32);
+    if len(key) != 32 {
+        fail CryptoError {
+            kind: "xchacha20poly1305_derive_key",
+            detail: "the shared secret is empty",
+        };
+    }
+    return __StdCryptoXChaCha20Poly1305Key { key: key };
+}
+
 /// XChaCha20-Poly1305 encryption (draft-irtf-cfrg-xchacha § 2.3): the
 /// ciphertext of `plaintext` followed by its 16-byte tag, which covers the
 /// ciphertext and the additional data `ad` (sent beside it, not

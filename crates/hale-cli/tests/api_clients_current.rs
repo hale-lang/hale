@@ -126,3 +126,19 @@ fn keys_that_spell_one_identifier_are_two_fields_with_both_wire_keys() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "{\"a-b\":1,\"a_b\":2}\n5 7\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// GH #2443: `--out` makes the file's missing parent directories, as
+/// `hale api export --out` does.
+#[test]
+fn the_client_out_file_s_parents_are_made() {
+    let dir = std::env::temp_dir().join(format!("hale_api_client_parents_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("program.hl");
+    std::fs::write(&program, std::fs::read_to_string(root().join("tests/api-contract/program.hl")).unwrap()).unwrap();
+    let client = dir.join("gen").join("clients").join("desk.ts");
+    let made = hale(&["api", "client", "--surface", "Public", "--lang", "ts", "--out", client.to_str().unwrap(), program.to_str().unwrap()]);
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(client.is_file(), "the client is written under directories that did not exist");
+    let _ = std::fs::remove_dir_all(&dir);
+}

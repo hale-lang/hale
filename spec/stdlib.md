@@ -1160,7 +1160,7 @@ always does.
   it cannot bind is its `listen_failed` violation; a restart binds
   afresh), enters its name (`name`, or `host:<bound port>`, or
   `unix:<path>`; one taken is `name_taken`) for `stop`,
-  prints `ready_signal`, and accepts until
+  prints `ready_signal` (with ` on <name>` appended when `port` is 0, so a kernel-picked port is read from that line: GH #2443), and accepts until
   stopped or `max_accepts`, relaying each connection. It serves
   nothing. **Two address families, one substrate:** with `path` set it
   binds a Unix stream socket there in place of `host:port` (a stale

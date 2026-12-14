@@ -403,7 +403,12 @@ fn run_client(rest: &[String]) -> ExitCode {
         };
     }
     match out {
-        Some(file) => match std::fs::write(&file, &text) {
+        Some(file) => match std::path::Path::new(&file)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file, &text))
+        {
             Ok(()) => {
                 eprintln!("wrote {file}");
                 ExitCode::SUCCESS

@@ -1096,7 +1096,12 @@ locus __StdHttpServer {
             tls: self.tls
         };
         if len(self.ready_signal) > 0 {
-            __std_log_out(self.ready_signal);
+            // GH #2443: a kernel-picked port is read from the ready line
+            if self.port == 0 {
+                __std_log_out(self.ready_signal + " on " + self.listener);
+            } else {
+                __std_log_out(self.ready_signal);
+            }
         }
     }
     run() {
