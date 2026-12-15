@@ -26068,8 +26068,19 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // unaffected and downstream anchor same-arena skips
                 // remain intact.
                 let saved_arena_override = self.current_arena_override;
+                // A returned CALL is not routed (#2460 follow-up, v0.45.1):
+                // its arguments are temporaries of this method, and the
+                // callee may keep one by reference at any depth of what it
+                // returns (an element of a `bounded` it fills), where the
+                // boundary copy, which passes a value already in the
+                // caller's arena through whole, would never look. Built in
+                // this method's scratch, the result is deep-copied out at
+                // the boundary as `let r = f(..); return r;` is, so nothing
+                // the caller receives names the scratch, and the arguments
+                // are reclaimed with it.
                 let route_via_override = in_method_with_scratch
-                    && Self::ty_needs_self_field_deep_copy(&declared_ty);
+                    && Self::ty_needs_self_field_deep_copy(&declared_ty)
+                    && !matches!(e_to_lower, Expr::Call { .. });
                 if route_via_override {
                     let ptr_t = self
                         .context
@@ -28929,17 +28940,20 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // A direct publish's per-delivery arena is an override too
         // (`lower_publish_direct`); its payload belongs to that delivery, so
         // only the return's override is left (#2460 review).
-        let leaves_override = self.return_override_active
-            && matches!(param, Some(CodegenTy::String) | Some(CodegenTy::Bytes));
-        let saved_override = if leaves_override { self.current_arena_override.take() } else { None };
+        // v0.45.1: no argument leaves the override any more. A callee
+        // under the return override builds its result in the caller's
+        // arena and may keep a `String` argument inside it by reference
+        // (an element of a `bounded` it fills), which the boundary copy
+        // never revisits, so an argument freed with this method's scratch
+        // left the caller a dangling text. A returned call is no longer
+        // routed at all (`lower_return_inner`), which is the shape #2459
+        // was about; a call nested in a returned literal keeps its
+        // arguments where its result goes, as before #2460.
         let saved_return_active = std::mem::replace(&mut self.return_override_active, false);
         let lowered = match param {
             Some(t @ CodegenTy::Bounded(..)) => self.lower_expr_into(a, scope, Some(t)),
             _ => self.lower_expr(a, scope),
         };
-        if let Some(o) = saved_override {
-            self.current_arena_override = Some(o);
-        }
         self.return_override_active = saved_return_active;
         lowered
     }

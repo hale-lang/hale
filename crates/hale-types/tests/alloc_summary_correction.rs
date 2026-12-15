@@ -283,7 +283,7 @@ fn no_other_target_changes() {
 
 /// The targets whose dump only names more of what it calls: no verdict,
 /// no fn's tag and no advisory site moves.
-const CALL_LINES_ONLY: [(&str, usize); 48] = [
+const CALL_LINES_ONLY: [(&str, usize); 49] = [
     // spec/crypto.md's tests: calls of the appended file's functions and
     // sealed loci's methods (`crypto_monocypher.hl`), which only the
     // renames name
@@ -405,6 +405,8 @@ const CALL_LINES_ONLY: [(&str, usize); 48] = [
     // call `conv(err)` it lowers to, one call line per conversion
     ("tests/hale/raise_conversion_test.hl", 5),
     ("tests/hale/rand_rng_test.hl", 12),
+    // v0.45.1: the returned calls a 200-call loop checks
+    ("tests/hale/return_call_nested_text_test.hl", 1),
     ("tests/hale/secret_write_private_test.hl", 10),
     ("tests/hale/std_secret_test.hl", 8),
     // GH #1995 S2, chain sources: each of its 21 element-valued terminals

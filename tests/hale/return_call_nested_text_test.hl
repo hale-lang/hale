@@ -1,0 +1,81 @@
+// A method that returns a call whose argument is a text built at run time,
+// where the callee keeps that text inside an element of a `bounded` field of
+// what it returns (v0.45.1; from a downstream handoff). v0.45.0 built the
+// argument in the method's scratch (#2460) while the callee built its record
+// in the caller's arena, and the boundary copy passed that record through
+// whole: the element's text named freed scratch, and an encoding of the
+// record read `ttp://…` or worse. A returned call is now built in the
+// method's scratch and deep-copied out at the boundary, as a `let`-bound
+// one is.
+@wire_case(snake)
+type Mode = enum { Ask, Auto, Other(String) `json:",other"` };
+
+type Ui {
+    layout: String = "side";
+    spec: String = "";
+}
+
+type Endpoint {
+    name: String = "";
+    backend: String = "local";
+    base: String = "";
+    key_slot: String = "";
+}
+
+type Settings {
+    base: String = "";
+    approve: Mode = Mode::Ask;
+    ui: Ui = Ui { };
+    endpoints: bounded[Endpoint; 8] indexed_by name;
+}
+
+type Wrap {
+    inner: Settings = Settings { };
+}
+
+fn make(gateway: String) -> Settings {
+    let mut s = Settings { base: gateway };
+    s.endpoints.push(Endpoint { name: "test", base: gateway }) or discard;
+    return s;
+}
+
+locus World {
+    params { port: Int = 0; }
+    fn settings() -> Settings {
+        return make("http://127.0.0.1:" + to_string(self.port));
+    }
+    fn wrapped() -> Wrap {
+        return Wrap { inner: make("http://127.0.0.1:" + to_string(self.port)) };
+    }
+    fn local_arg() -> Settings {
+        let g = f"http://127.0.0.1:{self.port}";
+        return make(g);
+    }
+}
+
+fn base_of(s: Settings) -> String {
+    let e = s.endpoints.get(0) or Endpoint { };
+    return e.base;
+}
+
+fn main() {
+    let w = World { port: 20019 };
+    let want = "http://127.0.0.1:20019";
+    let a = w.settings();
+    std::test::assert_eq_str(base_of(a), want, "a returned call's element keeps its text");
+    std::test::assert(
+        std::str::contains(Settings::api_encode(a), "\"base\":\"" + want + "\",\"key_slot\""),
+        "and encodes it whole: " + Settings::api_encode(a),
+    );
+    let b = w.wrapped();
+    std::test::assert_eq_str(base_of(b.inner), want, "a call nested in a returned literal keeps it too");
+    let c = w.local_arg();
+    std::test::assert_eq_str(base_of(c), want, "and one whose argument is a local");
+    // many calls, so freed scratch would be reused under the value
+    let mut i = 0;
+    while i < 200 {
+        let s = w.settings();
+        std::test::assert_eq_str(base_of(s), want, "call " + to_string(i));
+        i = i + 1;
+    }
+}

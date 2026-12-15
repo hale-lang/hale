@@ -9712,6 +9712,9 @@ dynamic	Once	on main	in the seed
 row	Streamer@main1	Streamer	main	default
 dynamic	Model	on main	in the seed
 
+== tests/hale/return_call_nested_text_test.hl
+row	World@main1	World	main	default
+
 == tests/hale/ring_buffer_push_flat_test.hl
 row	Recent@main1	Recent	main	default
 -- Churn@main2	Churn
