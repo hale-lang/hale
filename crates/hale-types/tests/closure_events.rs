@@ -228,6 +228,7 @@ fn an_event_a_handler_applies_is_silent() {
         let src = world(clause, Some(handler), "");
         let all = diags(&src);
         assert!(of(&all, "band").is_empty(), "{clause} / {handler}: {all:?}");
+        assert!(warnings(&all).is_empty(), "{clause} / {handler}: {all:?}");
     }
 }
 
@@ -288,6 +289,7 @@ fn a_recovery_statement_outside_a_handler_applies_its_event() {
     let src = world("persists_through(restart_in_place);", Some("restart(t);"), method);
     let all = diags(&src);
     assert!(of(&all, "band").is_empty(), "{all:?}");
+    assert!(warnings(&all).is_empty(), "{all:?}");
     // And it is in the witness of an event nothing applies.
     let src = world("persists_through(quarantine);", Some("restart(t);"), method);
     let all = diags(&src);
@@ -310,6 +312,7 @@ fn a_bounded_restart_outside_a_handler_applies_quarantine() {
     let src = world("persists_through(quarantine);", None, "    fn again(t: Tracker) { restart(t) for 2; }\n");
     let all = diags(&src);
     assert!(of(&all, "band").is_empty(), "{all:?}");
+    assert!(warnings(&all).is_empty(), "{all:?}");
 }
 
 #[test]
@@ -322,6 +325,7 @@ fn an_open_world_is_not_judged() {
 ";
     let all = diags(src);
     assert!(of(&all, "band").is_empty(), "{all:?}");
+    assert!(warnings(&all).is_empty(), "{all:?}");
 }
 
 /// GH #2438: a program whose only entry is `fn main` is a closed world too;
@@ -351,6 +355,7 @@ fn an_imported_locus_is_not_judged() {
     }
     let all = check_program(&prog);
     assert!(of(&all, "band").is_empty(), "{all:?}");
+    assert!(warnings(&all).is_empty(), "{all:?}");
 }
 
 #[test]
