@@ -1010,14 +1010,25 @@ locus S3Fold {
     fn of(name: String) -> S3Connection { return self.by_name.get(name) or S3Connection { }; }
 }
 
-// Whether `journal` holds a row of `kind` about `entity`.
-fn s3_has_row(journal: String, kind: String, entity: String) -> Bool {
-    for line in std::str::lines(journal) {
-        if len(line) == 0 { continue; }
-        let e = dna::parse_row(line, "");
-        if e.kind == kind && e.entity == entity { return true; }
+type S3Key {
+    key: String = "";
+}
+
+@form(hashmap)
+locus S3KeySet {
+    capacity { pool rows of S3Key indexed_by key; }
+}
+
+// A set of `kind entity` keys, so a listing asks it, not the journal,
+// whether a row is there (#2454 review: the handoff listing read the whole
+// journal once per handoff to find its peer's acceptance).
+locus S3Keys {
+    params { keys: S3KeySet = S3KeySet { }; }
+    fn add(k: String) { self.keys.set(S3Key { key: k }); }
+    fn has(k: String) -> Bool {
+        let r = self.keys.get(k) or S3Key { };
+        return len(r.key) > 0;
     }
-    return false;
 }
 
 fn s3_connection_state(c: S3Connection) -> String {
@@ -1030,6 +1041,11 @@ fn s3_connection_state(c: S3Connection) -> String {
 fn s3_connection_to(journal: String, peer: String) -> String {
     let f = S3Fold { };
     f.fold(journal);
+    return s3_connection_in(f, peer);
+}
+
+// `s3_connection_to` over a fold already made.
+fn s3_connection_in(f: S3Fold, peer: String) -> String {
     for name in std::str::lines(f.ordered()) {
         if len(name) == 0 { continue; }
         let c = f.of(name);
@@ -1110,7 +1126,17 @@ fn s3_handoff_item(
 // with the record's.
 fn s3_handoffs_json(root: String, journal: String) -> String {
     let mut items = "";
-    let mut seen = "\n";
+    let accepted = S3Keys { };
+    for line in std::str::lines(journal) {
+        if len(line) == 0 { continue; }
+        let e = dna::parse_row(line, "");
+        if e.kind == "handoff.accepted_by_peer" || e.kind == "handoff.accepted" {
+            accepted.add(e.kind + " " + e.entity);
+        }
+    }
+    let seen = S3Keys { };
+    let f = S3Fold { };
+    f.fold(journal);
     for line in std::str::lines(journal) {
         if len(line) == 0 { continue; }
         let e = dna::parse_row(line, "");
@@ -1120,14 +1146,14 @@ fn s3_handoffs_json(root: String, journal: String) -> String {
         {
             continue;
         }
-        let key = "\n" + e.kind + " " + e.entity + "\n";
-        if std::str::contains(seen, key) { continue; }
-        seen = seen + e.kind + " " + e.entity + "\n";
+        let key = e.kind + " " + e.entity;
+        if seen.has(key) { continue; }
+        seen.add(key);
         let state = if e.kind == "handoff.accepted" {
             "accepted"
         } else if e.kind == "handoff.refused" {
             "refused"
-        } else if s3_has_row(journal, "handoff.accepted_by_peer", e.entity) {
+        } else if accepted.has("handoff.accepted_by_peer " + e.entity) {
             "accepted_by_peer"
         } else {
             "published"
@@ -1144,22 +1170,19 @@ fn s3_handoffs_json(root: String, journal: String) -> String {
     // GH #1590: what other records sent, as this record's memory keeps it
     // (display only: an inbox memory could not read shows no handoffs)
     let inbox = dna::MemoryExchange { repo: root, dsn_env: dna::own_dsn_env() };
-    let mut lines = inbox.lines();
-    while len(lines) > 0 {
-        let lnl = std::str::index_of(lines, "\n");
-        let line = if lnl < 0 { lines } else { lines[0..lnl] };
-        lines = if lnl < 0 { "" } else { lines[(lnl + 1)..len(lines)] };
+    let held = inbox.lines();
+    for line in std::str::lines(held) {
         if len(line) == 0 { continue; }
         let e = dna::envelope_of(std::json::find_string_field(line, "envelope"));
         if e.kind != "received" || !dna::signed_line_holds(line) { continue; }
-        if s3_has_row(journal, "handoff.accepted", e.entity) { continue; }
-        let key = "\nreceived " + e.entity + "\n";
-        if std::str::contains(seen, key) { continue; }
-        seen = seen + "received " + e.entity + "\n";
+        if accepted.has("handoff.accepted " + e.entity) { continue; }
+        let key = "received " + e.entity;
+        if seen.has(key) { continue; }
+        seen.add(key);
         items = items + (if len(items) > 0 { "," } else { "" })
             + s3_handoff_item(
                 e.entity,
-                s3_connection_to(journal, e.sender),
+                s3_connection_in(f, e.sender),
                 std::json::find_string_field(e.body, "kind"),
                 std::json::find_string_field(e.body, "subject"),
                 "received",
