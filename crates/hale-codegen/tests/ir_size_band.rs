@@ -111,7 +111,7 @@ const EMPTY: &str = "fn main() { }\n";
 // ~2k lines and 22 defines to each. Above the floor 73-bounded-bus 3686,
 // 44, 657; 89-nested-locus-teardown 4833, 54, 475; 69-http-router 3256,
 // 38, 289.
-const FLOOR: IrSize = IrSize { lines: 75661, defines: 799, calls: 8134 };
+const FLOOR: IrSize = IrSize { lines: 83231, defines: 799, calls: 8134 };
 const BOUNDED_BUS: IrSize = IrSize { lines: 79347, defines: 843, calls: 8791 };
 const NESTED_TEARDOWN: IrSize = IrSize { lines: 80494, defines: 853, calls: 8609 };
 const HTTP_ROUTER: IrSize = IrSize { lines: 78917, defines: 837, calls: 8423 };
