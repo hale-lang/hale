@@ -17843,6 +17843,22 @@ impl<'a> Checker<'a> {
                                         }
                                     }
                                 }
+                            } else if let Some(form) = self
+                                .typed
+                                .monomorphs
+                                .named(ln)
+                                .and_then(|m| self.templates.get(m.template))
+                                .and_then(|t| match t {
+                                    GenericTemplate::Locus(l) => l.form.as_ref().map(|f| f.name.name.clone()),
+                                    _ => None,
+                                })
+                            {
+                                // #2462 review: a generic form's monomorph walks its
+                                // pseudo-field as its template does; the cell keeps the
+                                // permissive binding
+                                if matches!((form.as_str(), fname.name.as_str()), ("vec", "items") | ("hashmap", "entries")) {
+                                    handled = true;
+                                }
                             }
                         }
                     }
@@ -17884,9 +17900,15 @@ impl<'a> Checker<'a> {
                             // refused it ("for-loop iterator must be an array").
                             // A form is walked through its pseudo-field.
                             Ty::Named(n) => {
-                                let form = self
-                                    .locus_decls
-                                    .get(n.as_str())
+                                // a generic form's monomorph (`ItemList_Int`) by its
+                                // template, which carries the `@form` (#2462 review)
+                                let form = self.locus_decls.get(n.as_str()).copied().or_else(|| {
+                                    let mono = self.typed.monomorphs.named(&n)?;
+                                    match self.templates.get(mono.template)? {
+                                        GenericTemplate::Locus(l) => Some(l),
+                                        _ => None,
+                                    }
+                                })
                                     .and_then(|d| d.form.as_ref())
                                     .map(|f| f.name.name.clone());
                                 if let Some(field) = match form.as_deref() {

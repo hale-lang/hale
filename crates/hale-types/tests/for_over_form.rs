@@ -44,3 +44,15 @@ fn a_for_over_a_hashmap_locus_names_entries() {
     let got = messages(src);
     assert!(got.iter().any(|m| m.contains("`@form(hashmap)` locus `Rows` itself") && m.contains("for x in m.entries")), "{got:?}");
 }
+
+const GENERIC: &str = "@form(vec)\nlocus ItemList<T> {\n    capacity { heap cells of Int; }\n}\n";
+
+#[test]
+fn a_generic_vec_is_refused_bare_and_walked_through_items() {
+    let refused = format!("{GENERIC}fn main() {{\n    let v: ItemList<Int> = ItemList {{ }};\n    for x in v {{ println(x); }}\n}}\n");
+    let got = messages(&refused);
+    assert!(got.iter().any(|m| m.contains("itself") && m.contains("for x in v.items")), "{got:?}");
+    let walked = format!("{GENERIC}fn main() {{\n    let v: ItemList<Int> = ItemList {{ }};\n    for x in v.items {{ println(x); }}\n}}\n");
+    let got = messages(&walked);
+    assert!(!got.iter().any(|m| m.contains("itself") || m.contains("no field")), "{got:?}");
+}
