@@ -1366,7 +1366,12 @@ unless it can hand a value to the next iteration through the frame:
   2. it names an outside `bounded[T; N]` or `BytesMut` at all (a
      `bounded` write into a field or record is a call, rule 3);
   3. it hands a call (any but a builtin that only reads, by a name
-     no fn can take: `len`, `println`, `to_string`, …) an argument
+     no fn can take: `len`, `println`, `to_string`, …, or a native
+     `std::` function that reads its arguments and keeps none: one
+     taking only scalars and texts, returning a scalar or nothing,
+     that cannot fail and does no more than a system call, a block,
+     the clock or a standard stream, such as
+     `std::io::fs::file_exists`, GH #2457) an argument
      that is neither owned nor a locus passed whole. A value is
      *owned* (a literal, a scalar, a value this iteration made, a path
      into one, a call's result when every argument was owned), *whole*
