@@ -11498,6 +11498,29 @@ fn check_bus_payload_carriable(
                             }),
                             _ => false,
                         });
+                        // GH #2434: a batch handler takes a native `shm_ring`'s
+                        // batch; on a topic no `shm_ring` binding carries (an
+                        // unbound one, a `unix(...)` one) the build refused it
+                        // ("expected Drain<T>, got T"). Only when every row
+                        // for the topic resolves and none is a ring, so a
+                        // binding read from elsewhere is never refused here.
+                        let rows: Vec<_> = bindings.rows.iter().filter(|r| r.topic == t.name).collect();
+                        let ring = rows.iter().any(|r| {
+                            r.entry(bundle).is_none_or(|e| matches!(e.transport, TransportSpec::ShmRing { .. }))
+                        });
+                        if batch && !ring {
+                            diags.push(Diag::ty(
+                                *span,
+                                format!(
+                                    "subscribe `{}`: a `Drain<T>` batch handler takes the batch a native `shm_ring` \
+                                     hands its reader, and {}: take one record per call (`fn {}(v: T)`), or bind the \
+                                     topic to an `shm_ring`",
+                                    t.name,
+                                    if rows.is_empty() { "no binding carries this topic" } else { "this topic's binding is no `shm_ring`" },
+                                    handler.name
+                                ),
+                            ));
+                        }
                         if layout_bound && batch {
                             diags.push(Diag::ty(
                                 *span,
@@ -17461,6 +17484,23 @@ impl<'a> Checker<'a> {
                 let declared = ty.as_ref().map(|te| crate::resolve::resolve_type_expr(te, &self.top.names));
                 let got = self.check_expr_expecting_in(value, declared.as_ref(), true);
                 self.refuse_unit_value(&got, value, &format!("let `{}`", name.name));
+                // GH #2436: a `Drain<T>` is a batch handler's parameter and a
+                // `for`'s iterable, and no storable value (spec/semantics.md
+                // § Batch / drain dispatch); `let f = feed;` checked clean
+                if let Ty::Named(n) = &got {
+                    if n.strip_prefix("Drain_").is_some_and(|t| self.known.contains_key(t)) {
+                        self.diags.push(Diag::ty(
+                            value.span(),
+                            format!(
+                                "let `{}`: a `Drain<{}>` is no storable value, only a batch handler's parameter \
+                                 and a `for`'s iterable; iterate it where it is (`for t in {} {{ … }}`)",
+                                name.name,
+                                &n["Drain_".len()..],
+                                Self::spell_receiver(value)
+                            ),
+                        ));
+                    }
+                }
                 let bound = match ty {
                     Some(te) => {
                         // GH #877: the one annotation that lives in a
@@ -27516,6 +27556,21 @@ impl<'a> Checker<'a> {
                     Ty::Bounded(elem, _) => {
                         let recv = Self::spell_receiver(receiver);
                         self.refuse_bounded_index(&recv, &rt, *elem, *span)
+                    }
+                    // GH #2435: a locus has no index; `self.w[0]` on a
+                    // `replicas = N` field checked clean and the build refused
+                    // it ("indexing a non-array value")
+                    Ty::Named(n) if self.locus_decls.contains_key(n.as_str()) => {
+                        let recv = Self::spell_receiver(receiver);
+                        self.diags.push(Diag::ty(
+                            *span,
+                            format!(
+                                "`{recv}[i]`: `{recv}` is a `{n}` locus, which has no index; a `replicas = N` \
+                                 placement's instances are not addressable one by one (no `field[i]`, \
+                                 spec/runtime.md): they pull from the bus or run their own loop"
+                            ),
+                        ));
+                        Ty::Unknown
                     }
                     _ => Ty::Unknown,
                 }
