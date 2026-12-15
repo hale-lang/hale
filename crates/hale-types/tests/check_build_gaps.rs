@@ -35,23 +35,23 @@ fn a_drain_bound_by_let_is_refused() {
     assert!(got.iter().any(|m| m.contains("is no storable value")), "{got:?}");
 }
 
+/// #2466 review: `Drain<Update>` is named `Drain_Update` inside the check,
+/// so a type the program declares under that name is refused where it is
+/// declared, and a real drain bound by `let` is still refused beside it.
 #[test]
-fn a_record_the_program_names_drain_something_is_its_own() {
-    let src = "locus Update { params { x: Int = 0; } }\ntype Drain_Update { y: Int = 1; }\nfn main() {\n    let r = Drain_Update { y: 42 };\n    println(r.y);\n}\n";
+fn a_type_named_like_a_drain_is_refused() {
+    let src = "type Update { n: Int = 0; }\ntype Drain_Update { label: Int = 0; }\ntopic Updates { payload: Update; subject: \"u\"; }\nlocus Agg {\n    params { total: Int = 0; }\n    bus { subscribe Updates as on_updates; }\n    fn on_updates(feed: Drain<Update>) {\n        let f = if true { feed } else { feed };\n        for u in f { self.total = self.total + u.n; }\n    }\n}\nfn main() { Agg { }; }\n";
     let got = messages(src);
-    assert!(!got.iter().any(|m| m.contains("is no storable value")), "{got:?}");
+    assert!(got.iter().any(|m| m.starts_with("type `Drain_Update`: the name is the batch drain `Drain<Update>`'s")), "{got:?}");
+    assert!(got.iter().any(|m| m.starts_with("let `f`") && m.contains("is no storable value")), "{got:?}");
 }
 
-/// #2466 review: a record the program declares as `Drain_Update` beside a
-/// real `Drain<Update>` parameter leaves both as they are: the record binds,
-/// the batch drain does not.
+/// A name that only starts like one, over no declared type, is the program's.
 #[test]
-fn a_drain_beside_a_record_named_like_it_is_still_refused() {
-    let src = "type Update { n: Int = 0; }\ntype Drain_Update { label: Int = 0; }\ntopic Updates { payload: Update; subject: \"u\"; }\nlocus Agg {\n    params { total: Int = 0; }\n    bus { subscribe Updates as on_updates; }\n    fn on_updates(feed: Drain<Update>) {\n        let r = Drain_Update { label: 1 };\n        let f = feed;\n        for u in f { self.total = self.total + u.n + r.label; }\n    }\n}\nfn main() { Agg { }; }\n";
+fn a_drain_prefix_over_no_type_is_the_programs() {
+    let src = "type Drain_Nothing { y: Int = 1; }\nfn main() {\n    let r = Drain_Nothing { y: 42 };\n    println(r.y);\n}\n";
     let got = messages(src);
-    let refused: Vec<&String> = got.iter().filter(|m| m.contains("is no storable value")).collect();
-    assert_eq!(refused.len(), 1, "{got:?}");
-    assert!(refused[0].starts_with("let `f`"), "{got:?}");
+    assert!(got.is_empty(), "{got:?}");
 }
 
 #[test]

@@ -12157,6 +12157,29 @@ impl<'a> Checker<'a> {
     }
 
     fn check_top_decl_at(&mut self, decl: &'a TopDecl) {
+        // #2466 review: `Drain<T>` is named `Drain_T` inside the check, so
+        // a type or locus the program declares under that name would be
+        // the same type as the batch drain, and neither could be told from
+        // the other; the name is the drain's.
+        let declared = match decl {
+            TopDecl::Type(t) => Some((&t.name, "type")),
+            TopDecl::Locus(l) => Some((&l.name, "locus")),
+            _ => None,
+        };
+        if let Some((name, what)) = declared {
+            if let Some(t) = name.name.strip_prefix("Drain_") {
+                if self.known.contains_key(t) {
+                    self.diags.push(Diag::ty(
+                        name.span,
+                        format!(
+                            "{what} `{}`: the name is the batch drain `Drain<{t}>`'s, which a \
+                             handler's parameter is typed as; name it otherwise",
+                            name.name
+                        ),
+                    ));
+                }
+            }
+        }
         match decl {
             TopDecl::Locus(l) => self.check_locus(l),
             TopDecl::Fn(f) => self.check_fn(f, None),
@@ -17488,25 +17511,9 @@ impl<'a> Checker<'a> {
                 // `for`'s iterable, and no storable value (spec/semantics.md
                 // § Batch / drain dispatch); `let f = feed;` checked clean
                 if let Ty::Named(n) = &got {
-                    // A `Drain<T>` and a type the program declares as
-                    // `Drain_T` share a name here (#2466 review): the
-                    // declared one is the program's own record, so with one
-                    // declared only a handler's `Drain<…>` parameter, named
-                    // bare, is the batch drain.
-                    let drain_param = match value {
-                        Expr::Ident(i) => self.current_fn.is_some_and(|f| {
-                            f.params.iter().any(|p| {
-                                p.name.name == i.name
-                                    && matches!(&p.ty, TypeExpr::Named { path, generic_args, .. }
-                                        if path.segments.len() == 1
-                                            && path.segments[0].name == "Drain"
-                                            && generic_args.len() == 1)
-                            })
-                        }),
-                        _ => false,
-                    };
+                    // the name is the batch drain's alone: a program's own
+                    // `Drain_T` is refused where it is declared (#2466 review)
                     if n.strip_prefix("Drain_").is_some_and(|t| self.known.contains_key(t))
-                        && (drain_param || self.top.symbols.get(n.as_str()).is_none())
                     {
                         self.diags.push(Diag::ty(
                             value.span(),
