@@ -474,8 +474,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        615,
-        623,
+        617,
+        625,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -653,6 +653,7 @@ fn host() {
         project_dir_name  does={syscall,block,alloc}
         project_name  does={syscall,block,alloc}
         provision_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        provision_slots  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         rec  does={syscall,env,alloc}
         record_append  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_append_batch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -670,6 +671,7 @@ fn host() {
         route_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         row_verified  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_board  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        secrets_declared_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_provision_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_status_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         seeded_listing  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

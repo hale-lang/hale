@@ -1033,8 +1033,9 @@ fn verdict_changes() {
         // RFC #2411: 49 more call lines, the key store, its lock and the key
         // verb; the rows parsed and listed are 19 more sites in its loops
         // #2465 review: +2, `secrets-declared` and the declared-secrets loop
-        // as a fn of its own (its eight sites moved from `provision_secrets`)
-        6034,
+        // as a fn of its own (its eight sites moved from `provision_secrets`);
+        // +3 in its third round, the declaration read and the missing check
+        6037,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3021,8 +3022,9 @@ fn verdict_changes() {
         "dna/host",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
         // RFC #2411: 42 more, the key store, its lock and the key verb
-        // #2465 review: +1, the declared-secrets loop as a fn of its own
-        5697,
+        // #2465 review: +1, the declared-secrets loop as a fn of its own;
+        // +3 in its third round, the declaration read and the missing check
+        5700,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
