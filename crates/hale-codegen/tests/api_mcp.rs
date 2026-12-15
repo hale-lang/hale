@@ -50,6 +50,24 @@ fn public(bound: u32) -> PathBuf {
         .clone()
 }
 
+/// GH #2428 / #2430: the Public program over `mcp::Rpc` with `origins`
+/// listing one browser origin and a 2 KiB body cap, built once per process.
+fn public_guarded() -> PathBuf {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let src = source(16).replace(
+                "mcp::Rpc { bind: std::env::var(\"BIND\"),",
+                "mcp::Rpc { bind: std::env::var(\"BIND\"), origins: \"http://ok.example\", max_request_bytes: 2048,",
+            );
+            assert_ne!(src, source(16), "the guards were written");
+            let bin = harness::unique_bin("api_mcp_public_guarded");
+            build_opts::build_source(&src, &bin, &build_opts::options()).expect("build the guarded Public program over mcp::Rpc");
+            bin
+        })
+        .clone()
+}
+
 /// A JSON string's content: `text` with `\` and `"` escaped.
 fn esc(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
@@ -231,11 +249,13 @@ fn tools_list_is_the_mcp_projection_filtered_by_the_caller() {
 fn initialize_ping_and_notifications_answer_as_mcp_requires() {
     let server = Server::start(&public(16), &[]);
     server.ready();
+    // GH #2432: a proposed revision the listener cannot serve (2024-11-05
+    // needs an SSE endpoint) is answered with the one it speaks
     let init = rpc(server.port, Some("t-alice"), &message(7, "initialize", "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}"));
     assert_eq!(init.status, 200, "{}", init.body);
     assert_eq!(
         init.body,
-        format!("{{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{\"listChanged\":false}}}},\"serverInfo\":{{\"name\":\"Public\",\"version\":\"{DIGEST}\"}}}}}}")
+        format!("{{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{{\"tools\":{{\"listChanged\":false}}}},\"serverInfo\":{{\"name\":\"Public\",\"version\":\"{DIGEST}\"}}}}}}")
     );
     // no version asked: the current one is answered; a string id is echoed verbatim
     let bare = rpc(server.port, Some("t-alice"), "{\"jsonrpc\":\"2.0\",\"id\":\"abc\",\"method\":\"initialize\",\"params\":{}}");
@@ -501,5 +521,112 @@ fn main() {{ D {{ }}; }}
         at = end;
     }
     assert!(!text.contains("#/schemas/"), "no description-form reference leaks: {}", got.body);
+    assert!(server.finish().status.success());
+}
+
+/// GH #2428: a browser's `Origin` is validated before the bearer is read
+/// (MCP Streamable HTTP, Transports § Security Warning): one `origins` does
+/// not list is 403 with the `forbidden` error object, one it lists and
+/// none at all are served. GH #2430: `max_request_bytes` caps a body as
+/// `http::Rest`'s does.
+#[test]
+fn an_origin_the_transport_does_not_allow_is_refused_before_the_bearer() {
+    let server = Server::start(&public_guarded(), &[]);
+    server.ready();
+    let rec = recording("result");
+    let token = "t-alice";
+    let call = |id: u32, extra: Vec<(String, String)>| {
+        let mut headers = vec![
+            h("Content-Type", "application/json"),
+            h("Accept", "application/json, text/event-stream"),
+            bearer(token),
+            h("Hale-Surface-Digest", DIGEST),
+        ];
+        headers.extend(extra);
+        request(server.port, "POST", "/mcp", &headers, Some(&tools_call(&rec, id)))
+    };
+    // an Origin that is not listed: 403, the forbidden error object, no result
+    let got = call(1, vec![h("Origin", "http://evil.example")]);
+    assert_eq!(got.status, 403, "{}", got.body);
+    assert!(got.body.contains("\"code\":-32009") && got.body.contains("\"message\":\"forbidden\""), "{}", got.body);
+    assert!(!got.body.contains("\"result\""), "{}", got.body);
+    assert!(got.body.contains("\"id\":1,"), "the refusal carries the request's id: {}", got.body);
+    // the same with no bearer at all is still the Origin refusal, not 401:
+    // the Origin is judged first
+    let mut no_bearer = vec![h("Content-Type", "application/json"), h("Origin", "http://evil.example")];
+    no_bearer.push(h("Accept", "application/json"));
+    let got = request(server.port, "POST", "/mcp", &no_bearer, Some(&tools_call(&rec, 2)));
+    assert_eq!(got.status, 403, "{}", got.body);
+    // the listed Origin, and no Origin: served
+    let got = call(3, vec![h("Origin", "http://ok.example")]);
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(got.body.contains("\"id\":3,\"result\""), "{}", got.body);
+    let got = call(4, vec![]);
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(got.body.contains("\"id\":4,\"result\""), "{}", got.body);
+    // HTTP field whitespace around a listed Origin is not part of its value
+    let got = call(6, vec![h("Origin", "http://ok.example ")]);
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(got.body.contains("\"id\":6,\"result\""), "{}", got.body);
+    // an Origin header with an empty value is present, and not listed
+    let got = call(7, vec![h("Origin", "")]);
+    assert_eq!(got.status, 403, "{}", got.body);
+    // GH #2430: a body over the cap is refused before it is read
+    let big = format!("{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\",\"params\":{{\"pad\":\"{}\"}}}}", "x".repeat(4096));
+    let got = request(
+        server.port,
+        "POST",
+        "/mcp",
+        &[h("Content-Type", "application/json"), bearer(token)],
+        Some(&big),
+    );
+    assert_eq!(got.status, 413, "{}", got.body);
+    assert!(server.finish().status.success());
+}
+
+/// GH #2432: `initialize` answers the one version this transport speaks,
+/// never an arbitrary proposal and never an earlier revision whose wire
+/// behaviours (batches, SSE) this listener lacks; a later message naming
+/// another `MCP-Protocol-Version`, a notification included, is 400; the
+/// spoken one, with HTTP field whitespace, or no header is served.
+#[test]
+fn the_protocol_version_is_negotiated_not_echoed() {
+    let server = Server::start(&public(16), &[]);
+    server.ready();
+    let token = "t-alice";
+    let init = |id: u32, proposed: &str| rpc(server.port, Some(token), &message(id, "initialize", &format!("{{\"protocolVersion\":\"{proposed}\",\"capabilities\":{{}},\"clientInfo\":{{\"name\":\"t\",\"version\":\"0\"}}}}")));
+    let got = init(1, "2099-01-01");
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(got.body.contains("\"protocolVersion\":\"2025-06-18\""), "an unknown proposal is answered with the spoken version: {}", got.body);
+    let got = init(2, "2025-03-26");
+    assert!(got.body.contains("\"protocolVersion\":\"2025-06-18\""), "an earlier revision is not advertised (no batches here): {}", got.body);
+    let got = init(3, "2025-06-18");
+    assert!(got.body.contains("\"protocolVersion\":\"2025-06-18\""), "{}", got.body);
+    let post = |header: Option<&str>, body: &str| {
+        let mut headers = vec![h("Content-Type", "application/json"), h("Accept", "application/json"), bearer(token)];
+        if let Some(v) = header {
+            headers.push(h("MCP-Protocol-Version", v));
+        }
+        request(server.port, "POST", "/mcp", &headers, Some(body))
+    };
+    let ping = |id: u32, header: Option<&str>| post(header, &message(id, "ping", "{}"));
+    let got = ping(4, Some("2099-01-01"));
+    assert_eq!(got.status, 400, "{}", got.body);
+    assert!(got.body.contains("\"code\":-32600") && got.body.contains("\"id\":4,"), "{}", got.body);
+    let got = ping(5, Some("2025-03-26"));
+    assert_eq!(got.status, 400, "a revision the listener cannot serve: {}", got.body);
+    let got = ping(6, Some("2025-06-18 "));
+    assert_eq!((got.status, got.body.contains("\"result\":{}")), (200, true), "field whitespace is not part of the value: {}", got.body);
+    let got = ping(7, Some(""));
+    assert_eq!(got.status, 400, "a present, empty header names no version: {}", got.body);
+    let got = ping(8, None);
+    assert_eq!((got.status, got.body.contains("\"result\":{}")), (200, true), "{}", got.body);
+    // a notification is held to the same header
+    let note = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+    let got = post(Some("2099-01-01"), note);
+    assert_eq!(got.status, 400, "{}", got.body);
+    assert!(got.body.contains("\"code\":-32600") && got.body.contains("\"id\":null"), "{}", got.body);
+    let got = post(Some("2025-06-18"), note);
+    assert_eq!(got.status, 202, "{}", got.body);
     assert!(server.finish().status.success());
 }

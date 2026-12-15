@@ -1190,7 +1190,8 @@ Context Protocol server over the Streamable HTTP transport's plain-JSON
 form: a JSON-RPC 2.0 message in the body of `POST /mcp`, its answer in the
 response, one request to a connection. It is written at a serve site, or
 held as a param and named, with the fields `bind` (`host:port`),
-`principals` (the bearer source, required) and `roles` (the role source):
+`principals` (the bearer source, required), `roles` (the role source),
+`origins` and `max_request_bytes`:
 
 ```hale,fragment
 public: api::Exposure = api::serve(Public, mcp::Rpc { bind: "127.0.0.1:8090", principals: self.bearer, roles: self.public_roles }, as: "public", receivers: { Orders: self.orders }, bound: 64, on_full: refuse);
@@ -1211,7 +1212,10 @@ and the encoding.
   holds `__` or starts or ends with `_` writes each of its `_` as `_-`, a
   `-` being no part of an identifier, so no two members share a tool
   name), described as `hale
-  check --api --mcp` describes it, its `inputSchema` the request's schema
+  check --api --mcp` describes it (a member's error written inline, an
+  enum with payload variants, is named by its `x-hale-type`, so the
+  "its failure is the handler error" clause is served as the static form
+  prints it: GH #2430), its `inputSchema` the request's schema
   made self-contained (a type it reaches under `$defs`), `x-hale-requires`
   the roles. A caller holding no role sees the members that require none.
   A member whose request is not an object (an MCP tool's input is one)
@@ -1224,9 +1228,30 @@ and the encoding.
   `Hale-Surface-Digest` or `params._meta["hale/digest"]`. The tool is
   found, not decoded: the member is the row whose tool name it is, and a
   name no row has is `malformed`, `unknown_member`.
+- **`Origin` is validated** (GH #2428; MCP Streamable HTTP, Transports
+  § Security Warning). `origins: String` lists the origins a browser
+  client may send, in `cors`'s grammar (comma-separated, each matched
+  whole, `*` for any; `""`, the default, lists none). A request whose
+  `Origin` is present and not listed (its value trimmed of HTTP field
+  whitespace; an empty value is present and not listed) is refused `403`
+  with the error object `-32009`, `"forbidden"`, carrying the message's
+  `id`, before its bearer is read; a request with no `Origin` header at
+  all (a non-browser client) is not asked. The transport
+  answers no CORS headers: a browser page is not a client of it.
+- **`max_request_bytes`** (GH #2430) is the body cap the listener's
+  connections hold, with § The REST transport's semantics (default 1 MiB,
+  at most 1 GiB): a declared body over it is refused `413` before a byte
+  of it is read.
 - **The session methods are the transport's.** `initialize` answers the
-  client's `protocolVersion` (the current one, `2025-06-18`, when it
-  names none), the capability `tools` and `serverInfo` as the surface's
+  client's `protocolVersion` when it is the one version the transport
+  speaks, `2025-06-18`, else that version, so a client falls back or
+  disconnects (GH #2432; Lifecycle § Version negotiation; the earlier
+  revisions are not advertised: `2025-03-26` requires a receiver to take
+  a batch and `2024-11-05` an SSE endpoint, neither of which this listener
+  serves); every later message's `MCP-Protocol-Version` header, a
+  notification's included, naming any other version is refused `400` with
+  the `-32600` error object, and a message with no such header is served
+  (Transports § Protocol Version Header). `initialize` answers the capability `tools` and `serverInfo` as the surface's
   name and digest; `ping` answers `{}`; a notification (a message with no
   `id`) is answered `202` with no body; any other method is `-32601`. All
   of them need a caller the bearer names, as every request does. There is
@@ -1244,7 +1269,7 @@ and the encoding.
   unknown method `-32601`, and an unknown tool or a payload that does not
   decode `-32602`), `digest_mismatch` `-32003`, `unauthenticated` `-32004`,
   `unauthorized` `-32005`, `full` `-32006`, `shutting_down` `-32007`,
-  `unavailable` `-32008`; the server error is `-32603`, `"server_error"`,
+  `unavailable` `-32008`, `forbidden` `-32009` (GH #2428); the server error is `-32603`, `"server_error"`,
   `D` = `{"kind": "server"}`. The answer carries the request's `id`
   verbatim (`null` when the message had none that could be read) and is
   HTTP `200`, except `unauthenticated`, which is `401` as MCP's
@@ -2884,7 +2909,7 @@ An enum's names gives the word rule); a variant's own key wins, a lossless
 catch-all keeps none, and the spelling is the tag's in every respect: the
 codecs, the description and its `"x-hale-variants"`, the digest, and
 `E::name` / `E::parse` all read it, and two variants it spells alike are
-refused as one wire name.
+refused as one wire name. A payload-free variant of such an enum (a non-generic one; a generic enum's variants take no template and stay `Type::Variant`) renders as that same name in text (`to_string`, `String + x`, an f-string; spec/semantics.md § Rendering values as text) unless it declares its own `@display`: an enum that declares how it is spelled on the wire has said how it is spelled (GH #2451).
 
 The description lists the wire names: a payload-free enum's `enum` holds
 them, an object variant's property is keyed by its wire name, and an

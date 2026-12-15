@@ -1006,6 +1006,52 @@ fn a_grpc_exposure_is_described_with_the_grpc_outcomes() {
     }
 }
 
+/// GH #2431: the same exposure served over `mcp::Rpc` is described with
+/// its own listener and the MCP outcome encoding, `forbidden` (-32009)
+/// among its refusal codes, conforms to the schema, and is otherwise the
+/// HTTP exposure's document.
+#[test]
+fn an_mcp_exposure_is_described_with_the_mcp_outcomes() {
+    let program = std::fs::read_to_string(contract_dir().join("program.hl")).expect("program.hl");
+    let swapped = program.replacen(
+        "http::Rpc {\n                bind: \"127.0.0.1:8080\",\n                codec: json,",
+        "mcp::Rpc {\n                bind: \"127.0.0.1:8080\",",
+        1,
+    );
+    assert_ne!(swapped, program, "the contract still serves public over http::Rpc at :8080 with the json codec");
+    let got = hale_over("mcp_described", &swapped, &["--api", "--exposure", "public", "--caller", "alice", "--holds", "trader"]);
+    assert!(errors_against_schema(&got).is_empty(), "{:?}", errors_against_schema(&got));
+    assert_eq!(got["listener"], json!({"transport": "mcp", "address": "127.0.0.1:8080"}));
+    assert_eq!(
+        got["outcomes"],
+        json!({
+            "transport": "mcp",
+            "result": {"field": "result", "body": "response"},
+            "handler_error": {"field": "error", "code": -32001, "data": "error"},
+            "refusal": {
+                "field": "error",
+                "data": "refusal",
+                "code": {
+                    "malformed": -32602,
+                    "digest_mismatch": -32003,
+                    "unauthenticated": -32004,
+                    "unauthorized": -32005,
+                    "full": -32006,
+                    "shutting_down": -32007,
+                    "unavailable": -32008,
+                    "forbidden": -32009
+                }
+            },
+            "server_error": {"field": "error", "code": -32603, "data": "refusal"},
+            "transport_failure": "the transport's own: the connection ends without a response"
+        })
+    );
+    let http: Value = serde_json::from_str(&hale(&["--api", "--exposure", "public", "--caller", "alice", "--holds", "trader"])).expect("JSON");
+    for key in ["members", "schemas", "caller", "digest", "surface", "streams", "notes"] {
+        assert_eq!(got[key], http[key], "`{key}` does not depend on the transport");
+    }
+}
+
 /// The model's digests are the ones digest.md folds by hand, and each
 /// row's shape hashes are digest.md's shapes.
 #[test]

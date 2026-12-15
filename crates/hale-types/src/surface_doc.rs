@@ -245,6 +245,7 @@ fn outcomes(transport: &str) -> Result<J, String> {
                             ("full", J::Int(-32006)),
                             ("shutting_down", J::Int(-32007)),
                             ("unavailable", J::Int(-32008)),
+                            ("forbidden", J::Int(-32009)),
                         ]),
                     ),
                 ]),

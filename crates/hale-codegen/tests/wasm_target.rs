@@ -1118,3 +1118,57 @@ fn wasm_vec_truncate_past_u32_keeps_the_vec() {
     );
 }
 
+
+/// GH #2433: under wasm the shim's `fprintf` is inert and `abort()` a
+/// trap, so the cap diagnostic goes through the loader's console writer
+/// first; a program birthing a third child into a cap of two shows the cap
+/// and never the third birth.
+#[test]
+fn wasm_recognition_cap_overflow_names_the_cap() {
+    let (Some(_clang), Some(_wasm_ld), Some(node)) =
+        (tool("clang"), tool("wasm-ld"), tool("node"))
+    else {
+        eprintln!("SKIP wasm_recognition_cap_overflow_names_the_cap: toolchain missing");
+        return;
+    };
+    let src = r#"
+        target wasm { }
+        locus Leaf {
+            params {
+                value: Int = 0;
+                label: String = "";
+            }
+            contract {
+                expose value: Int;
+            }
+            birth() { self.label = "leaf " + to_string(self.value); }
+        }
+        locus Parent : projection recognition(cap=2, fixed_cell) {
+            contract { consume value: Int; }
+            accept(c: Leaf) { }
+            run() {
+                let _a = Leaf { value: 1 };
+                let _b = Leaf { value: 2 };
+                println("two fit");
+                let _c = Leaf { value: 3 };
+                println("three fit");
+            }
+        }
+        fn main() {
+            Parent { };
+        }
+    "#;
+    let wasm = tmp("recpool_cap.wasm");
+    build_wasm(src, &wasm);
+    let loader = wasm.with_extension("mjs");
+    let run = Command::new(&node).arg(&loader).output().expect("run node loader");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    let _ = std::fs::remove_file(&wasm);
+    let _ = std::fs::remove_file(&loader);
+    assert!(!run.status.success(), "the third birth traps the module:\nstdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains("two fit") && !stdout.contains("three fit") && stdout.contains("cap = 2"),
+        "the cap is named on the console before the trap:\nstdout: {stdout}\nstderr: {stderr}"
+    );
+}

@@ -46,7 +46,43 @@ fn parse_failure(s: String) -> String {
     return "parsed " + Lifecycle::name(l);
 }
 
+@wire_case(snake)
+type Mode = enum { Chat, Goal, @display("the other one") Other, Carry(Int) };
+type Plain = enum { Chat, Goal };
+// a generic `@wire_case` enum takes no template (GH #2453 review): it builds
+// and stays structural
+@wire_case(snake)
+type Outcome<T> = enum { Empty, Present(T) };
+
+// GH #2451: a `@wire_case` enum's payload-free variant renders as its wire
+// name in text, `@display` still wins, a payload variant stays structural,
+// and an enum without `@wire_case` is unchanged.
+fn wire_name_is_the_text() {
+    let g = Mode::Goal;
+    std::test::assert_eq_str(to_string(g), "goal", "to_string prints the wire name");
+    std::test::assert_eq_str("mode " + g, "mode goal", "`+` prints the wire name");
+    std::test::assert_eq_str(f"mode {g}", "mode goal", "an f-string prints the wire name");
+    std::test::assert_eq_str(
+        to_string(Mode::Chat),
+        Mode::name(Mode::Chat),
+        "name() is the same word",
+    );
+    std::test::assert_eq_str(to_string(Mode::Other), "the other one", "an explicit @display wins");
+    std::test::assert_eq_str(
+        to_string(Mode::Carry(3)),
+        "Mode::Carry(3)",
+        "a payload variant stays structural",
+    );
+    std::test::assert_eq_str(to_string(Plain::Goal), "Plain::Goal", "no @wire_case, no change");
+    std::test::assert_eq_str(
+        f"{g:?}",
+        "Mode::Goal",
+        "the structural form is still asked for by name",
+    );
+}
+
 fn main() {
+    wire_name_is_the_text();
     // the declared name, the index, the variants in declaration order
     std::test::assert_eq_str(
         Lifecycle::name(Lifecycle::Archived),

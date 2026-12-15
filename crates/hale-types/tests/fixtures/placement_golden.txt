@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#aa08d994
+== crates/hale-stdlib/hl/api_rpc.hl#24186f1d
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -5232,6 +5232,10 @@ dynamic	Leaf	on main	in the seed
 row	Parent@main1	Parent	main	default
 dynamic	Leaf	on main	in the seed
 
+== crates/hale-codegen/tests/recpool_codegen.rs#49aa6108
+row	Parent@main1	Parent	main	default
+dynamic	Leaf	on main	in the seed
+
 == crates/hale-codegen/tests/recv_into.rs#e02073c4
 row	__StdBytesBytesBuilder@main1	__StdBytesBytesBuilder	main	default
 
@@ -6318,6 +6322,10 @@ dynamic	Small	on main	in the seed
 
 == crates/hale-codegen/tests/wasm_target.rs#9f9ee9e7
 row	V@main1	V	main	default
+
+== crates/hale-codegen/tests/wasm_target.rs#b6c104fd
+row	Parent@main1	Parent	main	default
+dynamic	Leaf	on main	in the seed
 
 == crates/hale-codegen/tests/ws1_ffi_handle_reassign.rs#60aaaf4b
 dynamic	Conn	on main	in the seed

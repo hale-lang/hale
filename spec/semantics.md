@@ -967,7 +967,11 @@ type Side = enum {
   fields the template names; a record holding a `Bytes` takes no
   template, so `{x:?}` always has a form to show.
 - **Where:** a record `type`, not generic; an enum's variants, each
-  its own (a variant without one renders structurally), not of a
+  its own (a variant without one renders structurally, except under
+  `@wire_case` on a non-generic enum: there a payload-free variant
+  without a template renders as its wire name, the spelling the enum
+  declared, GH #2451; a generic enum's variants stay structural, as
+  they take no template), not of a
   generic enum. Not on an enum as a whole, a set (a set renders as
   its member does), an alias or a scalar (each renders as what it
   names) or a locus (never printable). Each is refused at the
@@ -1821,6 +1825,11 @@ children it *tracks* — i.e. one whose body iterates
 holds no per-child handle and relies on flow/`terminate` reclaim.)
 
 ### Locus method dispatch
+
+**A locus declares each method once.** A second `fn` of one name in a
+locus is a type error at the second declaration, naming the first, as
+a second param, field or variant is (GH #1141, #2452); until then one
+of the two won the call and the source could not say which.
 
 **Methods on loci may not return locus values.** This is the
 load-bearing rule for locus method dispatch in Hale. The

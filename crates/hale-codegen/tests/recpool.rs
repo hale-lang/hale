@@ -32,6 +32,13 @@ fn driver_c_path() -> PathBuf {
     p
 }
 
+/// macOS's linker wants the runtime's unreferenced observer symbols
+/// stripped, or the standalone driver does not link (GH #2444 review).
+#[cfg(target_os = "macos")]
+const DEAD_STRIP: &[&str] = &["-Wl,-dead_strip"];
+#[cfg(not(target_os = "macos"))]
+const DEAD_STRIP: &[&str] = &[];
+
 fn build_driver(tag: &str) -> PathBuf {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -51,6 +58,7 @@ fn build_driver(tag: &str) -> PathBuf {
         .arg("-Wall")
         .arg("-Wextra")
         .arg("-lpthread")
+        .args(DEAD_STRIP)
         .arg("-o")
         .arg(&bin)
         .status()
@@ -81,10 +89,23 @@ fn recpool_fixed_basic_round_trip() {
     run_mode(&bin, "fixed_basic");
 }
 
+/// GH #2433: a full pool's acquire is the hard error the spec promises,
+/// named, never a NULL for the caller to store.
 #[test]
-fn recpool_fixed_overflow_returns_null() {
+fn recpool_fixed_overflow_is_a_hard_error() {
     let bin = build_driver("fixed_overflow");
-    run_mode(&bin, "fixed_overflow");
+    let out = Command::new(&bin).arg("fixed_overflow").output().expect("spawn fixed_overflow");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && !stdout.contains("OK ") && !stdout.contains("FAIL "),
+        "the third acquire must abort the driver:\n  status: {}\n  stdout: {stdout}\n  stderr: {stderr}",
+        out.status
+    );
+    assert!(
+        stderr.contains("recognition pool") && stderr.contains("cap = 2"),
+        "the error names the pool and its cap: {stderr}"
+    );
 }
 
 #[test]
