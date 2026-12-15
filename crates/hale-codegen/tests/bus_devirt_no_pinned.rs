@@ -13,14 +13,21 @@
 //!
 //! The fix routes BOTH the mark_pinned emission and the no_pinned flag
 //! through one `program_has_offthread` value, so `no_pinned ==
-//! !program_has_offthread` by construction. This test pins that down at
+//! !program_has_offthread` by construction. That value is now the union
+//! of a placement domain off main (`PlacementTable::places_off_main`) and
+//! ANY binding row of the entry (`BindingRows::binds_on_main`, which
+//! counts listen and connect bindings too since GH #468), as
+//! `codegen.rs` documents at its definition. The runtime also marks the
+//! bus pinned where it spawns a thread codegen cannot see (replay
+//! ingress, a remote registration, a transport server), which is why the
+//! compile-time union must stay the superset. This test pins that down at
 //! the IR level: the eligible subject in an adapter-bearing program is
 //! dispatched with `no_pinned=0`; in an otherwise-identical program
 //! WITHOUT the adapter it is `no_pinned=1`.
 //!
-//! The IR is dumped via `LOTUS_DUMP_IR=1` BEFORE the optimization
+//! The IR is taken (`harness::build_source_ir_text`) BEFORE the optimization
 //! pipeline runs, so the `lotus_bus_dispatch_static` call carries the
-//! flag as a literal i32 constant. Single-threaded test (env toggles).
+//! flag as a literal i32 constant.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
