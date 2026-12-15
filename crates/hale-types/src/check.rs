@@ -13867,6 +13867,39 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
+            // GH #2439: an explicit core affinity on a `reserve`d core,
+            // which is held back for the OS and `main` as a domain on
+            // one is (rule 14): `pinned(core = N)` / `pinned(cores = …)`
+            // and a named pool's `cooperative(pool = X, core(s) = …)`,
+            // which binds the pool's worker thread to those cores (rule 16).
+            let explicit_cores = match &entry.spec {
+                PlacementSpec::Pinned { affinity: PinAffinity::Cores(spec), .. }
+                | PlacementSpec::Cooperative { affinity: PinAffinity::Cores(spec), .. } => Some(spec),
+                _ => None,
+            };
+            if let (Some(spec), Some(tb)) = (explicit_cores, topology) {
+                let reserved = tb.reserved_cores();
+                let hit: Vec<String> = spec
+                    .expand()
+                    .into_iter()
+                    .filter(|c| reserved.contains(c))
+                    .map(|c| c.to_string())
+                    .collect();
+                if !hit.is_empty() {
+                    self.diags.push(Diag::ty(
+                        entry.span,
+                        format!(
+                            "placement entry `{}`: core{} {} {} `reserve`d in the \
+                             `topology {{ }}` block, held back for the OS and `main`; use a \
+                             core outside the reserve, or take it out of `reserve cores`",
+                            entry.field.name,
+                            if hit.len() == 1 { "" } else { "s" },
+                            hit.join(", "),
+                            if hit.len() == 1 { "is" } else { "are" }
+                        ),
+                    ));
+                }
+            }
             // Topology Phase 1a: `pinned(cores = ...)` static
             // validity. The spec is closed-world (literal bounds),
             // so an empty range or a duplicated set element is a
@@ -14008,36 +14041,7 @@ impl<'a> Checker<'a> {
                         }
                         _ => {}
                     },
-                    PinAffinity::Any => {}
-                    // GH #2439: a direct `pinned(core = N)` /
-                    // `pinned(cores = …)` on a `reserve`d core, which is
-                    // held back for the OS and `main`, as a domain on one
-                    // is (rule 14)
-                    PinAffinity::Cores(spec) => {
-                        if let Some(tb) = topology {
-                            let reserved = tb.reserved_cores();
-                            let hit: Vec<String> = spec
-                                .expand()
-                                .into_iter()
-                                .filter(|c| reserved.contains(c))
-                                .map(|c| c.to_string())
-                                .collect();
-                            if !hit.is_empty() {
-                                self.diags.push(Diag::ty(
-                                    entry.span,
-                                    format!(
-                                        "placement entry `{}`: core{} {} {} `reserve`d in the \
-                                         `topology {{ }}` block, held back for the OS and `main`; pin to a \
-                                         core outside the reserve, or take it out of `reserve cores`",
-                                        entry.field.name,
-                                        if hit.len() == 1 { "" } else { "s" },
-                                        hit.join(", "),
-                                        if hit.len() == 1 { "is" } else { "are" }
-                                    ),
-                                ));
-                            }
-                        }
-                    }
+                    PinAffinity::Any | PinAffinity::Cores(_) => {}
                 }
             }
 
