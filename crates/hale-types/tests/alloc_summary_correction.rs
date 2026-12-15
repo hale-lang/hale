@@ -1032,7 +1032,9 @@ fn verdict_changes() {
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
         // RFC #2411: 49 more call lines, the key store, its lock and the key
         // verb; the rows parsed and listed are 19 more sites in its loops
-        6032,
+        // #2465 review: +2, `secrets-declared` and the declared-secrets loop
+        // as a fn of its own (its eight sites moved from `provision_secrets`)
+        6034,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -2316,14 +2318,14 @@ fn verdict_changes() {
             "__lib_dna__host___secrets__organism_secrets StringConcat #8 InUnboundedLoop",
             "__lib_dna__host___secrets__organism_secrets StringConcat #9 InUnboundedLoop",
             "__lib_dna__host___secrets__postgres_owner_vault StringConcat #1 InvokedUnboundedly",
-            "__lib_dna__host___secrets__provision_secrets StringConcat #25 InUnboundedLoop",
-            "__lib_dna__host___secrets__provision_secrets StringConcat #26 InUnboundedLoop",
-            "__lib_dna__host___secrets__provision_secrets StringConcat #27 InUnboundedLoop",
-            "__lib_dna__host___secrets__provision_secrets StringConcat #28 InUnboundedLoop",
-            "__lib_dna__host___secrets__provision_secrets StringConcat #29 InUnboundedLoop",
-            "__lib_dna__host___secrets__provision_secrets StringConcat #30 InUnboundedLoop",
-            "__lib_dna__host___secrets__provision_secrets StringConcat #31 InUnboundedLoop",
-            "__lib_dna__host___secrets__provision_secrets StringConcat #32 InUnboundedLoop",
+            "__lib_dna__host___secrets__provision_slots StringConcat #10 InUnboundedLoop",
+            "__lib_dna__host___secrets__provision_slots StringConcat #11 InUnboundedLoop",
+            "__lib_dna__host___secrets__provision_slots StringConcat #4 InUnboundedLoop",
+            "__lib_dna__host___secrets__provision_slots StringConcat #5 InUnboundedLoop",
+            "__lib_dna__host___secrets__provision_slots StringConcat #6 InUnboundedLoop",
+            "__lib_dna__host___secrets__provision_slots StringConcat #7 InUnboundedLoop",
+            "__lib_dna__host___secrets__provision_slots StringConcat #8 InUnboundedLoop",
+            "__lib_dna__host___secrets__provision_slots StringConcat #9 InUnboundedLoop",
             "__lib_dna__host___secrets__secrets_board StringConcat #1 InUnboundedLoop",
             "__lib_dna__host___secrets__secrets_board StringConcat #10 InUnboundedLoop",
             "__lib_dna__host___secrets__secrets_board StringConcat #11 InUnboundedLoop",
@@ -3019,7 +3021,8 @@ fn verdict_changes() {
         "dna/host",
         // +4 call lines since the leg's key reads the host and the toolchain (GH #2375)
         // RFC #2411: 42 more, the key store, its lock and the key verb
-        5696,
+        // #2465 review: +1, the declared-secrets loop as a fn of its own
+        5697,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",

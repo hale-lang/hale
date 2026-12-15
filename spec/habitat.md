@@ -919,11 +919,11 @@ one its Board ratified, keeping its record, its data and its allocations
   part way is put back. The store's kept graft (`<name>.grafted.json`) names
   the new revision, so a graft that goes on there goes on at it.
 - **What it runs, re-applied**: `vendor/dna` re-materialized when the graft
-  wrote one, the heart's declared migrations run (§ Opt-in heart
-  migrations), the secrets the new revision declares drawn where the vault
-  lacks them (`secrets-provision`, as its graft drew the first; those held
-  are left as they are: GH #2463, a drawn secret new at a revision left the
-  body refusing to start), and its services allocation, when its graft placed one,
+  wrote one, the secrets the new revision declares drawn where the vault
+  lacks them, before anything of the revision runs (`secrets-declared`: no
+  role, include or server touched, and what is held left as it is; GH #2463,
+  a drawn secret new at a revision left the body refusing to start), the heart's declared migrations run (§ Opt-in heart
+  migrations), and its services allocation, when its graft placed one,
   recorded again with what its render ships at the new revision and applied
   through its provider (`Commands::apply_allocations`), which builds its
   images from the new tree. A step that fails leaves the tree moved and the
