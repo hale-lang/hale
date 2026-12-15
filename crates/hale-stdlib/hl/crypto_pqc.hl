@@ -293,7 +293,6 @@ fn __std_crypto_mlkem_encaps(
     };
     return __std_crypto_mlkem_encaps_from_seed(set, ek, m) or raise;
 }
-
 /// The shared secret `ct` carries for `dk`, sealed. A ciphertext that
 /// was not made for this key still yields a secret (FIPS 203's implicit
 /// rejection), one the sender does not share. A ciphertext of the wrong

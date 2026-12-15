@@ -135,7 +135,8 @@ impl Running {
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline {
             match self.lines.recv_timeout(Duration::from_millis(100)) {
-                Ok(l) if l.trim() == want => return,
+                // a port-0 server's ready line carries its bound address (GH #2443)
+                Ok(l) if l.trim() == want || l.trim().starts_with(&format!("{want} on ")) => return,
                 Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
             }

@@ -28,10 +28,10 @@ You can also run `hale iris` standalone to attach to any running `LOTUS_OBS=1` p
 
 | Command | Description |
 |---|---|
-| `hale iris [port] [artifact.json]` | Attaches to all local `LOTUS_OBS=1` processes, fuses their observation rings, and serves HTTP on `port` (default `8787`). If a `--dump-topology` `artifact.json` is provided, overlays declared vs. live topology. |
+| `hale iris [port] [artifact.topology]` | Attaches to all local `LOTUS_OBS=1` processes, fuses their observation rings, and serves HTTP on `port` (default `8787`). If a `--dump-topology` `artifact.json` is provided, overlays declared vs. live topology. |
 | `hale iris --diff <a.topology> <b.topology>` | Computes `hale model diff` between two topology artifacts and renders the semantic diff over the live fleet (view key `4`), using `b.topology` as the target law artifact. |
 | `hale iris --diff <diff.json>` | Renders a precomputed `hale model diff` JSON document over the live fleet. |
-| `hale iris inspect <artifact.json> [url]` | Headless CLI check that compares `<artifact.json>` against a live `hale iris` URL and prints topology drift, declared-but-silent topics, and claim status. |
+| `hale iris inspect <artifact.topology> [url]` | Headless CLI check that compares `<artifact.topology>` against a live `hale iris` URL and prints topology drift, declared-but-silent topics, and claim status. |
 | `hale iris --where` | Prints the path to the cached Iris binary directory for the active toolchain and environment. |
 | `hale iris --build-only` | Materializes and compiles the embedded Iris binary ahead of time (useful in Dockerfile build stages) and prints the binary path. |
 

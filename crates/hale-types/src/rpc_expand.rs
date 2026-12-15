@@ -1343,6 +1343,11 @@ fn mentions_hybrid(programs: &[&mut Program]) -> bool {
     spells(programs, &|w| w[1] == "std" && w[2] == "crypto" && w[3] == "hybrid")
 }
 
+/// `std::crypto::aead::xchacha20poly1305::derive_key_mlkem` (GH #2443).
+fn mentions_derive_key_mlkem(programs: &[&mut Program]) -> bool {
+    spells(programs, &|w| w[2] == "xchacha20poly1305" && w[3] == "derive_key_mlkem")
+}
+
 /// spec/crypto.md's hybrids, once, for a program that names them
 /// (`hale_stdlib::HYBRID_SOURCE`).
 fn inject_hybrid(programs: &mut [&mut Program]) {
@@ -1657,6 +1662,13 @@ pub fn expand(
     // the hybrids stand on both families' primitives and answer
     // `crypto_monocypher.hl`'s sealed shared secret
     if mentions_hybrid(programs) {
+        inject_pqc(programs);
+        inject_monocypher(programs);
+        inject_hybrid(programs);
+    }
+    // GH #2443: the bridge from an ML-KEM secret into the AEAD names both
+    // families' sealed types, so it is the hybrid unit's, loaded with both
+    if mentions_derive_key_mlkem(programs) {
         inject_pqc(programs);
         inject_monocypher(programs);
         inject_hybrid(programs);

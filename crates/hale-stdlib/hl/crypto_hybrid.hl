@@ -14,8 +14,9 @@
 //   hex>`.
 //
 // This file is appended only to a program that names
-// `std::crypto::hybrid` (with `crypto_pqc.hl` and `crypto_monocypher.hl`,
-// whose sealed shared secret its exchange answers). It calls the
+// `std::crypto::hybrid` or `aead::xchacha20poly1305::derive_key_mlkem`
+// (with `crypto_pqc.hl` and `crypto_monocypher.hl`, whose sealed shared
+// secret its exchange answers and whose two secret types the bridge joins). It calls the
 // primitives directly: `__mlkem_*`, `__mldsa_*`, `__x25519*` and
 // `ed25519_*`. The composite's framing (its contexts, the Ed25519 half's
 // message, the text form, ML-DSA-65's set) is the bundled `crypto.hl`'s,
@@ -386,4 +387,25 @@ fn __std_crypto_hybrid_sig_verify(pk: String, message: Bytes, signature: String)
     );
     let dsa = len(verdict) == 1 && (std::bytes::read_u8(verdict, 0) or 0) == 1;
     return ed && dsa;
+}
+
+/// `aead::xchacha20poly1305::derive_key` from an ML-KEM shared secret alone
+/// (GH #2443): the same derivation, so an ML-KEM agreement goes into the
+/// cipher as the hybrid's does, without a program holding the secret. The
+/// ML-KEM secret is its own sealed locus, readable only by its methods, so
+/// it is taken by name rather than converted; and it names both families'
+/// types, so it lives here, in the unit a program gets only with both.
+fn __std_crypto_xchacha20poly1305_derive_key_mlkem(
+    secret: __StdCryptoMlkemSharedSecret,
+    salt: Bytes,
+    info: Bytes
+) -> __StdCryptoXChaCha20Poly1305Key fallible(CryptoError) {
+    let key = secret.derive(salt, info, 32);
+    if len(key) != 32 {
+        fail CryptoError {
+            kind: "xchacha20poly1305_derive_key",
+            detail: "the shared secret is empty",
+        };
+    }
+    return __StdCryptoXChaCha20Poly1305Key { key: key };
 }

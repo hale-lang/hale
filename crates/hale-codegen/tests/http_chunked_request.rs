@@ -74,7 +74,7 @@ fn serve() -> (Stopped, u16, std::path::PathBuf) {
     let mut child = Stopped(child);
     let mut ready = String::new();
     let _ = BufReader::new(stdout).read_line(&mut ready);
-    assert_eq!(ready.trim(), "ready", "the server did not start");
+    assert!(ready.trim().starts_with("ready"), "the server did not start: {ready:?}");
     let port = child::tcp_port(&mut child.0);
     (child, port, bin)
 }
@@ -317,7 +317,7 @@ fn the_handler_sees_the_de_chunked_body_under_its_own_content_length() {
     let mut child = Stopped(child);
     let mut ready = String::new();
     let _ = BufReader::new(stdout).read_line(&mut ready);
-    assert_eq!(ready.trim(), "ready", "the server did not start");
+    assert!(ready.trim().starts_with("ready"), "the server did not start: {ready:?}");
     let port = child::tcp_port(&mut child.0);
 
     let (status, body) = raw(port, b"POST /up?x=1 HTTP/1.1\r\nHost: x\r\nX-Before: a\r\nTransfer-Encoding: chunked\r\nX-After: b\r\n\r\n3\r\nabc\r\n4\r\ndefg\r\n0\r\n\r\n");
@@ -378,7 +378,7 @@ fn a_large_chunk_in_small_writes_costs_memory_linear_in_its_size() {
     let mut child = Stopped(child);
     let mut ready = String::new();
     let _ = BufReader::new(stdout).read_line(&mut ready);
-    assert_eq!(ready.trim(), "ready", "the server did not start");
+    assert!(ready.trim().starts_with("ready"), "the server did not start: {ready:?}");
     let port = child::tcp_port(&mut child.0);
     let pid = child.0.id();
     let before = peak_kb(pid);
