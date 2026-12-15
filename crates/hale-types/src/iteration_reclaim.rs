@@ -450,9 +450,13 @@ impl Walk<'_> {
                 if (self.produces_locus)(e) {
                     return None;
                 }
+                // a native std read's result is a scalar or nothing, made by
+                // the call: the iteration's own whatever its arguments were
+                // (#2464 review: `cancelled(std::io::fs::file_exists(path))`)
+                let scalar_read = stdlib_reads_its_arguments(callee);
                 let reads_only = matches!(callee.as_ref(), Expr::Ident(f)
                     if matches!(self.resolve(f.id), Resolved::Unresolved) && read_only_builtin(&f.name))
-                    || stdlib_reads_its_arguments(callee);
+                    || scalar_read;
                 if !reads_only {
                     self.expr(callee)?;
                 }
@@ -466,7 +470,7 @@ impl Walk<'_> {
                     }
                     all_owned &= held == Held::Owned;
                 }
-                Some(if all_owned { Held::Owned } else { Held::Outside })
+                Some(if all_owned || scalar_read { Held::Owned } else { Held::Outside })
             }
             Expr::Field { receiver, .. } | Expr::Path2 { receiver, .. } => Some(self.expr(receiver)?.path()),
             Expr::Index { receiver, index, .. } => Some(self.expr(receiver)?.path().join(self.expr(index)?)),
@@ -555,6 +559,8 @@ mod tests {
         assert!(reclaims("fn f() { while true { if std::io::fs::file_exists(last) { break; } let c = buf.snapshot() or { break; }; h.update(c); } }"));
         assert!(!reclaims("fn f() { while true { let t = std::str::trim(last); h.update(t); } }"));
         assert!(!reclaims("fn f() { while true { std::io::fs::unlink(last) or discard; } }"));
+        // its result is a scalar the call made: handed on, it is owned
+        assert!(reclaims("fn f() { while true { if cancelled(std::io::fs::file_exists(last)) { break; } let c = buf.snapshot() or { break; }; h.update(c); } }"));
     }
 
     #[test]
