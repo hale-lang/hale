@@ -29,7 +29,7 @@ This document defines the architectural engineering standard for DNA organisms a
 | **Authority** | Direct OS syscalls attributed via `require attributed(all syscall)` | **Partial** (`dna/core/types.hl` annotates core carriers; host/head binaries are a **Roadmap Goal**) |
 | **Authority** | Record projections marked `@no_syscall` and `@deterministic` | **Partial** (1 projection annotated today; remaining projections are a **Roadmap Goal**) |
 | **Authority** | Secrets confined to `@sealed` loci via `std::secret` | **Enforced Today** for model keys and NATS passwords; provisioning/DB/forge tokens are a **Roadmap Goal** |
-| **Authority** | Principal tracking via `runs_under(locus, principal)` | **Roadmap Goal** |
+| **Authority** | Principal tracking via `runs_under(locus, principal)` | **Relation built; ACL projection a Roadmap Goal** |
 | **Resources** | All long-lived allocations proven with `@bounded_by(<input>)` | **Enforced Today** across all of `dna/` (270 functions annotated, zero `@unbounded`, gated by `hale verify`) |
 | **Resources** | Health/readiness/capacity served via `std::observe::Probes` | **Roadmap Goal** for `dna/` binaries (supported by the runtime today) |
 | **Quality** | Verification pipeline reads structured JSON output from `hale` tools | **Partial** (`dna/core/verification.hl` runs the suite; `hale test --json` and facet topology diffing are a **Roadmap Goal**) |
@@ -108,7 +108,7 @@ Secrets are held exclusively inside `@sealed` loci via `std::secret` and reveale
 - **Status (`dna/`):** **Enforced Today** for all LLM API keys (`HostedCredential`) and NATS broker passwords. Extending `std::secret` to vault provisioning writes, Postgres role passwords, and `FORGE_TOKEN` is a **Roadmap Goal**.
 
 ### Principal Tracking (`runs_under`)
-Associating loci with runtime principals (`runs_under(locus, principal)`) to project backend ACLs (Postgres roles, NATS accounts, Vault policies) directly from the compiler graph is a **Roadmap Goal** ([The habitat, as designed](../habitat.md)).
+The relation itself is built: a program declares its principals and a locus names the one it runs under (`@runs_under`, [Claims as theorems](../claims-as-theorems.md)). Using it to project backend ACLs (Postgres roles, NATS accounts, Vault policies) directly from the compiler graph is a **Roadmap Goal** ([The habitat, as designed](../habitat.md)).
 
 ---
 

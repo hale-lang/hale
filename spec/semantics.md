@@ -2447,7 +2447,8 @@ The handler may:
 - Call `quarantine(c)`: keep child in a halted state with
   arena preserved; future inspection possible.
 - Call `bubble(err)`: pass the failure to self's parent.
-- Call `dissolve(c)` explicitly: free child's region.
+- `dissolve(c)` is not among them: the check refuses the call in
+  `on_failure` (§ `dissolve(child)`).
 
 Default on_failure: `bubble(err)`. The runtime root's default
 is process exit with stack trace.
@@ -6171,9 +6172,11 @@ absorbs.
 
 ### `dissolve(child)`
 
-Force-dissolve child immediately. Skips drain; closure tests
-at non-dissolve epochs do not fire on this path. Used for
-forced-shutdown scenarios.
+Specified, not built: a forced dissolve of the child that skips its
+drain. The check refuses the call in `on_failure` today (``call to
+`dissolve`: no free fn …``). A child that must stop is absorbed (its
+fields stay readable until the parent's teardown) or quarantined, and
+its region goes with the parent's teardown.
 
 ## Drain cascade (whole-process)
 

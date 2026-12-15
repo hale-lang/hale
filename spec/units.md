@@ -93,7 +93,8 @@ with at least one of the kind word, the `in` and the clause block
 | identity | `distinct Int`, `distinct U64`, optionally `{ range: LO..HI; }` | `type Session = distinct Int { range: 0..64; }` |
 | range | `Int { range: LO..HI; }`, `U64 { range: LO..HI; }`, or over an identity or a range | `type Byte = Int { range: 0..256; }` |
 
-`BASE` is the integer the type counts, `Int` or `U64` (§ The base); a
+`BASE` is the integer the type counts, `Int`, `U64` or a fixed-width
+integer (§ The base); a
 refinement, a boundary denomination written `Q in D` and a point count
 their parent's.
 
