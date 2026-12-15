@@ -28966,8 +28966,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // never revisits, so an argument freed with this method's scratch
         // left the caller a dangling text. A returned call is no longer
         // routed at all (`lower_return_inner`), which is the shape #2459
-        // was about; a call nested in a returned literal keeps its
-        // arguments where its result goes, as before #2460.
+        // was about, and a call nested in a returned literal is built in
+        // scratch whole (`lower_expr`), its result copied out by the
+        // literal's field copy.
         let saved_return_active = std::mem::replace(&mut self.return_override_active, false);
         let lowered = match param {
             Some(t @ CodegenTy::Bounded(..)) => self.lower_expr_into(a, scope, Some(t)),

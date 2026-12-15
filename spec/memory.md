@@ -1234,7 +1234,10 @@ Two correctness invariants make this safe:
      a `bounded` it fills), which a value already in the caller's arena
      is not walked for (v0.45.1; v0.45.0 moved only the arguments and
      left such a text naming freed scratch). A call nested in a
-     returned literal builds its arguments where its result goes. The
+     returned literal (`return Wrap { inner: make(g) }`) is built in
+     the method's scratch too, and the literal's field copy takes its
+     result out whole, so a method-local text it keeps is copied with
+     it. The
      caller publishes its `current_arena_ptr()` via
      `lotus_set_caller_arena` immediately before each method
      call (mirroring the stdlib primitive contract). The
