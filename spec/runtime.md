@@ -877,9 +877,11 @@ TLS-cached `lotus_mailbox_drain_pending` to service the mailbox
 is a property of the bimodal model — "pinned owns its thread,
 no yielding between cells" — not a bug; a pinned subscriber that
 must receive bus traffic while busy should yield in its loop.
-Cross-binary unix flows, whose reader threads hand each message to
-the local dispatch, land in `g_bus_queue` and benefit from the
-sleep-folded drain above. An shm_ring binding does not: its handlers
+A cross-binary unix message goes where its subscriber is placed: a
+pinned subscriber's mailbox, a named cooperative pool's worker, or,
+for a subscriber on main's cooperative scheduler, `g_bus_queue`, and
+only that last kind benefits from the sleep-folded drain above. An
+shm_ring binding does neither: its handlers
 run on the ring's own reader thread (spec/semantics.md, shm_ring's
 **Subscribers**), never through `g_bus_queue` or the scheduler.
 
