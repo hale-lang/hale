@@ -8,6 +8,71 @@ behavior.
 
 ## Unreleased
 
+## v0.45.0 — a bug-fix release: upgrades that draw their secrets, checks that refuse what the build would, and memory that stays bounded (2026-12-15)
+
+This release is a bug-fix stretch, most of it reported by downstream
+handoffs and a verification pass over the project's technical articles.
+
+**Upgrades.** `hale habitat organism upgrade` now draws the secrets a new
+revision declares before anything of that revision runs, reading the
+declaration once and stopping, with the missing entry named, when a
+drawn secret is still absent; before, a revision that added one left the
+organism's body refusing to start until `hale dna upgrade` was run by
+hand. `unplace … --forget` drops the record's row of a placement on a
+host the habitat no longer reaches (#2463, #2465). `hale dna upgrade`
+itself no longer holds memory in proportion to the square of the record
+journal: a 5 MB journal had taken 19.6 GB (#2446).
+
+**Memory that stays bounded.** A text grown in a vec element through
+`get` and `set`, the arguments of a call a method returns directly, and
+the values of a loop that only reads a path each grew with the work done
+and now stay flat (#2421, #2459, #2464). `LOTUS_ARENA_RESIDENCY=subs`
+lists every subregion, so the next such growth can be placed without
+guessing.
+
+**Checks that refuse what the build would.** A dead `match` arm, a
+second method of one name, a `for` over a vec-form locus itself, a
+`Drain<T>` bound by `let` or on a topic no ring carries, an index on a
+locus, and a pin onto a reserved core each passed `hale check` and
+either failed the build or did something other than what was written;
+each is refused at the check now, naming the way round. Six of these are
+breaking, each listed below with its migration. A `@wire_case` enum
+also prints its wire name in text, as it is spelled on the wire.
+
+The MCP listener validates `Origin` and negotiates its protocol version,
+and lists only the schemas each tool reaches. Ten spec and book
+statements that had drifted from the code are corrected.
+
+### Breaking
+
+- A `@wire_case` enum's payload-free variant renders as its wire name in text (`to_string`, `String + x`, an f-string, `println`), as `api_encode` writes it, instead of `Type::Variant`; a variant with its own `@display` or a payload is unchanged, as is an enum without `@wire_case`. A program that wants the old spelling declares it: `@display("Mode::Goal") Goal` (#2451).
+- A locus with two methods of one name is refused at the second declaration, naming the first, as a duplicate param, field or variant already was; delete the copy that was never called (#2452).
+- A `match` arm every pattern of which an earlier unguarded arm already matches (the same string twice, the same variant twice, anything after `_`) is refused at the arm, naming the arm that matches first; it never ran. Delete it, or fold its body into the earlier arm (#2461).
+- A `let` that binds a `Drain<T>` is refused at the check; it built before. Iterate the parameter where it is (`for t in feed`) (#2436, #2466).
+- A type or locus whose name starts `Drain_` is refused: the prefix is the batch drain `Drain<T>`'s inside the check. Rename it (#2466).
+- A `pinned(core = N)` or `pinned(cores = …)`, or a named pool's `cooperative(pool = X, core(s) = …)`, onto a core the program's `topology { }` block reserves is refused, as a domain on one already was; it built before. Use a core outside the reserve, or take the core out of `reserve cores` (#2439, #2468).
+
+### Added
+
+- `mcp::Rpc` validates `Origin` (`origins`, in `cors`'s grammar; a present, unlisted `Origin` is `403` with the `forbidden` error object, `-32009`, now in the published refusal code tables, carrying the message's id, before the bearer is read; no `Origin` header is not asked) and negotiates the protocol version (`initialize` answers `2025-06-18`, the one revision this listener serves, whatever is proposed; a later message, a notification included, whose `MCP-Protocol-Version` names another is `400`; none is served) (#2428, #2432). `max_request_bytes` caps a body as `http::Rest`'s does, and a tool's description names an inline error type's handler-error clause as the static form does (#2430).
+- `std::crypto::aead::xchacha20poly1305::derive_key_mlkem(secret, salt, info)` derives the cipher's key from an ML-KEM shared secret alone, as `derive_key` does from a `std::crypto::SharedSecret` (#2443).
+- A `std::http::Server` on `port: 0` prints its `ready_signal` with ` on <host:port>`, so a kernel-picked port is read from the line (#2443).
+- `LOTUS_ARENA_RESIDENCY=subs` lists every arena subregion (a method's scratch, a locus made in a method, a free fn's body) as a row of its own in the residency dump, labelled with its root locus and placed by `parent=`, so a long-running method's growth is attributable; `=1` is unchanged.
+
+### Fixed
+
+- A `projection recognition(cap = N, fixed_cell)` parent birthing a child past its cap stops with a named hard error (`recognition pool: … the declared cap … is full`), as the spec promised, instead of handing the child a null arena it segfaulted on at its first allocation (#2433).
+- `mcp::Rpc`'s `tools/list` puts under a tool's `inputSchema.$defs` only the types its request reaches, transitively, instead of every schema of the description: one listing of a large surface shrinks from 1.6 MB to the static form's size (#2429).
+- `hale api client --out` makes the file's parent directories; `hale iris --help` names the artifact `.topology`; `hale model dump` prints all eleven capability flags (#2443).
+- `hale dna upgrade` (and every reader of the whole record journal: the design passes, the review listing, the redaction lookup, the operations rows, the S3 projections) walks the journal by one scan instead of re-slicing the rest per line, so its memory is proportional to the journal; a 5 MB journal took 19.6 GB and killed the host's other services (#2446).
+- A `@form(vec)` element whose String grows through `get`, append and `set` no longer keeps every version in the vec's arena: from the first `set` of an existing element the vec's Strings are field blocks of their size class, as a map's are, and a grown text reuses its class's blocks (one record replaced 20,000 times held 4.8 GB; now a few MiB) (#2421).
+- A locus method that returns a call directly (`return m.stream(self.open + "]")`) builds that call's arguments in its own scratch; they were built in its caller's arena and outlived the method, so a long-running caller kept one argument-sized temporary per call (a downstream agent loop held 90 MB of conversation copies by its 150th round) (#2459).
+- A `for` over a `@form(vec)` or `@form(hashmap)` locus itself (`for it in self.items` where the field holds the vec) is refused by `hale check` with a hint naming the pseudo-field that walks it (`for x in v.items`, `for x in m.entries`); it passed the check for `hale build` to refuse (#2462).
+- A loop body that hands a binding declared before the loop to a native `std::` read that keeps none of its arguments (`std::io::fs::file_exists(path)`, and any public intrinsic taking only scalars and texts, returning a scalar or nothing, infallible, with no effect past a system call, a block, the clock or a standard stream) now frees each iteration's values when the next begins; it kept them until the frame returned (#2457).
+- `hale habitat organism upgrade` draws the secrets the new revision declares (as graft does) before its services and body start; a drawn secret new at a revision left the organism's body refusing to start until `hale dna upgrade` was run by hand. `hale habitat organism unplace … --forget` removes the record's row of a placement on a host the habitat no longer reaches, running nothing there (#2463).
+- `hale check` refuses a `Drain<T>` batch handler on a topic no `shm_ring` binding carries (#2434) and an index on a locus, such as a `replicas` field (#2435); both passed the check and failed the build (#2466).
+- The unreached recovery-event warning judges a program whose only entry is `fn main`, as the spec said it did; it judged only programs with a `main locus` (#2438, #2467).
+- Ten spec and book statements corrected against the code: shm_ring delivery, `dissolve(child)` in `on_failure` (refused, now documented so), `runs_under` and the books slice (built), shaping weights and boundaries, the shm_ring `block` policy and cursor, `by decide +kernel`, per-member client digests, fixed-width unit bases, the model's table counts, the trust bands (#2469).
 ## v0.44.0 — head-issued keys for a harness, and the standard library found from the binary (2026-12-14)
 
 A process that works a habitat's positions now authenticates with a
