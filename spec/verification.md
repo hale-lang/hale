@@ -1858,7 +1858,7 @@ Everything else is checked.
 Not trusted: the judgment (`judgment.rs` and the engines), the
 certificate construction, the emitter's formatting, Lean's elaborator
 and tactics (the kernel re-checks every proof term). `native_decide`
-is never used: every proof is `check_sound … (by decide)`, the kernel
+is never used: every proof is `check_sound … (by decide +kernel)`, the kernel
 evaluating `check` on the stated rows.
 
 ### The package
@@ -1880,7 +1880,7 @@ evaluating `check` on the stated rows.
                             and def claims : List Claim in law ordinal order
   Certs.lean                def cert_<ordinal> : Cert, and def certs : List Cert
   Proofs.lean               theorem c_<ordinal> : claim_<ordinal>.holds model :=
-                              check_sound claim_<ordinal> model cert_<ordinal> (by decide)
+                              check_sound claim_<ordinal> model cert_<ordinal> (by decide +kernel)
                             and, when the model has any `groupDefs`,
                             theorem groups_defined : groupDefsOk model = true
   Main.lean                 imports Proofs; what `lake build` builds

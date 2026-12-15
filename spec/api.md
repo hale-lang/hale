@@ -3449,9 +3449,10 @@ client:
   by the client; any shape the JSON codec does not carry is refused, never
   approximated), and
   one function per member taking the endpoint, the bearer and the request;
-- sends the surface's digest on every call (`digest` in the line over a socket,
-  `Hale-Surface-Digest` over HTTP) and names it in a constant, so a program
-  that changed under it answers `digest_mismatch` with the digest served;
+- sends its member's digest on every call (`digest` in the line over a socket,
+  `Hale-Surface-Digest` over HTTP; § Compatibility is additive) and names the
+  surface's in a constant, so a program whose member changed under it answers
+  `digest_mismatch` with the digest served;
 - returns the outcomes of § Outcomes: the result, the handler's error (only for a
   row that declares one, with its schema), the refusal with its kind, reason,
   the roles it requires and the digest served, the server error, and a

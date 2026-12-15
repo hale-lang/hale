@@ -45,7 +45,7 @@ Every `shm_ring` binding must declare an explicit `on_overflow` policy:
 
 | Policy | Behavior When Ring Is Full | Typical Use |
 |---|---|---|
-| `block` | Publisher spins until the consumer frees a slot. During in-process shutdown, the reader continues draining until worker pools join; any publish still blocked after the reader stops raises `BusWaitAborted`. | Lossless control-plane or audit streams. |
+| `block` | Publisher sleeps 100 µs at a time until the consumer frees a slot; a consumer in another process that dies leaves it waiting for good. During in-process shutdown, the reader continues draining until worker pools join; any publish still blocked after the reader stops raises `BusWaitAborted`. | Lossless control-plane or audit streams. |
 | `drop` | Publisher overwrites the oldest slot; slow consumers skip overwritten items. | Real-time market data or telemetry where stale ticks are worthless. |
 | `fail` | Process aborts immediately with a backpressure diagnostic. | Strict latency SLAs where ring saturation indicates a fatal sizing or consumer stall. |
 
@@ -88,7 +88,7 @@ locus Agg {
 In batch mode:
 - The runtime invokes `on_quotes` once per available batch of ring slots.
 - `for t in feed` compiles to a tight inline loop that reads `t.px` directly from the mapped shared-memory slot without copying.
-- The ring's consumer cursor advances once at the end of the batch rather than once per record.
+- The ring's consumer cursor advances once per batch, as it does for a per-record handler; what batch mode saves is the handler call per record and its scratch.
 - `Drain<T>` is valid only as a batch handler's parameter type and `for`-loop iterable; it is not a general value type and is not yet supported on foreign (`layout:`) rings.
 
 ## Foreign Shared-Memory Rings (`ring_layout`)

@@ -176,10 +176,10 @@ Every candidate is measured from its semantic diff (`hale model diff`) across te
 | `ownership_crossed` | Locus ownership hierarchy crossed | `+3` | **Yes** |
 | `state_migration` | A locus's `params` fields changed | `+3` | No |
 | `irreversible` | Locus `params` changed or a declaration was removed | `+5` | **Yes** (when combined with `external_blast`) |
-| `external_blast` | Newly reached non-intrinsic effect class | `+2` | **Yes** (when combined with `irreversible`) |
+| `external_blast` | Newly reached non-intrinsic effect class | its value, `0` to `3` (verification sets `2`) | **Yes** (when combined with `irreversible`) |
 | `novelty` | `3` until the lineage has applied its first change, then `1` | `+3` or `+1` | No |
 
-The four **hard boundaries** (`law_touched`, `effects_widened`, `ownership_crossed`, and `irreversible + external_blast`) can never be auto-released by a grant and always require Board review under `OrgPolicy`.
+The four **hard boundaries** (`law_touched`, `effects_widened`, `ownership_crossed`, and `irreversible + external_blast`) can never be auto-released by a grant. Under `OrgPolicy` the first three are the Board's; an irreversible external blast is the Leader's unless the change's class is one of the Board's (`organization`, `constitutional`, `process-policy`, `topology`).
 
 ### Evidence Scoring and `dispose()` Rules
 
