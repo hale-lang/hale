@@ -9252,9 +9252,7 @@ root	App
 row	App@literal1	App	main	default
 
 == tests/hale/form_vec_owned_elements_test.hl
--- Keeper@main1	Keeper
-row	~	Keeper	main	default
-row	~.rows	Rows	main	inherited
+shared	Keeper@main1	Keeper #cd111409
 
 == tests/hale/freed_keywords_test.hl
 row	Holder@main1	Holder	main	default
@@ -9926,8 +9924,14 @@ row	Till@literal1	Till	main	default
 row	Poll@main1	Poll	main	default
 row	Poll@main2	Poll	main	default
 
+== tests/hale/vec_fill_drain_refill_test.hl
+shared	Keeper@main1	Keeper #cd111409
+
 == tests/hale/vec_generic_items_walk_test.hl
 row	ItemList_Int@main1	ItemList_Int	main	default
+
+== tests/hale/vec_set_grown_text_flat_test.hl
+shared	Keeper@main1	Keeper #cd111409
 
 == tests/hale/violate_in_value_method_test.hl
 root	App
@@ -19183,6 +19187,10 @@ row	~.w	Worker	pool:io	inherited
 == shared Job #01dd0b0d
 row	~	Job	main	default
 row	~.child	__StdProcessChild	main	inherited
+
+== shared Keeper #cd111409
+row	~	Keeper	main	default
+row	~.rows	Rows	main	inherited
 
 == shared LeadingEdge #7d2fd5b4
 row	~	LeadingEdge	main	default

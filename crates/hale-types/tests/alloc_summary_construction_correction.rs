@@ -778,8 +778,10 @@ fn own_entries_run_to_exit_programs() {
     // `tests/hale/crypto_lms_test.hl`, whose `main` builds its assertion
     // messages in the loop that flips each signature byte (F.67); 37:
     // `tests/hale/process_stdin_test.hl`, whose `big` builds a 256 KiB text
-    // by appending in a loop (GH #2364).
-    assert_eq!(moved, 37, "the run-to-exit programs among the targets that lose a site");
+    // by appending in a loop (GH #2364); 38:
+    // `tests/hale/vec_fill_drain_refill_test.hl`, whose fill and drain loops
+    // push and pop 20,000 records (#2456 review).
+    assert_eq!(moved, 38, "the run-to-exit programs among the targets that lose a site");
     assert_eq!(more, [], "the copy's leak sites");
     // A codec's sites lie in the JSON codecs' parse space, from
     // `JSON_SYNTH_BASE` (0x6000_0000 = 1610612736), past every file.
@@ -1248,6 +1250,8 @@ fn own_entries_run_to_exit_programs() {
             // loops over a form's cells build (GH #2026)
             "tests/hale/units_form_iteration_test.hl: main StringConcat #1 InUnboundedLoop",
             "tests/hale/units_form_iteration_test.hl: main StringConcat #2 InUnboundedLoop",
+            // #2456 review: the fill loop's push of each record it builds
+            "tests/hale/vec_fill_drain_refill_test.hl: Keeper::fill CollectionInsert(\"vec\") #1 InUnboundedLoop",
         ]
     );
 }

@@ -1,0 +1,61 @@
+// A `@form(vec)` element whose text grows by a few bytes a `set` stays
+// bounded (spec/forms.md § `@form(vec)`, GH #2421). Until 2026-12-14 a
+// set cloned the new text at its exact size and filed the old block on
+// the near-exact freelist, which never fit a later, longer value, so one
+// record replaced 20,000 times with a text 24 bytes longer each time held
+// every version: 4.8 GB for a 480 KB text. From the first replace the
+// vec's Strings are field blocks of their size class, as a map's are, so
+// a grown text reuses its class's blocks.
+//
+// Pinned here: 6,000 replaces of one record, the text 24 bytes longer
+// each time, grow the process by less than 16 MiB between the 3,000th
+// and the 6,000th (unfixed, the second half alone was over 150 MiB).
+type Row {
+    detail: String = "";
+}
+
+@form(vec)
+locus Rows {
+    capacity { heap items of Row; }
+}
+
+locus Keeper {
+    params {
+        rows: Rows = Rows { };
+        acc: String = "";
+    }
+    birth() {
+        self.rows.push(Row { });
+    }
+    fn grow(piece: String) {
+        let mut r = self.rows.get(0) or Row { };
+        r.detail = r.detail + piece;
+        self.rows.set(0, r) or discard;
+    }
+    fn detail_len() -> Int {
+        let r = self.rows.get(0) or Row { };
+        return len(r.detail);
+    }
+}
+
+fn main() {
+    let k = Keeper { };
+    let piece = "thinking about an item. ";
+    let mut i = 0;
+    while i < 3000 {
+        k.grow(piece);
+        i = i + 1;
+    }
+    let before = std::process::rss_bytes();
+    while i < 6000 {
+        k.grow(piece);
+        i = i + 1;
+    }
+    let grew = std::process::rss_bytes() - before;
+    std::test::assert_eq_int(k.detail_len(), 6000 * len(piece), "the text is whole");
+    std::test::assert(
+        grew < 16 * 1048576,
+        "3000 more replaces of a growing text grew the process by " + to_string(grew / 1024)
+            + " KiB",
+    );
+}

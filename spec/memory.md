@@ -1932,7 +1932,9 @@ reclaim on a real-world long-running workload:
      String fields into field blocks too (`lotus_str_clone_slot`), and
      its fixup retires them the same way. Bytes fields keep the
      general freelist. A form cell's Strings join the scheme at the
-     map's first replace (`spec/forms.md` § `@form(hashmap)`): the
+     map's first replace (`spec/forms.md` § `@form(hashmap)`) and at a
+     vec's first `set` of an existing element (GH #2421; a `pop`
+     begins nothing): the
      cell-owned clone takes a field block once the arena has a table,
      and every retire in such an arena (the deferred one,
      `lotus_arena_retire_sized_cls`, and the immediate one,

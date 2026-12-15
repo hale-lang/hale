@@ -6980,7 +6980,10 @@ static inline void lotus_retire_unlock(lotus_arena_t *a) {
  * map whose rows were replaced with values of varying length grew its
  * arena without bound (2.3 KB per 10,000 replaces). A map that is only
  * inserted into never allocates the state. */
-static void lotus_slot_reuse_begin(lotus_arena_t *a) {
+/* Exported: a `@form(vec)` set begins the scheme from codegen (GH #2421,
+ * `emit_vec_retire` with the "set" tag), where a pop or a ring pop, which
+ * retire through the same helpers, must not. */
+void lotus_slot_reuse_begin(lotus_arena_t *a) {
     if (!a || lotus_slot_state(a)) return;
     lotus_slot_reuse_t *r =
         (lotus_slot_reuse_t *)calloc(1, sizeof(lotus_slot_reuse_t));
@@ -7385,6 +7388,15 @@ void lotus_form_retire_replaced_flat(void *arena_ptr, void *old_blob,
     lotus_arena_t *a = (lotus_arena_t *)arena_ptr;
     if (!a || !old_blob || old_blob == new_blob) return;
     if (!lotus_arena_contains_ptr(a, old_blob)) return;
+    /* GH #2421: a vec's set begins the arena's size-class reuse before it
+     * reaches here (codegen, `emit_vec_retire` "set"), so the vec's Strings
+     * become field blocks of their size class from the first replace, as a
+     * map's do: a text grown by a few bytes a set took a fresh exact-size
+     * block every time and its old one, filed on the near-exact freelist,
+     * never fit a later value (one record replaced 20,000 times, 24 bytes
+     * longer each, held every version: 4.8 GB). A pop reaches here with the
+     * popped value as the survivor and begins nothing: its refill takes the
+     * drained blocks back from the near-exact freelist (#2456 review). */
     const char *old_v = (const char *)old_blob;
     const char *new_v = (const char *)new_blob;
     for (int64_t i = 0; i < n_offs; i++) {

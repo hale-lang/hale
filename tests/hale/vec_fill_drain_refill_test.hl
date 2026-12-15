@@ -1,0 +1,60 @@
+// A `@form(vec)` that is only pushed and popped keeps its peak when it is
+// drained and refilled (spec/forms.md § `@form(vec)`, #2456 review). The
+// first fix for GH #2421 began the arena's size-class reuse from the retire
+// helper, which a pop reaches too (the popped value is its survivor), so a
+// vec never `set` began it on its first pop and its refill took class
+// blocks beside the drained ones on the near-exact freelist: the peak
+// nearly doubled. The set begins it now, from codegen, and a pop begins
+// nothing.
+//
+// Pinned here: a fill of 20,000 records of a 257-byte text, drained and
+// filled again, grows the process by less than 2 MiB over the second
+// cycle (with the first pop beginning the scheme, the refill alone added
+// about 5.8 MiB).
+type Row {
+    detail: String = "";
+}
+
+@form(vec)
+locus Rows {
+    capacity { heap items of Row; }
+}
+
+locus Keeper {
+    params {
+        rows: Rows = Rows { };
+    }
+    fn fill(n: Int, text: String) {
+        let mut i = 0;
+        while i < n {
+            self.rows.push(Row { detail: text });
+            i = i + 1;
+        }
+    }
+    fn empty() -> Int {
+        let mut bytes = 0;
+        while self.rows.len() > 0 {
+            let r = self.rows.pop() or Row { };
+            bytes = bytes + len(r.detail);
+        }
+        return bytes;
+    }
+    fn count() -> Int { return self.rows.len(); }
+}
+
+fn main() {
+    let k = Keeper { };
+    let text = std::str::repeat("r", 257);
+    k.fill(20000, text);
+    std::test::assert_eq_int(k.empty(), 20000 * 257, "the first cycle's texts are whole");
+    let before = std::process::rss_bytes();
+    k.fill(20000, text);
+    std::test::assert_eq_int(k.count(), 20000, "refilled");
+    std::test::assert_eq_int(k.empty(), 20000 * 257, "the second cycle's texts are whole");
+    let grew = std::process::rss_bytes() - before;
+    std::test::assert(
+        grew < 2 * 1048576,
+        "a drain and a refill of 20,000 records grew the process by " + to_string(grew / 1024)
+            + " KiB",
+    );
+}

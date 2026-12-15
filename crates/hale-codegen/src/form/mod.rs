@@ -607,6 +607,19 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // An element with no nested block pays only the flat compare.
         let retire_name = if nested { "lotus_form_retire_replaced" } else { "lotus_form_retire_replaced_flat" };
         let retire_fn = self.module.get_function(retire_name).expect("form retire declared");
+        // GH #2421: a set (not a pop or a ring pop, which retire through the
+        // same helper with the popped value as the survivor) begins the
+        // arena's size-class reuse, as a map's first replace does, so the
+        // vec's Strings take blocks of their class from here on and a text
+        // grown by a few bytes a set reuses its class's blocks. A drained
+        // vec's refill reuses what the near-exact freelist holds and must
+        // not pay for class blocks (#2456 review).
+        if tag == "set" {
+            let begin = self.module.get_function("lotus_slot_reuse_begin").expect("lotus_slot_reuse_begin declared");
+            self.builder
+                .build_call(begin, &[dest_arena.into()], &format!("{}.vec.set.reuse_begin", locus_name))
+                .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        }
         self.builder
             .build_call(
                 retire_fn,
