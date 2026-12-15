@@ -7647,6 +7647,20 @@ fn pattern_covers(a: &Pattern, b: &Pattern) -> bool {
     }
 }
 
+/// A pattern that takes a whole value or a whole variant: a catch-all, a
+/// literal, or a variant whose values are all catch-alls. What a dead
+/// fallback is judged against (#2461 review): a variant with a literal
+/// inside (`Code::Num(0)`) leaves the rest of that variant to later arms.
+fn takes_whole(p: &Pattern) -> bool {
+    let catch_all = |p: &Pattern| matches!(p, Pattern::Wildcard(_) | Pattern::Binding(_));
+    match p {
+        Pattern::Wildcard(_) | Pattern::Binding(_) | Pattern::Literal(..) => true,
+        Pattern::Constructor { args, .. } | Pattern::DotVariant { args, .. } => args.iter().all(catch_all),
+        Pattern::Or(alts, _) => alts.iter().all(takes_whole),
+        Pattern::Tuple(..) => false,
+    }
+}
+
 fn pattern_binders<'p>(p: &'p Pattern, out: &mut Vec<&'p str>) {
     match p {
         Pattern::Binding(id) => out.push(id.name.as_str()),
@@ -18699,7 +18713,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        self.warn_redundant_alternatives(&stmt.arms, written);
+        self.warn_redundant_alternatives(&stmt.arms, written, &scrut_ty);
         if matches!(stmt.form, MatchForm::Let | MatchForm::LetElse) {
             self.check_pattern_let(stmt, &scrut_ty, written);
         } else if !match_is_exhaustive(&scrut_ty, &stmt.arms, self.top, self.known) {
@@ -21022,9 +21036,81 @@ impl<'a> Checker<'a> {
     /// alternative of the same arm. In a guarded arm that binds names an
     /// earlier alternative does not make a later one redundant, since the
     /// guard is tried again with the later one's bindings.
-    fn warn_redundant_alternatives(&mut self, arms: &[MatchArm], written: &MatchStmt) {
+    fn warn_redundant_alternatives(&mut self, arms: &[MatchArm], written: &MatchStmt, scrut_ty: &Ty) {
         let mut earlier: Vec<&Pattern> = Vec::new();
-        for arm in arms {
+        // Only a `match` the program wrote: an `if let` and a `let` pattern
+        // carry a fallback arm the parser adds (`_` for the missing or
+        // written `else`), which is no arm of the source (#2461 review).
+        let written_match = written.form == MatchForm::Match;
+        for (i, arm) in arms.iter().enumerate() {
+            // A whole arm every alternative of which an earlier unguarded arm
+            // already matches never runs, guard or not: an error at it, naming
+            // the arm that matches first, as a second declaration of a name
+            // is (a downstream handoff's command dispatch had two `"attach"`
+            // arms, and the second had been dead since it was written).
+            let firsts: Vec<Option<&Pattern>> = arm
+                .pattern
+                .alternatives()
+                .iter()
+                .map(|alt| earlier.iter().copied().find(|e| pattern_covers(e, alt)))
+                .collect();
+            if let Some(Some(by)) = firsts.first().copied().filter(|_| written_match && firsts.iter().all(Option::is_some)) {
+                self.diags.push(
+                    Diag::ty(
+                        arm.pattern.span(),
+                        format!(
+                            "this arm never runs: `{}`, earlier in this match, already matches every value \
+                             `{}` does; remove the arm or merge its body into the earlier one",
+                            written_text(written, by),
+                            written_text(written, &arm.pattern)
+                        ),
+                    )
+                    .with_related(by.span(), "the arm that matches first"),
+                );
+                continue;
+            }
+            // A catch-all after arms that between them cover the whole type
+            // (`true | false -> …, _ -> …`, every variant then `_`) never runs
+            // either; no single earlier arm covers it, so the exhaustiveness
+            // judgement says so. A warning: a defensive `_` is common, and
+            // the arm is dead, not wrong (#2461 review).
+            // only a type whose values the check can enumerate: a `Bool` or a
+            // named type (an enum's variants); an unknown one (a generic `T`)
+            // is judged exhaustive by anything, which proves nothing about
+            // reachability (#2461 review)
+            let enumerable = match self.through_aliases(scrut_ty.clone()) {
+                Ty::Prim(PrimType::Bool) => true,
+                // an enum the scope declares, its variants listed; a generic
+                // enum's monomorph (`Value_Int`) names none here, and the
+                // exhaustiveness helper takes anything for it (#2461 review)
+                Ty::Named(n) => matches!(
+                    self.top.symbols.get(&n),
+                    Some(TopSymbol::Type(TypeInfo { kind: TypeKind::Enum(_), .. }))
+                ),
+                _ => false,
+            };
+            if written_match && enumerable && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Binding(_)) {
+                // Only arms that take a whole variant or value count: the
+                // exhaustiveness judgement counts `Code::Num(0)` as covering
+                // `Num`, which is right for "is anything missing" and wrong
+                // for "can nothing reach here" (#2461 review).
+                let settled: Vec<MatchArm> = arms[..i]
+                    .iter()
+                    .filter(|a| a.guard.is_none() && a.pattern.alternatives().iter().all(takes_whole))
+                    .cloned()
+                    .collect();
+                if !settled.is_empty() && match_is_exhaustive(scrut_ty, &settled, self.top, self.known) {
+                    self.diags.push(Diag::warn(
+                        arm.pattern.span(),
+                        format!(
+                            "the `{}` arm never runs: the arms before it already cover every `{}`; remove it",
+                            written_text(written, &arm.pattern),
+                            scrut_ty.display()
+                        ),
+                    ));
+                    continue;
+                }
+            }
             if let Pattern::Or(alts, _) = &arm.pattern {
                 let binds = {
                     let mut names = Vec::new();
