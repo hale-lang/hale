@@ -474,8 +474,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        617,
-        625,
+        619,
+        627,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -634,6 +634,7 @@ fn host() {
         oidc_issuer  does={syscall,block,alloc}
         organism_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organism_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        organism_secrets_with  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organizations_in_record  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         own_nerves  does={syscall,block,time,env,alloc,stdio}
         owner_here  does={syscall,block,env,alloc}
@@ -653,7 +654,6 @@ fn host() {
         project_dir_name  does={syscall,block,alloc}
         project_name  does={syscall,block,alloc}
         provision_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
-        provision_slots  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         rec  does={syscall,env,alloc}
         record_append  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         record_append_batch  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
