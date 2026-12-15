@@ -42,6 +42,18 @@ fn a_record_the_program_names_drain_something_is_its_own() {
     assert!(!got.iter().any(|m| m.contains("is no storable value")), "{got:?}");
 }
 
+/// #2466 review: a record the program declares as `Drain_Update` beside a
+/// real `Drain<Update>` parameter leaves both as they are: the record binds,
+/// the batch drain does not.
+#[test]
+fn a_drain_beside_a_record_named_like_it_is_still_refused() {
+    let src = "type Update { n: Int = 0; }\ntype Drain_Update { label: Int = 0; }\ntopic Updates { payload: Update; subject: \"u\"; }\nlocus Agg {\n    params { total: Int = 0; }\n    bus { subscribe Updates as on_updates; }\n    fn on_updates(feed: Drain<Update>) {\n        let r = Drain_Update { label: 1 };\n        let f = feed;\n        for u in f { self.total = self.total + u.n + r.label; }\n    }\n}\nfn main() { Agg { }; }\n";
+    let got = messages(src);
+    let refused: Vec<&String> = got.iter().filter(|m| m.contains("is no storable value")).collect();
+    assert_eq!(refused.len(), 1, "{got:?}");
+    assert!(refused[0].starts_with("let `f`"), "{got:?}");
+}
+
 #[test]
 fn an_index_on_a_generic_locus_is_refused() {
     let src = "locus Worker<T> { params { n: Int = 1; } }\nfn get(w: Worker<Int>) -> Int { return w[0].n; }\nfn main() { println(get(Worker<Int> { })); }\n";

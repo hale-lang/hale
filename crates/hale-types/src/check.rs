@@ -17488,10 +17488,25 @@ impl<'a> Checker<'a> {
                 // `for`'s iterable, and no storable value (spec/semantics.md
                 // § Batch / drain dispatch); `let f = feed;` checked clean
                 if let Ty::Named(n) = &got {
-                    // a type the program declares under such a name is its
-                    // own, never the built-in batch drain (#2466 review)
+                    // A `Drain<T>` and a type the program declares as
+                    // `Drain_T` share a name here (#2466 review): the
+                    // declared one is the program's own record, so with one
+                    // declared only a handler's `Drain<…>` parameter, named
+                    // bare, is the batch drain.
+                    let drain_param = match value {
+                        Expr::Ident(i) => self.current_fn.is_some_and(|f| {
+                            f.params.iter().any(|p| {
+                                p.name.name == i.name
+                                    && matches!(&p.ty, TypeExpr::Named { path, generic_args, .. }
+                                        if path.segments.len() == 1
+                                            && path.segments[0].name == "Drain"
+                                            && generic_args.len() == 1)
+                            })
+                        }),
+                        _ => false,
+                    };
                     if n.strip_prefix("Drain_").is_some_and(|t| self.known.contains_key(t))
-                        && self.top.symbols.get(n.as_str()).is_none()
+                        && (drain_param || self.top.symbols.get(n.as_str()).is_none())
                     {
                         self.diags.push(Diag::ty(
                             value.span(),
