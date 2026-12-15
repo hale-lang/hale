@@ -1020,67 +1020,6 @@ fn s3_has_row(journal: String, kind: String, entity: String) -> Bool {
     return false;
 }
 
-// The connection names the record holds, first-proposed first.
-fn s3_connection_names(journal: String) -> String {
-    let mut names = "\n";
-    for line in std::str::lines(journal) {
-        if len(line) == 0 { continue; }
-        let e = dna::parse_row(line, "");
-        if e.kind == "connection.proposed" && std::str::starts_with(e.entity, "connection:") {
-            let name = e.entity[11..len(e.entity)];
-            if !std::str::contains(names, "\n" + name + "\n") { names = names + name + "\n"; }
-        }
-    }
-    return dna::trim_nl(names[1..len(names)]);
-}
-
-// A connection as the record has it — the fold `dna/host/connections.hl`
-// makes: its latest `connection.proposed` body (name, url, peer,
-// position, purpose, classes, by, review_id, exchange), an approving
-// `review.verdict` on its Review by a board member other than its
-// proposer — the row's entity is the bare review id (`c-<name>-<n>`,
-// as `hale dna review` writes it; the host's `review_id_of` strips a
-// `review:` prefix only when one is there), its body `review_id`,
-// `verdict`, `reviewer`, `authority` — and its `connection.closed`
-// (body: by, why). Rows are read as admitted: the head attaches
-// local-trust projects.
-fn s3_connection_of(journal: String, name: String) -> S3Connection {
-    let ent = "connection:" + name;
-    let mut c = S3Connection { };
-    for line in std::str::lines(journal) {
-        if len(line) == 0 { continue; }
-        let e = dna::parse_row(line, "");
-        if e.kind == "connection.proposed" && e.entity == ent {
-            c = S3Connection {
-                present: true, name: name,
-                url: std::json::find_string_field(e.body, "url"),
-                peer: std::json::find_string_field(e.body, "peer"),
-                position: std::json::find_string_field(e.body, "position"),
-                purpose: std::json::find_string_field(e.body, "purpose"),
-                classes: std::json::find_string_field(e.body, "classes"),
-                by: std::json::find_string_field(e.body, "by"),
-                review_id: std::json::find_string_field(e.body, "review_id")
-            };
-        } else if c.present
-            && e.kind == "review.verdict"
-            && (e.entity == c.review_id || e.entity == "review:" + c.review_id)
-            && len(c.approved_by) == 0
-            && len(c.closed) == 0
-        {
-            let reviewer = std::json::find_string_field(e.body, "reviewer");
-            if std::json::find_string_field(e.body, "verdict") == "approve"
-                && std::json::find_string_field(e.body, "authority") == "board"
-                && reviewer != c.by
-            {
-                c.approved_by = reviewer;
-            }
-        } else if c.present && e.kind == "connection.closed" && e.entity == ent {
-            c.closed = std::json::find_string_field(e.body, "why");
-        }
-    }
-    return c;
-}
-
 fn s3_connection_state(c: S3Connection) -> String {
     if len(c.closed) > 0 { return "closed"; }
     if len(c.approved_by) > 0 { return "in_force"; }
