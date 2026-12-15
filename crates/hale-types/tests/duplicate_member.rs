@@ -198,3 +198,11 @@ fn a_fallback_after_a_variant_with_a_literal_inside_stays_live() {
     let diags = check_program(&prog);
     assert!(diags.iter().any(|d| d.message.contains("the `_` arm never runs")), "{:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>());
 }
+
+#[test]
+fn a_fallback_in_a_generic_fn_stays_live() {
+    let src = "fn choose<T>(c: T) -> Int {\n    return match c { 0 -> 10, _ -> 30 };\n}\nfn main() { println(choose(1)); }\n";
+    let prog = parse_source(src).expect("parse");
+    let diags = check_program(&prog);
+    assert!(!diags.iter().any(|d| d.message.contains("arm never runs")), "{:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>());
+}

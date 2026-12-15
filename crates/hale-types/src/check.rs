@@ -21017,7 +21017,12 @@ impl<'a> Checker<'a> {
             // either; no single earlier arm covers it, so the exhaustiveness
             // judgement says so. A warning: a defensive `_` is common, and
             // the arm is dead, not wrong (#2461 review).
-            if written_match && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Binding(_)) {
+            // only a type whose values the check can enumerate: a `Bool` or a
+            // named type (an enum's variants); an unknown one (a generic `T`)
+            // is judged exhaustive by anything, which proves nothing about
+            // reachability (#2461 review)
+            let enumerable = matches!(self.through_aliases(scrut_ty.clone()), Ty::Prim(PrimType::Bool) | Ty::Named(_));
+            if written_match && enumerable && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Binding(_)) {
                 // Only arms that take a whole variant or value count: the
                 // exhaustiveness judgement counts `Code::Num(0)` as covering
                 // `Num`, which is right for "is anything missing" and wrong
