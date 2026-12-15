@@ -47,6 +47,10 @@ locus World {
     fn wrapped() -> Wrap {
         return Wrap { inner: make("http://127.0.0.1:" + to_string(self.port)) };
     }
+    fn wrapped_local() -> Wrap {
+        let g = f"http://127.0.0.1:{self.port}";
+        return Wrap { inner: make(g) };
+    }
     fn local_arg() -> Settings {
         let g = f"http://127.0.0.1:{self.port}";
         return make(g);
@@ -68,7 +72,17 @@ fn main() {
         "and encodes it whole: " + Settings::api_encode(a),
     );
     let b = w.wrapped();
-    std::test::assert_eq_str(base_of(b.inner), want, "a call nested in a returned literal keeps it too");
+    std::test::assert_eq_str(
+        base_of(b.inner),
+        want,
+        "a call nested in a returned literal keeps it too",
+    );
+    let d = w.wrapped_local();
+    std::test::assert_eq_str(
+        base_of(d.inner),
+        want,
+        "and a local handed to a call nested in a returned literal",
+    );
     let c = w.local_arg();
     std::test::assert_eq_str(base_of(c), want, "and one whose argument is a local");
     // many calls, so freed scratch would be reused under the value
@@ -76,6 +90,8 @@ fn main() {
     while i < 200 {
         let s = w.settings();
         std::test::assert_eq_str(base_of(s), want, "call " + to_string(i));
+        let n = w.wrapped_local();
+        std::test::assert_eq_str(base_of(n.inner), want, "nested call " + to_string(i));
         i = i + 1;
     }
 }

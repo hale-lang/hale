@@ -26821,7 +26821,26 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         };
         // GH #2111: the value is typed by the checker's row of it
         // (`Cx::typed_by_row`): lowering types no value itself
+        // v0.45.1 (#2475 review): a call met while a returned literal is
+        // routed into the caller's arena (`lower_return_inner`) is built in
+        // this method's scratch, its arguments with it. Its callee may keep
+        // an argument by reference at any depth of its result (a local text
+        // in an element of a `bounded` it fills), and a result built in the
+        // caller's arena would be passed through whole by the field copy
+        // that follows, its text still naming scratch. Built here, the
+        // literal's field initializer deep-copies it out, as the boundary
+        // copies a `let`-bound value.
+        let out_of_return = self.return_override_active && matches!(e, Expr::Call { .. });
+        let held = if out_of_return {
+            Some((self.current_arena_override.take(), std::mem::replace(&mut self.return_override_active, false)))
+        } else {
+            None
+        };
         let result = self.lower_expr_at(e, scope).and_then(|lowered| self.typed_by_row(e, lowered));
+        if let Some((o, r)) = held {
+            self.current_arena_override = o;
+            self.return_override_active = r;
+        }
         self.unmark_borrowed_args(marks);
         // A refusal raised with no place of its own is placed at the
         // innermost expression of the user's source being lowered when it
