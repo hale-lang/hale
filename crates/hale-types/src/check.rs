@@ -20968,6 +20968,32 @@ impl<'a> Checker<'a> {
     fn warn_redundant_alternatives(&mut self, arms: &[MatchArm], written: &MatchStmt) {
         let mut earlier: Vec<&Pattern> = Vec::new();
         for arm in arms {
+            // A whole arm every alternative of which an earlier unguarded arm
+            // already matches never runs, guard or not: an error at it, naming
+            // the arm that matches first, as a second declaration of a name
+            // is (a downstream handoff's command dispatch had two `"attach"`
+            // arms, and the second had been dead since it was written).
+            let firsts: Vec<Option<&Pattern>> = arm
+                .pattern
+                .alternatives()
+                .iter()
+                .map(|alt| earlier.iter().copied().find(|e| pattern_covers(e, alt)))
+                .collect();
+            if let Some(Some(by)) = firsts.first().copied().filter(|_| firsts.iter().all(Option::is_some)) {
+                self.diags.push(
+                    Diag::ty(
+                        arm.pattern.span(),
+                        format!(
+                            "this arm never runs: `{}`, earlier in this match, already matches every value \
+                             `{}` does; remove the arm or merge its body into the earlier one",
+                            written_text(written, by),
+                            written_text(written, &arm.pattern)
+                        ),
+                    )
+                    .with_related(by.span(), "the arm that matches first"),
+                );
+                continue;
+            }
             if let Pattern::Or(alts, _) = &arm.pattern {
                 let binds = {
                     let mut names = Vec::new();

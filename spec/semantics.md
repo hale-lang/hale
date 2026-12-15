@@ -424,6 +424,13 @@ fn usage(verb: String) -> String {
   ("the alternative … is never tried"). (A guarded arm that binds names
   does not make its own later alternatives redundant, since the guard is
   tried again with theirs.)
+- **An arm runs for some value, or it is an error.** An arm every
+  alternative of which an earlier unguarded arm already matches (the same
+  literal, the same variant in either spelling, any pattern after a catch-all)
+  never runs, guard or not: the check refuses it at the arm ("this arm never
+  runs: … already matches every value … does"), naming the arm that matches
+  first. An earlier guarded arm leaves the pattern reachable, since its guard
+  can fail.
 - A pattern is not an expression, so the `|` between alternatives is
   never the bitwise operator; the guard and the body are expressions,
   where `x | y` is.

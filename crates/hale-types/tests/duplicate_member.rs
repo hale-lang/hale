@@ -104,3 +104,65 @@ fn a_locus_method_declared_twice_is_an_error() {
     let second = src.rfind("fn label()").expect("the second declaration");
     assert_eq!(hit.span.start.0 as usize, second + "fn ".len(), "at the second declaration");
 }
+
+/// Downstream handoff: a match arm every pattern of which an
+/// earlier unguarded arm already matches never runs, and was silent: two
+/// `"attach"` arms in a forty-arm command dispatch, the second dead since
+/// it was written. It is an error at the dead arm, naming the one that
+/// matches first.
+fn dead_arm(src: &str) -> hale_syntax::error::Diag {
+    let prog = parse_source(src).expect("parse");
+    let diags = check_program(&prog);
+    let hit = diags
+        .iter()
+        .find(|d| d.message.contains("this arm never runs"))
+        .unwrap_or_else(|| panic!("expected a dead-arm error, got: {:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>()))
+        .clone();
+    assert!(hit.related.iter().any(|r| r.label.contains("the arm that matches first")), "{:?}", hit.related);
+    hit
+}
+
+fn no_dead_arm(src: &str) {
+    let prog = parse_source(src).expect("parse");
+    let diags = check_program(&prog);
+    assert!(
+        !diags.iter().any(|d| d.message.contains("this arm never runs")),
+        "{:?}",
+        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_string_arm_repeated_is_an_error_at_the_second() {
+    let src = "fn run(verb: String) -> String {\n    return match verb {\n        \"attach\" -> \"follow\",\n        \"auto\" | \"approve\" -> \"approve\",\n        \"attach\" -> \"session\",\n        _ -> \"unknown\",\n    };\n}\nfn main() { println(run(\"attach\")); }\n";
+    let hit = dead_arm(src);
+    assert_eq!(hit.span.line_col(src).0, 5, "at the dead arm: {:?}", hit.span);
+    assert_eq!(hit.related[0].span.line_col(src).0, 3, "naming the first: {:?}", hit.related);
+    assert!(hit.message.contains("`\"attach\"`"), "{}", hit.message);
+}
+
+#[test]
+fn a_variant_arm_repeated_is_an_error_in_either_spelling() {
+    let src = "type Kind = enum { A, B };\nfn label(k: Kind) -> String {\n    return match k {\n        .A -> \"first\",\n        .B -> \"b\",\n        .A -> \"second\",\n    };\n}\nfn main() { println(label(Kind::A)); }\n";
+    let hit = dead_arm(src);
+    assert_eq!(hit.span.line_col(src).0, 6, "{:?}", hit.span);
+    let src = "type Kind = enum { A, B };\nfn label(k: Kind) -> String {\n    return match k {\n        Kind::A -> \"first\",\n        Kind::B -> \"b\",\n        Kind::A -> \"second\",\n    };\n}\nfn main() { println(label(Kind::A)); }\n";
+    dead_arm(src);
+}
+
+#[test]
+fn an_arm_after_a_catch_all_and_an_or_arm_all_of_whose_alternatives_are_taken_are_dead() {
+    let src = "fn f(n: Int) -> Int {\n    return match n {\n        1 -> 10,\n        2 -> 20,\n        2 | 1 -> 30,\n        _ -> 0,\n    };\n}\nfn main() { println(f(1)); }\n";
+    let hit = dead_arm(src);
+    assert_eq!(hit.span.line_col(src).0, 5, "{:?}", hit.span);
+    let src = "fn f(n: Int) -> Int {\n    return match n {\n        _ -> 0,\n        3 -> 30,\n    };\n}\nfn main() { println(f(1)); }\n";
+    dead_arm(src);
+}
+
+#[test]
+fn a_guarded_earlier_arm_and_a_partly_new_or_arm_leave_an_arm_live() {
+    // a guard can fail, so the same pattern again is reachable
+    no_dead_arm("fn f(n: Int, b: Bool) -> Int {\n    return match n {\n        1 if b -> 10,\n        1 -> 11,\n        _ -> 0,\n    };\n}\nfn main() { println(f(1, false)); }\n");
+    // `2` is new, so the arm runs for it (the `1` alternative is the warning's)
+    no_dead_arm("fn f(n: Int) -> Int {\n    return match n {\n        1 -> 10,\n        1 | 2 -> 20,\n        _ -> 0,\n    };\n}\nfn main() { println(f(2)); }\n");
+}
