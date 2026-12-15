@@ -1221,7 +1221,13 @@ Two correctness invariants make this safe:
      the previous program-lifetime assumption — broken once
      payloads can live in scratch).
   2. Heap-typed return values from a method are deep-copied
-     into the caller's arena before the scratch destroy. The
+     into the caller's arena before the scratch destroy. Only the
+     value crosses: the arguments of a returned call (`return
+     m.stream(self.open + "]")`) are the method's own, built in its
+     scratch and gone with it, while the callee copies its result
+     into the caller's arena directly (GH #2459: they were built in
+     the caller's arena too, so a long-running caller kept one
+     conversation-sized temporary per call). The
      caller publishes its `current_arena_ptr()` via
      `lotus_set_caller_arena` immediately before each method
      call (mirroring the stdlib primitive contract). The

@@ -28898,10 +28898,30 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         param: Option<&CodegenTy>,
         scope: &Scope<'ctx>,
     ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
-        match param {
+        // GH #2459: an argument is the callee's input, consumed by the
+        // call; it is not part of the value the caller receives. Under
+        // the return override (`lower_return_inner` routing a returned
+        // heap value straight into the caller's arena) a returned call's
+        // arguments were lowered into the caller's arena too, so a
+        // temporary the size of a conversation (`return m.stream(self.open
+        // + "]")`) outlived the method, once per call of a long-running
+        // caller. The argument lowers in the arena the method would use
+        // without the override (its scratch, or the loop's iteration
+        // arena); the override still names the arena the callee copies its
+        // result into, published at the call. A view parameter keeps the
+        // override: a view of an argument's bytes handed back would dangle
+        // once the scratch dies.
+        let keeps_override =
+            matches!(param, Some(CodegenTy::StringView) | Some(CodegenTy::BytesView));
+        let saved_override = if keeps_override { None } else { self.current_arena_override.take() };
+        let lowered = match param {
             Some(t @ CodegenTy::Bounded(..)) => self.lower_expr_into(a, scope, Some(t)),
             _ => self.lower_expr(a, scope),
+        };
+        if let Some(o) = saved_override {
+            self.current_arena_override = Some(o);
         }
+        lowered
     }
 
     /// The value of a `bounded[T; N]` site: an array literal built as
