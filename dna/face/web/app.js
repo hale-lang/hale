@@ -1618,7 +1618,9 @@ function thoughtsPanel(pos, org) {
     }));
   }, e => { if (lists.isConnected) lists.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); });
   if (!holdsPos(pos.id)) {
-    box.append(el("p", { class: "note" }, "Written as a position its holder holds: you hold no " + pos.name + "."));
+    // a thought you wrote here (a goal you set on it) may still be yours to
+    // drop: its receipt shows here too (#2481 review)
+    box.append(el("p", { class: "note" }, "Written as a position its holder holds: you hold no " + pos.name + "."), out);
     return box;
   }
   const children = statedPositions(org).filter(p => p.under === pos.id);
@@ -1631,8 +1633,10 @@ function thoughtsPanel(pos, org) {
     } }, el("h3", {}, "Set a goal"), el("label", {}, "for", to), el("label", {}, "goal", text),
       el("div", { class: "actions" }, el("button", { type: "submit" }, "Set the goal"))));
   }
+  // a concern goes to the position above; a chart part above is no
+  // position, so there is none to file with (#2481 review)
   const parent = org.byId.get(pos.under);
-  if (parent && S.calls.has("ConcernFile")) {
+  if (parent && parent.kind === "position" && S.calls.has("ConcernFile")) {
     const text = el("input", { "aria-label": "Concern", placeholder: "what " + parent.name + " should know" });
     box.append(el("form", { class: "act", "aria-label": "File a concern", onsubmit: ev => {
       ev.preventDefault();
