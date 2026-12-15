@@ -34,3 +34,17 @@ fn a_drain_bound_by_let_is_refused() {
     let got = messages(src);
     assert!(got.iter().any(|m| m.contains("is no storable value")), "{got:?}");
 }
+
+#[test]
+fn a_record_the_program_names_drain_something_is_its_own() {
+    let src = "locus Update { params { x: Int = 0; } }\ntype Drain_Update { y: Int = 1; }\nfn main() {\n    let r = Drain_Update { y: 42 };\n    println(r.y);\n}\n";
+    let got = messages(src);
+    assert!(!got.iter().any(|m| m.contains("is no storable value")), "{got:?}");
+}
+
+#[test]
+fn an_index_on_a_generic_locus_is_refused() {
+    let src = "locus Worker<T> { params { n: Int = 1; } }\nfn get(w: Worker<Int>) -> Int { return w[0].n; }\nfn main() { println(get(Worker<Int> { })); }\n";
+    let got = messages(src);
+    assert!(got.iter().any(|m| m.contains("`w[i]`") && m.contains("has no index")), "{got:?}");
+}

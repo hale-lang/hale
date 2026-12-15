@@ -17488,7 +17488,11 @@ impl<'a> Checker<'a> {
                 // `for`'s iterable, and no storable value (spec/semantics.md
                 // § Batch / drain dispatch); `let f = feed;` checked clean
                 if let Ty::Named(n) = &got {
-                    if n.strip_prefix("Drain_").is_some_and(|t| self.known.contains_key(t)) {
+                    // a type the program declares under such a name is its
+                    // own, never the built-in batch drain (#2466 review)
+                    if n.strip_prefix("Drain_").is_some_and(|t| self.known.contains_key(t))
+                        && self.top.symbols.get(n.as_str()).is_none()
+                    {
                         self.diags.push(Diag::ty(
                             value.span(),
                             format!(
@@ -27560,7 +27564,17 @@ impl<'a> Checker<'a> {
                     // GH #2435: a locus has no index; `self.w[0]` on a
                     // `replicas = N` field checked clean and the build refused
                     // it ("indexing a non-array value")
-                    Ty::Named(n) if self.locus_decls.contains_key(n.as_str()) => {
+                    // a generic locus's instance (`Worker_Int`) by its template
+                    // (#2466 review)
+                    Ty::Named(n)
+                        if self.locus_decls.contains_key(n.as_str())
+                            || self
+                                .typed
+                                .monomorphs
+                                .named(n.as_str())
+                                .and_then(|m| self.templates.get(m.template))
+                                .is_some_and(|t| matches!(t, GenericTemplate::Locus(_))) =>
+                    {
                         let recv = Self::spell_receiver(receiver);
                         self.diags.push(Diag::ty(
                             *span,
