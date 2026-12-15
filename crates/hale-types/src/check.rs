@@ -17879,6 +17879,28 @@ impl<'a> Checker<'a> {
                                 self.diags.push(Diag::ty(iter.span(), for_over_string(&t)));
                                 Ty::Unknown
                             }
+                            // A downstream handoff: `for it in self.items` over a
+                            // `@form(vec)` locus passed the check and the build
+                            // refused it ("for-loop iterator must be an array").
+                            // A form is walked through its pseudo-field.
+                            Ty::Named(n) => {
+                                let form = self
+                                    .locus_decls
+                                    .get(n.as_str())
+                                    .and_then(|d| d.form.as_ref())
+                                    .map(|f| f.name.name.clone());
+                                if let Some(field) = match form.as_deref() {
+                                    Some("vec") => Some("items"),
+                                    Some("hashmap") => Some("entries"),
+                                    _ => None,
+                                } {
+                                    self.diags.push(Diag::ty(
+                                        iter.span(),
+                                        for_over_form(&n, form.as_deref().unwrap_or(""), field, &written_place(iter)),
+                                    ));
+                                }
+                                Ty::Unknown
+                            }
                             _ => Ty::Unknown,
                         },
                     }
@@ -31087,6 +31109,26 @@ fn unnameable_generic_arg(t: &Ty) -> Option<&'static str> {
 
 /// GH #1995 (G12): the refusal of `for c in s` over a String (or a
 /// view of one). The build refused it; the check now says what to write.
+/// The refusal of `for x in v` over a `@form(vec)` or `@form(hashmap)`
+/// locus itself, naming the pseudo-field that walks it.
+fn for_over_form(locus: &str, form: &str, field: &str, place: &str) -> String {
+    format!(
+        "`for` over the `@form({form})` locus `{locus}` itself: a form is walked \
+         through its `{field}`; write `for x in {place}.{field}` (spec/forms.md)"
+    )
+}
+
+/// `self.a.b`, `v`: the place an expression names, as written, for a hint;
+/// anything else is `<it>`.
+fn written_place(e: &Expr) -> String {
+    match e {
+        Expr::KwSelf(_) => "self".to_string(),
+        Expr::Ident(i) => i.name.clone(),
+        Expr::Field { receiver, name, .. } => format!("{}.{}", written_place(receiver), name.name),
+        _ => "<it>".to_string(),
+    }
+}
+
 fn for_over_string(t: &Ty) -> String {
     format!(
         "`for` over a `{}`: a string is not a sequence. Iterate \

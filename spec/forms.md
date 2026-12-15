@@ -815,7 +815,11 @@ contract; will be answered as workloads surface demand.
    walked as the field, as a chain anchored on it is
    (`spec/semantics.md`), and the loop variable is a `T` (GH #2111;
    it was untyped, so a missing field read through it passed
-   `hale check` and was refused by `hale build`).
+   `hale check` and was refused by `hale build`). A `for` over the
+   form locus itself (`for x in v`, `for it in self.items` where
+   `items` holds the vec) is refused by the check with a hint naming
+   the pseudo-field (`for x in v.items`, `for x in m.entries`); it
+   used to pass the check for the build to refuse.
 2. **Bulk operations.** `extend(other: @form(vec))`, `clear()`,
    `truncate(n: Int)`. Useful but not foundational. Add after
    the core methods land.
