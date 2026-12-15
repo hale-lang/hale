@@ -141,7 +141,10 @@ An organism can declare commands of its own for the habitat to run on a host, in
 hale habitat organism place voice node --host gpu-1.lan --plan   # what would run, and where
 hale habitat organism place voice node --host gpu-1.lan          # asks for the host's sudo password here, when it needs one
 hale habitat organism unplace voice node --host gpu-1.lan
+hale habitat organism unplace voice node --host local --id laptop --forget   # a placement the habitat no longer reaches: its record's row only
 ```
+
+A placement on a host the habitat can no longer reach (one made on `local` when the habitat ran on your laptop, before it moved to a server; a host that is gone) cannot be unplaced the ordinary way, since that runs the command's uninstall there. `--forget` removes its row from the habitat's record and runs nothing; stop anything still running there yourself. An `organism upgrade` draws the secrets a new revision declares before its services start, so a sapling that adds one needs no step of yours.
 
 A command declared `root = true`, and the packages a host lacks, run under your sudo on the host. When that sudo needs a password, `place` asks for it here before anything runs, as `sudo password for you@gpu-1.lan:`, on your terminal even when the command's output is piped or logged, checks it (a wrong one is asked again, three times), and hands it to the host's sudo over the SSH session's stdin: never on a command line, in a variable or in a file. Off a terminal (a script, a CI job) a host whose sudo needs a password is refused at once, naming the host; give the login a `NOPASSWD` rule there, or run it at a terminal. Before each install starts, a line says which host it is on and that it may build for a few minutes, so a long quiet build is not taken for a hang.
 
