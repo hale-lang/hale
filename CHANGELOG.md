@@ -8,6 +8,35 @@ behavior.
 
 ## Unreleased
 
+## v0.45.1 — the return-call regression fixed (2026-12-15)
+
+
+A patch release for one regression in v0.45.0. A method that returned a
+call directly (`return make(text)`), where the callee kept a runtime-built
+text inside what it returned (an element of a `bounded` field), handed its
+caller a record whose text named the method's freed scratch: encoded or
+written, it came out truncated or empty. It came from v0.45.0's fix for a
+long-running caller's per-call growth (#2459), which built the call's
+arguments in the method's scratch but still built the result in the
+caller's arena. A returned call, and any returned value but a record
+literal of simple parts, is now built in the method's scratch and copied
+out whole at the return (#2475), so the growth fix stands and nothing the
+caller receives names the scratch. Any program built with v0.45.0 that
+returns a call this way should be rebuilt.
+
+### Breaking
+
+None.
+
+
+### Fixed
+
+- A method that returns a call directly, where the callee keeps a text argument inside an element of a `bounded` field of the record it returns, hands back that text whole; v0.45.0 left it naming the method's freed scratch, so the record encoded or wrote a corrupted text (a regression from #2460, #2475).
+
+### Changed
+
+- A release re-emits the Lean pilot packages with `scripts/release-lean-manifests.sh`, which `scripts/changelog-fold.sh` names, and the suite fails a committed package another compiler version emitted (#2410, #2471).
+
 ## v0.45.0 — a bug-fix release: upgrades that draw their secrets, checks that refuse what the build would, and memory that stays bounded (2026-12-15)
 
 This release is a bug-fix stretch, most of it reported by downstream
