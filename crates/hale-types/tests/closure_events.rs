@@ -205,7 +205,13 @@ fn main() {{ App {{ }}; }}
 
 /// The warnings of closure `band`.
 fn warnings(all: &[Diag]) -> Vec<&Diag> {
-    all.iter().filter(|d| d.kind == DiagKind::Warn && d.message.starts_with("closure `band`:")).collect()
+    warnings_of(all, "band")
+}
+
+/// The warnings on closure `closure`, the unreached-event one included.
+fn warnings_of<'d>(all: &'d [Diag], closure: &str) -> Vec<&'d Diag> {
+    let head = format!("closure `{closure}`:");
+    all.iter().filter(|d| d.kind == DiagKind::Warn && d.message.starts_with(&head)).collect()
 }
 
 /// A diagnostic's witness: each note, with the text at its span.
@@ -450,6 +456,7 @@ fn example_41s_quarantine_is_reached() {
     for src in [src.clone(), src.replace("locus Coordinator", "main locus Coordinator")] {
         let all = diags(&src);
         assert!(of(&all, "within_band").is_empty(), "{all:?}");
+        assert!(warnings_of(&all, "within_band").is_empty(), "the quarantine is reached: {all:?}");
         assert!(!all.iter().any(|d| d.is_error()), "{all:?}");
     }
 }
