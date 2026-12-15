@@ -7647,6 +7647,20 @@ fn pattern_covers(a: &Pattern, b: &Pattern) -> bool {
     }
 }
 
+/// A pattern that takes a whole value or a whole variant: a catch-all, a
+/// literal, or a variant whose values are all catch-alls. What a dead
+/// fallback is judged against (#2461 review): a variant with a literal
+/// inside (`Code::Num(0)`) leaves the rest of that variant to later arms.
+fn takes_whole(p: &Pattern) -> bool {
+    let catch_all = |p: &Pattern| matches!(p, Pattern::Wildcard(_) | Pattern::Binding(_));
+    match p {
+        Pattern::Wildcard(_) | Pattern::Binding(_) | Pattern::Literal(..) => true,
+        Pattern::Constructor { args, .. } | Pattern::DotVariant { args, .. } => args.iter().all(catch_all),
+        Pattern::Or(alts, _) => alts.iter().all(takes_whole),
+        Pattern::Tuple(..) => false,
+    }
+}
+
 fn pattern_binders<'p>(p: &'p Pattern, out: &mut Vec<&'p str>) {
     match p {
         Pattern::Binding(id) => out.push(id.name.as_str()),
@@ -21003,20 +21017,27 @@ impl<'a> Checker<'a> {
             // either; no single earlier arm covers it, so the exhaustiveness
             // judgement says so. A warning: a defensive `_` is common, and
             // the arm is dead, not wrong (#2461 review).
-            if written_match
-                && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Binding(_))
-                && arms[..i].iter().any(|a| a.guard.is_none())
-                && match_is_exhaustive(scrut_ty, &arms[..i], self.top, self.known)
-            {
-                self.diags.push(Diag::warn(
-                    arm.pattern.span(),
-                    format!(
-                        "the `{}` arm never runs: the arms before it already cover every `{}`; remove it",
-                        written_text(written, &arm.pattern),
-                        scrut_ty.display()
-                    ),
-                ));
-                continue;
+            if written_match && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Binding(_)) {
+                // Only arms that take a whole variant or value count: the
+                // exhaustiveness judgement counts `Code::Num(0)` as covering
+                // `Num`, which is right for "is anything missing" and wrong
+                // for "can nothing reach here" (#2461 review).
+                let settled: Vec<MatchArm> = arms[..i]
+                    .iter()
+                    .filter(|a| a.guard.is_none() && a.pattern.alternatives().iter().all(takes_whole))
+                    .cloned()
+                    .collect();
+                if !settled.is_empty() && match_is_exhaustive(scrut_ty, &settled, self.top, self.known) {
+                    self.diags.push(Diag::warn(
+                        arm.pattern.span(),
+                        format!(
+                            "the `{}` arm never runs: the arms before it already cover every `{}`; remove it",
+                            written_text(written, &arm.pattern),
+                            scrut_ty.display()
+                        ),
+                    ));
+                    continue;
+                }
             }
             if let Pattern::Or(alts, _) = &arm.pattern {
                 let binds = {

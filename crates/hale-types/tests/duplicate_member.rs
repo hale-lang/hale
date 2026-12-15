@@ -186,3 +186,15 @@ fn a_catch_all_after_arms_covering_the_type_is_warned() {
     );
     no_dead_arm(src);
 }
+
+#[test]
+fn a_fallback_after_a_variant_with_a_literal_inside_stays_live() {
+    let live = "type Code = enum { Num(Int), Missing };\nfn f(c: Code) -> Int {\n    return match c {\n        Code::Num(0) -> 10,\n        Code::Missing -> 20,\n        _ -> 30,\n    };\n}\nfn main() { println(f(Code::Num(1))); }\n";
+    let prog = parse_source(live).expect("parse");
+    let diags = check_program(&prog);
+    assert!(!diags.iter().any(|d| d.message.contains("arm never runs")), "{:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>());
+    let dead = "type Code = enum { Num(Int), Missing };\nfn f(c: Code) -> Int {\n    return match c {\n        Code::Num(_) -> 10,\n        Code::Missing -> 20,\n        _ -> 30,\n    };\n}\nfn main() { println(f(Code::Num(1))); }\n";
+    let prog = parse_source(dead).expect("parse");
+    let diags = check_program(&prog);
+    assert!(diags.iter().any(|d| d.message.contains("the `_` arm never runs")), "{:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>());
+}
