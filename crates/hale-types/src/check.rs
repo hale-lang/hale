@@ -21021,7 +21021,17 @@ impl<'a> Checker<'a> {
             // named type (an enum's variants); an unknown one (a generic `T`)
             // is judged exhaustive by anything, which proves nothing about
             // reachability (#2461 review)
-            let enumerable = matches!(self.through_aliases(scrut_ty.clone()), Ty::Prim(PrimType::Bool) | Ty::Named(_));
+            let enumerable = match self.through_aliases(scrut_ty.clone()) {
+                Ty::Prim(PrimType::Bool) => true,
+                // an enum the scope declares, its variants listed; a generic
+                // enum's monomorph (`Value_Int`) names none here, and the
+                // exhaustiveness helper takes anything for it (#2461 review)
+                Ty::Named(n) => matches!(
+                    self.top.symbols.get(&n),
+                    Some(TopSymbol::Type(TypeInfo { kind: TypeKind::Enum(_), .. }))
+                ),
+                _ => false,
+            };
             if written_match && enumerable && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Binding(_)) {
                 // Only arms that take a whole variant or value count: the
                 // exhaustiveness judgement counts `Code::Num(0)` as covering

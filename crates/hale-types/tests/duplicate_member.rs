@@ -206,3 +206,11 @@ fn a_fallback_in_a_generic_fn_stays_live() {
     let diags = check_program(&prog);
     assert!(!diags.iter().any(|d| d.message.contains("arm never runs")), "{:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>());
 }
+
+#[test]
+fn a_fallback_over_a_generic_enums_instance_stays_live() {
+    let src = "type Value<T> = enum { Some(T), None };\nfn choose(v: Value<Int>) -> Int {\n    return match v { .Some(x) -> x, _ -> 30 };\n}\nfn main() { println(choose(Value_Int::None)); }\n";
+    let prog = parse_source(src).expect("parse");
+    let diags = check_program(&prog);
+    assert!(!diags.iter().any(|d| d.message.contains("arm never runs")), "{:?}", diags.iter().map(|d| &d.message).collect::<Vec<_>>());
+}
