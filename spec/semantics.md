@@ -5793,7 +5793,8 @@ recovery clauses*).
 
 Two warnings say when a clause cannot take effect:
 
-- In a closed world (the program has an entry), an event a closure of
+- In a closed world (the program has an entry: a `main locus` or a
+  `fn main`; GH #2438), an event a closure of
   the program's own seed names that no recovery applies to its locus:
   no parent's `on_failure` for the locus's type performs it, and no
   recovery statement outside a handler performs it on a child of that
