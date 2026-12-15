@@ -9922,6 +9922,9 @@ row	Till@literal1	Till	main	default
 row	Poll@main1	Poll	main	default
 row	Poll@main2	Poll	main	default
 
+== tests/hale/vec_generic_items_walk_test.hl
+row	ItemList_Int@main1	ItemList_Int	main	default
+
 == tests/hale/violate_in_value_method_test.hl
 root	App
 row	App@literal1	App	main	default
