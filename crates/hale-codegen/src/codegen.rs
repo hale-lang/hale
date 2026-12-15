@@ -26068,6 +26068,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // unaffected and downstream anchor same-arena skips
                 // remain intact.
                 let saved_arena_override = self.current_arena_override;
+                // Only a record literal made of parts with no call, tuple
+                // or array in them is routed (`return_routable`, #2475
+                // review); everything else is built in scratch and
+                // deep-copied out at the boundary.
                 // A returned CALL is not routed (#2460 follow-up, v0.45.1):
                 // its arguments are temporaries of this method, and the
                 // callee may keep one by reference at any depth of what it
@@ -26080,7 +26084,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // are reclaimed with it.
                 let route_via_override = in_method_with_scratch
                     && Self::ty_needs_self_field_deep_copy(&declared_ty)
-                    && !matches!(e_to_lower, Expr::Call { .. });
+                    && Self::return_routable(e_to_lower);
                 if route_via_override {
                     let ptr_t = self
                         .context
@@ -26821,26 +26825,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         };
         // GH #2111: the value is typed by the checker's row of it
         // (`Cx::typed_by_row`): lowering types no value itself
-        // v0.45.1 (#2475 review): a call met while a returned literal is
-        // routed into the caller's arena (`lower_return_inner`) is built in
-        // this method's scratch, its arguments with it. Its callee may keep
-        // an argument by reference at any depth of its result (a local text
-        // in an element of a `bounded` it fills), and a result built in the
-        // caller's arena would be passed through whole by the field copy
-        // that follows, its text still naming scratch. Built here, the
-        // literal's field initializer deep-copies it out, as the boundary
-        // copies a `let`-bound value.
-        let out_of_return = self.return_override_active && matches!(e, Expr::Call { .. });
-        let held = if out_of_return {
-            Some((self.current_arena_override.take(), std::mem::replace(&mut self.return_override_active, false)))
-        } else {
-            None
-        };
         let result = self.lower_expr_at(e, scope).and_then(|lowered| self.typed_by_row(e, lowered));
-        if let Some((o, r)) = held {
-            self.current_arena_override = o;
-            self.return_override_active = r;
-        }
         self.unmark_borrowed_args(marks);
         // A refusal raised with no place of its own is placed at the
         // innermost expression of the user's source being lowered when it
@@ -28932,6 +28917,32 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     /// An argument for a parameter of type `param`: an array literal for
     /// a `bounded[T; N]` parameter is that bounded (GH #1951); anything
     /// else lowers as it is.
+    /// Whether a method's returned expression may be built straight in the
+    /// caller's arena (`lower_return_inner`'s routing) rather than in the
+    /// method's scratch and deep-copied out at the boundary (v0.45.1,
+    /// #2475 review). Only a record literal qualifies, every field of which
+    /// is a constant, a name, a field read, an operator over those, or a
+    /// record literal of the same kind: populating a record field under the
+    /// routing deep-copies a value from another arena into it, at every
+    /// depth. A call may keep a method-local argument at any depth of its
+    /// result, and a tuple or array literal stores its elements as they
+    /// are, so either one leaves the routed value naming scratch freed at
+    /// the return, a pointer the boundary copy never revisits because the
+    /// outer value is already in the caller's arena.
+    pub(crate) fn return_routable(e: &Expr) -> bool {
+        fn part(e: &Expr) -> bool {
+            match e {
+                Expr::Literal(..) | Expr::Ident(_) | Expr::Path(_) | Expr::KwSelf(_) => true,
+                Expr::Field { receiver, .. } => part(receiver),
+                Expr::Binary { left, right, .. } => part(left) && part(right),
+                Expr::Unary { operand, .. } => part(operand),
+                Expr::Struct { inits, .. } => inits.iter().all(|i| part(&i.value)),
+                _ => false,
+            }
+        }
+        matches!(e, Expr::Struct { .. }) && part(e)
+    }
+
     pub(crate) fn lower_arg_for(
         &mut self,
         a: &Expr,
@@ -28966,9 +28977,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // never revisits, so an argument freed with this method's scratch
         // left the caller a dangling text. A returned call is no longer
         // routed at all (`lower_return_inner`), which is the shape #2459
-        // was about, and a call nested in a returned literal is built in
-        // scratch whole (`lower_expr`), its result copied out by the
-        // literal's field copy.
+        // was about, and neither is any returned value with a call, a
+        // tuple or an array anywhere in it (`return_routable`).
         let saved_return_active = std::mem::replace(&mut self.return_override_active, false);
         let lowered = match param {
             Some(t @ CodegenTy::Bounded(..)) => self.lower_expr_into(a, scope, Some(t)),

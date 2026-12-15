@@ -1233,11 +1233,14 @@ Two correctness invariants make this safe:
      reference at any depth of what it returns (a text in an element of
      a `bounded` it fills), which a value already in the caller's arena
      is not walked for (v0.45.1; v0.45.0 moved only the arguments and
-     left such a text naming freed scratch). A call nested in a
-     returned literal (`return Wrap { inner: make(g) }`) is built in
-     the method's scratch too, and the literal's field copy takes its
-     result out whole, so a method-local text it keeps is copied with
-     it. The
+     left such a text naming freed scratch). Only a returned record
+     literal whose fields are constants, names, field reads, operators
+     over those, or record literals of the same kind is built in the
+     caller's arena, where populating each field deep-copies a value
+     from another arena. Any other returned value, one with a call, a
+     tuple or an array anywhere in it included
+     (`return Wrap { inner: make(g) }`, `return (make(g), 1)`), is built
+     in scratch and deep-copied out at the boundary. The
      caller publishes its `current_arena_ptr()` via
      `lotus_set_caller_arena` immediately before each method
      call (mirroring the stdlib primitive contract). The

@@ -51,6 +51,14 @@ locus World {
         let g = f"http://127.0.0.1:{self.port}";
         return Wrap { inner: make(g) };
     }
+    fn tupled() -> (Settings, Int) {
+        let g = f"http://127.0.0.1:{self.port}";
+        return (make(g), 1);
+    }
+    fn listed() -> [Settings; 1] {
+        let g = f"http://127.0.0.1:{self.port}";
+        return [make(g)];
+    }
     fn local_arg() -> Settings {
         let g = f"http://127.0.0.1:{self.port}";
         return make(g);
@@ -83,6 +91,10 @@ fn main() {
         want,
         "and a local handed to a call nested in a returned literal",
     );
+    let (t, _) = w.tupled();
+    std::test::assert_eq_str(base_of(t), want, "and one returned inside a tuple");
+    let xs = w.listed();
+    std::test::assert_eq_str(base_of(xs[0]), want, "and one returned inside an array");
     let c = w.local_arg();
     std::test::assert_eq_str(base_of(c), want, "and one whose argument is a local");
     // many calls, so freed scratch would be reused under the value
