@@ -1306,6 +1306,67 @@ pub fn mangled_library(have: &str, file_stem: &str, name: &str) -> Option<String
     (mangled(&lib_id, file_stem, name) == have).then_some(lib_id)
 }
 
+/// The declaration name a merged name was mangled from, as its seed wrote
+/// it: [`mangled`]'s inverse, checked by mangling the answer again, so a
+/// name the mangler did not make answers `None`. A re-export's alias never
+/// enters it (#2466 review): the merged name carries the declaring seed's
+/// own identifier.
+pub fn declared_name(merged: &str) -> Option<String> {
+    let rest = merged.strip_prefix("__lib_")?;
+    let (lib_id, stem, name) = if let Some((head, name)) = rest.rsplit_once("__") {
+        let (lib_id, stem) = head.rsplit_once("__")?;
+        (lib_id.to_string(), component_bytes(stem)?, component_bytes(name)?)
+    } else {
+        let mut parts = rest.splitn(3, '_');
+        let (stem, again, name) = (parts.next()?, parts.next()?, parts.next()?);
+        if stem != again {
+            return None;
+        }
+        // the short form's library is the stem's encoding (`xml` is `x78ml`)
+        (name_component(stem.as_bytes()), stem.as_bytes().to_vec(), name.as_bytes().to_vec())
+    };
+    let stem = String::from_utf8(stem).ok()?;
+    let name = String::from_utf8(name).ok()?;
+    (mangled(&lib_id, &stem, &name) == merged).then_some(name)
+}
+
+/// [`name_component`]'s inverse: `xHH` first, `_xHH` after, a byte each.
+fn component_bytes(c: &str) -> Option<Vec<u8>> {
+    let b = c.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut j = 0;
+    let hex = |at: usize| -> Option<u8> { u8::from_str_radix(std::str::from_utf8(b.get(at..at + 2)?).ok()?, 16).ok() };
+    while j < b.len() {
+        if j == 0 && b[0] == b'x' {
+            out.push(hex(1)?);
+            j = 3;
+        } else if b[j] == b'_' && b.get(j + 1) == Some(&b'x') {
+            out.push(hex(j + 2)?);
+            j += 4;
+        } else {
+            out.push(b[j]);
+            j += 1;
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod declared_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_merged_name_answers_the_declarations_own() {
+        for (lib, stem, name) in [("helper", "main", "Drain_State"), ("a__b", "main", "x_y"), ("leaf", "leaf", "Item"), ("xml", "xml", "Drain_State")] {
+            let lib = name_component(lib.as_bytes());
+            let m = mangled(&lib, stem, name);
+            assert_eq!(declared_name(&m).as_deref(), Some(name), "{m}");
+        }
+        assert_eq!(declared_name("__lib_Drain_State"), None);
+        assert_eq!(declared_name("Drain_State"), None);
+    }
+}
+
 /// One component of a mangled name — a library path segment, a file
 /// stem, a declaration name — in identifier characters, injectively.
 /// An ASCII letter or digit is kept, except an `x` that starts the

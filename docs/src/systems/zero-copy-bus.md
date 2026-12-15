@@ -89,7 +89,7 @@ In batch mode:
 - The runtime invokes `on_quotes` once per available batch of ring slots.
 - `for t in feed` compiles to a tight inline loop that reads `t.px` directly from the mapped shared-memory slot without copying.
 - The ring's consumer cursor advances once per batch, as it does for a per-record handler; what batch mode saves is the handler call per record and its scratch.
-- `Drain<T>` is valid only as a batch handler's parameter type and `for`-loop iterable; it is not a general value type and is not yet supported on foreign (`layout:`) rings.
+- `Drain<T>` is valid only as a batch handler's parameter type and `for`-loop iterable; it is not a general value type and is not yet supported on foreign (`layout:`) rings. `hale check` refuses a batch handler on a topic no `shm_ring` binding carries, and a `let` that binds a `Drain`. A type or locus name starting `Drain_` is the drain's and is refused.
 
 ## Foreign Shared-Memory Rings (`ring_layout`)
 

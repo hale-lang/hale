@@ -11512,6 +11512,29 @@ fn check_bus_payload_carriable(
                             }),
                             _ => false,
                         });
+                        // GH #2434: a batch handler takes a native `shm_ring`'s
+                        // batch; on a topic no `shm_ring` binding carries (an
+                        // unbound one, a `unix(...)` one) the build refused it
+                        // ("expected Drain<T>, got T"). Only when every row
+                        // for the topic resolves and none is a ring, so a
+                        // binding read from elsewhere is never refused here.
+                        let rows: Vec<_> = bindings.rows.iter().filter(|r| r.topic == t.name).collect();
+                        let ring = rows.iter().any(|r| {
+                            r.entry(bundle).is_none_or(|e| matches!(e.transport, TransportSpec::ShmRing { .. }))
+                        });
+                        if batch && !ring {
+                            diags.push(Diag::ty(
+                                *span,
+                                format!(
+                                    "subscribe `{}`: a `Drain<T>` batch handler takes the batch a native `shm_ring` \
+                                     hands its reader, and {}: take one record per call (`fn {}(v: T)`), or bind the \
+                                     topic to an `shm_ring`",
+                                    t.name,
+                                    if rows.is_empty() { "no binding carries this topic" } else { "this topic's binding is no `shm_ring`" },
+                                    handler.name
+                                ),
+                            ));
+                        }
                         if layout_bound && batch {
                             diags.push(Diag::ty(
                                 *span,
@@ -12148,6 +12171,35 @@ impl<'a> Checker<'a> {
     }
 
     fn check_top_decl_at(&mut self, decl: &'a TopDecl) {
+        // #2466 review: `Drain<T>` is named `Drain_T` inside the check, and
+        // a generic's instance is named the same way (`Drain_Box<Int>` is
+        // `Drain_Box_Int`, as `Drain<Box_Int>` is), so a type or locus of the
+        // program's under that prefix could be the batch drain's type and
+        // neither told from the other; the prefix is the drain's.
+        let declared = match decl {
+            TopDecl::Type(t) => Some((&t.name, "type")),
+            TopDecl::Locus(l) => Some((&l.name, "locus")),
+            _ => None,
+        };
+        if let Some((name, what)) = declared {
+            // as written: an imported seed's declaration is checked under its
+            // merged name, which carries the declaring seed's own identifier
+            // (`crate::mangle::declared_name`; an alias or a re-export never
+            // enters it), so a consumer refuses it as its author does; a name
+            // the program writes itself, `__lib_` or not, is read as it stands
+            let imported = self.import_renames.iter().any(|(_, merged)| merged == &name.name);
+            let decoded = if imported { crate::mangle::declared_name(&name.name) } else { None };
+            let written = decoded.as_deref().unwrap_or(name.name.as_str());
+            if written.starts_with("Drain_") {
+                self.diags.push(Diag::ty(
+                    name.span,
+                    format!(
+                        "{what} `{written}`: a name starting `Drain_` is the batch drain's (`Drain<T>` is \
+                         named `Drain_T` inside the check); name it otherwise"
+                    ),
+                ));
+            }
+        }
         match decl {
             TopDecl::Locus(l) => self.check_locus(l),
             TopDecl::Fn(f) => self.check_fn(f, None),
@@ -17508,6 +17560,26 @@ impl<'a> Checker<'a> {
                 let declared = ty.as_ref().map(|te| crate::resolve::resolve_type_expr(te, &self.top.names));
                 let got = self.check_expr_expecting_in(value, declared.as_ref(), true);
                 self.refuse_unit_value(&got, value, &format!("let `{}`", name.name));
+                // GH #2436: a `Drain<T>` is a batch handler's parameter and a
+                // `for`'s iterable, and no storable value (spec/semantics.md
+                // § Batch / drain dispatch); `let f = feed;` checked clean
+                if let Ty::Named(n) = &got {
+                    // the name is the batch drain's alone: a program's own
+                    // `Drain_T` is refused where it is declared (#2466 review)
+                    if n.strip_prefix("Drain_").is_some_and(|t| self.known.contains_key(t))
+                    {
+                        self.diags.push(Diag::ty(
+                            value.span(),
+                            format!(
+                                "let `{}`: a `Drain<{}>` is no storable value, only a batch handler's parameter \
+                                 and a `for`'s iterable; iterate it where it is (`for t in {} {{ … }}`)",
+                                name.name,
+                                &n["Drain_".len()..],
+                                Self::spell_receiver(value)
+                            ),
+                        ));
+                    }
+                }
                 let bound = match ty {
                     Some(te) => {
                         // GH #877: the one annotation that lives in a
@@ -27692,6 +27764,31 @@ impl<'a> Checker<'a> {
                     Ty::Bounded(elem, _) => {
                         let recv = Self::spell_receiver(receiver);
                         self.refuse_bounded_index(&recv, &rt, *elem, *span)
+                    }
+                    // GH #2435: a locus has no index; `self.w[0]` on a
+                    // `replicas = N` field checked clean and the build refused
+                    // it ("indexing a non-array value")
+                    // a generic locus's instance (`Worker_Int`) by its template
+                    // (#2466 review)
+                    Ty::Named(n)
+                        if self.locus_decls.contains_key(n.as_str())
+                            || self
+                                .typed
+                                .monomorphs
+                                .named(n.as_str())
+                                .and_then(|m| self.templates.get(m.template))
+                                .is_some_and(|t| matches!(t, GenericTemplate::Locus(_))) =>
+                    {
+                        let recv = Self::spell_receiver(receiver);
+                        self.diags.push(Diag::ty(
+                            *span,
+                            format!(
+                                "`{recv}[i]`: `{recv}` is a `{n}` locus, which has no index; a `replicas = N` \
+                                 placement's instances are not addressable one by one (no `field[i]`, \
+                                 spec/runtime.md): they pull from the bus or run their own loop"
+                            ),
+                        ));
+                        Ty::Unknown
                     }
                     _ => Ty::Unknown,
                 }

@@ -470,8 +470,8 @@ instantiations at the field's init site; all K register their bus
 subscriptions (a subscribed topic fans out to every replica) and
 all K are joined + dissolved at parent teardown via the deferred-
 dissolve frame. The replicas are non-addressable — there is no
-`field[i]` surface; they are workers that pull from the bus or run
-their own loop.
+`field[i]` surface (the check refuses an index on a locus, GH #2435);
+they are workers that pull from the bus or run their own loop.
 
 **The dispatch plan (GH #476 Change 8).** Which lowering a
 subject's dispatch receives — `dynamic` (runtime hash lookup),

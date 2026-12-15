@@ -3241,7 +3241,11 @@ Transport surface:
 
   `Drain<T>` is a built-in 1-arg type constructor (not a user
   generic). It is only spellable as a batch handler's single
-  param and as the iterable of `for t in feed`; the loop binds
+  param and as the iterable of `for t in feed` (the check refuses a
+  `let` that binds one, GH #2436, and a batch handler on a topic no
+  `shm_ring` binding carries, GH #2434). A type or locus name starting
+  `Drain_` is refused: `Drain<T>` is named `Drain_T` inside the check,
+  and a generic's instance is named the same way (#2466). The loop binds
   `t` to each record read zero-copy through the ring slot —
   `t.field` accesses GEP directly into the mapped slot, exactly
   like the per-record handler's payload param. A batch handler
