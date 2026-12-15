@@ -1,0 +1,15 @@
+// A generic `@form(vec)`'s monomorph is walked through its `items` pseudo-
+// field, the loop variable typed as the element (#2462 review: the check
+// passed it untyped and the build had no type for `x`).
+@form(vec)
+locus ItemList<T> {
+    capacity { heap cells of Int; }
+}
+fn main() {
+    let v: ItemList<Int> = ItemList { };
+    v.push(4);
+    v.push(5);
+    let mut sum = 0;
+    for x in v.items { sum = sum + x; }
+    std::test::assert_eq_int(sum, 9, "the walk sums both elements");
+}

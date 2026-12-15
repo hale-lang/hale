@@ -17843,6 +17843,35 @@ impl<'a> Checker<'a> {
                                         }
                                     }
                                 }
+                            } else if let Some((form, cell)) = self.typed.monomorphs.named(ln).and_then(|m| {
+                                match self.templates.get(m.template)? {
+                                    GenericTemplate::Locus(l) => {
+                                        let form = l.form.as_ref()?.name.name.clone();
+                                        // the cell is the first capacity slot's element,
+                                        // the template's parameters bound to the
+                                        // monomorph's arguments
+                                        let bindings: BTreeMap<String, Ty> = l
+                                            .generics
+                                            .iter()
+                                            .map(|g| g.name.name.clone())
+                                            .zip(m.args.iter().cloned())
+                                            .collect();
+                                        let slot = l.members.iter().find_map(|mm| match mm {
+                                            LocusMember::Capacity(c) => c.slots.first(),
+                                            _ => None,
+                                        })?;
+                                        Some((form, self.monomorph_field_ty(&slot.elem_ty, &bindings)))
+                                    }
+                                    _ => None,
+                                }
+                            }) {
+                                // #2462 review: a generic form's monomorph walks its
+                                // pseudo-field as its template does, the loop variable
+                                // typed as its element, as lowering needs it
+                                if matches!((form.as_str(), fname.name.as_str()), ("vec", "items") | ("hashmap", "entries")) {
+                                    handled = true;
+                                    form_cell = cell;
+                                }
                             }
                         }
                     }
@@ -17877,6 +17906,34 @@ impl<'a> Checker<'a> {
                         t => match self.through_aliases(t.clone()) {
                             Ty::Prim(PrimType::String | PrimType::StringView) => {
                                 self.diags.push(Diag::ty(iter.span(), for_over_string(&t)));
+                                Ty::Unknown
+                            }
+                            // A downstream handoff: `for it in self.items` over a
+                            // `@form(vec)` locus passed the check and the build
+                            // refused it ("for-loop iterator must be an array").
+                            // A form is walked through its pseudo-field.
+                            Ty::Named(n) => {
+                                // a generic form's monomorph (`ItemList_Int`) by its
+                                // template, which carries the `@form` (#2462 review)
+                                let form = self.locus_decls.get(n.as_str()).copied().or_else(|| {
+                                    let mono = self.typed.monomorphs.named(&n)?;
+                                    match self.templates.get(mono.template)? {
+                                        GenericTemplate::Locus(l) => Some(l),
+                                        _ => None,
+                                    }
+                                })
+                                    .and_then(|d| d.form.as_ref())
+                                    .map(|f| f.name.name.clone());
+                                if let Some(field) = match form.as_deref() {
+                                    Some("vec") => Some("items"),
+                                    Some("hashmap") => Some("entries"),
+                                    _ => None,
+                                } {
+                                    self.diags.push(Diag::ty(
+                                        iter.span(),
+                                        for_over_form(&n, form.as_deref().unwrap_or(""), field, &written_place(iter)),
+                                    ));
+                                }
                                 Ty::Unknown
                             }
                             _ => Ty::Unknown,
@@ -31087,6 +31144,26 @@ fn unnameable_generic_arg(t: &Ty) -> Option<&'static str> {
 
 /// GH #1995 (G12): the refusal of `for c in s` over a String (or a
 /// view of one). The build refused it; the check now says what to write.
+/// The refusal of `for x in v` over a `@form(vec)` or `@form(hashmap)`
+/// locus itself, naming the pseudo-field that walks it.
+fn for_over_form(locus: &str, form: &str, field: &str, place: &str) -> String {
+    format!(
+        "`for` over the `@form({form})` locus `{locus}` itself: a form is walked \
+         through its `{field}`; write `for x in {place}.{field}` (spec/forms.md)"
+    )
+}
+
+/// `self.a.b`, `v`: the place an expression names, as written, for a hint;
+/// anything else is `<it>`.
+fn written_place(e: &Expr) -> String {
+    match e {
+        Expr::KwSelf(_) => "self".to_string(),
+        Expr::Ident(i) => i.name.clone(),
+        Expr::Field { receiver, name, .. } => format!("{}.{}", written_place(receiver), name.name),
+        _ => "<it>".to_string(),
+    }
+}
+
 fn for_over_string(t: &Ty) -> String {
     format!(
         "`for` over a `{}`: a string is not a sequence. Iterate \
