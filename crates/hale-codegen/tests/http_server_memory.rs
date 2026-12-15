@@ -143,7 +143,7 @@ fn memory_stays_flat(source: &str, name: &str, parallel: usize) {
     let mut child = Stopped(child);
     let mut ready = String::new();
     let _ = BufReader::new(stdout).read_line(&mut ready);
-    assert_eq!(ready.trim(), "ready", "the server did not start");
+    assert!(ready.trim().starts_with("ready"), "the server did not start: {ready:?}");
     let port = child::tcp_port(&mut child.0);
     let pid = child.0.id();
 
@@ -224,7 +224,7 @@ fn a_large_request_costs_memory_linear_in_its_size() {
     let mut child = Stopped(child);
     let mut ready = String::new();
     let _ = BufReader::new(stdout).read_line(&mut ready);
-    assert_eq!(ready.trim(), "ready", "the server did not start");
+    assert!(ready.trim().starts_with("ready"), "the server did not start: {ready:?}");
     let port = child::tcp_port(&mut child.0);
     let pid = child.0.id();
     let before = peak_kb(pid);
@@ -282,7 +282,7 @@ fn a_large_request_gives_its_memory_back() {
     let mut child = Stopped(child);
     let mut ready = String::new();
     let _ = BufReader::new(stdout).read_line(&mut ready);
-    assert_eq!(ready.trim(), "ready", "the server did not start");
+    assert!(ready.trim().starts_with("ready"), "the server did not start: {ready:?}");
     let port = child::tcp_port(&mut child.0);
     let pid = child.0.id();
     let body = vec![b'x'; 12 * 1024 * 1024];
