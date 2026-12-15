@@ -5,7 +5,7 @@
   "shape_hash": "e2d93216c701bae4",
   "law_digest": "b27c3803130d919d",
   "program": "protocol.hl",
-  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.45.1", "inputs_digest": "a8645aba1ec8cb0d"},
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.46.0", "inputs_digest": "648b3bc22f177bb3"},
   "atoms": ["alloc", "publish"],
   "types": ["Ask", "Client", "Desk", "Server"],
   "fields": ["answers", "client", "n", "served", "server"],
