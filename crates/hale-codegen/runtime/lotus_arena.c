@@ -973,53 +973,63 @@ void lotus_arena_residency_dump_fd(int fd) {
     if (!lotus_arena_residency_enabled()) return;
     pthread_mutex_lock(&g_arena_residency_lock);
 
-    /* Snapshot to an array so we can sort + emit without holding
-     * the lock through stdio. Backtrace symbol resolution can
-     * touch malloc; holding the lock through it would risk
-     * deadlock if a registration races during the dump. */
+    /* An owned snapshot, taken under the lock: every row's id, label,
+     * addresses and counts are copied while no arena on the list can go
+     * (a destroy unregisters under this lock, so it waits for the walk),
+     * and the sort and the printing below touch no live arena. Under
+     * `=subs` a row is a method's scratch, which another thread's return
+     * frees at any moment; the pointer list the dump took before (and
+     * read after unlocking) was fine for loci, which outlive a checkpoint,
+     * and read freed memory for a scratch (#2458 review). The counts are
+     * the live counters as they stand, as they always were; the symbol
+     * resolution, which may malloc, still runs after the unlock. */
+    typedef struct {
+        int id;
+        const char *label;
+        void *arena;
+        void *parent;
+        size_t bytes;
+        size_t chunks;
+        size_t used;
+#if defined(__GLIBC__)
+        void *birth_frames[LOTUS_ARENA_RESIDENCY_BACKTRACE_DEPTH];
+        int   birth_frame_count;
+#endif
+    } row_t;
     size_t n = 0;
     for (lotus_arena_residency_entry_t *e = g_arena_residency_head;
          e; e = e->next) {
         n++;
     }
-    lotus_arena_residency_entry_t **arr = (lotus_arena_residency_entry_t **)
-        malloc(n * sizeof(lotus_arena_residency_entry_t *));
-    if (!arr) {
+    row_t *rows = (row_t *)malloc((n ? n : 1) * sizeof(row_t));
+    if (!rows) {
         pthread_mutex_unlock(&g_arena_residency_lock);
         return;
     }
     size_t i = 0;
     for (lotus_arena_residency_entry_t *e = g_arena_residency_head;
-         e; e = e->next) {
-        arr[i++] = e;
-    }
-    pthread_mutex_unlock(&g_arena_residency_lock);
-
-    /* Compute byte totals (sum of chunk caps) for each arena. */
-    typedef struct {
-        lotus_arena_residency_entry_t *entry;
-        size_t bytes;
-        size_t chunks;
-        size_t used;
-    } row_t;
-    row_t *rows = (row_t *)malloc(n * sizeof(row_t));
-    if (!rows) {
-        free(arr);
-        return;
-    }
-    for (size_t j = 0; j < n; j++) {
+         e && i < n; e = e->next, i++) {
         size_t bytes = 0, chunks = 0, used = 0;
-        for (const lotus_arena_chunk_t *c = arr[j]->arena->head;
+        for (const lotus_arena_chunk_t *c = e->arena->head;
              c; c = c->next) {
             chunks++;
             bytes += c->cap;
             used += c->used;
         }
-        rows[j].entry = arr[j];
-        rows[j].bytes = bytes;
-        rows[j].chunks = chunks;
-        rows[j].used = used;
+        rows[i].id = e->id;
+        rows[i].label = e->label;
+        rows[i].arena = (void *)e->arena;
+        rows[i].parent = (void *)e->arena->parent;
+        rows[i].bytes = bytes;
+        rows[i].chunks = chunks;
+        rows[i].used = used;
+#if defined(__GLIBC__)
+        memcpy(rows[i].birth_frames, e->birth_frames, sizeof(rows[i].birth_frames));
+        rows[i].birth_frame_count = e->birth_frame_count;
+#endif
     }
+    n = i;
+    pthread_mutex_unlock(&g_arena_residency_lock);
     /* Insertion sort by bytes descending (n is small — handfuls
      * to tens of arenas in typical use). */
     for (size_t a = 1; a < n; a++) {
@@ -1035,7 +1045,6 @@ void lotus_arena_residency_dump_fd(int fd) {
     FILE *out = (fd == fileno(stderr)) ? stderr : fdopen(dup(fd), "w");
     if (!out) {
         free(rows);
-        free(arr);
         return;
     }
     fprintf(out,
@@ -1046,21 +1055,20 @@ void lotus_arena_residency_dump_fd(int fd) {
             "[arena_residency dump] %zu live arenas, "
             "sorted by bytes desc:\n", n);
     for (size_t j = 0; j < n; j++) {
-        lotus_arena_residency_entry_t *e = rows[j].entry;
         fprintf(out,
                 "  [#%d arena=%p label=%s] chunks=%zu bytes=%zu "
                 "(%.2f MiB) parent=%p used=%zu\n",
-                e->id, (void *)e->arena,
-                e->label ? e->label : "<unlabeled>",
+                rows[j].id, rows[j].arena,
+                rows[j].label ? rows[j].label : "<unlabeled>",
                 rows[j].chunks, rows[j].bytes,
                 (double)rows[j].bytes / (1024.0 * 1024.0),
-                (void *)e->arena->parent, rows[j].used);
+                rows[j].parent, rows[j].used);
 #if defined(__GLIBC__)
-        if (e->birth_frame_count > 2) {
+        if (rows[j].birth_frame_count > 2) {
             fflush(out);
             backtrace_symbols_fd(
-                e->birth_frames + 2,
-                e->birth_frame_count - 2,
+                rows[j].birth_frames + 2,
+                rows[j].birth_frame_count - 2,
                 fileno(out));
         }
 #endif
@@ -1070,7 +1078,6 @@ void lotus_arena_residency_dump_fd(int fd) {
         fclose(out);
     }
     free(rows);
-    free(arr);
 }
 
 static void lotus_arena_residency_dump_atexit(void) {
