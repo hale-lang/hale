@@ -14008,7 +14008,36 @@ impl<'a> Checker<'a> {
                         }
                         _ => {}
                     },
-                    PinAffinity::Any | PinAffinity::Cores(_) => {}
+                    PinAffinity::Any => {}
+                    // GH #2439: a direct `pinned(core = N)` /
+                    // `pinned(cores = …)` on a `reserve`d core, which is
+                    // held back for the OS and `main`, as a domain on one
+                    // is (rule 14)
+                    PinAffinity::Cores(spec) => {
+                        if let Some(tb) = topology {
+                            let reserved = tb.reserved_cores();
+                            let hit: Vec<String> = spec
+                                .expand()
+                                .into_iter()
+                                .filter(|c| reserved.contains(c))
+                                .map(|c| c.to_string())
+                                .collect();
+                            if !hit.is_empty() {
+                                self.diags.push(Diag::ty(
+                                    entry.span,
+                                    format!(
+                                        "placement entry `{}`: core{} {} {} `reserve`d in the \
+                                         `topology {{ }}` block, held back for the OS and `main`; pin to a \
+                                         core outside the reserve, or take it out of `reserve cores`",
+                                        entry.field.name,
+                                        if hit.len() == 1 { "" } else { "s" },
+                                        hit.join(", "),
+                                        if hit.len() == 1 { "is" } else { "are" }
+                                    ),
+                                ));
+                            }
+                        }
+                    }
                 }
             }
 
