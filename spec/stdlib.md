@@ -1641,6 +1641,12 @@ Pair with the line-buffered stdout setup (the prelude installs
 `setvbuf(stdout, NULL, _IOLBF, 0)`) so a single `println` is
 flushed even under pipes.
 
+When `port` is 0 the line is `<ready_signal> on <host>:<bound port>`,
+whatever `name` the server registers for `stop`, so a supervisor or a
+test that piped the server reads the kernel-picked port from the line
+(GH #2443: `hale run --observe=0`'s session prints where it listens). A
+`std::io::tcp::Acceptor` prints its `ready_signal` bare.
+
 ## `std::json::Builder` — streaming output API
 
 `Builder` is a `@form(...)`-less locus that accumulates a JSON

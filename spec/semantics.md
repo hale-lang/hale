@@ -424,6 +424,17 @@ fn usage(verb: String) -> String {
   ("the alternative … is never tried"). (A guarded arm that binds names
   does not make its own later alternatives redundant, since the guard is
   tried again with theirs.)
+- **An arm runs for some value, or it is an error.** An arm every
+  alternative of which an earlier unguarded arm already matches (the same
+  literal, the same variant in either spelling, any pattern after a catch-all)
+  never runs, guard or not: the check refuses it at the arm ("this arm never
+  runs: … already matches every value … does"), naming the arm that matches
+  first. An earlier guarded arm leaves the pattern reachable, since its guard
+  can fail. The rule reads only a `match` the program wrote: the `_` arm an
+  `if let` or a `let` pattern carries for its `else` is the parser's. A
+  catch-all after arms that between them cover the whole type (`true | false`
+  then `_`, every variant then `_`) never runs either, and the check warns at
+  it.
 - A pattern is not an expression, so the `|` between alternatives is
   never the bitwise operator; the guard and the body are expressions,
   where `x | y` is.
@@ -967,7 +978,11 @@ type Side = enum {
   fields the template names; a record holding a `Bytes` takes no
   template, so `{x:?}` always has a form to show.
 - **Where:** a record `type`, not generic; an enum's variants, each
-  its own (a variant without one renders structurally), not of a
+  its own (a variant without one renders structurally, except under
+  `@wire_case` on a non-generic enum: there a payload-free variant
+  without a template renders as its wire name, the spelling the enum
+  declared, GH #2451; a generic enum's variants stay structural, as
+  they take no template), not of a
   generic enum. Not on an enum as a whole, a set (a set renders as
   its member does), an alias or a scalar (each renders as what it
   names) or a locus (never printable). Each is refused at the
@@ -1822,6 +1837,11 @@ holds no per-child handle and relies on flow/`terminate` reclaim.)
 
 ### Locus method dispatch
 
+**A locus declares each method once.** A second `fn` of one name in a
+locus is a type error at the second declaration, naming the first, as
+a second param, field or variant is (GH #1141, #2452); until then one
+of the two won the call and the source could not say which.
+
 **Methods on loci may not return locus values.** This is the
 load-bearing rule for locus method dispatch in Hale. The
 compiler rejects any `fn` member of a locus whose declared
@@ -2427,7 +2447,8 @@ The handler may:
 - Call `quarantine(c)`: keep child in a halted state with
   arena preserved; future inspection possible.
 - Call `bubble(err)`: pass the failure to self's parent.
-- Call `dissolve(c)` explicitly: free child's region.
+- `dissolve(c)` is not among them: the check refuses the call in
+  `on_failure` (§ `dissolve(child)`).
 
 Default on_failure: `bubble(err)`. The runtime root's default
 is process exit with stack trace.
@@ -5773,7 +5794,8 @@ recovery clauses*).
 
 Two warnings say when a clause cannot take effect:
 
-- In a closed world (the program has an entry), an event a closure of
+- In a closed world (the program has an entry: a `main locus` or a
+  `fn main`; GH #2438), an event a closure of
   the program's own seed names that no recovery applies to its locus:
   no parent's `on_failure` for the locus's type performs it, and no
   recovery statement outside a handler performs it on a child of that
@@ -6150,9 +6172,11 @@ absorbs.
 
 ### `dissolve(child)`
 
-Force-dissolve child immediately. Skips drain; closure tests
-at non-dissolve epochs do not fire on this path. Used for
-forced-shutdown scenarios.
+Specified, not built: a forced dissolve of the child that skips its
+drain. The check refuses the call in `on_failure` today (``call to
+`dissolve`: no free fn …``). A child that must stop is absorbed (its
+fields stay readable until the parent's teardown) or quarantined, and
+its region goes with the parent's teardown.
 
 ## Drain cascade (whole-process)
 

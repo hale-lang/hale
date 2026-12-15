@@ -53,7 +53,7 @@ Every component in the DNA runtime enforces two persistence rules so that crashe
 
 ## Trust Tiers & Credential Isolation
 
-Components are partitioned into eight trust tiers defined by which credentials they receive and which resources they cannot access:
+The design draws five trust bands, T0 (devices) to T4 (private services); the table splits them finer, with the legs inside the body's band and the hosted model providers outside every band. Each row is defined by which credentials it receives and which resources it cannot access:
 
 | Tier | Component / Actor | Credentials & Access Granted | Access Explicitly Denied |
 | --- | --- | --- | --- |

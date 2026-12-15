@@ -323,15 +323,18 @@ fn receives(row: &RecoveryRow, locus: &LocusDecl) -> bool {
 /// another value, a call's result); a generic body's, as each of its
 /// specializations types it.
 ///
-/// Not judged when the world is not closed (the entry row has no entry,
-/// as rule 9 asks: a library checked alone has no parents), for an
+/// Not judged when the world is not closed (the seed has neither a `main
+/// locus` nor a `fn main`, as rule 9 asks: a library checked alone has no
+/// parents), for an
 /// imported locus, or for an event some recovery applies to a child no
 /// row names: a generic supervisor's handler's child (its parent's type
 /// parameter), or a statement whose receiver the checker typed as no
 /// locus (a value of a type parameter in a body no specialization was
 /// walked for).
 fn unreached_events(reach: &Reach<'_, '_>, out: &mut Vec<Violation>) {
-    if reach.entry.entry().is_none() {
+    // GH #2438: a `fn main` is an entry as a `main locus` is: the world is
+    // closed either way, and only a seed with neither (a library) is open
+    if reach.entry.entry().is_none() && reach.entry.fn_main.is_none() {
         return;
     }
     let generics: BTreeMap<&str, Vec<&str>> = reach

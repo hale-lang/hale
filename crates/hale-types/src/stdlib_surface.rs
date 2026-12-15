@@ -916,6 +916,7 @@ pub const SURFACES: &[NsSurface] = &[
             // a vault entry is read fresh (a file, or the vault's HTTP API)
             row!("credential_key", SECRET_USE | ENV | SYSCALL | BLOCK, _, Renamed),
             row!("derive_key", PURE, _, Renamed),
+            row!("derive_key_mlkem", PURE, _, Renamed),
             row!("keygen", ENTROPY | SYSCALL, _, Renamed),
             row!("open", PURE, _, Renamed),
             row!("seal", PURE, _, Renamed),

@@ -190,6 +190,7 @@ fn main() {
 - A template holds no expressions or calls, so rendering can't fail. The compiler checks each hole like an f-string's, at the template: the field must exist and be printable, and the spec must fit it.
 - `@display` is allowed only on a type that is already printable, so a record holding `Bytes` takes none.
 - A nested value renders by its own template, or structurally if it has none. An alias or an imported type renders as its declaration does.
+- An enum declared `@wire_case(...)` renders a payload-free variant as its wire name (`goal`, not `Mode::Goal`) wherever it meets text, unless the variant has its own `@display` (a generic enum is the exception: its variants take no template and stay `Type::Variant`); `Mode::name(x)` is the same word. An enum with neither renders as `Mode::Goal`, which is rarely what a sentence meant: declare one of the two.
 - `{x:?}` shows the structural form, bypassing every template at every depth. Use it in logs of internals and test messages.
 - `T::display(v)` names the rendering and can be passed as a function value.
 - Rendering through a template allocates in the caller's frame, just like the equivalent hand-written f-string, and the allocation checks count it the same way.

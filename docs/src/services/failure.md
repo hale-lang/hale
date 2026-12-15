@@ -117,7 +117,7 @@ Inside an `on_failure(child: T, err: ClosureViolation)` body, the supervisor sel
 | **Restart in place** | `restart_in_place(child);` | Resets all `params` fields of `child` back to the initial values it was constructed with, then re-runs `birth()` and `run()`. |
 | **Quarantine** | `quarantine(child);` | Pauses the child while preserving its memory and fields for inspection. (`quarantine(child) for d` and `until` modifiers are not implemented and are rejected at compile time.) |
 | **Escalate** | `bubble(err);` | Forwards the `ClosureViolation` up to this supervisor's own parent locus. |
-| **Force teardown** | `dissolve(child);` | Immediately tears the child down (`dissolve()`). |
+| **Force teardown** | *(not built)* | `dissolve(child)` is specified but the check refuses it in `on_failure`; absorb or quarantine the child instead. |
 
 These hold wherever the child failed: in `birth()`, in `run()`, or in one of its bus handlers. A handler's failure is decided when the handler returns (a restart re-runs `birth()` and `run()` there, an absorb keeps the child stopped), or, when the handler ran inside the child's own `run()`, once that `run()` returns. A child its parent holds stops as it fails, before the decision: its subscriptions are dropped where the failure is raised, so nothing published after it reaches the failed child, and a restart puts them back.
 

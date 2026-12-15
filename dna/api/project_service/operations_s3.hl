@@ -914,87 +914,121 @@ type S3Connection {
     closed: String = "";
 }
 
-// Whether `journal` holds a row of `kind` about `entity`.
-fn s3_has_row(journal: String, kind: String, entity: String) -> Bool {
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
-        if len(line) == 0 { continue; }
-        let e = dna::parse_row(line, "");
-        if e.kind == kind && e.entity == entity { return true; }
-    }
-    return false;
+// A connection's Review, by its id: the verdict rows name the Review,
+// not the connection.
+type S3ReviewRef {
+    review_id: String = "";
+    name: String = "";
 }
 
-// The connection names the record holds, first-proposed first.
-fn s3_connection_names(journal: String) -> String {
-    let mut names = "\n";
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
-        if len(line) == 0 { continue; }
-        let e = dna::parse_row(line, "");
-        if e.kind == "connection.proposed" && std::str::starts_with(e.entity, "connection:") {
-            let name = e.entity[11..len(e.entity)];
-            if !std::str::contains(names, "\n" + name + "\n") { names = names + name + "\n"; }
-        }
-    }
-    return dna::trim_nl(names[1..len(names)]);
+@form(hashmap)
+locus S3Connections {
+    capacity { pool rows of S3Connection indexed_by name; }
 }
 
-// A connection as the record has it — the fold `dna/host/connections.hl`
-// makes: its latest `connection.proposed` body (name, url, peer,
-// position, purpose, classes, by, review_id, exchange), an approving
-// `review.verdict` on its Review by a board member other than its
-// proposer — the row's entity is the bare review id (`c-<name>-<n>`,
-// as `hale dna review` writes it; the host's `review_id_of` strips a
-// `review:` prefix only when one is there), its body `review_id`,
-// `verdict`, `reviewer`, `authority` — and its `connection.closed`
-// (body: by, why). Rows are read as admitted: the head attaches
-// local-trust projects.
-fn s3_connection_of(journal: String, name: String) -> S3Connection {
-    let ent = "connection:" + name;
-    let mut c = S3Connection { };
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
-        if len(line) == 0 { continue; }
-        let e = dna::parse_row(line, "");
-        if e.kind == "connection.proposed" && e.entity == ent {
-            c = S3Connection {
-                present: true, name: name,
-                url: std::json::find_string_field(e.body, "url"),
-                peer: std::json::find_string_field(e.body, "peer"),
-                position: std::json::find_string_field(e.body, "position"),
-                purpose: std::json::find_string_field(e.body, "purpose"),
-                classes: std::json::find_string_field(e.body, "classes"),
-                by: std::json::find_string_field(e.body, "by"),
-                review_id: std::json::find_string_field(e.body, "review_id")
-            };
-        } else if c.present
-            && e.kind == "review.verdict"
-            && (e.entity == c.review_id || e.entity == "review:" + c.review_id)
-            && len(c.approved_by) == 0
-            && len(c.closed) == 0
-        {
-            let reviewer = std::json::find_string_field(e.body, "reviewer");
-            if std::json::find_string_field(e.body, "verdict") == "approve"
-                && std::json::find_string_field(e.body, "authority") == "board"
-                && reviewer != c.by
+@form(hashmap)
+locus S3Reviews {
+    capacity { pool rows of S3ReviewRef indexed_by review_id; }
+}
+
+// The connections of a journal, folded in one pass (#2454 review: the
+// listing read the journal once per connection, n² row parses and a
+// peak that grew with the square of the connections): every row is
+// parsed once and folded into the connection it names, the names kept
+// in first-proposed order. A re-proposal replaces the connection's
+// body, as the per-connection scan's last `connection.proposed` did.
+locus S3Fold {
+    params {
+        names: String = "\n";
+        by_name: S3Connections = S3Connections { };
+        by_review: S3Reviews = S3Reviews { };
+    }
+
+    fn fold(journal: String) {
+        for line in std::str::lines(journal) {
+            if len(line) == 0 { continue; }
+            let e = dna::parse_row(line, "");
+            if e.kind == "connection.proposed" && std::str::starts_with(e.entity, "connection:") {
+                let name = e.entity[11..len(e.entity)];
+                let review_id = std::json::find_string_field(e.body, "review_id");
+                self.by_name.set(S3Connection {
+                    present: true, name: name,
+                    url: std::json::find_string_field(e.body, "url"),
+                    peer: std::json::find_string_field(e.body, "peer"),
+                    position: std::json::find_string_field(e.body, "position"),
+                    purpose: std::json::find_string_field(e.body, "purpose"),
+                    classes: std::json::find_string_field(e.body, "classes"),
+                    by: std::json::find_string_field(e.body, "by"),
+                    review_id: review_id
+                });
+                if len(review_id) > 0 {
+                    self.by_review.set(S3ReviewRef { review_id: review_id, name: name });
+                }
+                if !std::str::contains(self.names, "\n" + name + "\n") {
+                    self.names = self.names + name + "\n";
+                }
+            } else if e.kind == "review.verdict" {
+                let rid = if std::str::starts_with(e.entity, "review:") {
+                    e.entity[7..len(e.entity)]
+                } else {
+                    e.entity
+                };
+                let r = self.by_review.get(rid) or S3ReviewRef { };
+                if len(r.name) > 0 {
+                    let mut c = self.by_name.get(r.name) or S3Connection { };
+                    if c.present
+                        && c.review_id == rid
+                        && len(c.approved_by) == 0
+                        && len(c.closed) == 0
+                    {
+                        let reviewer = std::json::find_string_field(e.body, "reviewer");
+                        if std::json::find_string_field(e.body, "verdict") == "approve"
+                            && std::json::find_string_field(e.body, "authority") == "board"
+                            && reviewer != c.by
+                        {
+                            c.approved_by = reviewer;
+                            self.by_name.set(c);
+                        }
+                    }
+                }
+            } else if e.kind == "connection.closed"
+                && std::str::starts_with(e.entity, "connection:")
             {
-                c.approved_by = reviewer;
+                let name = e.entity[11..len(e.entity)];
+                let mut c = self.by_name.get(name) or S3Connection { };
+                if c.present {
+                    c.closed = std::json::find_string_field(e.body, "why");
+                    self.by_name.set(c);
+                }
             }
-        } else if c.present && e.kind == "connection.closed" && e.entity == ent {
-            c.closed = std::json::find_string_field(e.body, "why");
         }
     }
-    return c;
+
+    // The names in first-proposed order, one a line.
+    fn ordered() -> String { return dna::trim_nl(self.names[1..len(self.names)]); }
+
+    fn of(name: String) -> S3Connection { return self.by_name.get(name) or S3Connection { }; }
+}
+
+type S3Key {
+    key: String = "";
+}
+
+@form(hashmap)
+locus S3KeySet {
+    capacity { pool rows of S3Key indexed_by key; }
+}
+
+// A set of `kind entity` keys, so a listing asks it, not the journal,
+// whether a row is there (#2454 review: the handoff listing read the whole
+// journal once per handoff to find its peer's acceptance).
+locus S3Keys {
+    params { keys: S3KeySet = S3KeySet { }; }
+    fn add(k: String) { self.keys.set(S3Key { key: k }); }
+    fn has(k: String) -> Bool {
+        let r = self.keys.get(k) or S3Key { };
+        return len(r.key) > 0;
+    }
 }
 
 fn s3_connection_state(c: S3Connection) -> String {
@@ -1005,13 +1039,16 @@ fn s3_connection_state(c: S3Connection) -> String {
 
 // The name of the connection in force to record `peer` ("" when none).
 fn s3_connection_to(journal: String, peer: String) -> String {
-    let mut rest = s3_connection_names(journal);
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let name = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    let f = S3Fold { };
+    f.fold(journal);
+    return s3_connection_in(f, peer);
+}
+
+// `s3_connection_to` over a fold already made.
+fn s3_connection_in(f: S3Fold, peer: String) -> String {
+    for name in std::str::lines(f.ordered()) {
         if len(name) == 0 { continue; }
-        let c = s3_connection_of(journal, name);
+        let c = f.of(name);
         if c.present && len(c.approved_by) > 0 && len(c.closed) == 0 && c.peer == peer {
             return name;
         }
@@ -1037,15 +1074,13 @@ fn s3_classes_json(joined: String) -> String {
 }
 
 fn s3_connections_json(journal: String) -> String {
+    let f = S3Fold { };
+    f.fold(journal);
     let b = std::json::Builder { };
     b.begin_array();
-    let mut rest = s3_connection_names(journal);
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let name = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for name in std::str::lines(f.ordered()) {
         if len(name) == 0 { continue; }
-        let c = s3_connection_of(journal, name);
+        let c = f.of(name);
         b.begin_object();
         b.string_field("name", c.name);
         b.string_field("url", c.url);
@@ -1091,12 +1126,18 @@ fn s3_handoff_item(
 // with the record's.
 fn s3_handoffs_json(root: String, journal: String) -> String {
     let mut items = "";
-    let mut seen = "\n";
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    let accepted = S3Keys { };
+    for line in std::str::lines(journal) {
+        if len(line) == 0 { continue; }
+        let e = dna::parse_row(line, "");
+        if e.kind == "handoff.accepted_by_peer" || e.kind == "handoff.accepted" {
+            accepted.add(e.kind + " " + e.entity);
+        }
+    }
+    let seen = S3Keys { };
+    let f = S3Fold { };
+    f.fold(journal);
+    for line in std::str::lines(journal) {
         if len(line) == 0 { continue; }
         let e = dna::parse_row(line, "");
         if e.kind != "handoff.published"
@@ -1105,14 +1146,14 @@ fn s3_handoffs_json(root: String, journal: String) -> String {
         {
             continue;
         }
-        let key = "\n" + e.kind + " " + e.entity + "\n";
-        if std::str::contains(seen, key) { continue; }
-        seen = seen + e.kind + " " + e.entity + "\n";
+        let key = e.kind + " " + e.entity;
+        if seen.has(key) { continue; }
+        seen.add(key);
         let state = if e.kind == "handoff.accepted" {
             "accepted"
         } else if e.kind == "handoff.refused" {
             "refused"
-        } else if s3_has_row(journal, "handoff.accepted_by_peer", e.entity) {
+        } else if accepted.has("handoff.accepted_by_peer " + e.entity) {
             "accepted_by_peer"
         } else {
             "published"
@@ -1129,22 +1170,19 @@ fn s3_handoffs_json(root: String, journal: String) -> String {
     // GH #1590: what other records sent, as this record's memory keeps it
     // (display only: an inbox memory could not read shows no handoffs)
     let inbox = dna::MemoryExchange { repo: root, dsn_env: dna::own_dsn_env() };
-    let mut lines = inbox.lines();
-    while len(lines) > 0 {
-        let lnl = std::str::index_of(lines, "\n");
-        let line = if lnl < 0 { lines } else { lines[0..lnl] };
-        lines = if lnl < 0 { "" } else { lines[(lnl + 1)..len(lines)] };
+    let held = inbox.lines();
+    for line in std::str::lines(held) {
         if len(line) == 0 { continue; }
         let e = dna::envelope_of(std::json::find_string_field(line, "envelope"));
         if e.kind != "received" || !dna::signed_line_holds(line) { continue; }
-        if s3_has_row(journal, "handoff.accepted", e.entity) { continue; }
-        let key = "\nreceived " + e.entity + "\n";
-        if std::str::contains(seen, key) { continue; }
-        seen = seen + "received " + e.entity + "\n";
+        if accepted.has("handoff.accepted " + e.entity) { continue; }
+        let key = "received " + e.entity;
+        if seen.has(key) { continue; }
+        seen.add(key);
         items = items + (if len(items) > 0 { "," } else { "" })
             + s3_handoff_item(
                 e.entity,
-                s3_connection_to(journal, e.sender),
+                s3_connection_in(f, e.sender),
                 std::json::find_string_field(e.body, "kind"),
                 std::json::find_string_field(e.body, "subject"),
                 "received",
@@ -1158,11 +1196,7 @@ fn s3_secrets_json(journal: String) -> String {
     let b = std::json::Builder { };
     b.begin_array();
     let mut seen = "\n";
-    let mut rest = journal;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for line in std::str::lines(journal) {
         if len(line) == 0 { continue; }
         let e = dna::parse_row(line, "");
         if e.kind != "secret.rotated" || std::str::contains(seen, "\n" + e.entity + "\n") {

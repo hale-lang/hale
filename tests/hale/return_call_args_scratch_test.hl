@@ -1,0 +1,63 @@
+// A method that returns a call directly builds that call's arguments in
+// its own scratch, not its caller's (spec/memory.md § per-method scratch
+// reclaim, invariant 2; GH #2459). Until 2026-12-14 the return routed the
+// whole expression into the caller's arena to spare the value a copy, the
+// arguments included, so `return m.stream(self.open + "]")` left one
+// conversation-sized temporary per call in the caller's frame: a
+// downstream agent loop held 90 MB of them by its 150th round.
+//
+// Pinned here: 150 rounds of a method returning a call whose argument is
+// the whole growing text, from a loop the per-iteration rule refuses (an
+// outside String handed to a stdlib call), grow the process by less than
+// 8 MiB after a warm-up (unfixed: about 30 MiB of chunks at round 150).
+type End {
+    finish: String = "";
+    text: String = "";
+}
+
+locus Model {
+    params { base: String = "http://x"; }
+    fn stream(body: String) -> End {
+        let sent = body + "]";
+        return End {
+            finish: "tool_calls",
+            text: std::str::repeat("x", 2000) + to_string(len(sent)),
+        };
+    }
+}
+
+locus Streamer {
+    params { open: String = "["; }
+    fn ask_round(m: Model) -> End {
+        return m.stream(self.open + "]");
+    }
+    @unbounded
+    fn work() -> Int {
+        let m = Model { base: "http://y" };
+        let mut round = 0;
+        let mut grew = 0;
+        let mut before = 0;
+        let cancel = "/nonexistent/" + "cancel";
+        while round < 150 {
+            let end = self.ask_round(m);
+            if end.finish != "tool_calls" || std::io::fs::file_exists(cancel) { return -1; }
+            self.open = self.open + ", " + end.text + ", ";
+            if round == 10 { before = std::process::rss_bytes(); }
+            round = round + 1;
+        }
+        grew = std::process::rss_bytes() - before;
+        return grew;
+    }
+    run() { }
+}
+
+fn main() {
+    let s = Streamer { };
+    let grew = s.work();
+    std::test::assert(grew >= 0, "the rounds ran");
+    std::test::assert(
+        grew < 8 * 1048576,
+        "140 rounds returning a call with a text-sized argument grew the process by "
+            + to_string(grew / 1024) + " KiB",
+    );
+}

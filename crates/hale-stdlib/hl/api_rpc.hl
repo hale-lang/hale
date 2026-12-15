@@ -3854,6 +3854,40 @@ fn __api_mcp_tool(member: String) -> String {
     return __api_mcp_ident(member[0..at]) + "__" + __api_mcp_ident(member[(at + 2)..len(member)]);
 }
 
+/// GH #2429: the names of the schemas a schema reaches through
+/// `"$ref":"#/schemas/<name>"` references, transitively, as `,A,B,` (each name
+/// between commas, so a whole-name test is a substring test). `root` is the
+/// request's own name, walked but not listed.
+fn __api_mcp_reached(input: String, root: String, schemas: String) -> String {
+    let mut reached = ",";
+    let mut frontier = input;
+    // one round per level of nesting the request's types have; the visited
+    // set (`reached`) ends a cycle, and the frontier drains however deep
+    // the types go (a 64-round cutoff left a chain's tail dangling)
+    while len(frontier) > 0 {
+        let mut next = "";
+        let mut from = 0;
+        while true {
+            // the reference token whole, `"$ref":"#/schemas/<name>"`: a
+            // property NAMED like a reference is a wire name, not a
+            // reference, and stays out of the walk
+            let at = std::str::index_of(frontier[from..len(frontier)], "\"$ref\":\"#/schemas/");
+            if at < 0 { break; }
+            let start = from + at + 18;
+            let close = std::str::index_of(frontier[start..len(frontier)], "\"");
+            if close < 0 { break; }
+            let name = frontier[start..(start + close)];
+            from = start + close;
+            if name != root && std::str::index_of(reached, "," + name + ",") < 0 {
+                reached = reached + name + ",";
+                next = next + std::json::find_field_raw(schemas, name);
+            }
+        }
+        frontier = next;
+    }
+    return reached;
+}
+
 /// The tools of a description (spec/api.md § The MCP transport): a tool per
 /// member the document lists, its input the request's schema made
 /// self-contained (a nested type's schema under `$defs`). A member whose
@@ -3880,23 +3914,38 @@ fn __api_mcp_tools(doc: String) -> String {
         }
         if listed {
             if std::str::index_of(input, "#/schemas/") >= 0 {
+                // GH #2429: only the types the request reaches, transitively
+                // (the static form's per-tool book), never the whole
+                // description: one operator's tools/list was 1.6 MB with
+                // every schema under every tool
+                let reached = __api_mcp_reached(input, rname, schemas);
                 let mut defs = "";
                 let mut o = std::json::object_first(schemas);
                 while !o.done {
                     let k = std::json::obj_key_string(o, schemas);
-                    if k != rname {
+                    if k != rname && std::str::index_of(reached, "," + k + ",") >= 0 {
                         if len(defs) > 0 { defs = defs + ","; }
                         defs = defs + "\"" + k + "\":" + std::json::obj_value_raw(o, schemas);
                     }
                     o = std::json::object_next(o, schemas);
                 }
+                // the whole schema first, its definitions appended, then
+                // the references: one back to the request's own type, from
+                // itself (a recursive record) or from a type it reaches
+                // (a two-type cycle), is the schema's root `#`, which
+                // resolves whether or not any other type is listed; every
+                // other one is a definition's. The reference token is
+                // matched whole, so a wire name spelled like one, and its
+                // `required` entry, are left as declared.
                 if len(defs) > 0 {
-                    input = std::str::replace(
-                        input[0..(len(input) - 1)] + ",\"$defs\":{" + defs + "}}",
-                        "#/schemas/",
-                        "#/$defs/",
-                    );
+                    input = input[0..(len(input) - 1)] + ",\"$defs\":{" + defs + "}}";
                 }
+                input = std::str::replace(
+                    input,
+                    "\"$ref\":\"#/schemas/" + rname + "\"",
+                    "\"$ref\":\"#\"",
+                );
+                input = std::str::replace(input, "\"$ref\":\"#/schemas/", "\"$ref\":\"#/$defs/");
             }
             let err = std::json::find_field_raw(el, "error");
             let mut fails = "";

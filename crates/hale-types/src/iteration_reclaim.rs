@@ -126,6 +126,55 @@ fn read_only_builtin(name: &str) -> bool {
         || hale_syntax::parser::builtin_call_form(name).is_some_and(|(n, _)| n != "sum" && n != "prod")
 }
 
+/// GH #2457: a `std::` function that reads its arguments and keeps none
+/// of them, so a loop body may hand it a binding declared before the loop
+/// (`std::io::fs::file_exists(cancel)`) as it may hand one to `len`. Its
+/// surface row is public and lowered natively (no Hale body that could
+/// store an argument), takes only scalars and texts (nothing it could
+/// write into), returns a scalar or nothing (nothing that could be an
+/// argument), cannot fail (an error payload could carry one), and does
+/// no more than allocate, make a system call, block, read the clock or
+/// write to a standard stream: nothing that publishes, keeps a secret or
+/// sets the environment, which could hold an argument past the call.
+fn stdlib_reads_its_arguments(callee: &Expr) -> bool {
+    use crate::stdlib_surface::{row, EffectSet, Lower, SigTy};
+    let Expr::Path(q) = callee else { return false };
+    let segs: Vec<&str> = q.segments.iter().map(|s| s.name.as_str()).collect();
+    if segs.first() != Some(&"std") {
+        return false;
+    }
+    let Some(f) = row(&segs) else { return false };
+    let Some(sig) = f.sig.as_ref() else { return false };
+    let read = EffectSet(EffectSet::ALLOC.0 | EffectSet::SYSCALL.0 | EffectSet::BLOCK.0 | EffectSet::TIME.0 | EffectSet::STDIO.0);
+    let scalar = |t: &SigTy| {
+        matches!(
+            t,
+            SigTy::Int
+                | SigTy::U64
+                | SigTy::I32
+                | SigTy::U32
+                | SigTy::I16
+                | SigTy::U16
+                | SigTy::I8
+                | SigTy::U8
+                | SigTy::Float
+                | SigTy::Bool
+                | SigTy::Decimal
+                | SigTy::U256
+                | SigTy::I256
+                | SigTy::Duration
+                | SigTy::Time
+        )
+    };
+    f.is_public()
+        && matches!(f.lower, Lower::Intrinsic(_))
+        && !f.effects.is_unclassified()
+        && read.contains(f.effects)
+        && sig.fallible.is_none()
+        && sig.params.iter().all(|t| scalar(t) || matches!(t, SigTy::Str | SigTy::Bytes))
+        && (scalar(&sig.ret) || matches!(sig.ret, SigTy::Unit))
+}
+
 /// What a value is, for handing it to a call: two facts, whether it may
 /// be passed whole and whether the storage its paths reach is the
 /// iteration's own.
@@ -401,8 +450,13 @@ impl Walk<'_> {
                 if (self.produces_locus)(e) {
                     return None;
                 }
+                // a native std read's result is a scalar or nothing, made by
+                // the call: the iteration's own whatever its arguments were
+                // (#2464 review: `cancelled(std::io::fs::file_exists(path))`)
+                let scalar_read = stdlib_reads_its_arguments(callee);
                 let reads_only = matches!(callee.as_ref(), Expr::Ident(f)
-                    if matches!(self.resolve(f.id), Resolved::Unresolved) && read_only_builtin(&f.name));
+                    if matches!(self.resolve(f.id), Resolved::Unresolved) && read_only_builtin(&f.name))
+                    || scalar_read;
                 if !reads_only {
                     self.expr(callee)?;
                 }
@@ -416,7 +470,7 @@ impl Walk<'_> {
                     }
                     all_owned &= held == Held::Owned;
                 }
-                Some(if all_owned { Held::Owned } else { Held::Outside })
+                Some(if all_owned || scalar_read { Held::Owned } else { Held::Outside })
             }
             Expr::Field { receiver, .. } | Expr::Path2 { receiver, .. } => Some(self.expr(receiver)?.path()),
             Expr::Index { receiver, index, .. } => Some(self.expr(receiver)?.path().join(self.expr(index)?)),
@@ -495,6 +549,18 @@ mod tests {
         assert!(reclaims(
             "fn f() { while true { let c = buf.snapshot() or { break; }; h.update(c); total = total + len(c); i += 1; } }"
         ));
+    }
+
+    /// GH #2457: a native `std::` read handed a text declared before the
+    /// loop keeps none of it (a cancel-file check by a path bound once);
+    /// one that returns a text, or can fail, still refuses.
+    #[test]
+    fn a_stdlib_read_of_an_outside_text_reclaims() {
+        assert!(reclaims("fn f() { while true { if std::io::fs::file_exists(last) { break; } let c = buf.snapshot() or { break; }; h.update(c); } }"));
+        assert!(!reclaims("fn f() { while true { let t = std::str::trim(last); h.update(t); } }"));
+        assert!(!reclaims("fn f() { while true { std::io::fs::unlink(last) or discard; } }"));
+        // its result is a scalar the call made: handed on, it is owned
+        assert!(reclaims("fn f() { while true { if cancelled(std::io::fs::file_exists(last)) { break; } let c = buf.snapshot() or { break; }; h.update(c); } }"));
     }
 
     #[test]

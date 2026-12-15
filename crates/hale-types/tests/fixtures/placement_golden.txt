@@ -718,14 +718,14 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#aefaca4b
+== crates/hale-stdlib/hl/api_rpc.hl#24186f1d
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
 == crates/hale-stdlib/hl/crypto_monocypher.hl#8cf78d1d
 dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
 
-== crates/hale-stdlib/hl/crypto_pqc.hl#6a1cb3c2
+== crates/hale-stdlib/hl/crypto_pqc.hl#e8ea16b6
 dynamic	<hole>	on unknown (no caller)|unresolved declaration `CryptoError`	in the seed
 
 == crates/hale-stdlib/hl/crypto_slhdsa.hl#e8f64b5d
@@ -9708,6 +9708,10 @@ row	App@literal1	App	main	default
 row	App@literal1.early	Once	main	default
 dynamic	Once	on main	in the seed
 
+== tests/hale/return_call_args_scratch_test.hl
+row	Streamer@main1	Streamer	main	default
+dynamic	Model	on main	in the seed
+
 == tests/hale/ring_buffer_push_flat_test.hl
 row	Recent@main1	Recent	main	default
 -- Churn@main2	Churn
@@ -9922,6 +9926,9 @@ row	Poll@main2	Poll	main	default
 
 == tests/hale/vec_fill_drain_refill_test.hl
 shared	Keeper@main1	Keeper #cd111409
+
+== tests/hale/vec_generic_items_walk_test.hl
+row	ItemList_Int@main1	ItemList_Int	main	default
 
 == tests/hale/vec_set_grown_text_flat_test.hl
 shared	Keeper@main1	Keeper #cd111409
@@ -17106,6 +17113,8 @@ dynamic	HeadJournal	on main|pool:io
 dynamic	HeadOutcomes	on main|pool:io
 dynamic	PushSlots	on main
 dynamic	Registry	on main|pinned:HeadMain@literal1.watch|pool:io
+dynamic	S3Fold	on pool:io|unknown (no caller)
+dynamic	S3Keys	on pool:io
 dynamic	__StdBytesBytesBuilder	on pool:io|pool:senses|unknown (no instance)
 dynamic	__StdHttpResponder	on pool:io|pool:senses
 dynamic	__StdIoTcpConnFlow	on pool:io

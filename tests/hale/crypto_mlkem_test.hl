@@ -351,6 +351,37 @@ fn round_trip(n: Int, ek_len: Int, ct_len: Int) {
         std::hex::encode(got.derive(b"salt", b"use", 48)),
         name + ": and derive one key from it",
     );
+    // GH #2443: the secret goes where a std::crypto::SharedSecret is taken
+    let k1 = std::crypto::aead::xchacha20poly1305::derive_key_mlkem(
+        sent,
+        b"salt",
+        b"aead",
+    ) or {
+        std::test::assert(false, name + ": derive_key from the ML-KEM secret");
+        return;
+    };
+    let k2 = std::crypto::aead::xchacha20poly1305::derive_key_mlkem(
+        got,
+        b"salt",
+        b"aead",
+    ) or {
+        std::test::assert(false, name + ": derive_key at the other end");
+        return;
+    };
+    let nonce = b"nonce-nonce-nonce-nonce!";
+    let sealed = std::crypto::aead::xchacha20poly1305::seal(k1, nonce, b"hello", b"") or {
+        std::test::assert(false, name + ": seal");
+        return;
+    };
+    let opened = std::crypto::aead::xchacha20poly1305::open(k2, nonce, sealed, b"") or {
+        std::test::assert(false, name + ": open");
+        return;
+    };
+    std::test::assert_eq_str(
+        std::str::from_bytes(opened),
+        "hello",
+        name + ": a key derived at each end opens the other's message",
+    );
 
     // a second encapsulation is a second secret
     let (ct2, sent2) = std::crypto::mlkem::encaps(kem(n), ek) or {

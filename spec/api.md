@@ -2909,7 +2909,7 @@ An enum's names gives the word rule); a variant's own key wins, a lossless
 catch-all keeps none, and the spelling is the tag's in every respect: the
 codecs, the description and its `"x-hale-variants"`, the digest, and
 `E::name` / `E::parse` all read it, and two variants it spells alike are
-refused as one wire name.
+refused as one wire name. A payload-free variant of such an enum (a non-generic one; a generic enum's variants take no template and stay `Type::Variant`) renders as that same name in text (`to_string`, `String + x`, an f-string; spec/semantics.md § Rendering values as text) unless it declares its own `@display`: an enum that declares how it is spelled on the wire has said how it is spelled (GH #2451).
 
 The description lists the wire names: a payload-free enum's `enum` holds
 them, an object variant's property is keyed by its wire name, and an
@@ -3428,7 +3428,7 @@ program declares, in an order the rows fix (members by name as bytes, schemas
 by name).
 
 **`hale api client --surface NAME --lang hale|ts|js [--out FILE | --check FILE]
-[target]`** writes a client of the surface (to stdout without `--out`). A
+[target]`** writes a client of the surface (to stdout without `--out`; the file's missing parent directories are made, as `export --out`'s are: GH #2443). A
 client:
 
 - is typed by the rows: a type for every struct a member or a stream names (a
@@ -3449,9 +3449,10 @@ client:
   by the client; any shape the JSON codec does not carry is refused, never
   approximated), and
   one function per member taking the endpoint, the bearer and the request;
-- sends the surface's digest on every call (`digest` in the line over a socket,
-  `Hale-Surface-Digest` over HTTP) and names it in a constant, so a program
-  that changed under it answers `digest_mismatch` with the digest served;
+- sends its member's digest on every call (`digest` in the line over a socket,
+  `Hale-Surface-Digest` over HTTP; § Compatibility is additive) and names the
+  surface's in a constant, so a program whose member changed under it answers
+  `digest_mismatch` with the digest served;
 - returns the outcomes of § Outcomes: the result, the handler's error (only for a
   row that declares one, with its schema), the refusal with its kind, reason,
   the roles it requires and the digest served, the server error, and a

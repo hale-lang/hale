@@ -407,7 +407,8 @@ fn wait_line(lines: &std::sync::mpsc::Receiver<String>, err: &Stderr, want: &str
     let mut seen = Vec::new();
     while Instant::now() < deadline {
         if let Ok(l) = lines.recv_timeout(Duration::from_millis(100)) {
-            if l.trim() == want {
+            // a port-0 HTTP server's ready line carries its bound address (GH #2443)
+            if l.trim() == want || l.trim().starts_with(&format!("{want} on ")) {
                 return;
             }
             seen.push(l);

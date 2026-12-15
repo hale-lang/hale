@@ -4732,6 +4732,13 @@ pub fn render_internal(m: &ApplicationModel) -> String {
         m.capabilities.exact_placement,
         m.capabilities.exact_routes
     ));
+    // GH #2443: every flag of the eleven, not eight
+    s.push_str(&format!(
+        " cardinality={} delivery={} costs={}\n",
+        m.capabilities.exact_cardinality,
+        m.capabilities.exact_delivery_guarantees,
+        m.capabilities.exact_costs
+    ));
     // U-5 (F.40 phase 3, P1): the CPU set each thread domain may run on.
     // Printed only where a domain has one, so a program with no affinity
     // dumps as it did.

@@ -302,8 +302,8 @@ fn signal_name(sig: i32) -> &'static str {
 pub fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("--help") | Some("-h") => {
-            eprintln!("usage: hale iris [port] [artifact.json] [--diff <a.topology> <b.topology> | --diff <diff.json>]");
-            eprintln!("       hale iris inspect <artifact.json> [http://host:port]");
+            eprintln!("usage: hale iris [port] [artifact.topology] [--diff <a.topology> <b.topology> | --diff <diff.json>]");
+            eprintln!("       hale iris inspect <artifact.topology> [http://host:port]");
             eprintln!("       hale iris --where | --build-only");
             ExitCode::SUCCESS
         }
