@@ -292,6 +292,8 @@ fn main() {
         ans = host::nerves_migrate_verb(root, host::has_flag(a, "--derive"));
     } else if verb == "nerves-drop" {
         ans = host::nerves_drop_verb(root);
+    } else if verb == "secrets-declared" {
+        ans = host::secrets_declared_verb(root);
     } else if verb == "secrets-provision" {
         // GH #989: the organism's secrets, provisioned (init, upgrade)
         ans = host::secrets_provision_verb(root, host::has_flag(a, "--rotate"));

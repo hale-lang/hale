@@ -1174,16 +1174,17 @@ fn sudo_for(at: &Target, login: &str, shown: &str, tty: bool) -> Result<Auth, St
     }
 }
 
-/// `hale habitat organism place|unplace <organism> <command> --host <h> [--id <id>] [--plan]`.
+/// `hale habitat organism place|unplace <organism> <command> --host <h> [--id <id>] [--plan]`,
+/// and `unplace … --forget` (GH #2463).
 pub(super) fn place(args: &[String], install: bool) -> std::process::ExitCode {
     use std::process::ExitCode;
     let verb = if install { "place" } else { "unplace" };
-    let usage = format!("usage: hale habitat organism {verb} <organism> <command> --host <host>|local [--id <id>] [--plan]");
+    let usage = format!("usage: hale habitat organism {verb} <organism> <command> --host <host>|local [--id <id>] [--plan]{}", if install { "" } else { " [--forget]" });
     let (Some(organism), Some(name)) = (args.first().filter(|a| !a.starts_with('-')), args.get(1).filter(|a| !a.starts_with('-'))) else {
         eprintln!("{usage}");
         return ExitCode::from(2);
     };
-    let (mut host, mut id, mut plan) = (None, None, false);
+    let (mut host, mut id, mut plan, mut forget) = (None, None, false, false);
     let mut i = 2;
     while i < args.len() {
         match (args[i].as_str(), args.get(i + 1)) {
@@ -1199,6 +1200,10 @@ pub(super) fn place(args: &[String], install: bool) -> std::process::ExitCode {
                 plan = true;
                 i += 1;
             }
+            ("--forget", _) if !install => {
+                forget = true;
+                i += 1;
+            }
             _ => {
                 eprintln!("{usage}");
                 return ExitCode::from(2);
@@ -1209,6 +1214,15 @@ pub(super) fn place(args: &[String], install: bool) -> std::process::ExitCode {
         eprintln!("{usage}");
         return ExitCode::from(2);
     };
+    if forget {
+        return match forget_placement(organism, name, &host, id.as_deref(), plan) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                eprintln!("hale habitat organism unplace {organism} {name}: {why}");
+                ExitCode::from(1)
+            }
+        };
+    }
     match place_lines(organism, name, &host, id.as_deref(), plan, install) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
@@ -1216,6 +1230,22 @@ pub(super) fn place(args: &[String], install: bool) -> std::process::ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// GH #2463: `unplace --forget`: the record's row of a placement the
+/// habitat can no longer reach (one on `local` made where the habitat once
+/// ran, a host gone), removed without running anything on its host. The
+/// host is taken as the record names it, unresolved, since resolving it is
+/// what fails; a service still running there is the person's to stop.
+fn forget_placement(organism: &str, command: &str, host: &str, id: Option<&str>, plan: bool) -> Result<(), String> {
+    let id = id.map(str::to_string).unwrap_or_else(|| host.split('.').next().unwrap_or(host).to_string());
+    if plan {
+        println!("{:<8}{organism}'s `{command}` {id} on {host} forgotten in the habitat's record; nothing runs on {host}", "unplace");
+        return Ok(());
+    }
+    super::placements::record(organism, command, host, &id, "", "", "", "", ("", ""), false)?;
+    println!("{:<8}nothing was run on {host}: a service of it still running there is yours to stop", "note");
+    Ok(())
 }
 
 fn rows(member: &str, field: &str) -> Result<Vec<serde_json::Value>, String> {

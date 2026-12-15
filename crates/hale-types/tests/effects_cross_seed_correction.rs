@@ -474,8 +474,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        615,
-        623,
+        619,
+        627,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -634,6 +634,7 @@ fn host() {
         oidc_issuer  does={syscall,block,alloc}
         organism_here  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organism_secrets  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        organism_secrets_with  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         organizations_in_record  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         own_nerves  does={syscall,block,time,env,alloc,stdio}
         owner_here  does={syscall,block,env,alloc}
@@ -670,6 +671,7 @@ fn host() {
         route_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         row_verified  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_board  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
+        secrets_declared_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_provision_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         secrets_status_verb  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         seeded_listing  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}

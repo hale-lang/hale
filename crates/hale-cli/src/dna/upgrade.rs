@@ -591,6 +591,7 @@ fn habitat_side(s: &Standing, m: &Move, plan: bool) -> Result<String, String> {
         if root.join("vendor/dna").is_dir() {
             println!("{:<8}vendor/dna re-materialized for this toolchain, hale.lock re-pinned", "vendor");
         }
+        println!("{:<8}the secrets the new revision declares drawn where the vault lacks them, before its migrations (those held, and the nerves' roles, left as they are)", "secrets");
         let declared = heart_migrations_of(&manifest, &root)?;
         if declared.is_empty() {
             println!("{:<8}none declared at {}", "heart", m.to.revision);
@@ -620,6 +621,21 @@ fn habitat_side(s: &Standing, m: &Move, plan: bool) -> Result<String, String> {
         println!("{:<8}vendor/dna for this toolchain ({w} written, {same} unchanged), hale.lock re-pinned", "vendor");
     }
     let finish = |why: String| format!("{why}; the tree is at {} and the upgrade is not recorded: `hale habitat organism upgrade {}` again finishes it", m.to.revision, s.organism);
+    // GH #2463: a secret the new revision declares, drawn before anything
+    // of the revision runs (its migrations may read it, then its services
+    // and its body): a drawn secret new at a revision left its body
+    // refusing to start until `hale dna upgrade` was run by hand. Only the
+    // declared secrets the vault lacks (`secrets-declared`): no role, no
+    // include and no server is touched, and what is held is left as it is
+    // (#2465 review).
+    super::progress("drawing the secrets the new revision declares");
+    let drawn = super::super::host_run("secrets-declared", &root, &[]).map_err(finish)?;
+    if let Some(why) = drawn.trim().strip_prefix("none: ") {
+        return Err(finish(format!("its secrets were not provisioned: {why}")));
+    }
+    for l in drawn.lines().filter(|l| !l.trim().is_empty()) {
+        println!("{l}");
+    }
     super::progress("running the heart's migrations at the new revision");
     let ran = run_heart_migrations(&root).map_err(finish)?;
     if ran.is_empty() {

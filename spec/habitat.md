@@ -919,7 +919,10 @@ one its Board ratified, keeping its record, its data and its allocations
   part way is put back. The store's kept graft (`<name>.grafted.json`) names
   the new revision, so a graft that goes on there goes on at it.
 - **What it runs, re-applied**: `vendor/dna` re-materialized when the graft
-  wrote one, the heart's declared migrations run (§ Opt-in heart
+  wrote one, the secrets the new revision declares drawn where the vault
+  lacks them, before anything of the revision runs (`secrets-declared`: no
+  role, include or server touched, and what is held left as it is; GH #2463,
+  a drawn secret new at a revision left the body refusing to start), the heart's declared migrations run (§ Opt-in heart
   migrations), and its services allocation, when its graft placed one,
   recorded again with what its render ships at the new revision and applied
   through its provider (`Commands::apply_allocations`), which builds its
@@ -1752,7 +1755,12 @@ allocation, written whole and renamed into place, its targets
 the habitat's own machine `host.docker.internal`), labelled `host` (the
 host as the habitat names it), `organism`, `service` and `kind`
 (`systemd` on Linux, `launchd` on macOS); one target group per host when
-the same organism, command and id are placed on several. `unplace`
+the same organism, command and id are placed on several. `unplace
+--forget` records the `habitat.unplaced` row without running anything on
+the host, for a placement the habitat no longer reaches (one on `local`
+made where the habitat once ran, a host gone): its host is taken as the
+record names it, and a service still running there is the person's to stop
+(GH #2463). `unplace`
 (`Commands::record_unplaced`) writes it again without that host and
 removes it with the last, and a host's removal rewrites them all. The
 store scrapes the directory as the job `services` (every 15 s), which
