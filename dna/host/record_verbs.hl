@@ -981,11 +981,10 @@ fn library_families_in_record(root: String) -> String {
         }
     }
     let mut out = "";
-    let mut rest = asked;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = rest[0..nl];
-        rest = rest[(nl + 1)..len(rest)];
+    // the derived list too (#2454 review): a slice of its rest per row
+    // copied the rest, quadratic in the review history
+    for line in std::str::lines(asked) {
+        if len(line) == 0 { continue; }
         let sp = std::str::index_of(line, " ");
         out = out + line[0..sp] + " "
             + (if in_list(settled, line[(sp + 1)..len(line)]) { "decided" } else { "pending" })
@@ -997,11 +996,7 @@ fn library_families_in_record(root: String) -> String {
 // Whether a family (`language`, `design`) has a Review, of some version,
 // still before the Board.
 fn family_pending(known: String, family: String) -> Bool {
-    let mut rest = known;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = rest[0..nl];
-        rest = rest[(nl + 1)..len(rest)];
+    for line in std::str::lines(known) {
         if std::str::starts_with(line, "library/" + family + "@")
             && std::str::ends_with(line, " pending")
         {
