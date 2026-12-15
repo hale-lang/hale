@@ -21146,7 +21146,14 @@ impl<'a> Checker<'a> {
         // Only a `match` the program wrote: an `if let` and a `let` pattern
         // carry a fallback arm the parser adds (`_` for the missing or
         // written `else`), which is no arm of the source (#2461 review).
-        let written_match = written.form == MatchForm::Match;
+        // ... and one the program's author wrote: a `match` hale generates
+        // (an `api::serve` site's or a hub binding's error mapping, at
+        // `API_SYNTH_BASE` and past) is no program's to edit, and its
+        // `_` after arms that already cover an error enum is the
+        // generator's (a downstream handoff's `hale verify` went from 0 to
+        // 140 advisories it could not act on).
+        let written_match = written.form == MatchForm::Match
+            && written.span.start.0 < hale_syntax::api_names::API_SYNTH_BASE;
         for (i, arm) in arms.iter().enumerate() {
             // A whole arm every alternative of which an earlier unguarded arm
             // already matches never runs, guard or not: an error at it, naming

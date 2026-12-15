@@ -1337,3 +1337,22 @@ fn a_rest_below_the_main_locus_mounts_only_the_main_locus_hub() {
     );
     assert!(errs.iter().any(|e| e.contains("hub `self.hub` of `App` is mounted twice")), "{errs:#?}");
 }
+
+/// A downstream handoff: the error mapping an `api::serve` site generates
+/// ends in a `_` after arms that cover every variant of a classed error
+/// enum, and the unreachable-catch-all warning (#2461) fired on it, once
+/// per row and serve site, in code no program can edit. Generated matches
+/// are the generator's: neither the dead-arm error nor the catch-all
+/// warning reads them.
+#[test]
+fn a_served_rows_error_mapping_draws_no_dead_arm_advisory() {
+    let src = "type Req { n: Int; }\ntype Res { n: Int; }\ntype Problem { detail: String = \"\"; }\ntype CtlError = enum { @invalid Invalid(Problem), @not_found NotFound(Problem), @conflict Conflict(Problem), @unavailable Unavailable(Problem) };\nlocus Orders {\n    fn place(r: Req) -> Res fallible(CtlError) {\n        if r.n < 0 { fail CtlError::Invalid(Problem { detail: \"negative\" }); }\n        return Res { n: r.n };\n    }\n}\napi Public { rpc Orders::place; }\nmain locus App {\n    params {\n        port: Int = 8080;\n        orders: Orders = Orders { };\n        web: api::Exposure = api::serve(Public, unix::Rpc { path: \"/tmp/hale-h5-\" + to_string(self.port) + \".sock\" }, as: \"web\", receivers: { Orders: self.orders }, bound: 8, on_full: refuse);\n    }\n}\nfn main() { App { }; }\n";
+    let parsed = hale_syntax::parse_source(src).unwrap_or_else(|d| panic!("parse: {:?}", d[0].message));
+    let snap = Snapshot::from_program(parsed, Vec::new(), Config::check(false, false)).ok().expect("a snapshot");
+    let diags = match snap.demand_check() {
+        Ok(c) => c.diags.clone(),
+        Err(b) => b.because.clone(),
+    };
+    let dead: Vec<&String> = diags.iter().map(|d| &d.message).filter(|m| m.contains("never runs")).collect();
+    assert!(dead.is_empty(), "{dead:?}");
+}
