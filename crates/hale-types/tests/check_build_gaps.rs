@@ -42,16 +42,17 @@ fn a_drain_bound_by_let_is_refused() {
 fn a_type_named_like_a_drain_is_refused() {
     let src = "type Update { n: Int = 0; }\ntype Drain_Update { label: Int = 0; }\ntopic Updates { payload: Update; subject: \"u\"; }\nlocus Agg {\n    params { total: Int = 0; }\n    bus { subscribe Updates as on_updates; }\n    fn on_updates(feed: Drain<Update>) {\n        let f = if true { feed } else { feed };\n        for u in f { self.total = self.total + u.n; }\n    }\n}\nfn main() { Agg { }; }\n";
     let got = messages(src);
-    assert!(got.iter().any(|m| m.starts_with("type `Drain_Update`: the name is the batch drain `Drain<Update>`'s")), "{got:?}");
+    assert!(got.iter().any(|m| m.starts_with("type `Drain_Update`: a name starting `Drain_` is the batch drain's")), "{got:?}");
     assert!(got.iter().any(|m| m.starts_with("let `f`") && m.contains("is no storable value")), "{got:?}");
 }
 
-/// A name that only starts like one, over no declared type, is the program's.
+/// A generic under the prefix is refused too: its instance `Drain_Box<Int>`
+/// is named `Drain_Box_Int`, as `Drain<Box_Int>` is (#2466 review).
 #[test]
-fn a_drain_prefix_over_no_type_is_the_programs() {
-    let src = "type Drain_Nothing { y: Int = 1; }\nfn main() {\n    let r = Drain_Nothing { y: 42 };\n    println(r.y);\n}\n";
+fn a_generic_under_the_drain_prefix_is_refused() {
+    let src = "locus Box_Int { params { y: Int = 0; } }\ntype Drain_Box<T> { x: T; }\nfn keep(r: Drain_Box<Int>) { let copy = r; println(copy.x); }\nfn main() { let r: Drain_Box<Int> = Drain_Box { x: 42 }; keep(r); }\n";
     let got = messages(src);
-    assert!(got.is_empty(), "{got:?}");
+    assert!(got.iter().any(|m| m.starts_with("type `Drain_Box`: a name starting `Drain_`")), "{got:?}");
 }
 
 #[test]

@@ -12157,27 +12157,26 @@ impl<'a> Checker<'a> {
     }
 
     fn check_top_decl_at(&mut self, decl: &'a TopDecl) {
-        // #2466 review: `Drain<T>` is named `Drain_T` inside the check, so
-        // a type or locus the program declares under that name would be
-        // the same type as the batch drain, and neither could be told from
-        // the other; the name is the drain's.
+        // #2466 review: `Drain<T>` is named `Drain_T` inside the check, and
+        // a generic's instance is named the same way (`Drain_Box<Int>` is
+        // `Drain_Box_Int`, as `Drain<Box_Int>` is), so a type or locus of the
+        // program's under that prefix could be the batch drain's type and
+        // neither told from the other; the prefix is the drain's.
         let declared = match decl {
             TopDecl::Type(t) => Some((&t.name, "type")),
             TopDecl::Locus(l) => Some((&l.name, "locus")),
             _ => None,
         };
         if let Some((name, what)) = declared {
-            if let Some(t) = name.name.strip_prefix("Drain_") {
-                if self.known.contains_key(t) {
-                    self.diags.push(Diag::ty(
-                        name.span,
-                        format!(
-                            "{what} `{}`: the name is the batch drain `Drain<{t}>`'s, which a \
-                             handler's parameter is typed as; name it otherwise",
-                            name.name
-                        ),
-                    ));
-                }
+            if name.name.starts_with("Drain_") {
+                self.diags.push(Diag::ty(
+                    name.span,
+                    format!(
+                        "{what} `{}`: a name starting `Drain_` is the batch drain's (`Drain<T>` is \
+                         named `Drain_T` inside the check); name it otherwise",
+                        name.name
+                    ),
+                ));
             }
         }
         match decl {
