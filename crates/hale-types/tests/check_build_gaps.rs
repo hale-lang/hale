@@ -7,6 +7,9 @@
 #[path = "support/entries.rs"]
 mod entries;
 use entries::check_program;
+use hale_frontend::frontend::LoadMode;
+use hale_frontend::snapshot::{Config, Snapshot};
+use hale_frontend::source::Disk;
 use hale_syntax::parse_source;
 
 fn messages(src: &str) -> Vec<String> {
@@ -53,6 +56,32 @@ fn a_generic_under_the_drain_prefix_is_refused() {
     let src = "locus Box_Int { params { y: Int = 0; } }\ntype Drain_Box<T> { x: T; }\nfn keep(r: Drain_Box<Int>) { let copy = r; println(copy.x); }\nfn main() { let r: Drain_Box<Int> = Drain_Box { x: 42 }; keep(r); }\n";
     let got = messages(src);
     assert!(got.iter().any(|m| m.starts_with("type `Drain_Box`: a name starting `Drain_`")), "{got:?}");
+}
+
+/// An imported seed's declaration under the prefix is refused where it is
+/// consumed as where it is written: the check sees it under its merged name
+/// (#2466 review).
+#[test]
+fn a_library_type_under_the_drain_prefix_is_refused_in_its_consumer() {
+    let d = std::env::temp_dir().join(format!("hale_drain_prefix_import_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("helper")).unwrap();
+    std::fs::write(d.join("hale.toml"), "[deps]\n").unwrap();
+    std::fs::write(d.join("helper/hale.toml"), "[deps]\n").unwrap();
+    std::fs::write(
+        d.join("helper/main.hl"),
+        "type Drain_State { value: Int = 24; }\nfn sample() -> Int { let state = Drain_State { }; return state.value; }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("main.hl"), "import \"helper\" as helper;\nfn main() { println(helper::sample()); }\n").unwrap();
+    let snap = Snapshot::load(&d, LoadMode::WholeSeed, &Disk, Config::check(false, false)).ok().expect("it loads");
+    let diags = match snap.demand_check() {
+        Ok(c) => c.diags.clone(),
+        Err(b) => b.because.clone(),
+    };
+    let _ = std::fs::remove_dir_all(&d);
+    let got: Vec<String> = diags.iter().filter(|d| d.is_error()).map(|d| d.message.clone()).collect();
+    assert!(got.iter().any(|m| m.starts_with("type `Drain_State`: a name starting `Drain_`")), "{got:?}");
 }
 
 #[test]

@@ -12168,13 +12168,23 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         if let Some((name, what)) = declared {
-            if name.name.starts_with("Drain_") {
+            // as written: an imported seed's declaration is checked under its
+            // merged name (`crate::mangle::mangled`), `__lib_<lib>__<stem>__<name>`
+            // or `__lib_<stem>_<stem>_<name>`, and a consumer refuses it as
+            // its author does
+            let written = match name.name.strip_prefix("__lib_") {
+                Some(rest) => match rest.rfind("__") {
+                    Some(i) => &rest[i + 2..],
+                    None => rest.splitn(3, '_').nth(2).unwrap_or(rest),
+                },
+                None => name.name.as_str(),
+            };
+            if written.starts_with("Drain_") {
                 self.diags.push(Diag::ty(
                     name.span,
                     format!(
-                        "{what} `{}`: a name starting `Drain_` is the batch drain's (`Drain<T>` is \
-                         named `Drain_T` inside the check); name it otherwise",
-                        name.name
+                        "{what} `{written}`: a name starting `Drain_` is the batch drain's (`Drain<T>` is \
+                         named `Drain_T` inside the check); name it otherwise"
                     ),
                 ));
             }
