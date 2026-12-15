@@ -1322,7 +1322,8 @@ pub fn declared_name(merged: &str) -> Option<String> {
         if stem != again {
             return None;
         }
-        (stem.to_string(), stem.as_bytes().to_vec(), name.as_bytes().to_vec())
+        // the short form's library is the stem's encoding (`xml` is `x78ml`)
+        (name_component(stem.as_bytes()), stem.as_bytes().to_vec(), name.as_bytes().to_vec())
     };
     let stem = String::from_utf8(stem).ok()?;
     let name = String::from_utf8(name).ok()?;
@@ -1356,7 +1357,7 @@ mod declared_name_tests {
 
     #[test]
     fn a_merged_name_answers_the_declarations_own() {
-        for (lib, stem, name) in [("helper", "main", "Drain_State"), ("a__b", "main", "x_y"), ("leaf", "leaf", "Item")] {
+        for (lib, stem, name) in [("helper", "main", "Drain_State"), ("a__b", "main", "x_y"), ("leaf", "leaf", "Item"), ("xml", "xml", "Drain_State")] {
             let lib = name_component(lib.as_bytes());
             let m = mangled(&lib, stem, name);
             assert_eq!(declared_name(&m).as_deref(), Some(name), "{m}");

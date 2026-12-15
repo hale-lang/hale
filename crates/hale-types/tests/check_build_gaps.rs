@@ -96,6 +96,11 @@ fn a_local_name_that_looks_merged_is_read_as_written() {
 /// The errors of the seed at `d` (its files written by `files`, each
 /// directory given a manifest), the directory removed after.
 fn seed_errors(d: &std::path::Path, files: &[(&str, &str)]) -> Vec<String> {
+    seed_errors_at(d, files, "app")
+}
+
+/// The same, loading `target` (a directory, or a file as a seed of one).
+fn seed_errors_at(d: &std::path::Path, files: &[(&str, &str)], target: &str) -> Vec<String> {
     let _ = std::fs::remove_dir_all(d);
     for (path, text) in files {
         let f = d.join(path);
@@ -103,7 +108,7 @@ fn seed_errors(d: &std::path::Path, files: &[(&str, &str)]) -> Vec<String> {
         std::fs::write(f.parent().unwrap().join("hale.toml"), "[deps]\n").unwrap();
         std::fs::write(&f, text).unwrap();
     }
-    let snap = Snapshot::load(&d.join("app"), LoadMode::WholeSeed, &Disk, Config::check(false, false)).ok().expect("it loads");
+    let snap = Snapshot::load(&d.join(target), LoadMode::WholeSeed, &Disk, Config::check(false, false)).ok().expect("it loads");
     let diags = match snap.demand_check() {
         Ok(c) => c.diags.clone(),
         Err(b) => b.because.clone(),
@@ -140,6 +145,22 @@ fn a_re_export_alias_neither_makes_nor_hides_a_drain_name() {
         ],
     );
     assert!(reserved(&errs), "{errs:?}");
+}
+
+/// A single-file library beside its entry, whose stem starts with `x`
+/// (encoded `x78…` as its library id), is read through too (#2466 review).
+#[test]
+fn a_single_file_library_named_x_is_read_through() {
+    let base = std::env::temp_dir().join(format!("hale_drain_xml_{}", std::process::id()));
+    let errs = seed_errors_at(
+        &base,
+        &[
+            ("app/xml.hl", "type Drain_State { value: Int = 24; }\nfn sample() -> Int { let s = Drain_State { }; return s.value; }\n"),
+            ("app/main.hl", "import \"xml\" as helper;\nfn main() { println(helper::sample()); }\n"),
+        ],
+        "app/main.hl",
+    );
+    assert!(errs.iter().any(|m| m.starts_with("type `Drain_State`: a name starting `Drain_`")), "{errs:?}");
 }
 
 #[test]
