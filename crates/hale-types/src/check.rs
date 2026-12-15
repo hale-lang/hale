@@ -17843,21 +17843,34 @@ impl<'a> Checker<'a> {
                                         }
                                     }
                                 }
-                            } else if let Some(form) = self
-                                .typed
-                                .monomorphs
-                                .named(ln)
-                                .and_then(|m| self.templates.get(m.template))
-                                .and_then(|t| match t {
-                                    GenericTemplate::Locus(l) => l.form.as_ref().map(|f| f.name.name.clone()),
+                            } else if let Some((form, cell)) = self.typed.monomorphs.named(ln).and_then(|m| {
+                                match self.templates.get(m.template)? {
+                                    GenericTemplate::Locus(l) => {
+                                        let form = l.form.as_ref()?.name.name.clone();
+                                        // the cell is the first capacity slot's element,
+                                        // the template's parameters bound to the
+                                        // monomorph's arguments
+                                        let bindings: BTreeMap<String, Ty> = l
+                                            .generics
+                                            .iter()
+                                            .map(|g| g.name.name.clone())
+                                            .zip(m.args.iter().cloned())
+                                            .collect();
+                                        let slot = l.members.iter().find_map(|mm| match mm {
+                                            LocusMember::Capacity(c) => c.slots.first(),
+                                            _ => None,
+                                        })?;
+                                        Some((form, self.monomorph_field_ty(&slot.elem_ty, &bindings)))
+                                    }
                                     _ => None,
-                                })
-                            {
+                                }
+                            }) {
                                 // #2462 review: a generic form's monomorph walks its
-                                // pseudo-field as its template does; the cell keeps the
-                                // permissive binding
+                                // pseudo-field as its template does, the loop variable
+                                // typed as its element, as lowering needs it
                                 if matches!((form.as_str(), fname.name.as_str()), ("vec", "items") | ("hashmap", "entries")) {
                                     handled = true;
+                                    form_cell = cell;
                                 }
                             }
                         }
