@@ -18642,7 +18642,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        self.warn_redundant_alternatives(&stmt.arms, written);
+        self.warn_redundant_alternatives(&stmt.arms, written, &scrut_ty);
         if matches!(stmt.form, MatchForm::Let | MatchForm::LetElse) {
             self.check_pattern_let(stmt, &scrut_ty, written);
         } else if !match_is_exhaustive(&scrut_ty, &stmt.arms, self.top, self.known) {
@@ -20965,9 +20965,13 @@ impl<'a> Checker<'a> {
     /// alternative of the same arm. In a guarded arm that binds names an
     /// earlier alternative does not make a later one redundant, since the
     /// guard is tried again with the later one's bindings.
-    fn warn_redundant_alternatives(&mut self, arms: &[MatchArm], written: &MatchStmt) {
+    fn warn_redundant_alternatives(&mut self, arms: &[MatchArm], written: &MatchStmt, scrut_ty: &Ty) {
         let mut earlier: Vec<&Pattern> = Vec::new();
-        for arm in arms {
+        // Only a `match` the program wrote: an `if let` and a `let` pattern
+        // carry a fallback arm the parser adds (`_` for the missing or
+        // written `else`), which is no arm of the source (#2461 review).
+        let written_match = written.form == MatchForm::Match;
+        for (i, arm) in arms.iter().enumerate() {
             // A whole arm every alternative of which an earlier unguarded arm
             // already matches never runs, guard or not: an error at it, naming
             // the arm that matches first, as a second declaration of a name
@@ -20979,7 +20983,7 @@ impl<'a> Checker<'a> {
                 .iter()
                 .map(|alt| earlier.iter().copied().find(|e| pattern_covers(e, alt)))
                 .collect();
-            if let Some(Some(by)) = firsts.first().copied().filter(|_| firsts.iter().all(Option::is_some)) {
+            if let Some(Some(by)) = firsts.first().copied().filter(|_| written_match && firsts.iter().all(Option::is_some)) {
                 self.diags.push(
                     Diag::ty(
                         arm.pattern.span(),
@@ -20992,6 +20996,26 @@ impl<'a> Checker<'a> {
                     )
                     .with_related(by.span(), "the arm that matches first"),
                 );
+                continue;
+            }
+            // A catch-all after arms that between them cover the whole type
+            // (`true | false -> …, _ -> …`, every variant then `_`) never runs
+            // either; no single earlier arm covers it, so the exhaustiveness
+            // judgement says so. A warning: a defensive `_` is common, and
+            // the arm is dead, not wrong (#2461 review).
+            if written_match
+                && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Binding(_))
+                && arms[..i].iter().any(|a| a.guard.is_none())
+                && match_is_exhaustive(scrut_ty, &arms[..i], self.top, self.known)
+            {
+                self.diags.push(Diag::warn(
+                    arm.pattern.span(),
+                    format!(
+                        "the `{}` arm never runs: the arms before it already cover every `{}`; remove it",
+                        written_text(written, &arm.pattern),
+                        scrut_ty.display()
+                    ),
+                ));
                 continue;
             }
             if let Pattern::Or(alts, _) = &arm.pattern {

@@ -166,3 +166,23 @@ fn a_guarded_earlier_arm_and_a_partly_new_or_arm_leave_an_arm_live() {
     // `2` is new, so the arm runs for it (the `1` alternative is the warning's)
     no_dead_arm("fn f(n: Int) -> Int {\n    return match n {\n        1 -> 10,\n        1 | 2 -> 20,\n        _ -> 0,\n    };\n}\nfn main() { println(f(2)); }\n");
 }
+
+#[test]
+fn an_if_let_without_else_is_not_a_dead_arm() {
+    // the parser adds a `_` arm for the missing `else`; it is no arm of the source
+    no_dead_arm("fn main() {\n    let n = 3;\n    if let value = n { println(to_string(value)); }\n}\n");
+    no_dead_arm("type K = enum { A, B };\nfn main() {\n    let k = K::A;\n    if let K::A = k { println(\"a\"); } else { println(\"b\"); }\n}\n");
+}
+
+#[test]
+fn a_catch_all_after_arms_covering_the_type_is_warned() {
+    let src = "fn f(b: Bool) -> Int {\n    return match b {\n        true | false -> 1,\n        _ -> 2,\n    };\n}\nfn main() { println(f(true)); }\n";
+    let prog = parse_source(src).expect("parse");
+    let diags = check_program(&prog);
+    assert!(
+        diags.iter().any(|d| d.message.contains("the `_` arm never runs") && d.message.contains("`Bool`")),
+        "{:?}",
+        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+    no_dead_arm(src);
+}
