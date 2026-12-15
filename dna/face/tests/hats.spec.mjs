@@ -22,6 +22,8 @@ test.describe('hats', () => {
     await thoughts.getByRole('combobox', { name: 'Goal for' }).selectOption('position:lead');
     await thoughts.getByRole('textbox', { name: 'Goal', exact: true }).fill('Ship the first release this week.');
     await thoughts.getByRole('button', { name: 'Set the goal' }).click();
+    // a write redraws the view: type the next one into the redrawn panel
+    await expect(page.getByText('The goal is set.')).toBeVisible();
     await page.getByRole('region', { name: 'Thoughts' }).getByRole('textbox', { name: 'Initiative', exact: true }).fill('Read every plan lead writes.');
     await page.getByRole('region', { name: 'Thoughts' }).getByRole('button', { name: 'Add the initiative' }).click();
     await expect(page.getByRole('region', { name: 'Thoughts' }).getByRole('list', { name: 'Its initiatives' })).toContainText('Read every plan lead writes.');
