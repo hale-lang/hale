@@ -93,6 +93,55 @@ fn a_local_name_that_looks_merged_is_read_as_written() {
     assert!(!got.iter().any(|m| m.contains("a name starting `Drain_`")), "{got:?}");
 }
 
+/// The errors of the seed at `d` (its files written by `files`, each
+/// directory given a manifest), the directory removed after.
+fn seed_errors(d: &std::path::Path, files: &[(&str, &str)]) -> Vec<String> {
+    let _ = std::fs::remove_dir_all(d);
+    for (path, text) in files {
+        let f = d.join(path);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f.parent().unwrap().join("hale.toml"), "[deps]\n").unwrap();
+        std::fs::write(&f, text).unwrap();
+    }
+    let snap = Snapshot::load(&d.join("app"), LoadMode::WholeSeed, &Disk, Config::check(false, false)).ok().expect("it loads");
+    let diags = match snap.demand_check() {
+        Ok(c) => c.diags.clone(),
+        Err(b) => b.because.clone(),
+    };
+    let _ = std::fs::remove_dir_all(d);
+    diags.iter().filter(|d| d.is_error()).map(|d| d.message.clone()).collect()
+}
+
+/// A re-export's alias is no declaration (#2466 review): a library's
+/// `Item` re-exported as `Drain_View` passes wherever it is consumed, and a
+/// library's `Drain_State` re-exported as `Row` is refused there, whatever
+/// the other imports' aliases are.
+#[test]
+fn a_re_export_alias_neither_makes_nor_hides_a_drain_name() {
+    let base = std::env::temp_dir().join(format!("hale_drain_reexport_{}", std::process::id()));
+    let reserved = |errs: &[String]| errs.iter().any(|m| m.contains("a name starting `Drain_`"));
+    let errs = seed_errors(
+        &base,
+        &[
+            ("leaf/main.hl", "type Item { value: Int = 24; }\n"),
+            ("wrapper/main.hl", "import \"../leaf\" as inner { Item as Drain_View };\nfn get() -> Int { let v = Drain_View { }; return v.value; }\n"),
+            ("other/main.hl", "import \"../leaf\" as inner;\nfn two() -> Int { let i = inner::Item { }; return i.value; }\n"),
+            ("app/main.hl", "import \"../wrapper\" as wrapper;\nimport \"../other\" as other;\nfn main() { println(wrapper::get() + other::two()); }\n"),
+        ],
+    );
+    assert!(!reserved(&errs), "{errs:?}");
+    let errs = seed_errors(
+        &base,
+        &[
+            ("leaf/main.hl", "type Drain_State { value: Int = 24; }\n"),
+            ("wrapper/main.hl", "import \"../leaf\" as inner { Drain_State as Row };\nfn get() -> Int { let v = Row { }; return v.value; }\n"),
+            ("other/main.hl", "import \"../leaf\" as inner;\nfn two() -> Int { return 2; }\n"),
+            ("app/main.hl", "import \"../wrapper\" as wrapper;\nimport \"../other\" as other;\nfn main() { println(wrapper::get() + other::two()); }\n"),
+        ],
+    );
+    assert!(reserved(&errs), "{errs:?}");
+}
+
 #[test]
 fn an_index_on_a_generic_locus_is_refused() {
     let src = "locus Worker<T> { params { n: Int = 1; } }\nfn get(w: Worker<Int>) -> Int { return w[0].n; }\nfn main() { println(get(Worker<Int> { })); }\n";
