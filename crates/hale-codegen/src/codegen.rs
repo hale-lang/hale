@@ -2271,6 +2271,7 @@ fn build_resolved_lowered(
         test_unwind_used: false,
         unwind_fns: BTreeMap::new(),
         current_arena_override: None,
+        return_override_active: false,
         current_user_fn_caller_arena: None,
         current_user_fn_arena: None,
         current_method_scratch: None,
@@ -5081,6 +5082,11 @@ pub(crate) struct Cx<'ctx, 'p> {
     /// rather than the parent's. Restored after the field-init
     /// loop completes.
     pub(crate) current_arena_override: Option<PointerValue<'ctx>>,
+    /// GH #2459: `current_arena_override` is the return's (a returned heap
+    /// value routed into the caller's arena), not a direct publish's
+    /// per-delivery arena: only then does a `String` or `Bytes` argument
+    /// leave it (`lower_arg_for`).
+    pub(crate) return_override_active: bool,
     /// m49: free-fn implicit-locus arenas. Set during a non-main
     /// free fn body lowering. `caller_arena_alloca` holds the
     /// implicit `__caller_arena: ptr` first param (the arena that
@@ -18580,6 +18586,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
 
         let saved_override = self.current_arena_override;
         self.current_arena_override = Some(subregion);
+        let saved_return_active = std::mem::replace(&mut self.return_override_active, false);
         let Expr::Field { receiver, name, .. } = callee else {
             unreachable!("a rewritten publish's callee is a Field (gated on it)");
         };
@@ -18594,6 +18601,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             r
         };
         self.current_arena_override = saved_override;
+        self.return_override_active = saved_return_active;
         call_result?;
 
         let destroy = self
@@ -26085,6 +26093,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                         .into_pointer_value();
                     self.current_arena_override = Some(caller_arena);
                 }
+                let saved_return_active = std::mem::replace(&mut self.return_override_active, route_via_override);
                 // GH #1951: a `bounded[T; N]` return takes an array literal
                 // as that bounded.
                 let (v, got_ty) = if matches!(declared_ty, CodegenTy::Bounded(..)) {
@@ -26093,6 +26102,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     self.lower_expr(e_to_lower, scope)?
                 };
                 self.current_arena_override = saved_arena_override;
+                self.return_override_active = saved_return_active;
                 // G20 / F.20 Phase B follow-up: implicit
                 // locus → interface coercion at return position,
                 // mirroring the call-site shape in lower_user_fn_call.
@@ -28898,10 +28908,40 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         param: Option<&CodegenTy>,
         scope: &Scope<'ctx>,
     ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
-        match param {
+        // GH #2459: an argument is the callee's input, consumed by the
+        // call; it is not part of the value the caller receives. Under
+        // the return override (`lower_return_inner` routing a returned
+        // heap value straight into the caller's arena) a returned call's
+        // arguments were lowered into the caller's arena too, so a
+        // temporary the size of a conversation (`return m.stream(self.open
+        // + "]")`) outlived the method, once per call of a long-running
+        // caller. The argument lowers in the arena the method would use
+        // without the override (its scratch, or the loop's iteration
+        // arena); the override still names the arena the callee copies its
+        // result into, published at the call. Only a `String` or `Bytes`
+        // parameter takes its argument out of the override: the callee's
+        // return copies such a value into the published arena, so nothing
+        // the caller receives points into the argument. Anything a returned
+        // value can hold by reference keeps it, since the callee may hand
+        // it back or keep it (`id(W { })`, `mk(W { })`: a locus literal is
+        // the holder's, #2460 review), as does a view, whose bytes a
+        // returned view would still name.
+        // A direct publish's per-delivery arena is an override too
+        // (`lower_publish_direct`); its payload belongs to that delivery, so
+        // only the return's override is left (#2460 review).
+        let leaves_override = self.return_override_active
+            && matches!(param, Some(CodegenTy::String) | Some(CodegenTy::Bytes));
+        let saved_override = if leaves_override { self.current_arena_override.take() } else { None };
+        let saved_return_active = std::mem::replace(&mut self.return_override_active, false);
+        let lowered = match param {
             Some(t @ CodegenTy::Bounded(..)) => self.lower_expr_into(a, scope, Some(t)),
             _ => self.lower_expr(a, scope),
+        };
+        if let Some(o) = saved_override {
+            self.current_arena_override = Some(o);
         }
+        self.return_override_active = saved_return_active;
+        lowered
     }
 
     /// The value of a `bounded[T; N]` site: an array literal built as

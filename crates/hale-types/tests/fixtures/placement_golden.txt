@@ -9710,6 +9710,10 @@ row	App@literal1	App	main	default
 row	App@literal1.early	Once	main	default
 dynamic	Once	on main	in the seed
 
+== tests/hale/return_call_args_scratch_test.hl
+row	Streamer@main1	Streamer	main	default
+dynamic	Model	on main	in the seed
+
 == tests/hale/ring_buffer_push_flat_test.hl
 row	Recent@main1	Recent	main	default
 -- Churn@main2	Churn
