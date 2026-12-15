@@ -88,6 +88,15 @@ fn baseline_row(
     program: &hale_syntax::ast::Program,
     bad: &mut Vec<String>,
 ) -> Option<(String, u64)> {
+    // A property of CHECKED programs only: the corpus's negative
+    // fixtures, and a stdlib seed read on its own (it typechecks only as
+    // part of the bundle), are refused before an artifact exists, as the
+    // CLI refuses to derive a model of a program that does not typecheck.
+    // Deriving one first tripped the builder's debug-only validation on
+    // ten such programs (GH #2426), which a release run skipped.
+    if entries::check_program(program).iter().any(|d| d.is_error()) {
+        return None;
+    }
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
         || {
             let mut programs = BTreeMap::new();
@@ -102,11 +111,6 @@ fn baseline_row(
         bad.push(format!("{}: PANIC", origin));
         return None;
     };
-    // A property of CHECKED programs only: the corpus's negative
-    // fixtures are refused before an artifact exists.
-    if entries::check_program(program).iter().any(|d| d.is_error()) {
-        return None;
-    }
     // The emitter and the projection are one authority now, so this
     // is self-consistency rather than a differential — but an
     // emitter that stamped a hash of something OTHER than what it
