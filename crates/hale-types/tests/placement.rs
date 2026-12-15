@@ -1620,6 +1620,56 @@ fn main() { App { }; }
     );
 }
 
+/// GH #2439: a direct pin onto a reserved core is refused, as a domain
+/// on one is; one outside the reserve is clean.
+#[test]
+fn pinned_core_on_a_reserved_core_rejected() {
+    let src = r#"
+locus W { run() { } }
+main locus App {
+    topology {
+        reserve cores 0..2;
+        node 0 { l3 a { cores 2..5; } }
+    }
+    params { w: W = W { }; v: W = W { }; }
+    placement { w: pinned(core = 1); v: pinned(cores = 3..5); }
+}
+fn main() { App { }; }
+"#;
+    let msgs = check(src);
+    assert!(
+        msgs.iter().any(|m| m.contains("placement entry `w`") && m.contains("core 1 is `reserve`d")),
+        "expected the reserved-pin diagnostic, got: {:?}",
+        msgs
+    );
+    assert!(!msgs.iter().any(|m| m.contains("placement entry `v`")), "{:?}", msgs);
+}
+
+/// GH #2439 review: a named pool's core affinity binds its worker thread,
+/// so a reserved core is refused there too.
+#[test]
+fn pool_core_on_a_reserved_core_rejected() {
+    let src = r#"
+locus W { run() { } }
+main locus App {
+    topology {
+        reserve cores 0..2;
+        node 0 { l3 a { cores 2..5; } }
+    }
+    params { w: W = W { }; v: W = W { }; }
+    placement { w: cooperative(pool = workers, core = 1); v: cooperative(pool = others, cores = 3..5); }
+}
+fn main() { App { }; }
+"#;
+    let msgs = check(src);
+    assert!(
+        msgs.iter().any(|m| m.contains("placement entry `w`") && m.contains("core 1 is `reserve`d")),
+        "expected the reserved-pool diagnostic, got: {:?}",
+        msgs
+    );
+    assert!(!msgs.iter().any(|m| m.contains("placement entry `v`")), "{:?}", msgs);
+}
+
 // === Topology Phase 1c (2026-07-05): replicas ================
 
 #[test]

@@ -4642,7 +4642,9 @@ main locus App {
     well-formed (rule 13); a core may belong to at most one L3
     domain (overlap is ambiguous affinity); and a domain core may
     not overlap a `reserve`d range (reserved cores are held back
-    for the OS / main). A `pinned(node = N)` / `pinned(l3 = name)`
+    for the OS / main), and so may a direct `pinned(core = N)` /
+    `pinned(cores = …)` or a named pool's `cooperative(pool = X,
+    core(s) = …)` (GH #2439). A `pinned(node = N)` / `pinned(l3 = name)`
     placement entry must reference a domain the block declares —
     using either with no `topology { }` block, or naming an
     undeclared node/domain, is an error. Resolution is
