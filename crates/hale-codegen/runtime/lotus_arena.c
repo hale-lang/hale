@@ -1010,11 +1010,17 @@ void lotus_arena_residency_dump_fd(int fd) {
     for (lotus_arena_residency_entry_t *e = g_arena_residency_head;
          e && i < n; e = e->next, i++) {
         size_t bytes = 0, chunks = 0, used = 0;
-        for (const lotus_arena_chunk_t *c = e->arena->head;
+        /* The owner may allocate while this walks (#2458 review): the
+         * head is published with release by the allocator, and a
+         * chunk's `used` is stored relaxed everywhere it is written, so
+         * these loads race with nothing. `next` and `cap` are set
+         * before a chunk is published and never change after. */
+        for (const lotus_arena_chunk_t *c =
+                 __atomic_load_n(&e->arena->head, __ATOMIC_ACQUIRE);
              c; c = c->next) {
             chunks++;
             bytes += c->cap;
-            used += c->used;
+            used += __atomic_load_n(&c->used, __ATOMIC_RELAXED);
         }
         rows[i].id = e->id;
         rows[i].label = e->label;
@@ -1444,7 +1450,7 @@ static void lotus_chunk_pool_prefill_if_needed(void) {
             malloc(sizeof(lotus_arena_chunk_t) + LOTUS_ARENA_CHUNK_BYTES);
         if (!c) break;
         c->next = NULL;
-        c->used = 0;
+        __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
         c->cap = LOTUS_ARENA_CHUNK_BYTES;
         /* via_mmap / mmap_size MUST be initialized: prefill chunks
          * are malloc'd, and a pooled chunk later handed out and then
@@ -1642,7 +1648,7 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_on_node(
 #endif
     lotus_arena_chunk_t *c = (lotus_arena_chunk_t *)p;
     c->next = NULL;
-    c->used = 0;
+    __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
     c->cap  = cap;
     c->via_mmap = 1;
     c->mmap_size = mmap_size;
@@ -1729,7 +1735,7 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_for_impl(
         lotus_arena_chunk_t *c =
             g_chunk_pool[--g_chunk_pool_count];
         c->next = NULL;
-        c->used = 0;
+        __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
         /* c->cap already == LOTUS_ARENA_CHUNK_BYTES; the pool
          * is invariant on that. */
         g_chunk_pool_hits++;
@@ -1786,7 +1792,7 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_for_impl(
         if (p != MAP_FAILED) {
             lotus_arena_chunk_t *c = (lotus_arena_chunk_t *)p;
             c->next = NULL;
-            c->used = 0;
+            __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
             c->cap  = cap;
             c->via_mmap = 1;
             c->mmap_size = mmap_size;
@@ -1802,7 +1808,7 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_for_impl(
         (lotus_arena_chunk_t *)malloc(sizeof(lotus_arena_chunk_t) + cap);
     if (!c) return NULL;
     c->next = NULL;
-    c->used = 0;
+    __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
     c->cap  = cap;
     c->via_mmap = 0;
     c->mmap_size = 0;
@@ -3278,7 +3284,7 @@ static void *lotus_arena_alloc_nolock(lotus_arena_t *a, size_t size, size_t alig
 
     char *base = (char *)(c + 1);
     void *p    = base + off;
-    c->used    = off + size;
+    __atomic_store_n(&c->used, off + size, __ATOMIC_RELAXED);
     return p;
 }
 
@@ -3726,7 +3732,7 @@ lotus_arena_t *lotus_arena_iteration_enter(lotus_arena_t *cur,
             && !cur->retire_shells && !cur->retire_free && !cur->retire_free_small
             && !lotus_slot_state(cur) && !cur->chunk_index && !cur->owned_head;
         if (clean) {
-            if (h) cur->head->used = 0;
+            if (h) __atomic_store_n(&cur->head->used, 0, __ATOMIC_RELAXED);
             return cur;
         }
         lotus_arena_destroy(cur);
@@ -3836,7 +3842,7 @@ static void lotus_recpool_init_cell_arena(char *cell_base, size_t cell_bytes) {
     lotus_arena_chunk_t *c =
         (lotus_arena_chunk_t *)(cell_base + sizeof(lotus_arena_t));
     c->next  = NULL;
-    c->used  = 0;
+    __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
     c->cap   = cell_bytes;
 
     a->head               = c;
@@ -19013,7 +19019,7 @@ static void lotus_delivery_region_release(struct lotus_arena *r) {
         lotus_arena_destroy(r);
         return;
     }
-    if (h) r->head->used = 0;
+    if (h) __atomic_store_n(&r->head->used, 0, __ATOMIC_RELAXED);
     /* As lotus_arena_destroy does (GH #375): nothing may keep
      * allocating into it as a caller arena once it is released. */
     if (lotus_current_caller_arena == r) lotus_current_caller_arena = NULL;
@@ -30438,7 +30444,7 @@ static lotus_arena_t *lotus_bus_call_arena_open(void) {
     lotus_arena_t *a = (lotus_arena_t *)(void *)(c + 1);
     lotus_arena_init_struct(a);
     c->next = NULL;
-    c->used = hdr;          /* the header is the chunk's first tenant */
+    __atomic_store_n(&c->used, hdr, __ATOMIC_RELAXED);          /* the header is the chunk's first tenant */
     a->head = c;
     a->chunk_byte_total = c->cap;
     __atomic_add_fetch(&g_bus_call_arena_opened, 1, __ATOMIC_RELAXED);
