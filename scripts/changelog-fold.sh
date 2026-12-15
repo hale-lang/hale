@@ -147,4 +147,5 @@ grep -q "^Hale is at \*\*$version\*\* ($date) and pre-1.0" "$readme" || { echo "
 
 echo "folded ${#fragments[@]} fragment(s) into $changelog under '## $version — $headline ($date)'"
 echo "set $readme: Hale is at $version ($date)"
-echo "next: write the release page above the item-level list, then review 'git diff'"
+echo "next: bump the crate version, build the workspace, run scripts/release-lean-manifests.sh $version (GH #2410),"
+echo "      write the release page above the item-level list, then review 'git diff'"

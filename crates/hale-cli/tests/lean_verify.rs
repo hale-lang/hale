@@ -244,6 +244,33 @@ fn a_toolchain_change_leaves_the_emission_fresh_and_only_the_program_binding_mov
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// GH #2410: every committed pilot package names the compiler this
+/// checkout is. The fresh-emission gate reads a manifest less its
+/// `toolchain` object, so a release that bumps the version without
+/// re-emitting the packages (`scripts/release-lean-manifests.sh`) left a
+/// stale `inputs_digest` that `--check-lean` refused only at the tag; the
+/// version is the part that moves with a release alone, and this holds it.
+#[test]
+fn every_committed_pilot_package_names_this_compiler() {
+    let mut seen = 0;
+    for entry in std::fs::read_dir(pilot()).expect("the pilot directory") {
+        let dir = entry.unwrap().path();
+        if !dir.is_dir() || dir.extension().and_then(|e| e.to_str()) != Some("lean") {
+            continue;
+        }
+        let m = manifest(&dir);
+        assert_eq!(
+            m["toolchain"]["compiler"].as_str(),
+            Some(env!("CARGO_PKG_VERSION")),
+            "{} was emitted by another compiler; run scripts/release-lean-manifests.sh v{}",
+            dir.display(),
+            env!("CARGO_PKG_VERSION")
+        );
+        seen += 1;
+    }
+    assert!(seen >= 9, "the nine pilot packages: saw {seen}");
+}
+
 /// A program written for one test, beside the pilot so it imports nothing.
 fn program(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(name);
