@@ -8,6 +8,38 @@ behavior.
 
 ## Unreleased
 
+## v0.46.0 — goals, concerns and initiatives on the chart (2026-12-15)
+
+An organization's positions can now think in the three directions of its
+chart. A **goal** is set by a position on a position directly under it, a
+**concern** is filed by a position with the one directly above it, and an
+**initiative** is a position's own. Each is written directly as a
+position the caller holds, so a person or an agent on their delegate key
+writes them over MCP like any other command. A position holds at most
+three goals, three concerns and five initiatives: past a cap the
+lowest-ranked is displaced and stays listed, so shifting priorities can
+be read. Every hat carries the ones that position works under, one level
+each way, in a new `thoughts` layer, which a performer's prompt already
+includes (#2476). The one break is the layer's place: a reader that picks
+a hat's layers by position rather than by name should select them by name.
+
+It also stops `hale check` and `hale verify` from reporting an unreachable
+`_` arm inside code hale generates for an `api::serve` site, which v0.45.0
+did once per row for a surface whose methods fail with an error enum
+(#2479).
+
+### Breaking
+
+- A hat's layers gain `thoughts` between `hat` and `task`, so `task` and `step` are the fifth and sixth: a reader that picks a layer by its place rather than its `layer` name reads the wrong one. Select layers by name (#2476).
+
+### Added
+
+- Goals, concerns and initiatives on the org chart: `Commands::set_goal` (on a position directly under), `file_concern` (with the position directly above), `add_initiative` (a position's own) and `drop_thought`, each written directly as a position the caller holds and served over MCP; at most three goals, three concerns and five initiatives a position, the lowest-ranked displaced past a cap and still listed by `Commands::thoughts`; and a hat's `thoughts` layer, one level each way (#2476).
+
+### Fixed
+
+- `hale check` and `hale verify` no longer report a `_` arm that never runs inside the code hale generates for an `api::serve` site or a hub binding: a surface whose methods fail with an error enum drew one such warning per row and serve site in v0.45.0 (a regression from #2461, #2479).
+
 ## v0.45.1 — the return-call regression fixed (2026-12-15)
 
 

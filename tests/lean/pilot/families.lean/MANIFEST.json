@@ -5,7 +5,7 @@
   "shape_hash": "23605dd015df995e",
   "law_digest": "7a71cc98141f6854",
   "program": "families.hl",
-  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.45.1", "inputs_digest": "a8645aba1ec8cb0d"},
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.46.0", "inputs_digest": "648b3bc22f177bb3"},
   "atoms": ["alloc", "audit", "publish", "secret_use"],
   "types": ["Archive", "Clock", "Families", "Note", "Pulse", "Signer", "Vault", "feed::BeatMsg", "feed::TickMsg"],
   "fields": ["archive", "b", "clock", "last", "n", "pulse", "sent", "signer", "t", "v", "vault"],
