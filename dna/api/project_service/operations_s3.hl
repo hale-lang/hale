@@ -914,6 +914,102 @@ type S3Connection {
     closed: String = "";
 }
 
+// A connection's Review, by its id: the verdict rows name the Review,
+// not the connection.
+type S3ReviewRef {
+    review_id: String = "";
+    name: String = "";
+}
+
+@form(hashmap)
+locus S3Connections {
+    capacity { pool rows of S3Connection indexed_by name; }
+}
+
+@form(hashmap)
+locus S3Reviews {
+    capacity { pool rows of S3ReviewRef indexed_by review_id; }
+}
+
+// The connections of a journal, folded in one pass (#2454 review: the
+// listing read the journal once per connection, n² row parses and a
+// peak that grew with the square of the connections): every row is
+// parsed once and folded into the connection it names, the names kept
+// in first-proposed order. A re-proposal replaces the connection's
+// body, as the per-connection scan's last `connection.proposed` did.
+locus S3Fold {
+    params {
+        names: String = "\n";
+        by_name: S3Connections = S3Connections { };
+        by_review: S3Reviews = S3Reviews { };
+    }
+
+    fn fold(journal: String) {
+        for line in std::str::lines(journal) {
+            if len(line) == 0 { continue; }
+            let e = dna::parse_row(line, "");
+            if e.kind == "connection.proposed" && std::str::starts_with(e.entity, "connection:") {
+                let name = e.entity[11..len(e.entity)];
+                let review_id = std::json::find_string_field(e.body, "review_id");
+                self.by_name.set(S3Connection {
+                    present: true, name: name,
+                    url: std::json::find_string_field(e.body, "url"),
+                    peer: std::json::find_string_field(e.body, "peer"),
+                    position: std::json::find_string_field(e.body, "position"),
+                    purpose: std::json::find_string_field(e.body, "purpose"),
+                    classes: std::json::find_string_field(e.body, "classes"),
+                    by: std::json::find_string_field(e.body, "by"),
+                    review_id: review_id
+                });
+                if len(review_id) > 0 {
+                    self.by_review.set(S3ReviewRef { review_id: review_id, name: name });
+                }
+                if !std::str::contains(self.names, "\n" + name + "\n") {
+                    self.names = self.names + name + "\n";
+                }
+            } else if e.kind == "review.verdict" {
+                let rid = if std::str::starts_with(e.entity, "review:") {
+                    e.entity[7..len(e.entity)]
+                } else {
+                    e.entity
+                };
+                let r = self.by_review.get(rid) or S3ReviewRef { };
+                if len(r.name) > 0 {
+                    let mut c = self.by_name.get(r.name) or S3Connection { };
+                    if c.present
+                        && c.review_id == rid
+                        && len(c.approved_by) == 0
+                        && len(c.closed) == 0
+                    {
+                        let reviewer = std::json::find_string_field(e.body, "reviewer");
+                        if std::json::find_string_field(e.body, "verdict") == "approve"
+                            && std::json::find_string_field(e.body, "authority") == "board"
+                            && reviewer != c.by
+                        {
+                            c.approved_by = reviewer;
+                            self.by_name.set(c);
+                        }
+                    }
+                }
+            } else if e.kind == "connection.closed"
+                && std::str::starts_with(e.entity, "connection:")
+            {
+                let name = e.entity[11..len(e.entity)];
+                let mut c = self.by_name.get(name) or S3Connection { };
+                if c.present {
+                    c.closed = std::json::find_string_field(e.body, "why");
+                    self.by_name.set(c);
+                }
+            }
+        }
+    }
+
+    // The names in first-proposed order, one a line.
+    fn ordered() -> String { return dna::trim_nl(self.names[1..len(self.names)]); }
+
+    fn of(name: String) -> S3Connection { return self.by_name.get(name) or S3Connection { }; }
+}
+
 // Whether `journal` holds a row of `kind` about `entity`.
 fn s3_has_row(journal: String, kind: String, entity: String) -> Bool {
     for line in std::str::lines(journal) {
@@ -993,9 +1089,11 @@ fn s3_connection_state(c: S3Connection) -> String {
 
 // The name of the connection in force to record `peer` ("" when none).
 fn s3_connection_to(journal: String, peer: String) -> String {
-    for name in std::str::lines(s3_connection_names(journal)) {
+    let f = S3Fold { };
+    f.fold(journal);
+    for name in std::str::lines(f.ordered()) {
         if len(name) == 0 { continue; }
-        let c = s3_connection_of(journal, name);
+        let c = f.of(name);
         if c.present && len(c.approved_by) > 0 && len(c.closed) == 0 && c.peer == peer {
             return name;
         }
@@ -1021,11 +1119,13 @@ fn s3_classes_json(joined: String) -> String {
 }
 
 fn s3_connections_json(journal: String) -> String {
+    let f = S3Fold { };
+    f.fold(journal);
     let b = std::json::Builder { };
     b.begin_array();
-    for name in std::str::lines(s3_connection_names(journal)) {
+    for name in std::str::lines(f.ordered()) {
         if len(name) == 0 { continue; }
-        let c = s3_connection_of(journal, name);
+        let c = f.of(name);
         b.begin_object();
         b.string_field("name", c.name);
         b.string_field("url", c.url);
