@@ -41,7 +41,7 @@ GenMC v0.17.0 builds against the project's LLVM 18. See
 | `cascade_model.c` | the failure cascade in `lotus_arena.c` (F.40 phase 3, L5): `lotus_params_open` / `lotus_params_settle`, `lotus_failure_hold`, `lotus_failure_defer_reclaim`, `lotus_failure_await`, the compiled `__reclaim_<L>` fast path and reclaim bracket, and the run tickets and holds (`lotus_run_ticket_take`, `lotus_run_admit`, `lotus_run_hold_release`, `lotus_run_cell_drop_canceled`, `lotus_run_cancel_queued` and its `lotus_run_hold_wait`) over the pool's MPSC ring, and decision L0-1's posted delivery (`lotus_failure_post`, the claim, `lotus_failure_service_here`, the servicing waits, the reclaim's wait for a posted delivery, the delivery's hold on its cell, and the joins' wait for the joined domain's end). Checks exactly-once teardown, the child and violation retained until the handler completes, a run finding its child whole or its ticket canceled, no delivery before the owner's params settle, a started run holding its child until it returns against a reclaim no join orders, every handler running on its owner's domain, a posted delivery's child outliving its cell against the owner's reclaim, and a reclaim inside a handler never waiting for a sibling's delivery only its own thread can run. Its header states the proof boundary (see "The failure cascade's boundary" below). | ⏳ phases 1 to 3 ✅ explored exhaustively, one GenMC run per phase, by CI's `genmc` job (`run_genmc.sh`, on a substrate change): 2026-10-05, GenMC 0.17 / LLVM 18, phase 1 **1,033 complete executions**, phase 2 **12**, phase 3's two orders **116 and 51**, no errors. Phase 4 (the sibling replacement, three threads) is not explored: alone it does not finish in five minutes, and a smaller transcription is owed. The negative controls have not been re-run under GenMC since the phases were added. `lifecycle_flow cascade_model` compiles it and all eight controls with `-Wall -Wextra -Werror` and runs it natively once |
 | `reclaim_claim_model.c` | The shared per-instance reclaim claim (`lotus_reclaim_try_claim`) versus a started run’s self-reclaim: strong CAS admission, exactly-once logical teardown and physical release, and the owner’s wait for the started-run hold. Models one child with its struct retained by the existing owner/run retention; excludes handler-queue progress, owner reclamation and incarnation reuse. | ✅ 2026-10-04, GenMC 0.17 / LLVM 18: **2 complete, 1 blocked, no errors**; thread-local claim, check-then-claim and skipped-run-wait negative controls all fail as expected |
 
-## Coverage gaps and drift (audited 2026-08-02)
+## Coverage gaps and drift (audited 2026-08-02; one row added 2026-12-15)
 
 The models are **transcriptions**, not the shipping code, and nothing
 detects when the two diverge. A model that still passes proves a
@@ -57,6 +57,7 @@ commit and at HEAD:
 | `mailbox_model.c` | new untranscribed atomics in `lotus_mpsc_ring_peek_nonempty` / `size_approx` |
 | `coop_pool_model.c` | `lotus_coop_pool_enable_async_io` lost its atomic |
 | `bus_queue_model.c` | enqueue body moved into `bus_queue_enqueue_inner`; protocol shape preserved, but it gained a **third** conditional-unlock path for the bounded-capacity branch (#255) that the model predates. The grow-vs-drain half is now covered by `bus_grow_model.c`; the shed/inline-drain half is still untranscribed |
+| `reclaim_claim_model.c` | **drifted, untranscribed** (found 2026-12-15 by reading the source, GH #2441; not a skeleton re-extraction): `lotus_reclaim_try_claim` now moves a claim across three states, `LOTUS_RECLAIM_CLEAR → CLAIMED` and then a second CAS `LOTUS_RECLAIM_OWED → CLAIMED` (changed 2026-10-04, the day after the model), while the model still claims `0 → 1`. Its verdict holds for the two-state claim only until the model is re-transcribed and re-run |
 
 Also untranscribed: `lotus_bus_queue_enqueue_st`, the **zero-
 synchronization** enqueue used when codegen proves no thread crosses
@@ -69,8 +70,12 @@ runtime has a **second** writer of `g_bus_has_pinned`
 (`lotus_coop_pool_start_all`, gated on `g_coop_pool_count > 0`) whose
 correspondence to the compile-time predicate nothing asserts.
 
-`spsc_ring_model.c` runs (the runner globs `*_model.c`) but has no row
-in the table above.
+`spsc_ring_model.c`, `manifest_seqlock_model.c` and `modemask_model.c` run
+(the runner globs `*_model.c`) but have no row in the table above.
+
+The audit itself is from 2026-08-02, and `lotus_arena.c` has changed
+since: every row but `reclaim_claim_model.c` is as that audit found it,
+and none was re-extracted after.
 
 None of this means a model is wrong. It means "verified" in the table
 below is a claim about a past revision, and re-transcription is owed
@@ -200,11 +205,16 @@ MPSC ring with no mutex on the handoff; the only condvar left is the
 signal-when-parked *wake* handshake that nudges a parked consumer.
 There the condvar governs only *sleep-vs-spin* — the **safety**
 properties (no lost/duplicated cell, no use-after-free) are independent
-of it. So those models replace the `cond_wait`/`signal` wake with a
-lock-guarded spin that preserves the exact parked/wake predicate, and
-check safety under all interleavings. Missed-wakeup *liveness* is out
-of scope for GenMC and would need a different tool (e.g. a TLA+ spec of
-the wake handshake).
+of it. So those models keep the wake handshake's safety core and drop
+the condvar: the `parked` seq_cst flag, the drainer's fence and recheck,
+and the producer's publish, fence and load of `parked`, which is the
+Dekker (store-buffer) shape the real handshake reduces to, with a
+`g_signaled` flag standing in for the signal. `mailbox_model.c` asserts
+under all interleavings that a drainer which parks was signaled (no
+missed wakeup) and that one which did not park dequeued the cell whole.
+That the signal then wakes the sleeper is *liveness*, out of scope for
+GenMC; it would need a different tool (e.g. a TLA+ spec of the wake
+handshake).
 
 ## The failure cascade's boundary
 
@@ -289,12 +299,16 @@ were added. `run_genmc.sh` runs the positive model's three phase
 runs; `lifecycle_flow cascade_model` compiles every configuration and
 every phase selection on each PR and runs the whole model,
 `-DMODEL_BUG_DELIVER_IN_PLACE` and `-DMODEL_BUG_SIBLING_RECLAIM_WAITS`
-natively once each.
+natively once each; `-DMODEL_BUG_NO_CELL_HOLD` is only compiled. The
+first five controls were last run under GenMC on 2026-10-03, and the three
+added with the delivery's domain have never been (GH #2441).
 
 ## Roadmap
 
-Five primitives modeled: lockfree hashmap, mailbox, the coop-pool ring,
-bus queue, and the arena subregion-slot lock. That covers the inventory in the issue thread
+Twelve models (the `*_model.c` files the runner globs). The first five
+were the issue's primitives: lockfree hashmap, mailbox, the coop-pool
+ring, bus queue, and the arena subregion-slot lock; protocols and
+primitives modeled since are in the table above. That covers the inventory in the issue thread
 — the last entry, **"chunk pool / arena locks,"** resolved to the
 `arena_subregion_model.c` above: the chunk pool proper is `__thread`
 (thread-local, no cross-thread interleaving to check — its one historical
@@ -306,7 +320,9 @@ one.
 
 **CI gate (live).** The `genmc` job in `.github/workflows/tests.yml`
 builds GenMC (cached on `build_genmc.sh`, ~3 min on a cold cache) and
-runs `run_genmc.sh` on every push/PR, so a race / UAF / assertion
-violation in any model fails the build. New models are picked up
+runs `run_genmc.sh` on every merge group, and on a pull request or push
+whose diff the scope job classifies as code (its `substrate` output; a
+prose-only diff skips it), so a race / UAF / assertion violation in any
+model fails the build before it reaches `main`. New models are picked up
 automatically. `build_genmc.sh` + `run_genmc.sh` are also the local
 recipe.
