@@ -574,8 +574,10 @@ fn verdict_changes() {
         // RFC #2411: 14 more call lines and ten more fns reached, the key
         // store (`keys.hl`) and the head's key sources (`KeyBearer`,
         // `KeyedBearer` over its two concrete sources, `key_unseated`); 8 more
-        // sites reclaimed per iteration
-        4890,
+        // sites reclaimed per iteration; thoughts on the chart: 45 more call
+        // lines, four more fns reached and three more sites reclaimed per
+        // iteration (dna/core/thoughts.hl, the head's thought commands)
+        4939,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -672,6 +674,12 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__teardown_digest",
             "__lib_dna__core___teardown__teardown_in_steps",
             "__lib_dna__core___teardown__teardown_run",
+            "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
+            "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___workflow_definition__baseline_definitions",
             "__lib_dna__core___workflow_definition__define_baseline",
@@ -929,7 +937,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
-            ("once-per-invocation -> per-iteration-reclaim", 307),
+            ("once-per-invocation -> per-iteration-reclaim", 310),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
         ],
         &[
@@ -1037,7 +1045,7 @@ fn verdict_changes() {
         // #2465 review: +2, `secrets-declared` and the declared-secrets loop
         // as a fn of its own (its eight sites moved from `provision_secrets`);
         // +3 in its third round, the declaration read and the missing check
-        6037,
+        6079,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1106,6 +1114,12 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__identity_vault_slots",
             "__lib_dna__core___teardown__nerves_vault_prefix",
             "__lib_dna__core___teardown__vault_slots_prefixed",
+            "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
+            "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___workspace__body_mark",
             "__lib_dna__core___workspace__body_scan",
@@ -1214,7 +1228,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 88),
-            ("once-per-invocation -> per-iteration-reclaim", 138),
+            ("once-per-invocation -> per-iteration-reclaim", 141),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3250),
         ],
         &[
@@ -3026,7 +3040,7 @@ fn verdict_changes() {
         // RFC #2411: 42 more, the key store, its lock and the key verb
         // #2465 review: +1, the declared-secrets loop as a fn of its own;
         // +3 in its third round, the declaration read and the missing check
-        5700,
+        5742,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3095,6 +3109,12 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__identity_vault_slots",
             "__lib_dna__core___teardown__nerves_vault_prefix",
             "__lib_dna__core___teardown__vault_slots_prefixed",
+            "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
+            "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___workspace__body_mark",
             "__lib_dna__core___workspace__body_scan",
@@ -3203,7 +3223,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 6),
-            ("once-per-invocation -> per-iteration-reclaim", 182),
+            ("once-per-invocation -> per-iteration-reclaim", 185),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
         &[
@@ -3229,7 +3249,7 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/operations",
         // RFC #2411: one more, the seat check's `word_in` over the principal's positions
-        3416,
+        3458,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3249,6 +3269,12 @@ fn verdict_changes() {
             "__lib_dna__core___roles__proposal_rows",
             "__lib_dna__core___roles__record_trust_local",
             "__lib_dna__core___route__show_list",
+            "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
+            "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___memory_protected__PqProtected::kind",
             "__lib_dna__core___memory_protected__PqProtected::put",
@@ -3269,7 +3295,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
-            ("once-per-invocation -> per-iteration-reclaim", 33),
+            ("once-per-invocation -> per-iteration-reclaim", 36),
         ],
         &[
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #5 InvokedUnboundedly",
@@ -3289,7 +3315,7 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/organization_runtime",
         // RFC #2411: one more, the seat check's `word_in` over the principal's positions
-        3460,
+        3502,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3309,6 +3335,12 @@ fn verdict_changes() {
             "__lib_dna__core___roles__proposal_rows",
             "__lib_dna__core___roles__record_trust_local",
             "__lib_dna__core___route__show_list",
+            "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
+            "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___memory_protected__PqProtected::kind",
             "__lib_dna__core___memory_protected__PqProtected::put",
@@ -3329,7 +3361,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
-            ("once-per-invocation -> per-iteration-reclaim", 33),
+            ("once-per-invocation -> per-iteration-reclaim", 36),
         ],
         &[
             "__lib_dna__core___memory_protected__PqProtected::put StringConcat #5 InvokedUnboundedly",
@@ -3344,7 +3376,7 @@ fn verdict_changes() {
     // loci; 139 more call lines name what they call, 137 inserts are listed.
     pinned_with_inserts(
         "dna/ui",
-        2216,
+        2242,
         139,
         &[
             "__lib_dna__core___knowledge__url_encode",
@@ -3677,7 +3709,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/core",
-        2174,
+        2200,
         139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3696,7 +3728,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
-        2257,
+        2283,
         139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3715,7 +3747,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organization_source",
-        2247,
+        2273,
         139,
         &[
             "__lib_dna__core___memory_record__MemoryRecord::identity",

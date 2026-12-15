@@ -393,12 +393,23 @@ File hands (`read`, `edit`, `check`, `test`, `fmt`, `patch`) operate inside a pe
 
 ## A Hat Is Layers
 
-A hat is a position worn by whoever holds it. Its context is built from five layers, in this order:
+A hat is a position worn by whoever holds it. Its context is built from six layers, in this order:
 
 1. **org**: the organization's default (`set org prompt …`, `set org model …`);
 2. **position**: the position's own prompt and model role, changed by amendment (`set <position> prompt …`);
 3. **hat**: the holder's own override, saved directly by them (`Commands::save_hat`);
-4. **task**: what the task asks;
-5. **step**: the definition's brief for the current step.
+4. **thoughts**: the goals set for the position, the concerns the positions under it filed, and its own initiatives (below);
+5. **task**: what the task asks;
+6. **step**: the definition's brief for the current step.
 
 Prompts add up in that order. The last layer that names a **model role** (a habitat category such as `think.deep` or `tools.standard`) wins, and the habitat maps the role to a model. When no layer names one, the existing `model.rule` cascade decides. `Commands::hat_context` returns the layers as well as the result, so you can see where each part came from.
+
+### Goals, concerns and initiatives
+
+A position thinks in three kinds of thought, and which kind a thought is follows from who wrote it and where it is bound:
+
+- a **goal** is set by a position on a position directly under it (`Commands::set_goal`): intent flowing down;
+- a **concern** is filed by a position with the position directly above it (`Commands::file_concern`): pressure flowing up;
+- an **initiative** is a position's own (`Commands::add_initiative`): how it means to meet the goals it holds.
+
+Nothing goes sideways or skips a level: siblings coordinate through their shared parent, and what matters two levels away is relayed by the position between. Each is written as a position you hold, directly, with no review, and an agent working on your delegate key writes them the same way, over MCP like every other command. A position holds at most three goals, three concerns and five initiatives; a new one past the cap displaces the lowest-ranked (`rank` 1, the default, ranks first, and at one rank the newer wins), and the displaced stay listed by `Commands::thoughts`, so you can see what was let go. `Commands::drop_thought` removes one, for the position that wrote it or the one it is bound to. The held thoughts are the hat's `thoughts` layer, so whoever wears the hat, a person or an agent, works with them in view.

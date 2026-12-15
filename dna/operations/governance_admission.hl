@@ -1095,6 +1095,8 @@ locus GovernanceCommands {
                 || e.kind == "amendment.applied"
                 || e.kind == "amendment.rejected"
                 || e.kind == "hat.override"
+                || e.kind == "thought.bound"
+                || e.kind == "thought.dropped"
             {
                 // a change to the structure: the CLI's rows carry no command
                 // fields; only a row naming this command id is ours to verify

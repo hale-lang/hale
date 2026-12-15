@@ -2683,7 +2683,7 @@ admitted attempt to the performer of the kind the admission names.
 ## Legs: the hat, the claim and the outcome
 
 **A hat is layers (GH #2274, `dna/core/hat_layers.hl`).** A step's
-context is rendered from five layers, in order: **org** (the
+context is rendered from six layers, in order: **org** (the
 organization's default, the graph node `definition:org`, set by the
 amendment step `set org prompt|model <value>`); **position** (the
 position node's `prompt` and `model`, `set <position> prompt|model`,
@@ -2693,9 +2693,38 @@ position, the record row `hat.override`, entity `hat:<holder>@<position>`,
 `HatSave { request_id, record_head, position, prompt, model }`, operation
 `dna.hat.save@1`, admitted and recovered as every structure command is,
 refused unless the caller holds the position (or under `dna.trust =
-local`), and never from an agent: a hat is its holder's); **task** (what
-the task asks); and **step** (the definition's brief for the current
-step). Prompts add up in that order, a blank line between. The last layer
+local`), and never from an agent: a hat is its holder's); **thoughts**
+(the goals set for the position, the concerns the positions under it
+filed and its own initiatives, those within their caps, below); **task**
+(what the task asks); and **step** (the definition's brief for the
+current step).
+
+**Thoughts on the chart (`dna/core/thoughts.hl`).** A thought is a line
+of text one position binds to another, and the direction of the binding
+is its class: a **goal** is bound by a position to a position directly
+under it (`Commands::set_goal`, `GoalSet { request_id, record_head, from,
+to, text, rank }`), a **concern** by a position to the position directly
+above it (`Commands::file_concern`, `ConcernFile { request_id,
+record_head, from, text, rank }`, filed with `from`'s parent by the
+chart's `unfold` edges), an **initiative** by a position to itself
+(`Commands::add_initiative`, `InitiativeAdd { request_id, record_head,
+at, text, rank }`). Nothing binds sideways or past one level. Each is
+written directly, with no review, as a position the caller holds: a
+person's own, or the subtree a delegate key works (`principal_positions`);
+operation `dna.thought.bind@1`, the row `thought.bound`, filed under the
+request's own id, `{by, class, author, target, text, rank}`. A thought is
+dropped by the position that wrote it or the one it binds to
+(`Commands::drop_thought`, `ThoughtDrop { request_id, record_head, id }`,
+operation `dna.thought.drop@1`, the row `thought.dropped` under the
+thought's id). A position holds at most three goals, three concerns and
+five initiatives bound to it: past the cap the lowest-ranked is displaced
+(rank 1, the default, first; at one rank the newer first), and the
+displaced stay listed. What a position holds is a function of the rows'
+order alone, so two writes at once never overshoot a cap.
+`Commands::thoughts` (`ThoughtsAsk { position }`) reads them, a JSON array
+a class, each `{id, class, author, target, text, rank, held}`, the held
+first; the hat's `thoughts` layer is the held ones, under a heading a
+class. Prompts add up in that order, a blank line between. The last layer
 that names a **model role** wins; a role is a habitat category
 (`<mode>.<size>`, a `model.category` entity), mapped to a model outside
 the organization, and a role the habitat maps no model to, or whose model
