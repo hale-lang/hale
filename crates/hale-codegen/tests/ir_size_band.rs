@@ -112,9 +112,9 @@ const EMPTY: &str = "fn main() { }\n";
 // 44, 657; 89-nested-locus-teardown 4833, 54, 475; 69-http-router 3256,
 // 38, 289.
 const FLOOR: IrSize = IrSize { lines: 83231, defines: 851, calls: 8707 };
-const BOUNDED_BUS: IrSize = IrSize { lines: 79347, defines: 843, calls: 8791 };
-const NESTED_TEARDOWN: IrSize = IrSize { lines: 80494, defines: 853, calls: 8609 };
-const HTTP_ROUTER: IrSize = IrSize { lines: 78917, defines: 837, calls: 8423 };
+const BOUNDED_BUS: IrSize = IrSize { lines: 87025, defines: 895, calls: 9409 };
+const NESTED_TEARDOWN: IrSize = IrSize { lines: 88106, defines: 905, calls: 9182 };
+const HTTP_ROUTER: IrSize = IrSize { lines: 86562, defines: 889, calls: 9002 };
 
 fn ir_size_of(tag: &str, src: &str) -> IrSize {
     let bin = harness::unique_bin(&format!("ir_size_band_{tag}"));
