@@ -2410,6 +2410,22 @@ jobs:
       - *archive-download
       - *archive-extract
 
+      # GH #2410 (#2471 review): a change that moves the workspace version is
+      # a release, and its pilot packages must carry the digest this
+      # compiler computes; the pilot test holds it when HALE_LEAN_RELEASE is
+      # set. Ordinary changes leave the digest free (it folds in the stdlib).
+      - name: Does this change move the workspace version?
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -eu
+          [ -n "${BASE:-}" ] || exit 0
+          git fetch -q --depth=1 origin "$BASE"
+          was=$(git show "$BASE":Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+          now=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "workspace version: $was -> $now"
+          if [ "$was" != "$now" ]; then echo "HALE_LEAN_RELEASE=1" >> "$GITHUB_ENV"; fi
+
       - name: The pilot (emit, fresh-emission gate, lake build, forged certificate)
         run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture
 

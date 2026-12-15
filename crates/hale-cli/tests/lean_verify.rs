@@ -266,6 +266,26 @@ fn every_committed_pilot_package_names_this_compiler() {
             dir.display(),
             env!("CARGO_PKG_VERSION")
         );
+        // On a change that moves the workspace version (CI's `lean` job sets
+        // HALE_LEAN_RELEASE when the base's version differs), the digest is
+        // held too: re-emitted by this compiler, every package must name the
+        // digest it computes, so a hand-bumped `compiler` beside the previous
+        // release's digest fails here and not at the tag (#2471 review).
+        // Elsewhere the digest moves with every stdlib change and is not held.
+        if std::env::var_os("HALE_LEAN_RELEASE").is_some() {
+            let stem = dir.file_stem().unwrap().to_str().unwrap().to_string();
+            let fresh = scratch(&format!("release_{stem}")).join("pkg");
+            let (code, out, err) = run(&["verify", &format!("{stem}.hl"), "--lean", fresh.to_str().unwrap()], &pilot());
+            assert_eq!(code, 0, "{stem}: verify --lean failed:\n{out}\n{err}");
+            assert_eq!(
+                manifest(&fresh)["toolchain"]["inputs_digest"],
+                m["toolchain"]["inputs_digest"],
+                "{} names a digest this compiler does not compute; run scripts/release-lean-manifests.sh v{}",
+                dir.display(),
+                env!("CARGO_PKG_VERSION")
+            );
+            let _ = std::fs::remove_dir_all(fresh.parent().unwrap());
+        }
         seen += 1;
     }
     assert!(seen >= 9, "the nine pilot packages: saw {seen}");
