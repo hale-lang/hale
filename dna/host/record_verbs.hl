@@ -670,11 +670,10 @@ fn design_in_record(root: String, states: DesignStates) -> Bool {
     let mut retired = "\n";
     let mut decided = "\n";
     let mut refused = "\n";
-    let mut rest = text;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    // GH #2446: the journal is walked by one scan; re-slicing the rest per
+    // line copied the rest each time and held every copy until this fn
+    // returned, quadratic in the journal (19.6 GB on a 5 MB journal)
+    for line in std::str::lines(text) {
         if len(dna::trim_nl(line)) == 0 { continue; }
         let kind = std::json::find_string_field(line, "kind");
         let entity = std::json::find_string_field(line, "entity");
@@ -720,11 +719,7 @@ fn design_in_record(root: String, states: DesignStates) -> Bool {
         }
     }
     // the active digest under a name: the last ratified one not retired
-    let mut rr = ratified[1..len(ratified)];
-    while len(rr) > 0 {
-        let nl = std::str::index_of(rr, "\n");
-        let digest = if nl < 0 { rr } else { rr[0..nl] };
-        rr = if nl < 0 { "" } else { rr[(nl + 1)..len(rr)] };
+    for digest in std::str::lines(ratified[1..len(ratified)]) {
         if len(digest) == 0 || in_list(retired, digest) { continue; }
         let dn = names.get(digest) or DigestName { };
         if len(dn.name) == 0 { continue; }
@@ -741,11 +736,7 @@ fn design_in_record(root: String, states: DesignStates) -> Bool {
     }
     // pending / refused: about the latest proposal under each name; the
     // names are walked through the digests they were proposed under
-    let mut rest2 = text;
-    while len(rest2) > 0 {
-        let nl = std::str::index_of(rest2, "\n");
-        let line = if nl < 0 { rest2 } else { rest2[0..nl] };
-        rest2 = if nl < 0 { "" } else { rest2[(nl + 1)..len(rest2)] };
+    for line in std::str::lines(text) {
         if std::json::find_string_field(line, "kind") != "knowledge.proposed" { continue; }
         let digest = std::json::find_string_field(
             std::json::find_string_field(line, "body"),
@@ -973,13 +964,10 @@ fn library_families_in_record(root: String) -> String {
     let r = rec(root);
     let h = r.head(JOURNAL);
     if !h.ok { return ""; }
-    let mut text = r.text_at(h.id);
+    let text = r.text_at(h.id);
     let mut asked = "";
     let mut settled = "\n";
-    while len(text) > 0 {
-        let nl = std::str::index_of(text, "\n");
-        let line = if nl < 0 { text } else { text[0..nl] };
-        text = if nl < 0 { "" } else { text[(nl + 1)..len(text)] };
+    for line in std::str::lines(text) {
         let kind = std::json::find_string_field(line, "kind");
         let e = std::json::find_string_field(line, "entity");
         let id = if std::str::starts_with(e, "review:") { e[7..len(e)] } else { e };
@@ -993,11 +981,10 @@ fn library_families_in_record(root: String) -> String {
         }
     }
     let mut out = "";
-    let mut rest = asked;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = rest[0..nl];
-        rest = rest[(nl + 1)..len(rest)];
+    // the derived list too (#2454 review): a slice of its rest per row
+    // copied the rest, quadratic in the review history
+    for line in std::str::lines(asked) {
+        if len(line) == 0 { continue; }
         let sp = std::str::index_of(line, " ");
         out = out + line[0..sp] + " "
             + (if in_list(settled, line[(sp + 1)..len(line)]) { "decided" } else { "pending" })
@@ -1009,11 +996,7 @@ fn library_families_in_record(root: String) -> String {
 // Whether a family (`language`, `design`) has a Review, of some version,
 // still before the Board.
 fn family_pending(known: String, family: String) -> Bool {
-    let mut rest = known;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = rest[0..nl];
-        rest = rest[(nl + 1)..len(rest)];
+    for line in std::str::lines(known) {
         if std::str::starts_with(line, "library/" + family + "@")
             && std::str::ends_with(line, " pending")
         {

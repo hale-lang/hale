@@ -571,12 +571,9 @@ fn record_evidence(root: String, head_before: String) -> String {
     b.string_field("head_after", head_after);
     b.begin_array_field("rows");
     let before = if len(head_before) > 0 { count_lines(record.text_at(head_before)) } else { 0 };
-    let mut rest = record.text_at(head_after);
+    let rows = record.text_at(head_after);
     let mut seen = 0;
-    while len(rest) > 0 {
-        let nl = std::str::index_of(rest, "\n");
-        let line = if nl < 0 { rest } else { rest[0..nl] };
-        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+    for line in std::str::lines(rows) {
         seen = seen + 1;
         if seen <= before || !std::json::valid_object(line) { continue; }
         b.begin_object();

@@ -17102,6 +17102,8 @@ dynamic	HeadJournal	on main|pool:io
 dynamic	HeadOutcomes	on main|pool:io
 dynamic	PushSlots	on main
 dynamic	Registry	on main|pinned:HeadMain@literal1.watch|pool:io
+dynamic	S3Fold	on pool:io|unknown (no caller)
+dynamic	S3Keys	on pool:io
 dynamic	__StdBytesBytesBuilder	on pool:io|pool:senses|unknown (no instance)
 dynamic	__StdHttpResponder	on pool:io|pool:senses
 dynamic	__StdIoTcpConnFlow	on pool:io
