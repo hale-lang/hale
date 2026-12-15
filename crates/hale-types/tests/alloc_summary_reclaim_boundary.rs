@@ -833,6 +833,7 @@ const PINNED: &[&str] = &[
     "tests/hale/rest_fallback_nested_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/rest_fallback_self_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/rest_fallback_test.hl: 0 go, 0 appear; dump 4 tags, 7 reclaim, 0 verdicts",
+    "tests/hale/return_call_nested_text_test.hl: 0 go, 0 appear; dump 3 tags, 18 reclaim, 0 verdicts",
     "tests/hale/sigterm_drains_pinned_test.hl: 0 go, 0 appear; dump 1 tags, 21 reclaim, 0 verdicts",
     "tests/hale/sigterm_no_live_drain_reader_test.hl: 0 go, 0 appear; dump 3 tags, 13 reclaim, 0 verdicts",
     "tests/hale/sigterm_runs_drain_hook_test.hl: 0 go, 0 appear; dump 1 tags, 15 reclaim, 0 verdicts",

@@ -780,8 +780,10 @@ fn own_entries_run_to_exit_programs() {
     // `tests/hale/process_stdin_test.hl`, whose `big` builds a 256 KiB text
     // by appending in a loop (GH #2364); 38:
     // `tests/hale/vec_fill_drain_refill_test.hl`, whose fill and drain loops
-    // push and pop 20,000 records (#2456 review).
-    assert_eq!(moved, 38, "the run-to-exit programs among the targets that lose a site");
+    // push and pop 20,000 records (#2456 review); 39:
+    // `tests/hale/return_call_nested_text_test.hl`, whose loop of 200 calls
+    // checks each returned record (v0.45.1).
+    assert_eq!(moved, 39, "the run-to-exit programs among the targets that lose a site");
     assert_eq!(more, [], "the copy's leak sites");
     // A codec's sites lie in the JSON codecs' parse space, from
     // `JSON_SYNTH_BASE` (0x6000_0000 = 1610612736), past every file.
@@ -1139,6 +1141,9 @@ fn own_entries_run_to_exit_programs() {
             // reclaimed per iteration since GH #2094
             // `tests/hale/process_stdin_test.hl`: `big` appends a line per iteration (GH #2364)
             "tests/hale/process_stdin_test.hl: big StringConcat #1 InUnboundedLoop",
+            // v0.45.1: the record codec's walk over the bounded field's elements
+            "tests/hale/return_call_nested_text_test.hl: __api_encode_Settings StringConcat #4 InUnboundedLoop",
+            "tests/hale/return_call_nested_text_test.hl: __api_encode_Settings StringConcat #5 InUnboundedLoop",
             "tests/hale/ring_buffer_push_flat_test.hl: Names::take StructLit(\"Named\") #1 InvokedUnboundedly",
             // `tests/hale/str_chain_sources_test.hl` (GH #1995 S2, chain sources): the
             // pushes of its `into` / `sort_into` / `reverse_into` chains and its
