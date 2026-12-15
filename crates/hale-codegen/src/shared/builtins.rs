@@ -1511,6 +1511,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             ),
             None,
         );
+        // declare void @lotus_slot_reuse_begin(ptr arena) — a `@form(vec)`
+        // set begins the arena's size-class reuse (GH #2421); a pop, which
+        // retires through the same helper, does not (#2456 review).
+        self.module.add_function(
+            "lotus_slot_reuse_begin",
+            self.context.void_type().fn_type(&[ptr_t.into()], false),
+            None,
+        );
         // declare void @lotus_form_retire_replaced_flat(...) — the same
         // arguments, for a descriptor with no nested entry.
         self.module.add_function(

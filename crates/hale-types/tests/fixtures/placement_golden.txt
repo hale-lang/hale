@@ -9920,6 +9920,9 @@ row	Till@literal1	Till	main	default
 row	Poll@main1	Poll	main	default
 row	Poll@main2	Poll	main	default
 
+== tests/hale/vec_fill_drain_refill_test.hl
+shared	Keeper@main1	Keeper #cd111409
+
 == tests/hale/vec_set_grown_text_flat_test.hl
 shared	Keeper@main1	Keeper #cd111409
 

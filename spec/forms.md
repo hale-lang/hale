@@ -1456,7 +1456,10 @@ first `set` of an existing element, the Strings its elements store are
 field blocks of their size class, as a map's are from its first replace
 (below), so an element whose text grows by a few bytes a `set` reuses
 its class's blocks instead of keeping every version (GH #2421: one
-record replaced 20,000 times, 24 bytes longer each, held 4.8 GB). (Before, a
+record replaced 20,000 times, 24 bytes longer each, held 4.8 GB). A `pop`
+or a `truncate`, which only drain, begin nothing: a drained vec's refill
+takes its blocks back from the near-exact freelist, so a vec that is
+pushed and popped keeps its peak. (Before, a
 hashmap `set` of a cell with a unit-only enum field was an internal
 compiler error, a replaced payload enum's block was never retired —
 at least 16 bytes a replace, in a map or a vec — and a vec `get` of
