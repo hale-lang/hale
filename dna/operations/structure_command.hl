@@ -940,6 +940,23 @@ locus StructureCommandCodec {
                     c.operation == "dna.amendment.propose"
                         && dna::native_json_string(cli, "steps") != dna::batch_steps(c.steps).steps
                 )
+            // a thought's row is exactly what its command makes: the
+            // fields the admission wrote, rebuilt from the command
+                || (
+                    c.operation == "dna.thought.bind"
+                        && cli != dna::thought_bound_fields(
+                            context.principal_name,
+                            c.thought_class,
+                            c.thought_author,
+                            c.target_id,
+                            c.text,
+                            c.thought_rank,
+                        )
+                )
+                || (
+                    c.operation == "dna.thought.drop"
+                        && cli != dna::thought_dropped_fields(context.principal_name, c.target_id)
+                )
                 || e.body != self.amendment_fact(context, c, grant, head, cli)
             {
                 return StructureFact { };
@@ -1312,21 +1329,19 @@ fn amendment_admission(
             c.target_id,
         );
         if len(why) > 0 { return amendment_refused(why); }
-        let b = std::json::Builder { };
-        b.begin_object();
-        b.string_field("by", who);
-        b.string_field("class", c.thought_class);
-        b.string_field("author", c.thought_author);
-        b.string_field("target", c.target_id);
-        b.string_field("text", c.text);
-        b.int_field("rank", std::str::parse_int(c.thought_rank) or 1);
-        b.end_object();
         return AmendmentAdmission {
             state: "saved",
             rows: amendment_row(
                 "thought.bound",
                 structure.request_id_of(c, head, who),
-                b.result(),
+                dna::thought_bound_fields(
+                    who,
+                    c.thought_class,
+                    c.thought_author,
+                    c.target_id,
+                    c.text,
+                    c.thought_rank,
+                ),
                 true,
             ),
         };
@@ -1348,14 +1363,14 @@ fn amendment_admission(
                     + ") or the one it binds to (" + target + ")",
             );
         }
-        let b = std::json::Builder { };
-        b.begin_object();
-        b.string_field("by", who);
-        b.string_field("thought", c.target_id);
-        b.end_object();
         return AmendmentAdmission {
             state: "saved",
-            rows: amendment_row("thought.dropped", c.target_id, b.result(), true),
+            rows: amendment_row(
+                "thought.dropped",
+                c.target_id,
+                dna::thought_dropped_fields(who, c.target_id),
+                true,
+            ),
         };
     }
     if c.operation == "dna.amendment.decide" {

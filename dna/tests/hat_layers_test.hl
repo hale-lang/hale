@@ -76,7 +76,9 @@ fn main() {
     std::test::assert_eq_str(a.role, "tools.standard", "the position's role is the last named");
     std::test::assert(
         layer(a.layers, 0, "layer") == "org" && layer(a.layers, 2, "layer") == "hat"
-            && layer(a.layers, 4, "prompt") == "Open a PR.",
+            && layer(a.layers, 3, "layer") == "thoughts" && layer(a.layers, 3, "prompt") == ""
+            && layer(a.layers, 4, "layer") == "task"
+            && layer(a.layers, 5, "prompt") == "Open a PR.",
         "the layers, each: " + a.layers,
     );
 

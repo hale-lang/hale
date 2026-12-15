@@ -218,6 +218,39 @@ fn thoughts_prompt(j: Journal, position: String) -> String {
     return std::str::trim_end(out);
 }
 
+// A `thought.bound` row's own fields, `{by, class, author, target, text,
+// rank}` (rank 1 when none is given): what the admission writes and what
+// recovering the row checks it against, one builder for both.
+fn thought_bound_fields(
+    by: String,
+    class: String,
+    author: String,
+    target: String,
+    text: String,
+    rank: String
+) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("by", by);
+    b.string_field("class", class);
+    b.string_field("author", author);
+    b.string_field("target", target);
+    b.string_field("text", text);
+    b.int_field("rank", std::str::parse_int(rank) or 1);
+    b.end_object();
+    return b.result();
+}
+
+// A `thought.dropped` row's own fields, `{by, thought}`.
+fn thought_dropped_fields(by: String, thought: String) -> String {
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("by", by);
+    b.string_field("thought", thought);
+    b.end_object();
+    return b.result();
+}
+
 // Whether `rank` is a rank a thought may carry: 1 to 99.
 fn thought_rank_ok(rank: String) -> Bool {
     if len(rank) == 0 || len(rank) > 2 { return false; }

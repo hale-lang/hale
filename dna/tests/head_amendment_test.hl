@@ -925,13 +925,14 @@ locus App {
         );
 
         // ---- thoughts: goals down, concerns up, a position's own initiatives
+        let head1 = self.head();
         let goal = goal_reply(
             hc::commands_set_goal(
                 self.sock,
                 "",
                 hc::GoalSet {
                     request_id: "th-1",
-                    record_head: self.head(),
+                    record_head: head1,
                     from: "web",
                     to: "docs",
                     text: "Document every endpoint.",
@@ -1072,6 +1073,42 @@ locus App {
                 && thoughts_of(self.sock, "web").initiatives == "[]",
             "an initiative is dropped by the position that wrote it: "
                 + dropped.receipt.structure.why,
+        );
+        // a thought's receipt is recovered by its request id, a bind's and a
+        // drop's, and a retry of the same request answers it again
+        let found = lookup_reply(
+            hc::commands_lookup(self.sock, "", hc::Lookup { request_id: "th-1" }),
+        );
+        std::test::assert(
+            found.ok && found.receipt.operation == "dna.thought.bind"
+                && found.receipt.structure.state == "saved",
+            "lookup recovers a bound thought: " + found.code + " " + found.receipt.structure.state,
+        );
+        let found_drop = lookup_reply(
+            hc::commands_lookup(self.sock, "", hc::Lookup { request_id: "th-9" }),
+        );
+        std::test::assert(
+            found_drop.ok && found_drop.receipt.operation == "dna.thought.drop",
+            "lookup recovers a dropped thought: " + found_drop.code,
+        );
+        let again = goal_reply(
+            hc::commands_set_goal(
+                self.sock,
+                "",
+                hc::GoalSet {
+                    request_id: "th-1",
+                    record_head: head1,
+                    from: "web",
+                    to: "docs",
+                    text: "Document every endpoint.",
+                    rank: "",
+                },
+            ),
+        );
+        std::test::assert(
+            again.ok && again.receipt.structure.state == "saved",
+            "a retry of the same request answers it again: " + again.code + " "
+                + again.receipt.structure.why,
         );
 
         head.stop();

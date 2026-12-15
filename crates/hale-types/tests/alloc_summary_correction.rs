@@ -575,7 +575,7 @@ fn verdict_changes() {
         // sites reclaimed per iteration; thoughts on the chart: 45 more call
         // lines, four more fns reached and three more sites reclaimed per
         // iteration (dna/core/thoughts.hl, the head's thought commands)
-        4935,
+        4939,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -674,7 +674,9 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__teardown_run",
             "__lib_dna__core___thoughts__chart_parent",
             "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
             "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___workflow_definition__baseline_definitions",
@@ -1041,7 +1043,7 @@ fn verdict_changes() {
         // #2465 review: +2, `secrets-declared` and the declared-secrets loop
         // as a fn of its own (its eight sites moved from `provision_secrets`);
         // +3 in its third round, the declaration read and the missing check
-        6075,
+        6079,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1112,7 +1114,9 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__vault_slots_prefixed",
             "__lib_dna__core___thoughts__chart_parent",
             "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
             "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___workspace__body_mark",
@@ -3034,7 +3038,7 @@ fn verdict_changes() {
         // RFC #2411: 42 more, the key store, its lock and the key verb
         // #2465 review: +1, the declared-secrets loop as a fn of its own;
         // +3 in its third round, the declaration read and the missing check
-        5738,
+        5742,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3105,7 +3109,9 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__vault_slots_prefixed",
             "__lib_dna__core___thoughts__chart_parent",
             "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
             "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___workspace__body_mark",
@@ -3241,7 +3247,7 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/operations",
         // RFC #2411: one more, the seat check's `word_in` over the principal's positions
-        3454,
+        3458,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3263,7 +3269,9 @@ fn verdict_changes() {
             "__lib_dna__core___route__show_list",
             "__lib_dna__core___thoughts__chart_parent",
             "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
             "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___memory_protected__PqProtected::kind",
@@ -3305,7 +3313,7 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/organization_runtime",
         // RFC #2411: one more, the seat check's `word_in` over the principal's positions
-        3498,
+        3502,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3327,7 +3335,9 @@ fn verdict_changes() {
             "__lib_dna__core___route__show_list",
             "__lib_dna__core___thoughts__chart_parent",
             "__lib_dna__core___thoughts__thought_bound_body",
+            "__lib_dna__core___thoughts__thought_bound_fields",
             "__lib_dna__core___thoughts__thought_direction_refusal",
+            "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___memory_protected__PqProtected::kind",
@@ -3364,7 +3374,7 @@ fn verdict_changes() {
     // loci; 139 more call lines name what they call, 137 inserts are listed.
     pinned_with_inserts(
         "dna/ui",
-        2228,
+        2242,
         139,
         &[
             "__lib_dna__core___knowledge__url_encode",
@@ -3697,7 +3707,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/core",
-        2186,
+        2200,
         139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3716,7 +3726,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
-        2269,
+        2283,
         139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3735,7 +3745,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organization_source",
-        2259,
+        2273,
         139,
         &[
             "__lib_dna__core___memory_record__MemoryRecord::identity",
