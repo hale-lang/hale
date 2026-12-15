@@ -170,7 +170,7 @@ fn command_guard(req: std::http::Request, origin: String) -> String {
 }
 
 // The face's call names, and the members of `HeadCommands` they stand for.
-const COMMAND_CALLS: String = "Index Org Uis Tasks PracticePropose ReviewVerdict OrganizationPropose TaskCreate TaskTake TaskDone TaskOpen TaskNote TaskHand PersonRetire AttemptClaim AttemptOutcome AttemptRenew AttemptRelease AttemptAllowance FrictionFile CommandLookup BatchPreview Amend AmendmentDecide Amendments Board TaskHandBack TaskVerdict TaskLink RecordRows HatSave HatContext KnowledgeEdgeLink KnowledgeEdgeUnlink KnowledgeNodePropose KnowledgeNodeRevise KnowledgeNodeRetire KnowledgeBindingBind KnowledgeBindingUnbind KnowledgeLookup AmendmentPreview";
+const COMMAND_CALLS: String = "Index Org Uis Tasks PracticePropose ReviewVerdict OrganizationPropose TaskCreate TaskTake TaskDone TaskOpen TaskNote TaskHand PersonRetire AttemptClaim AttemptOutcome AttemptRenew AttemptRelease AttemptAllowance FrictionFile CommandLookup BatchPreview Amend AmendmentDecide Amendments Board TaskHandBack TaskVerdict TaskLink RecordRows HatSave HatContext KnowledgeEdgeLink KnowledgeEdgeUnlink KnowledgeNodePropose KnowledgeNodeRevise KnowledgeNodeRetire KnowledgeBindingBind KnowledgeBindingUnbind KnowledgeLookup AmendmentPreview GoalSet ConcernFile InitiativeAdd ThoughtDrop Thoughts";
 
 fn command_member(call: String) -> String {
     // the reads the face's screens draw on: the record's index, its org
@@ -213,6 +213,12 @@ fn command_member(call: String) -> String {
     if call == "HatSave" { return "Commands::save_hat"; }
     if call == "HatContext" { return "Commands::hat_context"; }
     if call == "AmendmentPreview" { return "Commands::preview_amendment"; }
+    // thoughts on the chart (dna/core/thoughts.hl): goals, concerns, initiatives
+    if call == "GoalSet" { return "Commands::set_goal"; }
+    if call == "ConcernFile" { return "Commands::file_concern"; }
+    if call == "InitiativeAdd" { return "Commands::add_initiative"; }
+    if call == "ThoughtDrop" { return "Commands::drop_thought"; }
+    if call == "Thoughts" { return "Commands::thoughts"; }
     if call == "KnowledgeEdgeLink" { return "Commands::link_knowledge"; }
     if call == "KnowledgeEdgeUnlink" { return "Commands::unlink_knowledge"; }
     if call == "KnowledgeNodePropose" { return "Commands::propose_knowledge"; }
