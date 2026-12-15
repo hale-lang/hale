@@ -63,7 +63,7 @@ fn stderr_after_a_hangup(bin: &std::path::Path, env: &[(&str, &str)]) -> String 
     let stdout = child.stdout.take().unwrap();
     let mut ready = String::new();
     let _ = BufReader::new(stdout).read_line(&mut ready);
-    assert_eq!(ready.trim(), "ready", "the server did not start");
+    assert!(ready.trim().starts_with("ready"), "the server did not start: {ready:?}");
     let port = child::tcp_port(&mut child);
 
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
