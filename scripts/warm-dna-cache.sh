@@ -69,7 +69,9 @@ done
 # Moving one on purpose is an edit here, with the reason in the commit
 # (the same three numbers for three corpus programs are pinned in
 # crates/hale-codegen/tests/ir_size_band.rs).
-host_ir_pinned="lines=2200593 defines=7292 calls=290486"
+# Moved 2026-12-15 (the org's thoughts, dna/core/thoughts.hl, on top of
+# the growth since the last move): defines had drifted to 8022's edge.
+host_ir_pinned="lines=2324837 defines=8025 calls=297595"
 verb_ir_pinned="lines=2199228 defines=7253 calls=290080"
 measured_all=
 for which in body verb; do
