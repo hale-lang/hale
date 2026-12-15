@@ -179,6 +179,7 @@ fn problem(e: CtlError) -> String {
 - **A guard** after the alternatives (`(x, _) | (_, x) if x > 0 -> x`) covers the whole arm. Alternatives are tried left to right, and when the guard is false for one alternative's bindings, the next alternative is tried.
 - **Top level only:** `|` separates a whole arm's patterns. `E::A(1 | 2)` is refused; write `E::A(1) | E::A(2)`.
 - An alternative an earlier arm or alternative already covers is never tried, and `hale check` warns about it.
+- A whole arm an earlier unguarded arm already covers (the same string twice, the same variant twice, anything after `_`) never runs, and `hale check` refuses it, naming the arm that wins.
 - Inside a guard or an arm's body, `|` is still the bitwise-or operator.
 
 A ladder of `if verb == "assign" { … } else if verb == "close" { … }` tests is the same decision spelled longer. `hale check --warn-string-match` (or `hale verify --warn-string-match`) points out three or more such tests in a row on one string and suggests the `match`.

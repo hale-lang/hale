@@ -19,10 +19,13 @@ fn at<'s>(src: &'s str, d: &Diag) -> &'s str {
     &src[d.span.start.0 as usize..d.span.end.0 as usize]
 }
 
-/// The diagnostics whose message starts with `closure `{name}``.
+/// The diagnostics whose message starts with `closure `{name}``, but the
+/// unreached-event warning: a program with a `fn main` is a closed world
+/// (GH #2438), so that warning can sit beside the ones a test counts;
+/// `warnings` counts it.
 fn of<'d>(all: &'d [Diag], closure: &str) -> Vec<&'d Diag> {
     let head = format!("closure `{closure}`:");
-    all.iter().filter(|d| d.message.starts_with(&head)).collect()
+    all.iter().filter(|d| d.message.starts_with(&head) && !d.message.contains(": no recovery in this program applies")).collect()
 }
 
 /// A locus whose closure accumulates, with `clauses` in its body.
@@ -202,7 +205,13 @@ fn main() {{ App {{ }}; }}
 
 /// The warnings of closure `band`.
 fn warnings(all: &[Diag]) -> Vec<&Diag> {
-    of(all, "band").into_iter().filter(|d| d.kind == DiagKind::Warn).collect()
+    warnings_of(all, "band")
+}
+
+/// The warnings on closure `closure`, the unreached-event one included.
+fn warnings_of<'d>(all: &'d [Diag], closure: &str) -> Vec<&'d Diag> {
+    let head = format!("closure `{closure}`:");
+    all.iter().filter(|d| d.kind == DiagKind::Warn && d.message.starts_with(&head)).collect()
 }
 
 /// A diagnostic's witness: each note, with the text at its span.
@@ -225,6 +234,7 @@ fn an_event_a_handler_applies_is_silent() {
         let src = world(clause, Some(handler), "");
         let all = diags(&src);
         assert!(of(&all, "band").is_empty(), "{clause} / {handler}: {all:?}");
+        assert!(warnings(&all).is_empty(), "{clause} / {handler}: {all:?}");
     }
 }
 
@@ -285,6 +295,7 @@ fn a_recovery_statement_outside_a_handler_applies_its_event() {
     let src = world("persists_through(restart_in_place);", Some("restart(t);"), method);
     let all = diags(&src);
     assert!(of(&all, "band").is_empty(), "{all:?}");
+    assert!(warnings(&all).is_empty(), "{all:?}");
     // And it is in the witness of an event nothing applies.
     let src = world("persists_through(quarantine);", Some("restart(t);"), method);
     let all = diags(&src);
@@ -307,6 +318,7 @@ fn a_bounded_restart_outside_a_handler_applies_quarantine() {
     let src = world("persists_through(quarantine);", None, "    fn again(t: Tracker) { restart(t) for 2; }\n");
     let all = diags(&src);
     assert!(of(&all, "band").is_empty(), "{all:?}");
+    assert!(warnings(&all).is_empty(), "{all:?}");
 }
 
 #[test]
@@ -319,6 +331,21 @@ fn an_open_world_is_not_judged() {
 ";
     let all = diags(src);
     assert!(of(&all, "band").is_empty(), "{all:?}");
+    assert!(warnings(&all).is_empty(), "{all:?}");
+}
+
+/// GH #2438: a program whose only entry is `fn main` is a closed world too;
+/// the warning missed it, though the spec said "the program has an entry".
+#[test]
+fn a_program_with_only_fn_main_is_judged() {
+    let src = "locus Tracker {
+    params { delta: Int = 0; }
+    closure band { sum(self.delta) ~~ 0 within 100; epoch tick; persists_through(restart); }
+}
+fn main() { Tracker { }; }
+";
+    let all = diags(src);
+    assert_eq!(warnings(&all).len(), 1, "{all:?}");
 }
 
 #[test]
@@ -334,6 +361,7 @@ fn an_imported_locus_is_not_judged() {
     }
     let all = check_program(&prog);
     assert!(of(&all, "band").is_empty(), "{all:?}");
+    assert!(warnings(&all).is_empty(), "{all:?}");
 }
 
 #[test]
@@ -428,6 +456,7 @@ fn example_41s_quarantine_is_reached() {
     for src in [src.clone(), src.replace("locus Coordinator", "main locus Coordinator")] {
         let all = diags(&src);
         assert!(of(&all, "within_band").is_empty(), "{all:?}");
+        assert!(warnings_of(&all, "within_band").is_empty(), "the quarantine is reached: {all:?}");
         assert!(!all.iter().any(|d| d.is_error()), "{all:?}");
     }
 }

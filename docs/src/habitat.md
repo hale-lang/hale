@@ -567,7 +567,7 @@ Note that **Externalize** requires only a single organism: once a capability is 
 
 ### Principal-Typed Authority (`runs_under` Design)
 
-While the compiler today tracks locus ownership (the Σ-tower) and reachable effect classes (`@effects`), the authority architecture extends the compiler graph with a `runs_under(locus, principal)` relation (where each locus inherits its parent's principal unless narrowed, and no locus may claim a principal its owner does not hold):
+The compiler tracks locus ownership (the Σ-tower), reachable effect classes (`@effects`) and a `runs_under(locus, principal)` relation: a program declares its principals, each locus inherits its owner's principal unless it names a narrower one, and no locus may claim a principal its owner does not hold ([Claims as theorems](./claims-as-theorems.md)). The authority architecture builds three uses on that relation, none of them built yet:
 
 1. **Static Principal Claims:** Secret slot accesses carry the principal they require, enabling compile-time constitutional claims such as *"only code running under the `reviewer` principal may reach `FORGE_TOKEN`"* ([Claims & the law](./claims.md)).
 2. **Generated Backend Policies:** Vault policies, Postgres roles, NATS account ACLs, and GitHub team permissions become deterministic projections of each principal's reachable closure rendered at placement time, rather than hand-edited configuration files.
@@ -610,6 +610,6 @@ Financial operations follow four structural rules:
 | **Opening and filling positions (`position open`, `fill`, `vacate`)** | **Built:** Board-ratified graph nodes, mandates, and `holds` edges ([Positions and `fill`](./dna/shaping.md#positions-and-fill)) |
 | **Atomic structural batches (`hale dna apply`)** | **Built:** `open`, `fill`, `fill *`, `vacate`, `practice`, `law`, `idea`, `assign`, `close`, `merge`, `split`, `expose`, `depend`, `externalize`, `internalize` |
 | **Adopting and retiring nursery packs (`hale dna pack`)** | **Built:** `hale dna pack list\|show\|apply\|retire` and `hale dna nursery add\|list` |
-| **`runs_under` principal graph, projected ACLs, attachment tokens** | **Not built** (tracked in compiler registry design) |
+| **`runs_under` principal graph, projected ACLs, attachment tokens** | **Relation built** in the compiler (`principal`, `@runs_under`); projected ACLs and attachment tokens **not built** |
 | **Cross-record habitat operations (`extract`, `absorb`, `re-parent`)** | **Not built** |
-| **Standard equipment libraries & financial books** | **Not built** (`standard` nursery pack is **built** and proposed at graft) |
+| **Standard equipment libraries & financial books** | **Books: the capture-only first slice is built** (RFC #602 stage A, `dna/acceptance/books`); posting services and equipment libraries **not built** (`standard` nursery pack is **built** and proposed at graft) |

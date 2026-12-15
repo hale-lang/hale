@@ -53,7 +53,7 @@ shop.lean/
   Claims.lean         def claim_<n> : Claim := …    one per certified law row
   Certs.lean          def cert_<n> : Cert := …      the compiler's certificate
   Proofs.lean         theorem c_<n> : claim_<n>.holds model :=
-                        check_sound claim_<n> model cert_<n> (by decide)
+                        check_sound claim_<n> model cert_<n> (by decide +kernel)
                       and, when a group is declared `base except { … }`,
                       theorem groups_defined : groupDefsOk model = true
   Main.lean           what `lake build` builds

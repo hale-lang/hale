@@ -424,6 +424,17 @@ fn usage(verb: String) -> String {
   ("the alternative … is never tried"). (A guarded arm that binds names
   does not make its own later alternatives redundant, since the guard is
   tried again with theirs.)
+- **An arm runs for some value, or it is an error.** An arm every
+  alternative of which an earlier unguarded arm already matches (the same
+  literal, the same variant in either spelling, any pattern after a catch-all)
+  never runs, guard or not: the check refuses it at the arm ("this arm never
+  runs: … already matches every value … does"), naming the arm that matches
+  first. An earlier guarded arm leaves the pattern reachable, since its guard
+  can fail. The rule reads only a `match` the program wrote: the `_` arm an
+  `if let` or a `let` pattern carries for its `else` is the parser's. A
+  catch-all after arms that between them cover the whole type (`true | false`
+  then `_`, every variant then `_`) never runs either, and the check warns at
+  it.
 - A pattern is not an expression, so the `|` between alternatives is
   never the bitwise operator; the guard and the body are expressions,
   where `x | y` is.
@@ -2436,7 +2447,8 @@ The handler may:
 - Call `quarantine(c)`: keep child in a halted state with
   arena preserved; future inspection possible.
 - Call `bubble(err)`: pass the failure to self's parent.
-- Call `dissolve(c)` explicitly: free child's region.
+- `dissolve(c)` is not among them: the check refuses the call in
+  `on_failure` (§ `dissolve(child)`).
 
 Default on_failure: `bubble(err)`. The runtime root's default
 is process exit with stack trace.
@@ -4634,7 +4646,9 @@ main locus App {
     well-formed (rule 13); a core may belong to at most one L3
     domain (overlap is ambiguous affinity); and a domain core may
     not overlap a `reserve`d range (reserved cores are held back
-    for the OS / main). A `pinned(node = N)` / `pinned(l3 = name)`
+    for the OS / main), and so may a direct `pinned(core = N)` /
+    `pinned(cores = …)` or a named pool's `cooperative(pool = X,
+    core(s) = …)` (GH #2439). A `pinned(node = N)` / `pinned(l3 = name)`
     placement entry must reference a domain the block declares —
     using either with no `topology { }` block, or naming an
     undeclared node/domain, is an error. Resolution is
@@ -5786,7 +5800,8 @@ recovery clauses*).
 
 Two warnings say when a clause cannot take effect:
 
-- In a closed world (the program has an entry), an event a closure of
+- In a closed world (the program has an entry: a `main locus` or a
+  `fn main`; GH #2438), an event a closure of
   the program's own seed names that no recovery applies to its locus:
   no parent's `on_failure` for the locus's type performs it, and no
   recovery statement outside a handler performs it on a child of that
@@ -6163,9 +6178,11 @@ absorbs.
 
 ### `dissolve(child)`
 
-Force-dissolve child immediately. Skips drain; closure tests
-at non-dissolve epochs do not fire on this path. Used for
-forced-shutdown scenarios.
+Specified, not built: a forced dissolve of the child that skips its
+drain. The check refuses the call in `on_failure` today (``call to
+`dissolve`: no free fn …``). A child that must stop is absorbed (its
+fields stay readable until the parent's teardown) or quarantined, and
+its region goes with the parent's teardown.
 
 ## Drain cascade (whole-process)
 

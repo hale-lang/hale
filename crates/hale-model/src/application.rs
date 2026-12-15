@@ -1167,9 +1167,9 @@ pub struct ApplicationModel {
     /// Identity and versioning: what produced this model and under
     /// which semantics.
     pub header: ModelHeader,
-    /// The seventeen entity tables. A row's id is its index here.
+    /// The eighteen entity tables. A row's id is its index here.
     pub entities: Entities,
-    /// The nineteen relation tables. Read each one's grain before
+    /// The twenty-five relation tables. Read each one's grain before
     /// counting.
     pub relations: Relations,
     /// Labels attached to entities — declared effect classes and

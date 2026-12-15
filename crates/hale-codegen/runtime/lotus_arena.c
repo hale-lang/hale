@@ -838,10 +838,14 @@ static void lotus_chunk_pool_stats_install(void) {
  * leaves behind, to the byte, where `bytes=` moves a chunk at a
  * time), and the construction backtrace.
  *
- * Subregions (`lotus_arena_create_subregion`) are intentionally
- * skipped — they're method scratch with method-bounded lifetimes,
- * not the long-lived residency we care about. Their parent's
- * total is what shows up in the dump.
+ * Subregions (`lotus_arena_create_subregion`) are skipped by
+ * default — they're method scratch with method-bounded lifetimes,
+ * not the long-lived residency we care about; their parent's total
+ * is what shows up in the dump. `LOTUS_ARENA_RESIDENCY=subs` lists
+ * them too (rows with `parent=` set, under the parent's label), for
+ * a method that runs long and whose scratch grows: a turn's tool
+ * loop, where the growth is otherwise only the gap between
+ * `chunk_bytes_live` and the rows' sum (downstream handoff).
  *
  * Programs that exit via `_exit(N)` skip atexit; callers wanting
  * a dump on signal / panic / explicit checkpoint can invoke
@@ -880,15 +884,25 @@ static _Atomic size_t g_residency_chunk_live = 0;
 static _Atomic size_t g_residency_chunk_peak = 0;
 
 static int g_arena_residency_enabled_cached = 0;
+/* `LOTUS_ARENA_RESIDENCY=subs`: method-scratch subregions register too
+ * (their row carries `parent=`), so a method that runs for a long time
+ * and whose scratch grows (a turn's tool loop) is a row of its own
+ * instead of a gap between `chunk_bytes_live` and the rows' sum. */
+static int g_arena_residency_subs_cached = 0;
 static void lotus_arena_residency_enabled_init(void) {
     const char *env = getenv("LOTUS_ARENA_RESIDENCY");
     g_arena_residency_enabled_cached =
         env && env[0] && env[0] != '0';
+    g_arena_residency_subs_cached =
+        g_arena_residency_enabled_cached && strstr(env, "sub") != NULL;
 }
 static int lotus_arena_residency_enabled(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, lotus_arena_residency_enabled_init);
     return g_arena_residency_enabled_cached;
+}
+static int lotus_arena_residency_subs(void) {
+    return lotus_arena_residency_enabled() && g_arena_residency_subs_cached;
 }
 
 static void lotus_arena_residency_register(struct lotus_arena *a,
@@ -959,53 +973,69 @@ void lotus_arena_residency_dump_fd(int fd) {
     if (!lotus_arena_residency_enabled()) return;
     pthread_mutex_lock(&g_arena_residency_lock);
 
-    /* Snapshot to an array so we can sort + emit without holding
-     * the lock through stdio. Backtrace symbol resolution can
-     * touch malloc; holding the lock through it would risk
-     * deadlock if a registration races during the dump. */
+    /* An owned snapshot, taken under the lock: every row's id, label,
+     * addresses and counts are copied while no arena on the list can go
+     * (a destroy unregisters under this lock, so it waits for the walk),
+     * and the sort and the printing below touch no live arena. Under
+     * `=subs` a row is a method's scratch, which another thread's return
+     * frees at any moment; the pointer list the dump took before (and
+     * read after unlocking) was fine for loci, which outlive a checkpoint,
+     * and read freed memory for a scratch (#2458 review). The counts are
+     * the live counters as they stand, as they always were; the symbol
+     * resolution, which may malloc, still runs after the unlock. */
+    typedef struct {
+        int id;
+        const char *label;
+        void *arena;
+        void *parent;
+        size_t bytes;
+        size_t chunks;
+        size_t used;
+#if defined(__GLIBC__)
+        void *birth_frames[LOTUS_ARENA_RESIDENCY_BACKTRACE_DEPTH];
+        int   birth_frame_count;
+#endif
+    } row_t;
     size_t n = 0;
     for (lotus_arena_residency_entry_t *e = g_arena_residency_head;
          e; e = e->next) {
         n++;
     }
-    lotus_arena_residency_entry_t **arr = (lotus_arena_residency_entry_t **)
-        malloc(n * sizeof(lotus_arena_residency_entry_t *));
-    if (!arr) {
+    row_t *rows = (row_t *)malloc((n ? n : 1) * sizeof(row_t));
+    if (!rows) {
         pthread_mutex_unlock(&g_arena_residency_lock);
         return;
     }
     size_t i = 0;
     for (lotus_arena_residency_entry_t *e = g_arena_residency_head;
-         e; e = e->next) {
-        arr[i++] = e;
-    }
-    pthread_mutex_unlock(&g_arena_residency_lock);
-
-    /* Compute byte totals (sum of chunk caps) for each arena. */
-    typedef struct {
-        lotus_arena_residency_entry_t *entry;
-        size_t bytes;
-        size_t chunks;
-        size_t used;
-    } row_t;
-    row_t *rows = (row_t *)malloc(n * sizeof(row_t));
-    if (!rows) {
-        free(arr);
-        return;
-    }
-    for (size_t j = 0; j < n; j++) {
+         e && i < n; e = e->next, i++) {
         size_t bytes = 0, chunks = 0, used = 0;
-        for (const lotus_arena_chunk_t *c = arr[j]->arena->head;
+        /* The owner may allocate while this walks (#2458 review): the
+         * head is published with release by the allocator, and a
+         * chunk's `used` is stored relaxed everywhere it is written, so
+         * these loads race with nothing. `next` and `cap` are set
+         * before a chunk is published and never change after. */
+        for (const lotus_arena_chunk_t *c =
+                 __atomic_load_n(&e->arena->head, __ATOMIC_ACQUIRE);
              c; c = c->next) {
             chunks++;
             bytes += c->cap;
-            used += c->used;
+            used += __atomic_load_n(&c->used, __ATOMIC_RELAXED);
         }
-        rows[j].entry = arr[j];
-        rows[j].bytes = bytes;
-        rows[j].chunks = chunks;
-        rows[j].used = used;
+        rows[i].id = e->id;
+        rows[i].label = e->label;
+        rows[i].arena = (void *)e->arena;
+        rows[i].parent = (void *)e->arena->parent;
+        rows[i].bytes = bytes;
+        rows[i].chunks = chunks;
+        rows[i].used = used;
+#if defined(__GLIBC__)
+        memcpy(rows[i].birth_frames, e->birth_frames, sizeof(rows[i].birth_frames));
+        rows[i].birth_frame_count = e->birth_frame_count;
+#endif
     }
+    n = i;
+    pthread_mutex_unlock(&g_arena_residency_lock);
     /* Insertion sort by bytes descending (n is small — handfuls
      * to tens of arenas in typical use). */
     for (size_t a = 1; a < n; a++) {
@@ -1021,7 +1051,6 @@ void lotus_arena_residency_dump_fd(int fd) {
     FILE *out = (fd == fileno(stderr)) ? stderr : fdopen(dup(fd), "w");
     if (!out) {
         free(rows);
-        free(arr);
         return;
     }
     fprintf(out,
@@ -1032,21 +1061,20 @@ void lotus_arena_residency_dump_fd(int fd) {
             "[arena_residency dump] %zu live arenas, "
             "sorted by bytes desc:\n", n);
     for (size_t j = 0; j < n; j++) {
-        lotus_arena_residency_entry_t *e = rows[j].entry;
         fprintf(out,
                 "  [#%d arena=%p label=%s] chunks=%zu bytes=%zu "
                 "(%.2f MiB) parent=%p used=%zu\n",
-                e->id, (void *)e->arena,
-                e->label ? e->label : "<unlabeled>",
+                rows[j].id, rows[j].arena,
+                rows[j].label ? rows[j].label : "<unlabeled>",
                 rows[j].chunks, rows[j].bytes,
                 (double)rows[j].bytes / (1024.0 * 1024.0),
-                (void *)e->arena->parent, rows[j].used);
+                rows[j].parent, rows[j].used);
 #if defined(__GLIBC__)
-        if (e->birth_frame_count > 2) {
+        if (rows[j].birth_frame_count > 2) {
             fflush(out);
             backtrace_symbols_fd(
-                e->birth_frames + 2,
-                e->birth_frame_count - 2,
+                rows[j].birth_frames + 2,
+                rows[j].birth_frame_count - 2,
                 fileno(out));
         }
 #endif
@@ -1056,7 +1084,6 @@ void lotus_arena_residency_dump_fd(int fd) {
         fclose(out);
     }
     free(rows);
-    free(arr);
 }
 
 static void lotus_arena_residency_dump_atexit(void) {
@@ -1423,7 +1450,7 @@ static void lotus_chunk_pool_prefill_if_needed(void) {
             malloc(sizeof(lotus_arena_chunk_t) + LOTUS_ARENA_CHUNK_BYTES);
         if (!c) break;
         c->next = NULL;
-        c->used = 0;
+        __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
         c->cap = LOTUS_ARENA_CHUNK_BYTES;
         /* via_mmap / mmap_size MUST be initialized: prefill chunks
          * are malloc'd, and a pooled chunk later handed out and then
@@ -1621,7 +1648,7 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_on_node(
 #endif
     lotus_arena_chunk_t *c = (lotus_arena_chunk_t *)p;
     c->next = NULL;
-    c->used = 0;
+    __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
     c->cap  = cap;
     c->via_mmap = 1;
     c->mmap_size = mmap_size;
@@ -1708,7 +1735,7 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_for_impl(
         lotus_arena_chunk_t *c =
             g_chunk_pool[--g_chunk_pool_count];
         c->next = NULL;
-        c->used = 0;
+        __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
         /* c->cap already == LOTUS_ARENA_CHUNK_BYTES; the pool
          * is invariant on that. */
         g_chunk_pool_hits++;
@@ -1765,7 +1792,7 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_for_impl(
         if (p != MAP_FAILED) {
             lotus_arena_chunk_t *c = (lotus_arena_chunk_t *)p;
             c->next = NULL;
-            c->used = 0;
+            __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
             c->cap  = cap;
             c->via_mmap = 1;
             c->mmap_size = mmap_size;
@@ -1781,7 +1808,7 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_for_impl(
         (lotus_arena_chunk_t *)malloc(sizeof(lotus_arena_chunk_t) + cap);
     if (!c) return NULL;
     c->next = NULL;
-    c->used = 0;
+    __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
     c->cap  = cap;
     c->via_mmap = 0;
     c->mmap_size = 0;
@@ -3001,6 +3028,13 @@ lotus_arena_t *lotus_arena_create_subregion(lotus_arena_t *parent) {
     lotus_arena_t *a = lotus_arena_alloc_struct(__builtin_return_address(0));
     if (!a) return NULL;
     a->parent = parent;
+    /* LOTUS_ARENA_RESIDENCY=subs: the scratch is a row of its own, under
+     * its parent's label; destroy unregisters it as any arena. */
+    if (lotus_arena_residency_subs()) {
+        const char *owner = lotus_arena_resolve_label(parent);
+        if (!owner) owner = parent->cap_diag_name;
+        lotus_arena_residency_register(a, owner ? owner : "<scratch>");
+    }
     /* Topology arena-on-node (2026-07-05): a sub-region holds its
      * own chunks, so it must inherit the parent's NUMA binding for
      * co-location to reach the hot path — method scratch (the
@@ -3250,7 +3284,7 @@ static void *lotus_arena_alloc_nolock(lotus_arena_t *a, size_t size, size_t alig
 
     char *base = (char *)(c + 1);
     void *p    = base + off;
-    c->used    = off + size;
+    __atomic_store_n(&c->used, off + size, __ATOMIC_RELAXED);
     return p;
 }
 
@@ -3617,8 +3651,8 @@ void lotus_arena_destroy(lotus_arena_t *a) {
     }
 
     /* LOTUS_ARENA_RESIDENCY: drop the registry entry (if any)
-     * before freeing the arena struct. Subregions never
-     * registered so the unregister walk no-ops on them; the
+     * before freeing the arena struct. A subregion registers only
+     * under `=subs`, so the unregister walk mostly no-ops; the
      * registry's linear scan is fine here since arena destroys
      * are rare and unregister is only meaningful for the env-var
      * enabled diagnostic path anyway. */
@@ -3698,7 +3732,7 @@ lotus_arena_t *lotus_arena_iteration_enter(lotus_arena_t *cur,
             && !cur->retire_shells && !cur->retire_free && !cur->retire_free_small
             && !lotus_slot_state(cur) && !cur->chunk_index && !cur->owned_head;
         if (clean) {
-            if (h) cur->head->used = 0;
+            if (h) __atomic_store_n(&cur->head->used, 0, __ATOMIC_RELAXED);
             return cur;
         }
         lotus_arena_destroy(cur);
@@ -3808,7 +3842,7 @@ static void lotus_recpool_init_cell_arena(char *cell_base, size_t cell_bytes) {
     lotus_arena_chunk_t *c =
         (lotus_arena_chunk_t *)(cell_base + sizeof(lotus_arena_t));
     c->next  = NULL;
-    c->used  = 0;
+    __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
     c->cap   = cell_bytes;
 
     a->head               = c;
@@ -18985,7 +19019,7 @@ static void lotus_delivery_region_release(struct lotus_arena *r) {
         lotus_arena_destroy(r);
         return;
     }
-    if (h) r->head->used = 0;
+    if (h) __atomic_store_n(&r->head->used, 0, __ATOMIC_RELAXED);
     /* As lotus_arena_destroy does (GH #375): nothing may keep
      * allocating into it as a caller arena once it is released. */
     if (lotus_current_caller_arena == r) lotus_current_caller_arena = NULL;
@@ -30410,7 +30444,7 @@ static lotus_arena_t *lotus_bus_call_arena_open(void) {
     lotus_arena_t *a = (lotus_arena_t *)(void *)(c + 1);
     lotus_arena_init_struct(a);
     c->next = NULL;
-    c->used = hdr;          /* the header is the chunk's first tenant */
+    __atomic_store_n(&c->used, hdr, __ATOMIC_RELAXED);          /* the header is the chunk's first tenant */
     a->head = c;
     a->chunk_byte_total = c->cap;
     __atomic_add_fetch(&g_bus_call_arena_opened, 1, __ATOMIC_RELAXED);
