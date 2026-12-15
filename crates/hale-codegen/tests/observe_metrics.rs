@@ -280,7 +280,19 @@ fn a_scrape_counts_restarts_and_failures() {
     let mut line = String::new();
     out.read_line(&mut line).expect("read");
     assert_eq!(line.trim_end(), "READY");
-    let (_, body) = get(port, "/metrics");
+    // READY follows the second `on_failure`, and the restart it asks for is
+    // counted when it happens, a moment later on a loaded runner: a scrape
+    // taken between read two failures and one restart (GH #2416). Wait for
+    // the counts to settle, then hold them.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let body = loop {
+        let (_, body) = get(port, "/metrics");
+        let settled = sample(&body, "hale_failures_total") == 2.0 && sample(&body, "hale_restarts_total") == 2.0;
+        if settled || std::time::Instant::now() >= deadline {
+            break body;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
     assert_eq!(sample(&body, "hale_failures_total"), 2.0, "{body}");
     assert_eq!(sample(&body, "hale_restarts_total"), 2.0, "{body}");
     Command::new("kill").args(["-TERM", &c.id().to_string()]).status().expect("kill");
