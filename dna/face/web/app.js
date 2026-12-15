@@ -1399,7 +1399,7 @@ async function act(wrap, member, payload, said) {
 // prompt and model role are the chart's, so changing them is an amendment
 // step; the holder's own layer is theirs, saved directly (`HatSave`).
 
-const LAYER_NAMES = { org: "Org default", position: "Position", hat: "Hat", task: "Task", step: "Step" };
+const LAYER_NAMES = { org: "Org default", position: "Position", hat: "Hat", thoughts: "Thoughts", task: "Task", step: "Step" };
 
 function hatsPick(org) {
   const positions = statedPositions(org);
@@ -1440,7 +1440,7 @@ function renderHats(main) {
       pos.forgeUser ? [" · in the forge as ", el("span", { class: "mono" }, pos.forgeUser)] : "")),
     choose, hatLayers(read));
   const edit = el("section", { class: "panel", "aria-label": "Change the hat" }, el("header", {}, el("h2", {}, "Change the hat")), hatEdits(pos, wearer, read));
-  const side = el("div", { class: "org-side" }, edit, S.calls.has("Amend") ? draftPanel() : "");
+  const side = el("div", { class: "org-side" }, edit, thoughtsPanel(pos, org), S.calls.has("Amend") ? draftPanel() : "");
   main.append(el("div", { class: "hats-screen" },
     el("p", { class: "note intro" }, "A hat is a position worn by whoever holds it. When someone, a person or an agent, pulls a step, its context is rendered from layers: later layers add to the prompt, and the last one that names a model role wins. The habitat maps the role to a model."),
     el("div", { class: "org-below" }, layers, side),
@@ -1568,6 +1568,88 @@ function hatEdits(pos, wearer, read) {
     wrap.append(el("p", { class: "note" }, !wearer ? "No one holds " + pos.name + ", so no one wears this hat." : "The hat layer is " + nameOrYou(wearer) + "'s own: only they save it."));
   }
   return wrap;
+}
+
+// ---- thoughts (dna/core/thoughts.hl) -----------------------------------
+//
+// A position's goals (set by the one above it), the concerns the positions
+// under it filed, and its own initiatives: at most three, three and five,
+// the lowest-ranked displaced past a cap and still listed, greyed. Written
+// directly as a position you hold, no amendment; the held ones are the
+// hat's `thoughts` layer.
+const THOUGHT_CLASSES = [
+  ["goals", "Goals set for it", "from the position above"],
+  ["concerns", "Concerns filed with it", "from the positions under it"],
+  ["initiatives", "Its initiatives", "its own"],
+];
+
+function thoughtsPanel(pos, org) {
+  const box = el("section", { class: "panel thoughts", "aria-label": "Thoughts" }, el("header", {}, el("h2", {}, "Thoughts")));
+  if (!S.calls.has("Thoughts")) { box.append(el("p", { class: "note" }, "This head serves no thoughts.")); return box; }
+  const named = id => (org.byId.get(id) && org.byId.get(id).name) || id;
+  const out = el("div", {});
+  const write = async (call, payload, done) => {
+    out.replaceChildren(el("div", { class: "receipt" }, "writing…"));
+    try {
+      const reply = await command(S.app, call, Object.assign({ request_id: requestId(), record_head: S.record.record_head }, payload));
+      const s = reply && reply.receipt && (reply.receipt.structure || reply.receipt);
+      if (!reply || reply.ok === false || (s && s.state === "refused")) { out.replaceChildren(receiptCard(reply, "")); return; }
+      S.hat = null; S.hatPending = null;
+      await settled(reply, done);
+    } catch (e) { out.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); }
+  };
+  const lists = el("div", {}, el("div", { class: "receipt" }, "reading the thoughts…"));
+  box.append(lists);
+  command(S.app, "Thoughts", { position: pos.id }).then(t => {
+    if (!lists.isConnected) return;
+    if (!t || t.ok === false) { lists.replaceChildren(el("div", { class: "receipt refused" }, (t && (t.why || t.code)) || "the head could not read the thoughts")); return; }
+    lists.replaceChildren(...THOUGHT_CLASSES.map(([key, title, note]) => {
+      const items = parseList(t[key]);
+      return el("div", { class: "thought-class" },
+        el("h3", {}, title, el("span", { class: "note" }, " · " + note)),
+        items.length
+          ? el("ul", { class: "thoughts-list", "aria-label": title }, items.map(x => el("li", { class: x.held ? "" : "displaced", title: x.held ? null : "displaced: past the cap, kept so you can see it went" },
+              el("span", { class: "text" }, x.text),
+              key === "initiatives" ? "" : el("span", { class: "note" }, " · " + named(x.author)),
+              S.calls.has("ThoughtDrop") && (holdsPos(x.author) || holdsPos(x.target))
+                ? el("button", { class: "link", type: "button", "aria-label": "Drop: " + x.text, onclick: () => write("ThoughtDrop", { id: x.id }, "Dropped.") }, "drop")
+                : "")))
+          : el("p", { class: "note" }, "none"));
+    }));
+  }, e => { if (lists.isConnected) lists.replaceChildren(el("div", { class: "receipt refused" }, errorText(e))); });
+  if (!holdsPos(pos.id)) {
+    box.append(el("p", { class: "note" }, "Written as a position its holder holds: you hold no " + pos.name + "."));
+    return box;
+  }
+  const children = statedPositions(org).filter(p => p.under === pos.id);
+  if (children.length && S.calls.has("GoalSet")) {
+    const to = el("select", { "aria-label": "Goal for" }, children.map(p => el("option", { value: p.id }, p.name)));
+    const text = el("input", { "aria-label": "Goal", placeholder: "what it should achieve" });
+    box.append(el("form", { class: "act", "aria-label": "Set a goal", onsubmit: ev => {
+      ev.preventDefault();
+      if (text.value.trim()) write("GoalSet", { from: pos.id, to: to.value, text: text.value.trim(), rank: "" }, "The goal is set.");
+    } }, el("h3", {}, "Set a goal"), el("label", {}, "for", to), el("label", {}, "goal", text),
+      el("div", { class: "actions" }, el("button", { type: "submit" }, "Set the goal"))));
+  }
+  const parent = org.byId.get(pos.under);
+  if (parent && S.calls.has("ConcernFile")) {
+    const text = el("input", { "aria-label": "Concern", placeholder: "what " + parent.name + " should know" });
+    box.append(el("form", { class: "act", "aria-label": "File a concern", onsubmit: ev => {
+      ev.preventDefault();
+      if (text.value.trim()) write("ConcernFile", { from: pos.id, text: text.value.trim(), rank: "" }, "The concern is filed with " + parent.name + ".");
+    } }, el("h3", {}, "File a concern with " + parent.name), el("label", {}, "concern", text),
+      el("div", { class: "actions" }, el("button", { type: "submit" }, "File the concern"))));
+  }
+  if (S.calls.has("InitiativeAdd")) {
+    const text = el("input", { "aria-label": "Initiative", placeholder: "how " + pos.name + " means to meet its goals" });
+    box.append(el("form", { class: "act", "aria-label": "Add an initiative", onsubmit: ev => {
+      ev.preventDefault();
+      if (text.value.trim()) write("InitiativeAdd", { at: pos.id, text: text.value.trim(), rank: "" }, "The initiative is added.");
+    } }, el("h3", {}, "Add an initiative"), el("label", {}, "initiative", text),
+      el("div", { class: "actions" }, el("button", { type: "submit" }, "Add the initiative"))));
+  }
+  box.append(out);
+  return box;
 }
 
 // Every position, who wears it, and the role it names.

@@ -12,6 +12,26 @@ test.describe('hats', () => {
   test.skip(!process.env.HALE_FACE_KNOWLEDGE_BIN || !process.env.HALE_NATIVE_COMMAND_API, 'hats are the composed head\'s, in memory: HALE_FACE_KNOWLEDGE_BIN and HALE_NATIVE_COMMAND_API');
   test.use({ knowledge: true, composed: true, toyOrg: true });
 
+  // Thoughts (dna/core/thoughts.hl): as the Board, which you hold, set a
+  // goal on lead, directly under it, and add an initiative of the Board's
+  // own; lead's hat then carries the goal in its thoughts layer.
+  test('sets a goal on a position below and adds an initiative, as a position you hold', async ({ page, service }) => {
+    await page.goto(service.url('hats', { id: 'position:board' }));
+    await page.reload();
+    const thoughts = page.getByRole('region', { name: 'Thoughts' });
+    await thoughts.getByRole('combobox', { name: 'Goal for' }).selectOption('position:lead');
+    await thoughts.getByRole('textbox', { name: 'Goal', exact: true }).fill('Ship the first release this week.');
+    await thoughts.getByRole('button', { name: 'Set the goal' }).click();
+    await page.getByRole('region', { name: 'Thoughts' }).getByRole('textbox', { name: 'Initiative', exact: true }).fill('Read every plan lead writes.');
+    await page.getByRole('region', { name: 'Thoughts' }).getByRole('button', { name: 'Add the initiative' }).click();
+    await expect(page.getByRole('region', { name: 'Thoughts' }).getByRole('list', { name: 'Its initiatives' })).toContainText('Read every plan lead writes.');
+    const layers = page.getByRole('region', { name: 'Layers' });
+    await expect(layers.getByRole('list', { name: 'Prompt layers' })).toContainText('Thoughts');
+    await layers.getByRole('combobox', { name: 'Position' }).selectOption('position:lead');
+    await expect(page.getByRole('region', { name: 'Thoughts' }).getByRole('list', { name: 'Goals set for it' })).toContainText('Ship the first release this week.');
+    await expect(layers.getByRole('list', { name: 'Prompt layers' })).toContainText('Ship the first release this week.');
+  });
+
   test('shows the layers, changes the position\'s by amendment and saves your own', async ({ page, service }) => {
     await page.goto(service.url('org'));
     await openToyTasks(page, service);
