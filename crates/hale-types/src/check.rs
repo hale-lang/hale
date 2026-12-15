@@ -12168,17 +12168,18 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         if let Some((name, what)) = declared {
-            // as written: an imported seed's declaration is checked under its
-            // merged name (`crate::mangle::mangled`), `__lib_<lib>__<stem>__<name>`
-            // or `__lib_<stem>_<stem>_<name>`, and a consumer refuses it as
-            // its author does
-            let written = match name.name.strip_prefix("__lib_") {
-                Some(rest) => match rest.rfind("__") {
-                    Some(i) => &rest[i + 2..],
-                    None => rest.splitn(3, '_').nth(2).unwrap_or(rest),
-                },
-                None => name.name.as_str(),
-            };
+            // as written: an imported seed's declaration is checked under the
+            // name the importer gave it, and the rename table holds the
+            // spelling it was written with (`alias::Name` → merged), so a
+            // consumer refuses it as its author does; a name the program
+            // writes itself, `__lib_` or not, is read as it stands
+            let written = self
+                .import_renames
+                .iter()
+                .find(|(_, merged)| merged == &name.name)
+                .and_then(|(path, _)| path.last())
+                .map(String::as_str)
+                .unwrap_or(name.name.as_str());
             if written.starts_with("Drain_") {
                 self.diags.push(Diag::ty(
                     name.span,

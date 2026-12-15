@@ -84,6 +84,15 @@ fn a_library_type_under_the_drain_prefix_is_refused_in_its_consumer() {
     assert!(got.iter().any(|m| m.starts_with("type `Drain_State`: a name starting `Drain_`")), "{got:?}");
 }
 
+/// A name the program writes itself is read as written, even one that
+/// looks merged (#2466 review): `__lib_Drain_State` is no `Drain_` name.
+#[test]
+fn a_local_name_that_looks_merged_is_read_as_written() {
+    let src = "type __lib_Drain_State { value: Int = 24; }\nfn main() { let state = __lib_Drain_State { }; println(state.value); }\n";
+    let got = messages(src);
+    assert!(!got.iter().any(|m| m.contains("a name starting `Drain_`")), "{got:?}");
+}
+
 #[test]
 fn an_index_on_a_generic_locus_is_refused() {
     let src = "locus Worker<T> { params { n: Int = 1; } }\nfn get(w: Worker<Int>) -> Int { return w[0].n; }\nfn main() { println(get(Worker<Int> { })); }\n";
