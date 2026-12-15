@@ -139,7 +139,7 @@ Authorization gates are evaluated identically over the Unix socket and HTTP base
 | --- | --- | --- |
 | `owner` | Holder of `position:board` | `propose_organization`, `retire_person` |
 | `reviewer` | Holder of `position:reviewer` | `verdict` |
-| `position` | Holder of any active position | `propose`, attempt lifecycle (`claim`, `outcome`, `renew`, `release_attempt`, `ask_allowance`), `file_friction`, `*_knowledge` mutations, org structure (`amend`, `decide_amendment`, `save_hat`) |
+| `position` | Holder of any active position | `propose`, attempt lifecycle (`claim`, `outcome`, `renew`, `release_attempt`, `ask_allowance`), `file_friction`, the thoughts (`set_goal`, `file_concern`, `add_initiative`, `drop_thought`), `*_knowledge` mutations, org structure (`amend`, `decide_amendment`, `save_hat`) |
 | `none` | Any authenticated person | `create_task`, `lookup`, `lookup_knowledge`, `preview_batch`, `amendments` |
 
 Over HTTP, clients invoke `POST /call/<member>` on the commands port (`8795`) with a bearer token. For browser sessions, the face server validates CSRF preconditions (exact `Origin` match, `X-Hale-Command: 1` header, and JSON content type) on `POST …/commands` and relays the request using the session's token.

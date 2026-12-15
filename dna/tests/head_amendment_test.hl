@@ -245,6 +245,57 @@ fn hat_of(sock: String, position: String) -> hc::HatContext {
         hc::CommandsHatContextOutcome::Lost(why) -> hc::HatContext { why: "lost:" + why },
     };
 }
+// Thoughts (dna/core/thoughts.hl): each write's reply, and the read.
+fn goal_reply(o: hc::CommandsSetGoalOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsSetGoalOutcome::Result(r) -> r,
+        hc::CommandsSetGoalOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsSetGoalOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsSetGoalOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+fn concern_reply(o: hc::CommandsFileConcernOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsFileConcernOutcome::Result(r) -> r,
+        hc::CommandsFileConcernOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsFileConcernOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsFileConcernOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+fn initiative_reply(o: hc::CommandsAddInitiativeOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsAddInitiativeOutcome::Result(r) -> r,
+        hc::CommandsAddInitiativeOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsAddInitiativeOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsAddInitiativeOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+fn drop_reply(o: hc::CommandsDropThoughtOutcome) -> hc::CommandReply {
+    return match o {
+        hc::CommandsDropThoughtOutcome::Result(r) -> r,
+        hc::CommandsDropThoughtOutcome::Refusal(f) -> not_a_result(refused(f)),
+        hc::CommandsDropThoughtOutcome::ServerError -> not_a_result("server_error"),
+        hc::CommandsDropThoughtOutcome::Lost(why) -> not_a_result("lost:" + why),
+    };
+}
+fn thoughts_of(sock: String, position: String) -> hc::Thoughts {
+    return match hc::commands_thoughts(sock, "", hc::ThoughtsAsk { position: position }) {
+        hc::CommandsThoughtsOutcome::Result(r) -> r,
+        hc::CommandsThoughtsOutcome::Refusal(f) -> hc::Thoughts { why: refused(f) },
+        hc::CommandsThoughtsOutcome::ServerError -> hc::Thoughts { why: "server_error" },
+        hc::CommandsThoughtsOutcome::Lost(why) -> hc::Thoughts { why: "lost:" + why },
+    };
+}
+// How many of a class's entries are held, and how many displaced.
+fn held_count(arr: String, held: Bool) -> Int {
+    let mut n = 0;
+    let mut it = std::json::array_first(arr);
+    while !it.done {
+        if has(it.element, if held { "\"held\": true" } else { "\"held\": false" }) { n = n + 1; }
+        it = std::json::array_next(it);
+    }
+    return n;
+}
 fn preview_of(sock: String, steps: String) -> hc::AmendmentPreview {
     return match hc::commands_preview_amendment(sock, "", hc::AmendmentDraft { steps: steps }) {
         hc::CommandsPreviewAmendmentOutcome::Result(r) -> r,
@@ -871,6 +922,156 @@ locus App {
             elsewhere.receipt.structure.state == "refused"
                 && has(elsewhere.receipt.structure.why, "does not hold"),
             "no hat where she holds nothing: " + elsewhere.receipt.structure.why,
+        );
+
+        // ---- thoughts: goals down, concerns up, a position's own initiatives
+        let goal = goal_reply(
+            hc::commands_set_goal(
+                self.sock,
+                "",
+                hc::GoalSet {
+                    request_id: "th-1",
+                    record_head: self.head(),
+                    from: "web",
+                    to: "docs",
+                    text: "Document every endpoint.",
+                    rank: "",
+                },
+            ),
+        );
+        std::test::assert(
+            goal.ok && goal.receipt.structure.state == "saved",
+            "web sets a goal on docs, directly under it: " + goal.code + " "
+                + goal.receipt.structure.why,
+        );
+        let upward = goal_reply(
+            hc::commands_set_goal(
+                self.sock,
+                "",
+                hc::GoalSet {
+                    request_id: "th-2",
+                    record_head: self.head(),
+                    from: "web",
+                    to: "board",
+                    text: "x",
+                    rank: "",
+                },
+            ),
+        );
+        std::test::assert(
+            upward.receipt.structure.state == "refused"
+                && has(upward.receipt.structure.why, "is not under"),
+            "a goal goes down only: " + upward.receipt.structure.why,
+        );
+        let concern = concern_reply(
+            hc::commands_file_concern(
+                self.sock,
+                "",
+                hc::ConcernFile {
+                    request_id: "th-3",
+                    record_head: self.head(),
+                    from: "web",
+                    text: "The docs position has no holder.",
+                    rank: "",
+                },
+            ),
+        );
+        std::test::assert(
+            concern.ok && concern.receipt.structure.state == "saved",
+            "web files a concern with the Board above it: " + concern.code + " "
+                + concern.receipt.structure.why,
+        );
+        let as_docs = concern_reply(
+            hc::commands_file_concern(
+                self.sock,
+                "",
+                hc::ConcernFile {
+                    request_id: "th-4",
+                    record_head: self.head(),
+                    from: "docs",
+                    text: "x",
+                    rank: "",
+                },
+            ),
+        );
+        std::test::assert(
+            as_docs.receipt.structure.state == "refused"
+                && has(as_docs.receipt.structure.why, "holds no"),
+            "nothing is written as a position the caller does not hold: "
+                + as_docs.receipt.structure.why,
+        );
+        let mut g = 5;
+        while g <= 7 {
+            let more = goal_reply(
+                hc::commands_set_goal(
+                    self.sock,
+                    "",
+                    hc::GoalSet {
+                        request_id: "th-" + to_string(g),
+                        record_head: self.head(),
+                        from: "web",
+                        to: "docs",
+                        text: "Goal " + to_string(g) + ".",
+                        rank: "",
+                    },
+                ),
+            );
+            std::test::assert(more.ok, "another goal on docs: " + more.receipt.structure.why);
+            g = g + 1;
+        }
+        let docs = thoughts_of(self.sock, "docs");
+        std::test::assert(
+            docs.ok && held_count(docs.goals, true) == 3 && held_count(docs.goals, false) == 1
+                && !has(
+                    std::json::find_string_field(
+                        std::json::array_first(docs.goals).element,
+                        "text",
+                    ),
+                    "Document",
+                ),
+            "docs holds three goals; the fourth, the oldest at one rank, is displaced and still listed: "
+                + docs.why + " " + docs.goals,
+        );
+        let initiative = initiative_reply(
+            hc::commands_add_initiative(
+                self.sock,
+                "",
+                hc::InitiativeAdd {
+                    request_id: "th-8",
+                    record_head: self.head(),
+                    at: "web",
+                    text: "Write the API's examples first.",
+                    rank: "",
+                },
+            ),
+        );
+        std::test::assert(
+            initiative.ok && initiative.receipt.structure.state == "saved",
+            "web adds an initiative of its own: " + initiative.receipt.structure.why,
+        );
+        let thinking = hat_of(self.sock, "web");
+        std::test::assert(
+            thinking.ok && has(thinking.layers, "\"layer\": \"thoughts\"")
+                && has(thinking.prompt, "Write the API's examples first."),
+            "web's hat carries its initiative in its thoughts layer: " + thinking.prompt,
+        );
+        let mine = std::json::array_first(thoughts_of(self.sock, "web").initiatives).element;
+        let dropped = drop_reply(
+            hc::commands_drop_thought(
+                self.sock,
+                "",
+                hc::ThoughtDrop {
+                    request_id: "th-9",
+                    record_head: self.head(),
+                    id: std::json::find_string_field(mine, "id"),
+                },
+            ),
+        );
+        std::test::assert(
+            dropped.ok && dropped.receipt.structure.state == "saved"
+                && thoughts_of(self.sock, "web").initiatives == "[]",
+            "an initiative is dropped by the position that wrote it: "
+                + dropped.receipt.structure.why,
         );
 
         head.stop();

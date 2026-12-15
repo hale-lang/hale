@@ -366,12 +366,18 @@ locus StructureCommandCodec {
                     || operation == "dna.amendment.propose"
                     || operation == "dna.amendment.decide"
                     || operation == "dna.hat.save"
+                    || self.thinking(operation)
             );
+    }
+    // A thought bound to a position or dropped (dna/core/thoughts.hl),
+    // written directly by a position its writer holds, as a hat is.
+    fn thinking(operation: String) -> Bool {
+        return operation == "dna.thought.bind" || operation == "dna.thought.drop";
     }
     // GH #2274: a row whose command keys are spliced after its own: an
     // amendment's, its verdict's, or a hat's override (`dna.hat.save`).
     fn spliced(operation: String) -> Bool {
-        return self.amending(operation) || operation == "dna.hat.save";
+        return self.amending(operation) || operation == "dna.hat.save" || self.thinking(operation);
     }
     // GH #2274: an amendment (`dna.amendment.propose`) or its verdict
     // (`dna.amendment.decide`).
@@ -423,7 +429,49 @@ locus StructureCommandCodec {
                 && c.outcome == "" && c.to == "" && c.ask_kind == "" && c.mandate == ""
                 && c.under == "" && c.new_assignee == "" && c.steps == "" && c.pack == "";
         }
-        if c.model != "" { return false; }
+        if c.operation == "dna.thought.bind" {
+            return c.target_kind == "dna.position"
+                && self.seat(c.target_id, false)
+                && self.seat(c.thought_author, false)
+                && (
+                    c.thought_class == "goal"
+                        || c.thought_class == "concern"
+                        || c.thought_class == "initiative"
+                )
+                && common.bounded(c.text, 2048, true, false)
+                && (c.thought_rank == "" || dna::thought_rank_ok(c.thought_rank))
+                && (c.asker == "" || c.asker == "agent")
+                && c.model == ""
+                && c.rationale == ""
+                && c.expected_review_state == ""
+                && c.verdict == ""
+                && c.comment == "" && c.expected_assignee == "" && c.source_head == ""
+                && c.dependency_source == "" && c.dependency_digest == "" && c.source_text == ""
+                && c.outcome == "" && c.to == "" && c.ask_kind == "" && c.mandate == ""
+                && c.under == "" && c.new_assignee == "" && c.steps == "" && c.pack == "";
+        }
+        if c.operation == "dna.thought.drop" {
+            return c.target_kind == "dna.thought"
+                && common.bounded(c.target_id, 128, true, false)
+                && (c.asker == "" || c.asker == "agent")
+                && c.thought_class == "" && c.thought_author == "" && c.thought_rank == ""
+                && c.text == ""
+                && c.model == ""
+                && c.rationale == ""
+                && c.expected_review_state == ""
+                && c.verdict == "" && c.comment == "" && c.expected_assignee == ""
+                && c.source_head == "" && c.dependency_source == "" && c.dependency_digest == ""
+                && c.source_text == "" && c.outcome == "" && c.to == "" && c.ask_kind == ""
+                && c.mandate == "" && c.under == "" && c.new_assignee == "" && c.steps == ""
+                && c.pack == "";
+        }
+        if c.model != ""
+            || c.thought_class != ""
+            || c.thought_author != ""
+            || c.thought_rank != ""
+        {
+            return false;
+        }
         if self.amending(c.operation) {
             if (c.asker != "" && c.asker != "agent")
                 || c.rationale != ""
@@ -533,6 +581,11 @@ locus StructureCommandCodec {
             self.field(b, "asker", c.asker);
         }
         if c.operation == "dna.hat.save" { self.field(b, "model", c.model); }
+        if c.operation == "dna.thought.bind" {
+            self.field(b, "class", c.thought_class);
+            self.field(b, "author", c.thought_author);
+            self.field(b, "rank", c.thought_rank);
+        }
         b.append_str("}"); return std::str::from_bytes(b.snapshot() or raise);
     }
     fn fingerprint(context: GovernanceContext, c: GovernanceCommand) -> String {
@@ -550,6 +603,10 @@ locus StructureCommandCodec {
                 document,
                 if common.string(document, "operation") == "dna.hat.save" {
                     keys + " verdict comment asker model"
+                } else if common.string(document, "operation") == "dna.thought.bind" {
+                    keys + " verdict comment asker class author rank"
+                } else if common.string(document, "operation") == "dna.thought.drop" {
+                    keys + " verdict comment asker"
                 } else if self.amending(common.string(document, "operation")) {
                     keys + " verdict comment asker"
                 } else {
@@ -583,7 +640,10 @@ locus StructureCommandCodec {
             verdict: common.string(document, "verdict"),
             comment: common.string(document, "comment"),
             asker: common.string(document, "asker"),
-            model: common.string(document, "model") };
+            model: common.string(document, "model"),
+            thought_class: common.string(document, "class"),
+            thought_author: common.string(document, "author"),
+            thought_rank: common.string(document, "rank") };
         return if self.valid(context, c) && self.canonical(context, c) == document {
             c
         } else {
@@ -621,6 +681,8 @@ locus StructureCommandCodec {
             return if c.verdict == "approve" { "amendment.applied" } else { "amendment.rejected" };
         }
         if c.operation == "dna.hat.save" { return "hat.override"; }
+        if c.operation == "dna.thought.bind" { return "thought.bound"; }
+        if c.operation == "dna.thought.drop" { return "thought.dropped"; }
         return self.row_kind(c.operation);
     }
     fn proposed_kind(operation: String) -> String {
@@ -660,6 +722,18 @@ locus StructureCommandCodec {
         if c.operation == "dna.amendment.decide" {
             return structure_request_id("d", head, c.target_id + "\n" + c.verdict + "\n" + by);
         }
+        if c.operation == "dna.thought.bind" {
+            return structure_request_id(
+                "t",
+                head,
+                c.target_id + "\n" + c.thought_class + "\n" + c.thought_author + "\n"
+                    + c.thought_rank
+                    + "\n" + c.text + "\n" + c.asker + "\n" + by,
+            );
+        }
+        if c.operation == "dna.thought.drop" {
+            return structure_request_id("u", head, c.target_id + "\n" + c.asker + "\n" + by);
+        }
         if c.operation == "dna.hat.save" {
             return structure_request_id(
                 "s",
@@ -672,7 +746,7 @@ locus StructureCommandCodec {
     // The entity an amendment's row is filed under: the amendment's id, a
     // proposal's own request id and a verdict's the amendment it answers.
     fn entity_of(c: GovernanceCommand, head: String, by: String) -> String {
-        return if c.operation == "dna.amendment.decide" {
+        return if c.operation == "dna.amendment.decide" || c.operation == "dna.thought.drop" {
             c.target_id
         } else if c.operation == "dna.hat.save" {
             "hat:" + by + "@" + c.target_id
@@ -851,6 +925,10 @@ locus StructureCommandCodec {
                 "by agent steps approval deciders why pack"
             } else if c.operation == "dna.hat.save" {
                 "by position prompt model"
+            } else if c.operation == "dna.thought.bind" {
+                "by class author target text rank"
+            } else if c.operation == "dna.thought.drop" {
+                "by thought"
             } else {
                 "verdict by rows mandates why"
             };
@@ -971,7 +1049,7 @@ locus StructureCommandCodec {
     // row's own id).
     fn project(j: dna::Journal, a: GovernanceAdmission) -> GovernanceReceipt {
         let c = a.command; let context = a.context;
-        if c.operation == "dna.hat.save" && !a.unknown {
+        if (c.operation == "dna.hat.save" || self.thinking(c.operation)) && !a.unknown {
             return self.receipt_of(
                 context,
                 c,
@@ -1209,6 +1287,75 @@ fn amendment_admission(
         return AmendmentAdmission {
             state: "saved",
             rows: amendment_row("hat.override", "hat:" + who + "@" + c.target_id, b.result(), true),
+        };
+    }
+    // A thought (dna/core/thoughts.hl), bound directly as a position its
+    // writer holds: a person's own, or the subtree a delegate key works.
+    // The direction of the binding is its class; no review follows.
+    if c.operation == "dna.thought.bind" {
+        if !dna::word_in(c.thought_author, context.principal_positions)
+            && !dna::record_trust_local(location)
+        {
+            return amendment_refused(
+                who + " holds no " + c.thought_author + ", so writes nothing as it",
+            );
+        }
+        if len(dna::graph_body_of(bodies, c.target_id)) == 0
+            || len(dna::graph_body_of(bodies, c.thought_author)) == 0
+        {
+            return amendment_refused("a thought binds positions the chart states");
+        }
+        let why = dna::thought_direction_refusal(
+            bodies,
+            c.thought_class,
+            c.thought_author,
+            c.target_id,
+        );
+        if len(why) > 0 { return amendment_refused(why); }
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("by", who);
+        b.string_field("class", c.thought_class);
+        b.string_field("author", c.thought_author);
+        b.string_field("target", c.target_id);
+        b.string_field("text", c.text);
+        b.int_field("rank", std::str::parse_int(c.thought_rank) or 1);
+        b.end_object();
+        return AmendmentAdmission {
+            state: "saved",
+            rows: amendment_row(
+                "thought.bound",
+                structure.request_id_of(c, head, who),
+                b.result(),
+                true,
+            ),
+        };
+    }
+    // Dropped by the position that wrote it or the one it binds to.
+    if c.operation == "dna.thought.drop" {
+        let bound = dna::thought_bound_body(j, c.target_id);
+        if len(bound) == 0 {
+            return amendment_refused("`" + c.target_id + "` is no thought the record holds");
+        }
+        let author = dna::native_json_string(bound, "author");
+        let target = dna::native_json_string(bound, "target");
+        if !dna::word_in(author, context.principal_positions)
+            && !dna::word_in(target, context.principal_positions)
+            && !dna::record_trust_local(location)
+        {
+            return amendment_refused(
+                "a thought is dropped by the position that wrote it (" + author
+                    + ") or the one it binds to (" + target + ")",
+            );
+        }
+        let b = std::json::Builder { };
+        b.begin_object();
+        b.string_field("by", who);
+        b.string_field("thought", c.target_id);
+        b.end_object();
+        return AmendmentAdmission {
+            state: "saved",
+            rows: amendment_row("thought.dropped", c.target_id, b.result(), true),
         };
     }
     if c.operation == "dna.amendment.decide" {

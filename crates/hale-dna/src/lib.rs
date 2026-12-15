@@ -124,6 +124,7 @@ pub const FILES: &[EmbeddedFile] = core![
     "tape",
     "task_board",
     "teardown",
+    "thoughts",
     "tools",
     "topics",
     "types",

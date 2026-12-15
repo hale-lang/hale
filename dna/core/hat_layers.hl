@@ -10,8 +10,11 @@
 //   3. hat      — the holder's own override for that position (`hat.override`,
 //                 entity `hat:<holder>@<position>`), saved directly by the
 //                 holder (`Commands::save_hat`);
-//   4. task     — the task: what it asks;
-//   5. step     — the definition's brief for the current step.
+//   4. thoughts — the goals set for the position, the concerns the positions
+//                 under it filed and its own initiatives, within their caps
+//                 (`thoughts_prompt`, dna/core/thoughts.hl);
+//   5. task     — the task: what it asks;
+//   6. step     — the definition's brief for the current step.
 //
 // Prompts add up in that order. The last layer that names a model role
 // wins, and the role is a category of the habitat's (`model.category`,
@@ -77,7 +80,7 @@ fn hat_layers(
     let mut prompt = "";
     let mut role = "";
     let mut k = 0;
-    while k < 5 {
+    while k < 6 {
         let layer = if k == 0 {
             "org"
         } else if k == 1 {
@@ -85,6 +88,8 @@ fn hat_layers(
         } else if k == 2 {
             "hat"
         } else if k == 3 {
+            "thoughts"
+        } else if k == 4 {
             "task"
         } else {
             "step"
@@ -95,6 +100,8 @@ fn hat_layers(
             position
         } else if k == 2 {
             if len(holder) > 0 { "hat:" + holder + "@" + position } else { "" }
+        } else if k == 3 {
+            "thoughts:" + position
         } else {
             ""
         };
@@ -105,6 +112,8 @@ fn hat_layers(
         } else if k == 2 {
             native_json_string(hat, "prompt")
         } else if k == 3 {
+            thoughts_prompt(j, position)
+        } else if k == 4 {
             task
         } else {
             brief

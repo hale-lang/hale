@@ -63,6 +63,11 @@ type CommandRequest {
     performer: String = "";
     asker: String = ""; // GH #2274: `agent` when a person's agent asks (the handler sets it)
     model: String = ""; // GH #2274: a hat's model role (`dna.hat.save`)
+    // A thought's class, the position writing it and its rank
+    // (`dna.thought.bind`, dna/core/thoughts.hl)
+    thought_class: String = "";
+    thought_author: String = "";
+    thought_rank: String = "";
     effect_class: String = "";
     capabilities: String = "";
     data_classes: String = "";
@@ -598,6 +603,53 @@ type HatSave {
     prompt: String = "";
     model: String = "";
 }
+// Thoughts (dna/core/thoughts.hl): a goal set by `from` on a position
+// directly under it, a concern `from` files with the position above it, an
+// initiative a position adds for itself, each as a position the caller
+// holds; `rank` 1 (the default) is the first. Past a class's cap the
+// lowest-ranked is displaced.
+type GoalSet {
+    request_id: String = "";
+    record_head: String = "";
+    from: String = "";
+    to: String = "";
+    text: String = "";
+    rank: String = "";
+}
+type ConcernFile {
+    request_id: String = "";
+    record_head: String = "";
+    from: String = "";
+    text: String = "";
+    rank: String = "";
+}
+type InitiativeAdd {
+    request_id: String = "";
+    record_head: String = "";
+    at: String = "";
+    text: String = "";
+    rank: String = "";
+}
+// A thought dropped by the position that wrote it or the one it binds to.
+type ThoughtDrop {
+    request_id: String = "";
+    record_head: String = "";
+    id: String = "";
+}
+type ThoughtsAsk {
+    position: String = "";
+}
+// The thoughts bound to a position, a JSON array a class, each
+// `{id, class, author, target, text, rank, held}`: the held first, then
+// the displaced.
+type Thoughts {
+    ok: Bool = false;
+    why: String = "";
+    position: String = "";
+    goals: String = "[]";
+    concerns: String = "[]";
+    initiatives: String = "[]";
+}
 // The context a step is rendered from: `position`'s hat, worn by `holder`
 // ("" = the caller), on the board task `task_id` ("" = none), whose
 // current step then names the position.
@@ -709,6 +761,9 @@ fn native_of(command: CommandRequest) -> ops::GovernanceCommand {
         performer: command.performer,
         asker: command.asker,
         model: command.model,
+        thought_class: command.thought_class,
+        thought_author: command.thought_author,
+        thought_rank: command.thought_rank,
         effect_class: command.effect_class,
         capabilities: command.capabilities,
         data_classes: command.data_classes,
@@ -1112,6 +1167,109 @@ locus CommandAdmission {
                 asker: asker_of(ctx),
             },
         );
+    }
+    // A thought bound as `author` to `target` (dna/core/thoughts.hl).
+    fn bind_thought(
+        request_id: String,
+        record_head: String,
+        class: String,
+        author: String,
+        target: String,
+        text: String,
+        rank: String,
+        ctx: std::api::Context
+    ) -> CommandReply {
+        return self.submit(
+            ctx,
+            CommandRequest {
+                request_id: request_id,
+                operation: "dna.thought.bind",
+                target_kind: "dna.position",
+                target_id: target,
+                subject_digest: record_head,
+                record_head: record_head,
+                text: std::str::trim(text),
+                thought_class: class,
+                thought_author: author,
+                thought_rank: std::str::trim(rank),
+                asker: asker_of(ctx),
+            },
+        );
+    }
+    fn set_goal(g: GoalSet, ctx: std::api::Context) -> CommandReply {
+        return self.bind_thought(
+            g.request_id,
+            g.record_head,
+            "goal",
+            seat_named(g.from, false),
+            seat_named(g.to, false),
+            g.text,
+            g.rank,
+            ctx,
+        );
+    }
+    fn file_concern(f: ConcernFile, ctx: std::api::Context) -> CommandReply {
+        let from = seat_named(f.from, false);
+        // filed with the position `from` sits under; a top position's own
+        // name is passed instead, and the admission says it has none
+        let j = dna::RecordJournal { repo: self.root, author: "api" };
+        let moved = j.refresh();
+        let parent = dna::chart_parent(
+            dna::record_graph_bodies(j, dna::MemoryReceipts { repo: self.root }),
+            from,
+        );
+        return self.bind_thought(
+            f.request_id,
+            f.record_head,
+            "concern",
+            from,
+            if len(parent) > 0 { parent } else { from },
+            f.text,
+            f.rank,
+            ctx,
+        );
+    }
+    fn add_initiative(i: InitiativeAdd, ctx: std::api::Context) -> CommandReply {
+        let at = seat_named(i.at, false);
+        return self.bind_thought(
+            i.request_id,
+            i.record_head,
+            "initiative",
+            at,
+            at,
+            i.text,
+            i.rank,
+            ctx,
+        );
+    }
+    fn drop_thought(d: ThoughtDrop, ctx: std::api::Context) -> CommandReply {
+        return self.submit(
+            ctx,
+            CommandRequest {
+                request_id: d.request_id,
+                operation: "dna.thought.drop",
+                target_kind: "dna.thought",
+                target_id: d.id,
+                subject_digest: d.record_head,
+                record_head: d.record_head,
+                asker: asker_of(ctx),
+            },
+        );
+    }
+    // The thoughts bound to a position, each class in order. A read.
+    fn thoughts(a: ThoughtsAsk, ctx: std::api::Context) -> Thoughts {
+        if self.personless(ctx) { return Thoughts { why: "forbidden" }; }
+        let position = seat_named(a.position, false);
+        if len(position) == 0 { return Thoughts { why: "which position?" }; }
+        let j = dna::RecordJournal { repo: self.root, author: "api" };
+        let moved = j.refresh();
+        return Thoughts {
+            ok: true,
+            position: position,
+            goals: dna::thoughts_json(j, position, "goal"),
+            concerns: dna::thoughts_json(j, position, "concern"),
+            initiatives: dna::thoughts_json(j, position, "initiative"),
+        };
     }
     fn hat_context(a: HatContextAsk, ctx: std::api::Context) -> HatContext {
         if self.personless(ctx) { return HatContext { why: "forbidden" }; }
@@ -2046,6 +2204,22 @@ locus Commands {
     fn hat_context(a: HatContextAsk, ctx: std::api::Context) -> HatContext {
         return self.admission.hat_context(a, ctx);
     }
+    // Thoughts on the chart (dna/core/thoughts.hl)
+    fn set_goal(g: GoalSet, ctx: std::api::Context) -> CommandReply {
+        return self.admission.set_goal(g, ctx);
+    }
+    fn file_concern(f: ConcernFile, ctx: std::api::Context) -> CommandReply {
+        return self.admission.file_concern(f, ctx);
+    }
+    fn add_initiative(i: InitiativeAdd, ctx: std::api::Context) -> CommandReply {
+        return self.admission.add_initiative(i, ctx);
+    }
+    fn drop_thought(d: ThoughtDrop, ctx: std::api::Context) -> CommandReply {
+        return self.admission.drop_thought(d, ctx);
+    }
+    fn thoughts(a: ThoughtsAsk, ctx: std::api::Context) -> Thoughts {
+        return self.admission.thoughts(a, ctx);
+    }
     fn preview_amendment(d: AmendmentDraft, ctx: std::api::Context) -> AmendmentPreview {
         return self.admission.preview_amendment(d, ctx);
     }
@@ -2209,6 +2383,15 @@ api HeadCommands {
 
     // An organism's forge allocated (habitat_rows.hl). The Board's.
     rpc Commands::allocate_forge requires: [owner];
+    // Thoughts on the chart: goals down, concerns up, a position's own
+    // initiatives, each written as a position the caller holds (the
+    // admission checks it and the direction); the thoughts are a read, and
+    // a hat's `thoughts` layer.
+    rpc Commands::set_goal requires: [position];
+    rpc Commands::file_concern requires: [position];
+    rpc Commands::add_initiative requires: [position];
+    rpc Commands::drop_thought requires: [position];
+    rpc Commands::thoughts;
 }
 
 // A seat as a structure command names it: `position:<name>` from a name
