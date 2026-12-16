@@ -1172,7 +1172,7 @@ locus CommandAdmission {
     fn bind_thought(
         request_id: String,
         record_head: String,
-        class: String,
+        class: dna::ThoughtClass,
         author: String,
         target: String,
         text: String,
@@ -1189,7 +1189,7 @@ locus CommandAdmission {
                 subject_digest: record_head,
                 record_head: record_head,
                 text: std::str::trim(text),
-                thought_class: class,
+                thought_class: dna::ThoughtClass::name(class),
                 thought_author: author,
                 thought_rank: std::str::trim(rank),
                 asker: asker_of(ctx),
@@ -1200,7 +1200,7 @@ locus CommandAdmission {
         return self.bind_thought(
             g.request_id,
             g.record_head,
-            "goal",
+            dna::ThoughtClass::Goal,
             seat_named(g.from, false),
             seat_named(g.to, false),
             g.text,
@@ -1221,7 +1221,7 @@ locus CommandAdmission {
         return self.bind_thought(
             f.request_id,
             f.record_head,
-            "concern",
+            dna::ThoughtClass::Concern,
             from,
             if len(parent) > 0 { parent } else { from },
             f.text,
@@ -1234,7 +1234,7 @@ locus CommandAdmission {
         return self.bind_thought(
             i.request_id,
             i.record_head,
-            "initiative",
+            dna::ThoughtClass::Initiative,
             at,
             at,
             i.text,
@@ -1266,9 +1266,9 @@ locus CommandAdmission {
         return Thoughts {
             ok: true,
             position: position,
-            goals: dna::thoughts_json(j, position, "goal"),
-            concerns: dna::thoughts_json(j, position, "concern"),
-            initiatives: dna::thoughts_json(j, position, "initiative"),
+            goals: dna::thoughts_json(j, position, dna::ThoughtClass::Goal),
+            concerns: dna::thoughts_json(j, position, dna::ThoughtClass::Concern),
+            initiatives: dna::thoughts_json(j, position, dna::ThoughtClass::Initiative),
         };
     }
     fn hat_context(a: HatContextAsk, ctx: std::api::Context) -> HatContext {

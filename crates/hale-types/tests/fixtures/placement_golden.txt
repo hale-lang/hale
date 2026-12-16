@@ -9952,6 +9952,7 @@ row	~.s	__lib____main__SessionSigner	main	inherited
 == dna/api/practice_review/tests/adapter_test.hl
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 -- dynamic	sites in api/practice_review/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	NativeStub	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__api__practice_review___provider__PracticeReviewCommands	on main
@@ -9969,7 +9970,6 @@ dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unkn
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/project_service/tests/head_api_s3_test.hl
-dynamic	__lib_dna__core___memory_record__MemoryRecord	on main	in dna/api/project_service/tests
 -- S3HeadCases@main1	S3HeadCases
 row	~	S3HeadCases	main	default
 row	~.f	__lib_dna__api__project_service__tests__fixture___main__HeadFixture	main	inherited
@@ -9984,6 +9984,9 @@ row	~.f.journal.store.conn.rx_buf	__StdBytesBytesBuilder	main	inherited
 row	~.f.journal.store.rows	__lib_dna__core___journal__EventRows	main	inherited
 row	~.f.journal.store.sigs	__lib_dna__core___journal__Authors	main	inherited
 row	~.f.json	__lib_dna__api__project_service__tests__fixture___main__Json	main	inherited
+-- dynamic	sites in dna/api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 shared	dynamic	sites in dna/api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in dna/core #dade456d
 shared	dynamic	sites in dna/core/pond/pq #39e83e0a
@@ -10006,6 +10009,7 @@ row	~.f.journal.store.sigs	__lib_dna__core___journal__Authors	main	inherited
 row	~.f.json	__lib_dna__api__project_service__tests__fixture___main__Json	main	inherited
 shared	dynamic	sites in dna/api/project_service #6a032362
 -- dynamic	sites in dna/api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__api__project_service___journal__HeadJournal	on main
 dynamic	__lib_dna__operations___governance_policy__AuthorityPolicyCodec	on main
 dynamic	__lib_dna__operations___task_policy__TaskAuthorityPolicyCodec	on main
@@ -10023,6 +10027,7 @@ dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unkn
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_assets_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in core #dade456d
@@ -10031,6 +10036,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_drain_test.hl
 row	__StdIoTcpStream@main2	__StdIoTcpStream	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in core #dade456d
@@ -10039,6 +10045,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_face_test.hl
 row	__StdIoTcpStream@main2	__StdIoTcpStream	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in core #dade456d
@@ -10047,6 +10054,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_index_oidc_test.hl
 row	__StdProcessChild@main1	__StdProcessChild	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main2	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in core #dade456d
@@ -10056,6 +10064,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/api/project_service/tests/head_index_test.hl
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 -- dynamic	sites in api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -10066,6 +10075,7 @@ shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_organizations_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main2	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main3	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
@@ -10076,6 +10086,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_pid_test.hl
 row	__StdProcessChild@main2	__StdProcessChild	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in core #dade456d
@@ -10105,6 +10116,7 @@ row	~.client.stash_meta.subj_lens	__lib_dna__core__pond__realtime__nats___log__N
 row	~.client.stash_sids	__lib_dna__core__pond__realtime__nats___log__NatsInts	main	inherited
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 -- dynamic	sites in api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	EventStream	on main
 dynamic	__StdIoTcpStream	on main|unknown (no caller)
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
@@ -10115,6 +10127,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_service_test.hl
 row	__StdProcessChild@main1	__StdProcessChild	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main2	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	__lib_dna__core___memory_record__MemoryReceipts@main3	__lib_dna__core___memory_record__MemoryReceipts #deee0984
 shared	__lib_dna__core___memory_record__MemoryRecord@main4	__lib_dna__core___memory_record__MemoryRecord #c4e304a1
@@ -10125,8 +10138,10 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_tls_test.hl
 row	TlsStream@main2	TlsStream	main	default
-dynamic	__StdIoTcpStream	on main|unknown (no caller)	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
+-- dynamic	sites in api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__StdIoTcpStream	on main|unknown (no caller)
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in core #dade456d
 shared	dynamic	sites in core/pond/pq #39e83e0a
@@ -10140,6 +10155,7 @@ dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main|unknown (no caller)
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no caller)|unknown (no instance)
 -- dynamic	sites in dna/api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	ProbeOutcomes	on main
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api__project_service___journal__HeadJournal	on main
@@ -10152,6 +10168,7 @@ row	S3Cases@main1	S3Cases	main	default
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)	in dna/core
 shared	dynamic	sites in dna/api/project_service #6a032362
 -- dynamic	sites in dna/api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	S3Outcomes	on main
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api__project_service___journal__HeadJournal	on main
@@ -10166,6 +10183,7 @@ shared	__lib_dna__core___memory_record__MemoryRecord@main1	__lib_dna__core___mem
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main|unknown (no caller)|unknown (no instance)
 -- dynamic	sites in dna/api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__api__project_service___registry__Registry	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -10179,6 +10197,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/api/project_service/tests/operator_face_test.hl
 row	__StdProcessChild@main1	__StdProcessChild	main	default
 row	__StdProcessChild@main3	__StdProcessChild	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main2	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in core #dade456d
@@ -10187,12 +10206,15 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/two_heads_cookies_test.hl
 row	__StdProcessChild@main1	__StdProcessChild	main	default
-dynamic	__lib_dna__api__project_service__tests__fixture___main__HeadFixture	on main	in api/project_service/tests
+-- dynamic	sites in api/project_service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__api__project_service__tests__fixture___main__HeadFixture	on main
 shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/tests/allocation_links_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/tests
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 
 == dna/api/tests/attempt_recovery_api_test.hl
@@ -10256,6 +10278,7 @@ dynamic	__lib_dna__operations___queries__Queries	on main
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
 dynamic	__lib_dna__operations___usage__Usage	on main
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api___commands__CommandAdmission	on main
 dynamic	__lib_dna__api___main__Api	on main
@@ -10297,6 +10320,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 row	BindingReviewReadCases@main1	BindingReviewReadCases	main	default
 shared	dynamic	sites in api #4f747f62
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	BindingReadAuthority	on main
 dynamic	BindingReviewAuthority	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -10495,6 +10519,7 @@ dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no instance)
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
 dynamic	__lib_dna__operations___usage__Usage	on main|unknown (no instance)
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__api___commands__CommandAdmission	on main
 dynamic	__lib_dna__api___main__Wire	on main
@@ -10527,6 +10552,7 @@ row	~.json	__lib_dna__api__tests__fixture___main__Json	main	inherited
 shared	__lib_dna__api__tests__fixture___main__Fixture@main1	__lib_dna__api__tests__fixture___main__Fixture #374624e7
 shared	dynamic	sites in api #4f747f62
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__lib_dna__api___main__Api	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -10574,6 +10600,7 @@ row	~.catalog.workflows	__lib_dna__core___workflow_definition__WorkflowDefRows	m
 shared	__lib_dna__api__tests__fixture___main__Fixture@main1	__lib_dna__api__tests__fixture___main__Fixture #374624e7
 shared	dynamic	sites in api #4f747f62
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__api___definition_drafts__DefinitionDraftWire	on main
 dynamic	__lib_dna__api___main__Api	on main
@@ -10589,7 +10616,6 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/tests/definitions_api_test.hl
 hole	CatalogCases@main2.f	reuse `f`
-dynamic	__lib_dna__api___main__Api	on main	in api/tests
 -- CatalogCases@main2	CatalogCases
 row	~	CatalogCases	main	default
 row	~.f	__lib_dna__api__tests__fixture___main__Fixture	main	inherited	built by __lib_dna__api__tests__fixture___main__Fixture@main1
@@ -10615,6 +10641,9 @@ row	~.host.catalog.workflows	__lib_dna__core___workflow_definition__WorkflowDefR
 row	~.json	__lib_dna__api__tests__fixture___main__Json	main	inherited
 shared	__lib_dna__api__tests__fixture___main__Fixture@main1	__lib_dna__api__tests__fixture___main__Fixture #374624e7
 shared	dynamic	sites in api #4f747f62
+-- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
+dynamic	__lib_dna__api___main__Api	on main
 shared	dynamic	sites in api/tests/fixture #a0b32d68
 shared	dynamic	sites in core #72e88736
 shared	dynamic	sites in core/pond/pq #39e83e0a
@@ -10625,6 +10654,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 row	EdgeReviewReadCases@main1	EdgeReviewReadCases	main	default
 shared	dynamic	sites in api #4f747f62
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	EdgeReadAuthority	on main
 dynamic	EdgeReviewAuthority	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -10652,8 +10682,10 @@ shared	dynamic	sites in operations #d12bce30
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/tests/habitat_apply_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/tests
 
 == dna/api/tests/habitat_observer_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/tests
 -- __lib_dna__api___habitat_rows__Observer@main1	__lib_dna__api___habitat_rows__Observer
 row	~	__lib_dna__api___habitat_rows__Observer	main	default
 row	~.readings	__lib_dna__api___habitat_rows__ObservedReadings	main	inherited
@@ -10743,6 +10775,7 @@ dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no caller)
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main|unknown (no caller)
 dynamic	__lib_dna__operations___usage__Usage	on main
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api___http__Http	on main
@@ -11054,6 +11087,7 @@ row	~.wire	__lib_dna__api___commands__CommandWire	main	inherited
 shared	__lib_dna__api__tests__fixture___main__Fixture@main1	__lib_dna__api__tests__fixture___main__Fixture #374624e7
 shared	dynamic	sites in api #5fa89c90
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__api___knowledge_commands__KnowledgeAdmission	on main
 dynamic	__lib_dna__core___knowledge_binding__KnowledgeBindingCodec	on main
@@ -11075,6 +11109,7 @@ dynamic	__lib_dna__operations___knowledge_admission__KnowledgeCommands	on main|u
 dynamic	__lib_dna__operations___knowledge_policy__FixedKnowledgeAuthority	on main
 dynamic	__lib_dna__operations___knowledge_policy__KnowledgePolicyCodec	on main
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__lib_dna__api___knowledge_commands__KnowledgeAdmission	on main
 dynamic	__lib_dna__api___knowledge_memory__LocalKnowledgeCommands	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
@@ -11109,7 +11144,6 @@ shared	dynamic	sites in operations #1112357f
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/api/tests/knowledge_memory_refused_test.hl
-dynamic	__lib_dna__api___knowledge_memory__LocalKnowledge	on main	in api/tests
 -- dynamic	sites in api
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -11121,6 +11155,9 @@ dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no calle
 dynamic	__lib_dna__core___memory_store__GraphRules	on main
 dynamic	__lib_dna__operations___memory_tail__KnowledgeVisibility	on main
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no caller)|unknown (no instance)
+-- dynamic	sites in api/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__api___knowledge_memory__LocalKnowledge	on main
 shared	dynamic	sites in core #de2fb49b
 -- dynamic	sites in operations
 dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)
@@ -11262,6 +11299,7 @@ row	~.wire	__lib_dna__api___commands__CommandWire	main	inherited
 shared	__lib_dna__core___memory_record__MemoryRecord@main1	__lib_dna__core___memory_record__MemoryRecord #c4e304a1
 shared	dynamic	sites in api #5fa89c90
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main
 dynamic	__lib_dna__operations___organization_command__OrganizationCommandCodec	on main
@@ -11273,6 +11311,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/api/tests/organization_receipt_api_test.hl
 row	SourceReceiptCases@main1	SourceReceiptCases	main	default
 -- dynamic	sites in api/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	SourceService	on main
 dynamic	__lib_dna__api__practice_review___provider__PracticeReviewCommands	on main
 
@@ -11280,6 +11319,7 @@ dynamic	__lib_dna__api__practice_review___provider__PracticeReviewCommands	on ma
 row	SnapshotCases@main1	SnapshotCases	main	default
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 -- dynamic	sites in api/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__organization_source___organization_dependencies__OrganizationInspection	on main
 dynamic	__lib_dna__organization_source___organization_source__OrganizationSource	on main
 -- dynamic	sites in organization_source
@@ -11289,6 +11329,7 @@ dynamic	__lib_dna__core___memory_record__MemoryRecord	on main|unknown (no instan
 dynamic	__lib_dna__organization_source___organization_dependencies__OrganizationInspection	on main|unknown (no instance)
 
 == dna/api/tests/plain_tasks_api_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/tests
 
 == dna/api/tests/read_api_test.hl
 root	App
@@ -11296,6 +11337,7 @@ domain	pool:io
 row	App@literal1	App	main	default
 shared	App@literal1.server	__StdHttpServer #e3960846
 -- dynamic	sites in api/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Cases	on main
 dynamic	__StdBytesBytesBuilder	on pool:io|unknown (no instance)
 dynamic	__StdHttpResponder	on pool:io
@@ -11327,6 +11369,7 @@ dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no calle
 dynamic	__lib_dna__operations___definition_drafts__DefinitionDraftCodec	on main
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no caller)|unknown (no instance)
 -- dynamic	sites in api/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api___knowledge_commands__KnowledgeAdmission	on main
@@ -11361,6 +11404,7 @@ dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no instance)
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
 dynamic	__lib_dna__operations___usage__Usage	on main|unknown (no instance)
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api___commands__CommandAdmission	on main
 dynamic	__lib_dna__api__practice_review___provider__PracticeReviewCommands	on main
@@ -11397,6 +11441,7 @@ row	TaskQueryCases@main1	TaskQueryCases	main	default
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 -- dynamic	sites in api/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__api___http__Http	on main
 shared	dynamic	sites in the stdlib #919aadb4
@@ -11405,6 +11450,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 row	TaskApiCases@main1	TaskApiCases	main	default
 shared	dynamic	sites in api #4f747f62
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__lib_dna__api___commands__CommandWire	on main
 dynamic	__lib_dna__api___main__Api	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
@@ -11492,6 +11538,7 @@ row	LedgerTaskReads@main2	LedgerTaskReads	main	default
 shared	__lib_dna__core___memory_record__MemoryRecord@main1	__lib_dna__core___memory_record__MemoryRecord #c4e304a1
 shared	dynamic	sites in api #4f747f62
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__lib_dna__api___commands__CommandWire	on main
 dynamic	__lib_dna__api___main__Api	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
@@ -11540,6 +11587,7 @@ row	~.json	__lib_dna__api__tests__fixture___main__Json	main	inherited
 shared	__lib_dna__api__tests__fixture___main__Fixture@main1	__lib_dna__api__tests__fixture___main__Fixture #374624e7
 shared	dynamic	sites in api #4f747f62
 -- dynamic	sites in api/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__api___main__Api	on main
 dynamic	__lib_dna__core___workflow_definition__WorkflowCatalog	on main
@@ -11563,6 +11611,7 @@ dynamic	__lib_dna__face__examples__intake_x2dcontrol___store__Store	on main
 dynamic	__lib_dna__face__examples__intake_x2dcontrol__sqlite___db__Db	on main
 dynamic	__lib_iris__process_identity___main__Identity	on main
 -- dynamic	sites in dna/face/examples/intake-control/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__face__examples__intake_x2dcontrol___provider__IntakeApp	on main
 dynamic	__lib_dna__face__examples__intake_x2dcontrol___provider__IntakeProvider	on main
 dynamic	__lib_dna__face__examples__intake_x2dcontrol___store__Rules	on main
@@ -11589,6 +11638,7 @@ dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__face__service___wire__ApplicationWire	on main|unknown (no caller)
 dynamic	__lib_dna__operations__organization_json__organization_json__OrganizationJson	on main
 -- dynamic	sites in face/service/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__api__web__web__WebAssets	on main
 dynamic	__lib_dna__face__service___main__ApplicationApi	on main
 dynamic	__lib_dna__face__service___wire__ApplicationWire	on main
@@ -11610,6 +11660,7 @@ dynamic	__lib_dna__operations___definitions__DefinitionCodec	on main|unknown (no
 dynamic	__lib_dna__operations___definitions__Definitions	on main
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	DraftHost	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main
@@ -11624,6 +11675,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 shared	dynamic	sites in core #c9841375
 shared	dynamic	sites in operations #547a6538
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	CapturedProvider	on main
 dynamic	__lib_dna__core___workflow_definition__WorkflowCatalog	on main
 dynamic	__lib_dna__operations___definitions__DeclaredWorkflowCatalog	on main
@@ -11634,6 +11686,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 shared	dynamic	sites in core #035b5660
 shared	dynamic	sites in operations #1f34dd69
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	Authority	on main
 dynamic	FaultRecord	on main
 dynamic	MovingRecord	on main
@@ -11652,6 +11705,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 shared	dynamic	sites in operations #547a6538
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main
 shared	dynamic	sites in the stdlib #919aadb4
@@ -11660,6 +11714,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 shared	dynamic	sites in core #035b5660
 shared	dynamic	sites in operations #1f34dd69
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	NodeReviewAuthority	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main
@@ -11676,6 +11731,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 shared	dynamic	sites in core #035b5660
 shared	dynamic	sites in operations #1f34dd69
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__operations___governance_admission__GovernanceCommands	on main
@@ -11767,6 +11823,7 @@ dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main
 dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on main
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	AdmittedEdgeCapture	on main
 dynamic	AdmittedEdgesVisible	on main
 dynamic	EdgeAuthority	on main
@@ -11797,6 +11854,7 @@ row	BindingAdmissionCases@main1	BindingAdmissionCases	main	default
 shared	dynamic	sites in core #3249aef0
 shared	dynamic	sites in operations #1112357f
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	BindingAuthority	on main
 dynamic	BindingFaultRecord	on main
 dynamic	__lib_dna__core___assembly__Board	on main
@@ -11822,6 +11880,7 @@ row	NodeAdmissionCases@main1	NodeAdmissionCases	main	default
 shared	dynamic	sites in core #3249aef0
 shared	dynamic	sites in operations #1112357f
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	NodeAuthority	on main
 dynamic	NodeFaultRecord	on main
 dynamic	__lib_dna__core___assembly__Board	on main
@@ -11846,6 +11905,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 shared	dynamic	sites in core #035b5660
 shared	dynamic	sites in operations #1f34dd69
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	Authority	on main
 dynamic	FaultRecord	on main
 dynamic	SourceInputs	on main
@@ -11869,6 +11929,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 shared	dynamic	sites in core #3249aef0
 shared	dynamic	sites in operations #2309f9ea
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	ApplicationJournal	on main
 dynamic	Authority	on main
 dynamic	UnknownRecord	on main
@@ -11909,6 +11970,7 @@ dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core___ownership__Ownership	on main
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__operations___organization__Organization	on main
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main
@@ -11942,6 +12004,7 @@ dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no instance)
 dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main|unknown (no instance)
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main|unknown (no instance)
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main
 dynamic	__lib_dna__operations___person_retirement__PersonRetirement	on main
@@ -11955,6 +12018,7 @@ row	PracticeProvenanceCases@main1	PracticeProvenanceCases	main	default
 shared	dynamic	sites in core #16c5a117
 shared	dynamic	sites in operations #b573ddbf
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	PracticeReceiptFixture	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main
@@ -11971,6 +12035,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 shared	dynamic	sites in core #89d256fa
 shared	dynamic	sites in operations #b573ddbf
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -12005,6 +12070,7 @@ dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unkn
 dynamic	__lib_dna__operations___queries__Queries	on main|unknown (no instance)
 dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main|unknown (no instance)
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on main
 dynamic	__lib_dna__operations___queries__Queries	on main
@@ -12026,6 +12092,7 @@ dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on ma
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
 dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main|unknown (no instance)
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
@@ -12100,6 +12167,7 @@ dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main
 dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on main
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -12138,6 +12206,7 @@ dynamic	__lib_dna__operations___organization_command__OrganizationCommandCodec	o
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
 dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main|unknown (no instance)
 -- dynamic	sites in operations/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__operations___queries__Queries	on main
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
@@ -12146,6 +12215,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/acceptance_binding_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.lead	__lib_dna__core___org__Leader #bed2358d
 shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
@@ -12154,12 +12224,14 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/acceptance_homelab_test.hl
 row	__lib_dna__core___forgejo__ForgejoForge@main1	__lib_dna__core___forgejo__ForgejoForge	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	dynamic	sites in core #0d54b23c
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/amendment_rules_test.hl
 row	__lib_dna__core___journal__FileReceipts@main2	__lib_dna__core___journal__FileReceipts	main	default
 row	__lib_dna__core___roles__HoldsReader@main3	__lib_dna__core___roles__HoldsReader	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 -- dynamic	sites in core
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -12187,7 +12259,7 @@ row	~.relay	__StdIoTcpRelay	pool:io	inherited
 shared	App@literal1.wrong_scheme	__lib_dna__core___models__AnthropicMessages #d1670536
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #08d84dd7
+shared	dynamic	sites in tests #636dd333
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/apply_test.hl
@@ -12201,7 +12273,7 @@ shared	App@literal1.imp	__lib_dna__core___assembly__Dna #e869ff42
 shared	App@literal1.imp3	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #e941acdc
+shared	dynamic	sites in tests #9a1b0d65
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/assembly_test.hl
@@ -12382,6 +12454,7 @@ row	~.work.software_reconciler	__lib_dna__core___performers__NoEvidence	main	inh
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	BriefReceipts	on main
 dynamic	ReadCountingJournal	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -12476,6 +12549,7 @@ dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main
 dynamic	__lib_dna__operations___task_create_command__TaskCreateCommandCodec	on main
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on main
 -- dynamic	sites in dna/tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
@@ -12501,7 +12575,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #ee955449
-shared	dynamic	sites in tests #9fd35e77
+shared	dynamic	sites in tests #d1532339
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/binding_store_test.hl
@@ -12509,6 +12583,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #3932612c
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	BindingStoreCases	on main
 dynamic	__lib_dna__core___memory_store__Pq	on main
 
@@ -12517,6 +12592,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #de2fb49b
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLeases	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -12526,24 +12602,28 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/body_lease_blocked_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/body_lease_start_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/body_provision_script_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/body_scan_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/books_slice_test.hl
 root	App
 row	App@literal1	App	main	default
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main	in tests
 shared	dynamic	sites in core #de2fb49b
+shared	dynamic	sites in tests #8a2df2f7
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/budget_test.hl
@@ -12553,20 +12633,24 @@ row	App@literal1.again	__lib_dna__core___budget__Budget	main	default
 row	App@literal1.daily	__lib_dna__core___budget__Budget	main	default
 row	App@literal1.gate	__lib_dna__core___budget__Budget	main	default
 row	App@literal1.unmetered	__lib_dna__core___budget__Budget	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.core	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/build_fingerprint_location_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in dna/tests
 
 == dna/tests/build_seed_out_of_tree_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in dna/tests
 
 == dna/tests/claims_test.hl
 root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #ee955449
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_ledger__PqLeaseStore	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -12578,6 +12662,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 root	App
 row	App@literal1	App	main	default
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___forge__MemForge	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core__legs___codebase__CodebaseWork	on main
@@ -12590,6 +12675,7 @@ row	App@literal1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 shared	dynamic	sites in core/legs #79d3262d
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___forge__MemForge	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___models__FakeModel	on main
@@ -12607,6 +12693,7 @@ row	App@main1	App	main	default
 shared	dynamic	sites in dna/core #0c2ac8d7
 shared	dynamic	sites in dna/host #72574b2a
 -- dynamic	sites in dna/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__Memory	on main
@@ -12616,12 +12703,15 @@ dynamic	__lib_dna__host___host__NodeRelay	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/compose_facets_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/compose_projects_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/concern_identity_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.dna	__lib_dna__core___assembly__Dna #8050419d
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
@@ -12635,6 +12725,7 @@ shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___assembly__NoDeployment	on main
 dynamic	__lib_dna__core___journal__FileReceipts	on main
@@ -12645,6 +12736,7 @@ dynamic	__lib_dna__core___verification__HaleVerification	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/declared_secrets_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in dna/tests
 
 == dna/tests/deployment_test.hl
 root	App
@@ -12653,6 +12745,7 @@ shared	App@literal1.dna	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Board	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___assembly__OrgPolicy	on main
@@ -12715,6 +12808,7 @@ dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unkno
 shared	dynamic	sites in dna/core/pond/pq #39e83e0a
 shared	dynamic	sites in dna/host #72574b2a
 -- dynamic	sites in dna/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__StdProcessChild	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -12739,6 +12833,7 @@ dynamic	__lib_dna__operations___graph__GraphEdge	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/draft_plan_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/edge_projection_test.hl
 root	App
@@ -12746,6 +12841,7 @@ row	App@literal1	App	main	default
 shared	dynamic	sites in core #f3e3be80
 shared	dynamic	sites in operations #11da8ca7
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	EdgeCapture	on main
 dynamic	EdgeProjectionCases	on main
 dynamic	NoEdgeReceipts	on main
@@ -12764,6 +12860,7 @@ row	App@literal1	App	main	default
 shared	dynamic	sites in core #f3e3be80
 shared	dynamic	sites in operations #11da8ca7
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	EdgeCapture	on main
 dynamic	NoEdgeReceipts	on main
 dynamic	UnlinkCases	on main
@@ -12785,7 +12882,7 @@ shared	App@literal1.broken_editor	__lib_dna__core___editing__SourceEditor #e7b12
 shared	App@literal1.init_editor	__lib_dna__core___editing__SourceEditor #e7b12125
 shared	App@literal1.repo_editor	__lib_dna__core___editing__SourceEditor #e7b12125
 shared	dynamic	sites in core #88cb657d
-shared	dynamic	sites in tests #6429d5ee
+shared	dynamic	sites in tests #043f1377
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/editing_test.hl
@@ -12797,7 +12894,7 @@ shared	App@literal1.editor	__lib_dna__core___editing__SourceEditor #e7b12125
 shared	App@literal1.multi	__lib_dna__core___editing__SourceEditor #e7b12125
 shared	App@literal1.retrier	__lib_dna__core___editing__SourceEditor #e7b12125
 shared	dynamic	sites in core #88cb657d
-shared	dynamic	sites in tests #6429d5ee
+shared	dynamic	sites in tests #043f1377
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/effect_outcomes_test.hl
@@ -12808,12 +12905,13 @@ shared	App@literal1.j2	__lib_dna__core___routing__RoutedJournal #d907b0f2
 shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #6015f44a
+shared	dynamic	sites in tests #3f8210c7
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/embedded_provenance_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/exchange_store_test.hl
 root	App
@@ -12832,6 +12930,7 @@ row	App@literal1.small	FakeJetStream	pinned:App@literal1.small	entry	off owner
 dynamic	__StdBytesBytesBuilder	on main
 dynamic	__StdJsonBuilder	on main|unknown (no caller)
 -- dynamic	sites in dna/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdIoTcpStream	on pinned:App@literal1.full|pinned:App@literal1.grows|pinned:App@literal1.kept|pinned:App@literal1.roomy|pinned:App@literal1.small|unknown (no caller)
 dynamic	__lib_dna__core__pond__realtime__nats___client__NatsClient	on main
 shared	dynamic	sites in the stdlib #919aadb4
@@ -12843,6 +12942,7 @@ shared	App@literal1.dna	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___assembly__PostReviewRefactors	on main
 dynamic	__lib_dna__core___editing__SourceEditor	on main
@@ -12861,10 +12961,13 @@ dynamic	__lib_dna__core___workspace__MutationGateway	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/face_grafana_on_demand_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/faces_named_page_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/faces_named_start_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	__lib_dna__core___memory_record__MemoryRecord@main1	__lib_dna__core___memory_record__MemoryRecord #c4e304a1
 shared	dynamic	sites in core #dade456d
 shared	dynamic	sites in core/pond/pq #39e83e0a
@@ -12872,15 +12975,18 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/faces_named_test.hl
 row	__lib_dna__operations___graph_ingest__GraphIngest@main1	__lib_dna__operations___graph_ingest__GraphIngest	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	dynamic	sites in operations #c3c90210
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/first_run_test.hl
 row	Clock@main1	Clock	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/fleet_topology_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/forge_forgejo_test.hl
 template	__lib_dna__core__legs___hands__Hands@main6	unbounded (built in a loop)
@@ -12889,7 +12995,6 @@ row	__StdSecretCredential@main2	__StdSecretCredential	main	default
 row	__StdSecretCredential@main4	__StdSecretCredential	main	default
 row	__lib_dna__core___forgejo__ForgejoApi@main5	__lib_dna__core___forgejo__ForgejoApi	main	default
 row	__lib_dna__core___forgejo__ForgejoForge@main3	__lib_dna__core___forgejo__ForgejoForge	main	default
-dynamic	__lib_dna__core___workflow_definition__WorkflowCatalog	on main	in tests
 shared	__lib_dna__core___memory_record__MemoryReceipts@main8	__lib_dna__core___memory_record__MemoryReceipts #deee0984
 shared	__lib_dna__core___routing__RoutedJournal@main7	__lib_dna__core___routing__RoutedJournal #8fc95e4d
 -- __lib_dna__core__legs___hands__Hands@main6	__lib_dna__core__legs___hands__Hands
@@ -12916,6 +13021,7 @@ dynamic	__lib_dna__core__legs___client__Head	on main|unknown (no instance)
 dynamic	__lib_dna__core__legs___hands__ForgeBridge	on main
 dynamic	__lib_dna__core__legs___hands__GhForge	on main
 shared	dynamic	sites in core/pond/pq #39e83e0a
+shared	dynamic	sites in tests #daea3533
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/forge_gates_test.hl
@@ -12925,6 +13031,7 @@ row	App@literal1	App	main	default
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 -- dynamic	sites in dna/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__Memory	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -12936,14 +13043,16 @@ shared	dynamic	sites in the stdlib #919aadb4
 root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #de2fb49b
-shared	dynamic	sites in tests #4bfcca70
+shared	dynamic	sites in tests #470ca71f
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/go_units_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/grant_layering_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.born_rich	__lib_dna__core___assembly__Dna #e869ff42
 shared	App@literal1.born_wide	__lib_dna__core___assembly__Dna #e869ff42
 shared	App@literal1.dna	__lib_dna__core___assembly__Dna #e869ff42
@@ -12969,6 +13078,7 @@ shared	App@literal1.restarted	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	RacingJournal	on main
 dynamic	RefusingJournal	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -12982,6 +13092,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 row	App@main1	App	main	default
 shared	dynamic	sites in core #de2fb49b
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -12989,8 +13100,10 @@ dynamic	__lib_dna__core___routing__RoutedJournal	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/graph_holes_edges_test.hl
-dynamic	__lib_dna__operations___graph_ingest__GraphIngest	on main	in tests
 shared	dynamic	sites in operations #c3c90210
+-- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__operations___graph_ingest__GraphIngest	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/graph_holes_test.hl
@@ -12998,6 +13111,7 @@ row	App@main1	App	main	default
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in operations #c3c90210
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -13007,11 +13121,14 @@ shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/graph_ingest_refusals_test.hl
 row	App@main1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/graph_ingest_runs_shape_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/graph_ingest_test.hl
 row	App@main1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/graph_model_test.hl
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
@@ -13022,6 +13139,7 @@ row	~.j.rows	__lib_dna__core___journal__EventRows	main	inherited
 row	~.receipts	__lib_dna__core___journal__FileReceipts	main	inherited
 shared	dynamic	sites in core #3932612c
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	BrokenJournal	on main
 dynamic	KnownAuthors	on main
 dynamic	__StdJsonBuilder	on main
@@ -13034,6 +13152,7 @@ row	App@main1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
 shared	dynamic	sites in core #80e8a661
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
@@ -13047,6 +13166,7 @@ row	App@main1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
 shared	dynamic	sites in core #80e8a661
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -13055,37 +13175,47 @@ dynamic	__lib_dna__operations___graph__GraphEdge	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/habitat_compose_block_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_face_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_forget_test.hl
 row	__lib_dna__core___ssh_provider__SshProvider@main1	__lib_dna__core___ssh_provider__SshProvider	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	__lib_dna__core___memory_record__RecordJournal@main2	__lib_dna__core___memory_record__RecordJournal #8053e680
 shared	dynamic	sites in core #8193a75b
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/habitat_graft_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_hale_organism_test.hl
 row	__lib_dna__core___forgejo__ForgejoForge@main1	__lib_dna__core___forgejo__ForgejoForge	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	dynamic	sites in core #0d54b23c
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/habitat_hosts_test.hl
 row	__lib_dna__core___ssh_provider__SshProvider@main1	__lib_dna__core___ssh_provider__SshProvider	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	__lib_dna__core___memory_record__RecordJournal@main2	__lib_dna__core___memory_record__RecordJournal #8053e680
 shared	dynamic	sites in core #8193a75b
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/habitat_named_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_operator_face_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_operator_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_organism_face_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_pairing_test.hl
 root	App
@@ -13097,6 +13227,7 @@ shared	App@literal1.server	__StdHttpServer #e3960846
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in oidc #d7cadd78
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on pool:io|unknown (no instance)
 dynamic	__StdHttpResponder	on pool:io
 dynamic	__StdIoTcpConnFlow	on pool:io
@@ -13112,19 +13243,24 @@ dynamic	__lib_dna__operations___graph__GraphEdge	on main
 shared	dynamic	sites in the stdlib #a037c975
 
 == dna/tests/habitat_placement_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_pointer_ca_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_recovery_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_saplings_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_tls_test.hl
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
-shared	dynamic	sites in tests #d1b19ae1
+shared	dynamic	sites in tests #2d9cf02a
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/habitat_up_host_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/habitat_up_test.hl
 row	__StdSecretCredential@main1	__StdSecretCredential	main	default
@@ -13133,12 +13269,13 @@ shared	__lib_dna__core__pond__realtime__nats___client__NatsClient@main3	__lib_dn
 shared	__lib_dna__core__pond__realtime__nats___client__NatsClient@main4	__lib_dna__core__pond__realtime__nats___client__NatsClient #9d66cf8c
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
-shared	dynamic	sites in tests #4bfcca70
+shared	dynamic	sites in tests #470ca71f
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/handed_task_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.lead	__lib_dna__core___org__Leader #bed2358d
 shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
@@ -13158,6 +13295,7 @@ dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unkno
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___exchange__ExchangeKey	on main
 dynamic	__lib_dna__core___exchange__MemExchange	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
@@ -13173,6 +13311,7 @@ row	App@literal1	App	main	default
 dynamic	__StdSecretCredential	on main|unknown (no instance)	in core/legs
 dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)	in the stdlib
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core__legs___hands__ScratchGit	on main
 
@@ -13191,6 +13330,7 @@ shared	App@literal1.unmasked	__lib_dna__core___models__HarnessModel #fcab12e9
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___editing__SourceEditor	on main
 dynamic	__lib_dna__core___editing__WorktreeTools	on main
@@ -13212,15 +13352,17 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/hat_layers_test.hl
 row	__lib_dna__core___journal__FileReceipts@main2	__lib_dna__core___journal__FileReceipts	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 
 == dna/tests/hat_persona_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/head_amendment_test.hl
 row	App@main1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
 shared	dynamic	sites in core #de2fb49b
-shared	dynamic	sites in tests #dfb90515
+shared	dynamic	sites in tests #b84c5cd5
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/head_roles_test.hl
@@ -13228,6 +13370,7 @@ row	App@main1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
 shared	dynamic	sites in core #de2fb49b
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Proc	on main
 dynamic	__StdProcessChild	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -13238,7 +13381,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 row	App@main1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
 shared	dynamic	sites in core #de2fb49b
-shared	dynamic	sites in tests #dfb90515
+shared	dynamic	sites in tests #b84c5cd5
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/head_surface_durable_test.hl
@@ -13246,6 +13389,7 @@ row	App@main1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
 shared	dynamic	sites in core #de2fb49b
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Api	on main
 dynamic	Proc	on main
 dynamic	__StdIoTcpStream	on main|unknown (no caller)
@@ -13260,7 +13404,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
-shared	dynamic	sites in tests #8373b75a
+shared	dynamic	sites in tests #287747bb
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/hosted_hat_test.hl
@@ -13276,6 +13420,7 @@ shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in oidc #d7cadd78
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on pool:io
 dynamic	__StdHttpResponder	on pool:io
 dynamic	__StdIoTcpConnFlow	on pool:io
@@ -13302,7 +13447,7 @@ shared	dynamic	sites in the stdlib #a037c975
 root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #de2fb49b
-shared	dynamic	sites in tests #410b6372
+shared	dynamic	sites in tests #59779aa4
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/ingest_test.hl
@@ -13318,6 +13463,7 @@ dynamic	__lib_dna__operations___governance_command__GovernanceCommandCodec	on ma
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unknown (no instance)
 dynamic	__lib_dna__operations___task_command__TaskCommandCodec	on main|unknown (no instance)
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__FileReceipts	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
@@ -13331,6 +13477,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 row	App@main1	App	main	default
 shared	dynamic	sites in core #ee955449
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -13350,6 +13497,7 @@ shared	dynamic	sites in core/legs #79d3262d
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in operations #bbf7cafe
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryKnowledge	on main
@@ -13366,10 +13514,10 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/journal_contention_test.hl
 root	App
 row	App@literal1	App	main	default
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main	in tests
 shared	App@literal1.j	__lib_dna__core___memory_record__RecordJournal #8053e680
 shared	dynamic	sites in core #dade456d
 shared	dynamic	sites in core/pond/pq #39e83e0a
+shared	dynamic	sites in tests #8a2df2f7
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/journal_incremental_test.hl
@@ -13378,7 +13526,7 @@ row	App@literal1	App	main	default
 shared	App@literal1.kept	__lib_dna__core___memory_record__RecordJournal #8053e680
 shared	dynamic	sites in core #dade456d
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #410b6372
+shared	dynamic	sites in tests #59779aa4
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/journal_test.hl
@@ -13393,6 +13541,7 @@ row	~.rows	__lib_dna__core___journal__LeaseRows	main	inherited
 shared	App@literal1.mem	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	dynamic	sites in core #ee955449
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__RetrievalIndex	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -13400,6 +13549,7 @@ dynamic	__lib_dna__core___memory_spine__MemoryLeases	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/k8s_workloads_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/keys_test.hl
 root	App
@@ -13414,6 +13564,7 @@ shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in oidc #d7cadd78
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on pool:io|unknown (no instance)
 dynamic	__StdHttpResponder	on pool:io
 dynamic	__StdIoTcpConnFlow	on pool:io
@@ -13443,6 +13594,7 @@ row	App@literal1	App	main	default
 shared	dynamic	sites in core #7c25e104
 shared	dynamic	sites in operations #11da8ca7
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	BindingStageJournal	on main
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___assembly__Board	on main
@@ -13468,6 +13620,7 @@ shared	App@literal1.leader	__lib_dna__core___org__Leader #bed2358d
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Board	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___editing__SourceEditor	on main
@@ -13494,6 +13647,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 root	App
 row	App@literal1	App	main	default
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main
 shared	dynamic	sites in the stdlib #919aadb4
@@ -13504,6 +13658,7 @@ row	App@literal1	App	main	default
 shared	dynamic	sites in core #7c25e104
 shared	dynamic	sites in operations #11da8ca7
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	EdgeStageJournal	on main
 dynamic	__lib_dna__core___assembly__Board	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -13528,7 +13683,7 @@ shared	App@literal1.again	__lib_dna__core___assembly__Dna #e869ff42
 shared	App@literal1.dna	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #ed3ab1a3
+shared	dynamic	sites in tests #38ed9e8b
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/knowledge_node_recovery_test.hl
@@ -13536,6 +13691,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #16c5a117
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	NodeStageJournal	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__lib_dna__core___assembly__Board	on main
@@ -13556,6 +13712,7 @@ row	~.probe	Probe	main	inherited
 shared	dynamic	sites in dna/core #0c2ac8d7
 shared	dynamic	sites in dna/host #72574b2a
 -- dynamic	sites in dna/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -13566,7 +13723,6 @@ dynamic	__lib_dna__host___host__NodeRelay	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/knowledge_store_test.hl
-dynamic	__lib_dna__core___memory_store__Pq	on main	in tests
 dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)	in the stdlib
 -- App@main1	App
 row	~	App	main	default
@@ -13578,10 +13734,14 @@ row	~.pg.conn.rx_buf	__StdBytesBytesBuilder	main	inherited
 row	~.receipts	__lib_dna__core___journal__FileReceipts	main	inherited
 shared	dynamic	sites in core #3932612c
 shared	dynamic	sites in core/pond/pq #39e83e0a
+-- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__core___memory_store__Pq	on main
 
 == dna/tests/knowledge_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 -- App@literal1.k	__lib_dna__core___knowledge__Knowledge
 row	~	__lib_dna__core___knowledge__Knowledge	main	default
 row	~.bindings	__lib_dna__core___knowledge__BindingRows	main	inherited
@@ -13596,7 +13756,7 @@ row	App@literal1.receipts	__lib_dna__core___journal__FileReceipts	main	default
 shared	App@literal1.journal	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	App@literal1.v	__lib_dna__core___verification__HaleVerification #1d6c0fd7
 shared	dynamic	sites in core #473adbc4
-shared	dynamic	sites in tests #f1adf464
+shared	dynamic	sites in tests #105936c5
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/lease_epoch_test.hl
@@ -13607,6 +13767,7 @@ shared	App@literal1.leases	__lib_dna__core___memory_ledger__PqLeaseStore #3986f9
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_ledger__PqLeaseStore	on main
 dynamic	__lib_dna__core___memory_ledger__PqLedger	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)
@@ -13629,6 +13790,7 @@ row	~.writers	__lib_dna__core___journal__Authors	main	inherited
 shared	App@literal1.pgl	__lib_dna__core___memory_ledger__PqLeaseStore #3986f92b
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_ledger__PqLeaseStore	on main
 dynamic	__lib_dna__core___memory_ledger__PqLedger	on main
 
@@ -13637,6 +13799,7 @@ shared	App@main1	App #5a3ea326
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -13695,6 +13858,7 @@ dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unkno
 shared	dynamic	sites in dna/core/pond/pq #39e83e0a
 shared	dynamic	sites in dna/host #72574b2a
 -- dynamic	sites in dna/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdProcessChild	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___budget__Budget	on main
@@ -13722,6 +13886,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #7a7fa373
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	CountingJournal	on main
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___journal__FileReceipts	on main
@@ -13733,6 +13898,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #7a7fa373
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___journal__FileReceipts	on main
 dynamic	__lib_dna__core___journal__MemJournal	on main
@@ -13742,12 +13908,14 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/model_map_cli_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/model_map_route_test.hl
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	dynamic	sites in core/legs #79d3262d
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___models__FakeModel	on main
 dynamic	__lib_dna__core___models__ModelRouter	on main
 dynamic	__lib_dna__core__legs___model__ModelPerformer	on main
@@ -13759,6 +13927,7 @@ row	App@literal1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 shared	dynamic	sites in core/legs #79d3262d
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___models__FakeModel	on main
 dynamic	__lib_dna__core___models__ModelRouter	on main
@@ -13772,7 +13941,7 @@ row	App@literal1	App	main	default
 shared	App@literal1.dna	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #e941acdc
+shared	dynamic	sites in tests #9a1b0d65
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/native_json_test.hl
@@ -13780,6 +13949,7 @@ root	App
 row	App@literal1	App	main	default
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___native_json__NativeJson	on main
@@ -13796,7 +13966,7 @@ row	__lib_dna__core__pond__realtime__nats___pull__JsPuller@main3	__lib_dna__core
 root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
-shared	dynamic	sites in tests #d1b19ae1
+shared	dynamic	sites in tests #2d9cf02a
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/nerves_fake_test.hl
@@ -13804,6 +13974,7 @@ root	App
 domain	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1
 row	App@literal1	App	main	default
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	binding
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.nerves	__lib_dna__core__pond__realtime__nats___fake__NatsFake #724ab7ce
 shared	App@literal1.org	__lib_dna__core___assembly__Dna #e869ff42
 shared	App@literal1.silent	__lib_dna__core__pond__realtime__nats___fake__NatsFake #724ab7ce
@@ -13816,16 +13987,18 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
-shared	dynamic	sites in tests #8373b75a
+shared	dynamic	sites in tests #287747bb
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/nerves_spine_reach_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/node_document_test.hl
 root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #7c25e104
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__lib_dna__core___assembly__Board	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -13848,6 +14021,7 @@ shared	App@literal1.server	__StdHttpServer #e3960846
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in oidc #d7cadd78
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on pool:io|unknown (no instance)
 dynamic	__StdHttpResponder	on pool:io
 dynamic	__StdIoTcpConnFlow	on pool:io
@@ -13880,6 +14054,7 @@ dynamic	__StdCryptoMldsaSigningKey	on main
 dynamic	__StdJsonBuilder	on main
 dynamic	__StdSecretCredential	on main
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|pool:io
 dynamic	__StdHttpResponder	on pool:io
 dynamic	__StdIoTcpConnFlow	on pool:io
@@ -14325,12 +14500,13 @@ row	~.handler	FakeOpenAi	pool:io	inherited
 row	~.relay	__StdIoTcpRelay	pool:io	inherited
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #08d84dd7
+shared	dynamic	sites in tests #636dd333
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/optimize_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.lead_one	__lib_dna__core___org__Leader #bed2358d
 shared	App@literal1.lead_three	__lib_dna__core___org__Leader #bed2358d
 shared	App@literal1.lead_two	__lib_dna__core___org__Leader #bed2358d
@@ -14349,6 +14525,7 @@ shared	Org@literal1.leader	__lib_dna__core___org__Leader #bed2358d
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Board	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___assembly__OrgPolicy	on main
@@ -14371,21 +14548,22 @@ dynamic	__lib_dna__core___workspace__MutationGateway	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/organism_face_test.hl
-dynamic	__StdJsonBuilder	on main	in tests
 shared	__StdJsonBuilder@main3	__StdJsonBuilder #6efd4260
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	__lib_dna__core___journal__MemJournal@main2	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	__lib_dna__core___journal__MemJournal@main4	__lib_dna__core___journal__MemJournal #63b83e2f
+shared	dynamic	sites in tests #2101fde8
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/organization_habitat_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	__lib_dna__core___journal__MemJournal@main2	__lib_dna__core___journal__MemJournal #63b83e2f
 
 == dna/tests/organization_list_test.hl
-dynamic	__StdJsonBuilder	on main	in tests
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	__lib_dna__core___journal__MemJournal@main2	__lib_dna__core___journal__MemJournal #63b83e2f
+shared	dynamic	sites in tests #2101fde8
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/organization_source_request_test.hl
@@ -14405,6 +14583,7 @@ dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|unkn
 dynamic	__lib_dna__operations___organization_review_command__OrganizationReviewCommandCodec	on main|unknown (no instance)
 shared	dynamic	sites in organization_source #88650b1d
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	SourceStageJournal	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__lib_dna__core___assembly__Board	on main
@@ -14435,6 +14614,7 @@ shared	dynamic	sites in core #3249aef0
 shared	dynamic	sites in operations #2309f9ea
 shared	dynamic	sites in organization_source #88650b1d
 -- dynamic	sites in tests
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	SourceApplyJournal	on main
 dynamic	__lib_dna__core___assembly__Board	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -14466,6 +14646,7 @@ shared	App@literal1.core	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -14478,6 +14659,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/ownership_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.acme	__lib_dna__core___assembly__Dna #8050419d
 shared	App@literal1.alone	__lib_dna__core___ownership__Ownership #77eddc44
 shared	App@literal1.boarded	__lib_dna__core___review__Review #94d06a02
@@ -14671,6 +14853,7 @@ shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___editing__SourceEditor	on main
 dynamic	__lib_dna__core___editing__WorktreeTools	on main
@@ -14700,6 +14883,7 @@ dynamic	__StdIoTcpStream	on main
 dynamic	__StdSecretCredential	on main
 dynamic	__lib_dna__core__pond__pq___pq__PgConn	on main
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Insert	on main
 dynamic	Refused	on main
 dynamic	__lib_dna__core__pond__pq___pool__PgPool	on main
@@ -14709,6 +14893,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #16c5a117
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	PracticeStageJournal	on main
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__StdJsonBuilder	on main
@@ -14726,6 +14911,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #16c5a117
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Board	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on main
@@ -14740,6 +14926,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 root	App
 row	App@literal1	App	main	default
 row	App@literal1.script	__lib_dna__core___models__FakeModel	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
@@ -14751,6 +14938,7 @@ row	App@literal1	App	main	default
 shared	dynamic	sites in core #89d256fa
 shared	dynamic	sites in operations #b573ddbf
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__operations___queries__Queries	on main
@@ -14759,6 +14947,7 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/principal_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/projection_fence_test.hl
 root	App
@@ -14766,6 +14955,7 @@ row	App@literal1	App	main	default
 shared	dynamic	sites in core #f3e3be80
 shared	dynamic	sites in operations #bbf7cafe
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -14780,6 +14970,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #80e8a661
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -14796,7 +14987,7 @@ shared	App@literal1.core	__lib_dna__core___assembly__Dna #e869ff42
 shared	App@literal1.lead	__lib_dna__core___org__Leader #bed2358d
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #6015f44a
+shared	dynamic	sites in tests #3f8210c7
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/provider_test.hl
@@ -14804,6 +14995,7 @@ row	__lib_dna__core___infrastructure__MemProvider@main1	__lib_dna__core___infras
 row	__lib_dna__core___infrastructure__MemProvider@main2	__lib_dna__core___infrastructure__MemProvider	main	default
 row	__lib_dna__core___infrastructure__MemProvider@main4	__lib_dna__core___infrastructure__MemProvider	main	default
 row	__lib_dna__core___ssh_provider__SshProvider@main3	__lib_dna__core___ssh_provider__SshProvider	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	dynamic	sites in core #e23a89c2
 shared	dynamic	sites in the stdlib #c3a51769
 
@@ -14815,6 +15007,7 @@ dynamic	__lib_dna__core___knowledge_node_request__KnowledgeNodeRequestCodec	on m
 dynamic	__lib_dna__core___native_json__NativeJson	on main
 shared	dynamic	sites in organization_source #88650b1d
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___organization_source_request__OrganizationSourceRequestCodec	on main
@@ -14824,10 +15017,12 @@ dynamic	__lib_dna__organization_source___organization_source__OrganizationSource
 dynamic	__lib_dna__organization_source___publication_guard__OrganizationPublicationInputs	on main
 
 == dna/tests/published_config_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/reap_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/receipt_retention_test.hl
 root	App
@@ -14838,6 +15033,7 @@ shared	App@literal1.owner_conn	__lib_dna__core___memory_store__Pq #8cf65563
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___evidence__EvidenceStore	on main
 dynamic	__lib_dna__core___memory_protected__PqProtected	on main
@@ -14865,6 +15061,7 @@ shared	App@literal1.spine	__lib_dna__core___memory_store__Pq #8cf65563
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdSecretCredential	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___evidence__EvidenceStore	on main
@@ -14883,6 +15080,7 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #de2fb49b
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -14903,6 +15101,7 @@ dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unkno
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)|unknown (no instance)
 -- dynamic	sites in dna/tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	KeptKeys	on main
 dynamic	__lib_dna__core___exchange__ExchangeKey	on main
 dynamic	__lib_dna__core___exchange__MemExchange	on main
@@ -14914,8 +15113,8 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/record_identity_test.hl
 root	App
 row	App@literal1	App	main	default
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main	in tests
 shared	dynamic	sites in core #de2fb49b
+shared	dynamic	sites in tests #8a2df2f7
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/record_memory_test.hl
@@ -14923,13 +15122,13 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #ee955449
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/record_roles_test.hl
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in operations
-dynamic	__lib_dna__operations___graph__GraphEdge	on main	in tests
 -- App@main1	App
 row	~	App	main	default
 row	~.roles	__lib_dna__core___roles__RecordRoles	main	inherited
@@ -14955,6 +15154,9 @@ dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no calle
 dynamic	__lib_dna__core___native_json__NativeJson	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in core/pond/pq #39e83e0a
+-- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__operations___graph__GraphEdge	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/record_test.hl
@@ -14962,6 +15164,7 @@ root	App
 row	App@literal1	App	main	default
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___record__MemRecord	on main
 
@@ -15012,6 +15215,7 @@ dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	TwoMinds	on main
 dynamic	__lib_dna__core___models__FakeModel	on main
 dynamic	__lib_dna__core___models__HarnessModel	on main
@@ -15030,6 +15234,7 @@ shared	App@literal1.two	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 shared	dynamic	sites in the stdlib #c3a51769
@@ -15040,6 +15245,7 @@ row	App@literal1	App	main	default
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdSecretCredential	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main|unknown (no caller)
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main|unknown (no caller)
@@ -15053,6 +15259,7 @@ row	App@literal1	App	main	default
 dynamic	__StdIoTcpStream	on main	in tests/onboarding/todo/api
 shared	dynamic	sites in core #de2fb49b
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdSecretCredential	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -15068,12 +15275,13 @@ shared	App@literal1.lead	__lib_dna__core___org__Leader #bed2358d
 shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #9c16b42f
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #4bfcca70
+shared	dynamic	sites in tests #470ca71f
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/review_authority_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.board_change	__lib_dna__core___review__Review #94d06a02
 shared	App@literal1.board_review	__lib_dna__core___review__Review #94d06a02
 shared	App@literal1.boundary	__lib_dna__core___review__AutonomyBoundary #69613b5b
@@ -15087,6 +15295,7 @@ row	App@literal1	App	main	default
 shared	App@literal1.observed	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	dynamic	sites in core #9598519f
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	CommandFaultJournal	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -15106,6 +15315,7 @@ row	~.inner.rows	__lib_dna__core___journal__EventRows	main	inherited
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___assembly__NoDeployment	on main
 dynamic	__lib_dna__core___journal__FileReceipts	on main
@@ -15126,6 +15336,7 @@ shared	App@literal1.ledger	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	App@literal1.record	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 
@@ -15135,6 +15346,7 @@ row	App@literal1	App	main	default
 shared	dynamic	sites in core #f3e3be80
 shared	dynamic	sites in operations #bbf7cafe
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
@@ -15151,7 +15363,7 @@ row	App@literal1	App	main	default
 shared	App@literal1.body	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #ed3ab1a3
+shared	dynamic	sites in tests #38ed9e8b
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/schedule_cli_test.hl
@@ -15161,6 +15373,7 @@ shared	App@literal1.core	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -15180,6 +15393,7 @@ shared	App@literal1.rat	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
@@ -15192,6 +15406,7 @@ dynamic	__lib_dna__core___routing__RoutedJournal	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/scratch_paths_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/sdlc_exit_test.hl
 root	App
@@ -15205,6 +15420,7 @@ shared	dynamic	sites in core/legs #79d3262d
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in operations #bbf7cafe
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_spine__MemoryKnowledge	on main
 dynamic	__lib_dna__core___models__FakeModel	on main
@@ -15220,17 +15436,19 @@ root	App
 row	App@literal1	App	main	default
 shared	dynamic	sites in core #de2fb49b
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
-shared	dynamic	sites in tests #8373b75a
+shared	dynamic	sites in tests #287747bb
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/services_roles_test.hl
 row	__lib_dna__core___infrastructure__ComposeProvider@main1	__lib_dna__core___infrastructure__ComposeProvider	main	default
 row	__lib_dna__core___infrastructure__ComposeProvider@main2	__lib_dna__core___infrastructure__ComposeProvider	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/solo_no_model_test.hl
 row	Org@main2	Org	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	__lib_dna__core___memory_record__MemoryRecord@main1	__lib_dna__core___memory_record__MemoryRecord #c4e304a1
 shared	__lib_dna__core___memory_record__RecordJournal@main3	__lib_dna__core___memory_record__RecordJournal #8053e680
 shared	__lib_dna__core___memory_record__RecordJournal@main4	__lib_dna__core___memory_record__RecordJournal #8053e680
@@ -15241,10 +15459,12 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/status_chain_race_test.hl
 root	App
 row	App@literal1	App	main	default
-dynamic	__lib_dna__core___memory_record__MemoryRecord	on main	in tests
 shared	App@literal1.core	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
+-- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/structure_test.hl
@@ -15259,6 +15479,7 @@ dynamic	__lib_dna__core___memory_store__GraphRules	on main|unknown (no instance)
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 shared	dynamic	sites in operations #c3c90210
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -15275,16 +15496,16 @@ row	App@literal1	App	main	default
 shared	App@literal1.dna	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #ed3ab1a3
+shared	dynamic	sites in tests #38ed9e8b
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/support_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/task_board_test.hl
 row	__lib_dna__core___journal__FileReceipts@main2	__lib_dna__core___journal__FileReceipts	main	default
-dynamic	__StdJsonBuilder	on main	in tests
 shared	__lib_dna__core___journal__MemJournal@main1	__lib_dna__core___journal__MemJournal #63b83e2f
 -- __lib_dna__core___task_board__TaskBoard@main3	__lib_dna__core___task_board__TaskBoard
 row	~	__lib_dna__core___task_board__TaskBoard	main	default
@@ -15293,6 +15514,7 @@ row	~.tasks	__lib_dna__core___task_board__BoardTasks	main	inherited
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___native_json__NativeJson	on main
+shared	dynamic	sites in tests #2101fde8
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/task_decide_test.hl
@@ -15302,7 +15524,7 @@ shared	App@literal1.j	__lib_dna__core___routing__RoutedJournal #d907b0f2
 shared	App@literal1.r	__lib_dna__core___memory_record__MemoryReceipts #deee0984
 shared	dynamic	sites in core #ee955449
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #bd578611
+shared	dynamic	sites in tests #55d41509
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/task_evidence_test.hl
@@ -15312,10 +15534,11 @@ shared	App@literal1.j	__lib_dna__core___routing__RoutedJournal #d907b0f2
 shared	App@literal1.r	__lib_dna__core___memory_record__MemoryReceipts #deee0984
 shared	dynamic	sites in core #ee955449
 shared	dynamic	sites in core/pond/pq #39e83e0a
-shared	dynamic	sites in tests #bd578611
+shared	dynamic	sites in tests #55d41509
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/todo_nerves_info_test.hl
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 dynamic	__StdIoTcpStream	on main	in tests/onboarding/todo/api
 dynamic	__StdBytesBytesBuilder	on main|unknown (no instance)	in the stdlib
 -- __lib_dna__tests__onboarding__todo__api__nerves__nerves__Nerves@main1	__lib_dna__tests__onboarding__todo__api__nerves__nerves__Nerves
@@ -15328,6 +15551,7 @@ row	App@literal1	App	main	default
 dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)	in core
 shared	dynamic	sites in core/legs #79d3262d
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___journal__MemJournal	on main
 dynamic	__lib_dna__core___models__FakeModel	on main
 dynamic	__lib_dna__core___models__ModelRouter	on main
@@ -15345,6 +15569,7 @@ shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in core/pond/realtime/nats #164fddea
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdSecretCredential	on main
 dynamic	__lib_dna__core___memory_ledger__PqLeaseStore	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -15356,6 +15581,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/ui_assets_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 
 == dna/tests/upstream_watched_test.hl
 root	App
@@ -15559,7 +15785,7 @@ shared	__lib_dna__operations___memory_tail__MemoryProjection@main3	__lib_dna__op
 shared	dynamic	sites in core #9c16b42f
 shared	dynamic	sites in core/pond/pq #39e83e0a
 shared	dynamic	sites in operations #bbf7cafe
-shared	dynamic	sites in tests #9fd35e77
+shared	dynamic	sites in tests #d1532339
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/usage_test.hl
@@ -15573,6 +15799,7 @@ dynamic	__StdJsonBuilder	on main|unknown (no caller)|unknown (no instance)
 dynamic	__StdSecretCredential	on main|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__core___models__HostedCredential	on main
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
@@ -15586,12 +15813,13 @@ row	App@literal1	App	main	default
 shared	App@literal1.journal	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	App@literal1.v	__lib_dna__core___verification__HaleVerification #1d6c0fd7
 shared	dynamic	sites in core #473adbc4
-shared	dynamic	sites in tests #f1adf464
+shared	dynamic	sites in tests #105936c5
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/workflow_admission_contention_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 -- App@literal1.dna	__lib_dna__core___assembly__Dna
 row	~	__lib_dna__core___assembly__Dna	main	default
 row	~.attempts	__lib_dna__core___attempts__AttemptRecord	main	inherited
@@ -15780,6 +16008,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/workflow_admission_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.asker	__lib_dna__core___assembly__Dna #8050419d
 shared	App@literal1.back	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	App@literal1.dna	__lib_dna__core___assembly__Dna #8050419d
@@ -15797,6 +16026,7 @@ row	App@literal1	App	main	default
 row	App@literal1.counter	Counting	main	default
 row	App@literal1.delayed	Delayed	main	default
 row	App@literal1.wrong	Wrong	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.misattempted	__lib_dna__core___workflow_execution__AttemptExecutor #9cd3499a
 shared	App@literal1.misnamed	__lib_dna__core___workflow_execution__AttemptExecutor #9cd3499a
 -- App@literal1.noclaim	__lib_dna__core___workflow_execution__AttemptExecutor
@@ -15946,6 +16176,7 @@ shared	App@literal1.receipts	__lib_dna__core___memory_record__MemoryReceipts #de
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Boot	on main
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -15969,16 +16200,17 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/workflow_catalog_test.hl
 root	App
 row	App@literal1	App	main	default
-dynamic	__lib_dna__core___workflow_definition__WorkflowCatalog	on main	in tests
 shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
+shared	dynamic	sites in tests #daea3533
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/tests/workflow_children_test.hl
 root	App
 row	App@literal1	App	main	default
 row	App@literal1.owner	__lib_dna__core___workflow_runtime__Executions	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.cat	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	App@literal1.rt	__lib_dna__core___workflow_runtime__WorkflowRuntime #95d53e99
 shared	dynamic	sites in core #046c3aec
@@ -16004,6 +16236,7 @@ dynamic	__lib_dna__core___workflow_runtime__TaskRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Boot	on main
 dynamic	Flaky	on main
 dynamic	Later	on main
@@ -16020,11 +16253,11 @@ shared	dynamic	sites in the stdlib #919aadb4
 == dna/tests/workflow_definition_test.hl
 root	App
 row	App@literal1	App	main	default
-dynamic	__lib_dna__core___workflow_definition__WorkflowCatalog	on main	in tests
 shared	App@literal1.cat	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	App@literal1.copy	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	App@literal1.dup	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	dynamic	sites in core #aca30528
+shared	dynamic	sites in tests #daea3533
 shared	dynamic	sites in the stdlib #919aadb4
 
 == dna/tests/workflow_edit_outcomes_test.hl
@@ -16036,6 +16269,7 @@ shared	App@literal1.org	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Boot	on main
 dynamic	Delayed	on main
 dynamic	Flaky	on main
@@ -16065,6 +16299,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/workflow_events_test.hl
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.back	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	App@literal1.cat	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	dynamic	sites in core #aca30528
@@ -16080,6 +16315,7 @@ shared	App@literal1.org	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Boot	on main
 dynamic	Delayed	on main
 dynamic	Refusing	on main
@@ -16119,6 +16355,7 @@ dynamic	Waiter	on main
 root	App
 row	App@literal1	App	main	default
 row	App@literal1.log	Rows	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests
 shared	App@literal1.alt	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	App@literal1.cat	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	App@literal1.deep	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
@@ -16137,6 +16374,7 @@ shared	App@literal1.lead	__lib_dna__core___org__Leader #bed2358d
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Delayed	on main
 dynamic	Held	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -16188,6 +16426,7 @@ dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkflowRuntime	on main
 dynamic	__lib_dna__core__pond__db___args__Args	on main|unknown (no caller)|unknown (no instance)
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Blind	on main
 dynamic	Boot	on main
 dynamic	Durable	on main
@@ -16235,6 +16474,7 @@ shared	App@literal1.cat2	__lib_dna__core___workflow_definition__WorkflowCatalog 
 shared	App@literal1.full	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	dynamic	sites in core #046c3aec
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Boot	on main
 dynamic	Counting	on main
 dynamic	Delayed	on main
@@ -16263,6 +16503,7 @@ shared	App@literal1.cat	__lib_dna__core___workflow_definition__WorkflowCatalog #
 shared	App@literal1.full	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	dynamic	sites in core #046c3aec
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Boot	on main
 dynamic	Counting	on main
 dynamic	Delayed	on main
@@ -16285,6 +16526,7 @@ shared	App@literal1.ledger	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	App@literal1.record	__lib_dna__core___journal__MemJournal #63b83e2f
 shared	dynamic	sites in core #046c3aec
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Boot	on main
 dynamic	Flaky	on main
 dynamic	Refusing	on main
@@ -16311,6 +16553,7 @@ dynamic	__lib_dna__core___workflow_runtime__LeafSpecRows	on main|unknown (no ins
 dynamic	__lib_dna__core___workflow_runtime__StepRun	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___workflow_runtime__LeafSpecRows	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkflowRun	on main
 shared	dynamic	sites in the stdlib #919aadb4
@@ -16359,6 +16602,7 @@ dynamic	__lib_dna__core___workflow_definition__BoundNodeRows	on main
 dynamic	__lib_dna__core___workflow_definition__DefStatRows	on main
 dynamic	__lib_dna__core___workflow_runtime__WorkRun	on main
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___workflow_runtime__LeafSpecRows	on main
 dynamic	__lib_dna__core___workflow_runtime__StepRun	on main
 shared	dynamic	sites in the stdlib #919aadb4
@@ -16375,6 +16619,7 @@ row	~.repo	__lib_dna__core___workspace__LocalGit	main	inherited
 row	~.workspaces	__lib_dna__core___workspace__IsolatedWorktrees	main	inherited
 shared	App@literal1.journal	__lib_dna__core___journal__MemJournal #63b83e2f
 -- dynamic	sites in tests
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___workspace__IsolatedWorktrees	on main
 dynamic	__lib_dna__core___workspace__LocalGit	on main
 dynamic	__lib_dna__core___workspace__MutationGateway	on main
@@ -16483,6 +16728,7 @@ shared	Head@literal2.commands	Commands #02d4bef0
 shared	Head@literal2.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
 shared	Head@literal2.srv	__StdHttpServer #d5539dd0
 -- dynamic	sites in api
+dynamic	<hole>	on main|pool:commands|pool:io|unresolved declaration `ParseError`
 dynamic	CommandWire	on pool:io
 dynamic	ContextWire	on pool:io
 dynamic	DefinitionDraftWire	on pool:io
@@ -16730,6 +16976,7 @@ dynamic	__lib_dna__operations___queries__Queries	on pool:commands|pool:io
 dynamic	__lib_dna__operations___task_projection__TaskProjection	on pool:commands|pool:io
 dynamic	__lib_dna__operations___usage__Usage	on pool:commands|pool:io
 -- dynamic	sites in api/practice_review
+dynamic	<hole>	on main|pool:commands|pool:io|unresolved declaration `ParseError`
 dynamic	PracticeReviewCommands	on main
 dynamic	__StdApiHttpConns	on pool:__api_http
 dynamic	__StdApiHttpPeer	on pool:__api_http
@@ -16854,7 +17101,6 @@ row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding6	__lib_
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding7	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding7	binding
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding8	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding8	binding
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding9	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding9	binding
-dynamic	__StdJsonBuilder	on main	in api/practice_review/tests/body
 -- Body@literal1.core	__lib_dna__core___assembly__Dna
 row	~	__lib_dna__core___assembly__Dna	main	default
 row	~.attempts	__lib_dna__core___attempts__AttemptRecord	main	inherited
@@ -17049,6 +17295,9 @@ row	~.work.service_reconciler	__lib_dna__core___performers__NoEvidence	main	inhe
 row	~.work.software	__lib_dna__core___performers__ScriptedPerformer	main	inherited
 row	~.work.software_reconciler	__lib_dna__core___performers__NoEvidence	main	inherited
 shared	Body@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
+-- dynamic	sites in api/practice_review/tests/body
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__StdJsonBuilder	on main
 shared	dynamic	sites in core #9c16b42f
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in core/pond/realtime/nats
@@ -17112,6 +17361,7 @@ dynamic	__StdJsonBuilder	on main|pool:io|unknown (no caller)|unknown (no instanc
 dynamic	__lib_dna__api___http__Http	on main|pool:io|unknown (no caller)|unknown (no instance)
 dynamic	__lib_dna__operations___organization_json__OrganizationJson	on main|pool:io|unknown (no caller)|unknown (no instance)
 -- dynamic	sites in dna/api/project_service
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	HeadJournal	on main|pool:io
 dynamic	HeadOutcomes	on main|pool:io
 dynamic	PushSlots	on main
@@ -17200,6 +17450,7 @@ shared	__lib_dna__core___workflow_definition__WorkflowCatalog@main2	__lib_dna__c
 shared	__lib_dna__core___workflow_definition__WorkflowCatalog@main3	__lib_dna__core___workflow_definition__WorkflowCatalog #747084a5
 shared	dynamic	sites in api #6d0c0b7b
 -- dynamic	sites in api/tests/catalog
+dynamic	<hole>	on pool:commands|pool:io|unresolved declaration `ParseError`
 dynamic	__StdApiHttpConns	on pool:__api_http
 dynamic	__StdApiHttpPeer	on pool:__api_http
 dynamic	__StdApiUnixConns	on pool:__api_unix
@@ -17263,6 +17514,7 @@ shared	FixtureHead@literal1.roles	__lib_dna__core___roles__RecordRoles #1ebe7384
 shared	FixtureHead@literal1.srv	__StdHttpServer #0e5c22de
 shared	dynamic	sites in api #6d0c0b7b
 -- dynamic	sites in api/tests/commands
+dynamic	<hole>	on pool:commands|pool:io|unresolved declaration `ParseError`
 dynamic	__StdApiHttpConns	on pool:__api_http
 dynamic	__StdApiHttpPeer	on pool:__api_http
 dynamic	__StdApiUnixConns	on pool:__api_unix
@@ -17315,6 +17567,7 @@ row	~.handler	Face	pool:io	inherited
 row	~.handler.web	__lib_dna__api__web__web__WebAssets	pool:io	inherited
 row	~.relay	__StdIoTcpRelay	pool:io	inherited
 -- dynamic	sites in face/standard
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	GrafanaKeeper	on main
 dynamic	IndexReader	on pool:io
 dynamic	__StdBytesBytesBuilder	on pool:io
@@ -17444,6 +17697,7 @@ shared	dynamic	sites in dna/core/pond/pq #39e83e0a
 dynamic	__StdBytesBytesBuilder	on main|pinned:Host@literal1.nerves|pinned:Host@literal2.nerves
 dynamic	__StdJsonBuilder	on main|pinned:Host@literal1.nerves|pinned:Host@literal2.nerves|unknown (no caller)
 -- dynamic	sites in dna/host
+dynamic	<hole>	on main|unresolved declaration `ParseError`
 dynamic	BodyFence	on main
 dynamic	FileForge	on main
 dynamic	GitHubForge	on main
@@ -17561,6 +17815,7 @@ domain	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@bindi
 row	Organism@literal1	Organism	main	default
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding1	binding
 row	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding2	__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter	pinned:__lib_dna__core__pond__realtime__nats___adapter__NatsAdapter@binding2	binding
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in organism
 shared	Organism@literal1.dna	__lib_dna__core___assembly__Dna #e869ff42
 shared	Organism@literal1.nerves	__lib_dna__core__pond__realtime__nats___adapter__NatsConn #06e01573
 shared	Organism@literal1.review	__lib_dna__core___review__Review #94d06a02
@@ -17591,6 +17846,7 @@ dynamic	__StdIterLines	on pinned:Reflexes@literal1.nerves
 == dna/tests/claims
 root	Node
 row	Node@literal1	Node	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests/claims
 -- Node@literal1.core	__lib_dna__core___assembly__Dna
 row	~	__lib_dna__core___assembly__Dna	main	default
 row	~.attempts	__lib_dna__core___attempts__AttemptRecord	main	inherited
@@ -17794,6 +18050,7 @@ shared	App@literal1.one	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
 -- dynamic	sites in tests/conformance
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	Dying	on main
 dynamic	FileStore	on main
 dynamic	__lib_dna__core___assembly__Dna	on main
@@ -17814,6 +18071,7 @@ row	Shop@literal1.staff	__StdApiStaticRoles	main	default
 shared	Shop@literal1.__rpc_u_1	__StdApiUnixListener #e8cfe0e1
 shared	Shop@literal1.__rpc_u_2	__StdApiUnixListener #e8cfe0e1
 -- dynamic	sites in tests/faces/shop
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdApiUnixConns	on pool:__api_unix
 dynamic	__StdApiUnixPeer	on pool:__api_unix
 dynamic	__StdIoTcpConnFlow	on pool:__api_unix
@@ -17852,6 +18110,7 @@ dynamic	__StdIterLines	on pinned:Heart@literal1.nerves
 == dna/tests/law/apply_gate_pass
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests/law/apply_gate_pass
 -- App@literal1.dna	__lib_dna__core___assembly__Dna
 row	~	__lib_dna__core___assembly__Dna	main	default
 row	~.attempts	__lib_dna__core___attempts__AttemptRecord	main	inherited
@@ -18032,6 +18291,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 == dna/tests/law/confine_pass
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests/law/confine_pass
 -- App@literal1.triage	CustomerTriage
 row	~	CustomerTriage	main	default
 row	~.models	__lib_dna__core___models__PrivateModelRouter	main	inherited
@@ -18040,6 +18300,7 @@ row	~.models.private	__lib_dna__core___models__LocalFakeModel	main	inherited
 == dna/tests/law/editor_confined_pass
 root	App
 row	App@literal1	App	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests/law/editor_confined_pass
 shared	App@literal1.editor	__lib_dna__core___editing__SourceEditor #e7b12125
 shared	dynamic	sites in core #88cb657d
 shared	dynamic	sites in the stdlib #c3a51769
@@ -18049,6 +18310,7 @@ root	App
 row	App@literal1	App	main	default
 row	App@literal1.processor	Processor	main	default
 row	App@literal1.quoter	Quoter	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests/law/money_gate_pass
 shared	App@literal1.dna	__lib_dna__core___assembly__Dna #e869ff42
 shared	dynamic	sites in core #eb567904
 shared	dynamic	sites in core/pond/pq #39e83e0a
@@ -18058,6 +18320,7 @@ shared	dynamic	sites in the stdlib #c3a51769
 root	App
 row	App@literal1	App	main	default
 row	App@literal1.c	__lib_dna__core___models__CredentialSource	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests/law/sealed_pass
 
 == dna/tests/onboarding/todo/api
 root	App
@@ -18268,6 +18531,7 @@ dynamic	__StdIterLines	on pinned:Node@literal1.session
 == dna/tests/projectors
 root	Projector
 row	Projector@literal1	Projector	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in tests/projectors
 shared	Projector@literal1.tail	__lib_dna__operations___memory_tail__MemoryProjection #92e5fe40
 -- dynamic	sites in core
 dynamic	__StdBytesBytesBuilder	on main|unknown (no caller)|unknown (no instance)
@@ -21838,24 +22102,47 @@ dynamic	__StdBytesBytesBuilder	on main
 dynamic	__lib____types__JsonList	on main
 dynamic	__lib_x2e_x2e__x2e_x2e__lib__pond__db___args__Args	on main
 
-== shared sites in tests #08d84dd7
-dynamic	__StdBytesBytesBuilder	on pool:io
-dynamic	__StdHttpResponder	on pool:io
-dynamic	__StdIoTcpConnFlow	on pool:io
-dynamic	__StdIoTcpConnInline	on pool:io
-dynamic	__StdIoTcpConnections	on pool:io
-dynamic	__StdIoTcpStream	on pool:io
+== shared sites in tests #043f1377
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__core___editing__SourceEditor	on main
+dynamic	__lib_dna__core___editing__WorktreeTools	on main
+dynamic	__lib_dna__core___models__FakeModel	on main
+dynamic	__lib_dna__core___models__ModelRouter	on main
 
-== shared sites in tests #410b6372
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main
-dynamic	__lib_dna__core___record__RowBatch	on main
+== shared sites in tests #105936c5
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__core___journal__FileReceipts	on main
+dynamic	__lib_dna__core___verification__HaleVerification	on main
 
-== shared sites in tests #4bfcca70
+== shared sites in tests #2101fde8
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__StdJsonBuilder	on main
+
+== shared sites in tests #287747bb
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__StdSecretCredential	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__core__pond__realtime__nats___client__NatsClient	on main
 
-== shared sites in tests #6015f44a
+== shared sites in tests #2d9cf02a
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__StdSecretCredential	on main
+dynamic	__lib_dna__core__pond__realtime__nats___client__NatsClient	on main
+
+== shared sites in tests #38ed9e8b
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__core___assembly__Board	on main
+dynamic	__lib_dna__core___assembly__Dna	on main
+dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main
+dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
+dynamic	__lib_dna__core___routing__RoutedJournal	on main
+dynamic	__lib_dna__core___verification__HaleVerification	on main
+
+== shared sites in tests #3f8210c7
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
@@ -21866,44 +22153,40 @@ dynamic	__lib_dna__core___workspace__IsolatedWorktrees	on main
 dynamic	__lib_dna__core___workspace__LocalGit	on main
 dynamic	__lib_dna__core___workspace__MutationGateway	on main
 
-== shared sites in tests #6429d5ee
-dynamic	__lib_dna__core___editing__SourceEditor	on main
-dynamic	__lib_dna__core___editing__WorktreeTools	on main
-dynamic	__lib_dna__core___models__FakeModel	on main
-dynamic	__lib_dna__core___models__ModelRouter	on main
-
-== shared sites in tests #8373b75a
-dynamic	__StdSecretCredential	on main
-dynamic	__lib_dna__core___memory_record__RecordJournal	on main
-dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
-dynamic	__lib_dna__core___routing__RoutedJournal	on main
-dynamic	__lib_dna__core__pond__realtime__nats___client__NatsClient	on main
-
-== shared sites in tests #9fd35e77
-dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
+== shared sites in tests #470ca71f
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 
-== shared sites in tests #bd578611
+== shared sites in tests #55d41509
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__StdJsonBuilder	on main
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
 
-== shared sites in tests #d1b19ae1
-dynamic	__StdSecretCredential	on main
-dynamic	__lib_dna__core__pond__realtime__nats___client__NatsClient	on main
-
-== shared sites in tests #dfb90515
-dynamic	Proc	on main
-dynamic	__StdProcessChild	on main
-dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
+== shared sites in tests #59779aa4
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
-dynamic	__lib_dna__operations___graph__GraphEdge	on main
+dynamic	__lib_dna__core___record__RowBatch	on main
 
-== shared sites in tests #e941acdc
+== shared sites in tests #636dd333
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__StdBytesBytesBuilder	on pool:io
+dynamic	__StdHttpResponder	on pool:io
+dynamic	__StdIoTcpConnFlow	on pool:io
+dynamic	__StdIoTcpConnInline	on pool:io
+dynamic	__StdIoTcpConnections	on pool:io
+dynamic	__StdIoTcpStream	on pool:io
+
+== shared sites in tests #8a2df2f7
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main
+
+== shared sites in tests #9a1b0d65
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___assembly__Dna	on main
 dynamic	__lib_dna__core___editing__SourceEditor	on main
 dynamic	__lib_dna__core___editing__WorktreeTools	on main
@@ -21919,18 +22202,24 @@ dynamic	__lib_dna__core___workspace__IsolatedWorktrees	on main
 dynamic	__lib_dna__core___workspace__LocalGit	on main
 dynamic	__lib_dna__core___workspace__MutationGateway	on main
 
-== shared sites in tests #ed3ab1a3
-dynamic	__lib_dna__core___assembly__Board	on main
-dynamic	__lib_dna__core___assembly__Dna	on main
+== shared sites in tests #b84c5cd5
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	Proc	on main
+dynamic	__StdProcessChild	on main
+dynamic	__lib_dna__core___memory_record__MemoryRecord	on main
+dynamic	__lib_dna__core___memory_record__RecordJournal	on main
+dynamic	__lib_dna__operations___graph__GraphEdge	on main
+
+== shared sites in tests #d1532339
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
 dynamic	__lib_dna__core___memory_record__MemoryReceipts	on main
 dynamic	__lib_dna__core___memory_record__RecordJournal	on main
 dynamic	__lib_dna__core___memory_spine__MemoryLedger	on main
 dynamic	__lib_dna__core___routing__RoutedJournal	on main
-dynamic	__lib_dna__core___verification__HaleVerification	on main
 
-== shared sites in tests #f1adf464
-dynamic	__lib_dna__core___journal__FileReceipts	on main
-dynamic	__lib_dna__core___verification__HaleVerification	on main
+== shared sites in tests #daea3533
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`
+dynamic	__lib_dna__core___workflow_definition__WorkflowCatalog	on main
 
 == shared sites in the seed #042a0a8b
 dynamic	__StdApiHttpConns	on pool:__api_http

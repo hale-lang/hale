@@ -433,11 +433,7 @@ locus StructureCommandCodec {
             return c.target_kind == "dna.position"
                 && self.seat(c.target_id, false)
                 && self.seat(c.thought_author, false)
-                && (
-                    c.thought_class == "goal"
-                        || c.thought_class == "concern"
-                        || c.thought_class == "initiative"
-                )
+                && dna::is_thought_class(c.thought_class)
                 && common.bounded(c.text, 2048, true, false)
                 && (c.thought_rank == "" || dna::thought_rank_ok(c.thought_rank))
                 && (c.asker == "" || c.asker == "agent")
@@ -944,7 +940,7 @@ locus StructureCommandCodec {
             // fields the admission wrote, rebuilt from the command
                 || (
                     c.operation == "dna.thought.bind"
-                        && cli != dna::thought_bound_fields(
+                        && cli != dna::thought_bound_fields_of(
                             context.principal_name,
                             c.thought_class,
                             c.thought_author,
@@ -1322,9 +1318,12 @@ fn amendment_admission(
         {
             return amendment_refused("a thought binds positions the chart states");
         }
+        let class = dna::ThoughtClass::parse(c.thought_class) or {
+            return amendment_refused("a thought is a goal, a concern or an initiative");
+        };
         let why = dna::thought_direction_refusal(
             bodies,
-            c.thought_class,
+            class,
             c.thought_author,
             c.target_id,
         );
@@ -1336,7 +1335,7 @@ fn amendment_admission(
                 structure.request_id_of(c, head, who),
                 dna::thought_bound_fields(
                     who,
-                    c.thought_class,
+                    class,
                     c.thought_author,
                     c.target_id,
                     c.text,

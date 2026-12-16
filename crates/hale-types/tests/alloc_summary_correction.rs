@@ -577,7 +577,7 @@ fn verdict_changes() {
         // sites reclaimed per iteration; thoughts on the chart: 45 more call
         // lines, four more fns reached and three more sites reclaimed per
         // iteration (dna/core/thoughts.hl, the head's thought commands)
-        4939,
+        4940,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -675,8 +675,11 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__teardown_in_steps",
             "__lib_dna__core___teardown__teardown_run",
             "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__concern_refusal",
+            "__lib_dna__core___thoughts__is_thought_class",
             "__lib_dna__core___thoughts__thought_bound_body",
             "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_bound_fields_of",
             "__lib_dna__core___thoughts__thought_direction_refusal",
             "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
@@ -1045,7 +1048,7 @@ fn verdict_changes() {
         // #2465 review: +2, `secrets-declared` and the declared-secrets loop
         // as a fn of its own (its eight sites moved from `provision_secrets`);
         // +3 in its third round, the declaration read and the missing check
-        6079,
+        6080,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -1115,8 +1118,11 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__nerves_vault_prefix",
             "__lib_dna__core___teardown__vault_slots_prefixed",
             "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__concern_refusal",
+            "__lib_dna__core___thoughts__is_thought_class",
             "__lib_dna__core___thoughts__thought_bound_body",
             "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_bound_fields_of",
             "__lib_dna__core___thoughts__thought_direction_refusal",
             "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
@@ -3040,7 +3046,7 @@ fn verdict_changes() {
         // RFC #2411: 42 more, the key store, its lock and the key verb
         // #2465 review: +1, the declared-secrets loop as a fn of its own;
         // +3 in its third round, the declaration read and the missing check
-        5742,
+        5743,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3110,8 +3116,11 @@ fn verdict_changes() {
             "__lib_dna__core___teardown__nerves_vault_prefix",
             "__lib_dna__core___teardown__vault_slots_prefixed",
             "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__concern_refusal",
+            "__lib_dna__core___thoughts__is_thought_class",
             "__lib_dna__core___thoughts__thought_bound_body",
             "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_bound_fields_of",
             "__lib_dna__core___thoughts__thought_direction_refusal",
             "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
@@ -3249,7 +3258,7 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/operations",
         // RFC #2411: one more, the seat check's `word_in` over the principal's positions
-        3458,
+        3459,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3270,8 +3279,11 @@ fn verdict_changes() {
             "__lib_dna__core___roles__record_trust_local",
             "__lib_dna__core___route__show_list",
             "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__concern_refusal",
+            "__lib_dna__core___thoughts__is_thought_class",
             "__lib_dna__core___thoughts__thought_bound_body",
             "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_bound_fields_of",
             "__lib_dna__core___thoughts__thought_direction_refusal",
             "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
@@ -3315,7 +3327,7 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/organization_runtime",
         // RFC #2411: one more, the seat check's `word_in` over the principal's positions
-        3502,
+        3503,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3336,8 +3348,11 @@ fn verdict_changes() {
             "__lib_dna__core___roles__record_trust_local",
             "__lib_dna__core___route__show_list",
             "__lib_dna__core___thoughts__chart_parent",
+            "__lib_dna__core___thoughts__concern_refusal",
+            "__lib_dna__core___thoughts__is_thought_class",
             "__lib_dna__core___thoughts__thought_bound_body",
             "__lib_dna__core___thoughts__thought_bound_fields",
+            "__lib_dna__core___thoughts__thought_bound_fields_of",
             "__lib_dna__core___thoughts__thought_direction_refusal",
             "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
