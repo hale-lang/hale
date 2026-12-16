@@ -483,11 +483,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             .build_struct_gep(st, storage, 1, "bounded.data.ptr")
             .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
         let i64_t = self.context.i64_type();
-        let len = self
-            .builder
-            .build_load(i64_t, len_ptr, "bounded.len")
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
-            .into_int_value();
+        // The length is read after the arguments run, in each arm: a value
+        // that grows the same list (`xs.push(self.grow())`) has run by then,
+        // so the push takes the next slot and a set checks the length it
+        // writes against (GH #2478 review).
         let elem_llvm = self.llvm_basic_type(&elem);
         let func = self.current_fn.expect("bounded intrinsic in fn body");
 
@@ -519,6 +518,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 } else {
                     xv
                 };
+                let len = self
+                    .builder
+                    .build_load(i64_t, len_ptr, "bounded.len")
+                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
+                    .into_int_value();
                 let is_full = self
                     .builder
                     .build_int_compare(
@@ -603,6 +607,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     )));
                 }
                 let idx = iv.into_int_value();
+                let len = self
+                    .builder
+                    .build_load(i64_t, len_ptr, "bounded.len")
+                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
+                    .into_int_value();
                 let neg = self
                     .builder
                     .build_int_compare(
@@ -704,6 +713,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     // type, or a literal of it
                     self.fit_int(xv, &xty, &elem)?
                 };
+                let len = self
+                    .builder
+                    .build_load(i64_t, len_ptr, "bounded.len")
+                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
+                    .into_int_value();
                 let neg = self
                     .builder
                     .build_int_compare(

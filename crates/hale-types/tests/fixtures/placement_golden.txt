@@ -9030,6 +9030,8 @@ row	Store@main1	Store	main	default
 
 == tests/hale/bounded_set_reads_itself_test.hl
 row	Flags@main1	Flags	main	default
+row	Grows@main2	Grows	main	default
+row	Grows@main3	Grows	main	default
 
 == tests/hale/bounded_time_test.hl
 root	Clock

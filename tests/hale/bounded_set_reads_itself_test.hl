@@ -53,6 +53,27 @@ locus Flags {
     }
 }
 
+// An empty list whose value grows it: the push takes the next slot and the
+// set checks the length the value left (GH #2478 review).
+locus Grows {
+    params {
+        on: bounded[Bool; 4];
+    }
+
+    fn grow() -> Bool {
+        self.on.push(false) or discard;
+        return true;
+    }
+
+    fn push_after_grow() {
+        self.on.push(self.grow()) or discard;
+    }
+
+    fn set_after_grow() {
+        self.on.set(0, self.grow()) or discard;
+    }
+}
+
 fn main() {
     let f = Flags { };
     f.on.push(false) or discard;
@@ -68,6 +89,19 @@ fn main() {
     f.set_after_grow(1);
     std::test::assert(f.get(1), "a set after a value that pushes lands in the list");
     std::test::assert_eq_int(f.on.count(), 3, "and the push lands too");
+    let g = Grows { };
+    g.push_after_grow();
+    std::test::assert_eq_int(
+        g.on.count(),
+        2,
+        "a push after a value that pushes takes the next slot",
+    );
+    std::test::assert(!(g.on.at(0) or true), "the value's push is first");
+    std::test::assert(g.on.at(1) or false, "and the outer push second");
+    let h = Grows { };
+    h.set_after_grow();
+    std::test::assert_eq_int(h.on.count(), 1, "the value's push lands");
+    std::test::assert(h.on.at(0) or false, "and the set checks the length it left, so it writes");
     f.names.push("a") or discard;
     f.rename(0);
     std::test::assert_eq_str(f.name(0), "a!", "a text element reads itself and writes");
