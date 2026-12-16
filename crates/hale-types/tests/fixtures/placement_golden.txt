@@ -9028,6 +9028,9 @@ row	Churn@main3	Churn	main	default
 row	Maker@main2	Maker	main	default
 row	Store@main1	Store	main	default
 
+== tests/hale/bounded_set_reads_itself_test.hl
+row	Flags@main1	Flags	main	default
+
 == tests/hale/bounded_time_test.hl
 root	Clock
 row	Clock@literal1	Clock	main	default

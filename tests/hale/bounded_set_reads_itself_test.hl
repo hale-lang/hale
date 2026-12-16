@@ -1,0 +1,80 @@
+// A `set` (or `push`) on a bounded field whose value reads the same
+// field (`self.on.set(i, !self.get(i))`) lost the write: the view pass
+// counted the read (`at`, `count`) as a write of the field, so it took
+// the value for an operand that replaces the list, and snapshotted the
+// list the `set` was handed. The write landed in that copy, and nothing
+// read it again (GH #2478, from a downstream handoff). A read is not a
+// write, and the list a write is handed is never a snapshot: even a value
+// that does write the field (`grow` below) writes before the `set`
+// lands in the place itself.
+locus Flags {
+    params {
+        on: bounded[Bool; 4];
+        names: bounded[String; 4];
+    }
+
+    fn get(i: Int) -> Bool {
+        return self.on.at(i) or false;
+    }
+
+    fn name(i: Int) -> String {
+        return self.names.at(i) or "";
+    }
+
+    fn flip_inline(i: Int) {
+        self.on.set(i, !self.get(i)) or discard;
+    }
+
+    fn flip_bound(i: Int) {
+        let next = !self.get(i);
+        self.on.set(i, next) or discard;
+    }
+
+    fn rename(i: Int) {
+        self.names.set(i, self.name(i) + "!") or discard;
+    }
+
+    fn flip_direct(i: Int) {
+        self.on.set(i, !(self.on.at(i) or false)) or discard;
+    }
+
+    // a value that does write the list: it pushes before the set
+    fn grow() -> Bool {
+        self.on.push(true) or discard;
+        return true;
+    }
+
+    fn set_after_grow(i: Int) {
+        self.on.set(i, self.grow()) or discard;
+    }
+
+    fn copy_last() {
+        self.names.push(self.name(self.names.count() - 1)) or discard;
+    }
+}
+
+fn main() {
+    let f = Flags { };
+    f.on.push(false) or discard;
+    f.on.push(false) or discard;
+    f.flip_inline(0);
+    f.flip_bound(1);
+    std::test::assert(f.get(0), "a set whose value reads the list through a method writes");
+    std::test::assert(f.get(1), "and so does the bound form");
+    f.flip_inline(0);
+    std::test::assert(!f.get(0), "twice flips back");
+    f.flip_direct(1);
+    std::test::assert(!f.get(1), "a set whose value reads the list in place writes");
+    f.set_after_grow(1);
+    std::test::assert(f.get(1), "a set after a value that pushes lands in the list");
+    std::test::assert_eq_int(f.on.count(), 3, "and the push lands too");
+    f.names.push("a") or discard;
+    f.rename(0);
+    std::test::assert_eq_str(f.name(0), "a!", "a text element reads itself and writes");
+    f.copy_last();
+    std::test::assert_eq_str(
+        f.name(1),
+        "a!",
+        "a push whose value reads the list through a method lands",
+    );
+}
