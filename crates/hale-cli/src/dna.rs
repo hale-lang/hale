@@ -1490,6 +1490,9 @@ fn thought_args(args: &[String]) -> Result<Vec<String>, String> {
         ("concern" | "initiative", text) if !text.is_empty() => {
             vec![sub.clone(), "--text".into(), text.join(" ")]
         }
+        ("drop", _) if flags.iter().any(|f| f == "--as") => {
+            return Err("`drop` is yours, not a position's: it takes no --as".into())
+        }
         ("drop", [id]) => vec!["thought-drop".into(), "--id".into(), id.clone()],
         ("list", []) => vec!["thoughts".into()],
         ("list", [p]) => vec!["thoughts".into(), "--position".into(), position(p)],
@@ -4690,7 +4693,7 @@ mod thought_args_tests {
     /// any leg is built.
     #[test]
     fn missing_operands_are_refused() {
-        for bad in [&["goal", "lead"][..], &["concern"], &["drop"], &["list", "a", "b"], &["think", "x"], &["initiative", "--as"], &["concern", "two\nlines"], &[]] {
+        for bad in [&["goal", "lead"][..], &["concern"], &["drop"], &["list", "a", "b"], &["think", "x"], &["initiative", "--as"], &["concern", "two\nlines"], &["drop", "t-1", "--as", "lead"], &[]] {
             assert!(thought_args(&v(bad)).is_err(), "{bad:?}");
         }
     }

@@ -1514,6 +1514,9 @@ locus Leg {
         if verb == "goal" && !is_position(flag(self.a, "--to")) {
             return "`goal` is set on a position directly under yours: --to position:<name>";
         }
+        if verb == "thought-drop" && has_flag(self.a, "--as") {
+            return "`thought-drop` is yours, not a position's: it takes no --as";
+        }
         if verb == "thought-drop" && len(flag(self.a, "--id")) == 0 {
             return "`thought-drop` names the thought: --id <id> (its `id` when it was written)";
         }
