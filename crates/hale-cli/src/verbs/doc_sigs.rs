@@ -312,7 +312,8 @@ fn enum_surface(name: &str, vs: &[EnumVariant], generic: bool) -> Vec<String> {
         .iter()
         .map(|v| VariantShape { name: &v.name.name, fields: v.fields.len(), tag: v.tag.as_deref() })
         .collect();
-    let catch_all = vs.iter().any(|v| v.tag.as_deref().is_some_and(|t| t.contains(",other")));
+    // the json codec's own reading of the tag's options
+    let catch_all = vs.iter().any(hale_syntax::json_gen::variant_is_other);
     let lossless = vs.iter().filter(|v| !v.fields.is_empty()).count();
     [Op::Name, Op::Parse, Op::Variants, Op::Index]
         .into_iter()

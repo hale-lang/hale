@@ -318,7 +318,7 @@ type Delivery = enum {
 
 /// Whatever the venue sent: its only variant is the catch-all, so there
 /// is no `Raw::variants`.
-type Raw = enum { Other(String) `json:",other"` };
+type Raw = enum { Other(String) `json:", other"` };
 
 /// A report column. `Column::name` is the variant, not the generated fn.
 type Column = enum { name, title };
@@ -455,7 +455,7 @@ const MAX_LINE: Int = 4096;
 type ClientError { kind: String = \"\"; detail: String = \"\"; code: Int = 0; }
 @wire_case(snake) type Delivery = enum { AtLeastOnce, Latest }
   // generated: Delivery::name(v) -> String, Delivery::parse(s) -> Delivery fallible(ParseError), Delivery::variants: [Delivery; 2], Delivery::index(v) -> Int
-type Raw = enum { Other(String) `json:\",other\"` }
+type Raw = enum { Other(String) `json:\", other\"` }
   // generated: Raw::name(v) -> String, Raw::parse(s) -> Raw, Raw::index(v) -> Int
 type Column = enum { name, title }
   // generated: Column::parse(s) -> Column fallible(ParseError), Column::variants: [Column; 2], Column::index(v) -> Int
