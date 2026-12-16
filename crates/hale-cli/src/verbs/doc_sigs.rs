@@ -282,8 +282,8 @@ fn type_entry(src: &str, prev_end: usize, t: &TypeDecl) -> SigEntry {
         TypeDeclBody::Struct(fields) => {
             generated = presence_flags(fields);
         }
-        TypeDeclBody::Enum(vs) if t.generics.is_empty() && !vs.is_empty() && !vs.iter().all(|v| v.member) => {
-            generated = enum_surface(&t.name.name, vs);
+        TypeDeclBody::Enum(vs) if !vs.is_empty() && !vs.iter().all(|v| v.member) => {
+            generated = enum_surface(&t.name.name, vs, !t.generics.is_empty());
         }
         _ => {}
     }
@@ -300,25 +300,33 @@ fn presence_flags(fields: &[StructField]) -> Vec<String> {
         .collect()
 }
 
-/// The four functions the compiler writes for an enum (spec/types.md):
-/// `parse` and `variants` only when no variant but a lossless catch-all
-/// carries a value, and `parse` never fails when there is a catch-all.
-fn enum_surface(name: &str, vs: &[EnumVariant]) -> Vec<String> {
-    let catch_all = |v: &EnumVariant| v.tag.as_deref().is_some_and(|t| t.contains(",other"));
-    let carrying: Vec<&EnumVariant> = vs.iter().filter(|v| !v.fields.is_empty()).collect();
-    let mut parts = vec![format!("{name}::name(v) -> String")];
-    if carrying.iter().all(|v| catch_all(v)) && carrying.len() <= 1 {
-        if vs.iter().any(catch_all) {
-            parts.push(format!("{name}::parse(s) -> {name}"));
-        } else {
-            parts.push(format!("{name}::parse(s) -> {name} fallible(ParseError)"));
-        }
-        // the lossless catch-all is left out: it needs a string
-        let n = vs.len() - carrying.len();
-        parts.push(format!("{name}::variants: [{name}; {n}]"));
-    }
-    parts.push(format!("{name}::index(v) -> Int"));
-    parts
+/// The four functions the compiler writes for an enum (spec/types.md), by
+/// the enum pass's own rules: an op its `op_refusal` refuses (`parse` or
+/// `variants` beside a variant that carries values, `variants` when the
+/// only variant is the catch-all, any of the four on a generic enum) is
+/// left out, and so is one whose word a variant declares, since that
+/// spelling names the variant. `parse` never fails beside a catch-all.
+fn enum_surface(name: &str, vs: &[EnumVariant], generic: bool) -> Vec<String> {
+    use hale_syntax::enum_names::{op_refusal, Op, VariantShape};
+    let shapes: Vec<VariantShape<'_>> = vs
+        .iter()
+        .map(|v| VariantShape { name: &v.name.name, fields: v.fields.len(), tag: v.tag.as_deref() })
+        .collect();
+    let catch_all = vs.iter().any(|v| v.tag.as_deref().is_some_and(|t| t.contains(",other")));
+    let lossless = vs.iter().filter(|v| !v.fields.is_empty()).count();
+    [Op::Name, Op::Parse, Op::Variants, Op::Index]
+        .into_iter()
+        .filter(|op| !vs.iter().any(|v| v.name.name == op.word()))
+        .filter(|op| op_refusal(name, &shapes, generic, *op).is_none())
+        .map(|op| match op {
+            Op::Name => format!("{name}::name(v) -> String"),
+            Op::Parse if catch_all => format!("{name}::parse(s) -> {name}"),
+            Op::Parse => format!("{name}::parse(s) -> {name} fallible(ParseError)"),
+            // the lossless catch-all is left out: it needs a string
+            Op::Variants => format!("{name}::variants: [{name}; {}]", vs.len() - lossless),
+            Op::Index => format!("{name}::index(v) -> Int"),
+        })
+        .collect()
 }
 
 /// The methods a `@form` writes (spec/forms.md § Synthesized methods),

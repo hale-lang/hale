@@ -510,8 +510,9 @@ a constitution lists its claims by name and a group is its
 declaration as written; `__`-prefixed names and
 `main` are skipped as in the full reference. What the compiler
 writes for a declaration is one `// generated:` line under it: an
-enum's `E::name` / `E::parse` / `E::variants` / `E::index` (as
-spec/types.md gives them), a `@form` locus's synthesized methods
+enum's `E::name` / `E::parse` / `E::variants` / `E::index` (those
+the enum pass writes for it, spec/types.md: none it would refuse, and
+none whose word a variant of the enum takes), a `@form` locus's synthesized methods
 (spec/forms.md) and the `has_x` / `clear_x` flags of an `x?` field.
 A method the cell cannot take is left out: `sort()` on a vec whose
 cell has no ordering of its own (only `Int`, `Float` and `String`
