@@ -138,6 +138,54 @@ fn friction_reply(path: String, o: hc::CommandsFileFrictionOutcome) -> Reply {
     };
 }
 
+// The thoughts on the chart (dna/core/thoughts.hl): four commands and a read.
+fn goal_reply(path: String, o: hc::CommandsSetGoalOutcome) -> Reply {
+    return match o {
+        hc::CommandsSetGoalOutcome::Result(v) -> command_reply(v),
+        hc::CommandsSetGoalOutcome::Refusal(f) -> refusal_reply(f),
+        hc::CommandsSetGoalOutcome::ServerError -> server_reply(),
+        hc::CommandsSetGoalOutcome::Lost(why) -> lost_reply(path, why),
+    };
+}
+fn concern_reply(path: String, o: hc::CommandsFileConcernOutcome) -> Reply {
+    return match o {
+        hc::CommandsFileConcernOutcome::Result(v) -> command_reply(v),
+        hc::CommandsFileConcernOutcome::Refusal(f) -> refusal_reply(f),
+        hc::CommandsFileConcernOutcome::ServerError -> server_reply(),
+        hc::CommandsFileConcernOutcome::Lost(why) -> lost_reply(path, why),
+    };
+}
+fn initiative_reply(path: String, o: hc::CommandsAddInitiativeOutcome) -> Reply {
+    return match o {
+        hc::CommandsAddInitiativeOutcome::Result(v) -> command_reply(v),
+        hc::CommandsAddInitiativeOutcome::Refusal(f) -> refusal_reply(f),
+        hc::CommandsAddInitiativeOutcome::ServerError -> server_reply(),
+        hc::CommandsAddInitiativeOutcome::Lost(why) -> lost_reply(path, why),
+    };
+}
+fn drop_reply(path: String, o: hc::CommandsDropThoughtOutcome) -> Reply {
+    return match o {
+        hc::CommandsDropThoughtOutcome::Result(v) -> command_reply(v),
+        hc::CommandsDropThoughtOutcome::Refusal(f) -> refusal_reply(f),
+        hc::CommandsDropThoughtOutcome::ServerError -> server_reply(),
+        hc::CommandsDropThoughtOutcome::Lost(why) -> lost_reply(path, why),
+    };
+}
+// The thoughts read's answer, `{"data": <Thoughts>}`; its own refusal
+// (`why`) is the error.
+fn thoughts_value_reply(v: hc::Thoughts) -> Reply {
+    if !v.ok { return Reply { status: 400, error: v.why }; }
+    return Reply { ok: true, status: 200, body: "{\"data\":" + hc::Thoughts::api_encode(v) + "}" };
+}
+fn thoughts_reply(path: String, o: hc::CommandsThoughtsOutcome) -> Reply {
+    return match o {
+        hc::CommandsThoughtsOutcome::Result(v) -> thoughts_value_reply(v),
+        hc::CommandsThoughtsOutcome::Refusal(f) -> refusal_reply(f),
+        hc::CommandsThoughtsOutcome::ServerError -> server_reply(),
+        hc::CommandsThoughtsOutcome::Lost(why) -> lost_reply(path, why),
+    };
+}
+
 fn lookup_reply(path: String, o: hc::CommandsLookupOutcome) -> Reply {
     return match o {
         hc::CommandsLookupOutcome::Result(v) -> command_reply(v),
@@ -420,6 +468,52 @@ locus Head {
         if self.keyed() { return self.relay("FrictionFile", hc::Friction::api_encode(req)); }
         return friction_reply(self.socket, hc::commands_file_friction(self.socket, "", req));
     }
+    fn goal_call(req: hc::GoalSet) -> Reply {
+        if self.keyed() { return self.relay("GoalSet", hc::GoalSet::api_encode(req)); }
+        return goal_reply(self.socket, hc::commands_set_goal(self.socket, "", req));
+    }
+    fn concern_call(req: hc::ConcernFile) -> Reply {
+        if self.keyed() { return self.relay("ConcernFile", hc::ConcernFile::api_encode(req)); }
+        return concern_reply(self.socket, hc::commands_file_concern(self.socket, "", req));
+    }
+    fn initiative_call(req: hc::InitiativeAdd) -> Reply {
+        if self.keyed() { return self.relay("InitiativeAdd", hc::InitiativeAdd::api_encode(req)); }
+        return initiative_reply(self.socket, hc::commands_add_initiative(self.socket, "", req));
+    }
+    fn drop_call(req: hc::ThoughtDrop) -> Reply {
+        if self.keyed() { return self.relay("ThoughtDrop", hc::ThoughtDrop::api_encode(req)); }
+        return drop_reply(self.socket, hc::commands_drop_thought(self.socket, "", req));
+    }
+    // The read under a key goes through the relay as its own line: its
+    // answer is a `Thoughts`, not a command's reply.
+    fn thoughts_call(req: hc::ThoughtsAsk) -> Reply {
+        if self.keyed() {
+            let r = self.keyed_request(
+                "POST",
+                self.prefix() + "/commands",
+                "{\"call\":\"Thoughts\",\"payload\":" + hc::ThoughtsAsk::api_encode(req) + "}",
+            );
+            let text = std::str::from_bytes(r.body);
+            if r.status != 200 {
+                return Reply {
+                    status: r.status,
+                    error: if r.status == 0 {
+                        "the head at " + self.api + " cannot be reached: " + text
+                    } else {
+                        "HTTP " + to_string(r.status) + " " + text
+                    },
+                };
+            }
+            let v = hc::Thoughts::api_decode(text) or {
+                return Reply {
+                    status: 200,
+                    error: "the head's answer did not decode: " + err.kind + ": " + err.field,
+                };
+            };
+            return thoughts_value_reply(v);
+        }
+        return thoughts_reply(self.socket, hc::commands_thoughts(self.socket, "", req));
+    }
     fn lookup_call(req: hc::Lookup) -> Reply {
         if self.keyed() { return self.relay("CommandLookup", hc::Lookup::api_encode(req)); }
         return lookup_reply(self.socket, hc::commands_lookup(self.socket, "", req));
@@ -586,6 +680,88 @@ locus Head {
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);
             r = self.friction_call(req);
+        }
+        return r;
+    }
+    // A thought written (dna/core/thoughts.hl): `kind` is goal, concern,
+    // initiative or drop. It carries the head the leg read; a head that
+    // moved before it landed (`stale_subject`, or a busy record) is read
+    // again and the thought asked again under the new head, for up to ten
+    // seconds. Nothing landed on such an answer, so it is the same act.
+    fn thought(
+        kind: String,
+        request_id: String,
+        from: String,
+        to: String,
+        text: String,
+        rank: String
+    ) -> Reply {
+        let until = std::time::monotonic_ns() + HEAD_MOVED_NS;
+        let mut r = self.thought_once(kind, request_id, from, to, text, rank);
+        while !r.ok
+            && (head_moved(r.error) || r.error == "stale_subject")
+            && std::time::monotonic_ns() < until
+        {
+            std::time::sleep(200ms);
+            if r.error == "stale_subject" && !self.attach() { return r; }
+            r = self.thought_once(kind, request_id, from, to, text, rank);
+        }
+        return r;
+    }
+    fn thought_once(
+        kind: String,
+        request_id: String,
+        from: String,
+        to: String,
+        text: String,
+        rank: String
+    ) -> Reply {
+        if kind == "goal" {
+            return self.goal_call(
+                hc::GoalSet {
+                    request_id: request_id,
+                    record_head: self.record_head,
+                    from: from,
+                    to: to,
+                    text: text,
+                    rank: rank,
+                },
+            );
+        }
+        if kind == "concern" {
+            return self.concern_call(
+                hc::ConcernFile {
+                    request_id: request_id,
+                    record_head: self.record_head,
+                    from: from,
+                    text: text,
+                    rank: rank,
+                },
+            );
+        }
+        if kind == "initiative" {
+            return self.initiative_call(
+                hc::InitiativeAdd {
+                    request_id: request_id,
+                    record_head: self.record_head,
+                    at: from,
+                    text: text,
+                    rank: rank,
+                },
+            );
+        }
+        return self.drop_call(
+            hc::ThoughtDrop { request_id: request_id, record_head: self.record_head, id: to },
+        );
+    }
+    // The thoughts bound to a position, each class in order (a read).
+    fn thoughts(position: String) -> Reply {
+        let until = std::time::monotonic_ns() + HEAD_MOVED_NS;
+        let req = hc::ThoughtsAsk { position: position };
+        let mut r = self.thoughts_call(req);
+        while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
+            std::time::sleep(200ms);
+            r = self.thoughts_call(req);
         }
         return r;
     }

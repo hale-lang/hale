@@ -428,6 +428,20 @@ locus App {
         return dna::trim_nl(r.stdout);
     }
     fn work(args: String) -> String { return self.work_rc(args, 0); }
+    // `hale dna thought …` in the project, against the head: the leg's
+    // thought verbs by their operands; exit 0
+    fn thought(args: String) -> String {
+        let r = dna::run_tool(
+            "sh\n-c\ncd \"$1\" && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HALE_DNA_API=\"$2\" && shift 2 && exec \"$@\"\nsh\n"
+                + self.app + "\n" + self.api + "\n" + toolchain() + "\ndna\nthought\n" + args,
+        );
+        std::test::assert_eq_int(
+            r.code,
+            0,
+            "hale dna thought " + std::str::replace(args, "\n", " ") + ": " + r.stdout + r.stderr,
+        );
+        return dna::trim_nl(r.stdout);
+    }
     // A model leg's run (GH #1131): the leg in the background, its asks for
     // spend relayed until it ends, within `secs`; its exit code checked.
     fn work_pumped(args: String, rc: Int, secs: Int) -> String {
@@ -694,6 +708,50 @@ locus App {
         std::test::assert(
             self.token_of(c2b) != self.token_of(c2),
             l + "under a new token: " + self.token_of(c2b) + " after " + self.token_of(c2),
+        );
+    }
+    // ---- thoughts on the chart (dna/core/thoughts.hl), through the head as
+    // the position: an initiative of its own, listed, dropped. A thought
+    // binds positions the chart states, so `position:agent` is stated
+    // first; after the passes, so no hat a pass wore moves under it.
+    fn thoughts() {
+        let l = "thoughts: ";
+        let label = "record";
+        if !self.has_row("graph.node", "position:agent") {
+            std::test::assert(
+                self.journal.append(
+                    self.journal.revision(),
+                    "graph.node",
+                    "position:agent",
+                    ops::graph_node_body("position", "agent", "Works the fixture's asks.", ""),
+                ).ok,
+                l + "the chart states position:agent",
+            );
+        }
+        // a thought on the chart (dna/core/thoughts.hl), written through the
+        // head as the position: an initiative of its own, listed, dropped
+        let idea = "keep every brief to one page (" + label + ")";
+        let added = self.work("initiative\n--as\nposition:agent\n--text\n" + idea);
+        std::test::assert_eq_str(
+            std::json::find_string_field(added, "state"),
+            "succeeded",
+            l + "an initiative succeeds: " + added,
+        );
+        let thought_id = std::json::find_string_field(added, "id");
+        std::test::assert(len(thought_id) > 0, l + "and names its id: " + added);
+        std::test::assert(
+            std::str::contains(self.thought("list\nagent"), idea),
+            l + "the position's thoughts list it",
+        );
+        let dropped = self.thought("drop\n" + thought_id + "\n--as\nagent");
+        std::test::assert_eq_str(
+            std::json::find_string_field(dropped, "state"),
+            "succeeded",
+            l + "and dropping it succeeds: " + dropped,
+        );
+        std::test::assert(
+            !std::str::contains(self.thought("list\nagent"), idea),
+            l + "after which it is not listed",
         );
     }
     // ---- what a single pass on the record adds: exit codes, a dead leg, run, mcp
@@ -2044,6 +2102,7 @@ locus App {
         self.effects();
         self.hands();
         self.codebase();
+        self.thoughts();
         if self.with_memory {
             self.adopt();
             self.pass("adopted", "2");
