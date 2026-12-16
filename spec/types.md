@@ -1949,7 +1949,12 @@ that reads the same list (`self.on.set(i, !self.get(i))`), grows it
 record holding it (`self.rec.xs.push(self.fresh())`, where `fresh`
 assigns `self.rec`) is seen by the write, and the length a `push` fills
 or a `set` checks is the one the value left. A read (`at`) takes its
-list before its index runs. A place of fields alone (`self.on`,
+list and its length before its index runs, so an index that grows the
+list reads against the length it had; the element itself is loaded after
+the index, from a place of fields as a snapshot the index cannot change,
+and through an indexed place (`self.recs[i].xs.at(…)`) from the live slot,
+which an index that writes that element has already changed (as before
+v0.46.1; #2486 tracks the indexed place). A place of fields alone (`self.on`,
 `self.rec.xs`, a local) is resolved after the arguments; an **indexed**
 place (`self.slots[i].xs`) is addressed before them, so a `push` or
 `set` on one whose value may replace what holds the list is refused at
