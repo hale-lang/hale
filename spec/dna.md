@@ -2726,8 +2726,9 @@ a class, each `{id, class, author, target, text, rank, held}`, the held
 first; the hat's `thoughts` layer is the held ones, under a heading a
 class. The CLI writes them through the head as the leg does its other
 commands (`hale dna thought goal <to> <text…> | concern <text…> |
-initiative <text…> | drop <id> | list [<position>]`, `--as <position>`,
-`--rank`; the leg's verbs `goal`, `concern`, `initiative`,
+initiative <text…>`, `--as <position>`, `--rank`; `drop <id>`, the
+caller's, admitted for any position they hold that wrote the thought or
+that it binds to, so it names none; `list [<position>]`; the leg's verbs `goal`, `concern`, `initiative`,
 `thought-drop` and `thoughts`): over the head's socket as its peer, or
 under a key through its relay, reading the record head itself and asking
 again under the new one when the record moved first (`stale_subject`),

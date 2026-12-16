@@ -231,7 +231,8 @@ hale dna work <verb> …       a leg's verbs against the head's API (--api, --as
                              thought-drop, thoughts, hand, run — the project's performers (dna/org/work.hl);
                              loop --parallel N is a worker: N children, each its own holder; loop --drain ends one
 hale dna thought goal <to> <text…> | concern <text…> | initiative <text…> | drop <id> | list [<position>]
-                             a position's thoughts, written through the head as one you hold (--as <position>, --rank)
+                             a position's thoughts, written through the head as one you hold (--as <position>, --rank;
+                             a drop names none: any position you hold that wrote or holds the thought)
 hale dna models [project]    the catalog (dna/org/models.hl): every backend, and one small request to each
 hale dna models map | rule <selector> <size> [--permit <sizes>] | category <mode>.<size> <model> [--tools] [--price-in N] [--price-out N] [--endpoint <url>] [--key-vault <slot>]
                              which model a Work gets, as rows in your name (--as <who>): a rule says the size a kind of work needs

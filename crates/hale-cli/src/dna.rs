@@ -1424,7 +1424,8 @@ pub fn run(raw_args: &[String]) -> ExitCode {
             Ok(leg_args) => work_exec(Path::new("."), &leg_args),
             Err(why) => {
                 eprintln!("hale dna thought: {why}");
-                eprintln!("usage: hale dna thought goal <to> <text…> | concern <text…> | initiative <text…> | drop <id> | list [<position>]  --as <position> [--rank <1..99>]");
+                eprintln!("usage: hale dna thought goal <to> <text…> | concern <text…> | initiative <text…>  --as <position> [--rank <1..99>]");
+                eprintln!("       hale dna thought drop <id> | list [<position>]");
                 ExitCode::from(2)
             }
         },
@@ -1762,7 +1763,7 @@ fn usage(code: u8) -> ExitCode {
     eprintln!("       hale dna board [project]     the Board's queue: what needs its verdict, escalations, proposals, reports");
     eprintln!("       hale dna task create [--to <locus>|position:<name>] [--as <who>] [--judgment] [--size quick|standard|deep] [--codebase <name>] [--no-wait] <outcome…>");
     eprintln!("                                    ask for an outcome (--judgment: an assessment, a leg's to perform; --to position:<name>: a change the leg holding that position makes, in the attached --codebase when one is named): a row in the record, which a node relays to the organism; prints the Task born or the refusal");
-    eprintln!("       hale dna thought goal <to> <text…> | concern <text…> | initiative <text…> | drop <id> | list [<position>]  --as <position> [--rank <1..99>]");
+    eprintln!("       hale dna thought goal <to> <text…> | concern <text…> | initiative <text…> --as <position> [--rank <1..99>]; drop <id>; list [<position>]");
     eprintln!("                                    a position's goals, concerns and initiatives, written through the head as a position you hold (one JSON line)");
     eprintln!("       hale dna task done <id>      a person reports a handed Task done (--as <who>, --note …); `task reassign <id> --to <who>`");
     eprintln!("                                    under an acceptance practice requiring evidence: --evidence <digest>, or --exception <why> --authorized-by <who>");
@@ -4680,7 +4681,7 @@ mod thought_args_tests {
             thought_args(&v(&["initiative", "cache", "it", "--as", "lead"])).unwrap(),
             v(&["initiative", "--text", "cache it", "--as", "position:lead"])
         );
-        assert_eq!(thought_args(&v(&["drop", "t-1", "--as", "lead"])).unwrap(), v(&["thought-drop", "--id", "t-1", "--as", "position:lead"]));
+        assert_eq!(thought_args(&v(&["drop", "t-1"])).unwrap(), v(&["thought-drop", "--id", "t-1"]));
         assert_eq!(thought_args(&v(&["list"])).unwrap(), v(&["thoughts"]));
         assert_eq!(thought_args(&v(&["list", "lead"])).unwrap(), v(&["thoughts", "--position", "position:lead"]));
     }

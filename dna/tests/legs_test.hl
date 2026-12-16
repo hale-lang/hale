@@ -767,7 +767,7 @@ locus App {
             std::str::contains(self.thought("list\nagent"), idea),
             l + "the position's thoughts list it",
         );
-        let dropped = self.thought("drop\n" + thought_id + "\n--as\nagent");
+        let dropped = self.thought("drop\n" + thought_id);
         std::test::assert_eq_str(
             std::json::find_string_field(dropped, "state"),
             "succeeded",

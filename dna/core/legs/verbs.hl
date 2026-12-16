@@ -868,8 +868,9 @@ locus Leg {
     // ---- thoughts on the chart (dna/core/thoughts.hl), written as the
     // position `--as` names, which the caller must hold: a goal on a
     // position directly under it (`--to`), a concern with the one above
-    // it, an initiative of its own, and a drop by the position that wrote
-    // a thought or the one it binds to (`--id`)
+    // it, an initiative of its own. A drop (`--id`) is the caller's: the
+    // head admits it for any position they hold that wrote the thought or
+    // that it binds to, so it names no position
     fn thought_verb(verb: String) -> Int {
         let kind = if verb == "thought-drop" { "drop" } else { verb };
         let text = flag(self.a, "--text");
@@ -1497,9 +1498,7 @@ locus Leg {
         if verb == "friction" && len(flag(self.a, "--text")) == 0 {
             return "`friction` says what got in the way: --text <what>";
         }
-        if (verb == "goal" || verb == "concern" || verb == "initiative" || verb == "thought-drop")
-            && !is_position(position)
-        {
+        if (verb == "goal" || verb == "concern" || verb == "initiative") && !is_position(position) {
             return "`" + verb + "` is written as a position you hold: --as position:<name>";
         }
         if (verb == "goal" || verb == "concern" || verb == "initiative")

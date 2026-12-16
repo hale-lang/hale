@@ -421,7 +421,7 @@ hale dna thought goal lead "ship the first release this week" --as board
 hale dna thought concern "the build takes forty minutes" --as lead --rank 1
 hale dna thought initiative "cache the toolchain in CI" --as lead
 hale dna thought list lead
-hale dna thought drop <id> --as lead
+hale dna thought drop <id>
 ```
 
-Each prints one JSON line; a write's `id` is the thought's, the one `drop` takes. The verb reads the record's head itself, so you never pass one.
+Each prints one JSON line; a write's `id` is the thought's, the one `drop` takes. A drop names no position: it is yours if any position you hold wrote the thought or holds it. The verb reads the record's head itself, so you never pass one.
