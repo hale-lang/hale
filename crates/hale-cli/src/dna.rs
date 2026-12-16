@@ -1477,6 +1477,11 @@ fn thought_args(args: &[String]) -> Result<Vec<String>, String> {
             words.push(a.clone());
         }
     }
+    // a thought is one line: the leg keeps a flag's value up to its first
+    // line break, so a longer one is refused here, whole
+    if words.iter().any(|w| w.contains('\n') || w.contains('\r')) {
+        return Err("a thought is one line: its text holds a line break".into());
+    }
     let mut out: Vec<String> = match (sub.as_str(), words.as_slice()) {
         ("goal", [to, text @ ..]) if !text.is_empty() => {
             vec!["goal".into(), "--to".into(), position(to), "--text".into(), text.join(" ")]
@@ -4684,7 +4689,7 @@ mod thought_args_tests {
     /// any leg is built.
     #[test]
     fn missing_operands_are_refused() {
-        for bad in [&["goal", "lead"][..], &["concern"], &["drop"], &["list", "a", "b"], &["think", "x"], &["initiative", "--as"], &[]] {
+        for bad in [&["goal", "lead"][..], &["concern"], &["drop"], &["list", "a", "b"], &["think", "x"], &["initiative", "--as"], &["concern", "two\nlines"], &[]] {
             assert!(thought_args(&v(bad)).is_err(), "{bad:?}");
         }
     }

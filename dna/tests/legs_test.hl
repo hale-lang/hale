@@ -730,6 +730,30 @@ locus App {
         }
         // a thought on the chart (dna/core/thoughts.hl), written through the
         // head as the position: an initiative of its own, listed, dropped
+        // a thought is one line: a line break in its text is refused before
+        // the head is asked, by the leg's verb and by the CLI
+        let env = "cd \"$1\" && export HALE_DNA_DISCOVER=off HALE_DNA_NODE_EXPORTER=off HALE_DNA_GRAFANA=off GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HALE_DNA_API=\"$2\" && ";
+        let by_work = dna::run_tool(
+            "sh\n-c\n" + env
+                + "exec \"$3\" dna work concern --as position:agent --text \"$(printf 'one\\ntwo')\"\nsh\n"
+                + self.app + "\n" + self.api + "\n" + toolchain(),
+        );
+        std::test::assert(
+            by_work.code == 2 && std::str::contains(by_work.stderr, "one line"),
+            l + "the leg refuses a two-line thought: " + to_string(by_work.code) + " "
+                + by_work.stdout
+                + by_work.stderr,
+        );
+        let by_cli = dna::run_tool(
+            "sh\n-c\n" + env
+                + "exec \"$3\" dna thought concern \"$(printf 'one\\ntwo')\" --as agent\nsh\n"
+                + self.app + "\n" + self.api + "\n" + toolchain(),
+        );
+        std::test::assert(
+            by_cli.code == 2 && std::str::contains(by_cli.stderr, "one line"),
+            l + "and so does the CLI: " + to_string(by_cli.code) + " " + by_cli.stdout
+                + by_cli.stderr,
+        );
         let idea = "keep every brief to one page (" + label + ")";
         let added = self.work("initiative\n--as\nposition:agent\n--text\n" + idea);
         std::test::assert_eq_str(

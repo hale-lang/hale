@@ -42,6 +42,9 @@ type Args {
     verb: String = "";
     flags: String = "\n"; // "\n--name\nvalue\n" pairs
     error: String = "";
+    // the flags whose value held a line break: `flag` reads only its first
+    // line, so a verb that must have the whole value refuses these
+    broken: String = " ";
 }
 
 fn parse_args() -> Args {
@@ -54,6 +57,7 @@ fn parse_args() -> Args {
             if std::str::contains(VALUED, " " + w + " ") {
                 if i + 1 >= n { a.error = w + " needs a value"; return a; }
                 a.flags = a.flags + w + "\n" + std::env::arg(i + 1) + "\n";
+                if std::str::contains(std::env::arg(i + 1), "\n") { a.broken = a.broken + w + " "; }
                 i = i + 2;
                 continue;
             }
@@ -874,8 +878,13 @@ locus Leg {
         let request = flag_or(
             self.a,
             "--request-id",
-            "work-" + kind + ":" + self.as_position + ":"
-                + dna::digest_of(to + "\n" + text + "\n" + to_string(std::time::now()))[7..23],
+            // bounded whatever the position's name: the head takes a
+            // request id of at most 128 bytes
+            "work-" + kind + ":"
+                + dna::digest_of(
+                    self.as_position + "\n" + to + "\n" + text + "\n"
+                        + to_string(std::time::now()),
+                )[7..39],
         );
         return self.thought_done(
             verb,
@@ -1497,6 +1506,11 @@ locus Leg {
             && len(flag(self.a, "--text")) == 0
         {
             return "`" + verb + "` says what it is: --text <what>";
+        }
+        if (verb == "goal" || verb == "concern" || verb == "initiative")
+            && std::str::contains(self.a.broken, " --text ")
+        {
+            return "`" + verb + "`'s --text is one line: it holds a line break";
         }
         if verb == "goal" && !is_position(flag(self.a, "--to")) {
             return "`goal` is set on a position directly under yours: --to position:<name>";
