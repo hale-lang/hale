@@ -506,12 +506,19 @@ dropped and whitespace collapsed to one line, so defaults, `?`
 fields, tags, decorators, `fallible(E)` and effects read as in the
 source. A fn ends at its body's `{`; a locus keeps its head, its
 `params` and `bus` blocks and its methods' heads, indented under it;
-a constitution lists its claims by name; `__`-prefixed names and
+a constitution lists its claims by name and a group is its
+declaration as written; `__`-prefixed names and
 `main` are skipped as in the full reference. What the compiler
 writes for a declaration is one `// generated:` line under it: an
 enum's `E::name` / `E::parse` / `E::variants` / `E::index` (as
 spec/types.md gives them), a `@form` locus's synthesized methods
 (spec/forms.md) and the `has_x` / `clear_x` flags of an `x?` field.
+A method the cell cannot take is left out: `sort()` on a vec whose
+cell has no ordering of its own (only `Int`, `Float` and `String`
+do), `bump(key)` on a hashmap whose cell is more than its key and one
+counter. The cell is resolved across the seed's files; one it cannot
+resolve (a generic parameter, a type from outside the seed) keeps
+the method with its condition beside it.
 Each file opens with a `// <file>` line, by name. With `--json` it
 is one record per line (`file`/`kind`/`name`/`signature`, and
 `members` and `generated` when there are any). `--sigs --stdlib

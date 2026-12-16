@@ -14,10 +14,97 @@
 //! methods, the `has_x` flag of an `x?` field) is one `//` line under
 //! it, so nobody greps for a surface the source never spells.
 
+use hale_lsp as lsp;
 use hale_syntax::ast::{
     ConstitutionDecl, EnumVariant, FieldOptional, FnDecl, LocusDecl, LocusMember, Program, StructField,
     TopDecl, TypeDecl, TypeDeclBody,
 };
+use std::collections::BTreeMap;
+
+/// The seed's types by name, across all its files: what a `@form`'s cell
+/// resolves to, so a method its cell cannot take is not advertised.
+#[derive(Default)]
+pub(crate) struct SeedShapes {
+    types: BTreeMap<String, Shape>,
+}
+
+enum Shape {
+    /// A record's fields: name and type as written.
+    Record(Vec<(String, String)>),
+    /// An alias, or a scalar over its base: the type it stands for.
+    Over(String),
+    /// A unit-dialect scalar (`quantity`, `distinct`, ...), which counts
+    /// as `Int` for `bump`.
+    Scalar(String),
+    Enum,
+}
+
+/// What a cell type resolves to, as far as the seed can tell.
+enum Cell {
+    Known(String),
+    /// A record of the seed.
+    Record(Vec<(String, String)>),
+    /// An enum of the seed, or a builtin with no ordering.
+    Unordered,
+    /// A generic parameter or a type from outside the seed.
+    Unknown,
+}
+
+impl SeedShapes {
+    pub(crate) fn add(&mut self, program: &Program) {
+        for item in &program.items {
+            let TopDecl::Type(t) = item else { continue };
+            let shape = match &t.body {
+                // every field the record holds, an `x?`'s flags included,
+                // as the checker counts them
+                TypeDeclBody::Struct(fields) => Shape::Record(
+                    fields
+                        .iter()
+                        .map(|f| (f.name.name.clone(), lsp::type_expr_str(&f.ty)))
+                        .collect(),
+                ),
+                TypeDeclBody::Enum(_) => Shape::Enum,
+                TypeDeclBody::Alias(inner) => Shape::Over(lsp::type_expr_str(inner)),
+                TypeDeclBody::Scalar(sc) => Shape::Scalar(lsp::type_expr_str(&sc.base)),
+            };
+            self.types.insert(t.name.name.clone(), shape);
+        }
+    }
+
+    /// `ty` through the seed's aliases and scalars.
+    fn resolve(&self, ty: &str) -> Cell {
+        let mut ty = ty.to_string();
+        for _ in 0..16 {
+            if matches!(ty.as_str(), "Int" | "Float" | "String") {
+                return Cell::Known(ty);
+            }
+            match self.types.get(&ty) {
+                Some(Shape::Over(t)) | Some(Shape::Scalar(t)) => ty = t.clone(),
+                Some(Shape::Record(fields)) => return Cell::Record(fields.clone()),
+                Some(Shape::Enum) => return Cell::Unordered,
+                None if is_unordered_builtin(&ty) => return Cell::Unordered,
+                None => return Cell::Unknown,
+            }
+        }
+        Cell::Unknown
+    }
+
+    /// Whether `ty` counts as `bump`'s counter: `Int`, or a scalar type.
+    fn counts(&self, ty: &str) -> bool {
+        ty == "Int" || matches!(self.types.get(ty), Some(Shape::Scalar(_)))
+    }
+}
+
+/// The builtins a vec does not sort by itself (only `Int`, `Float` and
+/// `String` order without a comparator).
+fn is_unordered_builtin(ty: &str) -> bool {
+    matches!(
+        ty,
+        "Bool" | "Bytes" | "Char" | "I8" | "I16" | "I32" | "I64" | "U8" | "U16" | "U32" | "U64" | "F32" | "U256"
+            | "I256"
+    ) || ty.starts_with('[')
+        || ty.starts_with('(')
+}
 
 /// One declaration of the outline: its head, the lines inside it (a
 /// locus's params, bus and methods) and the compiler-written surfaces,
@@ -77,7 +164,7 @@ fn internal(name: &str) -> bool {
 }
 
 /// Every public top-level declaration of one parsed file, in source order.
-pub(crate) fn sig_entries_for(src: &str, program: &Program) -> Vec<SigEntry> {
+pub(crate) fn sig_entries_for(src: &str, program: &Program, shapes: &SeedShapes) -> Vec<SigEntry> {
     let mut out = Vec::new();
     // Where the text before the next declaration starts: the end of the
     // last one rendered. Anything between (imports, skipped decls) is
@@ -92,7 +179,7 @@ pub(crate) fn sig_entries_for(src: &str, program: &Program) -> Vec<SigEntry> {
                 members: Vec::new(),
                 generated: Vec::new(),
             }),
-            TopDecl::Locus(l) if !internal(&l.name.name) => Some(locus_entry(src, prev_end, l)),
+            TopDecl::Locus(l) if !internal(&l.name.name) => Some(locus_entry(src, prev_end, l, shapes)),
             TopDecl::Type(t) if !internal(&t.name.name) => Some(type_entry(src, prev_end, t)),
             TopDecl::Topic(t) => Some(verbatim("topic", &t.name.name, src, prev_end, t.span)),
             TopDecl::Interface(i) => Some(verbatim("interface", &i.name.name, src, prev_end, i.span)),
@@ -100,6 +187,7 @@ pub(crate) fn sig_entries_for(src: &str, program: &Program) -> Vec<SigEntry> {
             TopDecl::Unit(u) => Some(verbatim("unit", &u.name.name, src, prev_end, u.span)),
             TopDecl::Api(a) => Some(verbatim("api", &a.name.name, src, prev_end, a.span)),
             TopDecl::Constitution(c) => Some(constitution_entry(src, prev_end, c)),
+            TopDecl::Group(g) => Some(verbatim("group", &g.name.name, src, prev_end, g.span)),
             _ => None,
         };
         if let Some(e) = entry {
@@ -121,6 +209,7 @@ fn item_end(item: &TopDecl) -> Option<usize> {
         TopDecl::Unit(u) => u.span,
         TopDecl::Api(a) => a.span,
         TopDecl::Constitution(c) => c.span,
+        TopDecl::Group(g) => g.span,
         _ => return None,
     };
     Some(span.end.as_usize())
@@ -281,7 +370,52 @@ fn form_surface(form: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-fn locus_entry(src: &str, prev_end: usize, l: &LocusDecl) -> SigEntry {
+/// A `@form` locus's synthesized methods, less the ones its cell cannot
+/// take: `sort()` on a vec of cells with no ordering, `bump(key)` on a
+/// hashmap whose cell is more than its key and one counter (the checker's
+/// `refuse_unordered_vec_sort` and `check_hashmap_bump`). A cell the seed
+/// cannot resolve (a generic parameter, a type from outside) keeps the
+/// method with its condition.
+fn form_methods(l: &LocusDecl, shapes: &SeedShapes) -> Vec<String> {
+    let Some(form) = l.form.as_ref().map(|f| f.name.name.as_str()) else {
+        return Vec::new();
+    };
+    let Some(ops) = form_surface(form) else {
+        return Vec::new();
+    };
+    let slot = l.members.iter().find_map(|m| match m {
+        LocusMember::Capacity(cb) => cb.slots.first(),
+        _ => None,
+    });
+    let cell = slot.map_or(Cell::Unknown, |s| shapes.resolve(&lsp::type_expr_str(&s.elem_ty)));
+    let mut out = Vec::new();
+    for op in ops {
+        match (form, *op) {
+            ("vec", "sort()") => match &cell {
+                Cell::Known(_) => out.push(op.to_string()),
+                Cell::Unknown => out.push("sort() (cells of Int, Float or String)".to_string()),
+                Cell::Record(_) | Cell::Unordered => {}
+            },
+            ("hashmap", "bump(key)") => {
+                let key = slot.and_then(|s| s.indexed_by.as_ref()).map(|k| k.name.as_str());
+                match (&cell, key) {
+                    (Cell::Record(fields), Some(key)) => {
+                        let rest: Vec<&(String, String)> = fields.iter().filter(|(n, _)| n != key).collect();
+                        if rest.len() == 1 && shapes.counts(&rest[0].1) {
+                            out.push(op.to_string());
+                        }
+                    }
+                    (Cell::Unknown, _) => out.push("bump(key) (a cell of the key and one Int)".to_string()),
+                    _ => {}
+                }
+            }
+            _ => out.push(op.to_string()),
+        }
+    }
+    out
+}
+
+fn locus_entry(src: &str, prev_end: usize, l: &LocusDecl, shapes: &SeedShapes) -> SigEntry {
     let start = head_start(src, prev_end, l.span.start.as_usize());
     // The head runs to the body's `{`: decorators, `main`, generics and
     // header annotations as written.
@@ -315,12 +449,7 @@ fn locus_entry(src: &str, prev_end: usize, l: &LocusDecl) -> SigEntry {
         }
         prev = prev.max(end);
     }
-    let generated = l
-        .form
-        .as_ref()
-        .and_then(|f| form_surface(&f.name.name))
-        .map(|ops| ops.iter().map(|o| o.to_string()).collect())
-        .unwrap_or_default();
+    let generated = form_methods(l, shapes);
     SigEntry { kind: "locus", name: l.name.name.clone(), signature, members, generated }
 }
 

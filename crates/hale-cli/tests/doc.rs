@@ -269,7 +269,17 @@ fn groups_constitutions_and_claims_are_documented() {
     let out = Command::new(env!("CARGO_BIN_EXE_hale")).arg("doc").arg(&f).output().expect("run doc");
     let md = String::from_utf8_lossy(&out.stdout).to_string();
     let json = Command::new(env!("CARGO_BIN_EXE_hale")).arg("doc").arg("--json").arg(&f).output().expect("run doc");
+    let sigs = hale_doc(&["--sigs"], &f);
+    let sigs_json = hale_doc(&["--sigs", "--json"], &f);
     let _ = std::fs::remove_dir_all(&dir);
+    // the outline names the law's vocabulary too
+    assert!(sigs.contains("\ngroup workers = { work };\n"), "{sigs}");
+    assert!(sigs.contains("\nconstitution Law { workers_quiet; }\n"), "{sigs}");
+    let sv: serde_json::Value = serde_json::from_str(&sigs_json).expect("json");
+    assert!(
+        sv.as_array().unwrap().iter().any(|e| e["kind"] == "group" && e["signature"] == "group workers = { work };"),
+        "{sigs_json}"
+    );
     assert!(md.contains("### workers\n\n```hale\ngroup workers = { work };\n```\n\nThe code that does the work."), "{md}");
     assert!(md.contains("### Law\n\n```hale\nconstitution Law\n```\n\nThe program's law: the workers never print."), "{md}");
     assert!(md.contains("- `workers_quiet: forbid reaches(workers, effects(stdio));` — The workers never print."), "{md}");
@@ -317,6 +327,9 @@ type Quote {
 /// A session number, within the server's limit.
 type Session = distinct Int { range: 0..64; }
 
+/// A count per tag.
+type Tally { tag: String; n: Int; }
+
 /// What a publish carries out of the program.
 type Outbound { subject: String = ""; data: Bytes = b""; }
 
@@ -337,6 +350,18 @@ const MAX_LINE: Int = 4096;
 /// The ids of messages not yet acknowledged, oldest first.
 @form(vec)
 locus Pending { capacity { heap items of Int; } }
+
+/// Bools have no ordering: no `sort()`.
+@form(vec)
+locus Flags { capacity { heap xs of Bool; } }
+
+/// A key and one counter: `bump`.
+@form(hashmap)
+locus Tallies { capacity { pool items of Tally indexed_by tag; } }
+
+/// A richer cell: no `bump`.
+@form(hashmap)
+locus Quotes { capacity { pool items of Quote indexed_by symbol; } }
 
 /// A client of one server. Open it with `open`, publish with `publish`,
 /// and close it with `close`; every method that talks to the server
@@ -404,6 +429,12 @@ fn sigs_outline_is_the_surface_as_written() {
 const MAX_LINE: Int = 4096;
 @form(vec) locus Pending
   // generated: push(x), get(i) fallible(IndexError), set(i, x) fallible(IndexError), pop() fallible(IndexError), len(), is_empty(), sort(), sort_by(cmp), sort_desc_by(cmp), clear(), truncate(n)
+@form(vec) locus Flags
+  // generated: push(x), get(i) fallible(IndexError), set(i, x) fallible(IndexError), pop() fallible(IndexError), len(), is_empty(), sort_by(cmp), sort_desc_by(cmp), clear(), truncate(n)
+@form(hashmap) locus Tallies
+  // generated: get(key) fallible(KeyError), set(value), has(key), remove(key) fallible(KeyError), len(), is_empty(), key_at(i) fallible(IndexError), entry_at(i) fallible(IndexError), bump(key)
+@form(hashmap) locus Quotes
+  // generated: get(key) fallible(KeyError), set(value), has(key), remove(key) fallible(KeyError), len(), is_empty(), key_at(i) fallible(IndexError), entry_at(i) fallible(IndexError)
 @sealed locus Client {
   params { url: String = \"tcp://127.0.0.1:4222\"; timeout: Duration = 5s; delivery: Delivery = Delivery::AtLeastOnce; }
   bus { publish ClientOut; }
@@ -420,6 +451,7 @@ type ClientError { kind: String = \"\"; detail: String = \"\"; code: Int = 0; }
 type Quote { symbol: String `json:\"sym\"`; last?: Int; expires_at?: Time clearable; }
   // generated: has_last: Bool, has_expires_at: Bool, clear_expires_at: Bool
 type Session = distinct Int { range: 0..64; }
+type Tally { tag: String; n: Int; }
 type Outbound { subject: String = \"\"; data: Bytes = b\"\"; }
 topic ClientOut { payload: Outbound; subject: \"client.out\"; }
 interface Store { fn put(k: String) -> Int fallible(ClientError); }

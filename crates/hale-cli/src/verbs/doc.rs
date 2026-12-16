@@ -125,8 +125,16 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
         .unwrap_or_else(|| target.display().to_string());
     md.push_str(&format!("# API — {}\n", seed_name));
     let mut json_items: Vec<serde_json::Value> = Vec::new();
+    // `--sigs` resolves a `@form`'s cell against the whole seed, so it
+    // reads every file's types first.
+    let mut shapes = crate::verbs::doc_sigs::SeedShapes::default();
     if sigs {
         md = format!("// {}: signatures\n", seed_name);
+        for f in &files {
+            if let Some(program) = fs::read_to_string(f).ok().and_then(|src| hale_syntax::parse_source(&src).ok()) {
+                shapes.add(&program);
+            }
+        }
     }
 
     for f in &files {
@@ -150,7 +158,7 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
             }
         };
         if sigs {
-            let entries = crate::verbs::doc_sigs::sig_entries_for(&src, &program);
+            let entries = crate::verbs::doc_sigs::sig_entries_for(&src, &program, &shapes);
             if entries.is_empty() {
                 continue;
             }
