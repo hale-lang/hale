@@ -508,7 +508,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // retired one. An indexed place is evaluated here, first, so its
         // index runs once and before the arguments (GH #2478 review).
         let st = self.llvm_bounded_storage_type(&elem, cap);
-        let early = if Self::bounded_field_place(&args[0]) {
+        // A read (`at`) takes its list first, as it always has: an index
+        // that writes the list is seen after the read.
+        let early = if name != "at" && Self::bounded_field_place(&args[0]) {
             None
         } else {
             Some(self.bounded_place(&args[0], scope)?)

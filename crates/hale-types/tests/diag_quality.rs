@@ -1179,6 +1179,49 @@ fn main() {{ let s = Sink {{ }}; }}
     }
 }
 
+/// GH #2478: a bounded `push` or `set` on an indexed place whose value may
+/// replace the record that holds the list is refused: the place is
+/// addressed before the value runs, so the write would land in storage the
+/// value retired. The diagnostic names the place and the fix. A place of
+/// fields alone (resolved after the value), a value that only reads, and
+/// the bound form pass.
+#[test]
+fn an_indexed_bounded_write_whose_value_replaces_the_place_is_refused() {
+    let program = |body: &str| {
+        format!(
+            r#"
+type Holder {{ xs: bounded[Bool; 4]; }}
+locus Owner {{
+    params {{ recs: [Holder; 2] = [Holder {{ }}, Holder {{ }}]; rec: Holder = Holder {{ }}; }}
+    fn fresh() -> Bool {{ self.recs[0] = Holder {{ }}; self.rec = Holder {{ }}; return true; }}
+    fn peek() -> Bool {{ return self.recs[0].xs.at(0) or false; }}
+    {body}
+}}
+fn main() {{ let o = Owner {{ }}; }}
+"#
+        )
+    };
+    let refused = |m: &String| m.contains("is addressed before the value is evaluated");
+    let ds = diags(&program("fn bad(i: Int) { self.recs[i].xs.push(self.fresh()) or discard; }"));
+    let hit: Vec<&String> = ds.iter().filter(|m| refused(m)).collect();
+    assert_eq!(hit.len(), 1, "an indexed push whose value replaces the place: {ds:?}");
+    assert!(
+        hit[0].contains("`self.recs[…].xs`") && hit[0].contains("Bind the value to a `let` first"),
+        "the diagnostic names the place and the fix: {}",
+        hit[0]
+    );
+    let set = diags(&program("fn bad(i: Int) { self.recs[i].xs.set(0, self.fresh()) or discard; }"));
+    assert_eq!(set.iter().filter(|m| refused(m)).count(), 1, "and a set: {set:?}");
+    for ok in [
+        "fn fields() { self.rec.xs.push(self.fresh()) or discard; }",
+        "fn reads(i: Int) { self.recs[i].xs.push(self.peek()) or discard; }",
+        "fn bound(i: Int) { let v = self.fresh(); self.recs[i].xs.push(v) or discard; }",
+    ] {
+        let ds = diags(&program(ok));
+        assert!(!ds.iter().any(refused), "{ok}: {ds:?}");
+    }
+}
+
 /// A stdlib locus's `__` method is the standard library's own: it is how
 /// the stdlib's free functions reach a sealed value and may hand back
 /// what the value seals (`Credential.__resolved` answers the secret), so a

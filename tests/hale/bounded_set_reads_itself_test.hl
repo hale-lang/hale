@@ -101,6 +101,23 @@ locus Owner {
     }
 }
 
+// A read takes its list before its index runs: an index that writes the
+// list is seen after the read (GH #2478 review).
+locus Reads {
+    params {
+        xs: bounded[Int; 4];
+    }
+
+    fn replace() -> Int {
+        self.xs.set(0, 99) or discard;
+        return 0;
+    }
+
+    fn read_then_replace() -> Int {
+        return self.xs.at(self.replace()) or - 1;
+    }
+}
+
 fn main() {
     let f = Flags { };
     f.on.push(false) or discard;
@@ -142,6 +159,14 @@ fn main() {
     o.set_after_fresh();
     std::test::assert_eq_int(o.rec.xs.count(), 1, "a set after a value that replaces the record");
     std::test::assert(o.rec.xs.at(0) or false, "writes the new record's slot");
+    let r = Reads { };
+    r.xs.push(7) or discard;
+    std::test::assert_eq_int(
+        r.read_then_replace(),
+        7,
+        "a read takes the list before its index writes it",
+    );
+    std::test::assert_eq_int(r.xs.at(0) or - 1, 99, "and the index's write lands");
     f.names.push("a") or discard;
     f.rename(0);
     std::test::assert_eq_str(f.name(0), "a!", "a text element reads itself and writes");
