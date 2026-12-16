@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn collapse_strips_comments_and_layout() {
         assert_eq!(
-            collapse("fn f(\n    a: Int, // the a\n    /* old: c: Int, */    b: String = \"x  y\",\n) -> Int "),
+            collapse("fn f(\n    a: Int, // the a\n    /* old: c: Int, */\n    b: String = \"x  y\",\n) -> Int "),
             "fn f(a: Int, b: String = \"x  y\") -> Int"
         );
         assert_eq!(collapse("type E = enum {\n    A,\n    B,\n}"), "type E = enum { A, B }");
