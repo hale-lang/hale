@@ -637,14 +637,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 }))
             }
             "at" => {
-                let (iv, ity) = self.lower_expr(&args[1], scope)?;
-                if ity != CodegenTy::Int {
-                    return Err(CodegenError::Unsupported(format!(
-                        "f.at(i): index must be Int, got {}",
-                        ity
-                    )));
-                }
-                let idx = iv.into_int_value();
+                // A read is as it always was: the list and its length are
+                // taken before the index runs, so an index that grows the
+                // list reads against the length it had (#2484 review).
                 let (storage, _owner) = match early {
                     Some(p) => p,
                     None => self.bounded_place(&args[0], scope)?,
@@ -655,6 +650,14 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     .build_load(i64_t, len_ptr, "bounded.len")
                     .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
                     .into_int_value();
+                let (iv, ity) = self.lower_expr(&args[1], scope)?;
+                if ity != CodegenTy::Int {
+                    return Err(CodegenError::Unsupported(format!(
+                        "f.at(i): index must be Int, got {}",
+                        ity
+                    )));
+                }
+                let idx = iv.into_int_value();
                 let neg = self
                     .builder
                     .build_int_compare(

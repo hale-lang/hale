@@ -118,6 +118,27 @@ locus Reads {
     }
 }
 
+// An indexed read whose index grows the list reads against the length the
+// list had before: the append lands, the read is past the end.
+type Slot {
+    xs: bounded[Int; 4];
+}
+
+locus IndexedReads {
+    params {
+        recs: [Slot; 2] = [Slot { }, Slot { }];
+    }
+
+    fn append_and_return_zero() -> Int {
+        self.recs[0].xs.push(5) or discard;
+        return 0;
+    }
+
+    fn read_while_growing() -> Int {
+        return self.recs[0].xs.at(self.append_and_return_zero()) or - 1;
+    }
+}
+
 fn main() {
     let f = Flags { };
     f.on.push(false) or discard;
@@ -167,6 +188,13 @@ fn main() {
         "a read takes the list before its index writes it",
     );
     std::test::assert_eq_int(r.xs.at(0) or - 1, 99, "and the index's write lands");
+    let ir = IndexedReads { };
+    std::test::assert_eq_int(
+        ir.read_while_growing(),
+            -1,
+        "an indexed read checks the length before its index grew it",
+    );
+    std::test::assert_eq_int(ir.recs[0].xs.count(), 1, "and the index's append lands");
     f.names.push("a") or discard;
     f.rename(0);
     std::test::assert_eq_str(f.name(0), "a!", "a text element reads itself and writes");

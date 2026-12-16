@@ -9032,6 +9032,7 @@ row	Store@main1	Store	main	default
 row	Flags@main1	Flags	main	default
 row	Grows@main2	Grows	main	default
 row	Grows@main3	Grows	main	default
+row	IndexedReads@main6	IndexedReads	main	default
 row	Owner@main4	Owner	main	default
 row	Reads@main5	Reads	main	default
 
