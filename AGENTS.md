@@ -368,6 +368,7 @@ hale test <dir>              # run *_test.hl files
 hale fmt <path>              # canonical form; zero config
 hale verify <dir>            # like check, but ANY finding fails (CI gate)
 hale doc --stdlib            # every stdlib fn, signature + effect classes
+hale doc --sigs <dir>        # a seed's or vendored package's signatures, no prose
 ```
 
 Iterate against `hale check` until it prints `ok: N file(s)

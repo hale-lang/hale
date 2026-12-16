@@ -46,7 +46,7 @@ pub(crate) fn usage() {
     eprintln!("    hale fmt   [file | dir] ...   canonical formatter (default: cwd)");
     eprintln!("        [--check] [--diff] [--stdin]");
     eprintln!("    hale doc   [file | dir]       render the seed's API reference (/// doc comments)");
-    eprintln!("        [--json] [-o <path>] [--stdlib: the std:: surface]");
+    eprintln!("        [--sigs] [--json] [-o <path>] [--stdlib: the std:: surface]");
     eprintln!("    hale fetch [repo-root]        fetch git deps from hale.toml into vendor/");
     eprintln!("    hale lsp                      stdio Language Server (diagnostics)");
     eprintln!("    hale mcp                      stdio Model Context Protocol server (agent tools)");
@@ -363,6 +363,8 @@ hale doc [file | dir]         render the seed's API reference (`///` comments)
 Markdown on stdout, one entry per documented declaration of the
 seed's `.hl` files.
 
+  --sigs        signatures only: a terse outline of the declarations
+                as written, no doc text (with --stdlib too)
   --json        the same items as JSON instead of Markdown
   -o <path>     write to <path> instead of stdout (`--out` too)
   --stdlib      document the `std::` surface instead of a seed

@@ -224,7 +224,7 @@ like a test in `tests/` does.
 | `hale bench -compare` *(planned)* | Build and run external equivalents alongside |
 | `hale verify` | Layer-2 discipline gate: `check`'s full analysis, ANY finding fails (no execution) |
 | `hale fmt` | Canonical formatter (Go-style: zero config; see below) |
-| `hale doc` | API reference from `///` doc comments (Markdown / `--json`; see below) |
+| `hale doc` | API reference from `///` doc comments (Markdown / `--json`, or a signature outline with `--sigs`; see below) |
 | `hale describe <endpoint \| file>` | A served exposure's description (GH #1417, `spec/api.md` § The description): members, streams, schemas, the caller and the roles it holds; an endpoint is a socket path, `http://host:port` (the caller named by `--token`) or `ws://host:port` (a hub), and the document is the bytes the exposure serves; from a program it is `hale check --api` (the inventory, or one exposure for `--exposure NAME --caller P`) |
 | `hale call <endpoint> <member> [json]` | Read the description, call one member naming its digest, print the response; a handler error or a refusal on stderr with exit 1, `--receipt` for the answer as the exposure wrote it |
 | `hale watch <ws://hub> <topic>` | Subscribe to a stream of a hub; one JSON line per frame (`subscribed`, `event` with its `seq`) |
@@ -499,6 +499,24 @@ and skipped with exit 1. Doc text is recovered positionally (the
 lines directly above the declaration, stepping over decorator
 lines). The parser attaches the same `///` comments to declarations
 for the documents a surface generates (spec/tokens.md § Doc comments).
+
+`hale doc --sigs [file | dir]` renders the same declarations as a
+terse outline with no doc text: each one as written, comments
+dropped and whitespace collapsed to one line, so defaults, `?`
+fields, tags, decorators, `fallible(E)` and effects read as in the
+source. A fn ends at its body's `{`; a locus keeps its head, its
+`params` and `bus` blocks and its methods' heads, indented under it;
+a constitution lists its claims by name; `__`-prefixed names and
+`main` are skipped as in the full reference. What the compiler
+writes for a declaration is one `// generated:` line under it: an
+enum's `E::name` / `E::parse` / `E::variants` / `E::index` (as
+spec/types.md gives them), a `@form` locus's synthesized methods
+(spec/forms.md) and the `has_x` / `clear_x` flags of an `x?` field.
+Each file opens with a `// <file>` line, by name. With `--json` it
+is one record per line (`file`/`kind`/`name`/`signature`, and
+`members` and `generated` when there are any). `--sigs --stdlib
+[<query>]` does the same for the `std::` reference (a locus's params
+as its first member; `effects` on each `--json` record).
 
 `hale doc --stdlib` renders the `std::` surface instead: the
 rename table supplies public paths, the bundled stdlib source
