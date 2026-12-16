@@ -74,6 +74,33 @@ locus Grows {
     }
 }
 
+// A value that replaces the record holding the list: the write lands in
+// the record that holds it after the value runs, never in the retired one
+// (GH #2478 review).
+type Holder {
+    xs: bounded[Bool; 4];
+}
+
+locus Owner {
+    params {
+        rec: Holder = Holder { };
+    }
+
+    fn fresh() -> Bool {
+        self.rec = Holder { };
+        self.rec.xs.push(false) or discard;
+        return true;
+    }
+
+    fn push_after_fresh() {
+        self.rec.xs.push(self.fresh()) or discard;
+    }
+
+    fn set_after_fresh() {
+        self.rec.xs.set(0, self.fresh()) or discard;
+    }
+}
+
 fn main() {
     let f = Flags { };
     f.on.push(false) or discard;
@@ -102,6 +129,19 @@ fn main() {
     h.set_after_grow();
     std::test::assert_eq_int(h.on.count(), 1, "the value's push lands");
     std::test::assert(h.on.at(0) or false, "and the set checks the length it left, so it writes");
+    let o = Owner { };
+    o.rec.xs.push(false) or discard;
+    o.rec.xs.push(false) or discard;
+    o.push_after_fresh();
+    std::test::assert_eq_int(
+        o.rec.xs.count(),
+        2,
+        "a push after a value that replaces the record lands in the new one",
+    );
+    std::test::assert(o.rec.xs.at(1) or false, "after the value's own push");
+    o.set_after_fresh();
+    std::test::assert_eq_int(o.rec.xs.count(), 1, "a set after a value that replaces the record");
+    std::test::assert(o.rec.xs.at(0) or false, "writes the new record's slot");
     f.names.push("a") or discard;
     f.rename(0);
     std::test::assert_eq_str(f.name(0), "a!", "a text element reads itself and writes");

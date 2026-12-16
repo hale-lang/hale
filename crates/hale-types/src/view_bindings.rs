@@ -3713,8 +3713,12 @@ impl<'p, 'a> Walk<'p, 'a> {
         // The list a bounded write is handed is the place it writes, never
         // a snapshot: a value that does write the list runs first, and the
         // write then lands in the place (a copy would take it, and nothing
-        // reads a copy again; GH #2478).
-        let mut keys = self.operands_keeping(&ops, if bounded { Some(list_at) } else { None });
+        // reads a copy again; GH #2478). Lowering resolves a place of
+        // fields alone after the arguments, through the owner live then; an
+        // indexed place is addressed before them, so it keeps the copy a
+        // value that replaces it would leave dangling otherwise.
+        let kept = bounded && args.first().is_some_and(|l| field_place(l));
+        let mut keys = self.operands_keeping(&ops, if kept { Some(list_at) } else { None });
         // A bounded `push` or `set`: what its value is, for the store's
         // own copy (`BoundedStore`), decided at the body's end.
         if bounded {
@@ -6479,5 +6483,16 @@ pub(crate) mod tests {
         assert!(place_copies("let mut x = mk(p); x.flag = true;").is_empty());
         assert_eq!(place_copies("let mut x = mk(p); x.o.k = 7;"), [("x.o.k = 7;".to_string(), PLACE_WRITTEN)]);
         assert_eq!(place_copies("let mut y = whole(p); y.k = 7;"), [("y.k = 7;".to_string(), PLACE_WRITTEN)]);
+    }
+}
+
+/// Whether `e` is a place of fields alone (a local, or a field chain under
+/// `self` or a local): lowering a bounded write resolves such a place after
+/// its arguments run (GH #2478).
+fn field_place(e: &Expr) -> bool {
+    match e {
+        Expr::Ident(_) | Expr::KwSelf(_) => true,
+        Expr::Field { receiver, .. } => field_place(receiver),
+        _ => false,
     }
 }
