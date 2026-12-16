@@ -269,7 +269,17 @@ fn groups_constitutions_and_claims_are_documented() {
     let out = Command::new(env!("CARGO_BIN_EXE_hale")).arg("doc").arg(&f).output().expect("run doc");
     let md = String::from_utf8_lossy(&out.stdout).to_string();
     let json = Command::new(env!("CARGO_BIN_EXE_hale")).arg("doc").arg("--json").arg(&f).output().expect("run doc");
+    let sigs = hale_doc(&["--sigs"], &f);
+    let sigs_json = hale_doc(&["--sigs", "--json"], &f);
     let _ = std::fs::remove_dir_all(&dir);
+    // the outline names the law's vocabulary too
+    assert!(sigs.contains("\ngroup workers = { work };\n"), "{sigs}");
+    assert!(sigs.contains("\nconstitution Law { workers_quiet; }\n"), "{sigs}");
+    let sv: serde_json::Value = serde_json::from_str(&sigs_json).expect("json");
+    assert!(
+        sv.as_array().unwrap().iter().any(|e| e["kind"] == "group" && e["signature"] == "group workers = { work };"),
+        "{sigs_json}"
+    );
     assert!(md.contains("### workers\n\n```hale\ngroup workers = { work };\n```\n\nThe code that does the work."), "{md}");
     assert!(md.contains("### Law\n\n```hale\nconstitution Law\n```\n\nThe program's law: the workers never print."), "{md}");
     assert!(md.contains("- `workers_quiet: forbid reaches(workers, effects(stdio));` — The workers never print."), "{md}");
@@ -279,4 +289,236 @@ fn groups_constitutions_and_claims_are_documented() {
     let kinds: Vec<(&str, &str)> =
         v.as_array().unwrap().iter().map(|e| (e["kind"].as_str().unwrap(), e["name"].as_str().unwrap())).collect();
     assert!(kinds.contains(&("group", "workers")) && kinds.contains(&("constitution", "Law")), "{kinds:?}");
+}
+
+/// `hale doc --sigs`: the seed's surface as an outline. Each file of the
+/// seed documents its declarations at length, as a vendored package does;
+/// the outline keeps the declarations as written and drops the prose.
+const SIGS_TYPES: &str = r#"// shapes of the client
+
+/// A failure, on the value channel. `kind` is stable: "connect",
+/// "closed", "timeout"; `detail` is the server's own words, when it gave
+/// any, and empty otherwise. Callers match on `kind` and log `detail`.
+type ClientError {
+    kind: String = "";   // stable
+    detail: String = "";
+    code: Int = 0;
+}
+
+/// How a message is delivered. `AtLeastOnce` keeps every message until
+/// the server acknowledges it; `Latest` keeps only the newest per
+/// subject, and a newer one replaces an older one still unsent.
+@wire_case(snake)
+type Delivery = enum {
+    /// Every message, until acknowledged.
+    AtLeastOnce,
+    /// Only the newest per subject.
+    Latest,
+};
+
+/// Whatever the venue sent: its only variant is the catch-all, so there
+/// is no `Raw::variants`.
+type Raw = enum { Other(String) `json:", other"` };
+
+/// A report column. `Column::name` is the variant, not the generated fn.
+type Column = enum { name, title };
+
+/// A quote as the venue sends it. `last` is absent until the first
+/// trade; `expires_at` can be cleared by a later quote.
+type Quote {
+    symbol: String `json:"sym"`;
+    last?: Int;
+    expires_at?: Time clearable;
+}
+
+/// A session number, within the server's limit.
+type Session = distinct Int { range: 0..64; }
+
+/// A count per tag.
+type Tally { tag: String; n: Int; }
+
+/// What a publish carries out of the program.
+type Outbound { subject: String = ""; data: Bytes = b""; }
+
+/// The outbound stream, one message per publish.
+topic ClientOut { payload: Outbound; subject: "client.out"; }
+
+/// Anything a message can be stored in.
+interface Store {
+    /// Keep one, returning its sequence.
+    fn put(k: String) -> Int fallible(ClientError);
+}
+"#;
+
+const SIGS_CLIENT: &str = r#"/// The longest control line the server accepts, in bytes. A longer one
+/// is refused with `-ERR`, and the connection is closed.
+const MAX_LINE: Int = 4096;
+
+/// The ids of messages not yet acknowledged, oldest first.
+@form(vec)
+locus Pending { capacity { heap items of Int; } }
+
+/// Bools have no ordering: no `sort()`.
+@form(vec)
+locus Flags { capacity { heap xs of Bool; } }
+
+/// A key and one counter: `bump`.
+@form(hashmap)
+locus Tallies { capacity { pool items of Tally indexed_by tag; } }
+
+/// A richer cell: no `bump`.
+@form(hashmap)
+locus Quotes { capacity { pool items of Quote indexed_by symbol; } }
+
+/// A client of one server. Open it with `open`, publish with `publish`,
+/// and close it with `close`; every method that talks to the server
+/// reports a failure as a `ClientError` on the value channel, never as a
+/// panic, so a caller can retry or give up as it sees fit.
+@sealed
+locus Client {
+    params {
+        url: String = "tcp://127.0.0.1:4222";   // where
+        timeout: Duration = 5s;
+        delivery: Delivery = Delivery::AtLeastOnce;
+    }
+    bus { publish ClientOut; }
+
+    /// Connect, or say why not.
+    fn open() -> Bool { return true; }
+
+    /// Publish `data` on `subject`. Fails when the connection is closed
+    /// or the server refuses the frame.
+    fn publish(
+        subject: String,
+        data: Bytes
+    ) fallible(ClientError) {
+        return;
+    }
+
+    fn __frame(b: Bytes) -> Int { return 0; }
+
+    /// Close the connection; idempotent.
+    fn close() { }
+}
+
+/// A fresh reply subject under `prefix`.
+/* kept for the callers that still pass one */
+@unbounded
+fn new_inbox(prefix: String) -> String { return prefix + ".1"; }
+
+fn __helper() -> Int { return 0; }
+fn main() { }
+"#;
+
+fn write_sigs_seed(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("hale_doc_test_{}_{}", std::process::id(), tag)).join("client");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("types.hl"), SIGS_TYPES).expect("write");
+    std::fs::write(dir.join("client.hl"), SIGS_CLIENT).expect("write");
+    dir
+}
+
+fn hale_doc(args: &[&str], target: &std::path::Path) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_hale")).arg("doc").args(args).arg(target).output().expect("run doc");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).expect("utf-8")
+}
+
+#[test]
+fn sigs_outline_is_the_surface_as_written() {
+    let dir = write_sigs_seed("sigs");
+    let sigs = hale_doc(&["--sigs"], &dir);
+    let full = hale_doc(&[], &dir);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    let expected = "// client: signatures
+
+// client.hl
+const MAX_LINE: Int = 4096;
+@form(vec) locus Pending
+  // generated: push(x), get(i) fallible(IndexError), set(i, x) fallible(IndexError), pop() fallible(IndexError), len(), is_empty(), sort(), sort_by(cmp), sort_desc_by(cmp), clear(), truncate(n)
+@form(vec) locus Flags
+  // generated: push(x), get(i) fallible(IndexError), set(i, x) fallible(IndexError), pop() fallible(IndexError), len(), is_empty(), sort_by(cmp), sort_desc_by(cmp), clear(), truncate(n)
+@form(hashmap) locus Tallies
+  // generated: get(key) fallible(KeyError), set(value), has(key), remove(key) fallible(KeyError), len(), is_empty(), key_at(i) fallible(IndexError), entry_at(i) fallible(IndexError), bump(key)
+@form(hashmap) locus Quotes
+  // generated: get(key) fallible(KeyError), set(value), has(key), remove(key) fallible(KeyError), len(), is_empty(), key_at(i) fallible(IndexError), entry_at(i) fallible(IndexError)
+@sealed locus Client {
+  params { url: String = \"tcp://127.0.0.1:4222\"; timeout: Duration = 5s; delivery: Delivery = Delivery::AtLeastOnce; }
+  bus { publish ClientOut; }
+  fn open() -> Bool;
+  fn publish(subject: String, data: Bytes) fallible(ClientError);
+  fn close();
+}
+@unbounded fn new_inbox(prefix: String) -> String;
+
+// types.hl
+type ClientError { kind: String = \"\"; detail: String = \"\"; code: Int = 0; }
+@wire_case(snake) type Delivery = enum { AtLeastOnce, Latest }
+  // generated: Delivery::name(v) -> String, Delivery::parse(s) -> Delivery fallible(ParseError), Delivery::variants: [Delivery; 2], Delivery::index(v) -> Int
+type Raw = enum { Other(String) `json:\", other\"` }
+  // generated: Raw::name(v) -> String, Raw::parse(s) -> Raw, Raw::index(v) -> Int
+type Column = enum { name, title }
+  // generated: Column::parse(s) -> Column fallible(ParseError), Column::variants: [Column; 2], Column::index(v) -> Int
+type Quote { symbol: String `json:\"sym\"`; last?: Int; expires_at?: Time clearable; }
+  // generated: has_last: Bool, has_expires_at: Bool, clear_expires_at: Bool
+type Session = distinct Int { range: 0..64; }
+type Tally { tag: String; n: Int; }
+type Outbound { subject: String = \"\"; data: Bytes = b\"\"; }
+topic ClientOut { payload: Outbound; subject: \"client.out\"; }
+interface Store { fn put(k: String) -> Int fallible(ClientError); }
+";
+    assert_eq!(sigs, expected);
+    // No prose, no internal names, no absolute paths.
+    assert!(!sigs.contains("__") && !sigs.contains("idempotent") && !sigs.contains("/tmp"), "{sigs}");
+    assert!(sigs.len() < full.len(), "--sigs is {} bytes, the full doc {}", sigs.len(), full.len());
+}
+
+/// The point of the mode, on a real vendored package (pond's NATS
+/// client, nine files): the outline is a fraction of the full reference,
+/// and every public declaration is still in it.
+#[test]
+fn sigs_is_a_fraction_of_the_full_reference() {
+    let nats = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dna/core/pond/realtime/nats");
+    let sigs = hale_doc(&["--sigs"], &nats);
+    let full = hale_doc(&[], &nats);
+    assert!(sigs.len() * 2 < full.len(), "--sigs is {} bytes, the full doc {}", sigs.len(), full.len());
+    let json: serde_json::Value = serde_json::from_str(&hale_doc(&["--json"], &nats)).expect("json");
+    for e in json.as_array().expect("array") {
+        let name = e["name"].as_str().unwrap();
+        assert!(sigs.contains(&format!(" {name}")), "`{name}` is missing from the outline");
+    }
+}
+
+#[test]
+fn sigs_json_records_carry_members_and_generated_surfaces() {
+    let dir = write_sigs_seed("sigs_json");
+    let out = hale_doc(&["--sigs", "--json"], &dir);
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    let v: serde_json::Value = serde_json::from_str(&out).expect("valid json");
+    let items = v.as_array().expect("array");
+    let entry = |name: &str| items.iter().find(|i| i["name"] == name).unwrap_or_else(|| panic!("no `{name}`: {out}"));
+    let client = entry("Client");
+    assert_eq!(client["kind"], "locus");
+    assert_eq!(client["file"], "client.hl");
+    assert_eq!(client["signature"], "@sealed locus Client");
+    assert_eq!(client["members"][3], "fn publish(subject: String, data: Bytes) fallible(ClientError);");
+    assert_eq!(entry("Quote")["generated"], serde_json::json!(["has_last: Bool", "has_expires_at: Bool", "clear_expires_at: Bool"]));
+    assert_eq!(entry("new_inbox")["signature"], "@unbounded fn new_inbox(prefix: String) -> String;");
+    assert!(items.iter().all(|i| i.get("doc").is_none()), "{out}");
+    // One record per line: the outline's size survives the structured form.
+    assert_eq!(out.lines().count(), items.len() + 2, "{out}");
+}
+
+#[test]
+fn sigs_on_the_standard_library() {
+    let out = Command::new(env!("CARGO_BIN_EXE_hale"))
+        .args(["doc", "--sigs", "--stdlib", "--query", "std::metrics"])
+        .output()
+        .expect("run doc --sigs --stdlib");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.starts_with("// std: `std::metrics`: signatures\n"), "{text}");
+    assert!(text.contains("\nlocus Counter {\n  params { "), "{text}");
+    assert!(text.contains("\n  fn inc();\n"), "{text}");
+    assert!(!text.contains("```") && !text.contains("**Effects") && !text.contains("###"), "{text}");
 }

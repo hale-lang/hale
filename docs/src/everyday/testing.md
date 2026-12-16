@@ -38,6 +38,7 @@ fn main() {
 | `hale verify <dir>` | CI gate: runs `hale check` analysis and fails with a non-zero exit code on any finding |
 | `hale fmt [--check] <path>` | Formats `.hl` files into canonical layout (or verifies formatting in CI with `--check`) |
 | `hale doc` | Renders API documentation from `///` doc comments |
+| `hale doc --sigs <dir>` | Prints a seed's signatures alone, one declaration per line with no doc text: the quickest read of a vendored package's surface |
 
 ---
 

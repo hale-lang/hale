@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::path::{Path, PathBuf};
 use std::env;
 use std::fs;
-/// `hale doc [file | dir | std::<path> | --stdlib [<query>] | --query <q>] [--json] [-o <path>]` — the API-reference
+/// `hale doc [file | dir | std::<path> | --stdlib [<query>] | --query <q>] [--sigs] [--json] [-o <path>]` — the API-reference
 /// generator (spec/testing.md). Zero config: the convention is
 /// `///` doc comments on the lines directly above a declaration
 /// (decorator lines like `@hot` may sit between); the generator
@@ -13,9 +13,11 @@ use std::fs;
 /// interfaces, consts, groups and constitutions (with their claims) —
 /// as Markdown (default, stdout or `-o`) or JSON records.
 /// Names starting with `__` are internal and skipped. A file that
-/// doesn't parse is reported and skipped (exit 1).
+/// doesn't parse is reported and skipped (exit 1). `--sigs` renders the
+/// same declarations as a terse outline with no prose (`doc_sigs`).
 pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
     let mut json = false;
+    let mut sigs = false;
     let mut stdlib = false;
     let mut out_path: Option<PathBuf> = None;
     let mut target: Option<PathBuf> = None;
@@ -31,6 +33,10 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
             }
             "--stdlib" => {
                 stdlib = true;
+                i += 1;
+            }
+            "--sigs" => {
+                sigs = true;
                 i += 1;
             }
             // GH #2417: the query as an option that takes its value
@@ -86,7 +92,7 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
         }
     }
     if stdlib {
-        return run_doc_stdlib(json, out_path, query.as_deref());
+        return run_doc_stdlib(json, sigs, out_path, query.as_deref());
     }
     let target = target
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -119,6 +125,17 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
         .unwrap_or_else(|| target.display().to_string());
     md.push_str(&format!("# API — {}\n", seed_name));
     let mut json_items: Vec<serde_json::Value> = Vec::new();
+    // `--sigs` resolves a `@form`'s cell against the whole seed, so it
+    // reads every file's types first.
+    let mut shapes = crate::verbs::doc_sigs::SeedShapes::default();
+    if sigs {
+        md = format!("// {}: signatures\n", seed_name);
+        for f in &files {
+            if let Some(program) = fs::read_to_string(f).ok().and_then(|src| hale_syntax::parse_source(&src).ok()) {
+                shapes.add(&program);
+            }
+        }
+    }
 
     for f in &files {
         let src = match fs::read_to_string(f) {
@@ -140,6 +157,26 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
                 continue;
             }
         };
+        if sigs {
+            let entries = crate::verbs::doc_sigs::sig_entries_for(&src, &program, &shapes);
+            if entries.is_empty() {
+                continue;
+            }
+            // The file by its name: the seed is the directory, and an
+            // absolute path is tokens that say nothing.
+            let file = f
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| f.display().to_string());
+            md.push_str(&format!("\n// {}\n", file));
+            for e in &entries {
+                e.render(&mut md);
+                if json {
+                    json_items.push(e.to_json(Some(&file)));
+                }
+            }
+            continue;
+        }
         let entries = doc_entries_for(&src, &program);
         if entries.is_empty() {
             continue;
@@ -176,7 +213,9 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
         }
     }
 
-    let rendered = if json {
+    let rendered = if json && sigs {
+        sigs_json(&json_items)
+    } else if json {
         serde_json::to_string_pretty(&json_items)
             .unwrap_or_else(|_| "[]".into())
             + "\n"
@@ -207,7 +246,7 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
 /// typecheck signature table (the C-primitive-backed free fns that
 /// have no .hl decl). Grouped by namespace; Markdown or JSON like
 /// the seed mode.
-pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>, query: Option<&str>) -> ExitCode {
+pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, query: Option<&str>) -> ExitCode {
     use hale_syntax::ast::{LocusMember, TopDecl};
     let src = hale_codegen::stdlib_doc_source();
     let program = match hale_syntax::parse_source(src) {
@@ -535,6 +574,9 @@ pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>, query: Optio
         None => groups.into_iter().collect(),
     };
     // Render.
+    if sigs {
+        return write_rendered(stdlib_sigs(&ordered, query, json), out_path);
+    }
     let mut md = title;
     let mut json_items: Vec<serde_json::Value> = Vec::new();
     for (ns, entries) in &ordered {
@@ -582,6 +624,78 @@ pub(crate) fn run_doc_stdlib(json: bool, out_path: Option<PathBuf>, query: Optio
     } else {
         md
     };
+    match out_path {
+        Some(p) => {
+            if let Err(e) = fs::write(&p, rendered) {
+                eprintln!("hale doc: could not write {}: {}", p.display(), e);
+                return ExitCode::from(1);
+            }
+            eprintln!("wrote {}", p.display());
+        }
+        None => print!("{}", rendered),
+    }
+    ExitCode::SUCCESS
+}
+
+/// `--sigs --json`: one record per line, no indentation, so the outline's
+/// size advantage survives the structured form.
+fn sigs_json(items: &[serde_json::Value]) -> String {
+    let lines: Vec<String> = items.iter().map(|v| v.to_string()).collect();
+    if lines.is_empty() {
+        return "[]\n".into();
+    }
+    format!("[\n{}\n]\n", lines.join(",\n"))
+}
+
+/// `hale doc --sigs --stdlib`: each entry's signature, a locus's methods
+/// under it, a namespace per `//` line, no docs. `--json` keeps the kind,
+/// path, signature, members and effects of each.
+fn stdlib_sigs(ordered: &[(String, Vec<DocEntry>)], query: Option<&str>, json: bool) -> String {
+    let mut out = match query {
+        Some(q) => format!("// std: `{}`: signatures\n", q),
+        None => "// std: signatures\n".to_string(),
+    };
+    let mut items = Vec::new();
+    for (ns, entries) in ordered {
+        out.push_str(&format!("\n// {}\n", ns));
+        for e in entries {
+            // `locus L { params { … } }`, the full page's one-line head,
+            // becomes the outline's head with its params as a member.
+            let mut signature = e.signature.clone();
+            let mut members: Vec<String> = Vec::new();
+            if let Some(inner) = signature
+                .strip_prefix("locus ")
+                .and_then(|r| r.split_once(" { "))
+                .and_then(|(name, rest)| rest.strip_suffix(" }").map(|p| (name.to_string(), p.to_string())))
+            {
+                signature = format!("locus {}", inner.0);
+                members.push(inner.1);
+            }
+            if e.kind == "fn" && !signature.ends_with(';') {
+                signature.push(';');
+            }
+            members.extend(e.members.iter().map(|m| format!("{};", m.signature)));
+            let entry = crate::verbs::doc_sigs::SigEntry {
+                kind: e.kind,
+                name: e.name.clone(),
+                signature,
+                members,
+                generated: Vec::new(),
+            };
+            entry.render(&mut out);
+            if json {
+                let mut v = entry.to_json(None);
+                if let Some(fx) = effect_classes(&e.name) {
+                    v["effects"] = serde_json::json!(fx);
+                }
+                items.push(v);
+            }
+        }
+    }
+    if json { sigs_json(&items) } else { out }
+}
+
+fn write_rendered(rendered: String, out_path: Option<PathBuf>) -> ExitCode {
     match out_path {
         Some(p) => {
             if let Err(e) = fs::write(&p, rendered) {
