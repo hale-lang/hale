@@ -1996,8 +1996,8 @@ crates/hale-types/tests/diag_quality.rs#32 8010c72d712438ac
 crates/hale-types/tests/diag_quality.rs#42 74c5ee9386adb91c
 crates/hale-types/tests/diag_quality.rs#46 836dc88c36809480
 crates/hale-types/tests/diag_quality.rs#5 f21fbc665a9c2254
-crates/hale-types/tests/diag_quality.rs#57 2934b3da657f2487
-crates/hale-types/tests/diag_quality.rs#58 4922695a8aca3c45
+crates/hale-types/tests/diag_quality.rs#58 2934b3da657f2487
+crates/hale-types/tests/diag_quality.rs#59 4922695a8aca3c45
 crates/hale-types/tests/diag_quality.rs#8 fc74192244e0fe90
 crates/hale-types/tests/diag_quality.rs#9 a712e05d29d1ad3a
 crates/hale-types/tests/dispatch_plan.rs#0 7ba628ec6407cae8
