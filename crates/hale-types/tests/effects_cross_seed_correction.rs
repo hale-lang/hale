@@ -256,8 +256,8 @@ fn api() {
     // what they call) read what its build does.
     pinned(
         "api",
-        894,
-        898,
+        896,
+        900,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -402,8 +402,8 @@ fn core() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "core",
-        2115,
-        2115,
+        2120,
+        2120,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -425,8 +425,8 @@ fn host_verb() {
     // as `unclassified`. The rows that reach such a call read what it does.
     pinned(
         "host/verb",
-        1,
-        1,
+        3,
+        3,
         "
         main  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         ",
@@ -474,8 +474,8 @@ fn host() {
     // does, and the replay gate below refuses `syscall` alone.
     pinned(
         "host",
-        619,
-        627,
+        621,
+        629,
         "
         GovernanceCli::answered  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         GovernanceCli::lookup  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -713,8 +713,8 @@ fn operations() {
     // what they call) read what its build does.
     pinned(
         "operations",
-        540,
-        559,
+        542,
+        561,
         "
         AttemptCommandCodec::claim_kind  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         AttemptCommandCodec::graph_position  does={alloc}
@@ -767,8 +767,8 @@ fn organization_runtime() {
     // what they call) read what its build does.
     pinned(
         "organization_runtime",
-        13,
-        13,
+        15,
+        15,
         "
         OrganizationLaunchSource::attempt  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         OrganizationLaunchSource::basis  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -799,8 +799,8 @@ fn organization_source() {
     // what they call) read what its build does.
     pinned(
         "organization_source",
-        49,
-        49,
+        51,
+        51,
         "
         OrganizationPublicationInputs::applied  does={syscall,block,time,env,alloc}
         OrganizationPublicationInputs::applied_at  does={syscall,block,time,env,alloc}
@@ -836,8 +836,8 @@ fn organization_source() {
 fn ui() {
     pinned(
         "ui",
-        29,
-        32,
+        31,
+        34,
         "
         Ui::bearer_subject  does={syscall,block,time,env,alloc}
         Ui::begin_sign_in  does={syscall,block,time,entropy,env,alloc}
@@ -860,8 +860,8 @@ fn ui() {
 fn organism() {
     pinned(
         "organism",
-        3,
-        3,
+        5,
+        5,
         "
         main  does={syscall,block,publish,time,entropy,env,alloc,secret_use,stdio,genome_apply,toolchain_run,worktree_io,repo_write}
         ",

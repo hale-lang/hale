@@ -16,11 +16,26 @@
 // `thought.dropped` rows, and what a position holds is a function of their
 // order alone, so two writes at once never overshoot a cap.
 
+// A thought's class: the direction of its binding. Its wire name
+// ("goal", "concern", "initiative") is the text the record's rows and the
+// thoughts read carry.
+@wire_case(lower) type ThoughtClass = enum { Goal, Concern, Initiative };
+
+// Whether `text` names a class, as a command carries it.
+fn is_thought_class(text: String) -> Bool {
+    for class in ThoughtClass::variants {
+        if ThoughtClass::name(class) == text { return true; }
+    }
+    return false;
+}
+
 // The most of a class one position holds.
-fn thought_cap(class: String) -> Int {
-    if class == "initiative" { return 5; }
-    if class == "goal" || class == "concern" { return 3; }
-    return 0;
+fn thought_cap(class: ThoughtClass) -> Int {
+    return match class {
+        ThoughtClass::Goal -> 3,
+        ThoughtClass::Concern -> 3,
+        ThoughtClass::Initiative -> 5,
+    };
 }
 
 // The position `child` sits under by the chart's `unfold` edges
@@ -40,44 +55,42 @@ fn chart_parent(bodies: String, child: String) -> String {
 // may: the direction of the binding is the class.
 fn thought_direction_refusal(
     bodies: String,
-    class: String,
+    class: ThoughtClass,
     author: String,
     target: String
 ) -> String {
-    if class == "initiative" {
-        return if author == target {
+    return match class {
+        ThoughtClass::Initiative -> if author == target {
             ""
         } else {
             "an initiative is a position's own: it binds to the position that writes it"
-        };
-    }
-    if class == "goal" {
-        return if chart_parent(bodies, target) == author {
+        },
+        ThoughtClass::Goal -> if chart_parent(bodies, target) == author {
             ""
         } else {
             "a goal is set on a position directly under the one that sets it, and "
                 + target + " is not under " + author
-        };
+        },
+        ThoughtClass::Concern -> concern_refusal(chart_parent(bodies, author), author, target),
+    };
+}
+
+fn concern_refusal(parent: String, author: String, target: String) -> String {
+    if len(parent) == 0 {
+        return author + " sits under no position, so has none to file a concern with";
     }
-    if class == "concern" {
-        let parent = chart_parent(bodies, author);
-        if len(parent) == 0 {
-            return author + " sits under no position, so has none to file a concern with";
-        }
-        return if parent == target {
-            ""
-        } else {
-            "a concern is filed with the position directly above the one that files it, which for "
-                + author + " is " + parent
-        };
-    }
-    return "a thought is a goal, a concern or an initiative";
+    return if parent == target {
+        ""
+    } else {
+        "a concern is filed with the position directly above the one that files it, which for "
+            + author + " is " + parent
+    };
 }
 
 // One bound thought, as the record states it.
 type Thought {
     id: String = "";
-    class: String = "";
+    class: ThoughtClass = ThoughtClass::Goal;
     author: String = "";
     target: String = "";
     text: String = "";
@@ -86,17 +99,19 @@ type Thought {
     held: Bool = false; // within its class's cap at `target`
 }
 
-// The thoughts bound to `target` and not dropped, a line each
+// The thoughts of `class` bound to `target` and not dropped, a line each
 // (`id \t class \t author \t rank \t at \t text`), in the record's order.
 @bounded_by(j)
-fn thought_lines(j: Journal, target: String) -> String {
+fn thought_lines(j: Journal, target: String, class: ThoughtClass) -> String {
     let mut bound = "";
     let mut dropped = " ";
     let mut i = 0;
     while i < j.revision() {
         let e = j.read(i);
         if e.kind == "thought.dropped" { dropped = dropped + e.entity + " "; }
-        if e.kind == "thought.bound" && native_json_string(e.body, "target") == target {
+        if e.kind == "thought.bound" && native_json_string(e.body, "target") == target
+            && native_json_string(e.body, "class") == ThoughtClass::name(class)
+        {
             let r = std::json::find_int_field(e.body, "rank");
             bound = bound + e.entity + "\t" + native_json_string(e.body, "class") + "\t"
                 + native_json_string(e.body, "author") + "\t" + to_string(if r > 0 { r } else { 1 })
@@ -116,7 +131,7 @@ fn thought_lines(j: Journal, target: String) -> String {
     return out;
 }
 
-fn thought_of(line: String, target: String) -> Thought {
+fn thought_of(line: String, target: String, class: ThoughtClass) -> Thought {
     let mut f: [String; 6] = ["", "", "", "", "", ""];
     let mut rest = line;
     let mut k = 0;
@@ -129,7 +144,7 @@ fn thought_of(line: String, target: String) -> Thought {
     f[5] = rest;
     return Thought {
         id: f[0],
-        class: f[1],
+        class: class,
         author: f[2],
         target: target,
         rank: std::str::parse_int(f[3]) or 1,
@@ -148,8 +163,8 @@ fn thought_before(a: Thought, b: Thought) -> Bool {
 // held first, then the displaced), each `{id, class, author, target, text,
 // rank, held}`.
 @bounded_by(j)
-fn thoughts_json(j: Journal, target: String, class: String) -> String {
-    let lines = thought_lines(j, target);
+fn thoughts_json(j: Journal, target: String, class: ThoughtClass) -> String {
+    let lines = thought_lines(j, target, class);
     let cap = thought_cap(class);
     let b = std::json::Builder { };
     b.begin_array();
@@ -160,15 +175,15 @@ fn thoughts_json(j: Journal, target: String, class: String) -> String {
         more = false;
         let mut best = Thought { };
         for line in std::str::lines(lines) {
-            let t = thought_of(line, target);
-            if t.class != class || std::str::contains(taken, " " + t.id + " ") { continue; }
+            let t = thought_of(line, target, class);
+            if std::str::contains(taken, " " + t.id + " ") { continue; }
             if !more || thought_before(t, best) { best = t; more = true; }
         }
         if more {
             taken = taken + best.id + " ";
             b.begin_object();
             b.string_field("id", best.id);
-            b.string_field("class", best.class);
+            b.string_field("class", ThoughtClass::name(best.class));
             b.string_field("author", best.author);
             b.string_field("target", best.target);
             b.string_field("text", best.text);
@@ -188,20 +203,23 @@ fn thoughts_json(j: Journal, target: String, class: String) -> String {
 @bounded_by(j)
 fn thoughts_prompt(j: Journal, position: String) -> String {
     let mut out = "";
-    let sections: [String; 3] = ["goal", "concern", "initiative"];
-    for class in sections {
-        let heading = if class == "goal" {
-            "Goals set for this position by the one above it:"
-        } else if class == "concern" {
-            "Concerns the positions under this one filed:"
-        } else {
-            "This position's initiatives:"
+    for class in ThoughtClass::variants {
+        let heading = match class {
+            ThoughtClass::Goal -> "Goals set for this position by the one above it:",
+            ThoughtClass::Concern -> "Concerns the positions under this one filed:",
+            ThoughtClass::Initiative -> "This position's initiatives:",
+        };
+        // a concern names the position that filed it
+        let named = match class {
+            ThoughtClass::Goal -> false,
+            ThoughtClass::Concern -> true,
+            ThoughtClass::Initiative -> false,
         };
         let mut lines = "";
         let mut it = std::json::array_first(thoughts_json(j, position, class));
         while !it.done {
             if std::str::contains(it.element, "\"held\": true") {
-                let from = if class == "concern" {
+                let from = if named {
                     " (from " + std::json::find_string_field(it.element, "author") + ")"
                 } else {
                     ""
@@ -223,7 +241,7 @@ fn thoughts_prompt(j: Journal, position: String) -> String {
 // recovering the row checks it against, one builder for both.
 fn thought_bound_fields(
     by: String,
-    class: String,
+    class: ThoughtClass,
     author: String,
     target: String,
     text: String,
@@ -232,13 +250,27 @@ fn thought_bound_fields(
     let b = std::json::Builder { };
     b.begin_object();
     b.string_field("by", by);
-    b.string_field("class", class);
+    b.string_field("class", ThoughtClass::name(class));
     b.string_field("author", author);
     b.string_field("target", target);
     b.string_field("text", text);
     b.int_field("rank", std::str::parse_int(rank) or 1);
     b.end_object();
     return b.result();
+}
+
+// The same fields from a command's class text, "" when the text names no
+// class, so a row carrying one matches no command.
+fn thought_bound_fields_of(
+    by: String,
+    class: String,
+    author: String,
+    target: String,
+    text: String,
+    rank: String
+) -> String {
+    let parsed = ThoughtClass::parse(class) or { return ""; };
+    return thought_bound_fields(by, parsed, author, target, text, rank);
 }
 
 // A `thought.dropped` row's own fields, `{by, thought}`.
