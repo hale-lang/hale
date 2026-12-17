@@ -24,7 +24,7 @@ them returns the pages (390 MB at round 200 of the reproducer, now 7 MB)
 
 ### Breaking
 
-None.
+- `Commands::thoughts` gained fields (`ThoughtsAsk.since`, and `goals_displaced`, `concerns_displaced`, `initiatives_displaced` on `Thoughts`), so its member digest moved: a client generated against v0.48.0 that calls it is refused by a v0.49.0 head with `digest_mismatch`. Regenerate the client against v0.49.0 (`hale api client --surface HeadCommands …`) and deploy it with the upgraded head. `hale dna thought` and the leg's verbs are built with the toolchain and need nothing (#2498).
 
 ### Added
 
