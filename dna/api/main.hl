@@ -1298,7 +1298,10 @@ main locus Head {
     // request's parks fall on its queries and subprocesses; the state they
     // could leave half-written is guarded where it is held (`RecordRoles`'
     // scan, `LocalKnowledge`'s sessions).
-    placement { srv: cooperative(pool = io) where async_io; commands: cooperative(pool = commands); }
+    placement {
+        srv: cooperative(pool = io) where async_io;
+        commands: cooperative(pool = commands);
+    }
     run() {
         // The server and the exposures are born, and listening, before
         // run(): a port the HTTP transport cannot hold stops the program in

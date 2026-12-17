@@ -575,7 +575,11 @@ locus LocalKnowledge {
         self.held = false;
         return r;
     }
-    fn read_on(store: dna::Pq, memory: dna::Memory, request: KnowledgeRequest) -> KnowledgeUpstream {
+    fn read_on(
+        store: dna::Pq,
+        memory: dna::Memory,
+        request: KnowledgeRequest
+    ) -> KnowledgeUpstream {
         let wire = KnowledgeWire { };
         let body = wire.request_json(request);
         let http = GraphHttp { };

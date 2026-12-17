@@ -253,7 +253,11 @@ main locus HeadMain {
     // child. A handler parks on its subprocesses and sockets; `Head`
     // holds nothing a park could leave half-written but the command slot,
     // which `Head::submit` holds by ticket.
-    placement { srv: cooperative(pool = io) where async_io; watch: pinned; senses: cooperative(pool = senses); }
+    placement {
+        srv: cooperative(pool = io) where async_io;
+        watch: pinned;
+        senses: cooperative(pool = senses);
+    }
     run() {
         let pulse = std::metrics::gauge(
             self.senses.registry,

@@ -1037,7 +1037,68 @@ locus Head {
         return "starting";
     }
 
+    // GH #2338: a read that reports or reaches the active project waits
+    // while a submit holds the command slot. An attach stops the API child,
+    // starts the new project's (publishing its port) and only then
+    // activates the project, so a read between those steps would pair the
+    // project still active with the new child's endpoint. Before the
+    // server served connections concurrently, every read waited so; reads
+    // still run beside one another.
+    fn settled() {
+        while self.submit_holder != 0 { std::time::sleep(5ms); }
+    }
+    // A read that began before a submit and parked through it answers
+    // again: the answer stands when no submit began while it was built.
     fn head_read(raw_query: String) -> std::http::Response {
+        let mut tries = 0;
+        while tries < 5 {
+            self.settled();
+            let begun = self.submit_tickets;
+            let r = self.head_read_once(raw_query);
+            if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
+            tries = tries + 1;
+        }
+        self.settled();
+        return self.head_read_once(raw_query);
+    }
+    fn projects_read(raw_query: String) -> std::http::Response {
+        let mut tries = 0;
+        while tries < 5 {
+            self.settled();
+            let begun = self.submit_tickets;
+            let r = self.projects_read_once(raw_query);
+            if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
+            tries = tries + 1;
+        }
+        self.settled();
+        return self.projects_read_once(raw_query);
+    }
+    fn logs_read(raw_query: String) -> std::http::Response {
+        let mut tries = 0;
+        while tries < 5 {
+            self.settled();
+            let begun = self.submit_tickets;
+            let r = self.logs_read_once(raw_query);
+            if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
+            tries = tries + 1;
+        }
+        self.settled();
+        return self.logs_read_once(raw_query);
+    }
+    fn lookup(raw_query: String) -> std::http::Response {
+        let mut tries = 0;
+        while tries < 5 {
+            self.settled();
+            let begun = self.submit_tickets;
+            let r = self.lookup_once(raw_query);
+            if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
+            tries = tries + 1;
+        }
+        self.settled();
+        return self.lookup_once(raw_query);
+    }
+
+    fn head_read_once(raw_query: String) -> std::http::Response {
         if len(raw_query) > 0 {
             return self.error(
                 400,
@@ -1100,7 +1161,7 @@ locus Head {
         return self.envelope(200, ctx.active_id, b.result());
     }
 
-    fn projects_read(raw_query: String) -> std::http::Response {
+    fn projects_read_once(raw_query: String) -> std::http::Response {
         let http = api::Http { };
         let mut id = "";
         if len(raw_query) > 0 {
@@ -1150,7 +1211,7 @@ locus Head {
         return self.envelope(200, ctx.active_id, b.result());
     }
 
-    fn logs_read(raw_query: String) -> std::http::Response {
+    fn logs_read_once(raw_query: String) -> std::http::Response {
         let http = api::Http { };
         let mut run_id = "";
         let mut child = "";
@@ -1248,7 +1309,7 @@ locus Head {
         return self.envelope(status, ctx.active_id, j.json(r));
     }
 
-    fn lookup(raw_query: String) -> std::http::Response {
+    fn lookup_once(raw_query: String) -> std::http::Response {
         let wire = api::CommandWire { };
         let request_id = wire.lookup_id(raw_query);
         if len(request_id) == 0 { return self.command_error("invalid_query"); }
@@ -1388,7 +1449,9 @@ locus Head {
         let existing = j.find(id);
         if !existing.ok {
             let running = j.running_ids("");
-            if len(running) > 0 || self.submit_holder != 0 { return self.command_error("head_busy"); }
+            if len(running) > 0 || self.submit_holder != 0 {
+                return self.command_error("head_busy");
+            }
             self.submit_holder = ticket;
         }
         let mut head_before = "";
@@ -1461,6 +1524,9 @@ locus Head {
     // The proxy (§2.4): no live child → 503 head_detached; a foreign
     // Origin on a POST → 403 here, never forwarded.
     fn proxy(req: std::http::Request) -> std::http::Response {
+        // GH #2338: never forwarded mid-switch (`settled`); a forwarded
+        // POST is not sent twice, so the proxy waits rather than retries
+        self.settled();
         let wire = api::CommandWire { };
         let ctx = context_of(self.cfg);
         let child = child_view(self.cfg, "api");
@@ -1566,6 +1632,7 @@ locus Head {
     // credential, a session's ID token under OIDC and the child's launch token
     // in a trusted-local session, exactly as a proxied command does.
     fn read_call(req: std::http::Request, member: String) -> std::http::Response {
+        self.settled(); // GH #2338: never called mid-switch
         let ctx = context_of(self.cfg);
         let child = child_view(self.cfg, "api");
         if len(ctx.active_id) == 0 || !child.alive {

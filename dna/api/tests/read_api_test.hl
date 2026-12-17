@@ -1091,7 +1091,9 @@ locus Cases {
         let fd = std::io::tcp::connect("127.0.0.1", f.port) or - 1;
         std::test::assert(fd >= 0, "a connection to the API");
         let stalled = std::io::tcp::Stream { conn_fd: fd, tls: -1 };
-        stalled.send("GET " + fixture::APPLICATIONS + " HTTP/1.1\r\nHost: 127.0.0.1\r\n") or discard;
+        stalled.send(
+            "GET " + fixture::APPLICATIONS + " HTTP/1.1\r\nHost: 127.0.0.1\r\n",
+        ) or discard;
         let answered = f.http("GET", fixture::APPLICATIONS, "", "");
         std::test::assert_eq_int(
             answered.status,

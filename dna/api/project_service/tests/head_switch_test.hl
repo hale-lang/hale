@@ -1,0 +1,102 @@
+// dna/api/project_service/tests/head_switch_test.hl — a read beside a
+// project switch never pairs one project with another's API child
+// (GH #2338).
+//
+// The head serves each connection on a coroutine of its own, so a read
+// runs while an attach is under way. The attach stops the API child,
+// starts the new project's, which publishes its port, and only then
+// activates the project. A read between those steps would report the
+// project still active beside the new child's port. Here, a poller reads
+// the head's state over and over while project B replaces project A, and
+// every answer names A with A's port, or B with B's.
+
+import "./fixture" as fixture;
+import "../../../core" as dna;
+
+fn main() {
+    let root = dna::scratch_root("head-switch");
+    let f = fixture::HeadFixture { root: root };
+    // project B: a second record of its own, never served by its own head
+    std::io::fs::mkdir(root + "/b") or discard;
+    let other = fixture::HeadFixture { root: root + "/b" };
+    f.start();
+
+    let first = f.submit(
+        fixture::command(
+            "head-switch-a",
+            "dna.project.attach",
+            "",
+            "{\"root\":\"" + f.project + "\"}",
+        ),
+        200,
+    );
+    f.json.eq(first, "state", "succeeded");
+    let port_a = f.child_port("api");
+    // the head's vault holds B's record roles too, as a habitat's does for
+    // each project it attaches
+    std::test::assert_eq_str(
+        dna::fixture_share_vault(other.project, root + "/home/vault"),
+        "",
+        "the head's vault holds project B's roles",
+    );
+    std::test::assert(port_a > 0, "project A's API child reported its port: " + f.log());
+
+    // the poller: the head's state, a line each, until the file `stop` is there
+    let polled = root + "/polled";
+    let poller = std::process::spawn(
+        "sh\n-c\nwhile [ ! -e \"$2\" ]; do curl -s --max-time 5 \"$1\"; echo; done > \"$3\"\nsh\n"
+            + f.url() + fixture::HEAD + "\n" + root + "/stop\n" + polled,
+    ) or std::process::Child { };
+    std::test::assert(poller.pid > 0, "the poller started");
+    std::time::sleep(300ms);
+
+    let second = f.submit(
+        fixture::command(
+            "head-switch-b",
+            "dna.project.attach",
+            "",
+            "{\"root\":\"" + other.project + "\"}",
+        ),
+        200,
+    );
+    f.json.eq(second, "state", "succeeded");
+    let port_b = f.child_port("api");
+    std::test::assert(
+        port_b > 0 && port_b != port_a,
+        "project B's API child has a port of its own",
+    );
+    std::time::sleep(300ms);
+    std::io::fs::write_file(root + "/stop", "") or discard;
+    let ended = std::process::wait(poller) or - 1;
+
+    // every answer pairs a project with its own child's port
+    let lines = std::io::fs::read_file(polled) or "";
+    let mut rest = lines;
+    let mut seen_a = 0;
+    let mut seen_b = 0;
+    while len(rest) > 0 {
+        let nl = std::str::index_of(rest, "\n");
+        let line = if nl < 0 { rest } else { rest[0..nl] };
+        rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+        if len(line) == 0 { continue; }
+        let active = f.json.raw(f.json.data(line), "active");
+        if len(active) == 0 || active == "null" { continue; }
+        let id = f.json.string(active, "application_id");
+        let port = f.json.integer(f.json.raw(active, "api"), "port");
+        if id == f.identity {
+            std::test::assert_eq_int(port, port_a, "project A beside A's child: " + line);
+            seen_a = seen_a + 1;
+        } else {
+            std::test::assert_eq_str(id, other.identity, "the active project is A or B: " + line);
+            std::test::assert_eq_int(port, port_b, "project B beside B's child: " + line);
+            seen_b = seen_b + 1;
+        }
+    }
+    std::test::assert(
+        seen_a > 0 && seen_b > 0,
+        "the poller read both sides of the switch: " + lines,
+    );
+
+    f.stop();
+    dna::scratch_done(root);
+}
