@@ -229,6 +229,9 @@ struct Kept {
     loci: BTreeSet<String>,
     /// the `@form` loci: containers whose mutators store
     forms: BTreeSet<String>,
+    /// a `@form` locus -> the methods it declares itself: one of these
+    /// is decided by its body, never as a synthesized mutator (GH #2485)
+    form_declared: BTreeMap<String, BTreeSet<String>>,
     /// every type that carries a locus handle: loci and interfaces
     /// — only a parameter of one of these is a handle
     carriers: BTreeSet<String>,
@@ -342,6 +345,11 @@ impl Kept {
                         k.loci.insert(l.name.name.clone());
                         if l.form.is_some() {
                             k.forms.insert(l.name.name.clone());
+                            let own = l.members.iter().filter_map(|m| match m {
+                                LocusMember::Fn(f) => Some(f.name.name.clone()),
+                                _ => None,
+                            });
+                            k.form_declared.entry(l.name.name.clone()).or_default().extend(own);
                         }
                     }
                     TopDecl::Interface(i) => {
@@ -418,6 +426,20 @@ impl Kept {
     /// The parameter indices `(locus, method)` keeps.
     fn keeps(&self, locus: &str, method: &str) -> Option<&BTreeSet<usize>> {
         self.methods.get(locus).and_then(|m| m.get(method))
+    }
+
+    /// The argument a `@form` container's storing mutator stores, by its
+    /// index: the element of `push`, the value of `set` / `insert` /
+    /// `put` (GH #2485). None for any other call.
+    fn form_stores(&self, locus: &str, method: &str) -> Option<usize> {
+        if !self.forms.contains(locus) || !STORING_MUTATORS.contains(&method) {
+            return None;
+        }
+        // a method the container declares itself is its body's to decide
+        if self.form_declared.get(locus).is_some_and(|m| m.contains(method)) {
+            return None;
+        }
+        Some(if matches!(method, "set" | "insert" | "put") { 1 } else { 0 })
     }
 
     /// The locus a field chain names, from a root of type `root`.
@@ -965,8 +987,34 @@ impl<'a> Walk<'a> {
     fn kept_call(&mut self, callee: &Expr, args: &[Expr]) {
         let Expr::Field { receiver, name: method, .. } = callee else { return };
         let Some(recv_ty) = self.receiver_type(receiver) else { return };
-        let Some(kept) = self.world.kept.keeps(&recv_ty, &method.name).cloned() else { return };
-        let Some((holder, holder_name, lives, holder_loops)) = self.receiver_holder(receiver) else { return };
+        // GH #2485: a `@form` container's storing mutator keeps its element
+        // as a borrow too. Only a locus literal built here is decided for
+        // it (the table's `Owned` row: built in a loop body the container
+        // outlives, or in a frame `self`'s container outlives); a store by
+        // name stays the container stores' own rule (GH #712).
+        let form_store = self.world.kept.form_stores(&recv_ty, &method.name);
+        let Some(kept) = self
+            .world
+            .kept
+            .keeps(&recv_ty, &method.name)
+            .cloned()
+            .or_else(|| form_store.map(|i| BTreeSet::from([i])))
+        else {
+            return;
+        };
+        let form_only = form_store.is_some() && self.world.kept.keeps(&recv_ty, &method.name).is_none();
+        // a form's own method storing into itself (`self.push(…)`) stores
+        // into a container `self` is
+        let holder = match receiver.as_ref() {
+            Expr::KwSelf(_) if form_only => Some((
+                Holder::SelfOwned,
+                "`self`".to_string(),
+                "the container itself".to_string(),
+                0,
+            )),
+            _ => self.receiver_holder(receiver),
+        };
+        let Some((holder, holder_name, lives, holder_loops)) = holder else { return };
         let renames = &self.world.kept.renames;
         for i in kept {
             let Some(arg) = args.get(i) else { continue };
@@ -985,6 +1033,7 @@ impl<'a> Walk<'a> {
                     ),
                     None => continue,
                 },
+                _ if form_only => continue,
                 other => {
                     let Some(s) = source_of(other, ctx) else { continue };
                     let loops = match other {

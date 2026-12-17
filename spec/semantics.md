@@ -2756,6 +2756,19 @@ an assignment `self.observed = j` is left (GH #967). A call through a
 value this walk cannot type (an interface, a call's result used in
 place) is left alone.
 
+**A `@form` container's own mutator keeps its element (GH #2485).** A
+storing mutator of a `@form` container (`push`, `set`, `insert`, `put`,
+`append`, …) keeps the element it is handed as a borrow the container
+holds, as a keeping method does, and a **locus literal** handed to one
+is decided by the table's frame row: built in a loop body and stored
+into a container from outside the loop, or built in a method and stored
+into `self`'s own container (`self.push(Scheme { … })` in the
+container's method, `self.items.push(…)` in another), it is refused,
+because the instance is reclaimed before the container that holds it.
+Built and stored in the frame that holds the container, it is sound
+(`let all = Sources { }; all.push(Echo { });`). A handle stored by name
+stays the container stores' own rule (GH #712).
+
 This is the same principle as the no-locus-return rule on methods
 (`fn get() -> SomeLocus` is rejected): **a locus is structure, not
 a value to hand around.** Ordinary `let`-bound loci — including

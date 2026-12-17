@@ -70,6 +70,7 @@ fn main() {
 ```
 
 - **Element types:** Can be any scalar (`Int`, `String`, etc.) or user-defined `type` record (`type Player { id: String; score: Int; }`).
+- **A vec of an interface holds borrows:** a vec whose element type is an interface (`heap items of Source;`) stores each locus as a borrow, not a copy, so the locus must outlive the vec. Build and push it in the frame that holds the vec. A locus literal built inside a loop and pushed into a vec from outside the loop, or built in a method and pushed into `self`'s own vec, is refused, because it is reclaimed before the vec is. Keep long-lived loci as fields of a locus that outlives every use.
 - **Iteration via `.items`:** Always iterate a `@form(vec)` with `for x in v.items` regardless of the slot name written in `capacity { heap my_slot of T; }` (writing `v.my_slot` produces a diagnostic pointing to `v.items`). Use indexed `while i < v.len()` + `v.get(i)` only when you need the index. On a locus with no `@form`, `items` and `entries` are ordinary names: a `bounded` param called `items` is walked as the field it is, and the loop variable has its element type.
 - **Value ownership and memory reuse:** `get` and `pop` return an independent copy of elements containing `String` or `Bytes`. `pop`, `set`, `clear()`, and `truncate(n)` immediately reclaim the memory of dropped or overwritten elements so a long-lived vec used as a queue or per-message scratch buffer (cleared via `clear()`) maintains a flat memory footprint.
 
