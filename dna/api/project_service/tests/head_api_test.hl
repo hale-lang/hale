@@ -749,6 +749,9 @@ locus HeadCases {
 
     fn restart_case() {
         let pid = self.f.child_pid("api");
+        // the start-up attach ids before the restart: the restart adds one
+        // of its own, never answered by an earlier boot's (GH #2493)
+        let before = self.f.boot_requests("restart");
         self.f.stop_head();
         std::test::assert(self.f.child_alive("api"), "the API child outlives the head");
         self.f.start();
@@ -782,13 +785,30 @@ locus HeadCases {
         self.f.json.eq(self.f.json.raw(payload, "source"), "record_id", self.f.identity);
         let restarted = self.f.json.data(
             self.f.validate(
-                self.f.lookup("restart-" + to_string(self.f.head.pid)),
+                self.f.lookup(self.f.boot_request("restart", self.f.head.pid)),
                 "HeadCommandResponse",
                 200,
             ),
         );
         self.f.json.eq(restarted, "state", "succeeded");
         self.f.json.eq(restarted, "operation", "dna.project.attach");
+        // the restart recorded an attach of its own: one new id, and it is
+        // the one its receipt answers (a replayed boot adds none, GH #2493)
+        let after = self.f.boot_requests("restart");
+        let mut added = "";
+        let mut n = 0;
+        for id in std::str::lines(after) {
+            if !std::str::contains("\n" + before, "\n" + id + "\n") {
+                added = id;
+                n = n + 1;
+            }
+        }
+        std::test::assert_eq_int(n, 1, "the restart added one attach of its own: " + after);
+        std::test::assert_eq_str(
+            added,
+            self.f.boot_request("restart", self.f.head.pid),
+            "and it is the boot's",
+        );
     }
 
     fn detach_and_forget() {
@@ -851,7 +871,7 @@ locus HeadCases {
         self.f.json.eq(state, "state", "attached");
         let startup = self.f.json.data(
             self.f.validate(
-                self.f.lookup("startup-" + to_string(self.f.head.pid)),
+                self.f.lookup(self.f.boot_request("startup", self.f.head.pid)),
                 "HeadCommandResponse",
                 200,
             ),

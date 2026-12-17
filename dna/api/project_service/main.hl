@@ -171,8 +171,20 @@ locus Startup {
         if len(kept) > 0 { eprintln("hale dna head: re-adopted " + kept); }
         let reg = Registry { state_dir: self.cfg.state_dir };
         let restore = reg.restore();
+        // A start-up attach's id names this boot, not only this process: the
+        // journal outlives the head, and a head in a container gets the same
+        // pid every start, so `restart-<pid>` alone replayed an earlier boot's
+        // receipt and never attached, leaving no API child (GH #2493). A
+        // whole-second clock can repeat too, so the boot draws a random
+        // nonce once, shared by its attaches. With no randomness from the
+        // kernel the head does not start: any id it could make instead might
+        // repeat an earlier boot's (#2495 review).
+        let nonce = std::os::getrandom(8) or {
+            return "hale dna head: the kernel gave no randomness for this boot's start-up attach id; not starting";
+        };
+        let boot = to_string(std::process::pid()) + "-" + std::hex::encode(nonce);
         if restore.ok {
-            let outcome = self.attach("restart-" + to_string(std::process::pid()), restore.root);
+            let outcome = self.attach("restart-" + boot, restore.root);
             if len(outcome) > 0 {
                 eprintln(
                     "hale dna head: " + restore.name + " could not be re-attached (" + outcome
@@ -183,7 +195,7 @@ locus Startup {
             }
         }
         if len(project_root) > 0 {
-            let outcome = self.attach("startup-" + to_string(std::process::pid()), project_root);
+            let outcome = self.attach("startup-" + boot, project_root);
             if len(outcome) > 0 {
                 return "hale dna head: cannot attach " + project_root + ": " + outcome;
             }
