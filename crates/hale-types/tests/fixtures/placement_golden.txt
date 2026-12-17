@@ -9286,6 +9286,11 @@ dynamic	Big	on main	in the seed
 row	~	App	main	default
 row	~.router	RouterV1	main	inherited
 
+== tests/hale/heap_orders_refined_int_test.hl
+row	Biggest@main3	Biggest	main	default
+row	Board@main2	Board	main	default
+row	JobQueue@main1	JobQueue	main	default
+
 == tests/hale/http_client_stream_test.hl
 root	App
 domain	pool:io	async_io

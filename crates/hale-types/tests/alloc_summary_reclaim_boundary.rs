@@ -812,6 +812,7 @@ const PINNED: &[&str] = &[
     "tests/hale/float_ieee_compare_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",
     "tests/hale/float_widening_surfaces_test.hl: 0 go, 0 appear; dump 4 tags, 0 reclaim, 0 verdicts",
     "tests/hale/freed_keywords_test.hl: 0 go, 0 appear; dump 6 tags, 0 reclaim, 0 verdicts",
+    "tests/hale/heap_orders_refined_int_test.hl: 0 go, 0 appear; dump 0 tags, 7 reclaim, 0 verdicts",
     "tests/hale/identities_and_ranges_test.hl: 0 go, 0 appear; dump 1 tags, 2 reclaim, 0 verdicts",
     "tests/hale/import_list_test.hl: 0 go, 0 appear; dump 1 tags, 1 reclaim, 0 verdicts",
     "tests/hale/imported_fn_value_test.hl: 0 go, 0 appear; dump 2 tags, 0 reclaim, 0 verdicts",

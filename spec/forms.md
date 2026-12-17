@@ -2058,7 +2058,10 @@ Rules verified at typecheck:
   word; `min` and `max` are read only in that position.
 - The cell type MUST be a user-declared record, and the named field
   one of its fields, of type `Int`, `Float`, `String`, `Time` or
-  `Duration`. A `String` key orders by its bytes (`strcmp`); a
+  `Duration`, or a type laid out as one of them: a refined or identity
+  scalar (`Int { range: 1..=10; }`, `distinct Int`), an integer
+  quantity (`quantity Int in B`) or an alias, which orders as its
+  representation. A `String` key orders by its bytes (`strcmp`); a
   `Float` `NaN` is never ordered before anything.
 - No annotation arguments, no `indexed_by`, no `as_parent_for`. The
   cell type may not be a locus.
