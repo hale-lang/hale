@@ -1,0 +1,25 @@
+// `0B` is a zero of the unit `B`, as `1B` is one: the lexer used to take
+// `0B` as the start of a binary literal and refuse it ("empty digits"), so
+// a byte count's zero had to be spelled `0KiB` (from a downstream
+// handoff). Only a binary digit (or `_`) after `0b` / `0B` makes a binary
+// literal now; `0b101` is still five.
+unit B;
+unit KiB = 1024 B;
+unit byte;
+
+type ByteCount = quantity Int in B;
+type Bytes2 = quantity Int in byte;
+
+type Rec {
+    size: ByteCount = 0B;
+    raw: Bytes2 = 0byte;
+}
+
+fn main() {
+    let r = Rec { };
+    std::test::assert(r.size == 0B, "a zero byte count is `0B`");
+    std::test::assert(r.raw == 0byte, "and a zero `byte` is `0byte`");
+    let k: ByteCount = 1KiB;
+    std::test::assert(k > r.size, "one KiB is more than none");
+    std::test::assert_eq_int(0b101, 5, "a binary literal is still one");
+}
