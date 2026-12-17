@@ -36,12 +36,15 @@
 import ".." as dna;
 
 // The flags with a value; every other `--flag` stands alone.
-const VALUED: String = " --api --as --kind --capabilities --classes --orgs --ttl --attempt --work --worker --token --disposition --result --result-file --narrative --evidence-file --receipt-file --receipt-class --render --request-id --wait --why --text --hat-digest --hat-head --hat-watermark --prompt-digest --renderer --renewal --effect --performer --parallel --only --idle-ms --socket --name --args --key-slot ";
+const VALUED: String = " --api --as --kind --capabilities --classes --orgs --ttl --attempt --work --worker --token --disposition --result --result-file --narrative --evidence-file --receipt-file --receipt-class --render --request-id --wait --why --text --hat-digest --hat-head --hat-watermark --prompt-digest --renderer --renewal --effect --performer --parallel --only --idle-ms --socket --name --args --key-slot --to --rank --id --position ";
 
 type Args {
     verb: String = "";
     flags: String = "\n"; // "\n--name\nvalue\n" pairs
     error: String = "";
+    // the flags whose value held a line break: `flag` reads only its first
+    // line, so a verb that must have the whole value refuses these
+    broken: String = " ";
 }
 
 fn parse_args() -> Args {
@@ -54,6 +57,7 @@ fn parse_args() -> Args {
             if std::str::contains(VALUED, " " + w + " ") {
                 if i + 1 >= n { a.error = w + " needs a value"; return a; }
                 a.flags = a.flags + w + "\n" + std::env::arg(i + 1) + "\n";
+                if std::str::contains(std::env::arg(i + 1), "\n") { a.broken = a.broken + w + " "; }
                 i = i + 2;
                 continue;
             }
@@ -173,6 +177,31 @@ fn answer_json(verb: String, request_id: String, reply: Reply) -> String {
     return b.result();
 }
 
+// A thought command's answer: the receipt's state and reason, and the
+// thought's own id (the structure's request id, the id `drop` takes).
+fn thought_json(verb: String, request_id: String, reply: Reply) -> String {
+    let data = std::json::find_field_raw(reply.body, "data");
+    let b = std::json::Builder { };
+    b.begin_object();
+    b.string_field("verb", verb);
+    b.string_field("request_id", request_id);
+    b.string_field("state", std::json::find_string_field(data, "state"));
+    b.string_field("reason", std::json::find_string_field(data, "reason"));
+    b.string_field(
+        "id",
+        std::json::find_string_field(std::json::find_field_raw(data, "structure"), "request_id"),
+    );
+    b.string_field(
+        "record_head",
+        std::json::find_string_field(
+            std::json::find_field_raw(reply.body, "source"),
+            "record_head",
+        ),
+    );
+    b.end_object();
+    return b.result();
+}
+
 fn error_json(verb: String, error: String) -> String {
     let b = std::json::Builder { };
     b.begin_object();
@@ -281,11 +310,23 @@ locus Leg {
     fn usage(why: String) -> Int {
         eprintln("hale dna work: ", why);
         eprintln(
-            "usage: hale dna work next|brief|login|renew|allowance|submit|settle|release|friction|hand|run|loop [--api <origin>] [--as position:<name>] [--key-slot <slot>] …",
+            "usage: hale dna work next|brief|login|renew|allowance|submit|settle|release|friction|goal|concern|initiative|thought-drop|thoughts|hand|run|loop [--api <origin>] [--as position:<name>] [--key-slot <slot>] …",
         );
         return 2;
     }
     fn fail(verb: String, error: String) -> Int { println(error_json(verb, error)); return 1; }
+    fn thought_done(verb: String, request_id: String, reply: Reply) -> Int {
+        if !reply.ok { return self.fail(verb, reply.error); }
+        println(thought_json(verb, request_id, reply));
+        return if std::json::find_string_field(
+            std::json::find_field_raw(reply.body, "data"),
+            "state",
+        ) == "refused" {
+            1
+        } else {
+            0
+        };
+    }
     fn done(verb: String, request_id: String, reply: Reply) -> Int {
         if !reply.ok { return self.fail(verb, reply.error); }
         println(answer_json(verb, request_id, reply));
@@ -823,6 +864,41 @@ locus Leg {
             request,
             self.head.friction(request, self.as_position, attempt, text),
         );
+    }
+    // ---- thoughts on the chart (dna/core/thoughts.hl), written as the
+    // position `--as` names, which the caller must hold: a goal on a
+    // position directly under it (`--to`), a concern with the one above
+    // it, an initiative of its own. A drop (`--id`) is the caller's: the
+    // head admits it for any position they hold that wrote the thought or
+    // that it binds to, so it names no position
+    fn thought_verb(verb: String) -> Int {
+        let kind = if verb == "thought-drop" { "drop" } else { verb };
+        let text = flag(self.a, "--text");
+        let to = if kind == "drop" { flag(self.a, "--id") } else { flag(self.a, "--to") };
+        let rank = flag(self.a, "--rank");
+        let request = flag_or(
+            self.a,
+            "--request-id",
+            // bounded whatever the position's name: the head takes a
+            // request id of at most 128 bytes
+            "work-" + kind + ":"
+                + dna::digest_of(
+                    self.as_position + "\n" + to + "\n" + text + "\n"
+                        + to_string(std::time::now()),
+                )[7..39],
+        );
+        return self.thought_done(
+            verb,
+            request,
+            self.head.thought(kind, request, self.as_position, to, text, rank),
+        );
+    }
+    fn thoughts_read() -> Int {
+        let position = flag_or(self.a, "--position", flag(self.a, "--as"));
+        let r = self.head.thoughts(position);
+        if !r.ok { return self.fail("thoughts", r.error); }
+        println(std::json::find_field_raw(r.body, "data"));
+        return 0;
     }
     // ---- run: one cycle through the project's performers
     fn run_once() -> Int {
@@ -1422,6 +1498,33 @@ locus Leg {
         if verb == "friction" && len(flag(self.a, "--text")) == 0 {
             return "`friction` says what got in the way: --text <what>";
         }
+        if (verb == "goal" || verb == "concern" || verb == "initiative") && !is_position(position) {
+            return "`" + verb + "` is written as a position you hold: --as position:<name>";
+        }
+        if (verb == "goal" || verb == "concern" || verb == "initiative")
+            && len(flag(self.a, "--text")) == 0
+        {
+            return "`" + verb + "` says what it is: --text <what>";
+        }
+        if (verb == "goal" || verb == "concern" || verb == "initiative")
+            && std::str::contains(self.a.broken, " --text ")
+        {
+            return "`" + verb + "`'s --text is one line: it holds a line break";
+        }
+        if verb == "goal" && !is_position(flag(self.a, "--to")) {
+            return "`goal` is set on a position directly under yours: --to position:<name>";
+        }
+        if verb == "thought-drop" && has_flag(self.a, "--as") {
+            return "`thought-drop` is yours, not a position's: it takes no --as";
+        }
+        if verb == "thought-drop" && len(flag(self.a, "--id")) == 0 {
+            return "`thought-drop` names the thought: --id <id> (its `id` when it was written)";
+        }
+        if verb == "thoughts"
+            && !is_position(flag_or(self.a, "--position", flag(self.a, "--as")))
+        {
+            return "`thoughts` names the position: --position position:<name> (or --as)";
+        }
         if verb == "hand"
             && (len(flag(self.a, "--attempt")) == 0 || len(flag(self.a, "--name")) == 0)
         {
@@ -1442,6 +1545,11 @@ locus Leg {
             && verb != "settle"
             && verb != "release"
             && verb != "friction"
+            && verb != "goal"
+            && verb != "concern"
+            && verb != "initiative"
+            && verb != "thought-drop"
+            && verb != "thoughts"
             && verb != "run"
             && verb != "loop"
             && verb != "hand"
@@ -1527,6 +1635,11 @@ locus Leg {
         if verb == "settle" { return self.settle(); }
         if verb == "release" { return self.releasing(); }
         if verb == "friction" { return self.friction(); }
+        if verb == "goal" || verb == "concern" || verb == "initiative" || verb == "thought-drop" {
+            self.as_position = flag(self.a, "--as");
+            return self.thought_verb(verb);
+        }
+        if verb == "thoughts" { return self.thoughts_read(); }
         return self.run_once();
     }
 }

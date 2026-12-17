@@ -11,6 +11,7 @@
 //!   hale dna run [project]      build, run under LOTUS_OBS, a node relaying onto the nerves; iris inspects the process
 //!   hale dna status [--json]    the status projection, from the Journal
 //!   hale dna task create <outcome…>  ask for an outcome: a Task, a row a node relays to the organism
+//!   hale dna thought goal|concern|initiative|drop|list  a position's thoughts, through the head
 //!   hale dna history [<entity>] walk the Journal by causal links
 //!   hale dna record-rows [project]  the record's rows, one JSON object per line
 //!   hale dna show org|processes [--json] [project]  the graph's two perspectives, from memory
@@ -1416,6 +1417,18 @@ pub fn run(raw_args: &[String]) -> ExitCode {
             let (dir, rest) = project_arg(&args[1..], true);
             host_exec("models", &dir, &rest)
         }
+        // A position's thoughts on the chart (dna/core/thoughts.hl), as the
+        // leg's verbs: written through the head as a position the caller
+        // holds, authenticated as `hale dna work` is
+        Some("thought") => match thought_args(&args[1..]) {
+            Ok(leg_args) => work_exec(Path::new("."), &leg_args),
+            Err(why) => {
+                eprintln!("hale dna thought: {why}");
+                eprintln!("usage: hale dna thought goal <to> <text…> | concern <text…> | initiative <text…>  --as <position> [--rank <1..99>]");
+                eprintln!("       hale dna thought drop <id> | list [<position>]");
+                ExitCode::from(2)
+            }
+        },
         // GH #946: a leg's verbs, as the project's own program over the legs seed
         Some("work") => {
             // the project is only ever the first argument, a directory with a
@@ -1442,6 +1455,55 @@ pub fn run(raw_args: &[String]) -> ExitCode {
             usage(2)
         }
     }
+}
+
+/// `hale dna thought <sub> …` as the leg's own verb and flags: the words
+/// after the subverb are its operands (`goal <to> <text…>`, `concern
+/// <text…>`, `initiative <text…>`, `drop <id>`, `list [<position>]`), every
+/// `--flag value` is passed on, and a bare position name is the graph's
+/// `position:<name>`.
+fn thought_args(args: &[String]) -> Result<Vec<String>, String> {
+    let position = |p: &str| if p.starts_with("position:") { p.to_string() } else { format!("position:{p}") };
+    let Some(sub) = args.first() else { return Err("say what: goal, concern, initiative, drop or list".into()) };
+    let mut words = Vec::new();
+    let mut flags = Vec::new();
+    let mut rest = args[1..].iter();
+    while let Some(a) = rest.next() {
+        if a.starts_with("--") {
+            let Some(v) = rest.next() else { return Err(format!("{a} needs a value")) };
+            let v = if a == "--as" { position(v) } else { v.clone() };
+            flags.push(a.clone());
+            flags.push(v);
+        } else {
+            words.push(a.clone());
+        }
+    }
+    // a thought is one line: the leg keeps a flag's value up to its first
+    // line break, so a longer one is refused here, whole
+    if words.iter().any(|w| w.contains('\n') || w.contains('\r')) {
+        return Err("a thought is one line: its text holds a line break".into());
+    }
+    let mut out: Vec<String> = match (sub.as_str(), words.as_slice()) {
+        ("goal", [to, text @ ..]) if !text.is_empty() => {
+            vec!["goal".into(), "--to".into(), position(to), "--text".into(), text.join(" ")]
+        }
+        ("concern" | "initiative", text) if !text.is_empty() => {
+            vec![sub.clone(), "--text".into(), text.join(" ")]
+        }
+        ("drop", _) if flags.iter().any(|f| f == "--as") => {
+            return Err("`drop` is yours, not a position's: it takes no --as".into())
+        }
+        ("drop", [id]) => vec!["thought-drop".into(), "--id".into(), id.clone()],
+        ("list", []) => vec!["thoughts".into()],
+        ("list", [p]) => vec!["thoughts".into(), "--position".into(), position(p)],
+        ("goal", _) => return Err("`goal` takes the position it is set on, then the goal".into()),
+        ("concern" | "initiative", _) => return Err(format!("`{sub}` takes what it is")),
+        ("drop", _) => return Err("`drop` takes the thought's id".into()),
+        ("list", _) => return Err("`list` takes at most one position".into()),
+        (other, _) => return Err(format!("no `{other}`: goal, concern, initiative, drop or list")),
+    };
+    out.extend(flags);
+    Ok(out)
 }
 
 /// GH #946: the host builds the project's leg (once per key) and answers
@@ -1704,6 +1766,8 @@ fn usage(code: u8) -> ExitCode {
     eprintln!("       hale dna board [project]     the Board's queue: what needs its verdict, escalations, proposals, reports");
     eprintln!("       hale dna task create [--to <locus>|position:<name>] [--as <who>] [--judgment] [--size quick|standard|deep] [--codebase <name>] [--no-wait] <outcome…>");
     eprintln!("                                    ask for an outcome (--judgment: an assessment, a leg's to perform; --to position:<name>: a change the leg holding that position makes, in the attached --codebase when one is named): a row in the record, which a node relays to the organism; prints the Task born or the refusal");
+    eprintln!("       hale dna thought goal <to> <text…> | concern <text…> | initiative <text…> --as <position> [--rank <1..99>]; drop <id>; list [<position>]");
+    eprintln!("                                    a position's goals, concerns and initiatives, written through the head as a position you hold (one JSON line)");
     eprintln!("       hale dna task done <id>      a person reports a handed Task done (--as <who>, --note …); `task reassign <id> --to <who>`");
     eprintln!("                                    under an acceptance practice requiring evidence: --evidence <digest>, or --exception <why> --authorized-by <who>");
     eprintln!("       hale dna task authorize <id> --exception <why>   authorize an exception, in your name (not the assignee's)");
@@ -4593,5 +4657,44 @@ mod leg_binary_tests {
         assert_eq!(binary_kind_mismatch(&[0xca, 0xfe, 0xba, 0xbe], false), Some("a macOS Mach-O"));
         assert_eq!(binary_kind_mismatch(b"#!/b", true), None);
         assert_eq!(binary_kind_mismatch(b"", false), None);
+    }
+}
+
+#[cfg(test)]
+mod thought_args_tests {
+    use super::thought_args;
+
+    fn v(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// Each subverb's operands become the leg's flags, a bare position name
+    /// its graph id, and every other flag passes through.
+    #[test]
+    fn operands_become_the_legs_flags() {
+        assert_eq!(
+            thought_args(&v(&["goal", "lead", "ship", "the", "release", "--as", "board", "--rank", "2"])).unwrap(),
+            v(&["goal", "--to", "position:lead", "--text", "ship the release", "--as", "position:board", "--rank", "2"])
+        );
+        assert_eq!(
+            thought_args(&v(&["concern", "the", "build", "is", "slow", "--as", "position:lead"])).unwrap(),
+            v(&["concern", "--text", "the build is slow", "--as", "position:lead"])
+        );
+        assert_eq!(
+            thought_args(&v(&["initiative", "cache", "it", "--as", "lead"])).unwrap(),
+            v(&["initiative", "--text", "cache it", "--as", "position:lead"])
+        );
+        assert_eq!(thought_args(&v(&["drop", "t-1"])).unwrap(), v(&["thought-drop", "--id", "t-1"]));
+        assert_eq!(thought_args(&v(&["list"])).unwrap(), v(&["thoughts"]));
+        assert_eq!(thought_args(&v(&["list", "lead"])).unwrap(), v(&["thoughts", "--position", "position:lead"]));
+    }
+
+    /// A missing operand or an unknown subverb is a usage error, before
+    /// any leg is built.
+    #[test]
+    fn missing_operands_are_refused() {
+        for bad in [&["goal", "lead"][..], &["concern"], &["drop"], &["list", "a", "b"], &["think", "x"], &["initiative", "--as"], &["concern", "two\nlines"], &["drop", "t-1", "--as", "lead"], &[]] {
+            assert!(thought_args(&v(bad)).is_err(), "{bad:?}");
+        }
     }
 }

@@ -413,3 +413,15 @@ A position thinks in three kinds of thought, and which kind a thought is follows
 - an **initiative** is a position's own (`Commands::add_initiative`): how it means to meet the goals it holds.
 
 Nothing goes sideways or skips a level: siblings coordinate through their shared parent, and what matters two levels away is relayed by the position between. Each is written as a position you hold, directly, with no review, and an agent working on your delegate key writes them the same way, over MCP like every other command. A position holds at most three goals, three concerns and five initiatives; a new one past the cap displaces the lowest-ranked (`rank` 1, the default, ranks first, and at one rank the newer wins), and the displaced stay listed by `Commands::thoughts`, so you can see what was let go. `Commands::drop_thought` removes one, for the position that wrote it or the one it is bound to. The held thoughts are the hat's `thoughts` layer, so whoever wears the hat, a person or an agent, works with them in view.
+
+From a terminal, or from a harness that shells out, `hale dna thought` writes them through the head the way `hale dna work` does its other verbs, as the position `--as` names, which you must hold:
+
+```sh
+hale dna thought goal lead "ship the first release this week" --as board
+hale dna thought concern "the build takes forty minutes" --as lead --rank 1
+hale dna thought initiative "cache the toolchain in CI" --as lead
+hale dna thought list lead
+hale dna thought drop <id>
+```
+
+Each prints one JSON line; a write's `id` is the thought's, the one `drop` takes. A drop names no position: it is yours if any position you hold wrote the thought or holds it. The verb reads the record's head itself, so you never pass one.

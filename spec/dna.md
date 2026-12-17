@@ -2724,7 +2724,16 @@ order alone, so two writes at once never overshoot a cap.
 `Commands::thoughts` (`ThoughtsAsk { position }`) reads them, a JSON array
 a class, each `{id, class, author, target, text, rank, held}`, the held
 first; the hat's `thoughts` layer is the held ones, under a heading a
-class. Prompts add up in that order, a blank line between. The last layer
+class. The CLI writes them through the head as the leg does its other
+commands (`hale dna thought goal <to> <text…> | concern <text…> |
+initiative <text…>`, `--as <position>`, `--rank`; `drop <id>`, the
+caller's, admitted for any position they hold that wrote the thought or
+that it binds to, so it names none; `list [<position>]`; the leg's verbs `goal`, `concern`, `initiative`,
+`thought-drop` and `thoughts`): over the head's socket as its peer, or
+under a key through its relay, reading the record head itself and asking
+again under the new one when the record moved first (`stale_subject`),
+one JSON line an answer (`{verb, request_id, state, reason, id,
+record_head}`, `id` the thought's). Prompts add up in that order, a blank line between. The last layer
 that names a **model role** wins; a role is a habitat category
 (`<mode>.<size>`, a `model.category` entity), mapped to a model outside
 the organization, and a role the habitat maps no model to, or whose model
