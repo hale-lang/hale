@@ -59,9 +59,20 @@ const ROUNDS: &str = r#"
     }
 "#;
 
+/// The child's resident set in KB, read by `ps`: a failed sample or an
+/// unparsed reading is the test's failure, never a zero that would pass.
 fn rss_kb(pid: u32) -> u64 {
     let out = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output().expect("ps");
-    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0)
+    let text = String::from_utf8_lossy(&out.stdout);
+    let kb: u64 = text.trim().parse().unwrap_or(0);
+    assert!(
+        out.status.success() && kb > 0,
+        "ps sampled no resident set for {pid} ({}): stdout {:?}, stderr {:?}",
+        out.status,
+        text,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    kb
 }
 
 #[test]
