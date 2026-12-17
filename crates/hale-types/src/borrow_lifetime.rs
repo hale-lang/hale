@@ -420,6 +420,16 @@ impl Kept {
         self.methods.get(locus).and_then(|m| m.get(method))
     }
 
+    /// The argument a `@form` container's storing mutator stores, by its
+    /// index: the element of `push`, the value of `set` / `insert` /
+    /// `put` (GH #2485). None for any other call.
+    fn form_stores(&self, locus: &str, method: &str) -> Option<usize> {
+        if !self.forms.contains(locus) || !STORING_MUTATORS.contains(&method) {
+            return None;
+        }
+        Some(if matches!(method, "set" | "insert" | "put") { 1 } else { 0 })
+    }
+
     /// The locus a field chain names, from a root of type `root`.
     fn chain_type(&self, root: &str, chain: &[&str]) -> Option<String> {
         let mut t = root.to_string();
@@ -965,8 +975,34 @@ impl<'a> Walk<'a> {
     fn kept_call(&mut self, callee: &Expr, args: &[Expr]) {
         let Expr::Field { receiver, name: method, .. } = callee else { return };
         let Some(recv_ty) = self.receiver_type(receiver) else { return };
-        let Some(kept) = self.world.kept.keeps(&recv_ty, &method.name).cloned() else { return };
-        let Some((holder, holder_name, lives, holder_loops)) = self.receiver_holder(receiver) else { return };
+        // GH #2485: a `@form` container's storing mutator keeps its element
+        // as a borrow too. Only a locus literal built here is decided for
+        // it (the table's `Owned` row: built in a loop body the container
+        // outlives, or in a frame `self`'s container outlives); a store by
+        // name stays the container stores' own rule (GH #712).
+        let form_store = self.world.kept.form_stores(&recv_ty, &method.name);
+        let Some(kept) = self
+            .world
+            .kept
+            .keeps(&recv_ty, &method.name)
+            .cloned()
+            .or_else(|| form_store.map(|i| BTreeSet::from([i])))
+        else {
+            return;
+        };
+        let form_only = form_store.is_some() && self.world.kept.keeps(&recv_ty, &method.name).is_none();
+        // a form's own method storing into itself (`self.push(…)`) stores
+        // into a container `self` is
+        let holder = match receiver.as_ref() {
+            Expr::KwSelf(_) if form_only => Some((
+                Holder::SelfOwned,
+                "`self`".to_string(),
+                "the container itself".to_string(),
+                0,
+            )),
+            _ => self.receiver_holder(receiver),
+        };
+        let Some((holder, holder_name, lives, holder_loops)) = holder else { return };
         let renames = &self.world.kept.renames;
         for i in kept {
             let Some(arg) = args.get(i) else { continue };
@@ -985,6 +1021,7 @@ impl<'a> Walk<'a> {
                     ),
                     None => continue,
                 },
+                _ if form_only => continue,
                 other => {
                     let Some(s) = source_of(other, ctx) else { continue };
                     let loops = match other {

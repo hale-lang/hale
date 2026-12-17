@@ -312,3 +312,54 @@ fn an_imported_holder_that_owns_its_literal_is_sound() {
     let (ok, out) = check_seed(&[("main.hl", &good), ("lib/lib.hl", XSEED_LIB)], "xseed_good");
     assert!(ok && !out.contains(RULE), "{out}");
 }
+
+/// GH #2485: a `@form` container's storing mutator keeps its element as a
+/// borrow, so a locus literal built where it is reclaimed before the
+/// container is refused: inside a loop body, with the container from
+/// outside the loop (its storage is reused by the next iteration), and in
+/// a method that stores it into `self`'s own container (gone when the
+/// method returns). Both used to compile and read freed memory. Built and
+/// stored in the frame that holds the container, it is sound.
+const FORM_DECLS: &str = r#"
+type Loaded { text: String = ""; }
+interface Source { fn kind() -> String; fn load(arg: String) -> Loaded; }
+locus Echo {
+    fn kind() -> String { return "echo"; }
+    fn load(arg: String) -> Loaded { return Loaded { text: arg }; }
+}
+locus Scheme {
+    params { name: String = ""; }
+    fn kind() -> String { return self.name; }
+    fn load(arg: String) -> Loaded { return Loaded { text: self.name + " " + arg }; }
+}
+"#;
+
+#[test]
+fn a_locus_built_where_it_dies_first_and_stored_into_a_form_is_refused() {
+    let in_loop = format!(
+        "{FORM_DECLS}@form(vec)\nlocus Sources {{ capacity {{ heap items of Source; }} }}\n\
+         fn all(names: String) -> Int {{\n    let all = Sources {{ }};\n    all.push(Echo {{ }});\n    \
+         for w in std::str::words(names) {{\n        all.push(Scheme {{ name: w }});\n    }}\n    return all.len();\n}}\n\
+         fn main() {{ println(all(\"a b\")); }}\n"
+    );
+    let (ok, out) = check(&in_loop, "form_in_loop");
+    assert!(
+        !ok && out.contains("`Sources.push` keeps this argument, so `all` holds it as a borrow")
+            && out.contains("built inside a loop"),
+        "{out}"
+    );
+    let in_method = format!(
+        "{FORM_DECLS}@form(vec)\nlocus Sources {{\n    capacity {{ heap items of Source; }}\n    \
+         fn add(name: String) {{ self.push(Scheme {{ name: name }}); }}\n}}\n\
+         fn main() {{ let all = Sources {{ }}; all.add(\"a\"); println(all.len()); }}\n"
+    );
+    let (ok, out) = check(&in_method, "form_in_method");
+    assert!(!ok && out.contains("`Sources.push` keeps this argument, so `self` holds it as a borrow"), "{out}");
+    let same_frame = format!(
+        "{FORM_DECLS}@form(vec)\nlocus Sources {{ capacity {{ heap items of Source; }} }}\n\
+         fn main() {{\n    let all = Sources {{ }};\n    all.push(Echo {{ }});\n    all.push(Scheme {{ name: \"a\" }});\n    \
+         println(all.len());\n}}\n"
+    );
+    let (ok, out) = check(&same_frame, "form_same_frame");
+    assert!(ok && !out.contains("keeps this argument"), "{out}");
+}
