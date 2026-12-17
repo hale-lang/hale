@@ -26320,7 +26320,16 @@ impl<'a> Checker<'a> {
                                 let got = self.check_expr_expecting(a, expected.as_ref());
                                 if let (0, Some(bodies)) = (i, by_receiver) {
                                     let fits = match &got {
-                                        Ty::Named(n) => bodies.iter().any(|(t, _)| same_type_name(n, t)),
+                                        // by identity: the mangled name, or the
+                                        // public path that names it, never a
+                                        // suffix (a program's own `HttpRequest`
+                                        // is not the stdlib's, #2500 review)
+                                        Ty::Named(n) => bodies.iter().any(|(t, _)| {
+                                            n == t
+                                                || hale_stdlib::PATH_RENAMES
+                                                    .iter()
+                                                    .any(|(p, m)| m == t && p.join("::") == *n)
+                                        }),
                                         Ty::Unknown => true,
                                         _ => false,
                                     };

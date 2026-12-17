@@ -248,4 +248,14 @@ fn a_header_of_a_string_is_refused_and_of_a_request_or_response_admitted() {
          fn main() { }\n",
     );
     assert!(!ok.iter().any(|m| m.contains("takes a Request")), "a Request and a Response are admitted: {ok:?}");
+    // a program's own record whose name ends like the stdlib's is not it
+    let own = errors(
+        "type HttpRequest { headers: String = \"\"; }\n\
+         fn auth(req: HttpRequest) -> String { return std::http::header(req, \"Authorization\"); }\n\
+         fn main() { }\n",
+    );
+    assert!(
+        own.iter().any(|(m, _)| m.contains("takes a Request or a Response first, got `HttpRequest`")),
+        "a program's own `HttpRequest` is refused: {own:?}"
+    );
 }
