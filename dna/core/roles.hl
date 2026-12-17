@@ -73,6 +73,11 @@ locus RecordRoles {
         scanned: Int = -1; // the revision the live edges were read at
         looked: Int = 0; // when the git record was last asked whether it moved (monotonic ns)
         seats: HoldsReader = HoldsReader { }; // who holds what, as of `scanned`
+        // GH #2338: a scan is under way. A scan parks (the record's refresh,
+        // its config reads) and the record's handle is one session, so a
+        // request that arrives mid-scan waits for it rather than starting
+        // a second on the same handle
+        scanning: Bool = false;
     }
     fn open() {
         if self.opened { return; }
@@ -102,28 +107,31 @@ locus RecordRoles {
     // socket knows them. A record that declares nothing, or any other
     // trust, leaves it to the graph's `holds` edges. A fixture's memory
     // record says its trust in `trust`.
+    // Each value is read before any is set (every read parks on a git
+    // call), so a request served between two reads never sees one new
+    // and another old (GH #2338).
     fn read_mapping() {
         if self.memory {
             self.local_trust = self.trust == "local";
             return;
         }
-        if !self.given {
-            let r = MemoryRecord { repo: self.git.repo }.git(
-                "config\n--local\n--get-all\ndna.unix.member",
-            );
-            self.mapping = if r.code == 0 { r.stdout } else { "" };
-        }
-        if !self.oidc_given {
-            let o = MemoryRecord { repo: self.git.repo }.git(
-                "config\n--local\n--get-all\ndna.oidc.member",
-            );
-            self.oidc = if o.code == 0 { o.stdout } else { "" };
-        }
+        let r = if self.given {
+            RunResult { code: -1 }
+        } else {
+            MemoryRecord { repo: self.git.repo }.git("config\n--local\n--get-all\ndna.unix.member")
+        };
+        let o = if self.oidc_given {
+            RunResult { code: -1 }
+        } else {
+            MemoryRecord { repo: self.git.repo }.git("config\n--local\n--get-all\ndna.oidc.member")
+        };
         let sv = MemoryRecord { repo: self.git.repo }.git(
             "config\n--local\n--get-all\ndna.oidc.service",
         );
-        self.services = if sv.code == 0 { sv.stdout } else { "" };
         let t = MemoryRecord { repo: self.git.repo }.git("config\n--get\ndna.trust");
+        if !self.given { self.mapping = if r.code == 0 { r.stdout } else { "" }; }
+        if !self.oidc_given { self.oidc = if o.code == 0 { o.stdout } else { "" }; }
+        self.services = if sv.code == 0 { sv.stdout } else { "" };
         self.local_trust = trim_nl(if t.code == 0 { t.stdout } else { "" }) == "local";
     }
     // The live holds edges and the retired people, as of the record now.
@@ -135,6 +143,14 @@ locus RecordRoles {
     // binding's region at every change of the record, for the life of the
     // process).
     fn scan() {
+        // GH #2338: one scan at a time; a request arriving mid-scan waits
+        // for it, then finds the record looked at a moment ago
+        while self.scanning { std::time::sleep(2ms); }
+        self.scanning = true;
+        self.scan_now();
+        self.scanning = false;
+    }
+    fn scan_now() {
         self.open();
         if !self.memory {
             let now = std::time::monotonic_ns();

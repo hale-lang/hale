@@ -97,6 +97,24 @@ fn main() {
         "nor a static file",
     );
 
+    // GH #2338: the head serves each connection on a coroutine of its own.
+    // A connection that sent half a request and stalls holds none of the
+    // others: one served at a time, the read beside it waited until the
+    // stalled one gave up (this curl gives up first, at 5 s)
+    let fd = std::io::tcp::connect("127.0.0.1", f.port) or - 1;
+    std::test::assert(fd >= 0, "a connection to the head");
+    let stalled = std::io::tcp::Stream { conn_fd: fd, tls: -1 };
+    stalled.send("GET /app/ HTTP/1.1\r\nHost: 127.0.0.1\r\n") or discard;
+    std::test::assert_eq_str(
+        dna::trim_nl(
+            dna::run_tool(
+                "curl\n-s\n--max-time\n5\n-o\n/dev/null\n-w\n%{http_code}\n" + f.url() + "/app/",
+            ).stdout,
+        ),
+        "404",
+        "a read beside a stalled connection is answered",
+    );
+
     f.stop();
     dna::scratch_done(root);
 }
