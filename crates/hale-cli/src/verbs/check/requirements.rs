@@ -76,6 +76,10 @@ fn placer<'s>(snap: &'s Snapshot, root: PathBuf) -> impl Fn(hale_syntax::Span) -
 /// directory's, and `host.<command>` for each host command that runs it.
 struct Names {
     program: String,
+    /// whether its directory's name is one of its names: not when it is
+    /// the organism's only through a host command, from a project nested
+    /// in the repository (`organism_manifest`)
+    by_dir: bool,
     /// the host commands that run it, by the command's name
     hosts: Vec<String>,
     /// the host commands that name no program's directory: what they run
@@ -86,20 +90,24 @@ struct Names {
 impl Names {
     /// The checked program's names under `manifest` (none of its host
     /// commands' when there is no manifest).
-    fn of(target: &Path, manifest: Option<(&Path, &str)>) -> Names {
+    fn of(target: &Path, manifest: Option<&Organism>) -> Names {
         let program = program_name(target);
         let (hosts, opaque) = match manifest {
-            Some((path, text)) => host_commands(path.parent().unwrap_or(Path::new(".")), text, &seed_dir(target)),
+            Some(m) => host_commands(m.path.parent().unwrap_or(Path::new(".")), &m.text, &seed_dir(target)),
             None => Default::default(),
         };
-        Names { program, hosts, opaque }
+        let by_dir = manifest.is_none_or(|m| m.by_dir);
+        // a nested project's program: what an opaque command runs is the
+        // organism's own
+        let opaque = if by_dir { opaque } else { Vec::new() };
+        Names { program, by_dir, hosts, opaque }
     }
 
     /// Whether a `readers` list names the program, by any of its names.
     fn named_by(&self, readers: &[String]) -> bool {
         readers.iter().any(|r| match r.strip_prefix("host.") {
             Some(cmd) => self.hosts.iter().any(|h| h == cmd),
-            None => *r == self.program,
+            None => self.by_dir && *r == self.program,
         })
     }
 
@@ -118,7 +126,9 @@ impl Names {
     /// All its names, the host commands' first.
     fn all(&self) -> Vec<String> {
         let mut all: Vec<String> = self.hosts.iter().map(|h| format!("host.{h}")).collect();
-        all.push(self.program.clone());
+        if self.by_dir {
+            all.push(self.program.clone());
+        }
         all
     }
 
@@ -182,8 +192,8 @@ pub(crate) fn artifact(target: &Path, snap: &Snapshot) -> String {
     unnamed.sort();
     unnamed.dedup();
     let manifest = organism_manifest(target);
-    let names = Names::of(target, manifest.as_ref().map(|(p, t)| (p.as_path(), t.as_str())));
-    let declared = manifest.and_then(|(_, t)| crate::dna::secrets::declared(&t).ok()).unwrap_or_default();
+    let names = Names::of(target, manifest.as_ref());
+    let declared = manifest.and_then(|m| crate::dna::secrets::declared(&m.text).ok()).unwrap_or_default();
     let readers = |s: &req::Secret| -> Vec<String> {
         if s.source != Source::Declared {
             return names.all();
@@ -197,6 +207,16 @@ pub(crate) fn artifact(target: &Path, snap: &Snapshot) -> String {
     req::render_json(&names.program, &secrets, &readers, &unnamed)
 }
 
+/// The manifest declaring the organism a program is part of.
+struct Organism {
+    path: PathBuf,
+    text: String,
+    /// whether the program is the organism's by its directory, a reader
+    /// naming it by its directory's name; else only through a host command
+    /// that runs it
+    by_dir: bool,
+}
+
 /// The manifest that declares the organism the program is part of: the
 /// nearest `hale.toml` at or above its directory with a `[dna]` table, no
 /// higher than the repository's root (the directory holding `.git`).
@@ -204,22 +224,30 @@ pub(crate) fn artifact(target: &Path, snap: &Snapshot) -> String {
 /// A manifest without `[dna]` in the program's own directory is the
 /// program's (for its `[deps]`) and is passed over. One in a directory
 /// between the program's and the organism's is a project of its own nested
-/// in the repository, and its programs are none of the organism's: the
-/// search stops there. Without that stop, a nested project's `gateway` was
-/// held to the secrets the repository's root declares for its own `gateway`,
-/// a reader being named by its directory alone (a downstream handoff).
-fn organism_manifest(target: &Path) -> Option<(PathBuf, String)> {
+/// in the repository, and its programs are none of the organism's by their
+/// directories: without that, a nested project's `gateway` was held to the
+/// secrets the repository's root declares for its own `gateway`, a reader
+/// being named by its directory alone (a downstream handoff). A host command
+/// of the organism that runs the program (its `install` or `uninstall`
+/// naming the program's directory) still makes it the organism's, under
+/// that command's name alone.
+fn organism_manifest(target: &Path) -> Option<Organism> {
     let seed = seed_dir(target);
+    let mut nested = false;
     let mut dir = Some(seed.clone());
     while let Some(d) = dir {
         let path = d.join("hale.toml");
         if let Ok(text) = std::fs::read_to_string(&path) {
             let has_dna = toml::from_str::<toml::Table>(&text).ok().is_some_and(|t| t.get("dna").is_some_and(|v| v.is_table()));
             if has_dna {
-                return Some((path, text));
+                if !nested {
+                    return Some(Organism { path, text, by_dir: true });
+                }
+                let runs = !host_commands(&d, &text, &seed).0.is_empty();
+                return runs.then_some(Organism { path, text, by_dir: false });
             }
             if d != seed {
-                return None;
+                nested = true;
             }
         }
         if d.join(".git").exists() {
@@ -272,7 +300,9 @@ pub(crate) fn drift(target: &Path, snap: &Snapshot) -> (Vec<hale_syntax::Diag>, 
     if target.file_name().is_some_and(|n| n.to_string_lossy().ends_with("_test.hl")) {
         return (at_reads, at_manifest);
     }
-    let Some((manifest, text)) = organism_manifest(target) else { return (at_reads, at_manifest) };
+    let Some(organism) = organism_manifest(target) else { return (at_reads, at_manifest) };
+    let names = Names::of(target, Some(&organism));
+    let Organism { path: manifest, text, .. } = organism;
     let shown = hale_frontend::diag::diag_file_name(&manifest);
     let declared = match crate::dna::secrets::declared(&text) {
         Ok(d) => d,
@@ -287,7 +317,6 @@ pub(crate) fn drift(target: &Path, snap: &Snapshot) -> (Vec<hale_syntax::Diag>, 
             return (at_reads, at_manifest);
         }
     };
-    let names = Names::of(target, Some((&manifest, &text)));
     let program = names.program.clone();
     let reads = reads(snap);
     let declared_reads: Vec<&req::SecretRead> = reads.named.iter().filter(|r| r.source == Source::Declared).collect();
@@ -319,6 +348,7 @@ pub(crate) fn drift(target: &Path, snap: &Snapshot) -> (Vec<hale_syntax::Diag>, 
                     named = names.shown(),
                     preferred = names.preferred(),
                     runs = match names.hosts.as_slice() {
+                        _ if !names.by_dir => String::new(),
                         [] => String::new(),
                         hosts => format!(
                             " (`[dna.host.{}]` runs `{program}`: a host command reads as `host.<command>`, and \
@@ -351,7 +381,7 @@ pub(crate) fn drift(target: &Path, snap: &Snapshot) -> (Vec<hale_syntax::Diag>, 
     // the program's to show (its script may read the secret itself)
     if whole_program(target) {
         for (name, d) in &declared {
-            if !d.programs().contains(&program.as_str()) || declared_reads.iter().any(|r| &r.name == name) {
+            if !names.by_dir || !d.programs().contains(&program.as_str()) || declared_reads.iter().any(|r| &r.name == name) {
                 continue;
             }
             at_manifest.push(ManifestWarning {

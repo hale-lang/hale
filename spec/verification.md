@@ -3434,7 +3434,9 @@ search passes over a `hale.toml` without `[dna]` in the program's own
 directory (the program's manifest, for its `[deps]`) and stops at one in a
 directory between the program's and the organism's: that is a project of
 its own nested in the repository, whose programs are none of the
-organism's even where one shares a reader's directory name. Each
+organism's by their directories, even where one shares a reader's
+directory name. A host command of the organism that runs such a program
+(below) still makes it the organism's, under `host.<command>` alone. Each
 difference is a **warning** in this version, refused in a later one:
 
 | difference | where it is reported |

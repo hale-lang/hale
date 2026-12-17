@@ -284,6 +284,41 @@ fn a_project_nested_under_an_organism_is_not_the_organisms() {
     assert!(w[0].contains("names `gateway` among its readers, but `gateway` never reads it"), "{}", w[0]);
 }
 
+#[test]
+fn a_nested_projects_program_a_host_command_runs_is_the_organisms_by_that_command() {
+    // the root runs `tools/gateway` through `[dna.host.setup]`, across the
+    // nested project `tools/`: the program is the organism's as
+    // `host.setup`, and only so
+    let org = Organism::new(
+        "nested_host",
+        "[dna.host.setup]\ninstall = [\"hale\", \"run\", \"tools/gateway\"]\n\n\
+         [dna.secrets.operator-token]\nkind = \"drawn\"\nreaders = [\"host.setup\"]\n",
+        &reading(&[]),
+    );
+    let tools = org.root.join("tools");
+    std::fs::create_dir_all(tools.join("gateway")).unwrap();
+    std::fs::write(tools.join("hale.toml"), "[deps]\n").unwrap();
+    std::fs::write(tools.join("gateway/main.hl"), reading(&["HALE_SECRET_OPERATOR_TOKEN"])).unwrap();
+    let gateway = tools.join("gateway");
+    let out = org.check("verify", &gateway);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(warnings(&out).is_empty(), "{:?}", warnings(&out));
+    let d: Value = serde_json::from_str(&dump(&gateway)).unwrap();
+    assert_eq!(d["secrets"][0]["readers"], serde_json::json!(["host.setup"]));
+
+    // its directory's name is no name of it there: a declaration naming
+    // `gateway` alone does not reach it, and the warning names the command
+    std::fs::write(
+        org.root.join("hale.toml"),
+        "[dna]\nneeds = [\"memory\"]\n\n[dna.host.setup]\ninstall = [\"hale\", \"run\", \"tools/gateway\"]\n\n\
+         [dna.secrets.operator-token]\nkind = \"drawn\"\nreaders = [\"gateway\"]\n",
+    )
+    .unwrap();
+    let w = warnings(&org.check("check", &gateway));
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("does not name `host.setup` among its readers: add `\"host.setup\"`"), "{}", w[0]);
+}
+
 /// An organism whose host command `[dna.host.x]` runs the program `x`
 /// (`install`, by `run`), which reads `HALE_SECRET_X_TOKEN`; `secrets` the
 /// manifest's `[dna.secrets]` and any other host command.
