@@ -197,6 +197,15 @@ jobs:
           LIBRARY_PATH: /opt/homebrew/lib
         run: "cargo test --release -p hale-codegen --test bus_topics binding_ingest_468::"
 
+      - name: (c2b) GH #2489 — a request that grows every round keeps the resident set flat
+        # macOS keeps a freed large block resident until it is reused; the
+        # runtime maps its large arena chunks and grows its byte builders
+        # into fresh blocks, and this holds both
+        if: matrix.part == 1
+        env:
+          LIBRARY_PATH: /opt/homebrew/lib
+        run: "cargo test --release -p hale-codegen --test http macos_large_free_residency::"
+
       - name: (c3) GH #1991 — a test-harness ASan build of a bus program runs
         # Harness AddressSanitizer builds of bus programs were seen spinning
         # at ~90% CPU without binding on a Mac (2026-11-16) while CLI-built

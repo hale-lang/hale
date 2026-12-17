@@ -37,6 +37,8 @@ mod http_server_classic_pool_shutdown;
 mod serve_drain;
 #[path = "http_server_memory.rs"]
 mod http_server_memory;
+#[path = "macos_large_free_residency.rs"]
+mod macos_large_free_residency;
 #[path = "http_split_write.rs"]
 mod http_split_write;
 #[path = "http_upgrade.rs"]
