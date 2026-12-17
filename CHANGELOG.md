@@ -8,6 +8,31 @@ behavior.
 
 ## Unreleased
 
+## v0.50.0 — typed heap keys, zero-byte literals, and check-build parity (2026-12-17)
+
+Four fixes from a downstream handoff's field reports.
+
+`hale check` now catches a `std::http::header` call whose first argument is
+neither a `Request` nor a `Response`, which before failed only at `hale
+build`. `0B` is zero bytes rather than a broken binary literal. A heap orders
+by a refined, `distinct` or quantity `Int` as by the `Int` it is. And a
+project nested inside an organism's repository is no longer held to the
+root's `[dna.secrets]`.
+
+### Breaking
+
+None.
+
+### Fixed
+
+- `hale check` and `hale verify` accepted `std::http::header` with a receiver that was neither a `Request` nor a `Response` (`std::http::header(req.headers, …)`), which `hale build` then refused with no location; the check now refuses it at the argument, naming the two receivers (#2500).
+
+- `0B` (and `0byte`) lexed as the start of a binary literal and was refused ("empty digits"), so a byte quantity's zero could not be written; `0b` / `0B` now begins a binary literal only before a binary digit or `_`, and `0B` is a zero of the unit `B`, as `1B` is one (#2501).
+
+- The secrets-drift check held a project nested in an organism's repository (its own `hale.toml`, no `[dna]`) to the root's `[dna.secrets]`, so a nested program sharing a reader's directory name failed `hale verify`. The search now stops at a manifest between the program and the organism; a program's own `hale.toml` (for its `[deps]`) still keeps it in the organism (#2502).
+
+- `@form(heap)`'s `ordered_by` refused a field whose type is laid out as an `Int` (a range-refined `Int { range: … }`, a `distinct Int`, an integer `quantity`); it now orders by such a field as by its base (#2503).
+
 ## v0.49.0 — thought displacements, and a flat footprint on macOS (2026-12-17)
 
 Two pieces for an agent that works a position over many rounds.

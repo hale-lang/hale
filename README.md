@@ -486,7 +486,7 @@ Platform-specific setup (Linux, macOS/Apple Silicon) is in
 
 ## Where the language stands
 
-Hale is at **v0.49.0** (2026-12-17) and pre-1.0. What a release may
+Hale is at **v0.50.0** (2026-12-17) and pre-1.0. What a release may
 change is written down in [`STABILITY.md`](./STABILITY.md): before 1.0
 any release may change the language or the stdlib, with no deprecation
 window. A break migrates the project's own Hale code in the same
