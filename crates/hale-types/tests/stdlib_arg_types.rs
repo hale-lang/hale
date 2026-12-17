@@ -226,3 +226,26 @@ fn arity_is_still_checked_alongside_the_types() {
         messages(&src)
     );
 }
+
+/// A row whose body its receiver's type picks (`std::http::header`, of a
+/// Request or of a Response) types the receiver `Any`, so the check let any
+/// value through and the build refused it, with no location: a downstream
+/// handoff's `std::http::header(req.headers, "Authorization")` passed check
+/// and verify and failed at `hale build`. The receiver is one of the row's
+/// types at the check now; both are admitted.
+#[test]
+fn a_header_of_a_string_is_refused_and_of_a_request_or_response_admitted() {
+    let bad = errors(
+        "fn auth(req: std::http::Request) -> String { return std::http::header(req.body, \"Authorization\"); }\nfn main() { }\n",
+    );
+    assert!(
+        bad.iter().any(|(m, _)| m.contains("`std::http::header` takes a Request or a Response first, got `String`")),
+        "a String receiver is refused, located: {bad:?}"
+    );
+    let ok = messages(
+        "fn auth(req: std::http::Request) -> String { return std::http::header(req, \"Authorization\"); }\n\
+         fn kind(resp: std::http::Response) -> String { return std::http::header(resp, \"Content-Type\"); }\n\
+         fn main() { }\n",
+    );
+    assert!(!ok.iter().any(|m| m.contains("takes a Request")), "a Request and a Response are admitted: {ok:?}");
+}

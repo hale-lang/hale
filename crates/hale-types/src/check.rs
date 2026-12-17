@@ -26305,9 +26305,47 @@ impl<'a> Checker<'a> {
                                     ),
                                 ));
                             }
+                            // A row whose body the receiver's type picks
+                            // (`std::http::header`, of a Request or of a
+                            // Response) types its receiver `Any`; the build
+                            // refused any other, with no location, after
+                            // check and verify had passed. The receiver is
+                            // one of the row's types, here (HB-5).
+                            let by_receiver = crate::stdlib_surface::row(&segs).and_then(|f| match f.lower {
+                                crate::stdlib_surface::Lower::HaleBodyByReceiver(bodies) => Some(bodies),
+                                _ => None,
+                            });
                             for (i, a) in args.iter().enumerate() {
                                 let expected = sig.params.get(i).map(|w| w.to_ty());
                                 let got = self.check_expr_expecting(a, expected.as_ref());
+                                if let (0, Some(bodies)) = (i, by_receiver) {
+                                    let fits = match &got {
+                                        Ty::Named(n) => bodies.iter().any(|(t, _)| same_type_name(n, t)),
+                                        Ty::Unknown => true,
+                                        _ => false,
+                                    };
+                                    if !fits {
+                                        let names: Vec<&str> = bodies
+                                            .iter()
+                                            .map(|(t, _)| {
+                                                hale_stdlib::PATH_RENAMES
+                                                    .iter()
+                                                    .find(|(_, m)| m == t)
+                                                    .and_then(|(p, _)| p.last().copied())
+                                                    .unwrap_or(t)
+                                            })
+                                            .collect();
+                                        self.diags.push(Diag::ty(
+                                            a.span(),
+                                            format!(
+                                                "`{}` takes a {} first, got `{}`",
+                                                segs.join("::"),
+                                                names.join(" or a "),
+                                                got.display()
+                                            ),
+                                        ));
+                                    }
+                                }
                                 if let Some(want) = sig.params.get(i) {
                                     // GH #1076 (U2): and a range widens to
                                     // an `Int` parameter.
