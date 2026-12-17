@@ -8,6 +8,34 @@ behavior.
 
 ## Unreleased
 
+## v0.48.0 — two stores that silently failed now refused, and a head that attaches on every boot (2026-12-17)
+
+Three fixes from downstream handoffs and a lab roll. Two shapes that
+compiled and then failed at run time are now refused at the check, and a
+restarted head attaches its project on every boot.
+
+A locus literal pushed into a `@form` container where it is reclaimed
+first (built in a loop body and pushed into a container from outside the
+loop, or built in a method and pushed into `self`'s own container) read
+freed memory; it is now refused as a borrow that must outlive its holder
+(#2491). A second `api::serve` over a `ws::Hub` that already carried a
+surface left the first surface's rows answering `unknown_member`; it is now
+refused, naming the hub and its surface (#2494). And a head restarted in a
+container could replay an earlier boot's start-up attach and run with no
+API child, refusing every command as "no project is attached"; each boot's
+attach now draws a nonce of its own (#2495).
+
+### Breaking
+
+- A locus literal built inside a loop and pushed (`push`, `set`, `insert`, `put`, `append`) into a `@form` container declared outside the loop, or built in a method and pushed into `self`'s own container, is now refused; it used to compile and read freed memory. Migrate by building the locus in the frame that holds the container, or keep it as a field of a locus that outlives every use.
+- Serving two surfaces over one `ws::Hub` is now a compile error (it never worked: only the last surface answered). Migrate by giving each served surface a `ws::Hub` of its own.
+
+### Fixed
+
+- A locus literal pushed into a `@form` container whose element is an interface could be reclaimed under the container: built in a loop body and pushed into a container from outside the loop, or built in a method and pushed into `self`'s own container, the element later read freed memory, and `check` and `build` accepted it. Such a store is now refused at the argument, as a borrow that must outlive its holder (#2491, GH #2485).
+- A second `api::serve` over a `ws::Hub` that already carries a surface compiled and left the first surface's rows answering `unknown_member`; it is now refused at the check, naming the hub and the surface it carries (#2494, GH #2492).
+- A head restarted in a container could replay an earlier boot's start-up attach (its request id was keyed by a pid the container reuses), come up "attached" with no API child, and refuse every command as `no project is attached`; the start-up attach ids now name the boot (#2495, GH #2493).
+
 ## v0.47.0 — the thought verbs, doc --sigs, and a bounded write that lands (2026-12-17)
 
 This release lands the organization's thoughts on the command line and fixes
