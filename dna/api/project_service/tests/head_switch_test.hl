@@ -41,11 +41,14 @@ fn main() {
     );
     std::test::assert(port_a > 0, "project A's API child reported its port: " + f.log());
 
-    // the poller: the head's state, a line each, until the file `stop` is there
+    // the poller, until the file `stop` is there: the head's state, a line
+    // each, and a read the head forwards to the API child, its status a
+    // line `P <status>`
     let polled = root + "/polled";
     let poller = std::process::spawn(
-        "sh\n-c\nwhile [ ! -e \"$2\" ]; do curl -s --max-time 5 \"$1\"; echo; done > \"$3\"\nsh\n"
-            + f.url() + fixture::HEAD + "\n" + root + "/stop\n" + polled,
+        "sh\n-c\nwhile [ ! -e \"$2\" ]; do curl -s --max-time 5 \"$1\"; echo; curl -s --max-time 5 -o /dev/null -w 'P %{http_code}\\n' \"$4\"; done > \"$3\"\nsh\n"
+            + f.url() + fixture::HEAD + "\n" + root + "/stop\n" + polled + "\n" + f.url()
+            + fixture::APPLICATIONS,
     ) or std::process::Child { };
     std::test::assert(poller.pid > 0, "the poller started");
     std::time::sleep(300ms);
@@ -74,11 +77,20 @@ fn main() {
     let mut rest = lines;
     let mut seen_a = 0;
     let mut seen_b = 0;
+    let mut forwarded = 0;
     while len(rest) > 0 {
         let nl = std::str::index_of(rest, "\n");
         let line = if nl < 0 { rest } else { rest[0..nl] };
         rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
         if len(line) == 0 { continue; }
+        // a forwarded read waits out the switch: it never meets the child
+        // the attach stopped, nor the one it started before the project
+        // is active
+        if std::str::starts_with(line, "P ") {
+            std::test::assert_eq_str(line, "P 200", "a forwarded read beside the switch");
+            forwarded = forwarded + 1;
+            continue;
+        }
         let active = f.json.raw(f.json.data(line), "active");
         if len(active) == 0 || active == "null" { continue; }
         let id = f.json.string(active, "application_id");
@@ -96,6 +108,7 @@ fn main() {
         seen_a > 0 && seen_b > 0,
         "the poller read both sides of the switch: " + lines,
     );
+    std::test::assert(forwarded > 0, "the poller forwarded reads");
 
     f.stop();
     dna::scratch_done(root);

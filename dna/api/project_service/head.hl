@@ -1047,6 +1047,22 @@ locus Head {
     fn settled() {
         while self.submit_holder != 0 { std::time::sleep(5ms); }
     }
+    // Whether a submit began, or holds the slot, since `begun`: what was
+    // read of the active project since then may be on both sides of a
+    // switch.
+    fn moved(begun: Int) -> Bool {
+        return self.submit_tickets != begun || self.submit_holder != 0;
+    }
+    // A read that met a submit at every try: asked again, it finds the
+    // switch done.
+    fn switching() -> std::http::Response {
+        return self.error(
+            503,
+            "head_switching",
+            "the head was switching its attached project while this was read; ask again",
+            true,
+        );
+    }
     // A read that began before a submit and parked through it answers
     // again: the answer stands when no submit began while it was built.
     fn head_read(raw_query: String) -> std::http::Response {
@@ -1058,8 +1074,7 @@ locus Head {
             if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
             tries = tries + 1;
         }
-        self.settled();
-        return self.head_read_once(raw_query);
+        return self.switching();
     }
     fn projects_read(raw_query: String) -> std::http::Response {
         let mut tries = 0;
@@ -1070,8 +1085,7 @@ locus Head {
             if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
             tries = tries + 1;
         }
-        self.settled();
-        return self.projects_read_once(raw_query);
+        return self.switching();
     }
     fn logs_read(raw_query: String) -> std::http::Response {
         let mut tries = 0;
@@ -1082,8 +1096,7 @@ locus Head {
             if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
             tries = tries + 1;
         }
-        self.settled();
-        return self.logs_read_once(raw_query);
+        return self.switching();
     }
     fn lookup(raw_query: String) -> std::http::Response {
         let mut tries = 0;
@@ -1094,8 +1107,7 @@ locus Head {
             if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
             tries = tries + 1;
         }
-        self.settled();
-        return self.lookup_once(raw_query);
+        return self.switching();
     }
 
     fn head_read_once(raw_query: String) -> std::http::Response {
@@ -1523,10 +1535,24 @@ locus Head {
 
     // The proxy (§2.4): no live child → 503 head_detached; a foreign
     // Origin on a POST → 403 here, never forwarded.
+    // GH #2338: the project, its child's port and the credential are read
+    // together and checked unmoved (`moved`) with no park between the check
+    // and the send, so a request is never sent to one project's child with
+    // another's credential. A request whose reads met a switch is dropped
+    // before anything was sent and prepared again: a POST is sent once.
     fn proxy(req: std::http::Request) -> std::http::Response {
-        // GH #2338: never forwarded mid-switch (`settled`); a forwarded
-        // POST is not sent twice, so the proxy waits rather than retries
-        self.settled();
+        let mut tries = 0;
+        while tries < 5 {
+            self.settled();
+            let r = self.proxy_once(req, self.submit_tickets);
+            if r.status != 0 { return r; }
+            tries = tries + 1;
+        }
+        return self.switching();
+    }
+
+    // The proxy once; status 0 when a switch began before anything was sent.
+    fn proxy_once(req: std::http::Request, begun: Int) -> std::http::Response {
         let wire = api::CommandWire { };
         let ctx = context_of(self.cfg);
         let child = child_view(self.cfg, "api");
@@ -1597,6 +1623,7 @@ locus Head {
                     true,
                 );
             }
+            if self.moved(begun) { return std::http::Response { status: 0, body: "" }; }
             let mut up = api::relay_upstream(
                 req.body,
                 commands,
@@ -1612,6 +1639,7 @@ locus Head {
             }
             return proxied_response(up);
         }
+        if self.moved(begun) { return std::http::Response { status: 0, body: "" }; }
         let up = proxy_exchange(
             req,
             api_port_of(self.cfg),
@@ -1631,8 +1659,19 @@ locus Head {
     // call reaches the API child's commands port under the visitor's own
     // credential, a session's ID token under OIDC and the child's launch token
     // in a trusted-local session, exactly as a proxied command does.
+    // GH #2338: as the proxy, read together and checked unmoved before the send.
     fn read_call(req: std::http::Request, member: String) -> std::http::Response {
-        self.settled(); // GH #2338: never called mid-switch
+        let mut tries = 0;
+        while tries < 5 {
+            self.settled();
+            let r = self.read_call_once(req, member, self.submit_tickets);
+            if r.status != 0 { return r; }
+            tries = tries + 1;
+        }
+        return self.switching();
+    }
+
+    fn read_call_once(req: std::http::Request, member: String, begun: Int) -> std::http::Response {
         let ctx = context_of(self.cfg);
         let child = child_view(self.cfg, "api");
         if len(ctx.active_id) == 0 || !child.alive {
@@ -1664,6 +1703,7 @@ locus Head {
             + "\r\n"
             + (if len(digest) > 0 { "Hale-Surface-Digest: " + digest + "\r\n" } else { "" })
             + "Content-Length: " + to_string(len(req.body)) + "\r\n";
+        if self.moved(begun) { return std::http::Response { status: 0, body: "" }; }
         let up = api::exchange(
             commands,
             "POST",
