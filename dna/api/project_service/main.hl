@@ -247,7 +247,13 @@ main locus HeadMain {
         // GH #988: the head's readings, and the server the store scrapes
         senses: dna::Senses = dna::Senses { part: "head", port: dna::senses_port_of("head") };
     }
-    placement { srv: cooperative(pool = io); watch: pinned; senses: cooperative(pool = senses); }
+    // GH #2338: the server serves each connection on a coroutine of its
+    // own (spec/stdlib.md § Server concurrency), so a read the head
+    // answers itself never queues behind a proxied exchange with the API
+    // child. A handler parks on its subprocesses and sockets; `Head`
+    // holds nothing a park could leave half-written but the command slot,
+    // which `Head::submit` holds by ticket.
+    placement { srv: cooperative(pool = io) where async_io; watch: pinned; senses: cooperative(pool = senses); }
     run() {
         let pulse = std::metrics::gauge(
             self.senses.registry,

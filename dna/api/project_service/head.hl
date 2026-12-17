@@ -742,6 +742,12 @@ locus Head {
         // carries it, asked again once `api::ORGANIZATIONS_TTL_NS` has passed
         organizations: String = "[]";
         organizations_at: Int = 0;
+        // GH #2338: the submit that holds the head's one command slot from
+        // its busy check until its receipt is `running` (0: none), and the
+        // last ticket a submit drew. A submit parks on subprocesses between
+        // the two, so the receipts alone cannot say another is on its way
+        submit_holder: Int = 0;
+        submit_tickets: Int = 0;
     }
 
     fn error(status: Int, code: String, message: String, retryable: Bool) -> std::http::Response {
@@ -1255,7 +1261,22 @@ locus Head {
     // POST /head/commands (§2.3, §2.5): the guard, the shape, the
     // principal, the project, then the journal's identity and replay
     // rules, then the plan and its execution.
+    // GH #2338: a command, one at a time. The server serves connections
+    // concurrently, and a submit parks (a subprocess, a memory read)
+    // between deciding the head is free and recording its receipt as
+    // `running`, so the slot is held by the submit that took it, by its
+    // ticket, and released only by that submit: one refused as busy never
+    // takes or releases it. No park falls between the check and the take,
+    // so on the pool's one thread they are one step.
     fn submit(req: std::http::Request) -> std::http::Response {
+        self.submit_tickets = self.submit_tickets + 1;
+        let ticket = self.submit_tickets;
+        let answer = self.submit_held(req, ticket);
+        if self.submit_holder == ticket { self.submit_holder = 0; }
+        return answer;
+    }
+
+    fn submit_held(req: std::http::Request, ticket: Int) -> std::http::Response {
         let wire = api::CommandWire { };
         let syntax = ops::OrganizationJson { };
         let guard = wire.guard(req, head_origin(self.cfg));
@@ -1367,7 +1388,8 @@ locus Head {
         let existing = j.find(id);
         if !existing.ok {
             let running = j.running_ids("");
-            if len(running) > 0 { return self.command_error("head_busy"); }
+            if len(running) > 0 || self.submit_holder != 0 { return self.command_error("head_busy"); }
+            self.submit_holder = ticket;
         }
         let mut head_before = "";
         if len(ctx.active_root) > 0 {
