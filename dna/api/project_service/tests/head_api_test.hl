@@ -782,7 +782,7 @@ locus HeadCases {
         self.f.json.eq(self.f.json.raw(payload, "source"), "record_id", self.f.identity);
         let restarted = self.f.json.data(
             self.f.validate(
-                self.f.lookup("restart-" + to_string(self.f.head.pid)),
+                self.f.lookup(self.f.boot_request("restart", self.f.head.pid)),
                 "HeadCommandResponse",
                 200,
             ),
@@ -851,7 +851,7 @@ locus HeadCases {
         self.f.json.eq(state, "state", "attached");
         let startup = self.f.json.data(
             self.f.validate(
-                self.f.lookup("startup-" + to_string(self.f.head.pid)),
+                self.f.lookup(self.f.boot_request("startup", self.f.head.pid)),
                 "HeadCommandResponse",
                 200,
             ),
