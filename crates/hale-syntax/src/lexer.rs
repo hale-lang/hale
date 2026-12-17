@@ -511,7 +511,10 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                     return self.lex_int_radix(start, 8);
                 }
-                Some(b'b') | Some(b'B') => {
+                // a binary prefix only where a binary digit (or `_`)
+                // follows: `0B` and `0byte` are a zero of the unit `B` /
+                // `byte`, as `1B` is one, never an empty binary literal
+                Some(b'b') | Some(b'B') if matches!(self.peek_at(2), Some(b'0') | Some(b'1') | Some(b'_')) => {
                     self.pos += 2;
                     return self.lex_int_radix(start, 2);
                 }
@@ -1599,6 +1602,20 @@ mod tests {
         );
         let err = lex(r##"let s = r#"open"; "##).unwrap_err();
         assert!(err[0].message.contains("unterminated raw string"), "{:?}", err);
+    }
+
+    /// `0B` and `0byte` are a zero of a unit named `B` / `byte`, as `1B`
+    /// is one; only a binary digit (or `_`) after `0b` / `0B` makes a
+    /// binary literal (a downstream handoff: `0B` lexed as an empty binary
+    /// literal, "empty digits").
+    #[test]
+    fn zero_then_a_b_unit_is_a_number_and_a_name() {
+        let ks = kinds("0B 0byte 0b1 0B_1 0b0");
+        assert!(matches!(&ks[0], TokenKind::QuantityLit(0, u) if u == "B"), "{ks:?}");
+        assert!(matches!(&ks[1], TokenKind::QuantityLit(0, u) if u == "byte"), "{ks:?}");
+        assert!(matches!(ks[2], TokenKind::IntLit(1)), "{ks:?}");
+        assert!(matches!(ks[3], TokenKind::IntLit(1)), "{ks:?}");
+        assert!(matches!(ks[4], TokenKind::IntLit(0)), "{ks:?}");
     }
 
     #[test]

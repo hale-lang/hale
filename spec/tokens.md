@@ -700,7 +700,7 @@ Anywhere else, after a type (`T?`) included, it is a parse error.
   separators).
 - Hexadecimal: `0xFF`, `0x1A_2B`.
 - Octal: `0o755`.
-- Binary: `0b1010_1010`.
+- Binary: `0b1010_1010`. The prefix `0b` / `0B` begins a binary literal only when a binary digit (or `_`) follows it; otherwise the `0` is a decimal zero and the letters after it are a unit (`0B` is zero of a unit `B`, `0byte` zero of `byte`, as `1B` is one).
 - There is no type suffix. A decimal integer written against a name
   is a decimal literal (`d`) or a quantity literal (any other name,
   the time units among them), below; a radix integer followed by a
