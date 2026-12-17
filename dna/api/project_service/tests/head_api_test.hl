@@ -749,6 +749,9 @@ locus HeadCases {
 
     fn restart_case() {
         let pid = self.f.child_pid("api");
+        // the start-up attach ids before the restart: the restart adds one
+        // of its own, never answered by an earlier boot's (GH #2493)
+        let before = self.f.boot_requests("restart");
         self.f.stop_head();
         std::test::assert(self.f.child_alive("api"), "the API child outlives the head");
         self.f.start();
@@ -789,17 +792,23 @@ locus HeadCases {
         );
         self.f.json.eq(restarted, "state", "succeeded");
         self.f.json.eq(restarted, "operation", "dna.project.attach");
-        // each boot recorded an attach of its own, never an earlier boot's
-        // replayed (GH #2493): no start-up attach id repeats in the journal
-        let ids = self.f.boot_requests("restart") + self.f.boot_requests("startup");
-        let mut seen = "\n";
-        for id in std::str::lines(ids) {
-            std::test::assert(
-                !std::str::contains(seen, "\n" + id + "\n"),
-                "a boot reused " + id + ": " + ids,
-            );
-            seen = seen + id + "\n";
+        // the restart recorded an attach of its own: one new id, and it is
+        // the one its receipt answers (a replayed boot adds none, GH #2493)
+        let after = self.f.boot_requests("restart");
+        let mut added = "";
+        let mut n = 0;
+        for id in std::str::lines(after) {
+            if !std::str::contains("\n" + before, "\n" + id + "\n") {
+                added = id;
+                n = n + 1;
+            }
         }
+        std::test::assert_eq_int(n, 1, "the restart added one attach of its own: " + after);
+        std::test::assert_eq_str(
+            added,
+            self.f.boot_request("restart", self.f.head.pid),
+            "and it is the boot's",
+        );
     }
 
     fn detach_and_forget() {
