@@ -789,6 +789,17 @@ locus HeadCases {
         );
         self.f.json.eq(restarted, "state", "succeeded");
         self.f.json.eq(restarted, "operation", "dna.project.attach");
+        // each boot recorded an attach of its own, never an earlier boot's
+        // replayed (GH #2493): no start-up attach id repeats in the journal
+        let ids = self.f.boot_requests("restart") + self.f.boot_requests("startup");
+        let mut seen = "\n";
+        for id in std::str::lines(ids) {
+            std::test::assert(
+                !std::str::contains(seen, "\n" + id + "\n"),
+                "a boot reused " + id + ": " + ids,
+            );
+            seen = seen + id + "\n";
+        }
     }
 
     fn detach_and_forget() {

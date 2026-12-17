@@ -545,6 +545,21 @@ locus HeadFixture {
         }
         return found;
     }
+    // Every start-up attach id of `kind` the head's journal recorded, one a
+    // line, in order: each boot's must be its own (GH #2493).
+    fn boot_requests(kind: String) -> String {
+        let journal = std::io::fs::read_file(self.state + "/receipts.jsonl") or "";
+        let key = "\"request_id\": \"" + kind + "-";
+        let mut out = "";
+        for line in std::str::lines(journal) {
+            let at = std::str::index_of(line, key);
+            if at < 0 { continue; }
+            let tail = line[(at + len(key) - len(kind) - 1)..len(line)];
+            let end = std::str::index_of(tail, "\"");
+            if end > 0 { out = out + tail[0..end] + "\n"; }
+        }
+        return out;
+    }
     fn lookup(request_id: String) -> HttpResponse {
         return self.http(
             "GET",

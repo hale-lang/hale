@@ -174,8 +174,12 @@ locus Startup {
         // A start-up attach's id names this boot, not only this process: the
         // journal outlives the head, and a head in a container gets the same
         // pid every start, so `restart-<pid>` alone replayed an earlier boot's
-        // receipt and never attached, leaving no API child (GH #2493).
-        let boot = to_string(std::process::pid()) + "-" + to_string(std::time::now());
+        // receipt and never attached, leaving no API child (GH #2493). A
+        // whole-second clock can repeat too, so the boot draws a random
+        // nonce once, shared by its attaches (the time stands in only when
+        // the kernel gives no randomness).
+        let nonce = std::os::getrandom(8) or std::bytes::from_string(to_string(std::time::now()));
+        let boot = to_string(std::process::pid()) + "-" + std::hex::encode(nonce);
         if restore.ok {
             let outcome = self.attach("restart-" + boot, restore.root);
             if len(outcome) > 0 {
