@@ -1193,6 +1193,7 @@ crates/hale-codegen/tests/loop_iteration_reclaim.rs#7 6a28fa1c7529c6d0
 crates/hale-codegen/tests/loop_iteration_reclaim.rs#8 9dded7584102197b
 crates/hale-codegen/tests/loop_iteration_reclaim.rs#9 76a2cad400389b56
 crates/hale-codegen/tests/lto_modes.rs#0 f21fbc665a9c2254
+crates/hale-codegen/tests/macos_large_free_residency.rs#0 caa50a551fb99a7f
 crates/hale-codegen/tests/main_locus_deferred_pool_join.rs#0 c022c44265a7bee4
 crates/hale-codegen/tests/main_return_call_teardown.rs#0 8ad644113f63b595
 crates/hale-codegen/tests/main_return_dissolve_frame.rs#0 9fe85a80625716db
