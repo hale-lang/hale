@@ -197,6 +197,104 @@ fn thoughts_json(j: Journal, target: String, class: ThoughtClass) -> String {
     return b.result();
 }
 
+// The ids among `live` (thought lines, `thought_lines`' shape) a class's
+// cap holds, " id id ": the first `cap` by rank, then the newer.
+fn thought_held_ids(live: String, target: String, class: ThoughtClass) -> String {
+    let cap = thought_cap(class);
+    let mut taken = " ";
+    let mut n = 0;
+    while n < cap {
+        let mut best = Thought { };
+        let mut found = false;
+        for line in std::str::lines(live) {
+            let t = thought_of(line, target, class);
+            if std::str::contains(taken, " " + t.id + " ") { continue; }
+            if !found || thought_before(t, best) {
+                best = t;
+                found = true;
+            }
+        }
+        if !found { return taken; }
+        taken = taken + best.id + " ";
+        n = n + 1;
+    }
+    return taken;
+}
+
+// How many displacements of a class one read lists at most: the newest.
+const THOUGHT_DISPLACED_WINDOW: Int = 10;
+
+// The displacements of `class` at `target` after the record row `since`, as
+// a JSON array oldest first, the newest THOUGHT_DISPLACED_WINDOW, each
+// `{id, text, by, at}`: the thought a bind pushed out of its cap, the bind
+// that did, and that bind's row. A reader keeps the last `at` it saw and
+// asks after it, which clears what it has read for that reader alone; a
+// thought a drop lets back in and a later bind pushes out again is a new
+// displacement. What a position holds is the rows' order alone, so these
+// are replayed from the rows, never stored.
+@bounded_by(j)
+fn thoughts_displaced_json(j: Journal, target: String, class: ThoughtClass, since: Int) -> String {
+    let mut live = "";
+    let mut held = " ";
+    let mut events = "";
+    let mut held_events = 0;
+    let mut i = 0;
+    while i < j.revision() {
+        let e = j.read(i);
+        if e.kind == "thought.dropped" && std::str::contains("\n" + live, "\n" + e.entity + "\t") {
+            let mut kept = "";
+            for line in std::str::lines(live) {
+                if !std::str::starts_with(line, e.entity + "\t") { kept = kept + line + "\n"; }
+            }
+            live = kept;
+            held = thought_held_ids(live, target, class);
+        }
+        if e.kind == "thought.bound" && native_json_string(e.body, "target") == target
+            && native_json_string(e.body, "class") == ThoughtClass::name(class)
+        {
+            let r = std::json::find_int_field(e.body, "rank");
+            live = live + e.entity + "\t" + ThoughtClass::name(class) + "\t"
+                + native_json_string(e.body, "author") + "\t" + to_string(if r > 0 { r } else { 1 })
+                + "\t" + to_string(i) + "\t"
+                + std::str::replace(native_json_string(e.body, "text"), "\n", " ") + "\n";
+            let now = thought_held_ids(live, target, class);
+            if i > since {
+                for line in std::str::lines(live) {
+                    let t = thought_of(line, target, class);
+                    if std::str::contains(held, " " + t.id + " ")
+                        && !std::str::contains(now, " " + t.id + " ")
+                    {
+                        let b = std::json::Builder { };
+                        b.begin_object();
+                        b.string_field("id", t.id);
+                        b.string_field("text", t.text);
+                        b.string_field("by", e.entity);
+                        b.int_field("at", i);
+                        b.end_object();
+                        // the newest window only, kept as it is replayed: a
+                        // long journal never holds more than ten (#2498 review)
+                        events = events + b.result() + "\n";
+                        held_events = held_events + 1;
+                        if held_events > THOUGHT_DISPLACED_WINDOW {
+                            let nl = std::str::index_of(events, "\n");
+                            events = events[(nl + 1)..len(events)];
+                            held_events = held_events - 1;
+                        }
+                    }
+                }
+            }
+            held = now;
+        }
+        i = i + 1;
+    }
+    // the newest window, oldest first
+    let b = std::json::Builder { };
+    b.begin_array();
+    for line in std::str::lines(events) { b.raw_value(line); }
+    b.end_array();
+    return b.result();
+}
+
 // The thoughts a position works under, one level each way: the goals set
 // for it, the concerns the positions under it filed, its own initiatives;
 // only those within their caps. A hat's `thoughts` layer.

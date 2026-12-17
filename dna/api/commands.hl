@@ -638,6 +638,9 @@ type ThoughtDrop {
 }
 type ThoughtsAsk {
     position: String = "";
+    // the last displacement's `at` the reader has seen: only later ones
+    // are listed (0, every one the window holds)
+    since: Int = 0;
 }
 // The thoughts bound to a position, a JSON array a class, each
 // `{id, class, author, target, text, rank, held}`: the held first, then
@@ -649,6 +652,11 @@ type Thoughts {
     goals: String = "[]";
     concerns: String = "[]";
     initiatives: String = "[]";
+    // each class's displacements after `since`, oldest first, at most the
+    // newest ten: `{id, text, by, at}` (dna/core/thoughts.hl)
+    goals_displaced: String = "[]";
+    concerns_displaced: String = "[]";
+    initiatives_displaced: String = "[]";
 }
 // The context a step is rendered from: `position`'s hat, worn by `holder`
 // ("" = the caller), on the board task `task_id` ("" = none), whose
@@ -1269,6 +1277,24 @@ locus CommandAdmission {
             goals: dna::thoughts_json(j, position, dna::ThoughtClass::Goal),
             concerns: dna::thoughts_json(j, position, dna::ThoughtClass::Concern),
             initiatives: dna::thoughts_json(j, position, dna::ThoughtClass::Initiative),
+            goals_displaced: dna::thoughts_displaced_json(
+                j,
+                position,
+                dna::ThoughtClass::Goal,
+                a.since,
+            ),
+            concerns_displaced: dna::thoughts_displaced_json(
+                j,
+                position,
+                dna::ThoughtClass::Concern,
+                a.since,
+            ),
+            initiatives_displaced: dna::thoughts_displaced_json(
+                j,
+                position,
+                dna::ThoughtClass::Initiative,
+                a.since,
+            ),
         };
     }
     fn hat_context(a: HatContextAsk, ctx: std::api::Context) -> HatContext {

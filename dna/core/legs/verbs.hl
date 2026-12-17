@@ -36,7 +36,7 @@
 import ".." as dna;
 
 // The flags with a value; every other `--flag` stands alone.
-const VALUED: String = " --api --as --kind --capabilities --classes --orgs --ttl --attempt --work --worker --token --disposition --result --result-file --narrative --evidence-file --receipt-file --receipt-class --render --request-id --wait --why --text --hat-digest --hat-head --hat-watermark --prompt-digest --renderer --renewal --effect --performer --parallel --only --idle-ms --socket --name --args --key-slot --to --rank --id --position ";
+const VALUED: String = " --api --as --kind --capabilities --classes --orgs --ttl --attempt --work --worker --token --disposition --result --result-file --narrative --evidence-file --receipt-file --receipt-class --render --request-id --wait --why --text --hat-digest --hat-head --hat-watermark --prompt-digest --renderer --renewal --effect --performer --parallel --only --idle-ms --socket --name --args --key-slot --to --rank --id --position --since ";
 
 type Args {
     verb: String = "";
@@ -895,7 +895,9 @@ locus Leg {
     }
     fn thoughts_read() -> Int {
         let position = flag_or(self.a, "--position", flag(self.a, "--as"));
-        let r = self.head.thoughts(position);
+        // `--since <at>`: only the displacements after the last one the
+        // reader has seen, which is how a reader clears what it has read
+        let r = self.head.thoughts(position, int_flag(self.a, "--since", 0));
         if !r.ok { return self.fail("thoughts", r.error); }
         println(std::json::find_field_raw(r.body, "data"));
         return 0;

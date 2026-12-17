@@ -286,6 +286,29 @@ fn thoughts_of(sock: String, position: String) -> hc::Thoughts {
         hc::CommandsThoughtsOutcome::Lost(why) -> hc::Thoughts { why: "lost:" + why },
     };
 }
+// The thoughts of `position` with only the displacements after `since`.
+fn thoughts_since(sock: String, position: String, since: Int) -> hc::Thoughts {
+    return match hc::commands_thoughts(
+        sock,
+        "",
+        hc::ThoughtsAsk { position: position, since: since },
+    ) {
+        hc::CommandsThoughtsOutcome::Result(v) -> v,
+        _ -> hc::Thoughts { why: "the read failed" },
+    };
+}
+
+// How many entries a JSON array holds.
+fn entries(array: String) -> Int {
+    let mut n = 0;
+    let mut it = std::json::array_first(array);
+    while !it.done {
+        n = n + 1;
+        it = std::json::array_next(it);
+    }
+    return n;
+}
+
 // How many of a class's entries are held, and how many displaced.
 fn held_count(arr: String, held: Bool) -> Int {
     let mut n = 0;
@@ -1032,6 +1055,84 @@ locus App {
                 ),
             "docs holds three goals; the fourth, the oldest at one rank, is displaced and still listed: "
                 + docs.why + " " + docs.goals,
+        );
+        // the displacement is listed: the goal pushed out, and the bind that
+        // did; a reader past it reads none (its cursor clears it for it)
+        let gone = std::json::array_first(docs.goals_displaced).element;
+        std::test::assert(
+            entries(docs.goals_displaced) == 1
+                && has(std::json::find_string_field(gone, "text"), "Document")
+                && len(std::json::find_string_field(gone, "by")) > 0,
+            "one displacement, naming the goal and the bind that pushed it out: "
+                + docs.goals_displaced,
+        );
+        let read_past = thoughts_since(self.sock, "docs", std::json::find_int_field(gone, "at"));
+        std::test::assert(
+            read_past.ok
+                && read_past.goals_displaced == "[]"
+                && held_count(read_past.goals, true) == 3,
+            "a reader past the displacement reads none, the goals unchanged: "
+                + read_past.goals_displaced,
+        );
+        // twelve times over: a goal bound and dropped again pushes the oldest
+        // held one out and lets it back in. The read keeps the newest ten
+        // (#2498 review), each its own `at`, oldest first; a cursor at the
+        // newest lists none, its own row excluded
+        let mut c = 0;
+        while c < 12 {
+            let bound = goal_reply(
+                hc::commands_set_goal(
+                    self.sock,
+                    "",
+                    hc::GoalSet {
+                        request_id: "th-cycle-" + to_string(c),
+                        record_head: self.head(),
+                        from: "web",
+                        to: "docs",
+                        text: "Cycle " + to_string(c) + ".",
+                        rank: "",
+                    },
+                ),
+            );
+            std::test::assert(bound.ok, "a cycling goal: " + bound.receipt.structure.why);
+            let dropped_cycle = drop_reply(
+                hc::commands_drop_thought(
+                    self.sock,
+                    "",
+                    hc::ThoughtDrop {
+                        request_id: "th-cycle-drop-" + to_string(c),
+                        record_head: self.head(),
+                        id: bound.receipt.structure.request_id,
+                    },
+                ),
+            );
+            std::test::assert(
+                dropped_cycle.ok,
+                "and dropped: " + dropped_cycle.receipt.structure.why,
+            );
+            c = c + 1;
+        }
+        let cycled = thoughts_of(self.sock, "docs");
+        std::test::assert_eq_int(
+            entries(cycled.goals_displaced),
+            10,
+            "the newest ten: " + cycled.goals_displaced,
+        );
+        let mut last_at = -1;
+        let mut it = std::json::array_first(cycled.goals_displaced);
+        while !it.done {
+            let at = std::json::find_int_field(it.element, "at");
+            std::test::assert(
+                at > last_at,
+                "each displacement its own row, oldest first: " + cycled.goals_displaced,
+            );
+            last_at = at;
+            it = std::json::array_next(it);
+        }
+        std::test::assert_eq_str(
+            thoughts_since(self.sock, "docs", last_at).goals_displaced,
+            "[]",
+            "a cursor at the newest lists none",
         );
         let initiative = initiative_reply(
             hc::commands_add_initiative(
