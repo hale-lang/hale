@@ -1804,6 +1804,31 @@ static lotus_arena_chunk_t *lotus_arena_new_chunk_for_impl(
          * can detect failures via `perf stat` (TLB-miss count
          * stays high) or by inspecting LOTUS_CHUNK_POOL_STATS. */
     }
+#if defined(__APPLE__)
+    /* GH #2489: on macOS a freed large malloc block stays resident
+     * ("Malloc Large (empty)") until a later allocation reuses it, and a
+     * chunk sized to a value that grows round over round (a model
+     * request's text, one conversation bigger each round) never is: an
+     * agent's resident set grew by about the conversation every round,
+     * 390 MB at round 200 of a 37 KB-a-round fixture. A chunk of 1 MiB
+     * or more is mapped instead, so its release unmaps it and the pages
+     * go back at once (`via_mmap`, the huge-page path's release). */
+    if (cap >= ((size_t)1 << 20)) {
+        size_t total = sizeof(lotus_arena_chunk_t) + cap;
+        size_t page = (size_t)sysconf(_SC_PAGESIZE);
+        size_t mmap_size = (total + page - 1) & ~(page - 1);
+        void *p = mmap(NULL, mmap_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p != MAP_FAILED) {
+            lotus_arena_chunk_t *c = (lotus_arena_chunk_t *)p;
+            c->next = NULL;
+            __atomic_store_n(&c->used, 0, __ATOMIC_RELAXED);
+            c->cap  = cap;
+            c->via_mmap = 1;
+            c->mmap_size = mmap_size;
+            return c;
+        }
+    }
+#endif
     lotus_arena_chunk_t *c =
         (lotus_arena_chunk_t *)malloc(sizeof(lotus_arena_chunk_t) + cap);
     if (!c) return NULL;
@@ -36231,6 +36256,9 @@ typedef struct lotus_bytes_builder {
                        `text_view()` can return `buf` as a C
                        string. The invariant `buf[len] == '\0'` is
                        maintained by every mutating op. */
+    /* GH #2489: the region's mapped size when it is mapped (macOS, past
+     * 1 MiB), 0 when it is malloc'd: `lotus_bb_release` unmaps or frees. */
+    size_t map_size;
     /* F.30b: monotonic mutation counter. Bumped by every mutating
      * op (append, append_slice, shift_front, clear, finish).
      * view() and text_view() snapshot this into the returned
@@ -36282,10 +36310,53 @@ static inline void lotus_bb_set_len(lotus_bytes_builder_t *b, int64_t n) {
     *(int64_t *)(b->buf - sizeof(int64_t)) = n;
 }
 
+/* Release a builder's region: unmapped when it was mapped, else freed. */
+static void lotus_bb_release(lotus_bytes_builder_t *b) {
+    char *region = b->buf - sizeof(int64_t);
+    if (b->map_size) {
+        munmap(region, b->map_size);
+    } else {
+        free(region);
+    }
+}
+
+/* Grow a builder's region (`[i64 len][data][NUL]`) to `new_size` bytes.
+ * GH #2489: on macOS a freed or `realloc`-moved large block stays
+ * resident ("Malloc Large (empty)") until a later allocation reuses it,
+ * and a builder that doubles through ever larger sizes (a model request,
+ * one conversation bigger each round) never reuses one: an agent's
+ * resident set grew by about the conversation every round. Past 1 MiB the
+ * region is mapped instead, the length and bytes copied over, and the old
+ * one released at once, so its pages go back. Elsewhere `realloc`. */
+static char *lotus_bb_regrow(lotus_bytes_builder_t *b, size_t new_size) {
+    char *old = b->buf - sizeof(int64_t);
+#if defined(__APPLE__)
+    if (new_size >= ((size_t)1 << 20)) {
+        size_t page = (size_t)sysconf(_SC_PAGESIZE);
+        size_t map_size = (new_size + page - 1) & ~(page - 1);
+        void *p = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) return NULL;
+        char *fresh = (char *)p;
+        size_t len = (size_t)lotus_bb_len(b);
+        memcpy(fresh, old, sizeof(int64_t) + len);
+        fresh[sizeof(int64_t) + len] = '\0';
+        lotus_bb_release(b);
+        b->map_size = map_size;
+        return fresh;
+    }
+#endif
+    if (b->map_size) {
+        // a mapped region is never `realloc`ed: it only grows, mapped again
+        return NULL;
+    }
+    return (char *)realloc(old, new_size);
+}
+
 void *lotus_bytes_builder_new(int64_t initial_cap) {
     lotus_bytes_builder_t *b = (lotus_bytes_builder_t *)
         malloc(sizeof(lotus_bytes_builder_t));
     if (!b) return NULL;
+    b->map_size = 0;
     b->cap = initial_cap > 0 ? (size_t)initial_cap : 64;
     /* `+1` for trailing NUL reserve so text_view() can return
      * `buf` as a C string without copying — the invariant
@@ -36576,8 +36647,7 @@ int64_t lotus_bytes_builder_append(void *handle, const void *chunk_blob) {
          * the full region (buf - 8) including the trailing NUL
          * reserve. The new region's len-prefix carries over via
          * realloc's copy of the head bytes. */
-        char *new_region = (char *)realloc(b->buf - sizeof(int64_t),
-                                           sizeof(int64_t) + new_cap + 1);
+        char *new_region = lotus_bb_regrow(b, sizeof(int64_t) + new_cap + 1);
         if (!new_region) return 0;
         b->buf = new_region + sizeof(int64_t);
         b->cap = new_cap;
@@ -36603,8 +36673,7 @@ static int bb_ensure_cap(lotus_bytes_builder_t *b, size_t need) {
         new_cap *= 2;
         if (new_cap < b->cap) { new_cap = need; break; }  /* overflow */
     }
-    char *new_region = (char *)realloc(b->buf - sizeof(int64_t),
-                                       sizeof(int64_t) + new_cap + 1);
+    char *new_region = lotus_bb_regrow(b, sizeof(int64_t) + new_cap + 1);
     if (!new_region) return 0;
     b->buf = new_region + sizeof(int64_t);
     b->cap = new_cap;
@@ -36748,14 +36817,14 @@ void *lotus_bytes_builder_finish(void *handle) {
      * the fallback path). */
     void *blob = lotus_caller_or_global_bytes_create(cur_len);
     if (!blob) {
-        free(b->buf - sizeof(int64_t));
+        lotus_bb_release(b);
         free(b);
         return lotus_bytes_alloc_fail_sentinel();
     }
     if (cur_len > 0) {
         memcpy(lotus_bytes_data(blob), b->buf, (size_t)cur_len);
     }
-    free(b->buf - sizeof(int64_t));
+    lotus_bb_release(b);
     free(b);
     return blob;
 }
@@ -36840,7 +36909,7 @@ void *lotus_bytes_builder_snapshot(void *handle) {
 void lotus_bytes_builder_free(void *handle) {
     if (!handle) return;
     lotus_bytes_builder_t *b = (lotus_bytes_builder_t *)handle;
-    free(b->buf - sizeof(int64_t));
+    lotus_bb_release(b);
     free(b);
 }
 
@@ -36890,8 +36959,7 @@ int64_t lotus_bytes_builder_append_slice(void *handle,
                 break;
             }
         }
-        char *new_region = (char *)realloc(b->buf - sizeof(int64_t),
-                                           sizeof(int64_t) + new_cap + 1);
+        char *new_region = lotus_bb_regrow(b, sizeof(int64_t) + new_cap + 1);
         if (!new_region) return 0;
         b->buf = new_region + sizeof(int64_t);
         b->cap = new_cap;
@@ -36940,8 +37008,7 @@ void *lotus_bytes_builder_reserve(void *handle, int64_t n) {
                 break;
             }
         }
-        char *new_region = (char *)realloc(b->buf - sizeof(int64_t),
-                                           sizeof(int64_t) + new_cap);
+        char *new_region = lotus_bb_regrow(b, sizeof(int64_t) + new_cap);
         if (!new_region) return NULL;
         b->buf = new_region + sizeof(int64_t);
         b->cap = new_cap;
