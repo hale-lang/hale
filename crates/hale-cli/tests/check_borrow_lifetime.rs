@@ -362,4 +362,15 @@ fn a_locus_built_where_it_dies_first_and_stored_into_a_form_is_refused() {
     );
     let (ok, out) = check(&same_frame, "form_same_frame");
     assert!(ok && !out.contains("keeps this argument"), "{out}");
+    // A method the container declares itself is decided by its body: a
+    // read-only `append` keeps nothing, so a loop-built argument is sound,
+    // while the synthesized `push` beside it still keeps its element.
+    let own_method = format!(
+        "{FORM_DECLS}@form(vec)\nlocus Sources {{\n    capacity {{ heap items of Source; }}\n    \
+         fn append(s: Source) -> Int {{ return len(s.kind()); }}\n}}\n\
+         fn main() {{\n    let all = Sources {{ }};\n    for w in std::str::words(\"a b\") {{\n        \
+         println(all.append(Scheme {{ name: w }}));\n    }}\n}}\n"
+    );
+    let (ok, out) = check(&own_method, "form_own_method");
+    assert!(ok && !out.contains("keeps this argument"), "a read-only user `append` keeps nothing: {out}");
 }

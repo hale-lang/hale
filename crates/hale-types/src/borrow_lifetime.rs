@@ -229,6 +229,9 @@ struct Kept {
     loci: BTreeSet<String>,
     /// the `@form` loci: containers whose mutators store
     forms: BTreeSet<String>,
+    /// a `@form` locus -> the methods it declares itself: one of these
+    /// is decided by its body, never as a synthesized mutator (GH #2485)
+    form_declared: BTreeMap<String, BTreeSet<String>>,
     /// every type that carries a locus handle: loci and interfaces
     /// — only a parameter of one of these is a handle
     carriers: BTreeSet<String>,
@@ -342,6 +345,11 @@ impl Kept {
                         k.loci.insert(l.name.name.clone());
                         if l.form.is_some() {
                             k.forms.insert(l.name.name.clone());
+                            let own = l.members.iter().filter_map(|m| match m {
+                                LocusMember::Fn(f) => Some(f.name.name.clone()),
+                                _ => None,
+                            });
+                            k.form_declared.entry(l.name.name.clone()).or_default().extend(own);
                         }
                     }
                     TopDecl::Interface(i) => {
@@ -425,6 +433,10 @@ impl Kept {
     /// `put` (GH #2485). None for any other call.
     fn form_stores(&self, locus: &str, method: &str) -> Option<usize> {
         if !self.forms.contains(locus) || !STORING_MUTATORS.contains(&method) {
+            return None;
+        }
+        // a method the container declares itself is its body's to decide
+        if self.form_declared.get(locus).is_some_and(|m| m.contains(method)) {
             return None;
         }
         Some(if matches!(method, "set" | "insert" | "put") { 1 } else { 0 })
