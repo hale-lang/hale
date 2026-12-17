@@ -8,6 +8,38 @@ behavior.
 
 ## Unreleased
 
+## v0.47.0 — the thought verbs, doc --sigs, and a bounded write that lands (2026-12-17)
+
+This release lands the organization's thoughts on the command line and fixes
+a bounded list's write that could vanish.
+
+`hale dna thought` writes a position's goals, concerns and initiatives
+through the head the way `hale dna work` reaches it, as a position you hold,
+reading the record head itself (#2488); the face's Hats view shows and
+writes them too (#2481). `hale doc --sigs` prints a seed's signatures as a
+terse outline with no prose, a tenth the size of the full page (#2487).
+
+A bounded `push` or `set` whose value read the same list (`self.on.set(i,
+!self.get(i))`) wrote into a copy and was lost; it now lands in the list,
+and a value that grows the list or replaces the record holding it is seen
+by the write (#2484). The one break: an **indexed** `push` or `set` whose
+value may replace the place is now refused at the place, with the fix
+(bind the value to a `let` first), where it used to lose the write.
+
+### Breaking
+
+- A bounded `push` or `set` on an **indexed** place (`self.slots[i].xs.push(…)`) whose value may replace what holds the list is now refused at the place; it used to compile and lose the write silently. Migrate by binding the value to a `let` first: `let v = self.fresh(); self.slots[i].xs.push(v) or …`.
+
+### Added
+
+- The face's Hats view shows a position's goals, concerns and initiatives (the displaced greyed), and, for a position you hold, sets a goal on one under it, files a concern with the one above, adds an initiative and drops one; the prompt layers name the new Thoughts layer (#2481).
+- `hale doc --sigs <dir | file>` prints a seed's public surface as a terse outline: each declaration as written on one line, with no doc text. Records keep their defaults, `?` fields and tags. Loci keep their decorators, `params` and `bus` blocks and method heads with `fallible(E)` and effects. A `// generated:` line under a declaration names what the compiler writes for it: an enum's `E::name` / `E::parse` / `E::variants` / `E::index`, a `@form` locus's methods, and an `x?` field's `has_x` flag. On a vendored NATS client the outline is 14 KB against the full reference's 33 KB. It combines with `--json` (one record per line) and with `--stdlib [--query <w>]`. (#2487)
+- `hale dna thought goal <to> <text…> | concern <text…> | initiative <text…> --as <position> [--rank <1..99>]` writes a position's thoughts through the head as the leg does, reading the record head itself; `hale dna thought drop <id>` is the caller's own (no `--as`), and `list [<position>]` reads them. The leg gains the verbs `goal`, `concern`, `initiative`, `thought-drop` and `thoughts` (#2488).
+
+### Fixed
+
+- A bounded `set` or `push` on a field whose value reads the same field (`self.on.set(i, !self.get(i))`) wrote into a copy of the list and was lost, with no diagnostic; it now writes the field. A value that grows the list or replaces the record holding it is seen by the write too: the length is read, and a place of fields resolved, after the arguments run. Reading a list (`count`, `at`) no longer counts as writing it (#2484, GH #2478).
+
 ## v0.46.0 — goals, concerns and initiatives on the chart (2026-12-15)
 
 An organization's positions can now think in the three directions of its
