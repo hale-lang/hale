@@ -8,6 +8,32 @@ behavior.
 
 ## Unreleased
 
+## v0.49.0 — thought displacements, and a flat footprint on macOS (2026-12-17)
+
+Two pieces for an agent that works a position over many rounds.
+
+A position's thoughts displace one another past a class's cap, and now the
+thoughts read says when: each class lists its last ten displacements, the
+thought pushed out, the bind that pushed it and that bind's row; a reader
+passes the last `at` it saw (`since`, `--since`) to see only newer ones
+(#2498). And on macOS, a value that grew every round (a model request one
+conversation bigger each time) no longer grows the resident set with it:
+large arena chunks and growing byte builders are mapped there, so releasing
+them returns the pages (390 MB at round 200 of the reproducer, now 7 MB)
+(#2497).
+
+### Breaking
+
+- `Commands::thoughts` gained fields (`ThoughtsAsk.since`, and `goals_displaced`, `concerns_displaced`, `initiatives_displaced` on `Thoughts`), so its member digest moved: a client generated against v0.48.0 that calls it is refused by a v0.49.0 head with `digest_mismatch`. Regenerate the client against v0.49.0 (`hale api client --surface HeadCommands …`) and deploy it with the upgraded head. `hale dna thought` and the leg's verbs are built with the toolchain and need nothing (#2498).
+
+### Added
+
+- The thoughts read (`Commands::thoughts`, `hale dna thought list`) lists each class's displacements (`goals_displaced`, `concerns_displaced`, `initiatives_displaced`): the last ten times a bind pushed a held thought past its cap, `{id, text, by, at}`. A reader passes the last `at` it saw (`since`, `--since`) to see only later ones (#2498).
+
+### Fixed
+
+- On macOS a value that grew round over round (a model request one conversation bigger each round) grew the resident set by about that much every round, since a freed or moved large block stayed resident; a large arena chunk and a growing `BytesBuilder` (what `std::json::Builder` writes into) are now mapped there, so their release returns the pages (390 MB at round 200 of the reproducer, now 7 MB) (#2497, GH #2489).
+
 ## v0.48.0 — two stores that silently failed now refused, and a head that attaches on every boot (2026-12-17)
 
 Three fixes from downstream handoffs and a lab roll. Two shapes that
