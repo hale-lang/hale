@@ -1939,7 +1939,29 @@ check refuses it, in value position and as an assignment target, naming
 both ("\`[i]\` does not apply to a \`bounded[Rec; 16]\`: a \`bounded\`'s
 element is read with \`self.items.at(i) or …\` and written with
 \`self.items.set(i, x) or …\` …"); until 2026-11-06 it passed and the
-build refused it with no file or line. Element chains rewrite to a loop that fetches through
+build refused it with no file or line.
+
+**A write lands in the list it names (GH #2478).** The receiver of a
+`push` or `set` is evaluated first and its arguments after, but the
+write lands in the list the place names once they have run: a value
+that reads the same list (`self.on.set(i, !self.get(i))`), grows it
+(`xs.push(self.grow())`, which then takes the next slot) or replaces the
+record holding it (`self.rec.xs.push(self.fresh())`, where `fresh`
+assigns `self.rec`) is seen by the write, and the length a `push` fills
+or a `set` checks is the one the value left. A read (`at`) takes its
+list and its length before its index runs, so an index that grows the
+list reads against the length it had; the element itself is loaded after
+the index, from a place of fields as a snapshot the index cannot change,
+and through an indexed place (`self.recs[i].xs.at(…)`) from the live slot,
+which an index that writes that element has already changed (as before
+v0.46.1; #2486 tracks the indexed place). A place of fields alone (`self.on`,
+`self.rec.xs`, a local) is resolved after the arguments; an **indexed**
+place (`self.slots[i].xs`) is addressed before them, so a `push` or
+`set` on one whose value may replace what holds the list is refused at
+the place ("\`self.slots[…].xs\` is addressed before the value is
+evaluated, and the value may replace it … Bind the value to a \`let\`
+first"). Until v0.46.1 the list such a value read was snapshotted and the
+write went into the copy, silently. Element chains rewrite to a loop that fetches through
 the source's `get`, so answering that name is what makes a form
 chainable at all — without it, `f.filter(…).count()` failed with
 "no field `get`" and the type-level collections could not anchor a

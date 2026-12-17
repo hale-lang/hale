@@ -1558,6 +1558,19 @@ fn mixed_owner_diags(summary: &crate::alloc_summary::AllocSummary) -> Vec<Diag> 
         .mixed_owner_calls
         .iter()
         .map(|m| {
+            if m.stale_write {
+                // GH #2478: an indexed list a `push` or `set` writes, whose
+                // value may replace it before the write lands
+                return Diag::ty(
+                    m.span,
+                    format!(
+                        "`{}` is addressed before the value is evaluated, and the value may replace it (a method it \
+                         calls writes what holds the list): the write would land in storage that is gone. Bind the \
+                         value to a `let` first, then write: `let v = …; {}.push(v)`",
+                        m.held, m.held
+                    ),
+                );
+            }
             Diag::ty(
                 m.span,
                 format!(

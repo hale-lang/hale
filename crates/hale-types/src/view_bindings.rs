@@ -277,6 +277,11 @@ pub struct MixedOwners {
     pub held: String,
     /// The other owner: `the parameter `x`` (or a part of it).
     pub other: String,
+    /// GH #2478: not two owners but one indexed place a bounded `push` or
+    /// `set` is handed while a later operand may replace it: its address is
+    /// taken before that operand runs, so the write could land in a record
+    /// the operand retired. `held` spells the place; `other` is empty.
+    pub stale_write: bool,
 }
 
 /// The owned-view column of a checked program (GH #1554): the pass's
@@ -3682,9 +3687,14 @@ impl<'p, 'a> Walk<'p, 'a> {
                         let op = hale_syntax::bounded_ops::op_of_callee(callee);
                         bounded = !matches!(op, Some("count" | "at"));
                         bounded_at = op == Some("at");
-                        // The bounded field it is handed.
-                        if let Some(Expr::Field { name: f, .. }) = args.first() {
-                            writes.add(&Writes::field(self.p.field_id(&f.name)));
+                        // The bounded field it is handed, when it writes it:
+                        // a read (`count`, `at`) writes nothing, so a value
+                        // that reads the list no longer looks like one that
+                        // replaces it (GH #2478).
+                        if bounded {
+                            if let Some(Expr::Field { name: f, .. }) = args.first() {
+                                writes.add(&Writes::field(self.p.field_id(&f.name)));
+                            }
                         }
                     }
                     Target::Unknown => {
@@ -3703,8 +3713,25 @@ impl<'p, 'a> Walk<'p, 'a> {
         // evaluated: each is held while the later ones run.
         let mut ops: Vec<&Expr> = Vec::with_capacity(args.len() + 1);
         ops.extend(receiver);
+        let list_at = ops.len();
         ops.extend(args.iter().copied());
-        let mut keys = self.operands(&ops);
+        // The list a bounded `push` or `set` is handed is the place it
+        // writes, never a snapshot: a value that does write the list runs
+        // first, and the write then lands in the place (a copy would take
+        // it, and nothing reads a copy again; GH #2478). Lowering resolves a
+        // place of fields alone after the arguments, through the owner live
+        // then. An indexed place is addressed before them, so one a later
+        // operand may replace is refused rather than written through a
+        // stale address. A read (`at`, `count`) and the other writes keep
+        // their copy.
+        let push_or_set = bounded
+            && matches!(hale_syntax::bounded_ops::op_of_callee(callee), Some("push" | "set"));
+        let fields = args.first().is_some_and(|l| field_place(l));
+        let mut keys = self.operands_keeping(
+            &ops,
+            if push_or_set && fields { Some(list_at) } else { None },
+            if push_or_set && !fields { Some(list_at) } else { None },
+        );
         // A bounded `push` or `set`: what its value is, for the store's
         // own copy (`BoundedStore`), decided at the body's end.
         if bounded {
@@ -4191,7 +4218,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             }
         }
         if let (Some(held), Some(other), Some(Expr::Call { span: at, .. })) = (held, other, call) {
-            self.mixed_owners.push(MixedOwners { span: *at, held, other });
+            self.mixed_owners.push(MixedOwners { span: *at, held, other, stale_write: false });
         }
         for (a, keys) in args.iter().zip(keys) {
             // An argument the callee may replace before it reads its
@@ -4435,6 +4462,15 @@ impl<'p, 'a> Walk<'p, 'a> {
     /// included — the place it referenced is gone before the callee
     /// starts, so there is nothing for the callee to write through.
     fn operands(&mut self, ops: &[&Expr]) -> Vec<Keys> {
+        self.operands_keeping(ops, None, None)
+    }
+
+    /// [`Self::operands`], with the operand at `kept` never copied (the
+    /// place of fields a bounded write is handed, resolved after the
+    /// arguments), and the one at `refused` refused rather than copied
+    /// when a later operand may replace it (an indexed place, addressed
+    /// before them).
+    fn operands_keeping(&mut self, ops: &[&Expr], kept: Option<usize>, refused: Option<usize>) -> Vec<Keys> {
         let first_write = self.writes.len();
         let mut keys = Vec::with_capacity(ops.len());
         let mut ends = Vec::with_capacity(ops.len());
@@ -4444,10 +4480,22 @@ impl<'p, 'a> Walk<'p, 'a> {
         }
         if self.summary.is_some() && ops.len() > 1 {
             for i in 0..ops.len() - 1 {
+                if kept == Some(i) {
+                    continue;
+                }
                 let Some(k) = &keys[i] else { continue };
                 let hit = self.writes[first_write..]
                     .iter()
                     .any(|w| w.at > ends[i] && w.writes.touches(k, self.p));
+                if hit && refused == Some(i) {
+                    self.mixed_owners.push(MixedOwners {
+                        span: ops[i].span(),
+                        held: spelled_place(ops[i]),
+                        other: String::new(),
+                        stale_write: true,
+                    });
+                    continue;
+                }
                 if hit {
                     let k = k.clone();
                     // A later sibling replaced the place before the call
@@ -6460,5 +6508,28 @@ pub(crate) mod tests {
         assert!(place_copies("let mut x = mk(p); x.flag = true;").is_empty());
         assert_eq!(place_copies("let mut x = mk(p); x.o.k = 7;"), [("x.o.k = 7;".to_string(), PLACE_WRITTEN)]);
         assert_eq!(place_copies("let mut y = whole(p); y.k = 7;"), [("y.k = 7;".to_string(), PLACE_WRITTEN)]);
+    }
+}
+
+/// Whether `e` is a place of fields alone (a local, or a field chain under
+/// `self` or a local): lowering a bounded write resolves such a place after
+/// its arguments run (GH #2478).
+fn field_place(e: &Expr) -> bool {
+    match e {
+        Expr::Ident(_) | Expr::KwSelf(_) => true,
+        Expr::Field { receiver, .. } => field_place(receiver),
+        _ => false,
+    }
+}
+
+/// A place as the program spells it, an index as `[…]`: what a refusal
+/// names.
+fn spelled_place(e: &Expr) -> String {
+    match e {
+        Expr::Ident(i) => i.name.clone(),
+        Expr::KwSelf(_) => "self".to_string(),
+        Expr::Field { receiver, name, .. } => format!("{}.{}", spelled_place(receiver), name.name),
+        Expr::Index { receiver, .. } => format!("{}[…]", spelled_place(receiver)),
+        _ => "the list".to_string(),
     }
 }

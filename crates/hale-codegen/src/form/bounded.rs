@@ -451,6 +451,34 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     /// protocol (spec/types.md § `bounded[T; N]`), the same operation
     /// as `f.at(i)`. `call` is the call's id, which the owned-view
     /// column keys what a `push` or `set` stores by (`BoundedStore`).
+    /// Whether `recv` is a place of fields alone — a local, or `self`'s or a
+    /// local's field chain — whose address reading it computes with no
+    /// effect of its own.
+    fn bounded_field_place(recv: &Expr) -> bool {
+        match recv {
+            Expr::Ident(_) | Expr::KwSelf(_) => true,
+            Expr::Field { receiver, .. } => Self::bounded_field_place(receiver),
+            _ => false,
+        }
+    }
+
+    /// The length and element pointers of the bounded storage `storage`.
+    fn bounded_len_data(
+        &mut self,
+        st: inkwell::types::StructType<'ctx>,
+        storage: PointerValue<'ctx>,
+    ) -> Result<(PointerValue<'ctx>, PointerValue<'ctx>), CodegenError> {
+        let len_ptr = self
+            .builder
+            .build_struct_gep(st, storage, 0, "bounded.len.ptr")
+            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        let data_ptr = self
+            .builder
+            .build_struct_gep(st, storage, 1, "bounded.data.ptr")
+            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        Ok((len_ptr, data_ptr))
+    }
+
     fn lower_bounded_fallible_intrinsic(
         &mut self,
         name: &str,
@@ -471,23 +499,27 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             return Ok(None);
         };
         // The receiver evaluated once: its storage, and the owner its
-        // elements anchor under (`Cx::bounded_place`).
-        let (storage, place_owner) = self.bounded_place(&args[0], scope)?;
+        // elements anchor under (`Cx::bounded_place`). A place of fields
+        // alone (`self.on`, `self.rec.xs`, a local) is resolved after the
+        // arguments run, in each arm, through the owner live then: reading
+        // fields has no effect to order, and a value that replaces the
+        // record holding the list (`self.rec = …` in a method it calls)
+        // leaves the write in the record that holds it now, never in the
+        // retired one. An indexed place is evaluated here, first, so its
+        // index runs once and before the arguments (GH #2478 review).
         let st = self.llvm_bounded_storage_type(&elem, cap);
-        let len_ptr = self
-            .builder
-            .build_struct_gep(st, storage, 0, "bounded.len.ptr")
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
-        let data_ptr = self
-            .builder
-            .build_struct_gep(st, storage, 1, "bounded.data.ptr")
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        // A read (`at`) takes its list first, as it always has: an index
+        // that writes the list is seen after the read.
+        let early = if name != "at" && Self::bounded_field_place(&args[0]) {
+            None
+        } else {
+            Some(self.bounded_place(&args[0], scope)?)
+        };
         let i64_t = self.context.i64_type();
-        let len = self
-            .builder
-            .build_load(i64_t, len_ptr, "bounded.len")
-            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
-            .into_int_value();
+        // The length is read after the arguments run, in each arm: a value
+        // that grows the same list (`xs.push(self.grow())`) has run by then,
+        // so the push takes the next slot and a set checks the length it
+        // writes against (GH #2478 review).
         let elem_llvm = self.llvm_basic_type(&elem);
         let func = self.current_fn.expect("bounded intrinsic in fn body");
 
@@ -511,6 +543,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // call. The _ptr helper same-arena-skips (String
                 // clone skip / lotus_arena_contains_ptr gate), so
                 // an already-anchored value is identity.
+                let (storage, place_owner) = match early {
+                    Some(p) => p,
+                    None => self.bounded_place(&args[0], scope)?,
+                };
+                let (len_ptr, data_ptr) = self.bounded_len_data(st, storage)?;
                 self.refuse_element_through_member_param("push", &args[0], &elem, scope)?;
                 let xv = if self.bounded_elem_is_ptr(&elem) {
                     let owned = self.bounded_store_owns(&args[0], &place_owner, &args[1], call, scope)?;
@@ -519,6 +556,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 } else {
                     xv
                 };
+                let len = self
+                    .builder
+                    .build_load(i64_t, len_ptr, "bounded.len")
+                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
+                    .into_int_value();
                 let is_full = self
                     .builder
                     .build_int_compare(
@@ -595,6 +637,19 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 }))
             }
             "at" => {
+                // A read is as it always was: the list and its length are
+                // taken before the index runs, so an index that grows the
+                // list reads against the length it had (#2484 review).
+                let (storage, _owner) = match early {
+                    Some(p) => p,
+                    None => self.bounded_place(&args[0], scope)?,
+                };
+                let (len_ptr, data_ptr) = self.bounded_len_data(st, storage)?;
+                let len = self
+                    .builder
+                    .build_load(i64_t, len_ptr, "bounded.len")
+                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
+                    .into_int_value();
                 let (iv, ity) = self.lower_expr(&args[1], scope)?;
                 if ity != CodegenTy::Int {
                     return Err(CodegenError::Unsupported(format!(
@@ -704,6 +759,16 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     // type, or a literal of it
                     self.fit_int(xv, &xty, &elem)?
                 };
+                let (storage, place_owner) = match early {
+                    Some(p) => p,
+                    None => self.bounded_place(&args[0], scope)?,
+                };
+                let (len_ptr, data_ptr) = self.bounded_len_data(st, storage)?;
+                let len = self
+                    .builder
+                    .build_load(i64_t, len_ptr, "bounded.len")
+                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
+                    .into_int_value();
                 let neg = self
                     .builder
                     .build_int_compare(

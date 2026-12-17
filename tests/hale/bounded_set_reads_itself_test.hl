@@ -1,0 +1,207 @@
+// A `set` (or `push`) on a bounded field whose value reads the same
+// field (`self.on.set(i, !self.get(i))`) lost the write: the view pass
+// counted the read (`at`, `count`) as a write of the field, so it took
+// the value for an operand that replaces the list, and snapshotted the
+// list the `set` was handed. The write landed in that copy, and nothing
+// read it again (GH #2478, from a downstream handoff). A read is not a
+// write, and the list a write is handed is never a snapshot: even a value
+// that does write the field (`grow` below) writes before the `set`
+// lands in the place itself.
+locus Flags {
+    params {
+        on: bounded[Bool; 4];
+        names: bounded[String; 4];
+    }
+
+    fn get(i: Int) -> Bool {
+        return self.on.at(i) or false;
+    }
+
+    fn name(i: Int) -> String {
+        return self.names.at(i) or "";
+    }
+
+    fn flip_inline(i: Int) {
+        self.on.set(i, !self.get(i)) or discard;
+    }
+
+    fn flip_bound(i: Int) {
+        let next = !self.get(i);
+        self.on.set(i, next) or discard;
+    }
+
+    fn rename(i: Int) {
+        self.names.set(i, self.name(i) + "!") or discard;
+    }
+
+    fn flip_direct(i: Int) {
+        self.on.set(i, !(self.on.at(i) or false)) or discard;
+    }
+
+    // a value that does write the list: it pushes before the set
+    fn grow() -> Bool {
+        self.on.push(true) or discard;
+        return true;
+    }
+
+    fn set_after_grow(i: Int) {
+        self.on.set(i, self.grow()) or discard;
+    }
+
+    fn copy_last() {
+        self.names.push(self.name(self.names.count() - 1)) or discard;
+    }
+}
+
+// An empty list whose value grows it: the push takes the next slot and the
+// set checks the length the value left (GH #2478 review).
+locus Grows {
+    params {
+        on: bounded[Bool; 4];
+    }
+
+    fn grow() -> Bool {
+        self.on.push(false) or discard;
+        return true;
+    }
+
+    fn push_after_grow() {
+        self.on.push(self.grow()) or discard;
+    }
+
+    fn set_after_grow() {
+        self.on.set(0, self.grow()) or discard;
+    }
+}
+
+// A value that replaces the record holding the list: the write lands in
+// the record that holds it after the value runs, never in the retired one
+// (GH #2478 review).
+type Holder {
+    xs: bounded[Bool; 4];
+}
+
+locus Owner {
+    params {
+        rec: Holder = Holder { };
+    }
+
+    fn fresh() -> Bool {
+        self.rec = Holder { };
+        self.rec.xs.push(false) or discard;
+        return true;
+    }
+
+    fn push_after_fresh() {
+        self.rec.xs.push(self.fresh()) or discard;
+    }
+
+    fn set_after_fresh() {
+        self.rec.xs.set(0, self.fresh()) or discard;
+    }
+}
+
+// A read takes its list before its index runs: an index that writes the
+// list is seen after the read (GH #2478 review).
+locus Reads {
+    params {
+        xs: bounded[Int; 4];
+    }
+
+    fn replace() -> Int {
+        self.xs.set(0, 99) or discard;
+        return 0;
+    }
+
+    fn read_then_replace() -> Int {
+        return self.xs.at(self.replace()) or - 1;
+    }
+}
+
+// An indexed read whose index grows the list reads against the length the
+// list had before: the append lands, the read is past the end.
+type Slot {
+    xs: bounded[Int; 4];
+}
+
+locus IndexedReads {
+    params {
+        recs: [Slot; 2] = [Slot { }, Slot { }];
+    }
+
+    fn append_and_return_zero() -> Int {
+        self.recs[0].xs.push(5) or discard;
+        return 0;
+    }
+
+    fn read_while_growing() -> Int {
+        return self.recs[0].xs.at(self.append_and_return_zero()) or - 1;
+    }
+}
+
+fn main() {
+    let f = Flags { };
+    f.on.push(false) or discard;
+    f.on.push(false) or discard;
+    f.flip_inline(0);
+    f.flip_bound(1);
+    std::test::assert(f.get(0), "a set whose value reads the list through a method writes");
+    std::test::assert(f.get(1), "and so does the bound form");
+    f.flip_inline(0);
+    std::test::assert(!f.get(0), "twice flips back");
+    f.flip_direct(1);
+    std::test::assert(!f.get(1), "a set whose value reads the list in place writes");
+    f.set_after_grow(1);
+    std::test::assert(f.get(1), "a set after a value that pushes lands in the list");
+    std::test::assert_eq_int(f.on.count(), 3, "and the push lands too");
+    let g = Grows { };
+    g.push_after_grow();
+    std::test::assert_eq_int(
+        g.on.count(),
+        2,
+        "a push after a value that pushes takes the next slot",
+    );
+    std::test::assert(!(g.on.at(0) or true), "the value's push is first");
+    std::test::assert(g.on.at(1) or false, "and the outer push second");
+    let h = Grows { };
+    h.set_after_grow();
+    std::test::assert_eq_int(h.on.count(), 1, "the value's push lands");
+    std::test::assert(h.on.at(0) or false, "and the set checks the length it left, so it writes");
+    let o = Owner { };
+    o.rec.xs.push(false) or discard;
+    o.rec.xs.push(false) or discard;
+    o.push_after_fresh();
+    std::test::assert_eq_int(
+        o.rec.xs.count(),
+        2,
+        "a push after a value that replaces the record lands in the new one",
+    );
+    std::test::assert(o.rec.xs.at(1) or false, "after the value's own push");
+    o.set_after_fresh();
+    std::test::assert_eq_int(o.rec.xs.count(), 1, "a set after a value that replaces the record");
+    std::test::assert(o.rec.xs.at(0) or false, "writes the new record's slot");
+    let r = Reads { };
+    r.xs.push(7) or discard;
+    std::test::assert_eq_int(
+        r.read_then_replace(),
+        7,
+        "a read takes the list before its index writes it",
+    );
+    std::test::assert_eq_int(r.xs.at(0) or - 1, 99, "and the index's write lands");
+    let ir = IndexedReads { };
+    std::test::assert_eq_int(
+        ir.read_while_growing(),
+            -1,
+        "an indexed read checks the length before its index grew it",
+    );
+    std::test::assert_eq_int(ir.recs[0].xs.count(), 1, "and the index's append lands");
+    f.names.push("a") or discard;
+    f.rename(0);
+    std::test::assert_eq_str(f.name(0), "a!", "a text element reads itself and writes");
+    f.copy_last();
+    std::test::assert_eq_str(
+        f.name(1),
+        "a!",
+        "a push whose value reads the list through a method lands",
+    );
+}

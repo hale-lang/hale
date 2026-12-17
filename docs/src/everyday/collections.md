@@ -42,6 +42,8 @@ A vec's `sort()` orders `Int`, `Float` and `String` cells by themselves; a vec o
 
 A `bounded` is not indexed with `[i]`: read an element with `f.at(i) or …` and write one with `f.set(i, x) or …`, each fallible past the live count (`hale check` refuses `f[i]` and names both).
 
+A `push` or `set` on a field lands in the list once its value has run, so a value that reads or grows the same list (`self.on.set(i, !self.get(i))`, `self.xs.push(self.grow())`) works as written. The one shape refused is an *indexed* list (`self.slots[i].xs.push(…)`) whose value may replace what holds it: bind the value to a `let` first.
+
 The free builtin `len(x)` measures a `String`, a `Bytes` or a fixed array only. A form's length is its own `len()` method and a `bounded`'s live count is `f.count()`; `hale check` refuses `len(v)` on either and names the spelling to use (`v.len()` / `f.count()`).
 
 ## Growable Lists (`@form(vec)`)
