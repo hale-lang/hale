@@ -1356,3 +1356,54 @@ fn a_served_rows_error_mapping_draws_no_dead_arm_advisory() {
     let dead: Vec<&String> = diags.iter().map(|d| &d.message).filter(|m| m.contains("never runs")).collect();
     assert!(dead.is_empty(), "{dead:?}");
 }
+
+/// GH #2492: a `ws::Hub` hands its call frames to one exposure, so a second
+/// surface served over the same hub left the first's rows answering
+/// `unknown_member`, and nothing said so. The second serve is refused,
+/// naming the hub and the surface it already carries; two surfaces over
+/// two hubs are admitted.
+#[test]
+fn a_second_surface_over_one_ws_hub_is_refused() {
+    let src = |exposures: &str| {
+        format!(
+            "
+role trader;
+type Req {{ n: Int; }}
+type Res {{ n: Int; }}
+locus Tokens {{
+    fn principal(token: String) -> std::api::Principal {{ return std::api::Principal {{ mode: \"bearer\", name: \"\" }}; }}
+    fn refused() -> String {{ return \"no\"; }}
+}}
+locus Orders {{ fn place(r: Req) -> Res {{ return Res {{ n: r.n }}; }} }}
+locus Ledger {{ fn rebalance(r: Req) -> Res {{ return Res {{ n: r.n }}; }} }}
+api Control {{ rpc Orders::place; }}
+api Books {{ rpc Ledger::rebalance; }}
+main locus Desk {{
+    params {{
+        tokens: Tokens = Tokens {{ }};
+        hub: ws::Hub = ws::Hub {{ bind: \"127.0.0.1:0\", principals: self.tokens, as: \"agent\" }};
+        books_hub: ws::Hub = ws::Hub {{ bind: \"127.0.0.1:0\", principals: self.tokens, as: \"books\" }};
+        orders: Orders = Orders {{ }};
+        ledger: Ledger = Ledger {{ }};
+        {exposures}
+    }}
+    run() {{ }}
+}}
+fn main() {{ Desk {{ }}; }}
+"
+        )
+    };
+    let control = "control: api::Exposure = api::serve(Control, self.hub, as: \"control\", receivers: { Orders: self.orders }, bound: 8, on_full: refuse);";
+    let errs = errors(&src(&format!(
+        "{control}\n        books: api::Exposure = api::serve(Books, self.hub, as: \"books_api\", receivers: {{ Ledger: self.ledger }}, bound: 8, on_full: refuse);"
+    )));
+    assert!(
+        errs.iter().any(|e| e.contains("serve of `Books` over `self.hub`, which already carries `Control`")
+            && e.contains("serve `Books` over a hub of its own")),
+        "{errs:#?}"
+    );
+    let apart = errors(&src(&format!(
+        "{control}\n        books: api::Exposure = api::serve(Books, self.books_hub, as: \"books_api\", receivers: {{ Ledger: self.ledger }}, bound: 8, on_full: refuse);"
+    )));
+    assert!(!apart.iter().any(|e| e.contains("already carries")), "two hubs, one surface each: {apart:#?}");
+}

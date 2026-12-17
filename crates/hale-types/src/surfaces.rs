@@ -2587,6 +2587,8 @@ fn serve_laws_of(
         .collect();
     // the hubs this locus's `http::Rest` exposures mount, each once
     let mut mounted: BTreeMap<String, Span> = BTreeMap::new();
+    // GH #2492: the surface each `ws::Hub` field already carries
+    let mut first_on_hub: BTreeMap<String, (Span, String)> = BTreeMap::new();
     for (param, site) in sites {
         let pname = param.name.name.as_str();
         let surface = match site.surface {
@@ -2650,6 +2652,30 @@ fn serve_laws_of(
                 .is_some_and(|t| t == "udp::Hub" || t == "std::api::udp::Hub"),
             None => false,
         };
+        // One rpc surface per `ws::Hub` (GH #2492): the hub hands its call
+        // frames to one exposure, so a second served over it left the first's
+        // rows answering `unknown_member`, with nothing said at the check.
+        let hub = site
+            .transport
+            .and_then(self_field)
+            .filter(|f| params.get(*f).is_some_and(|t| t == "ws::Hub" || t == "std::api::ws::Hub"));
+        if let Some(f) = hub {
+            if let Some((first, first_surface)) = first_on_hub.get(f) {
+                diags.push(
+                    Diag::ty(
+                        site.span,
+                        format!(
+                            "serve of `{surface}` over `self.{f}`, which already carries `{first_surface}`: a `ws::Hub` \
+                             hands its call frames to one exposure, so `{first_surface}`'s rows would answer \
+                             `unknown_member`; serve `{surface}` over a hub of its own"
+                        ),
+                    )
+                    .with_related(*first, "the first serve over it"),
+                );
+            } else {
+                first_on_hub.insert(f.to_string(), (site.span, surface.clone()));
+            }
+        }
         if over_udp {
             diags.push(Diag::ty(
                 site.span,
