@@ -5,7 +5,8 @@
 //! `hale check --dump-requirements` prints the secrets the checked program
 //! reads (`hale_types::requirements`). Every check of a program under a
 //! manifest that declares an organism (a `hale.toml` with a `[dna]` table,
-//! at or above the program's directory) holds the program's reads of
+//! at or above the program's directory, with no other project's manifest
+//! between them) holds the program's reads of
 //! declared secrets against `[dna.secrets]`, and warns on each difference:
 //!
 //! - a secret read in code (`HALE_SECRET_<NAME>`) that the manifest does not
@@ -199,14 +200,26 @@ pub(crate) fn artifact(target: &Path, snap: &Snapshot) -> String {
 /// The manifest that declares the organism the program is part of: the
 /// nearest `hale.toml` at or above its directory with a `[dna]` table, no
 /// higher than the repository's root (the directory holding `.git`).
+///
+/// A manifest without `[dna]` in the program's own directory is the
+/// program's (for its `[deps]`) and is passed over. One in a directory
+/// between the program's and the organism's is a project of its own nested
+/// in the repository, and its programs are none of the organism's: the
+/// search stops there. Without that stop, a nested project's `gateway` was
+/// held to the secrets the repository's root declares for its own `gateway`,
+/// a reader being named by its directory alone (a downstream handoff).
 fn organism_manifest(target: &Path) -> Option<(PathBuf, String)> {
-    let mut dir = Some(seed_dir(target));
+    let seed = seed_dir(target);
+    let mut dir = Some(seed.clone());
     while let Some(d) = dir {
         let path = d.join("hale.toml");
         if let Ok(text) = std::fs::read_to_string(&path) {
             let has_dna = toml::from_str::<toml::Table>(&text).ok().is_some_and(|t| t.get("dna").is_some_and(|v| v.is_table()));
             if has_dna {
                 return Some((path, text));
+            }
+            if d != seed {
+                return None;
             }
         }
         if d.join(".git").exists() {

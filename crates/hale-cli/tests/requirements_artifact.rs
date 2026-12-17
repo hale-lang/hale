@@ -256,6 +256,34 @@ fn a_program_under_no_organism_is_never_compared() {
     assert_eq!(d["secrets"][0]["name"], "operator-token");
 }
 
+#[test]
+fn a_project_nested_under_an_organism_is_not_the_organisms() {
+    // the root declares a secret for its `gateway`; a project nested in
+    // the repository (its own `hale.toml`, no `[dna]`) has a `gateway` too,
+    // which reads nothing: it is never held to the root's declaration
+    let org = Organism::new(
+        "nested",
+        "[dna.secrets.operator-token]\nkind = \"drawn\"\nreaders = [\"gateway\", \"api\"]\n",
+        &reading(&["HALE_SECRET_OPERATOR_TOKEN"]),
+    );
+    let nested = org.root.join("examples/sample");
+    std::fs::create_dir_all(nested.join("gateway")).unwrap();
+    std::fs::write(nested.join("hale.toml"), "[deps]\n").unwrap();
+    std::fs::write(nested.join("gateway/main.hl"), reading(&[])).unwrap();
+    let out = org.check("verify", &nested.join("gateway"));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(warnings(&out).is_empty(), "{:?}", warnings(&out));
+
+    // a program's own manifest (for its `[deps]`) keeps it in the organism
+    let gateway = org.root.join("gateway");
+    std::fs::create_dir_all(&gateway).unwrap();
+    std::fs::write(gateway.join("hale.toml"), "[deps]\n").unwrap();
+    std::fs::write(gateway.join("main.hl"), reading(&[])).unwrap();
+    let w = warnings(&org.check("check", &gateway));
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("names `gateway` among its readers, but `gateway` never reads it"), "{}", w[0]);
+}
+
 /// An organism whose host command `[dna.host.x]` runs the program `x`
 /// (`install`, by `run`), which reads `HALE_SECRET_X_TOKEN`; `secrets` the
 /// manifest's `[dna.secrets]` and any other host command.

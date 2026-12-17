@@ -3429,7 +3429,12 @@ A program whose directory has, at or above it (no higher than the
 repository's root, the directory holding `.git`), a `hale.toml` with a
 `[dna]` table is part of the organism that manifest declares, and every
 `hale check` and `hale verify` of it compares its `declared` reads with
-the manifest's `[dna.secrets]` (spec/dna.md § Declared secrets). Each
+the manifest's `[dna.secrets]` (spec/dna.md § Declared secrets). The
+search passes over a `hale.toml` without `[dna]` in the program's own
+directory (the program's manifest, for its `[deps]`) and stops at one in a
+directory between the program's and the organism's: that is a project of
+its own nested in the repository, whose programs are none of the
+organism's even where one shares a reader's directory name. Each
 difference is a **warning** in this version, refused in a later one:
 
 | difference | where it is reported |
