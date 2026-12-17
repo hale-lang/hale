@@ -754,10 +754,11 @@ locus Head {
             hc::ThoughtDrop { request_id: request_id, record_head: self.record_head, id: to },
         );
     }
-    // The thoughts bound to a position, each class in order (a read).
-    fn thoughts(position: String) -> Reply {
+    // The thoughts bound to a position, each class in order, and each
+    // class's displacements after the record row `since` (a read).
+    fn thoughts(position: String, since: Int) -> Reply {
         let until = std::time::monotonic_ns() + HEAD_MOVED_NS;
-        let req = hc::ThoughtsAsk { position: position };
+        let req = hc::ThoughtsAsk { position: position, since: since };
         let mut r = self.thoughts_call(req);
         while !r.ok && head_moved(r.error) && std::time::monotonic_ns() < until {
             std::time::sleep(200ms);

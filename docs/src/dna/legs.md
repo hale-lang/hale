@@ -424,4 +424,4 @@ hale dna thought list lead
 hale dna thought drop <id>
 ```
 
-Each prints one JSON line; a write's `id` is the thought's, the one `drop` takes. A drop names no position: it is yours if any position you hold wrote the thought or holds it. The verb reads the record's head itself, so you never pass one.
+Each prints one JSON line; a write's `id` is the thought's, the one `drop` takes. `list` also shows, for each kind, the last ten times a new thought pushed one out of its cap (`goals_displaced` and so on: the thought, what pushed it and where in the record). To see only new ones, pass the last `at` you read: `hale dna thought list lead --since <at>`. A drop names no position: it is yours if any position you hold wrote the thought or holds it. The verb reads the record's head itself, so you never pass one.

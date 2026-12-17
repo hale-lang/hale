@@ -2724,7 +2724,14 @@ order alone, so two writes at once never overshoot a cap.
 `Commands::thoughts` (`ThoughtsAsk { position }`) reads them, a JSON array
 a class, each `{id, class, author, target, text, rank, held}`, the held
 first; the hat's `thoughts` layer is the held ones, under a heading a
-class. The CLI writes them through the head as the leg does its other
+class. The same read lists each class's **displacements**
+(`goals_displaced`, `concerns_displaced`, `initiatives_displaced`): every
+time a bind pushed a held thought past the cap, `{id, text, by, at}`, the
+thought, the bind that did and that bind's row, oldest first and at most
+the newest ten. They are replayed from the rows like the caps, never
+stored. A reader passes the last `at` it saw as `ThoughtsAsk.since`
+(`hale dna thought list --since <at>`) and is told only later ones, which
+clears what it has read for that reader alone. The CLI writes them through the head as the leg does its other
 commands (`hale dna thought goal <to> <text…> | concern <text…> |
 initiative <text…>`, `--as <position>`, `--rank`; `drop <id>`, the
 caller's, admitted for any position they hold that wrote the thought or

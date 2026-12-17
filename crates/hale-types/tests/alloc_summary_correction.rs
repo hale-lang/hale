@@ -577,7 +577,7 @@ fn verdict_changes() {
         // sites reclaimed per iteration; thoughts on the chart: 45 more call
         // lines, four more fns reached and three more sites reclaimed per
         // iteration (dna/core/thoughts.hl, the head's thought commands)
-        4940,
+        4954,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -683,6 +683,7 @@ fn verdict_changes() {
             "__lib_dna__core___thoughts__thought_direction_refusal",
             "__lib_dna__core___thoughts__thought_dropped_fields",
             "__lib_dna__core___thoughts__thought_rank_ok",
+            "__lib_dna__core___thoughts__thoughts_displaced_json",
             "__lib_dna__core___topics__pressure_what",
             "__lib_dna__core___workflow_definition__baseline_definitions",
             "__lib_dna__core___workflow_definition__define_baseline",
@@ -1048,7 +1049,7 @@ fn verdict_changes() {
         // #2465 review: +2, `secrets-declared` and the declared-secrets loop
         // as a fn of its own (its eight sites moved from `provision_secrets`);
         // +3 in its third round, the declaration read and the missing check
-        6080,
+        6091,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3046,7 +3047,7 @@ fn verdict_changes() {
         // RFC #2411: 42 more, the key store, its lock and the key verb
         // #2465 review: +1, the declared-secrets loop as a fn of its own;
         // +3 in its third round, the declaration read and the missing check
-        5743,
+        5754,
         141,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3258,7 +3259,7 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/operations",
         // RFC #2411: one more, the seat check's `word_in` over the principal's positions
-        3459,
+        3470,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3327,7 +3328,7 @@ fn verdict_changes() {
     pinned_with_inserts(
         "dna/organization_runtime",
         // RFC #2411: one more, the seat check's `word_in` over the principal's positions
-        3503,
+        3514,
         140,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -3391,7 +3392,7 @@ fn verdict_changes() {
     // loci; 139 more call lines name what they call, 137 inserts are listed.
     pinned_with_inserts(
         "dna/ui",
-        2242,
+        2253,
         139,
         &[
             "__lib_dna__core___knowledge__url_encode",
@@ -3724,7 +3725,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/core",
-        2200,
+        2211,
         139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3743,7 +3744,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organism",
-        2283,
+        2294,
         139,
         &[
             "__lib_dna__core__pond__db___args__Args::add",
@@ -3762,7 +3763,7 @@ fn verdict_changes() {
     // advisory site is added.
     pinned_with_inserts(
         "dna/organization_source",
-        2273,
+        2284,
         139,
         &[
             "__lib_dna__core___memory_record__MemoryRecord::identity",
