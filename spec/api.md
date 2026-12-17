@@ -2498,6 +2498,14 @@ share the connection, in the order the hub wrote them. A call for a
 connection that ends before its reply is lost as any accepted request is
 (§ Receiver failure and generations).
 
+A `ws::Hub` carries **one** served surface: it hands its call frames to the
+one exposure served over it, so a second `api::serve` over the same hub is
+refused at the check, naming the hub and the surface it already carries
+("serve of \`Books\` over \`self.hub\`, which already carries
+\`Control\` … serve \`Books\` over a hub of its own"); until v0.48.0 it
+compiled and left the first surface's rows answering `unknown_member`
+(GH #2492). Two surfaces take two hubs.
+
 **Over datagrams.** `std::api::udp::Hub` is the `ws` frames minus the
 connection. A subscriber is an (address, `id`) pair: every datagram of a
 subscriber carries the `id` it chose in its subscribe (any JSON string or
