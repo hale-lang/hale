@@ -5,7 +5,7 @@
   "shape_hash": "7215b295a7b4eae7",
   "law_digest": "f79bb42aec193455",
   "program": "progress.hl",
-  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.47.0", "inputs_digest": "901b3d563f62f95c"},
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.48.0", "inputs_digest": "e72705031a7fa4dd"},
   "atoms": ["alloc", "publish"],
   "types": ["Job", "Line", "Relay", "Sink", "Source"],
   "fields": ["finished", "n", "relay", "sink", "source"],

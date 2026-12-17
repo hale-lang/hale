@@ -5,7 +5,7 @@
   "shape_hash": "c14149b54d05d58c",
   "law_digest": "2ffcf574c036f3eb",
   "program": "builds.hl",
-  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.47.0", "inputs_digest": "901b3d563f62f95c"},
+  "toolchain": {"lean": "leanprover/lean4:v4.36.0", "compiler": "0.48.0", "inputs_digest": "e72705031a7fa4dd"},
   "atoms": ["alloc", "block", "env", "secret_use", "syscall", "time"],
   "types": ["Builds", "Credential", "HostedFetch", "Http", "OwnFetch", "Reader", "Settings", "VaultReader", "std::http::BodyReader"],
   "fields": ["bearer", "cred", "hosted", "http", "n", "own", "timeout", "token", "url", "vault"],
