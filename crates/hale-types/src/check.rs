@@ -15446,8 +15446,25 @@ impl<'a> Checker<'a> {
             ));
             return;
         };
+        // A refined or identity scalar (`Int { range: 1..=10; }`,
+        // `distinct Int`) or an alias orders as what it is laid out as, its
+        // representation: one was refused, so a typed priority needed a
+        // parallel raw `Int` field to enter a heap (from a downstream
+        // handoff).
+        let mut key = field.ty.clone();
+        let mut hops = 0;
+        while let (Ty::Named(n), true) = (&key, hops < 16) {
+            key = match self.top.lookup(&self.through_type_alias(n.clone())) {
+                Some(TopSymbol::Type(info)) => match &info.kind {
+                    TypeKind::Scalar(t) | TypeKind::Alias(t) => t.clone(),
+                    _ => break,
+                },
+                _ => break,
+            };
+            hops += 1;
+        }
         let orderable = matches!(
-            field.ty,
+            key,
             Ty::Prim(PrimType::Int | PrimType::Float | PrimType::String | PrimType::Time | PrimType::Duration)
         );
         if !orderable {

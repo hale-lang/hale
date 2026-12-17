@@ -39,7 +39,7 @@ Every form requires a specific `capacity` slot declaration and synthesizes a fix
 - **Key membership set**: `@form(set)` with `indexed_by <field>`.
 - **Bounded FIFO queue with explicit full detection**: `@form(ring_buffer, cap = N)`.
 - **Bounded keyed cache with automatic LRU eviction**: `@form(lru_cache, cap = N)` with `indexed_by <field>`.
-- **Priority queue or timer frontier**: `@form(heap)` with `ordered_by min <field>` or `ordered_by max <field>`.
+- **Priority queue or timer frontier**: `@form(heap)` with `ordered_by min <field>` or `ordered_by max <field>`. The field is an `Int`, `Float`, `String`, `Time` or `Duration`, or a type laid out as one of them (a refined `Int { range: 1..=10; }`, a `distinct Int`, an integer `quantity`), which orders as its base.
 
 > [!IMPORTANT]
 > Form cells must be primitives or value `type` records—never loci. To manage a keyed collection of live child loci, use `accept` and route messages over a keyed bus topic (see [Service Patterns](../services/patterns.md)).

@@ -1,0 +1,70 @@
+// A heap orders by a refined or identity integer field (`Int { range: ...;
+// }`, `distinct Int`) as it does by the `Int` it is laid out as. The check
+// refused one ("the `ordered_by` field must be an `Int`, ..."), so a typed
+// priority needed a parallel raw `Int` field to enter a heap (from a
+// downstream handoff).
+unit B;
+
+type PriorityLevel = Int { range: 1..=10; }
+type Rank = distinct Int;
+
+type Job {
+    name: String = "";
+    priority: PriorityLevel = 5;
+}
+
+type Entry {
+    name: String = "";
+    rank: Rank = Rank(0);
+}
+
+type Blob {
+    name: String = "";
+    size: ByteCount = 1B;
+}
+
+type ByteCount = quantity Int in B;
+
+@form(heap)
+locus Biggest {
+    capacity { heap blobs of Blob ordered_by max size; }
+}
+
+@form(heap)
+locus JobQueue {
+    capacity { heap jobs of Job ordered_by min priority; }
+}
+
+@form(heap)
+locus Board {
+    capacity { heap entries of Entry ordered_by max rank; }
+}
+
+fn main() {
+    let q = JobQueue { };
+    q.push(Job { name: "later", priority: 7 });
+    q.push(Job { name: "first", priority: 1 });
+    q.push(Job { name: "middle", priority: 4 });
+    std::test::assert_eq_str(
+        (q.pop() or Job { }).name,
+        "first",
+        "the lowest priority comes out first",
+    );
+    std::test::assert_eq_str((q.pop() or Job { }).name, "middle", "then the next");
+    std::test::assert_eq_str((q.pop() or Job { }).name, "later", "then the last");
+
+    let b = Board { };
+    b.push(Entry { name: "low", rank: Rank(2) });
+    b.push(Entry { name: "high", rank: Rank(9) });
+    std::test::assert_eq_str((b.pop() or Entry { }).name, "high", "max: the highest rank first");
+
+    // and an integer quantity orders as its Int
+    let h = Biggest { };
+    h.push(Blob { name: "small", size: 3B });
+    h.push(Blob { name: "large", size: 900B });
+    std::test::assert_eq_str(
+        (h.pop() or Blob { }).name,
+        "large",
+        "a byte count orders by its bytes",
+    );
+}
