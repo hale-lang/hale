@@ -1055,6 +1055,13 @@ locus Head {
     }
     // A read that met a submit at every try: asked again, it finds the
     // switch done.
+    // An answer about the child or its ports that was read before anything
+    // was sent: when a switch began since `begun` it is no answer (status 0:
+    // the caller prepares the request again), else it stands.
+    fn unless_moved(begun: Int, answer: std::http::Response) -> std::http::Response {
+        if self.moved(begun) { return std::http::Response { status: 0, body: "" }; }
+        return answer;
+    }
     fn switching() -> std::http::Response {
         return self.error(
             503,
@@ -1557,7 +1564,7 @@ locus Head {
         let ctx = context_of(self.cfg);
         let child = child_view(self.cfg, "api");
         if len(ctx.active_id) == 0 || !child.alive {
-            return self.command_error("head_detached");
+            return self.unless_moved(begun, self.command_error("head_detached"));
         }
         if req.method == "POST" {
             let origin = wire.header(req.headers, "Origin");
@@ -1616,12 +1623,12 @@ locus Head {
             // the exposure waits 30 s for a handler; the relay outlasts it
             let commands = commands_port_of(self.cfg);
             if commands <= 0 {
-                return self.error(
+                return self.unless_moved(begun, self.error(
                     503,
                     "commands_unavailable",
                     "the API child has not reported a commands port",
                     true,
-                );
+                ));
             }
             if self.moved(begun) { return std::http::Response { status: 0, body: "" }; }
             let mut up = api::relay_upstream(
@@ -1675,16 +1682,16 @@ locus Head {
         let ctx = context_of(self.cfg);
         let child = child_view(self.cfg, "api");
         if len(ctx.active_id) == 0 || !child.alive {
-            return self.command_error("head_detached");
+            return self.unless_moved(begun, self.command_error("head_detached"));
         }
         let commands = commands_port_of(self.cfg);
         if commands <= 0 {
-            return self.error(
+            return self.unless_moved(begun, self.error(
                 503,
                 "commands_unavailable",
                 "the API child has not reported a commands port",
                 true,
-            );
+            ));
         }
         let token_ok = len(self.cfg.token) > 0
             && api::token_matches(std::http::header(req, "X-Hale-Token"), self.cfg.token);

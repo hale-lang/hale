@@ -254,10 +254,12 @@ fn api() {
     // `accept`). The renames-blind walk cannot name an imported locus a
     // literal builds, so the rows that build one (directly or through
     // what they call) read what its build does.
+    // GH #2338: two more rows, `LocalKnowledge::read_on` and `ownership_on`
+    // (a request that finds the held sessions in use dials its own)
     pinned(
         "api",
-        896,
-        900,
+        898,
+        902,
         "
         Api::definition_draft_handle  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         Api::definitions_read  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
@@ -400,10 +402,12 @@ fn core() {
     // receiver through the renames, so the walk follows it; it used to
     // name nothing (a typed miss) or, through a field of it, fail closed
     // as `unclassified`. The rows that reach such a call read what it does.
+    // GH #2338: one more row, `RecordRoles::scan_now` (the scan, under a
+    // guard a concurrent request waits on)
     pinned(
         "core",
-        2122,
-        2122,
+        2123,
+        2123,
         "
         migrate  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
         migrate_for  does={syscall,block,time,entropy,env,alloc,secret_use,stdio}
