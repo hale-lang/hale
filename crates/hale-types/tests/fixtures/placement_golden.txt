@@ -10157,12 +10157,17 @@ shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_switch_test.hl
 row	__StdProcessChild@main3	__StdProcessChild	main	default
-dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in api/project_service/tests
+row	__StdProcessChild@main5	__StdProcessChild	main	default
+row	__StdProcessChild@main6	__StdProcessChild	main	default
+row	__lib_dna__api__project_service___journal__HeadJournal@main4	__lib_dna__api__project_service___journal__HeadJournal	main	default
+dynamic	<hole>	on unknown (no caller)|unresolved declaration `ParseError`	in dna/api/project_service/tests
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main1	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
 shared	__lib_dna__api__project_service__tests__fixture___main__HeadFixture@main2	__lib_dna__api__project_service__tests__fixture___main__HeadFixture #d44fe71e
-shared	dynamic	sites in api/project_service/tests/fixture #06baa4c5
-shared	dynamic	sites in core #dade456d
-shared	dynamic	sites in core/pond/pq #39e83e0a
+shared	dynamic	sites in dna/api/project_service #6a032362
+shared	dynamic	sites in dna/api/project_service/tests/fixture #06baa4c5
+shared	dynamic	sites in dna/core #dade456d
+shared	dynamic	sites in dna/core/pond/pq #39e83e0a
+shared	dynamic	sites in dna/operations #547a6538
 shared	dynamic	sites in the stdlib #c3a51769
 
 == dna/api/project_service/tests/head_tls_test.hl
