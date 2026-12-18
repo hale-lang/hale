@@ -63,7 +63,10 @@ main locus PracticeReviewHead {
     // The server off the main pool, a command's git work on its own; a
     // SIGTERM drains the head (run() returns, the io pool's shutdown ends
     // the accept, the exposures stop and remove the socket).
-    placement { srv: cooperative(pool = io); commands: cooperative(pool = commands); }
+    placement {
+        srv: cooperative(pool = io) where async_io;
+        commands: cooperative(pool = commands);
+    }
     run() {
         // the server and the exposures listen before run(): report and
         // announce the ports they got, as dna/api's Head does — a port the

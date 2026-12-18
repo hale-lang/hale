@@ -1081,6 +1081,26 @@ locus Cases {
         f.http("GET", "/auth/logout", session, "");
         f.error("GET", path, 401, session, "");
     }
+    // GH #2338: the API serves each connection on a coroutine of its own.
+    // A connection that sent half a request and stalls holds none of the
+    // others: one served at a time, a read behind it waited until the
+    // stalled one gave up (the fixture's curl gives up first, at 5 s).
+    fn stalled_connection() {
+        let f = fixture::Fixture { root: self.root + "/34" };
+        f.start();
+        let fd = std::io::tcp::connect("127.0.0.1", f.port) or - 1;
+        std::test::assert(fd >= 0, "a connection to the API");
+        let stalled = std::io::tcp::Stream { conn_fd: fd, tls: -1 };
+        stalled.send(
+            "GET " + fixture::APPLICATIONS + " HTTP/1.1\r\nHost: 127.0.0.1\r\n",
+        ) or discard;
+        let answered = f.http("GET", fixture::APPLICATIONS, "", "");
+        std::test::assert_eq_int(
+            answered.status,
+            200,
+            "a read beside a stalled connection is answered: " + answered.body,
+        );
+    }
     fn all() {
         // Each named method owns one isolated Record; a passing Hale test is silent.
         self.application_identity();
@@ -1116,6 +1136,7 @@ locus Cases {
         self.organization_snapshots();
         self.organization_failure();
         self.organization_identity();
+        self.stalled_connection();
     }
 }
 

@@ -1293,7 +1293,15 @@ main locus Head {
     // command's git work on its own. A SIGTERM drains the head: run()
     // returns, the io pool's shutdown ends the accept, and the exposures
     // stop, removing the socket.
-    placement { srv: cooperative(pool = io); commands: cooperative(pool = commands); }
+    // GH #2338: each connection on a coroutine of its own (spec/stdlib.md §
+    // Server concurrency), so reads no longer queue behind one another. A
+    // request's parks fall on its queries and subprocesses; the state they
+    // could leave half-written is guarded where it is held (`RecordRoles`'
+    // scan, `LocalKnowledge`'s sessions).
+    placement {
+        srv: cooperative(pool = io) where async_io;
+        commands: cooperative(pool = commands);
+    }
     run() {
         // The server and the exposures are born, and listening, before
         // run(): a port the HTTP transport cannot hold stops the program in

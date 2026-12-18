@@ -549,6 +549,11 @@ locus LocalKnowledge {
         // ledger, opened on the first read and held for the process's life
         store: dna::Pq = dna::Pq { };
         memory: dna::Memory = dna::Memory { };
+        // GH #2338: a request is using `store` and `memory`. The API's
+        // server serves connections concurrently and a read parks on its
+        // queries, so a second request must not write its query on the
+        // session the first is waiting on: it dials sessions of its own
+        held: Bool = false;
     }
     birth() {
         self.dsn_env = dna::memory_source(self.root, self.dsn_env);
@@ -556,7 +561,25 @@ locus LocalKnowledge {
         self.memory.point(self.root, self.dsn_env);
     }
     fn supported() -> Bool { return dna::dsn_set(self.dsn_env); }
+    // The read, on the held sessions when no other request is using them,
+    // else on sessions this request dials and closes when it returns.
     fn read(request: KnowledgeRequest) -> KnowledgeUpstream {
+        if self.held {
+            let store = dna::Pq { dsn_env: self.dsn_env };
+            let memory = dna::Memory { };
+            memory.point(self.root, self.dsn_env);
+            return self.read_on(store, memory, request);
+        }
+        self.held = true;
+        let r = self.read_on(self.store, self.memory, request);
+        self.held = false;
+        return r;
+    }
+    fn read_on(
+        store: dna::Pq,
+        memory: dna::Memory,
+        request: KnowledgeRequest
+    ) -> KnowledgeUpstream {
         let wire = KnowledgeWire { };
         let body = wire.request_json(request);
         let http = GraphHttp { };
@@ -570,26 +593,36 @@ locus LocalKnowledge {
         let moved = j.refresh();
         // the store follows the record's identity, and a session that no
         // longer answers is dialled again; otherwise the one it holds serves
-        self.store.scope(j.genesis());
-        if !self.store.healthy() && !self.store.reopen() {
+        store.scope(j.genesis());
+        if !store.healthy() && !store.reopen() {
             // one dial, answered at once when memory refuses it (GH #1030);
             // why goes to the operator, not into the response
             eprintln(
-                "hale dna api: knowledge read: memory unavailable: " + self.store.last_error(),
+                "hale dna api: knowledge read: memory unavailable: " + store.last_error(),
             );
             let e = http.error(503, "knowledge_unavailable");
             return KnowledgeUpstream { transport_ok: true, status: e.status, body: e.body };
         }
-        let r = graph_read(q, self.store, self.store, j, self.memory.ledger);
+        let r = graph_read(q, store, store, j, memory.ledger);
         return KnowledgeUpstream { transport_ok: true, status: r.status, body: r.body };
     }
     fn ownership() -> String {
         if !self.supported() { return ""; }
+        if self.held {
+            let store = dna::Pq { dsn_env: self.dsn_env };
+            return self.ownership_on(store);
+        }
+        self.held = true;
+        let r = self.ownership_on(self.store);
+        self.held = false;
+        return r;
+    }
+    fn ownership_on(store: dna::Pq) -> String {
         let j = dna::RecordJournal { repo: self.root, author: "api" };
         let moved = j.refresh();
-        self.store.scope(j.genesis());
-        if !self.store.healthy() && !self.store.reopen() { return ""; }
-        return self.store.graph_ownership();
+        store.scope(j.genesis());
+        if !store.healthy() && !store.reopen() { return ""; }
+        return store.graph_ownership();
     }
 }
 

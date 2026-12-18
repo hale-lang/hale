@@ -577,7 +577,10 @@ fn verdict_changes() {
         // sites reclaimed per iteration; thoughts on the chart: 45 more call
         // lines, four more fns reached and three more sites reclaimed per
         // iteration (dna/core/thoughts.hl, the head's thought commands)
-        4954,
+        // GH #2338: a request that finds the knowledge sessions in use
+        // dials its own (`LocalKnowledge::read_on`, `ownership_on`, and
+        // `Memory::point` on the fresh handle): one more call line
+        4955,
         142,
         &[
             "__lib_dna__core___amendment__amendment_applied_body",
@@ -779,7 +782,9 @@ fn verdict_changes() {
             "LaunchBearer::principal",
             "LaunchBearer::refused",
             "LocalKnowledge::ownership",
+            "LocalKnowledge::ownership_on",
             "LocalKnowledge::read",
+            "LocalKnowledge::read_on",
             "LocalKnowledge::supported",
             "NoKnowledge::ownership",
             "NoKnowledge::read",
@@ -818,6 +823,7 @@ fn verdict_changes() {
             "__lib_dna__core___memory_record__MemoryRecord::setting",
             "__lib_dna__core___memory_record__MemoryRecord::signer",
             "__lib_dna__core___memory_record__RecordJournal::genesis",
+            "__lib_dna__core___memory_spine__Memory::point",
             "__lib_dna__core___memory_spine__MemoryVault::ensure_open",
             "__lib_dna__core___memory_spine__MemoryVault::has_row",
             "__lib_dna__core___memory_spine__MemoryVault::keep",
