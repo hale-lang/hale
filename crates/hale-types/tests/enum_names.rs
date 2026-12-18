@@ -127,7 +127,9 @@ fn a_variant_named_like_one_keeps_meaning_the_variant() {
             let b: Field = Field::variants;
             let c: Field = Field::index;
             let d = Field::parse("title") or Field::title;
-            println(a, b, c, d);
+            // the structural form, asked for by name (a bare variant
+            // rendered as text is advised on, GH #2450)
+            println(f"{a:?} {b:?} {c:?} {d:?}");
         }
     "#,
     );

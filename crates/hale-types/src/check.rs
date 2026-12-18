@@ -22447,11 +22447,84 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// GH #2450: an enum value rendered as text (`to_string`, `String + x`,
+    /// an f-string hole, `println`) whose enum has a payload-free variant
+    /// with no template — no `@display` of its own and no `@wire_case` on
+    /// the enum to give it one (#2451) — prints that variant as
+    /// `Enum::Variant` where a word was likely meant. An advisory: the
+    /// structural form is a program's to ask for, by `{x:?}`, which does
+    /// not come here. A generic enum's variants stay structural by design,
+    /// and a stdlib enum is not the program's to annotate.
+    fn advise_bare_enum_text(&mut self, e: &Expr, t: &Ty) {
+        if self.specializing.is_some() || self.in_display_template {
+            return;
+        }
+        // a function the desugar wrote (`T::display`'s wrapper renders its
+        // argument): there is no render of the program's to fix (#2509 review)
+        if self.current_fn.is_some_and(|f| hale_syntax::display::generated_display(&f.name.name).is_some()) {
+            return;
+        }
+        let Ty::Named(n) = self.through_aliases(t.clone()) else { return };
+        if n.starts_with("__Std") || n.starts_with("std::") || n.contains('<') {
+            return;
+        }
+        let Some(TopSymbol::Type(info)) = self.top.lookup(&n) else { return };
+        let TypeKind::Enum(vs) = &info.kind else { return };
+        let has_fn = |f: &str| matches!(self.top.lookup(f), Some(TopSymbol::Fn(_)));
+        let is_bare = |v: &crate::symbol::VariantInfo| {
+            v.fields.is_empty() && !has_fn(&hale_syntax::display::variant_fn(&n, &v.name))
+        };
+        // A value written as its variant (`Mode::Ready`, `Mode::Other(x)`)
+        // renders as that variant alone: judge it, not its siblings
+        // (#2509 review). Any other value may be any variant.
+        // Only a path whose prefix names this enum (`Mode::V`, through an
+        // alias, or `lib::Mode::V` through the import) is a variant: an
+        // imported fn sharing a variant's name (`lib::custom(0)`) is any
+        // value of the enum (#2509 review).
+        let variant_of_this = |q: &hale_syntax::ast::QualifiedName| -> Option<String> {
+            let k = q.segments.len();
+            if k < 2 {
+                return None;
+            }
+            let prefix: Vec<&str> = q.segments[..k - 1].iter().map(|s| s.name.as_str()).collect();
+            let named = if k == 2 {
+                self.through_type_alias(prefix[0].to_string())
+            } else {
+                self.known.import_target(&prefix.join("::"))?.to_string()
+            };
+            (named == n).then(|| q.segments[k - 1].name.clone())
+        };
+        let written = match e {
+            Expr::Path(q) => variant_of_this(q),
+            Expr::Call { callee, .. } => match callee.as_ref() {
+                Expr::Path(q) => variant_of_this(q),
+                _ => None,
+            },
+            _ => None,
+        };
+        let bare: Vec<&str> = match written.and_then(|w| vs.iter().find(|v| v.name == w)) {
+            Some(v) => if is_bare(v) { vec![v.name.as_str()] } else { Vec::new() },
+            None => vs.iter().filter(|v| is_bare(v)).map(|v| v.name.as_str()).collect(),
+        };
+        let Some(first) = bare.first() else { return };
+        let shown = t.display();
+        self.diags.push(Diag::warn(
+            e.span(),
+            format!(
+                "this renders a `{shown}` as text, and its variant `{first}` has no text of its own, so it prints \
+                 `{shown}::{first}`: write `{shown}::name(x)` for its wire name, put `@wire_case(...)` on the enum \
+                 or `@display(\"...\")` on its variants, or `{{x:?}}` to ask for the structural form by name \
+                 (spec/semantics.md § Rendering values as text)"
+            ),
+        ));
+    }
+
     /// GH #1076 (U3): a value of `t`, the expression `e`, printed: a
     /// quantity's row says the unit lowering writes after its count.
     fn record_printed(&mut self, e: &Expr, t: &Ty) {
         use crate::typed_bodies::{ConversionKind, ConversionRow};
         self.note_render(e, t);
+        self.advise_bare_enum_text(e, t);
         if self.specializing.is_some() || !self.scalars.has_quantities() {
             return;
         }
