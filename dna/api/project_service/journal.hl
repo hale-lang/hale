@@ -514,8 +514,18 @@ locus HeadJournal {
             - 1;
         let p = Proc { pid: if r.pid > 0 { r.pid } else { recorded_pid }, dir: dir, name: "run" };
         if len(exit_text) == 0 && !alive(p) {
-            // it may have ended between the two reads
+            // it may have ended between the two reads; and the shell that
+            // waits on the run writes `.exit` only once it has reaped it,
+            // so a run seen gone may still be a moment from its exit:
+            // given up to 2 s before it is called unrecorded (GH #2338: a
+            // lookup the head no longer queues lands in that moment)
+            let mut waited = 0;
             exit_text = dna::trim_nl(std::io::fs::read_file(dir + "/run.exit") or "");
+            while len(exit_text) == 0 && waited < 40 {
+                std::time::sleep(50ms);
+                exit_text = dna::trim_nl(std::io::fs::read_file(dir + "/run.exit") or "");
+                waited = waited + 1;
+            }
             tail = log_tail(dir + "/run.log");
             if len(exit_text) == 0 {
                 return RunEnd {
