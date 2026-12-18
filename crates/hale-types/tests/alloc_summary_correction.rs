@@ -122,7 +122,7 @@ fn is_insert(line: &str) -> bool {
 
 /// A site line's verdict column.
 fn verdict(line: &str) -> &str {
-    ["once-per-invocation", "per-iteration-reclaim", "ACCUMULATES-UNBOUNDED"]
+    ["once-per-invocation", "per-iteration-reclaim", "per-activation-reclaim", "ACCUMULATES-UNBOUNDED"]
         .into_iter()
         .find(|v| line.contains(v))
         .unwrap_or_else(|| panic!("a site line with no verdict: {line}"))
@@ -948,7 +948,9 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
             ("once-per-invocation -> per-iteration-reclaim", 310),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 30),
+            ("per-activation-reclaim -> ACCUMULATES-UNBOUNDED", 4),
+            ("per-activation-reclaim -> per-iteration-reclaim", 1),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 26),
         ],
         &[
             "__lib_dna__core___journal__hex StringConcat #1 InUnboundedLoop",
@@ -1242,7 +1244,8 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 88),
             ("once-per-invocation -> per-iteration-reclaim", 141),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 3250),
+            ("per-activation-reclaim -> ACCUMULATES-UNBOUNDED", 2449),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 801),
         ],
         &[
             "__lib_dna__core___batch__PlannedOn::read StructLit(\"__lib_dna__core___journal__Event\") #1 InvokedUnboundedly",
@@ -3456,7 +3459,8 @@ fn verdict_changes() {
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 7),
             ("once-per-invocation -> per-iteration-reclaim", 35),
-            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 28),
+            ("per-activation-reclaim -> ACCUMULATES-UNBOUNDED", 4),
+            ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 24),
         ],
         &[
             "__lib_dna__core___journal__hex StringConcat #1 InUnboundedLoop",

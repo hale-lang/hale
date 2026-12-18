@@ -663,6 +663,12 @@ pub enum SiteVerdict {
     OncePerInvocation,
     /// In a loop but reclaimed each iteration (bus dispatch) — bounded.
     PerIterationReclaim,
+    /// In a loop the iteration rule does not reclaim, in a frame whose
+    /// scratch is freed when it returns (GAP B): bounded by the
+    /// activation, not the iteration. A method that runs long holds every
+    /// iteration's value until it returns (GH #2457: the label said
+    /// per-iteration, and a turn-long method kept 90 MB under it).
+    PerActivationReclaim,
     /// Accumulates, but every enclosing loop has a const trip count —
     /// bounded by that constant.
     AccumulatesBoundedLoop,
@@ -676,6 +682,7 @@ impl SiteVerdict {
         match self {
             SiteVerdict::OncePerInvocation => "once-per-invocation",
             SiteVerdict::PerIterationReclaim => "per-iteration-reclaim",
+            SiteVerdict::PerActivationReclaim => "per-activation-reclaim",
             SiteVerdict::AccumulatesBoundedLoop => "accumulates×const",
             SiteVerdict::AccumulatesUnbounded => "ACCUMULATES-UNBOUNDED",
         }
@@ -2192,12 +2199,15 @@ impl AllocSummary {
                     && (!owner_scratchless || call_local_form)
                     && !site.in_infinite_loop
                 {
-                    SiteVerdict::PerIterationReclaim
+                    // GH #2457: per activation, not per iteration: the
+                    // rule did not reclaim this loop (`iteration_reclaimed`
+                    // would have made it `PerIterationReclaim` above)
+                    SiteVerdict::PerActivationReclaim
                 } else {
                     intra
                 }
             }
-            SiteVerdict::PerIterationReclaim => intra,
+            SiteVerdict::PerIterationReclaim | SiteVerdict::PerActivationReclaim => intra,
             // `Local` is not scratch: in a frame with no boundary of its
             // own, run once per iteration of a long-lived frame's
             // unbounded loop, the allocation lands in that frame's arena,
@@ -11746,11 +11756,47 @@ pub(crate) mod tests {
         }
     }
 
+    /// GH #2457: an in-loop local of a member whose scratch is freed when
+    /// it returns is bounded per activation when the iteration rule does
+    /// not reclaim its loop (`last = c` hands the iteration's text out of
+    /// it), and per iteration when it does. The label said per-iteration
+    /// for both, and a turn-long method kept every round under it.
+    #[test]
+    fn a_loop_the_iteration_rule_refuses_is_reclaimed_per_activation() {
+        let src = r#"
+            main locus L {
+                params { n: Int = 3; }
+                fn keeps() {
+                    let mut last = "";
+                    let mut i = 0;
+                    while i < self.n { let c = "x" + to_string(i); last = c; i = i + 1; }
+                    println(last);
+                }
+                fn drops() {
+                    let mut i = 0;
+                    while i < self.n { let c = "x" + to_string(i); println(c); i = i + 1; }
+                }
+                run() { self.keeps(); self.drops(); }
+            }
+        "#;
+        let text = summarize(src).render();
+        let block = |name: &str| -> String {
+            let head = format!("fn L::{name}");
+            let at = text.find(&head).unwrap_or_else(|| panic!("no {head} in\n{text}"));
+            let rest = &text[at + head.len()..];
+            rest[..rest.find("\nfn ").unwrap_or(rest.len())].to_string()
+        };
+        let keeps = block("keeps");
+        let drops = block("drops");
+        assert!(keeps.contains("per-activation-reclaim") && !keeps.contains("per-iteration-reclaim"), "{keeps}");
+        assert!(drops.contains("per-iteration-reclaim") && !drops.contains("per-activation-reclaim"), "{drops}");
+    }
+
     /// The `run()` loop handing a writer a record `self` holds grows the
     /// locus arena once per iteration, and the advisory (`hale verify`)
     /// names it at the call, not at the writer. A method's loop handing
     /// it a record each iteration builds keeps the store in the
-    /// iteration.
+    /// method's activation, freed when it returns.
     #[test]
     fn a_run_loop_handing_a_held_record_to_a_writer_is_flagged_at_the_call() {
         let src = WRITERS.replace(
@@ -11760,7 +11806,9 @@ pub(crate) mod tests {
         );
         let s = summarize(&src);
         assert_eq!(store_verdicts(&s, "run"), [(Escape::HeldStore, SiteVerdict::AccumulatesUnbounded)]);
-        assert_eq!(store_verdicts(&s, "each"), [(Escape::Local, SiteVerdict::PerIterationReclaim)]);
+        // GH #2457: bounded by the activation, not the iteration: the
+        // iteration rule does not reclaim this loop
+        assert_eq!(store_verdicts(&s, "each"), [(Escape::Local, SiteVerdict::PerActivationReclaim)]);
         assert_eq!(leaks_in(&s, "put"), []);
         assert_eq!(leaks_in(&s, "each"), []);
         let (program, ids) = minted(&src);

@@ -1429,7 +1429,11 @@ return into the caller's (invariant 2). Names resolve lexically: a
 `let` or `for` binder in the body shadows the outside binding. A
 body whose allocations never reach the region keeps no trace of it
 (the enter call is removed after the body is lowered). The allocation
-summary marks a site of such a body `per-iteration-reclaim`, and
+summary marks a site of such a body `per-iteration-reclaim`; a site in
+a loop the rule refuses, whose frame's scratch is freed when the frame
+returns, is `per-activation-reclaim` (GH #2457): bounded, but by the
+activation, so a member that runs long holds every iteration's value
+until it returns. The summary
 surveys the fresh String or Bytes a call in a locus member's loop
 returns (`AllocKind::CallResult`): a loop that still keeps one per
 iteration is reported at the call.
