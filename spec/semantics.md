@@ -990,7 +990,18 @@ type Side = enum {
 - **One rule, everywhere.** `println`, `print`, `to_string`,
   `String + x` and f-string interpolation all render a value of the
   type through its template, as they all render the structural form
-  otherwise. A nested value renders by its own type's template when
+  otherwise.
+- **The bare word is advised on** (GH #2450). Where one of those
+  renders a value of a non-generic enum, from the program or a seed it
+  imports, that has a payload-free variant with no text of its own (no
+  `@display`, and no `@wire_case` on the enum to give it one), `hale
+  check` warns at the render, and `hale verify` fails on it as on any
+  advisory: that variant prints `Mode::Goal` where a word was likely
+  meant. The message names the three ways out: `Mode::name(x)` for the
+  wire name, `@wire_case(...)` on the enum, `@display("…")` on its
+  variants. `{x:?}` asks for the structural form by name and is not
+  advised on; nor is a payload variant, which renders structurally by
+  design. A nested value renders by its own type's template when
   it has one, else structurally; the text a template produces is not
   quoted inside a composite (it is no `String` value).
 - **It attaches to the declaration.** An alias renders as the type it

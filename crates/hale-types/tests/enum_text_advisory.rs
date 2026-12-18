@@ -1,0 +1,68 @@
+//! GH #2450: an enum value rendered as text whose enum has a payload-free
+//! variant with no text of its own (no `@display`, and no `@wire_case` on
+//! the enum to give it one, #2451) prints `Enum::Variant` where a word was
+//! likely meant. `hale check` advises at the render, and `hale verify`
+//! fails on it as on any advisory. The structural form asked for by name
+//! (`{x:?}`), an enum whose every word has a text, the wire name
+//! (`E::name(x)`) and a payload variant are not advised on.
+
+#[path = "support/entries.rs"]
+mod entries;
+use entries::check_program;
+use hale_syntax::parse_source;
+
+const ADVICE: &str = "has no text of its own";
+
+fn advised(src: &str) -> Vec<String> {
+    let prog = parse_source(src).expect("parse");
+    check_program(&prog).into_iter().map(|d| d.message).filter(|m| m.contains(ADVICE)).collect()
+}
+
+fn program(decl: &str, body: &str) -> String {
+    format!("{decl}\nfn show(m: Mode) -> String {{ {body} }}\nfn main() {{ println(show(Mode::Goal)); }}\n")
+}
+
+#[test]
+fn every_way_of_rendering_a_bare_variant_is_advised() {
+    let decl = "type Mode = enum { Goal, Concern };";
+    for body in [
+        "return \"mode: \" + m;",
+        "return to_string(m);",
+        "return f\"mode {m}\";",
+        "println(m); return \"\";",
+    ] {
+        let got = advised(&program(decl, body));
+        assert_eq!(got.len(), 1, "{body}: {got:?}");
+        assert!(got[0].contains("prints `Mode::Goal`"), "{body}: {}", got[0]);
+        assert!(got[0].contains("`Mode::name(x)`") && got[0].contains("@wire_case") && got[0].contains("@display"), "{}", got[0]);
+    }
+}
+
+#[test]
+fn an_enum_whose_words_have_text_is_not_advised() {
+    for decl in [
+        "@wire_case(snake) type Mode = enum { Goal, Concern };",
+        "type Mode = enum { @display(\"goal\") Goal, @display(\"concern\") Concern };",
+        // a payload variant keeps its structural form by design
+        "@wire_case(snake) type Mode = enum { Goal, Concern, Other(String) };",
+    ] {
+        let got = advised(&program(decl, "return \"mode: \" + m;"));
+        assert!(got.is_empty(), "{decl}: {got:?}");
+    }
+}
+
+#[test]
+fn one_bare_word_among_templated_ones_is_advised() {
+    let got = advised(&program("type Mode = enum { @display(\"goal\") Goal, Concern };", "return to_string(m);"));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].contains("prints `Mode::Concern`"), "{}", got[0]);
+}
+
+#[test]
+fn the_structural_form_and_the_wire_name_are_not_advised() {
+    let decl = "type Mode = enum { Goal, Concern };";
+    for body in ["return f\"{m:?}\";", "return \"mode: \" + Mode::name(m);"] {
+        let got = advised(&program(decl, body));
+        assert!(got.is_empty(), "{body}: {got:?}");
+    }
+}

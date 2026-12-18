@@ -22447,11 +22447,49 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// GH #2450: an enum value rendered as text (`to_string`, `String + x`,
+    /// an f-string hole, `println`) whose enum has a payload-free variant
+    /// with no template — no `@display` of its own and no `@wire_case` on
+    /// the enum to give it one (#2451) — prints that variant as
+    /// `Enum::Variant` where a word was likely meant. An advisory: the
+    /// structural form is a program's to ask for, by `{x:?}`, which does
+    /// not come here. A generic enum's variants stay structural by design,
+    /// and a stdlib enum is not the program's to annotate.
+    fn advise_bare_enum_text(&mut self, e: &Expr, t: &Ty) {
+        if self.specializing.is_some() || self.in_display_template {
+            return;
+        }
+        let Ty::Named(n) = self.through_aliases(t.clone()) else { return };
+        if n.starts_with("__Std") || n.starts_with("std::") || n.contains('<') {
+            return;
+        }
+        let Some(TopSymbol::Type(info)) = self.top.lookup(&n) else { return };
+        let TypeKind::Enum(vs) = &info.kind else { return };
+        let has_fn = |f: &str| matches!(self.top.lookup(f), Some(TopSymbol::Fn(_)));
+        let bare: Vec<&str> = vs
+            .iter()
+            .filter(|v| v.fields.is_empty() && !has_fn(&hale_syntax::display::variant_fn(&n, &v.name)))
+            .map(|v| v.name.as_str())
+            .collect();
+        let Some(first) = bare.first() else { return };
+        let shown = t.display();
+        self.diags.push(Diag::warn(
+            e.span(),
+            format!(
+                "this renders a `{shown}` as text, and its variant `{first}` has no text of its own, so it prints \
+                 `{shown}::{first}`: write `{shown}::name(x)` for its wire name, put `@wire_case(...)` on the enum \
+                 or `@display(\"...\")` on its variants, or `{{x:?}}` to ask for the structural form by name \
+                 (spec/semantics.md § Rendering values as text)"
+            ),
+        ));
+    }
+
     /// GH #1076 (U3): a value of `t`, the expression `e`, printed: a
     /// quantity's row says the unit lowering writes after its count.
     fn record_printed(&mut self, e: &Expr, t: &Ty) {
         use crate::typed_bodies::{ConversionKind, ConversionRow};
         self.note_render(e, t);
+        self.advise_bare_enum_text(e, t);
         if self.specializing.is_some() || !self.scalars.has_quantities() {
             return;
         }
