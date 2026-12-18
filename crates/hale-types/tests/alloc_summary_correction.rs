@@ -122,7 +122,7 @@ fn is_insert(line: &str) -> bool {
 
 /// A site line's verdict column.
 fn verdict(line: &str) -> &str {
-    ["once-per-invocation", "per-iteration-reclaim", "per-activation-reclaim", "ACCUMULATES-UNBOUNDED"]
+    ["once-per-invocation", "per-iteration-reclaim", "per-activation-reclaim", "per-outer-iteration-reclaim", "ACCUMULATES-UNBOUNDED"]
         .into_iter()
         .find(|v| line.contains(v))
         .unwrap_or_else(|| panic!("a site line with no verdict: {line}"))

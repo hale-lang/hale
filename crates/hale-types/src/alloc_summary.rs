@@ -669,6 +669,11 @@ pub enum SiteVerdict {
     /// iteration's value until it returns (GH #2457: the label said
     /// per-iteration, and a turn-long method kept 90 MB under it).
     PerActivationReclaim,
+    /// In a loop the iteration rule does not reclaim, nested in one it
+    /// does: the value lives in the enclosing loop's iteration arena and
+    /// is freed when that iteration ends, so one enclosing iteration's
+    /// worth accumulates, not every one (#2507 review).
+    PerOuterIterationReclaim,
     /// Accumulates, but every enclosing loop has a const trip count —
     /// bounded by that constant.
     AccumulatesBoundedLoop,
@@ -683,6 +688,7 @@ impl SiteVerdict {
             SiteVerdict::OncePerInvocation => "once-per-invocation",
             SiteVerdict::PerIterationReclaim => "per-iteration-reclaim",
             SiteVerdict::PerActivationReclaim => "per-activation-reclaim",
+            SiteVerdict::PerOuterIterationReclaim => "per-outer-iteration-reclaim",
             SiteVerdict::AccumulatesBoundedLoop => "accumulates×const",
             SiteVerdict::AccumulatesUnbounded => "ACCUMULATES-UNBOUNDED",
         }
@@ -742,6 +748,11 @@ pub struct AllocSite {
     /// (`crate::iteration_reclaim`): the value lives in that iteration's
     /// own arena, freed when the iteration ends.
     pub iteration_reclaimed: bool,
+    /// The site's innermost loop does not reclaim per iteration, but an
+    /// enclosing one does: the value lives in that loop's iteration arena
+    /// (lowering keeps the enclosing arena current through the refused
+    /// body), freed when its iteration ends.
+    pub enclosing_reclaimed: bool,
     pub span: Span,
 }
 
@@ -751,6 +762,8 @@ impl AllocSite {
             SiteVerdict::OncePerInvocation
         } else if self.iteration_reclaimed {
             SiteVerdict::PerIterationReclaim
+        } else if self.enclosing_reclaimed {
+            SiteVerdict::PerOuterIterationReclaim
         } else if self.store_latest_copy() {
             // Retired by the next store into the field, at that store.
             SiteVerdict::PerIterationReclaim
@@ -2207,7 +2220,9 @@ impl AllocSummary {
                     intra
                 }
             }
-            SiteVerdict::PerIterationReclaim | SiteVerdict::PerActivationReclaim => intra,
+            SiteVerdict::PerIterationReclaim
+            | SiteVerdict::PerActivationReclaim
+            | SiteVerdict::PerOuterIterationReclaim => intra,
             // `Local` is not scratch: in a frame with no boundary of its
             // own, run once per iteration of a long-lived frame's
             // unbounded loop, the allocation lands in that frame's arena,
@@ -6598,25 +6613,38 @@ impl<'a> Walker<'a> {
         };
         let locus_types = self.locus_types;
         self.claimed.0.resize(self.sites.len(), false);
+        // A site an inner loop claimed without reclaiming lives in this
+        // loop's iteration arena when this one reclaims (#2507 review).
+        let enclosing = |site: &mut AllocSite, claimed: bool, eligible_now: bool| {
+            if claimed && reclaims && eligible_now && !site.iteration_reclaimed {
+                site.enclosing_reclaimed = true;
+            }
+        };
         for i in marks.0..self.sites.len() {
-            if !std::mem::replace(&mut self.claimed.0[i], true) && reclaims && eligible(&self.sites[i], locus_types) {
+            let was = std::mem::replace(&mut self.claimed.0[i], true);
+            let ok = eligible(&self.sites[i], locus_types);
+            if !was && reclaims && ok {
                 self.sites[i].iteration_reclaimed = true;
             }
+            enclosing(&mut self.sites[i], was, ok);
         }
         self.claimed.1.resize(self.call_results.len(), false);
         for i in marks.1..self.call_results.len() {
-            if !std::mem::replace(&mut self.claimed.1[i], true)
-                && reclaims
-                && eligible(&self.call_results[i].site, locus_types)
-            {
+            let was = std::mem::replace(&mut self.claimed.1[i], true);
+            let ok = eligible(&self.call_results[i].site, locus_types);
+            if !was && reclaims && ok {
                 self.call_results[i].site.iteration_reclaimed = true;
             }
+            enclosing(&mut self.call_results[i].site, was, ok);
         }
         self.claimed.2.resize(self.store_calls.len(), false);
         for i in marks.2..self.store_calls.len() {
-            if !std::mem::replace(&mut self.claimed.2[i], true) && reclaims && eligible(&self.store_calls[i], locus_types) {
+            let was = std::mem::replace(&mut self.claimed.2[i], true);
+            let ok = eligible(&self.store_calls[i], locus_types);
+            if !was && reclaims && ok {
                 self.store_calls[i].iteration_reclaimed = true;
             }
+            enclosing(&mut self.store_calls[i], was, ok);
         }
     }
 
@@ -6685,6 +6713,7 @@ impl<'a> Walker<'a> {
             self_replace: None,
             retire_if_params: None,
             iteration_reclaimed: false,
+            enclosing_reclaimed: false,
             span,
         }
     }
@@ -7067,6 +7096,7 @@ impl<'a> Walker<'a> {
             self_replace: None,
             retire_if_params: None,
             iteration_reclaimed: false,
+            enclosing_reclaimed: false,
             span,
         });
     }
@@ -7602,6 +7632,7 @@ impl<'a> Walker<'a> {
                             self_replace: None,
                             retire_if_params: None,
                             iteration_reclaimed: false,
+            enclosing_reclaimed: false,
                             span: *span,
                         });
                     }
@@ -7996,6 +8027,7 @@ impl<'a> Walker<'a> {
                         self_replace: None,
                         retire_if_params,
                         iteration_reclaimed: false,
+            enclosing_reclaimed: false,
                         span,
                     });
                 }
@@ -11776,7 +11808,20 @@ pub(crate) mod tests {
                     let mut i = 0;
                     while i < self.n { let c = "x" + to_string(i); println(c); i = i + 1; }
                 }
-                run() { self.keeps(); self.drops(); }
+                // the review's case: the inner loop is refused, the outer one
+                // (where `last` is the body's own) reclaims, so each outer
+                // round's concatenations go when the round ends
+                fn nested() {
+                    let mut j = 0;
+                    while j < self.n {
+                        let mut last = "";
+                        let mut i = 0;
+                        while i < self.n { let c = "x" + to_string(i); last = c; i = i + 1; }
+                        println(last);
+                        j = j + 1;
+                    }
+                }
+                run() { self.keeps(); self.drops(); self.nested(); }
             }
         "#;
         let text = summarize(src).render();
@@ -11790,6 +11835,11 @@ pub(crate) mod tests {
         let drops = block("drops");
         assert!(keeps.contains("per-activation-reclaim") && !keeps.contains("per-iteration-reclaim"), "{keeps}");
         assert!(drops.contains("per-iteration-reclaim") && !drops.contains("per-activation-reclaim"), "{drops}");
+        let nested = block("nested");
+        assert!(
+            nested.contains("per-outer-iteration-reclaim") && !nested.contains("per-activation-reclaim"),
+            "{nested}"
+        );
     }
 
     /// The `run()` loop handing a writer a record `self` holds grows the
