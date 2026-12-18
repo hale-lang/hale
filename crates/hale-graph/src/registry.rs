@@ -2608,6 +2608,16 @@ pub const RULES: &[Rule] = &[
         state: State::Canonical,
     },
     Rule {
+        id: "verification/structural/a-bare-enum-word-rendered-as-text",
+        title: "A bare enum word rendered as text",
+        // The rendered expression's type, as the checker typed it at the render (`record_printed`: `println`, `print`, `to_string`, `String + x`, an f-string hole), and its enum's variants and their templates from the declarations: a value written as its variant is judged by that variant (GH #2450).
+        reads: Reads::Declaration,
+        gist: "a value of a non-generic program enum rendered as text whose (written, else any) payload-free variant has no `@display` and no `@wire_case` on the enum, so it prints `Mode::Goal` (warning, at the render; `{x:?}` and generated wrappers are not judged)",
+        family: "expression_typing",
+        evaluator: Some(site(CHECK, "advise_bare_enum_text")),
+        state: State::Canonical,
+    },
+    Rule {
         id: "verification/structural/cell-slot-of-origin",
         title: "Cell slot-of-origin",
         // The cell's slot of origin is the checker's: the binding that holds a cell records the slot call that made it (`LocalSym::cell`); the release call is read from the declaration. Lowering keeps the cell type's own origin as its backstop.
