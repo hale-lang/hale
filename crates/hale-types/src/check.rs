@@ -22459,6 +22459,11 @@ impl<'a> Checker<'a> {
         if self.specializing.is_some() || self.in_display_template {
             return;
         }
+        // a function the desugar wrote (`T::display`'s wrapper renders its
+        // argument): there is no render of the program's to fix (#2509 review)
+        if self.current_fn.is_some_and(|f| hale_syntax::display::generated_display(&f.name.name).is_some()) {
+            return;
+        }
         let Ty::Named(n) = self.through_aliases(t.clone()) else { return };
         if n.starts_with("__Std") || n.starts_with("std::") || n.contains('<') {
             return;
@@ -22466,11 +22471,24 @@ impl<'a> Checker<'a> {
         let Some(TopSymbol::Type(info)) = self.top.lookup(&n) else { return };
         let TypeKind::Enum(vs) = &info.kind else { return };
         let has_fn = |f: &str| matches!(self.top.lookup(f), Some(TopSymbol::Fn(_)));
-        let bare: Vec<&str> = vs
-            .iter()
-            .filter(|v| v.fields.is_empty() && !has_fn(&hale_syntax::display::variant_fn(&n, &v.name)))
-            .map(|v| v.name.as_str())
-            .collect();
+        let is_bare = |v: &crate::symbol::VariantInfo| {
+            v.fields.is_empty() && !has_fn(&hale_syntax::display::variant_fn(&n, &v.name))
+        };
+        // A value written as its variant (`Mode::Ready`, `Mode::Other(x)`)
+        // renders as that variant alone: judge it, not its siblings
+        // (#2509 review). Any other value may be any variant.
+        let written = match e {
+            Expr::Path(q) if q.segments.len() >= 2 => q.segments.last().map(|s| s.name.as_str()),
+            Expr::Call { callee, .. } => match callee.as_ref() {
+                Expr::Path(q) if q.segments.len() >= 2 => q.segments.last().map(|s| s.name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let bare: Vec<&str> = match written.and_then(|w| vs.iter().find(|v| v.name == w)) {
+            Some(v) => if is_bare(v) { vec![v.name.as_str()] } else { Vec::new() },
+            None => vs.iter().filter(|v| is_bare(v)).map(|v| v.name.as_str()).collect(),
+        };
         let Some(first) = bare.first() else { return };
         let shown = t.display();
         self.diags.push(Diag::warn(

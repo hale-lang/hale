@@ -66,3 +66,28 @@ fn the_structural_form_and_the_wire_name_are_not_advised() {
         assert!(got.is_empty(), "{body}: {got:?}");
     }
 }
+
+/// #2509 review: a value written as its variant renders as that variant
+/// alone, so a templated or payload variant is not advised on because a
+/// sibling is bare; the bare one written directly still is.
+#[test]
+fn a_value_written_as_its_variant_is_judged_by_that_variant() {
+    let decl = "type Mode = enum { Goal, @display(\"ready\") Ready, Other(String) };";
+    let src = |body: &str| format!("{decl}\nfn main() {{ {body} }}\n");
+    assert!(advised(&src("println(Mode::Ready);")).is_empty());
+    assert!(advised(&src("println(Mode::Other(\"x\"));")).is_empty());
+    let got = advised(&src("println(Mode::Goal);"));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].contains("prints `Mode::Goal`"), "{}", got[0]);
+}
+
+/// #2509 review: taking `T::display` as a value makes the desugar write a
+/// wrapper that renders its argument; it is no render of the program's.
+#[test]
+fn the_display_wrapper_the_desugar_writes_is_not_advised_on() {
+    // the wrapper exists for an enum with a template, here beside a bare word
+    let src = "type Mode = enum { Goal, @display(\"ready\") Ready };\nfn main() { let f = Mode::display; }\n";
+    let prog = parse_source(src).expect("parse");
+    let all: Vec<String> = check_program(&prog).into_iter().map(|d| d.message).collect();
+    assert!(all.is_empty(), "taking `Mode::display` checks clean: {all:?}");
+}
