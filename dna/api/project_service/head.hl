@@ -743,9 +743,11 @@ locus Head {
         organizations: String = "[]";
         organizations_at: Int = 0;
         // GH #2338: the submit that holds the head's one command slot from
-        // its busy check until its receipt is `running` (0: none), and the
-        // last ticket a submit drew. A submit parks on subprocesses between
-        // the two, so the receipts alone cannot say another is on its way
+        // its busy check until its receipt is `running`, or the settle that
+        // holds it while it finalizes running receipts (0: none), and the
+        // last ticket either drew. A submit parks on subprocesses between
+        // the two, so the receipts alone cannot say another is on its way;
+        // a settle's outcome hook may attach a project
         submit_holder: Int = 0;
         submit_tickets: Int = 0;
     }
@@ -1341,6 +1343,25 @@ locus Head {
     // POST /head/commands (§2.3, §2.5): the guard, the shape, the
     // principal, the project, then the journal's identity and replay
     // rules, then the plan and its execution.
+    // GH #2338: the running receipts settled by one request at a time. A
+    // settle parks (a run's liveness, its exit, the outcome hook), and two
+    // handlers settling one receipt would both finalize it, and run its
+    // outcome hook (which attaches a created project) twice. So a settle
+    // holds the command slot as a submit does, by ticket: a request that
+    // finds it held leaves the settling to its holder, and the readers wait
+    // a settle out as they wait a submit (`settled`, `moved`), since its
+    // hook may switch the attached project. With nothing running there is
+    // nothing to settle and the slot is not taken.
+    fn settle() {
+        let j = HeadJournal { state_dir: self.cfg.state_dir };
+        if self.submit_holder != 0 || len(j.running_ids("")) == 0 { return; }
+        self.submit_tickets = self.submit_tickets + 1;
+        let ticket = self.submit_tickets;
+        self.submit_holder = ticket;
+        settle_all(self.cfg);
+        if self.submit_holder == ticket { self.submit_holder = 0; }
+    }
+
     // GH #2338: a command, one at a time. The server serves connections
     // concurrently, and a submit parks (a subprocess, a memory read)
     // between deciding the head is free and recording its receipt as
@@ -2048,7 +2069,7 @@ locus Head {
         {
             return self.organism_face(req, path, gate_person);
         }
-        settle_all(self.cfg);
+        self.settle();
         if path == HEAD_PREFIX
             || path == HEAD_PREFIX + "/projects"
             || path == HEAD_PREFIX + "/logs"
