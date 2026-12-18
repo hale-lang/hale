@@ -663,6 +663,17 @@ pub enum SiteVerdict {
     OncePerInvocation,
     /// In a loop but reclaimed each iteration (bus dispatch) — bounded.
     PerIterationReclaim,
+    /// In a loop the iteration rule does not reclaim, in a frame whose
+    /// scratch is freed when it returns (GAP B): bounded by the
+    /// activation, not the iteration. A method that runs long holds every
+    /// iteration's value until it returns (GH #2457: the label said
+    /// per-iteration, and a turn-long method kept 90 MB under it).
+    PerActivationReclaim,
+    /// In a loop the iteration rule does not reclaim, nested in one it
+    /// does: the value lives in the enclosing loop's iteration arena and
+    /// is freed when that iteration ends, so one enclosing iteration's
+    /// worth accumulates, not every one (#2507 review).
+    PerOuterIterationReclaim,
     /// Accumulates, but every enclosing loop has a const trip count —
     /// bounded by that constant.
     AccumulatesBoundedLoop,
@@ -676,6 +687,8 @@ impl SiteVerdict {
         match self {
             SiteVerdict::OncePerInvocation => "once-per-invocation",
             SiteVerdict::PerIterationReclaim => "per-iteration-reclaim",
+            SiteVerdict::PerActivationReclaim => "per-activation-reclaim",
+            SiteVerdict::PerOuterIterationReclaim => "per-outer-iteration-reclaim",
             SiteVerdict::AccumulatesBoundedLoop => "accumulates×const",
             SiteVerdict::AccumulatesUnbounded => "ACCUMULATES-UNBOUNDED",
         }
@@ -735,6 +748,11 @@ pub struct AllocSite {
     /// (`crate::iteration_reclaim`): the value lives in that iteration's
     /// own arena, freed when the iteration ends.
     pub iteration_reclaimed: bool,
+    /// The site's innermost loop does not reclaim per iteration, but an
+    /// enclosing one does: the value lives in that loop's iteration arena
+    /// (lowering keeps the enclosing arena current through the refused
+    /// body), freed when its iteration ends.
+    pub enclosing_reclaimed: bool,
     pub span: Span,
 }
 
@@ -2192,12 +2210,25 @@ impl AllocSummary {
                     && (!owner_scratchless || call_local_form)
                     && !site.in_infinite_loop
                 {
-                    SiteVerdict::PerIterationReclaim
+                    // GH #2457: per activation, not per iteration: the
+                    // rule did not reclaim this loop (`iteration_reclaimed`
+                    // would have made it `PerIterationReclaim` above).
+                    // Where an enclosing loop the rule reclaims holds it,
+                    // its arena goes with that loop's iteration: a sharper
+                    // label for a site already bounded here, never a reason
+                    // to bound one that is not (#2507 review)
+                    if site.enclosing_reclaimed {
+                        SiteVerdict::PerOuterIterationReclaim
+                    } else {
+                        SiteVerdict::PerActivationReclaim
+                    }
                 } else {
                     intra
                 }
             }
-            SiteVerdict::PerIterationReclaim => intra,
+            SiteVerdict::PerIterationReclaim
+            | SiteVerdict::PerActivationReclaim
+            | SiteVerdict::PerOuterIterationReclaim => intra,
             // `Local` is not scratch: in a frame with no boundary of its
             // own, run once per iteration of a long-lived frame's
             // unbounded loop, the allocation lands in that frame's arena,
@@ -6588,25 +6619,42 @@ impl<'a> Walker<'a> {
         };
         let locus_types = self.locus_types;
         self.claimed.0.resize(self.sites.len(), false);
+        // A site an inner loop claimed without reclaiming lives in this
+        // loop's iteration arena when this one reclaims (#2507 review).
+        // Which arena a site an inner loop claimed without reclaiming
+        // lives in: this loop's iteration arena when this one reclaims.
+        // Only the dump's label reads it (`final_verdict`): whether the
+        // site is bounded is decided as before.
+        let enclosing = |site: &mut AllocSite, claimed: bool, eligible_now: bool| {
+            if claimed && reclaims && eligible_now && !site.iteration_reclaimed {
+                site.enclosing_reclaimed = true;
+            }
+        };
         for i in marks.0..self.sites.len() {
-            if !std::mem::replace(&mut self.claimed.0[i], true) && reclaims && eligible(&self.sites[i], locus_types) {
+            let was = std::mem::replace(&mut self.claimed.0[i], true);
+            let ok = eligible(&self.sites[i], locus_types);
+            if !was && reclaims && ok {
                 self.sites[i].iteration_reclaimed = true;
             }
+            enclosing(&mut self.sites[i], was, ok);
         }
         self.claimed.1.resize(self.call_results.len(), false);
         for i in marks.1..self.call_results.len() {
-            if !std::mem::replace(&mut self.claimed.1[i], true)
-                && reclaims
-                && eligible(&self.call_results[i].site, locus_types)
-            {
+            let was = std::mem::replace(&mut self.claimed.1[i], true);
+            let ok = eligible(&self.call_results[i].site, locus_types);
+            if !was && reclaims && ok {
                 self.call_results[i].site.iteration_reclaimed = true;
             }
+            enclosing(&mut self.call_results[i].site, was, ok);
         }
         self.claimed.2.resize(self.store_calls.len(), false);
         for i in marks.2..self.store_calls.len() {
-            if !std::mem::replace(&mut self.claimed.2[i], true) && reclaims && eligible(&self.store_calls[i], locus_types) {
+            let was = std::mem::replace(&mut self.claimed.2[i], true);
+            let ok = eligible(&self.store_calls[i], locus_types);
+            if !was && reclaims && ok {
                 self.store_calls[i].iteration_reclaimed = true;
             }
+            enclosing(&mut self.store_calls[i], was, ok);
         }
     }
 
@@ -6675,6 +6723,7 @@ impl<'a> Walker<'a> {
             self_replace: None,
             retire_if_params: None,
             iteration_reclaimed: false,
+            enclosing_reclaimed: false,
             span,
         }
     }
@@ -7057,6 +7106,7 @@ impl<'a> Walker<'a> {
             self_replace: None,
             retire_if_params: None,
             iteration_reclaimed: false,
+            enclosing_reclaimed: false,
             span,
         });
     }
@@ -7592,6 +7642,7 @@ impl<'a> Walker<'a> {
                             self_replace: None,
                             retire_if_params: None,
                             iteration_reclaimed: false,
+            enclosing_reclaimed: false,
                             span: *span,
                         });
                     }
@@ -7986,6 +8037,7 @@ impl<'a> Walker<'a> {
                         self_replace: None,
                         retire_if_params,
                         iteration_reclaimed: false,
+            enclosing_reclaimed: false,
                         span,
                     });
                 }
@@ -11746,11 +11798,110 @@ pub(crate) mod tests {
         }
     }
 
+    /// GH #2457: an in-loop local of a member whose scratch is freed when
+    /// it returns is bounded per activation when the iteration rule does
+    /// not reclaim its loop (`last = c` hands the iteration's text out of
+    /// it), and per iteration when it does. The label said per-iteration
+    /// for both, and a turn-long method kept every round under it.
+    #[test]
+    fn a_loop_the_iteration_rule_refuses_is_reclaimed_per_activation() {
+        let src = r#"
+            main locus L {
+                params { n: Int = 3; }
+                fn keeps() {
+                    let mut last = "";
+                    let mut i = 0;
+                    while i < self.n { let c = "x" + to_string(i); last = c; i = i + 1; }
+                    println(last);
+                }
+                fn drops() {
+                    let mut i = 0;
+                    while i < self.n { let c = "x" + to_string(i); println(c); i = i + 1; }
+                }
+                // the review's case: the inner loop is refused, the outer one
+                // (where `last` is the body's own) reclaims, so each outer
+                // round's concatenations go when the round ends
+                fn nested() {
+                    let mut j = 0;
+                    while j < self.n {
+                        let mut last = "";
+                        let mut i = 0;
+                        while i < self.n { let c = "x" + to_string(i); last = c; i = i + 1; }
+                        println(last);
+                        j = j + 1;
+                    }
+                }
+                // the second review's case: the refused inner loop never
+                // exits, so the outer iteration never ends to free it
+                fn nested_forever() {
+                    let mut j = 0;
+                    while j < self.n {
+                        let mut last = "";
+                        let mut i = 0;
+                        while true {
+                            let c = "x" + to_string(i);
+                            last = c;
+                            println(last);
+                            i = 1 - i;
+                            if i == self.n { break; }
+                        }
+                        j = j + 1;
+                    }
+                }
+                // the third review's case, in `run()`: a refused inner loop
+                // bounded only at run time, under a reclaiming `while true`
+                run() {
+                    self.keeps(); self.drops(); self.nested(); self.nested_forever();
+                    while true {
+                        let mut last = "";
+                        let mut i = 0;
+                        while i != self.n {
+                            let c = "y" + to_string(i);
+                            last = c;
+                            println(last);
+                            i = 1 - i;
+                        }
+                    }
+                }
+            }
+        "#;
+        let text = summarize(src).render();
+        let block = |name: &str| -> String {
+            let head = format!("fn L::{name}");
+            let at = text.find(&head).unwrap_or_else(|| panic!("no {head} in\n{text}"));
+            let rest = &text[at + head.len()..];
+            rest[..rest.find("\nfn ").unwrap_or(rest.len())].to_string()
+        };
+        let keeps = block("keeps");
+        let drops = block("drops");
+        assert!(keeps.contains("per-activation-reclaim") && !keeps.contains("per-iteration-reclaim"), "{keeps}");
+        assert!(drops.contains("per-iteration-reclaim") && !drops.contains("per-activation-reclaim"), "{drops}");
+        let nested = block("nested");
+        assert!(
+            nested.contains("per-outer-iteration-reclaim") && !nested.contains("per-activation-reclaim"),
+            "{nested}"
+        );
+        let forever = block("nested_forever");
+        assert!(
+            forever.contains("ACCUMULATES-UNBOUNDED") && !forever.contains("per-outer-iteration-reclaim"),
+            "{forever}"
+        );
+        let leaks: Vec<String> = summarize(src).leak_sites().iter().map(|l| l.owner.fn_name.clone()).collect();
+        assert!(
+            leaks.iter().any(|l| l == "nested_forever"),
+            "the never-ending inner loop's concat is a leak site: {leaks:?}"
+        );
+        assert!(
+            leaks.iter().any(|l| l == "run"),
+            "run()'s refused, runtime-bound inner loop stays a leak site: {leaks:?}"
+        );
+    }
+
     /// The `run()` loop handing a writer a record `self` holds grows the
     /// locus arena once per iteration, and the advisory (`hale verify`)
     /// names it at the call, not at the writer. A method's loop handing
     /// it a record each iteration builds keeps the store in the
-    /// iteration.
+    /// method's activation, freed when it returns.
     #[test]
     fn a_run_loop_handing_a_held_record_to_a_writer_is_flagged_at_the_call() {
         let src = WRITERS.replace(
@@ -11760,7 +11911,9 @@ pub(crate) mod tests {
         );
         let s = summarize(&src);
         assert_eq!(store_verdicts(&s, "run"), [(Escape::HeldStore, SiteVerdict::AccumulatesUnbounded)]);
-        assert_eq!(store_verdicts(&s, "each"), [(Escape::Local, SiteVerdict::PerIterationReclaim)]);
+        // GH #2457: bounded by the activation, not the iteration: the
+        // iteration rule does not reclaim this loop
+        assert_eq!(store_verdicts(&s, "each"), [(Escape::Local, SiteVerdict::PerActivationReclaim)]);
         assert_eq!(leaks_in(&s, "put"), []);
         assert_eq!(leaks_in(&s, "each"), []);
         let (program, ids) = minted(&src);

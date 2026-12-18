@@ -207,7 +207,7 @@ fn the_fns_own_loop() {
             "fn pad [scratch-local]",
             "loop while depth=0 #1",
             "alloc string-concat escaping=return once-per-invocation reclaim@locus-dissolve #1",
-            "alloc string-concat local per-iteration-reclaim reclaim@fn-return #2",
+            "alloc string-concat local per-activation-reclaim reclaim@fn-return #2",
             "call <unresolved: to_string> loop_depth=1 result=local",
         ]
     );
