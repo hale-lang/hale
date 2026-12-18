@@ -8,6 +8,25 @@ behavior.
 
 ## Unreleased
 
+## v0.51.0 — faces that read concurrently (2026-12-18)
+
+One fix, for anyone reading an organism through its face.
+
+The head and the API child each served one connection at a time, so a face
+page that fans out its reads waited for the sum of them, and a click that
+fetched a knowledge node waited behind the rest of the page. Both now serve
+every connection on a coroutine of its own. A read that meets a project
+switch waits it out, and one that keeps meeting switches is answered 503
+`head_switching` (retryable).
+
+### Breaking
+
+None.
+
+### Fixed
+
+- A face answered its API reads one at a time: the head and the API child each served one connection at a time, so a page that fans out ~10 reads waited for the sum of them, and a connection that stalled held every other. Both now serve each connection on a coroutine of its own (`where async_io`); a concurrent request no longer shares the API child's held Postgres sessions, the head's command slot is held by the submit that took it, the roles' refresh is one step, the running receipts are settled by one request at a time, and a read that meets a project switch at every try answers 503 `head_switching` (retryable) rather than pairing one project with another's child (#2505).
+
 ## v0.50.0 — typed heap keys, zero-byte literals, and check-build parity (2026-12-17)
 
 Four fixes from a downstream handoff's field reports.
