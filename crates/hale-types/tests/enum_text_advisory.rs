@@ -9,6 +9,9 @@
 #[path = "support/entries.rs"]
 mod entries;
 use entries::check_program;
+use hale_frontend::frontend::LoadMode;
+use hale_frontend::snapshot::{Config, Snapshot};
+use hale_frontend::source::Disk;
 use hale_syntax::parse_source;
 
 const ADVICE: &str = "has no text of its own";
@@ -90,4 +93,37 @@ fn the_display_wrapper_the_desugar_writes_is_not_advised_on() {
     let prog = parse_source(src).expect("parse");
     let all: Vec<String> = check_program(&prog).into_iter().map(|d| d.message).collect();
     assert!(all.is_empty(), "taking `Mode::display` checks clean: {all:?}");
+}
+
+/// #2509 review: a call is a variant only when the path before its last
+/// segment names the enum. An imported fn named like a payload variant
+/// (`lib::custom(0)`, returning the bare `standard`) is any value of the
+/// enum, and advised on; the variant spelled through the import
+/// (`lib::Mode::custom(0)`) is that variant, and is not.
+#[test]
+fn only_a_path_naming_the_enum_is_judged_as_its_variant() {
+    let d = std::env::temp_dir().join(format!("hale_enum_text_import_{}", std::process::id()));
+    let advised_in = |main: &str| -> Vec<String> {
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("lib")).unwrap();
+        std::fs::write(d.join("hale.toml"), "[deps]\n").unwrap();
+        std::fs::write(d.join("lib/hale.toml"), "[deps]\n").unwrap();
+        std::fs::write(
+            d.join("lib/main.hl"),
+            "type Mode = enum { standard, custom(Int) };\nfn custom(n: Int) -> Mode {\n    if n == 0 { return Mode::standard; }\n    return Mode::custom(n);\n}\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("main.hl"), main).unwrap();
+        let snap = Snapshot::load(&d, LoadMode::WholeSeed, &Disk, Config::check(false, false)).ok().expect("it loads");
+        let diags = match snap.demand_check() {
+            Ok(c) => c.diags.clone(),
+            Err(b) => b.because.clone(),
+        };
+        let _ = std::fs::remove_dir_all(&d);
+        diags.iter().map(|x| x.message.clone()).filter(|m| m.contains(ADVICE)).collect()
+    };
+    let got = advised_in("import \"./lib\" as lib;\nfn main() { println(lib::custom(0)); }\n");
+    assert_eq!(got.len(), 1, "an imported fn named like a variant: {got:?}");
+    let got = advised_in("import \"./lib\" as lib;\nfn main() { println(lib::Mode::custom(0)); }\n");
+    assert!(got.is_empty(), "the payload variant through the import: {got:?}");
 }

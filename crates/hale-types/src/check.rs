@@ -22477,10 +22477,27 @@ impl<'a> Checker<'a> {
         // A value written as its variant (`Mode::Ready`, `Mode::Other(x)`)
         // renders as that variant alone: judge it, not its siblings
         // (#2509 review). Any other value may be any variant.
+        // Only a path whose prefix names this enum (`Mode::V`, through an
+        // alias, or `lib::Mode::V` through the import) is a variant: an
+        // imported fn sharing a variant's name (`lib::custom(0)`) is any
+        // value of the enum (#2509 review).
+        let variant_of_this = |q: &hale_syntax::ast::QualifiedName| -> Option<String> {
+            let k = q.segments.len();
+            if k < 2 {
+                return None;
+            }
+            let prefix: Vec<&str> = q.segments[..k - 1].iter().map(|s| s.name.as_str()).collect();
+            let named = if k == 2 {
+                self.through_type_alias(prefix[0].to_string())
+            } else {
+                self.known.import_target(&prefix.join("::"))?.to_string()
+            };
+            (named == n).then(|| q.segments[k - 1].name.clone())
+        };
         let written = match e {
-            Expr::Path(q) if q.segments.len() >= 2 => q.segments.last().map(|s| s.name.as_str()),
+            Expr::Path(q) => variant_of_this(q),
             Expr::Call { callee, .. } => match callee.as_ref() {
-                Expr::Path(q) if q.segments.len() >= 2 => q.segments.last().map(|s| s.name.as_str()),
+                Expr::Path(q) => variant_of_this(q),
                 _ => None,
             },
             _ => None,
