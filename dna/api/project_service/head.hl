@@ -554,11 +554,14 @@ locus HeadOutcomes {
 // Every `running` receipt that can be settled from its files is (§2.3):
 // runs from `run.{pid,exit,log}` and their deadlines, the body child
 // from its liveness and the operations file's readiness predicate.
-fn settle_all(cfg: HeadConfig) {
+// GH #2338: `attaching`, the receipts whose outcome hook may attach a
+// project, or (false) every other one and the body child.
+fn settle_all(cfg: HeadConfig, attaching: Bool) {
     let j = HeadJournal { state_dir: cfg.state_dir };
     let outcomes = HeadOutcomes { cfg: cfg };
     let now = std::time::now();
-    let settled = j.settle(now, outcomes);
+    let settled = j.settle_part(now, outcomes, attaching);
+    if attaching { return; }
     let ctx = context_of(cfg);
     let mut rest = j.running_ids("body");
     while len(rest) > 0 {
@@ -750,6 +753,11 @@ locus Head {
         // a settle's outcome hook may attach a project
         submit_holder: Int = 0;
         submit_tickets: Int = 0;
+        // what a read watches: a generation drawn each time the slot's
+        // holder may switch the attached project (a submit; a settle of a
+        // create's or an init's ended run), and whether its holder now may
+        switches: Int = 0;
+        holder_switches: Bool = false;
     }
 
     fn error(status: Int, code: String, message: String, retryable: Bool) -> std::http::Response {
@@ -1047,13 +1055,13 @@ locus Head {
     // server served connections concurrently, every read waited so; reads
     // still run beside one another.
     fn settled() {
-        while self.submit_holder != 0 { std::time::sleep(5ms); }
+        while self.submit_holder != 0 && self.holder_switches { std::time::sleep(5ms); }
     }
     // Whether a submit began, or holds the slot, since `begun`: what was
     // read of the active project since then may be on both sides of a
     // switch.
     fn moved(begun: Int) -> Bool {
-        return self.submit_tickets != begun || self.submit_holder != 0;
+        return self.switches != begun || (self.submit_holder != 0 && self.holder_switches);
     }
     // A read that met a submit at every try: asked again, it finds the
     // switch done.
@@ -1078,9 +1086,9 @@ locus Head {
         let mut tries = 0;
         while tries < 5 {
             self.settled();
-            let begun = self.submit_tickets;
+            let begun = self.switches;
             let r = self.head_read_once(raw_query);
-            if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
+            if !self.moved(begun) { return r; }
             tries = tries + 1;
         }
         return self.switching();
@@ -1089,9 +1097,9 @@ locus Head {
         let mut tries = 0;
         while tries < 5 {
             self.settled();
-            let begun = self.submit_tickets;
+            let begun = self.switches;
             let r = self.projects_read_once(raw_query);
-            if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
+            if !self.moved(begun) { return r; }
             tries = tries + 1;
         }
         return self.switching();
@@ -1100,9 +1108,9 @@ locus Head {
         let mut tries = 0;
         while tries < 5 {
             self.settled();
-            let begun = self.submit_tickets;
+            let begun = self.switches;
             let r = self.logs_read_once(raw_query);
-            if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
+            if !self.moved(begun) { return r; }
             tries = tries + 1;
         }
         return self.switching();
@@ -1111,9 +1119,9 @@ locus Head {
         let mut tries = 0;
         while tries < 5 {
             self.settled();
-            let begun = self.submit_tickets;
+            let begun = self.switches;
             let r = self.lookup_once(raw_query);
-            if self.submit_tickets == begun && self.submit_holder == 0 { return r; }
+            if !self.moved(begun) { return r; }
             tries = tries + 1;
         }
         return self.switching();
@@ -1358,8 +1366,39 @@ locus Head {
         self.submit_tickets = self.submit_tickets + 1;
         let ticket = self.submit_tickets;
         self.submit_holder = ticket;
-        settle_all(self.cfg);
-        if self.submit_holder == ticket { self.submit_holder = 0; }
+        // every receipt that cannot switch the project: no read is told
+        settle_all(self.cfg, false);
+        // a create's or an init's run that has ended may attach its project
+        // as it settles: the readers are told first, and wait it out
+        if self.attach_due(j) {
+            self.switches = self.switches + 1;
+            self.holder_switches = true;
+            settle_all(self.cfg, true);
+        }
+        if self.submit_holder == ticket {
+            self.submit_holder = 0;
+            self.holder_switches = false;
+        }
+    }
+    // Whether a running create's or init's run has ended: its exit
+    // recorded, its pid gone, or its deadline passed.
+    fn attach_due(j: HeadJournal) -> Bool {
+        let now = std::time::now();
+        let mut rest = j.running_ids("run");
+        while len(rest) > 0 {
+            let nl = std::str::index_of(rest, "\n");
+            let id = if nl < 0 { rest } else { rest[0..nl] };
+            rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
+            let r = j.find(id);
+            if !attaches(r.operation) { continue; }
+            let dir = j.run_dir(id);
+            if len(dna::trim_nl(std::io::fs::read_file(dir + "/run.exit") or "")) > 0 {
+                return true;
+            }
+            if r.deadline > 0 && r.deadline < now { return true; }
+            if !alive(Proc { pid: r.pid, dir: dir, name: "run" }) { return true; }
+        }
+        return false;
     }
 
     // GH #2338: a command, one at a time. The server serves connections
@@ -1373,7 +1412,10 @@ locus Head {
         self.submit_tickets = self.submit_tickets + 1;
         let ticket = self.submit_tickets;
         let answer = self.submit_held(req, ticket);
-        if self.submit_holder == ticket { self.submit_holder = 0; }
+        if self.submit_holder == ticket {
+            self.submit_holder = 0;
+            self.holder_switches = false;
+        }
         return answer;
     }
 
@@ -1493,6 +1535,8 @@ locus Head {
                 return self.command_error("head_busy");
             }
             self.submit_holder = ticket;
+            self.switches = self.switches + 1;
+            self.holder_switches = true;
         }
         let mut head_before = "";
         if len(ctx.active_root) > 0 {
@@ -1572,7 +1616,7 @@ locus Head {
         let mut tries = 0;
         while tries < 5 {
             self.settled();
-            let r = self.proxy_once(req, self.submit_tickets);
+            let r = self.proxy_once(req, self.switches);
             if r.status != 0 { return r; }
             tries = tries + 1;
         }
@@ -1692,7 +1736,7 @@ locus Head {
         let mut tries = 0;
         while tries < 5 {
             self.settled();
-            let r = self.read_call_once(req, member, self.submit_tickets);
+            let r = self.read_call_once(req, member, self.switches);
             if r.status != 0 { return r; }
             tries = tries + 1;
         }

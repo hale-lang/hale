@@ -10,6 +10,7 @@
 // the head's state over and over while project B replaces project A, and
 // every answer names A with A's port, or B with B's.
 
+import ".." as head;
 import "./fixture" as fixture;
 import "../../../core" as dna;
 
@@ -46,7 +47,7 @@ fn main() {
     // line `P <status>`
     let polled = root + "/polled";
     let poller = std::process::spawn(
-        "sh\n-c\nwhile [ ! -e \"$2\" ]; do curl -s --max-time 5 \"$1\"; echo; curl -s --max-time 5 -o /dev/null -w 'P %{http_code}\\n' \"$4\"; done > \"$3\"\nsh\n"
+        "sh\n-c\nwhile [ ! -e \"$2\" ]; do curl -s --max-time 20 \"$1\"; echo; curl -s --max-time 20 -o /dev/null -w 'P %{http_code}\\n' \"$4\"; done > \"$3\"\nsh\n"
             + f.url() + fixture::HEAD + "\n" + root + "/stop\n" + polled + "\n" + f.url()
             + fixture::APPLICATIONS,
     ) or std::process::Child { };
@@ -109,6 +110,42 @@ fn main() {
         "the poller read both sides of the switch: " + lines,
     );
     std::test::assert(forwarded > 0, "the poller forwarded reads");
+
+    // A run the head watches, alive (planted with this process's pid, as
+    // head_api_test's busy case does): every request settles it and none
+    // can switch the project, so reads beside it are never sent round
+    // again, however many arrive at once.
+    let j = head::HeadJournal { state_dir: f.state };
+    let planted = j.submit(
+        "local",
+        "tester",
+        fixture::command("head-switch-run", "dna.project.sync", other.identity, "{}"),
+        "",
+        "",
+    );
+    std::test::assert(planted.code == "" && !planted.replayed, "planted receipt recorded");
+    let id = planted.receipt.command_id;
+    j.admit(id);
+    j.running(id, "run", std::process::pid(), "", std::time::now() + 600, true);
+    let polls = "sh\n-c\ni=0; while [ $i -lt 40 ]; do curl -s --max-time 20 -o /dev/null -w '%{http_code}\\n' \"$1\"; i=$((i+1)); done > \"$2\"\nsh\n"
+        + f.url() + fixture::HEAD + "\n";
+    let one = std::process::spawn(polls + root + "/polls-1") or std::process::Child { };
+    let two = std::process::spawn(polls + root + "/polls-2") or std::process::Child { };
+    let one_ended = std::process::wait(one) or - 1;
+    let two_ended = std::process::wait(two) or - 1;
+    let codes = (std::io::fs::read_file(root + "/polls-1") or "")
+        + (std::io::fs::read_file(root + "/polls-2") or "");
+    let mut want = "";
+    let mut k = 0;
+    while k < 80 {
+        want = want + "200\n";
+        k = k + 1;
+    }
+    std::test::assert_eq_str(codes, want, "every read beside a live run answers 200");
+    // and the run settles once it records its exit
+    std::io::fs::mkdir(j.run_dir(id)) or discard;
+    std::io::fs::write_file(j.run_dir(id) + "/run.exit", "0\n") or discard;
+    f.json.eq(f.settled("head-switch-run", 10), "state", "succeeded");
 
     f.stop();
     dna::scratch_done(root);

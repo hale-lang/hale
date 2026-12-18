@@ -584,6 +584,13 @@ locus HeadJournal {
     // deadline is finalized, its outcome from `outcomes`. The count.
     // Unbounded by design: as many receipts as ran since the last request.
     fn settle(now: Int, outcomes: Outcomes) -> Int {
+        return self.settle_part(now, outcomes, false) + self.settle_part(now, outcomes, true);
+    }
+    // GH #2338: the run-kind receipts whose outcome hook may attach a
+    // project (a create's or an init's), or every other one: the head
+    // settles the first only once it has told its readers a switch may
+    // come (`Head::settle`).
+    fn settle_part(now: Int, outcomes: Outcomes, attaching: Bool) -> Int {
         let mut n = 0;
         let mut rest = self.running_ids("run");
         while len(rest) > 0 {
@@ -591,6 +598,7 @@ locus HeadJournal {
             let id = if nl < 0 { rest } else { rest[0..nl] };
             rest = if nl < 0 { "" } else { rest[(nl + 1)..len(rest)] };
             let r = self.find(id);
+            if attaches(r.operation) != attaching { continue; }
             let end = self.run_end(r, now);
             if len(end.state) == 0 { continue; }
             let outcome = outcomes.outcome(r, end.code, end.log_tail);
@@ -699,4 +707,10 @@ locus HeadJournal {
         b.end_object();
         return b.result();
     }
+}
+
+// Whether an operation's outcome hook may attach a project: a create's or
+// an init's that exited 0 is attached as it settles (GH #2338).
+fn attaches(operation: String) -> Bool {
+    return operation == "dna.project.create" || operation == "dna.project.init";
 }

@@ -200,7 +200,8 @@ locus Startup {
                 return "hale dna head: cannot attach " + project_root + ": " + outcome;
             }
         }
-        settle_all(self.cfg);
+        settle_all(self.cfg, false);
+        settle_all(self.cfg, true);
         std::io::fs::write_file(
             self.cfg.state_dir + "/head.url",
             head_origin(self.cfg) + "\n",
