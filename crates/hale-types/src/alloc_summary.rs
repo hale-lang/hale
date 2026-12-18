@@ -753,10 +753,6 @@ pub struct AllocSite {
     /// (lowering keeps the enclosing arena current through the refused
     /// body), freed when its iteration ends.
     pub enclosing_reclaimed: bool,
-    /// A refused `while true` lies between the site and any loop that
-    /// encloses it: an enclosing loop's iteration never ends while that
-    /// one runs, so no enclosing reclaim frees the site (#2507 review).
-    pub(crate) under_refused_forever: bool,
     pub span: Span,
 }
 
@@ -766,8 +762,6 @@ impl AllocSite {
             SiteVerdict::OncePerInvocation
         } else if self.iteration_reclaimed {
             SiteVerdict::PerIterationReclaim
-        } else if self.enclosing_reclaimed {
-            SiteVerdict::PerOuterIterationReclaim
         } else if self.store_latest_copy() {
             // Retired by the next store into the field, at that store.
             SiteVerdict::PerIterationReclaim
@@ -2218,8 +2212,16 @@ impl AllocSummary {
                 {
                     // GH #2457: per activation, not per iteration: the
                     // rule did not reclaim this loop (`iteration_reclaimed`
-                    // would have made it `PerIterationReclaim` above)
-                    SiteVerdict::PerActivationReclaim
+                    // would have made it `PerIterationReclaim` above).
+                    // Where an enclosing loop the rule reclaims holds it,
+                    // its arena goes with that loop's iteration: a sharper
+                    // label for a site already bounded here, never a reason
+                    // to bound one that is not (#2507 review)
+                    if site.enclosing_reclaimed {
+                        SiteVerdict::PerOuterIterationReclaim
+                    } else {
+                        SiteVerdict::PerActivationReclaim
+                    }
                 } else {
                     intra
                 }
@@ -6601,7 +6603,7 @@ impl<'a> Walker<'a> {
     /// the body is (`reclaims`) and the value stays in the iteration (a
     /// `Local` literal, concatenation or call result; a locus literal has
     /// an arena of its own, a cell copy is made before the body).
-    fn judge_iteration(&mut self, marks: (usize, usize, usize), reclaims: bool, forever: bool) {
+    fn judge_iteration(&mut self, marks: (usize, usize, usize), reclaims: bool) {
         let eligible = |site: &AllocSite, locus_types: &BTreeSet<String>| {
             site.escape == Escape::Local
                 && match &site.kind {
@@ -6619,15 +6621,13 @@ impl<'a> Walker<'a> {
         self.claimed.0.resize(self.sites.len(), false);
         // A site an inner loop claimed without reclaiming lives in this
         // loop's iteration arena when this one reclaims (#2507 review).
-        // A refused `while true` never ends an enclosing iteration, so a
-        // site inside it is no enclosing loop's to reclaim; a `while true`
-        // that reclaims still frees its own iterations.
+        // Which arena a site an inner loop claimed without reclaiming
+        // lives in: this loop's iteration arena when this one reclaims.
+        // Only the dump's label reads it (`final_verdict`): whether the
+        // site is bounded is decided as before.
         let enclosing = |site: &mut AllocSite, claimed: bool, eligible_now: bool| {
-            if claimed && reclaims && eligible_now && !site.iteration_reclaimed && !site.under_refused_forever {
+            if claimed && reclaims && eligible_now && !site.iteration_reclaimed {
                 site.enclosing_reclaimed = true;
-            }
-            if forever && !reclaims {
-                site.under_refused_forever = true;
             }
         };
         for i in marks.0..self.sites.len() {
@@ -6724,7 +6724,6 @@ impl<'a> Walker<'a> {
             retire_if_params: None,
             iteration_reclaimed: false,
             enclosing_reclaimed: false,
-            under_refused_forever: false,
             span,
         }
     }
@@ -7108,7 +7107,6 @@ impl<'a> Walker<'a> {
             retire_if_params: None,
             iteration_reclaimed: false,
             enclosing_reclaimed: false,
-            under_refused_forever: false,
             span,
         });
     }
@@ -7645,7 +7643,6 @@ impl<'a> Walker<'a> {
                             retire_if_params: None,
                             iteration_reclaimed: false,
             enclosing_reclaimed: false,
-            under_refused_forever: false,
                             span: *span,
                         });
                     }
@@ -7753,7 +7750,7 @@ impl<'a> Walker<'a> {
                 let reclaims = self.loop_reclaims(body);
                 let marks = (self.sites.len(), self.call_results.len(), self.store_calls.len());
                 self.walk_block(body, depth + 1, Escape::Local);
-                self.judge_iteration(marks, reclaims, false);
+                self.judge_iteration(marks, reclaims);
                 self.taints.pop();
                 self.strs.pop();
                 self.locals.pop();
@@ -7790,7 +7787,7 @@ impl<'a> Walker<'a> {
                 let reclaims = self.loop_reclaims(body);
                 let marks = (self.sites.len(), self.call_results.len(), self.store_calls.len());
                 self.walk_block(body, depth + 1, Escape::Local);
-                self.judge_iteration(marks, reclaims, infinite);
+                self.judge_iteration(marks, reclaims);
                 self.loops_as_written -= 1;
                 self.loop_stack.pop();
                 self.infinite_stack.pop();
@@ -8041,7 +8038,6 @@ impl<'a> Walker<'a> {
                         retire_if_params,
                         iteration_reclaimed: false,
             enclosing_reclaimed: false,
-            under_refused_forever: false,
                         span,
                     });
                 }
@@ -11852,7 +11848,21 @@ pub(crate) mod tests {
                         j = j + 1;
                     }
                 }
-                run() { self.keeps(); self.drops(); self.nested(); self.nested_forever(); }
+                // the third review's case, in `run()`: a refused inner loop
+                // bounded only at run time, under a reclaiming `while true`
+                run() {
+                    self.keeps(); self.drops(); self.nested(); self.nested_forever();
+                    while true {
+                        let mut last = "";
+                        let mut i = 0;
+                        while i != self.n {
+                            let c = "y" + to_string(i);
+                            last = c;
+                            println(last);
+                            i = 1 - i;
+                        }
+                    }
+                }
             }
         "#;
         let text = summarize(src).render();
@@ -11876,9 +11886,14 @@ pub(crate) mod tests {
             forever.contains("ACCUMULATES-UNBOUNDED") && !forever.contains("per-outer-iteration-reclaim"),
             "{forever}"
         );
+        let leaks: Vec<String> = summarize(src).leak_sites().iter().map(|l| format!("{l:?}")).collect();
         assert!(
-            summarize(src).leak_sites().iter().any(|l| format!("{l:?}").contains("nested_forever")),
-            "the never-ending inner loop's concat is a leak site"
+            leaks.iter().any(|l| l.contains("nested_forever")),
+            "the never-ending inner loop's concat is a leak site: {leaks:?}"
+        );
+        assert!(
+            leaks.iter().any(|l| l.contains("run")),
+            "run()'s refused, runtime-bound inner loop stays a leak site: {leaks:?}"
         );
     }
 
