@@ -11886,13 +11886,13 @@ pub(crate) mod tests {
             forever.contains("ACCUMULATES-UNBOUNDED") && !forever.contains("per-outer-iteration-reclaim"),
             "{forever}"
         );
-        let leaks: Vec<String> = summarize(src).leak_sites().iter().map(|l| format!("{l:?}")).collect();
+        let leaks: Vec<String> = summarize(src).leak_sites().iter().map(|l| l.owner.fn_name.clone()).collect();
         assert!(
-            leaks.iter().any(|l| l.contains("nested_forever")),
+            leaks.iter().any(|l| l == "nested_forever"),
             "the never-ending inner loop's concat is a leak site: {leaks:?}"
         );
         assert!(
-            leaks.iter().any(|l| l.contains("run")),
+            leaks.iter().any(|l| l == "run"),
             "run()'s refused, runtime-bound inner loop stays a leak site: {leaks:?}"
         );
     }
