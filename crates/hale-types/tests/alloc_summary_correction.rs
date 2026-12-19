@@ -947,6 +947,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 11),
+            ("once-per-invocation -> per-activation-reclaim", 3),
             ("once-per-invocation -> per-iteration-reclaim", 310),
             ("per-activation-reclaim -> ACCUMULATES-UNBOUNDED", 4),
             ("per-activation-reclaim -> per-iteration-reclaim", 1),
@@ -1243,6 +1244,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 88),
+            ("once-per-invocation -> per-activation-reclaim", 1),
             ("once-per-invocation -> per-iteration-reclaim", 141),
             ("per-activation-reclaim -> ACCUMULATES-UNBOUNDED", 2449),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 801),
@@ -3242,6 +3244,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 6),
+            ("once-per-invocation -> per-activation-reclaim", 1),
             ("once-per-invocation -> per-iteration-reclaim", 185),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 2),
         ],
@@ -3317,6 +3320,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
+            ("once-per-invocation -> per-activation-reclaim", 1),
             ("once-per-invocation -> per-iteration-reclaim", 36),
         ],
         &[
@@ -3386,6 +3390,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 3),
+            ("once-per-invocation -> per-activation-reclaim", 1),
             ("once-per-invocation -> per-iteration-reclaim", 36),
         ],
         &[
@@ -3458,6 +3463,7 @@ fn verdict_changes() {
         ],
         &[
             ("once-per-invocation -> ACCUMULATES-UNBOUNDED", 7),
+            ("once-per-invocation -> per-activation-reclaim", 1),
             ("once-per-invocation -> per-iteration-reclaim", 35),
             ("per-activation-reclaim -> ACCUMULATES-UNBOUNDED", 4),
             ("per-iteration-reclaim -> ACCUMULATES-UNBOUNDED", 24),
@@ -3740,7 +3746,10 @@ fn verdict_changes() {
         &[
             "__lib_dna__core__pond__db___args__Args::add",
         ],
-        &[],
+        // GH #2508: `Args::add`'s store, in an eager-only locus, invoked
+        // unboundedly once corrected: bounded by the instance (per
+        // activation), where the blind model calls it once per invocation
+        &[("once-per-invocation -> per-activation-reclaim", 1)],
         &[],
     );
     // GH #2216: a call on a literal of an imported seed's locus
@@ -3759,7 +3768,9 @@ fn verdict_changes() {
         &[
             "__lib_dna__core__pond__db___args__Args::add",
         ],
-        &[],
+        &[
+            ("once-per-invocation -> per-activation-reclaim", 1),
+        ],
         &[],
     );
     // GH #2216: a call on a literal of an imported seed's locus
@@ -3779,7 +3790,9 @@ fn verdict_changes() {
             "__lib_dna__core___memory_record__MemoryRecord::identity",
             "__lib_dna__core__pond__db___args__Args::add",
         ],
-        &[],
+        &[
+            ("once-per-invocation -> per-activation-reclaim", 1),
+        ],
         &[],
     );
 }

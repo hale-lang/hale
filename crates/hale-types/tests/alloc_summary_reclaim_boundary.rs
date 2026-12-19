@@ -277,7 +277,11 @@ fn stores_and_bus_payloads() {
             "fn App::keep [invoked-unboundedly]",
             // GH #1490 (step 4): a concatenation stored whole into a
             // field names the field, as a struct literal's store does.
-            "alloc string-concat escaping=self-store per-iteration-reclaim reclaim@locus-dissolve #1 ->self.last",
+            // GH #2508: `App` is built only as a bare statement, so the
+            // store is bounded by that instance's life, and `keep` runs
+            // once per `run()` iteration: per activation, not per
+            // iteration (the label used to say per-iteration).
+            "alloc string-concat escaping=self-store per-activation-reclaim reclaim@locus-dissolve #1 ->self.last",
         ]
     );
     assert_eq!(dump, old_model(&now).render(), "nothing here moves");
