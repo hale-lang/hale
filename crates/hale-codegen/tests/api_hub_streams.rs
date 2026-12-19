@@ -471,6 +471,8 @@ main locus Desk {
     bindings {
         Ticks: self.hub requires: [], bound: 8, on_full: drop_old;
         a::Quotes: self.hub requires: [a::reader], bound: 8, on_full: drop_old;
+    }
+    bindings {
         a::Ticks: self.hub requires: [], bound: 8, on_full: drop_old;
         b::Ticks: self.hub requires: [], bound: 8, on_full: drop_old;
     }

@@ -1251,9 +1251,16 @@ pub fn surface_rows(
                 let LocusMember::Bindings(bb) = m else { continue };
                 for hb in &bb.hubs {
                     let instance = format!("self.{}", hb.instance.name);
+                    // over every `bindings` block's rows for the hub, as the
+                    // hub is built (`hub_expand`), not this block's alone
                     let names = hub_topic_names(
-                        &bb.hubs
+                        &l.members
                             .iter()
+                            .filter_map(|m| match m {
+                                LocusMember::Bindings(b) => Some(&b.hubs),
+                                _ => None,
+                            })
+                            .flatten()
                             .filter(|o| o.instance.name == hb.instance.name)
                             .map(|o| (o.topic.name.as_str(), topic_displays.get(o.topic.name.as_str()).copied()))
                             .collect::<Vec<_>>(),
