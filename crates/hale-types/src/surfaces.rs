@@ -3366,6 +3366,12 @@ impl<'a> Schemas<'a> {
         Schemas { shapes, docs }
     }
 
+    /// Every type the programs declare, as generated code spells its
+    /// document name (`lib_Item`).
+    pub fn declared_idents(&self) -> BTreeSet<String> {
+        self.shapes.declared().map(|(n, _)| crate::api_names::type_ident(&self.shapes.display_name(n))).collect()
+    }
+
     /// GH #1674: the docs of the type a document names `name`, when any of
     /// it is documented.
     pub fn docs(&self, name: &str) -> Option<&TypeDocs> {

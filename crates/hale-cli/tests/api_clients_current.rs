@@ -173,7 +173,7 @@ locus Maker {
 main locus Desk {
     params {
         bearer: Tokens = Tokens { };
-        near: ws::Hub = ws::Hub { bind: "127.0.0.1:0", principals: self.bearer, as: "near" };
+        near: ws::Hub = ws::Hub { bind: "127.0.0.1:0", principals: self.bearer, as: "24h" };
         far: ws::Hub = ws::Hub { bind: "127.0.0.1:0", principals: self.bearer, as: "far-off" };
         maker: Maker = Maker { };
     }
@@ -190,9 +190,9 @@ fn main() { Desk { }; }
     .unwrap();
     let app = dir.join("app");
     for (lang, declared, wire) in [
-        ("ts", ["function subscribeNearTicks(", "function subscribeFarOffTicks(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
-        ("js", ["function subscribeNearTicks(", "function subscribeFarOffTicks(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
-        ("hale", ["NearTicksSubscription", "FarOffTicksSubscription", "AloneSubscription"], r#"\"topic\":\"Ticks\""#),
+        ("ts", ["function subscribeHub24hTicks(", "function subscribeFarOffTicks(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
+        ("js", ["function subscribeHub24hTicks(", "function subscribeFarOffTicks(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
+        ("hale", ["Hub24hTicksSubscription", "FarOffTicksSubscription", "AloneSubscription"], r#"\"topic\":\"Ticks\""#),
     ] {
         let made = hale(&["api", "client", "--surface", "Public", "--lang", lang, app.to_str().unwrap()]);
         let text = String::from_utf8_lossy(&made.stdout).to_string();

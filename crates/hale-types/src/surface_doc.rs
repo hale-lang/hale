@@ -1519,6 +1519,36 @@ pub struct ClientStream {
     pub hub_digest: String,
 }
 
+/// Names each stream's declarations ([`ClientStream::name`]). A topic's name
+/// that one hub streams is the stream's. One that several do takes the hub's
+/// name first, as an identifier (`24h` is `Hub24h`), and a count after it when
+/// that spells another stream's declarations, or a type the program declares
+/// (`types`): `far-off` and `far_off` are `FarOffTicks` and `FarOffTicks2`.
+/// The streams come in the order of their hubs' names, so the names are the
+/// same on every run.
+fn name_streams(streams: &mut [ClientStream], types: &BTreeSet<String>) {
+    use crate::api_names::{camel, event, subscription};
+    let mut hubs_of: BTreeMap<String, usize> = BTreeMap::new();
+    for s in streams.iter() {
+        *hubs_of.entry(s.topic.clone()).or_default() += 1;
+    }
+    let shared = |s: &ClientStream| hubs_of[&s.topic] > 1;
+    let mut taken: BTreeSet<String> = streams.iter().filter(|s| !shared(s)).map(|s| camel(&s.name)).collect();
+    for s in streams.iter_mut().filter(|s| shared(s)) {
+        let hub: String = s.hub.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let hub = if camel(&hub).starts_with(|c: char| c.is_ascii_alphabetic()) { hub } else { format!("Hub{hub}") };
+        let base = format!("{hub}.{}", s.topic);
+        let mut name = base.clone();
+        let mut n = 1;
+        while taken.contains(&camel(&name)) || types.contains(&event(&name)) || types.contains(&subscription(&name)) {
+            n += 1;
+            name = format!("{base}_{n}");
+        }
+        taken.insert(camel(&name));
+        s.name = name;
+    }
+}
+
 /// The rows of one surface and the streams of the program's hubs: what
 /// both client generators read. A generator is a pure function of this
 /// value, so two runs, and two checkouts of one program, generate the
@@ -1569,26 +1599,9 @@ pub fn client_model(rows: &SurfaceRows, schemas: &Schemas<'_>, surface: &str) ->
     let mut streams = Vec::new();
     for hub in hubs_by_name(rows) {
         for st in hub.streams.iter().filter(|st| st.direction == "out") {
-            let shared = rows
-                .hubs
-                .iter()
-                .filter(|h| h.streams.iter().any(|o| o.direction == "out" && o.topic == st.topic))
-                .count()
-                > 1;
             streams.push(ClientStream {
                 topic: st.topic.clone(),
-                name: if shared {
-                    let hub: String = hub
-                        .transport
-                        .name
-                        .iter()
-                        .flat_map(|n| n.chars())
-                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                        .collect();
-                    format!("{hub}.{}", st.topic)
-                } else {
-                    st.topic.clone()
-                },
+                name: st.topic.clone(),
                 payload: st.payload.as_ref().map(|p| book.type_ref(&p.te)),
                 requires: st.requires.iter().map(|(r, _)| r.clone()).collect(),
                 hub: hub.transport.name.clone().unwrap_or_default(),
@@ -1596,6 +1609,7 @@ pub fn client_model(rows: &SurfaceRows, schemas: &Schemas<'_>, surface: &str) ->
             });
         }
     }
+    name_streams(&mut streams, &schemas.declared_idents());
     // the docs of the records collected and of every enum reached through them
     let mut docs = BTreeMap::new();
     let mut note = |name: &str| {
@@ -1679,5 +1693,42 @@ mod tests {
             "a": 1, "b": ["x", "y\"z"], "c": {}, "d": [], "e": { "f": null, "g": false }, "h": "tab\there\u{1}"
         });
         assert_eq!(doc.pretty(), serde_json::to_string_pretty(&expect).unwrap() + "\n");
+    }
+}
+
+#[cfg(test)]
+mod stream_name_tests {
+    use super::*;
+
+    fn named(rows: &[(&str, &str)], types: &[&str]) -> Vec<String> {
+        let mut streams: Vec<ClientStream> = rows
+            .iter()
+            .map(|(hub, topic)| ClientStream {
+                topic: topic.to_string(),
+                name: topic.to_string(),
+                payload: None,
+                requires: Vec::new(),
+                hub: hub.to_string(),
+                hub_digest: String::new(),
+            })
+            .collect();
+        name_streams(&mut streams, &types.iter().map(|t| t.to_string()).collect());
+        streams.iter().map(|s| crate::api_names::event(&s.name)).collect()
+    }
+
+    #[test]
+    fn a_stream_s_declarations_are_valid_and_its_own() {
+        // one hub's topic keeps its bare name, whatever the hub is called
+        assert_eq!(named(&[("24h", "Ticks"), ("near", "Alone")], &[]), ["TicksEvent", "AloneEvent"]);
+        assert_eq!(named(&[("far", "Ticks"), ("near", "Ticks")], &[]), ["FarTicksEvent", "NearTicksEvent"]);
+        // a name that starts no identifier, or holds nothing of one
+        assert_eq!(named(&[("--", "Ticks"), ("24h", "Ticks")], &[]), ["HubTicksEvent", "Hub24hTicksEvent"]);
+        // two hubs whose names spell one identifier
+        assert_eq!(named(&[("far-off", "Ticks"), ("far_off", "Ticks")], &[]), ["FarOffTicksEvent", "FarOffTicks2Event"]);
+        // another topic's declarations, and a type of the program's
+        assert_eq!(
+            named(&[("far", "Ticks"), ("near", "FarTicks"), ("near", "Ticks")], &["NearTicksEvent"]),
+            ["FarTicks2Event", "FarTicksEvent", "NearTicks2Event"]
+        );
     }
 }
