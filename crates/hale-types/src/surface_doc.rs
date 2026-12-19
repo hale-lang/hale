@@ -1522,7 +1522,8 @@ pub struct ClientStream {
 /// Names each stream's declarations ([`ClientStream::name`]), so that every
 /// one is an identifier no other declaration of the client has. A topic's
 /// name that one hub streams is the stream's; one that several do takes the
-/// hub's name first, as an identifier (`24h` is `Hub24h`). A name whose
+/// hub's name first, as an identifier (`24h` is `Hub24h`; a topic `_24h` of
+/// one hub's is `Topic24h`). A name whose
 /// declarations (`FillsEvent`, `FillsSubscription`, `subscribeFills`) another
 /// has, a type of the program (`types`), an rpc (`members`) or a stream, takes
 /// a count after it: `far-off` and `far_off` are `FarOffTicks` and
@@ -1546,12 +1547,15 @@ fn name_streams(streams: &mut [ClientStream], types: &BTreeSet<String>, members:
     order.sort_by_key(|i| !bare(&streams[*i]));
     for i in order {
         let s = &mut streams[i];
+        // what a name spells starts with a letter: `camel` drops a leading `_`
+        let lettered = |prefix: &str, name: String| {
+            if camel(&name).starts_with(|c: char| c.is_ascii_alphabetic()) { name } else { format!("{prefix}{name}") }
+        };
         let base = if hubs_of[&s.topic] == 1 {
-            s.topic.clone()
+            lettered("Topic", s.topic.clone())
         } else {
             let hub: String = s.hub.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-            let hub = if camel(&hub).starts_with(|c: char| c.is_ascii_alphabetic()) { hub } else { format!("Hub{hub}") };
-            format!("{hub}.{}", s.topic)
+            format!("{}.{}", lettered("Hub", hub), s.topic)
         };
         let declared = |name: &str| [event(name), subscription(name), subscribe_fn(name)];
         let mut name = base.clone();
@@ -1760,6 +1764,11 @@ mod stream_name_tests {
         assert_eq!(
             beside(&[("far", "Ticks"), ("near", "Ticks")], &[], &["Subscribe::far_ticks"]),
             ["FarTicks2Event", "NearTicksEvent"]
+        );
+        // a topic that spells no identifier once its `_` is dropped, bare or qualified
+        assert_eq!(
+            named(&[("near", "_24hTicks"), ("near", "_24h.Ticks"), ("far", "_7"), ("near", "_7")], &[]),
+            ["Topic24hTicksEvent", "Topic24hTicks2Event", "Far7Event", "Near7Event"]
         );
         // a bare topic too
         assert_eq!(beside(&[("near", "Fills")], &[], &["Subscribe::fills"]), ["Fills2Event"]);
