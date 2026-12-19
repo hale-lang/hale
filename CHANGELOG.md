@@ -8,6 +8,62 @@ behavior.
 
 ## Unreleased
 
+## v0.52.0 — claims that hold, and memory that stays flat (2026-12-19)
+
+Upgrade for the first of these if your claims speak for a whole program.
+
+**A claim could be certified though the program broke it.** When a program had
+a declaration spelled like a role it imports (`fn admin()` beside a library's
+`role admin;`), that declaration was taken for the library's and left out of
+`program`, so a claim it broke passed `hale check` and `hale verify`. Claims
+now see it.
+
+**Lean's check of an effect claim was weaker than the compiler's.** Lean
+accepted `forbid reaches(S, effects(C))` for a program whose reached function,
+or whose own source function, performs a built-in class such as `stdio`. The
+compiler always refused such a program and emitted no theorem for it. Lean now
+refuses it too.
+
+**A long-lived locus that keeps replacing a `Bytes` holds its memory flat.**
+With payloads of varying length it grew without bound: in one downstream
+service, about 45 MB an hour.
+
+**A hub names an imported topic as it is declared.** Subscribers to a topic
+from an imported seed had to use the compiler's merged name
+(`__lib_…__Ticks`), which changed when the library's folder moved. It is now
+`Ticks`.
+
+`hale check` also advises where an enum value printed as text would come out
+as `Mode::Goal`, and the allocation summary says what bounds each allocation
+more precisely.
+
+### Breaking
+
+- The verdict column of `hale check --dump-alloc-summary` has two new values, `per-activation-reclaim` and `per-outer-iteration-reclaim`. A tool that matches those verdicts should treat both as bounded, as it treats `per-iteration-reclaim`; `hale verify`'s findings do not change (#2507, #2515).
+- `hale verify` fails where an enum value is rendered as text and one of its variants has no text of its own, so it would print `Mode::Goal`: that is a new advisory, and `hale verify` fails on any. Migrate by writing `Mode::name(x)` where the wire name is meant, putting `@wire_case(...)` on the enum or `@display("…")` on its variants, or `{x:?}` where the structural form is meant. `hale check` only warns; `hale build` and `hale test` are unaffected (#2509).
+- A hub that binds an imported topic changes that stream's `"topic"` from the merged name to the declared one, and its stream digest with it. Migrate by subscribing to the declared name (`Ticks`) and regenerating any client made from the hub with `hale api client`. A hub that binds only the program's own topics is unchanged (#2518).
+- The generated Lean package is schema 13: `Model.labels` is `Model.directEffects`, and `Claim.holds` of `forbidReachesEffects` has a second conjunct. `--check-lean` and `--lean-check` refuse a package of an earlier schema. Migrate by regenerating it with `hale verify --lean <dir>` (#2521).
+- A claim that held only because a declaration of the program's was taken for an imported role's is now refused, naming the declaration. Migrate by fixing what the claim forbids, or by changing the claim. The artifact's `shape_hash` changes for a program with such a declaration (#2525).
+
+### Added
+
+- `hale check` advises where an enum value is rendered as text (`println`, `to_string`, `String + x`, an f-string hole) and its enum has a payload-free variant with no text of its own (no `@display`, no `@wire_case` on the enum): that variant prints `Mode::Goal` where a word was likely meant. The message names `Mode::name(x)`, `@wire_case(...)` and `@display("…")`; `{x:?}` asks for the structural form and is never advised on (#2509).
+
+### Changed
+
+- `hale check --dump-alloc-summary` labels an in-loop local that a member's scratch frees when the member returns, in a loop the iteration rule does not reclaim, `per-activation-reclaim` instead of `per-iteration-reclaim`: it is bounded by the activation, so a long-running member holds every iteration's value until it returns, which the old label hid; one whose refused loop sits inside a loop the rule reclaims is `per-outer-iteration-reclaim`, freed when the enclosing iteration ends (#2507).
+- `hale check --dump-alloc-summary` labels a site inside an eager-only locus (one built only as a bare statement) by what bounds it, as #2507 did for a method's scratch: `once-per-invocation`, `per-iteration-reclaim` or `accumulates×const` where those hold, and `per-activation-reclaim` (or `per-outer-iteration-reclaim`) for a value that would pile up until the instance goes, where it used to read `per-iteration-reclaim` for all of them. No site becomes a leak or stops being one (#2515).
+
+### Fixed
+
+- A long-lived locus that keeps replacing a `Bytes` with payloads of varying length no longer grows without bound. A `Bytes` field (of the locus or of a struct it holds), a struct replaced whole, a `@form(hashmap)` cell and a `@form(vec)` element now reuse their blocks by size class, as a `String` has since GH #1490. A field cleared before each write (`self.f = ""`) is held flat as well, of either kind. At 560 to 2,800 bytes a payload, each replace used to keep about 500 bytes (downstream handoff) (#2517).
+- A `ws::Hub` or `udp::Hub` whose stream row binds a topic from an imported seed names it on the wire, in its descriptions and in generated clients as the topic is declared (`Ticks`), where it used the compiler's merged name (`__lib_…__Ticks`), which changed with the library's folder (downstream handoff). Where two topics of one hub are declared with one name, the imported one is qualified by its importer's path: `lib.Ticks` (#2518).
+- `hale check --api` names an imported source's or receiver's type as it is declared, and describes a `principals:` or `roles:` source written in place as `{"source": "literal", "type": "Tokens"}`, where it said `"none"` (#2518).
+- `hale api client` generates a client for a program whose hubs each have a stream of one name, where it refused: the client's declarations take the hub's name first (`subscribeDeskTicks`), and the wire's topic stays `Ticks` (#2518).
+- The Lean package's `forbid reaches(S, effects(C))` is read as the judgment reads it: over what each function performs or declares itself (`Model.directEffects`), and over the source group's own functions too. Lean used to read author-declared classes only and to skip the source group, so it accepted the claim for a program whose reached function, or whose source function, performs a built-in class such as `stdio`. `hale verify` always refused such a program and emitted no theorem for it (#2521).
+- A program's declaration spelled like a role it imports (`fn admin()` beside a library's `role admin;`) is the program's own in every claim. It used to be taken for the library's, so the `program` group left it out and a claim it broke was certified, by `hale check` and `hale verify` alike (#2525).
+- The topology artifact writes the program's declarations and a claim's name as they are written. A role's path used to be written over a declaration spelled like it, and inside any claim's name holding the word (`one_admin_voice`), which `hale fleet check` then refused as malformed (downstream handoff) (#2525).
+
 ## v0.51.0 — faces that read concurrently (2026-12-18)
 
 One fix, for anyone reading an organism through its face.
