@@ -940,6 +940,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false);
         self.module
             .add_function("lotus_bytes_clone", bytes_clone_ty, None);
+        // lotus_str_clone_slot's Bytes companion.
+        // declare ptr @lotus_bytes_clone_slot(ptr arena, ptr src)
+        self.module
+            .add_function("lotus_bytes_clone_slot", bytes_clone_ty, None);
         // Cell-store single-owner clones (2026-07-18): like the
         // plain clones but a same-arena input force-copies instead
         // of passing through — the @form cell anchor walk uses

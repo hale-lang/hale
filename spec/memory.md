@@ -1946,8 +1946,19 @@ reclaim on a real-world long-running workload:
      16 MiB) is retired at its strlen+1 through the general freelist,
      as before. The compound store of #6 clones a struct's top-level
      String fields into field blocks too (`lotus_str_clone_slot`), and
-     its fixup retires them the same way. Bytes fields keep the
-     general freelist. A form cell's Strings join the scheme at the
+     its fixup retires them the same way. A Bytes field's values take
+     field blocks by the same rules (`lotus_slot_copy_bytes`,
+     `lotus_bytes_clone_slot`) since v0.52.0, sized by the prefix and
+     the payload; every field block is 8-aligned, so the two kinds
+     share the class lists. Until then they kept the general freelist,
+     and a Bytes field whose payloads varied in length grew without
+     bound (about 500 B per replace at 560 to 2,800 bytes). Replacing a
+     field's block begins the scheme even when the new value needs none
+     (`self.f = ""`), so a field cleared before each write is held flat
+     too, of either kind. A value in
+     a record nested inside the replaced one takes none of this until
+     the arena has replaced a field some other way, and keeps the
+     general freelist. A form cell's Strings and Bytes join the scheme at the
      map's first replace (`spec/forms.md` § `@form(hashmap)`) and at a
      vec's first `set` of an existing element (GH #2421; a `pop`
      begins nothing): the

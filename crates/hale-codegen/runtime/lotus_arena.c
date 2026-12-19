@@ -20303,16 +20303,20 @@ static char *lotus_str_copy_owned(lotus_arena_t *a, const char *s) {
 }
 
 
-/* GH #1490 (step 4): a block for a String field's value of `size`
- * bytes — its class's whole capacity, from the class's list when a
- * retired one is there, else bumped — recorded in the capacity
+/* GH #1490 (step 4): a block for a String or Bytes field's value of
+ * `size` bytes — its class's whole capacity, from the class's list when
+ * a retired one is there, else bumped — recorded in the capacity
  * table. `replacing`: the store replaces a value the arena holds,
  * which allocates the arena's slot state on its first time; before
  * that (a field's first values) and above the largest class, the
- * general reusable path at the exact size, as before. */
-static char *lotus_slot_alloc(lotus_arena_t *a, size_t size, int replacing) {
+ * general reusable path at the exact size and `align` (1 for a String,
+ * 8 for a Bytes), as before. A class block is 8-aligned whichever kind
+ * asks: the two share the class lists, so a block a String gives back
+ * must serve a Bytes, whose prefix is an int64. */
+static char *lotus_slot_alloc(lotus_arena_t *a, size_t size, size_t align,
+                              int replacing) {
     int c = lotus_slot_class(size);
-    if (c < 0) return (char *)lotus_arena_alloc_reusable(a, size, 1);
+    if (c < 0) return (char *)lotus_arena_alloc_reusable(a, size, align);
     lotus_retire_lock(a);
     lotus_slot_reuse_t *r = lotus_slot_state(a);
     if (!r) {
@@ -20321,7 +20325,7 @@ static char *lotus_slot_alloc(lotus_arena_t *a, size_t size, int replacing) {
             : NULL;
         if (!r) {
             lotus_retire_unlock(a);
-            return (char *)lotus_arena_alloc_reusable(a, size, 1);
+            return (char *)lotus_arena_alloc_reusable(a, size, align);
         }
         lotus_slot_state_set(a, r);
     }
@@ -20332,7 +20336,7 @@ static char *lotus_slot_alloc(lotus_arena_t *a, size_t size, int replacing) {
     }
     lotus_retire_unlock(a);
     if (!b) {
-        b = (char *)lotus_arena_alloc(a, lotus_slot_class_cap(c), 1);
+        b = (char *)lotus_arena_alloc(a, lotus_slot_class_cap(c), 8);
         if (!b) return NULL;
     }
     lotus_retire_lock(a);
@@ -20344,7 +20348,7 @@ static char *lotus_slot_alloc(lotus_arena_t *a, size_t size, int replacing) {
 /* An owned copy of `s` in a field block of `a`. */
 static char *lotus_slot_copy(lotus_arena_t *a, const char *s, int replacing) {
     size_t n = strlen(s);
-    char *out = lotus_slot_alloc(a, n + 1, replacing);
+    char *out = lotus_slot_alloc(a, n + 1, 1, replacing);
     if (!out) return NULL;
     memcpy(out, s, n);
     out[n] = '\0';
@@ -20667,7 +20671,11 @@ char *lotus_str_assign_in_place(lotus_arena_t *a, char *old,
      * slack once the general freelist handed it to a shorter value,
      * so a field whose length varied kept growing. A field block is
      * retired at its size class's capacity instead, and the next
-     * value of that class reuses it (lotus_slot_alloc). */
+     * value of that class reuses it (lotus_slot_alloc). The field is
+     * replaced here even when the new value needs no block: a field
+     * cleared before each write stores every value over a literal, and
+     * would otherwise never begin the scheme (#2517 review). */
+    if (lotus_ptr_in_arena(a, old)) lotus_slot_reuse_begin(a);
     lotus_slot_retire(a, old);
     if (lotus_str_is_static_literal(new_s)) {
         return (char *)new_s;         /* a literal needs no block */
@@ -20747,7 +20755,7 @@ char *lotus_str_field_append(lotus_arena_t *a, const char *cur,
     } else {
         size_t want = need + need / 2;
         if (want > LOTUS_SLOT_MAX) want = need;
-        out = lotus_slot_alloc(a, want, 1);
+        out = lotus_slot_alloc(a, want, 1, 1);
         if (out) {
             if (len) memmove(out, cur, len);
             lotus_str_put_parts(out + len, parts, n, lens);
@@ -21800,6 +21808,38 @@ static void *lotus_bytes_copy_owned(lotus_arena_t *a, const void *src) {
     return blob;
 }
 
+/* An owned copy of the Bytes `src` in a field block of `a`, the Bytes
+ * companion of lotus_slot_copy. The block's prefix records the value's
+ * length, not the block's capacity, so a block the general freelist
+ * handed to a shorter payload lost its slack at its next retire, and a
+ * field whose payloads vary in length grew its arena without bound
+ * (about 500 bytes a replace at 560 to 2,800 bytes; downstream handoff).
+ * lotus_arena_retire_bytes needs no companion: every retire looks the
+ * block up in the capacity table (lotus_arena_retire_sized_cls). */
+static void *lotus_slot_copy_bytes(lotus_arena_t *a, const void *src,
+                                   int replacing) {
+    int64_t len = lotus_bytes_len(src);
+    if (len < 0) len = 0;
+    void *blob = lotus_slot_alloc(
+        a, sizeof(int64_t) + (size_t)len, 8, replacing);
+    if (!blob) return NULL;
+    *(int64_t *)blob = len;
+    if (len > 0) {
+        memcpy((char *)blob + sizeof(int64_t),
+               (const char *)src + sizeof(int64_t), (size_t)len);
+    }
+    return blob;
+}
+
+/* The anchor clone of a struct's top-level Bytes field stored whole into
+ * a field of `self`: lotus_str_clone_slot's Bytes companion. */
+void *lotus_bytes_clone_slot(lotus_arena_t *a, const void *src) {
+    if (!a || !src) return NULL;
+    if (lotus_str_is_static_literal((const char *)src)) return (void *)src;
+    if (lotus_ptr_in_arena(a, src)) return (void *)src;
+    return lotus_slot_copy_bytes(a, src, 1);   /* the store replaces the struct */
+}
+
 /* GH #1033: the empty Bytes a field holds after an empty write — a
  * zero-length blob in .rodata, which lotus_str_is_static_literal
  * recognises, so no path ever writes into it or retires it. */
@@ -21811,23 +21851,17 @@ void *lotus_bytes_assign_in_place(lotus_arena_t *a, void *old,
     /* Gap A: single-owner discipline, mirroring
      * lotus_str_assign_in_place — a same-arena incoming pointer is
      * another self-storage slot's blob; sharing it lets the source
-     * slot's next in-place overwrite mutate this slot too. Force an
-     * owned copy on every path that would otherwise store the
-     * shared pointer. (No retire for Bytes in v1 — see
-     * lotus_bytes_copy_owned.) */
-    if (!old) {
-        if (lotus_ptr_in_arena(a, new_b)) {
-            return lotus_bytes_copy_owned(a, new_b);
+     * slot's next in-place overwrite mutate this slot too. Every
+     * path below stores an owned copy, in a field block once the
+     * arena has replaced a field (lotus_slot_copy_bytes), or a
+     * static literal. */
+    if (!old || lotus_str_is_static_literal((const char *)old)) {
+        if (lotus_str_is_static_literal((const char *)new_b)) {
+            return (void *)new_b;
         }
-        return lotus_bytes_clone(a, new_b);
+        return lotus_slot_copy_bytes(a, new_b, 0);
     }
     if (old == new_b) return old;
-    if (lotus_str_is_static_literal((const char *)old)) {
-        if (lotus_ptr_in_arena(a, new_b)) {
-            return lotus_bytes_copy_owned(a, new_b);
-        }
-        return lotus_bytes_clone(a, new_b);
-    }
     int64_t old_len = lotus_bytes_len(old);
     int64_t new_len = lotus_bytes_len(new_b);
     if (new_len < 0) new_len = 0;
@@ -21848,9 +21882,12 @@ void *lotus_bytes_assign_in_place(lotus_arena_t *a, void *old,
      * shrinking the len prefix — the block's only size record — so a
      * field alternating between a heap payload and an empty one
      * retired each block under its shrunk size and allocated afresh
-     * every cycle (see lotus_str_assign_in_place). Never shrinking
-     * keeps the prefix the block's true size and every retire
-     * exact. Same single-owner rule for the replacement pointer. */
+     * every cycle (see lotus_str_assign_in_place). A field block
+     * retires at its size class's capacity, any other at the size its
+     * prefix gives, which never shrinking keeps exact. The scheme
+     * begins here even when the new value needs no block, as for a
+     * String (lotus_str_assign_in_place). */
+    if (lotus_ptr_in_arena(a, old)) lotus_slot_reuse_begin(a);
     lotus_arena_retire_bytes(a, old);
     if (lotus_str_is_static_literal((const char *)new_b)) {
         return (void *)new_b;         /* a literal needs no block */
@@ -21858,10 +21895,7 @@ void *lotus_bytes_assign_in_place(lotus_arena_t *a, void *old,
     if (new_len == 0) {
         return (void *)lotus_bytes_static_empty;
     }
-    if (lotus_ptr_in_arena(a, new_b)) {
-        return lotus_bytes_copy_owned(a, new_b);
-    }
-    return lotus_bytes_clone(a, new_b);
+    return lotus_slot_copy_bytes(a, new_b, lotus_ptr_in_arena(a, old));
 }
 
 void lotus_bytes_field_replace_fixup(void *arena_ptr, void **slot,
@@ -21872,7 +21906,7 @@ void lotus_bytes_field_replace_fixup(void *arena_ptr, void **slot,
     if (bp == oldp) return;
     lotus_arena_retire_bytes(a, oldp);
     if (bp && bp == rawp && lotus_ptr_in_arena(a, bp)) {
-        void *own = lotus_bytes_copy_owned(a, bp);
+        void *own = lotus_slot_copy_bytes(a, bp, 1);
         if (own) *slot = own;
     }
 }
@@ -21907,6 +21941,8 @@ char *lotus_str_clone_cell_owned(lotus_arena_t *a, const char *s) {
 void *lotus_bytes_clone_cell_owned(lotus_arena_t *a, const void *b) {
     if (!b) return NULL;
     if (lotus_str_is_static_literal((const char *)b)) return (void *)b;
+    /* as a cell's String (lotus_str_clone_cell_owned) */
+    if (a && lotus_slot_state(a)) return lotus_slot_copy_bytes(a, b, 0);
     if (lotus_ptr_in_arena(a, b)) return lotus_bytes_copy_owned(a, b);
     return lotus_bytes_clone(a, b);
 }
