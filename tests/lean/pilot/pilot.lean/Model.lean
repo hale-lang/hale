@@ -90,6 +90,13 @@ def phaseOf_0 : List PhaseRow := [
   ⟨6, 0⟩, -- L_fn_6 (Treasury::deposit) in L_phase_0 (deposit)
 ]
 
+def directEffects_0 : List LabelRow := [
+  ⟨2, [0, 1]⟩, -- L_fn_2 (Gateway::place) performs or declares alloc, publish
+  ⟨3, [0, 1]⟩, -- L_fn_3 (Ledger::on_note) performs or declares alloc, publish
+  ⟨4, [0, 1]⟩, -- L_fn_4 (Shard::on_order) performs or declares alloc, publish
+  ⟨7, [0]⟩, -- L_fn_7 (main) performs or declares alloc
+]
+
 def attribution_0 : List AttributionRow := [
   ⟨2, [0, 1]⟩, -- L_fn_2 (Gateway::place) performs alloc, publish
   ⟨3, [0, 1]⟩, -- L_fn_3 (Ledger::on_note) performs alloc, publish
@@ -144,7 +151,7 @@ def model : Model := {
   runs := runs_0,
   stdTypes := [],
   phaseOf := phaseOf_0,
-  labels := [],
+  directEffects := directEffects_0,
   attribution := attribution_0,
   userClassed := [],
   placements := placements_0,

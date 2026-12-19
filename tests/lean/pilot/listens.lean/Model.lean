@@ -122,6 +122,39 @@ def phaseOf_0 : List PhaseRow := [
   ⟨32, 12⟩, -- L_fn_32 (__StdIoTcpRelay::relay) in L_phase_12 (relay)
 ]
 
+def directEffects_0 : List LabelRow := [
+  ⟨0, [0]⟩, -- L_fn_0 (Control::birth) performs or declares alloc
+  ⟨1, [0]⟩, -- L_fn_1 (Gauge::birth) performs or declares alloc
+  ⟨2, [0]⟩, -- L_fn_2 (Hello::handle) performs or declares alloc
+  ⟨6, [0]⟩, -- L_fn_6 (__StdHttpServer::birth) performs or declares alloc
+  ⟨8, [0]⟩, -- L_fn_8 (__StdHttpServer::hand_over) performs or declares alloc
+  ⟨11, [0]⟩, -- L_fn_11 (__StdIoTcpAcceptor::birth) performs or declares alloc
+  ⟨13, [4]⟩, -- L_fn_13 (__StdIoTcpAcceptor::release_socket) performs or declares syscall
+  ⟨20, [0]⟩, -- L_fn_20 (__StdIoTcpConnections::take) performs or declares alloc
+  ⟨23, [0]⟩, -- L_fn_23 (__StdIoTcpFlows::serve) performs or declares alloc
+  ⟨25, [0, 3, 4]⟩, -- L_fn_25 (__StdIoTcpListener::birth) performs or declares alloc, stdio, syscall
+  ⟨26, [3, 4]⟩, -- L_fn_26 (__StdIoTcpListener::dissolve) performs or declares stdio, syscall
+  ⟨27, [0]⟩, -- L_fn_27 (__StdIoTcpListener::hand_over) performs or declares alloc
+  ⟨32, [0, 2]⟩, -- L_fn_32 (__StdIoTcpRelay::relay) performs or declares alloc, publish
+  ⟨33, [3, 4]⟩, -- L_fn_33 (__default_on_connection) performs or declares stdio, syscall
+  ⟨34, [0]⟩, -- L_fn_34 (__handle_one_connection) performs or declares alloc
+  ⟨35, [0]⟩, -- L_fn_35 (__http_chunk_feed) performs or declares alloc
+  ⟨36, [0]⟩, -- L_fn_36 (__http_framing) performs or declares alloc
+  ⟨37, [0]⟩, -- L_fn_37 (__http_handle_one_conn) performs or declares alloc
+  ⟨38, [0]⟩, -- L_fn_38 (__http_strip_framing) performs or declares alloc
+  ⟨39, [0]⟩, -- L_fn_39 (__http_tls_alpn_refusal) performs or declares alloc
+  ⟨41, [0]⟩, -- L_fn_41 (__std_io_tls_checked_options) performs or declares alloc
+  ⟨46, [0]⟩, -- L_fn_46 (__std_io_tls_options_text) performs or declares alloc
+  ⟨47, [0]⟩, -- L_fn_47 (__std_io_tls_outcome) performs or declares alloc
+  ⟨51, [0]⟩, -- L_fn_51 (__std_io_tls_server_refusal) performs or declares alloc
+  ⟨52, [0]⟩, -- L_fn_52 (__std_io_tls_server_text) performs or declares alloc
+  ⟨54, [0]⟩, -- L_fn_54 (__tcp_listener_name) performs or declares alloc
+  ⟨55, [4]⟩, -- L_fn_55 (__tcp_rebind) performs or declares syscall
+  ⟨56, [0]⟩, -- L_fn_56 (__tcp_route) performs or declares alloc
+  ⟨57, [0]⟩, -- L_fn_57 (__tcp_serve_one) performs or declares alloc
+  ⟨58, [0]⟩, -- L_fn_58 (main) performs or declares alloc
+]
+
 def attribution_0 : List AttributionRow := [
   ⟨0, [0]⟩, -- L_fn_0 (Control::birth) performs alloc
   ⟨1, [0]⟩, -- L_fn_1 (Gauge::birth) performs alloc
@@ -256,7 +289,7 @@ def model : Model := {
   runs := runs_0,
   stdTypes := stdTypes_0,
   phaseOf := phaseOf_0,
-  labels := [],
+  directEffects := directEffects_0,
   attribution := attribution_0,
   userClassed := [],
   placements := placements_0,

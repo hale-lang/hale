@@ -454,7 +454,7 @@ def sliceOk (s m : Model) (v : Via) (avoid roots S : List Fn) : Bool :=
 /-- `forbid reaches` on a slice `sliceOk` vouches for holds on the whole. -/
 theorem holds_full_of_slice {s m : Model} {src dst : Group} {v : Via} {avoid : List Fn} {during : Option Phase}
     {S : List Fn}
-    (hg : s.groups = m.groups) (hp : s.phaseOf = m.phaseOf) (hl : s.labels = m.labels) (he : s.effects = m.effects)
+    (hg : s.groups = m.groups) (hp : s.phaseOf = m.phaseOf) (hl : s.directEffects = m.directEffects) (he : s.effects = m.effects)
     (hok : sliceOk s m v avoid (m.roots src during) S = true)
     (hs : Claim.holds s (.forbidReaches src dst v avoid during)) :
     Claim.holds m (.forbidReaches src dst v avoid during) := by
@@ -468,7 +468,7 @@ theorem holds_full_of_slice {s m : Model} {src dst : Group} {v : Via} {avoid : L
       rcases hk with hk | hk <;> simp [hk] at this <;> exact this
     groups := hg
     phaseOf := hp
-    labels := hl
+    directEffects := hl
     effects := he }
   refine holds_of_slice_forbidReaches slice (fun a ha => Or.inl ha) ?_ hs
   intro a b hk ⟨e, he, hsel, hsrc, hdst, hav⟩

@@ -63,6 +63,12 @@ def phaseOf_0 : List PhaseRow := [
   ⟨2, 0⟩, -- L_fn_2 (Ledger::on_order) in L_phase_0 (on_order)
 ]
 
+def directEffects_0 : List LabelRow := [
+  ⟨1, [0, 1]⟩, -- L_fn_1 (Intake::take) performs or declares alloc, publish
+  ⟨3, [0]⟩, -- L_fn_3 (main) performs or declares alloc
+  ⟨4, [2, 3]⟩, -- L_fn_4 (print_token) performs or declares stdio, syscall
+]
+
 def attribution_0 : List AttributionRow := [
   ⟨1, [0, 1]⟩, -- L_fn_1 (Intake::take) performs alloc, publish
   ⟨3, [0]⟩, -- L_fn_3 (main) performs alloc
@@ -105,7 +111,7 @@ def model : Model := {
   runs := [],
   stdTypes := [],
   phaseOf := phaseOf_0,
-  labels := [],
+  directEffects := directEffects_0,
   attribution := attribution_0,
   userClassed := [],
   placements := placements_0,

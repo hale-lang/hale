@@ -91,7 +91,11 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// from its slice to `full` through `sliceOk`) and `c_<ordinal>_runs`, its
 /// reading over the executions; the derivation's bus hops include an
 /// absorbed publish delivered to a subscription.
-pub(crate) const PACKAGE_SCHEMA: u32 = 12;
+/// Schema 13: `Model.directEffects` in place of `labels`, and `forbid
+/// reaches(…, effects(C))` read over it, its roots included. `labels` held
+/// author-declared classes only, so Lean accepted the claim for a program
+/// whose reached function printed.
+pub(crate) const PACKAGE_SCHEMA: u32 = 13;
 
 /// The budget inside which a `forbid reaches` theorem's reading over the
 /// executions is stated: the stated edges times the roots and closure the
@@ -562,8 +566,8 @@ struct Projection {
     /// the package's atom table: every effect-class spelling the model
     /// labels a function with or a function directly performs
     atoms: Vec<String>,
-    /// fn → expanded atoms it carries (the `labels` rows)
-    labels: Vec<(usize, Vec<usize>)>,
+    /// fn → atoms it performs or declares itself (`Function.direct_effects`)
+    direct_effects: Vec<(usize, Vec<usize>)>,
     /// fn → built-in classes it directly performs (`Function.attribution`)
     attribution: Vec<(usize, Vec<usize>)>,
     /// fns carrying an author-written user class
@@ -998,7 +1002,7 @@ impl Projection {
             }
         }
         for f in &e.functions {
-            for c in &f.attribution {
+            for c in f.attribution.iter().chain(&f.direct_effects) {
                 atom_names.insert(c.clone());
             }
             for c in &f.effect_lower_bound {
@@ -1029,6 +1033,20 @@ impl Projection {
             }
         }
         let labels: Vec<(usize, Vec<usize>)> = labels_by_fn.into_iter().map(|(f, s)| (f, s.into_iter().collect())).collect();
+        // What the judgment tests an `effects(…)` destination against
+        // (`judgment.rs`, `direct_of`), each spelling an atom as it is there.
+        let direct_effects: Vec<(usize, Vec<usize>)> = e
+            .functions
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !f.direct_effects.is_empty())
+            .map(|(i, f)| {
+                let mut ids: Vec<usize> = f.direct_effects.iter().filter_map(|c| atom_id(c)).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                (i, ids)
+            })
+            .collect();
         let attribution: Vec<(usize, Vec<usize>)> = e
             .functions
             .iter()
@@ -1611,7 +1629,7 @@ impl Projection {
             temporal: BTreeMap::new(),
             phase_of,
             atoms,
-            labels,
+            direct_effects,
             attribution,
             user_classed,
             placements,
@@ -1781,7 +1799,7 @@ impl Projection {
     }
     /// `HaleCore.Model.carriesAny`.
     fn carries_any(&self, f: usize, atoms: &[usize]) -> bool {
-        self.labels.iter().any(|(ff, ls)| *ff == f && ls.iter().any(|a| atoms.contains(a)))
+        self.direct_effects.iter().any(|(ff, own)| *ff == f && own.iter().any(|a| atoms.contains(a)))
     }
     /// `route_loss::group_routes`'s wire subjects for a group, each as the
     /// topic the projection states it under, or `None` for a subject no
@@ -2531,7 +2549,9 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
                         ));
                     }
                     let atoms: Vec<usize> = p.class_atoms.get(&c.name).cloned().unwrap_or_default();
-                    if let Some(hit) = closure.iter().find(|b| p.carries_any(**b, &atoms)) {
+                    // a root outside `avoiding` is tested too: a zero-length path
+                    let own = roots.iter().filter(|a| !avoid.contains(a));
+                    if let Some(hit) = own.chain(&closure).find(|b| p.carries_any(**b, &atoms)) {
                         return Err(format!(
                             "the projection reaches `{}`, which carries `{}`, from `{}`; the judgment did not",
                             p.fn_display[*hit], c.name, p.group_display[s]
@@ -3406,9 +3426,9 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
     tables.push(("phaseOf", "PhaseRow", p.phase_of.iter().map(|(f, ph)| {
         format!("⟨{}, {}⟩, -- L_fn_{} ({}) in L_phase_{} ({})", f, ph, f, p.fn_display[*f], ph, p.phase_display[*ph])
     }).collect()));
-    tables.push(("labels", "LabelRow", p.labels.iter().map(|(f, atoms)| {
+    tables.push(("directEffects", "LabelRow", p.direct_effects.iter().map(|(f, atoms)| {
         let names: Vec<&str> = atoms.iter().map(|a| p.atoms[*a].as_str()).collect();
-        format!("⟨{}, {}⟩, -- L_fn_{} ({}) carries {}", f, lean_list(atoms), f, p.fn_display[*f], names.join(", "))
+        format!("⟨{}, {}⟩, -- L_fn_{} ({}) performs or declares {}", f, lean_list(atoms), f, p.fn_display[*f], names.join(", "))
     }).collect()));
     tables.push(("attribution", "AttributionRow", p.attribution.iter().map(|(f, classes)| {
         let names: Vec<&str> = classes.iter().map(|a| p.atoms[*a].as_str()).collect();

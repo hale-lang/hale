@@ -15,7 +15,8 @@ about the program. -/
 inductive Cert where
   /-- `forbidReaches`, `forbidReachesEffects`: a set of functions
   containing every function one step from a root and closed under
-  steps, disjoint from the destination. `forbidBuilds`: a set containing
+  steps, disjoint from the destination (and, for an effect class, no root
+  outside `avoiding` carries an atom either). `forbidBuilds`: a set containing
   every root and closed under construction-walk steps, every member of
   which is clean. -/
   | closure (s : List Fn)
@@ -159,6 +160,7 @@ def check (c : Claim) (m : Model) (k : Cert) : Bool :=
   | .forbidReachesEffects s atoms v av during, .closure S =>
       closedFrom m v av (m.roots s during) S
       && S.all (fun b => !m.carriesAny b atoms)
+      && (m.roots s during).all (fun a => av.contains a || !m.carriesAny a atoms)
   | .onlyEdges s d grants, .none =>
       m.edges.all (fun e =>
         !((m.groupFns s).contains e.src && (m.groupFns d).contains e.dst)
@@ -414,11 +416,14 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
     cases k with
     | closure S =>
       simp only [check, Bool.and_eq_true, List.all_eq_true] at h
-      obtain ⟨hclosed, hcarry⟩ := h
-      intro a ha b hb hreach
-      have hbS : b ∈ S := closedFrom_sound hclosed a ha b hreach
-      have := hcarry b hbS
-      simp [hb] at this
+      obtain ⟨⟨hclosed, hcarry⟩, hown⟩ := h
+      refine ⟨fun a ha hav => ?_, fun a ha b hb hreach => ?_⟩
+      · have := hown a ha
+        rw [hav] at this
+        simpa using this
+      · have hbS : b ∈ S := closedFrom_sound hclosed a ha b hreach
+        have := hcarry b hbS
+        simp [hb] at this
     | _ => simp [check] at h
   | onlyEdges s d grants =>
     cases k with

@@ -114,9 +114,9 @@ structure PhaseRow where
   phase : Phase
 deriving DecidableEq, Repr
 
-/-- The expanded effect-class atoms a function carries (the model's
-`labels` rows at the function): what `effects(<class>)` in target
-position tests a vertex against. -/
+/-- A function and effect-class atoms of it: those it performs or declares
+itself (`directEffects`), or the known lower bound of everything it
+reaches (`effects`). -/
 structure LabelRow where
   fn : Fn
   atoms : List Atom
@@ -348,7 +348,10 @@ structure Model where
   /-- Each call site's callees. -/
   fcalls : List FCall := []
   phaseOf : List PhaseRow := []
-  labels : List LabelRow := []
+  /-- The atoms each function performs or declares itself, its callees'
+  left out (`Function.direct_effects`): what `effects(<class>)` in target
+  position tests a function against, as the judgment does. -/
+  directEffects : List LabelRow := []
   attribution : List AttributionRow := []
   /-- The functions that carry an author-written user effect class
   (`Function.carries_user_class`). -/
@@ -403,7 +406,7 @@ def roots (m : Model) (g : Group) (during : Option Phase) : List Fn :=
 /-- Whether a function carries one of the atoms (`effects(<class>)`,
 the class expanded to its atoms). -/
 def carriesAny (m : Model) (f : Fn) (atoms : List Atom) : Bool :=
-  m.labels.any (fun r => r.fn == f && r.atoms.any (fun a => atoms.contains a))
+  m.directEffects.any (fun r => r.fn == f && r.atoms.any (fun a => atoms.contains a))
 
 /-- The topics declared in a seed, in table order. -/
 def seedTopicsOf (m : Model) (s : Seed) : List Topic :=

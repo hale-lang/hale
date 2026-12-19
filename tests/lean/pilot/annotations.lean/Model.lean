@@ -60,8 +60,11 @@ def phaseOf_0 : List PhaseRow := [
   ⟨3, 2⟩, -- L_fn_3 (Worker::on_plan) in L_phase_2 (on_plan)
 ]
 
-def labels_0 : List LabelRow := [
-  ⟨4, [1]⟩, -- L_fn_4 (charge) carries money
+def directEffects_0 : List LabelRow := [
+  ⟨2, [0, 2]⟩, -- L_fn_2 (Planner::kick) performs or declares alloc, publish
+  ⟨3, [0, 2]⟩, -- L_fn_3 (Worker::on_plan) performs or declares alloc, publish
+  ⟨4, [1]⟩, -- L_fn_4 (charge) performs or declares money
+  ⟨5, [0]⟩, -- L_fn_5 (main) performs or declares alloc
 ]
 
 def attribution_0 : List AttributionRow := [
@@ -113,7 +116,7 @@ def model : Model := {
   runs := runs_0,
   stdTypes := [],
   phaseOf := phaseOf_0,
-  labels := labels_0,
+  directEffects := directEffects_0,
   attribution := attribution_0,
   userClassed := userClassed_0,
   placements := placements_0,

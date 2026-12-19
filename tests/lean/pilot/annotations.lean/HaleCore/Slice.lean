@@ -24,7 +24,7 @@ structure EdgeSlice (s m : Model) (keep : Fn → Prop) : Prop where
   kept : ∀ e ∈ m.edges, keep e.src → e ∈ s.edges
   groups : s.groups = m.groups
   phaseOf : s.phaseOf = m.phaseOf
-  labels : s.labels = m.labels
+  directEffects : s.directEffects = m.directEffects
   effects : s.effects = m.effects
 
 theorem EdgeSlice.groupFns {s m : Model} {keep} (h : EdgeSlice s m keep) (g : Group) :
@@ -37,7 +37,7 @@ theorem EdgeSlice.roots {s m : Model} {keep} (h : EdgeSlice s m keep) (g : Group
 
 theorem EdgeSlice.carriesAny {s m : Model} {keep} (h : EdgeSlice s m keep) (f : Fn) (atoms : List Atom) :
     s.carriesAny f atoms = m.carriesAny f atoms := by
-  simp [Model.carriesAny, h.labels]
+  simp [Model.carriesAny, h.directEffects]
 
 theorem EdgeSlice.effectsOf {s m : Model} {keep} (h : EdgeSlice s m keep) (f : Fn) :
     s.effectsOf f = m.effectsOf f := by
@@ -88,10 +88,12 @@ theorem holds_of_slice_forbidReachesEffects {s m : Model} {keep} (h : EdgeSlice 
     (closed : ∀ a b, keep a → Step m v avoid a b → keep b)
     (hs : Claim.holds s (.forbidReachesEffects src atoms v avoid during)) :
     Claim.holds m (.forbidReachesEffects src atoms v avoid during) := by
-  intro a ha b hb hr
-  have ha' : a ∈ s.roots src during := by rw [h.roots]; exact ha
-  have hb' : s.carriesAny b atoms = true := by rw [h.carriesAny]; exact hb
-  exact hs a ha' b hb' (h.reachPos closed (hroots a ha) hr)
+  refine ⟨fun a ha hav => ?_, fun a ha b hb hr => ?_⟩
+  · rw [← h.carriesAny]
+    exact hs.1 a (by rw [h.roots]; exact ha) hav
+  · have ha' : a ∈ s.roots src during := by rw [h.roots]; exact ha
+    have hb' : s.carriesAny b atoms = true := by rw [h.carriesAny]; exact hb
+    exact hs.2 a ha' b hb' (h.reachPos closed (hroots a ha) hr)
 
 /-- `only edges` on a slice that keeps every edge from the source group holds on the whole. -/
 theorem holds_of_slice_onlyEdges {s m : Model} {keep} (h : EdgeSlice s m keep)
