@@ -20470,6 +20470,12 @@ static void lotus_self_field_retire_diff(lotus_arena_t *a,
             if (olds->p[j] == p) { dup = 1; break; }
         if (dup) continue;
         if (!lotus_arena_contains_ptr(a, p)) continue;
+        /* A nested block replaced begins the size classes as a top-level
+         * field's does (lotus_str_assign_in_place): the copies the next
+         * store makes (lotus_str_clone_cell_owned) then take field blocks,
+         * where they kept the general freelist and lost their slack when
+         * the value's length varied (GH #2516). */
+        lotus_slot_reuse_begin(a);
         int c = -1;
         if (lotus_slot_state(a)) {
             lotus_retire_lock(a);

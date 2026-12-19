@@ -45,6 +45,11 @@ fn program(store: &str, read: &str, late: u32) -> String {
         r#"
         type Frame {{ data: Bytes = b""; subject: String = ""; }}
         type Row {{ k: Int = 0; data: Bytes = b""; }}
+        type Outer {{ frame: Frame = Frame {{ }}; n: Int = 0; }}
+        type Ev = enum {{ Idle, Text(String), Raw(Bytes) }};
+        fn raw_of(e: Ev) -> Bytes {{
+            return match e {{ Ev::Raw(b) -> b, Ev::Text(t) -> std::bytes::from_string(t), Ev::Idle -> b"" }};
+        }}
         @form(hashmap) locus M {{ capacity {{ pool cells of Row indexed_by k; }} }}
         @form(vec) locus V {{ capacity {{ heap items of Frame; }} }}
         fn size(i: Int) -> Int {{
@@ -56,6 +61,7 @@ fn program(store: &str, read: &str, late: u32) -> String {
             params {{
                 b: Bytes = b""; s: String = ""; f: Frame = Frame {{ }};
                 m: M = M {{ }}; v: V = V {{ }}; bad: Int = 0;
+                o: Outer = Outer {{ }}; e: Ev = Ev::Idle;
             }}
             fn begin() {{ self.v.push(Frame {{ }}); }}
             fn step(i: Int) {{
@@ -152,6 +158,29 @@ const CLEARED: (&str, &str) =
 const CLEARED_STRING: (&str, &str) =
     (r#"self.s = ""; self.s = text;"#, "std::bytes::from_string(self.s)");
 
+/// A value in a record nested inside the replaced one, and a payload enum's
+/// (GH #2516): the walk that retires a nested block begins the scheme too.
+const NESTED: (&str, &str) =
+    (r#"self.o = Outer { frame: Frame { data: v }, n: i };"#, "self.o.frame.data");
+const NESTED_STRING: (&str, &str) = (
+    r#"self.o = Outer { frame: Frame { subject: text }, n: i };"#,
+    "std::bytes::from_string(self.o.frame.subject)",
+);
+const PAYLOAD: (&str, &str) = ("self.e = Ev::Raw(v);", "raw_of(self.e)");
+const PAYLOAD_STRING: (&str, &str) = ("self.e = Ev::Text(text);", "raw_of(self.e)");
+
+#[test]
+fn a_nested_records_values_are_flat() {
+    assert_flat("nested", "H", NESTED.0, NESTED.1);
+    assert_flat("nested_string", "H", NESTED_STRING.0, NESTED_STRING.1);
+}
+
+#[test]
+fn a_payload_enums_values_are_flat() {
+    assert_flat("payload", "H", PAYLOAD.0, PAYLOAD.1);
+    assert_flat("payload_string", "H", PAYLOAD_STRING.0, PAYLOAD_STRING.1);
+}
+
 #[test]
 fn a_bytes_field_cleared_before_each_write_is_flat() {
     assert_flat("cleared", "H", CLEARED.0, CLEARED.1);
@@ -173,6 +202,10 @@ fn no_reclaimed_block_is_read_under_asan() {
         ("beside_a_string", BESIDE_A_STRING),
         ("cleared", CLEARED),
         ("cleared_string", CLEARED_STRING),
+        ("nested", NESTED),
+        ("nested_string", NESTED_STRING),
+        ("payload", PAYLOAD),
+        ("payload_string", PAYLOAD_STRING),
     ] {
         let bin = harness::unique_bin(&format!("hale_bytes_field_slack_asan_{name}"));
         harness::build_source_asan(&program(store, read, 4000), &bin);
