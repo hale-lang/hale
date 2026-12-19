@@ -1505,7 +1505,12 @@ pub struct ClientMember {
 /// One stream row of a hub, as a generated client subscribes to it.
 #[derive(Debug, Clone)]
 pub struct ClientStream {
+    /// The topic's name on the wire.
     pub topic: String,
+    /// What a client's declarations for the stream are named from: the
+    /// topic's name, or, where hubs of the program each have a stream of
+    /// that name, the hub's and the topic's (`feed.Ticks`: `FeedTicksEvent`).
+    pub name: String,
     pub payload: Option<FieldSchema>,
     pub requires: Vec<String>,
     /// The hub's exposure name.
@@ -1564,8 +1569,26 @@ pub fn client_model(rows: &SurfaceRows, schemas: &Schemas<'_>, surface: &str) ->
     let mut streams = Vec::new();
     for hub in hubs_by_name(rows) {
         for st in hub.streams.iter().filter(|st| st.direction == "out") {
+            let shared = rows
+                .hubs
+                .iter()
+                .filter(|h| h.streams.iter().any(|o| o.direction == "out" && o.topic == st.topic))
+                .count()
+                > 1;
             streams.push(ClientStream {
                 topic: st.topic.clone(),
+                name: if shared {
+                    let hub: String = hub
+                        .transport
+                        .name
+                        .iter()
+                        .flat_map(|n| n.chars())
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
+                    format!("{hub}.{}", st.topic)
+                } else {
+                    st.topic.clone()
+                },
                 payload: st.payload.as_ref().map(|p| book.type_ref(&p.te)),
                 requires: st.requires.iter().map(|(r, _)| r.clone()).collect(),
                 hub: hub.transport.name.clone().unwrap_or_default(),

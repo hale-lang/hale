@@ -101,8 +101,8 @@ fn member_fn(m: &ClientMember) -> Result<String, String> {
 }
 
 fn stream_decl(s: &ClientStream) -> Result<String, String> {
-    let event = hale_types::api_names::event(&s.topic);
-    let subscribe = hale_types::api_names::subscribe_fn(&s.topic);
+    let event = hale_types::api_names::event(&s.name);
+    let subscribe = hale_types::api_names::subscribe_fn(&s.name);
     let what = format!("stream {}", s.topic);
     let Some(p) = &s.payload else { return Err(format!("the {what} has no payload type, which a stream row always has")) };
     let payload = type_in(p, &format!("{what} payload"), true)?;
@@ -179,13 +179,9 @@ pub fn generate(model: &ClientModel) -> Result<String, String> {
         claim(hale_types::api_names::outcome(&m.name))?;
         out.push_str(&member_fn(m)?);
     }
-    let mut topics = BTreeSet::new();
     for s in &model.streams {
-        if !topics.insert(s.topic.clone()) {
-            return Err(format!("the topic `{}` is a stream of two hubs; a client names a stream by its topic", s.topic));
-        }
-        claim(hale_types::api_names::event(&s.topic))?;
-        claim(hale_types::api_names::subscribe_fn(&s.topic))?;
+        claim(hale_types::api_names::event(&s.name))?;
+        claim(hale_types::api_names::subscribe_fn(&s.name))?;
         out.push_str(&stream_decl(s)?);
     }
     Ok(out.trim_end().to_string() + "\n")
