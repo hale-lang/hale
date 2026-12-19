@@ -101,12 +101,19 @@ fn run_hosts_the_organism_with_plain_iris_and_holds_no_state() {
         .expect("spawn hale dna run");
     // iris comes up with the current artifact and the review view
     // The observer discovers EVERY LOTUS_OBS=1 process on the machine
-    // (a CI shard runs other observed tests beside this one), so wait
-    // for and assert on the organism's own process by name.
-    let organism_loci = |s: &str| -> Option<Vec<String>> {
+    // (a CI shard runs other observed tests beside this one), and every
+    // organism's is named `org`, so wait for and assert on this one's own
+    // process by the pid its host records: by name, the first could be a
+    // neighbour's that had ended, and the wait ran out on it (GH #2522).
+    let org_pid = || std::fs::read_to_string(app.join(".hale/dna/org.pid")).ok()?.trim().parse::<u64>().ok();
+    let processes = |s: &str| -> Option<Vec<serde_json::Value>> {
         let json = s.find("{\"ts\"")?;
         let v: serde_json::Value = serde_json::from_str(&s[json..]).ok()?;
-        let p = v["processes"].as_array()?.iter().find(|p| p["name"] == "org")?;
+        v["processes"].as_array().cloned()
+    };
+    let organism_loci = |s: &str| -> Option<Vec<String>> {
+        let (pid, all) = (org_pid()?, processes(s)?);
+        let p = all.iter().find(|p| p["pid"].as_u64() == Some(pid))?;
         Some(p["loci"].as_array()?.iter().map(|l| l["type"].as_str().unwrap_or("").to_string()).collect())
     };
     // the host's build when this toolchain's embedded DNA is new to the
@@ -119,7 +126,9 @@ fn run_hosts_the_organism_with_plain_iris_and_holds_no_state() {
     while Instant::now() < deadline {
         port = port.or_else(|| iris_port(&app));
         let s = port.map(|port| http(port, "GET /snapshot HTTP/1.0\r\nHost: x\r\n\r\n")).unwrap_or_default();
-        last = s.chars().take(600).collect();
+        if !s.is_empty() {
+            last = s.clone();
+        }
         // the diff reports loaded, the law verified, and the organism's
         // own locus tree replayed (a process attaches before its births
         // are replayed in birth order, so wait for the DNA's own locus, not
@@ -148,8 +157,25 @@ fn run_hosts_the_organism_with_plain_iris_and_holds_no_state() {
         }
     };
     if snap.is_empty() {
+        let pid = org_pid();
         finish(&mut host);
-        panic!("iris did not come up with law + review over the organism's process (iris port {port:?}; last snapshot: {last:?})");
+        // each process iris saw, so a failure says what became of this one's
+        let seen: Vec<String> = processes(&last)
+            .unwrap_or_default()
+            .iter()
+            .map(|p| {
+                let types: std::collections::BTreeSet<&str> =
+                    p["loci"].as_array().into_iter().flatten().filter_map(|l| l["type"].as_str()).collect();
+                format!("{} pid {} {}, {} overruns, {} locus types {:?}", p["name"], p["pid"], p["state"], p["overruns"], types.len(), types)
+            })
+            .collect();
+        let head: String = last.chars().take(600).collect();
+        panic!(
+            "iris did not come up with law + review over the organism's process, pid {pid:?} (iris port {port:?}; law loaded: {}, \
+             digest verified: {}; processes seen: {seen:#?}; last snapshot: {head:?})",
+            last.contains("\"state\":\"loaded\""),
+            last.contains("\"digest\":\"verified\""),
+        );
     }
     assert!(app.join(".hale/dna/current.topology").is_file(), "a fresh artifact of what runs");
     // The baseline is the application as `init` found it, and init changes
