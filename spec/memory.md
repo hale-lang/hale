@@ -1952,7 +1952,10 @@ reclaim on a real-world long-running workload:
      the payload; every field block is 8-aligned, so the two kinds
      share the class lists. Until then they kept the general freelist,
      and a Bytes field whose payloads varied in length grew without
-     bound (about 500 B per replace at 560 to 2,800 bytes). A value in
+     bound (about 500 B per replace at 560 to 2,800 bytes). Replacing a
+     field's block begins the scheme even when the new value needs none
+     (`self.f = ""`), so a field cleared before each write is held flat
+     too, of either kind. A value in
      a record nested inside the replaced one takes none of this until
      the arena has replaced a field some other way, and keeps the
      general freelist. A form cell's Strings and Bytes join the scheme at the

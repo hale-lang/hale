@@ -20671,7 +20671,11 @@ char *lotus_str_assign_in_place(lotus_arena_t *a, char *old,
      * slack once the general freelist handed it to a shorter value,
      * so a field whose length varied kept growing. A field block is
      * retired at its size class's capacity instead, and the next
-     * value of that class reuses it (lotus_slot_alloc). */
+     * value of that class reuses it (lotus_slot_alloc). The field is
+     * replaced here even when the new value needs no block: a field
+     * cleared before each write stores every value over a literal, and
+     * would otherwise never begin the scheme (#2517 review). */
+    if (lotus_ptr_in_arena(a, old)) lotus_slot_reuse_begin(a);
     lotus_slot_retire(a, old);
     if (lotus_str_is_static_literal(new_s)) {
         return (char *)new_s;         /* a literal needs no block */
@@ -21880,7 +21884,10 @@ void *lotus_bytes_assign_in_place(lotus_arena_t *a, void *old,
      * retired each block under its shrunk size and allocated afresh
      * every cycle (see lotus_str_assign_in_place). A field block
      * retires at its size class's capacity, any other at the size its
-     * prefix gives, which never shrinking keeps exact. */
+     * prefix gives, which never shrinking keeps exact. The scheme
+     * begins here even when the new value needs no block, as for a
+     * String (lotus_str_assign_in_place). */
+    if (lotus_ptr_in_arena(a, old)) lotus_slot_reuse_begin(a);
     lotus_arena_retire_bytes(a, old);
     if (lotus_str_is_static_literal((const char *)new_b)) {
         return (void *)new_b;         /* a literal needs no block */

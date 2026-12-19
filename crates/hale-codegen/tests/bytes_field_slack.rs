@@ -145,6 +145,23 @@ fn a_bytes_field_beside_a_string_field_is_flat() {
     assert_flat("beside_a_string", "H", BESIDE_A_STRING.0, BESIDE_A_STRING.1);
 }
 
+/// A field cleared before each write (#2517 review): every value is stored
+/// over a literal, so the store that begins the scheme is the clear's.
+const CLEARED: (&str, &str) =
+    (r#"self.b = b""; let w = std::bytes::from_string(text); self.b = w;"#, "self.b");
+const CLEARED_STRING: (&str, &str) =
+    (r#"self.s = ""; self.s = text;"#, "std::bytes::from_string(self.s)");
+
+#[test]
+fn a_bytes_field_cleared_before_each_write_is_flat() {
+    assert_flat("cleared", "H", CLEARED.0, CLEARED.1);
+}
+
+#[test]
+fn a_string_field_cleared_before_each_write_is_flat() {
+    assert_flat("cleared_string", "H", CLEARED_STRING.0, CLEARED_STRING.1);
+}
+
 #[test]
 fn no_reclaimed_block_is_read_under_asan() {
     for (name, (store, read)) in [
@@ -154,6 +171,8 @@ fn no_reclaimed_block_is_read_under_asan() {
         ("cell", CELL),
         ("element", ELEMENT),
         ("beside_a_string", BESIDE_A_STRING),
+        ("cleared", CLEARED),
+        ("cleared_string", CLEARED_STRING),
     ] {
         let bin = harness::unique_bin(&format!("hale_bytes_field_slack_asan_{name}"));
         harness::build_source_asan(&program(store, read, 4000), &bin);
