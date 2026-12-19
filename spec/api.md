@@ -3428,8 +3428,8 @@ rpc `Orders__place` and one-field wrappers `Orders__placeRequest`,
 for each topic, a client's `FillsEvent`, `FillsSubscription` and
 `subscribeFills` (where two hubs each have a stream of that name, the hub's
 `as:` goes first, `DeskFillsEvent`, with `Hub` before one that starts with
-no letter and a count after two that spell one name, and the wire's topic
-stays `Fills`); and for each surface, the `.proto`'s service. What the
+no letter; a name another declaration of the client has takes a count after
+it, `Fills2Event`; and the wire's topic stays `Fills`); and for each surface, the `.proto`'s service. What the
 forms generate after a schema is reserved by the schema's final name, since
 it is spelled from it: the spelling of a qualified name (`lib_Item`), the
 TypeScript and JavaScript clients' codecs (`encode_lib_Item`,

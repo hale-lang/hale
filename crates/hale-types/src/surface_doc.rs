@@ -1519,32 +1519,48 @@ pub struct ClientStream {
     pub hub_digest: String,
 }
 
-/// Names each stream's declarations ([`ClientStream::name`]). A topic's name
-/// that one hub streams is the stream's. One that several do takes the hub's
-/// name first, as an identifier (`24h` is `Hub24h`), and a count after it when
-/// that spells another stream's declarations, or a type the program declares
-/// (`types`): `far-off` and `far_off` are `FarOffTicks` and `FarOffTicks2`.
-/// The streams come in the order of their hubs' names, so the names are the
-/// same on every run.
-fn name_streams(streams: &mut [ClientStream], types: &BTreeSet<String>) {
-    use crate::api_names::{camel, event, subscription};
+/// Names each stream's declarations ([`ClientStream::name`]), so that every
+/// one is an identifier no other declaration of the client has. A topic's
+/// name that one hub streams is the stream's; one that several do takes the
+/// hub's name first, as an identifier (`24h` is `Hub24h`). A name whose
+/// declarations (`FillsEvent`, `FillsSubscription`, `subscribeFills`) another
+/// has, a type of the program (`types`), an rpc (`members`) or a stream, takes
+/// a count after it: `far-off` and `far_off` are `FarOffTicks` and
+/// `FarOffTicks2`. Bare names are given first, so a topic `LibTicks` keeps its
+/// own beside a qualified `lib.Ticks`; within each half the streams come in
+/// the order of their hubs' names, so the names are the same on every run.
+fn name_streams(streams: &mut [ClientStream], types: &BTreeSet<String>, members: &[&str]) {
+    use crate::api_names::{camel, event, lower_camel, outcome, subscribe_fn, subscription};
     let mut hubs_of: BTreeMap<String, usize> = BTreeMap::new();
     for s in streams.iter() {
         *hubs_of.entry(s.topic.clone()).or_default() += 1;
     }
-    let shared = |s: &ClientStream| hubs_of[&s.topic] > 1;
-    let mut taken: BTreeSet<String> = streams.iter().filter(|s| !shared(s)).map(|s| camel(&s.name)).collect();
-    for s in streams.iter_mut().filter(|s| shared(s)) {
-        let hub: String = s.hub.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-        let hub = if camel(&hub).starts_with(|c: char| c.is_ascii_alphabetic()) { hub } else { format!("Hub{hub}") };
-        let base = format!("{hub}.{}", s.topic);
+    let mut taken = types.clone();
+    for m in members {
+        taken.insert(outcome(m));
+        // a TypeScript or JavaScript client's member fn (`ordersPlace`)
+        taken.insert(lower_camel(m));
+    }
+    let bare = |s: &ClientStream| hubs_of[&s.topic] == 1 && !s.topic.contains('.');
+    let mut order: Vec<usize> = (0..streams.len()).collect();
+    order.sort_by_key(|i| !bare(&streams[*i]));
+    for i in order {
+        let s = &mut streams[i];
+        let base = if hubs_of[&s.topic] == 1 {
+            s.topic.clone()
+        } else {
+            let hub: String = s.hub.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+            let hub = if camel(&hub).starts_with(|c: char| c.is_ascii_alphabetic()) { hub } else { format!("Hub{hub}") };
+            format!("{hub}.{}", s.topic)
+        };
+        let declared = |name: &str| [event(name), subscription(name), subscribe_fn(name)];
         let mut name = base.clone();
         let mut n = 1;
-        while taken.contains(&camel(&name)) || types.contains(&event(&name)) || types.contains(&subscription(&name)) {
+        while declared(&name).iter().any(|d| taken.contains(d)) {
             n += 1;
             name = format!("{base}_{n}");
         }
-        taken.insert(camel(&name));
+        taken.extend(declared(&name));
         s.name = name;
     }
 }
@@ -1609,7 +1625,8 @@ pub fn client_model(rows: &SurfaceRows, schemas: &Schemas<'_>, surface: &str) ->
             });
         }
     }
-    name_streams(&mut streams, &schemas.declared_idents());
+    let members: Vec<&str> = out.iter().map(|m| m.name.as_str()).collect();
+    name_streams(&mut streams, &schemas.declared_idents(), &members);
     // the docs of the records collected and of every enum reached through them
     let mut docs = BTreeMap::new();
     let mut note = |name: &str| {
@@ -1701,6 +1718,10 @@ mod stream_name_tests {
     use super::*;
 
     fn named(rows: &[(&str, &str)], types: &[&str]) -> Vec<String> {
+        beside(rows, types, &[])
+    }
+
+    fn beside(rows: &[(&str, &str)], types: &[&str], members: &[&str]) -> Vec<String> {
         let mut streams: Vec<ClientStream> = rows
             .iter()
             .map(|(hub, topic)| ClientStream {
@@ -1712,7 +1733,7 @@ mod stream_name_tests {
                 hub_digest: String::new(),
             })
             .collect();
-        name_streams(&mut streams, &types.iter().map(|t| t.to_string()).collect());
+        name_streams(&mut streams, &types.iter().map(|t| t.to_string()).collect(), members);
         streams.iter().map(|s| crate::api_names::event(&s.name)).collect()
     }
 
@@ -1730,5 +1751,17 @@ mod stream_name_tests {
             named(&[("far", "Ticks"), ("near", "FarTicks"), ("near", "Ticks")], &["NearTicksEvent"]),
             ["FarTicks2Event", "FarTicksEvent", "NearTicks2Event"]
         );
+        // a qualified topic beside a bare one that spells it, whichever comes first
+        assert_eq!(
+            named(&[("near", "lib.Ticks"), ("near", "LibTicks"), ("near", "Ticks")], &[]),
+            ["LibTicks2Event", "LibTicksEvent", "TicksEvent"]
+        );
+        // an rpc whose TypeScript fn is `subscribeFarTicks`
+        assert_eq!(
+            beside(&[("far", "Ticks"), ("near", "Ticks")], &[], &["Subscribe::far_ticks"]),
+            ["FarTicks2Event", "NearTicksEvent"]
+        );
+        // a bare topic too
+        assert_eq!(beside(&[("near", "Fills")], &[], &["Subscribe::fills"]), ["Fills2Event"]);
     }
 }

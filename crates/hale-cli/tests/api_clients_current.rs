@@ -160,8 +160,8 @@ fn two_hubs_streams_of_one_name_are_two_subscriptions() {
 type Tick { near: Int; }
 topic Ticks { payload: Tick; }
 topic Alone { payload: Tick; }
-locus Echo { fn say(t: Tick) -> Tick { return t; } }
-api Public { rpc Echo::say; }
+locus Subscribe { fn far_off_ticks(t: Tick) -> Tick { return t; } }
+api Public { rpc Subscribe::far_off_ticks; }
 locus Tokens {
     fn principal(token: String) -> std::api::Principal { return std::api::Principal { mode: "bearer", name: token }; }
     fn refused() -> String { return "no"; }
@@ -190,9 +190,9 @@ fn main() { Desk { }; }
     .unwrap();
     let app = dir.join("app");
     for (lang, declared, wire) in [
-        ("ts", ["function subscribeHub24hTicks(", "function subscribeFarOffTicks(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
-        ("js", ["function subscribeHub24hTicks(", "function subscribeFarOffTicks(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
-        ("hale", ["Hub24hTicksSubscription", "FarOffTicksSubscription", "AloneSubscription"], r#"\"topic\":\"Ticks\""#),
+        ("ts", ["function subscribeHub24hTicks(", "function subscribeFarOffTicks2(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
+        ("js", ["function subscribeHub24hTicks(", "function subscribeFarOffTicks2(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
+        ("hale", ["Hub24hTicksSubscription", "FarOffTicks2Subscription", "AloneSubscription"], r#"\"topic\":\"Ticks\""#),
     ] {
         let made = hale(&["api", "client", "--surface", "Public", "--lang", lang, app.to_str().unwrap()]);
         let text = String::from_utf8_lossy(&made.stdout).to_string();
