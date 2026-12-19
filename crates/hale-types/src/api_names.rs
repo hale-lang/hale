@@ -44,7 +44,7 @@ pub const TS_CLIENT_NAMES: &[&str] = &[
 /// `Orders::place` as `OrdersPlace`, `lib::Fills` as `LibFills`.
 pub fn camel(member: &str) -> String {
     member
-        .split(|c: char| c == ':' || c == '_')
+        .split(|c: char| c == ':' || c == '_' || c == '.')
         .filter(|p| !p.is_empty())
         .map(|p| {
             let mut cs = p.chars();
@@ -220,7 +220,10 @@ pub fn reserved_for(slices: &[&[TopDecl]]) -> BTreeSet<String> {
                 TopDecl::Topic(t) => {
                     topic_names(&t.name.name, out);
                     if let Some(d) = &t.display {
+                        // a hub names an imported topic as declared, or by
+                        // this path (`surfaces::hub_topic_names`)
                         topic_names(d, out);
+                        topic_names(d.rsplit("::").next().unwrap_or(d), out);
                     }
                 }
                 _ => {}

@@ -2179,7 +2179,16 @@ publishes is refused), codec, `bound`, `on_full`, whether it replays, and
 role another seed declares, both through the import alias
 (`lib::Ticks: self.hub requires: [lib::reader], …`): the topic is the
 library's topic and the role the library's role (`spec/types.md` §
-Roles). A row states `bound:` and `on_full:`; `refuse` is not a
+Roles). **A topic's name in a hub's contract** (its frames, its
+descriptions, the stream digest and the clients) is the name the topic is
+declared with, an imported topic's included (`Ticks`). Only when two rows
+of the hub bind topics declared with one name is the imported one
+qualified, by the path its importer writes with `.` for `::`
+(`lib.Ticks`), and by a count after it when one path names two
+(`lib.Ticks.2`), as a schema's name is (**The determinism rule**, below); the program's
+own topic keeps the bare name. (Until v0.52.0 an imported topic was named
+by the cross-seed merged name, which embeds where the library lives:
+downstream handoff.) A row states `bound:` and `on_full:`; `refuse` is not a
 policy of a stream, since a subscriber that cannot keep up loses events,
 never the subscription. A hub has at most sixteen stream rows.
 
@@ -3219,7 +3228,10 @@ is the placement table's. Of a hub: the param a stream row binds
 (`self.hub`), its literal's kind, `bind:`, `codec:` (`json` when none),
 sources and `as:`; of each stream row, its topic and wire subject, its
 direction (`out` when the program publishes the topic), the payload,
-`bound:`, `on_full:` and `requires:`, and no replay.
+`bound:`, `on_full:` and `requires:`, and no replay. A source written in
+place (`principals: Tokens { … }`) is `literal`, with the type it builds.
+A topic that declares no `subject:` shows its declared name as its wire
+subject.
 
 Both are versioned (`"description": 1`, `"inventory": 1`); their format
 is `spec/api-description.schema.json`. A document is served as compact

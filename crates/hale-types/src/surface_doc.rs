@@ -587,6 +587,17 @@ fn listener(transport: &str, address: Option<&str>) -> J {
     o(vec![("transport", s(transport)), ("address", s(address.unwrap_or("")))])
 }
 
+/// A locus type as the inventory names it: the name it is declared with, an
+/// imported one's included, never the cross-seed merged name nor the path its
+/// importer writes (`lib::Tokens`); a standard-library one keeps its path.
+fn locus_type(ty: &str) -> J {
+    match crate::mangle::declared_name(ty) {
+        Some(declared) => s(&declared),
+        None if ty.starts_with("std::") => s(ty),
+        None => s(ty.rsplit("::").next().unwrap_or(ty)),
+    }
+}
+
 /// A source as the inventory names it; the Unix transport's principal is
 /// its peer's kernel credentials.
 fn source(src: Option<&Source>, kernel: bool) -> J {
@@ -594,7 +605,7 @@ fn source(src: Option<&Source>, kernel: bool) -> J {
         Some(src) => {
             let mut pairs = vec![("source", s(&src.source))];
             if let Some(t) = &src.ty {
-                pairs.push(("type", s(t)));
+                pairs.push(("type", locus_type(t)));
             }
             o(pairs)
         }
@@ -664,7 +675,7 @@ fn serve_exposure(rows: &SurfaceRows, serve: &Serve) -> J {
                     .iter()
                     .map(|r| {
                         o(vec![
-                            ("type", s(&r.ty)),
+                            ("type", locus_type(&r.ty)),
                             ("instance", s(&r.instance)),
                             ("binding", s(if r.explicit { "explicit" } else { "inferred" })),
                             ("pool", s(r.pool.as_deref().unwrap_or("?"))),

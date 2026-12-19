@@ -86,6 +86,8 @@ pub struct DescribedStream {
 struct StreamPlan {
     /// The topic, as the binding writes it.
     topic: Ident,
+    /// The topic's name in the hub's contract (`surfaces::hub_topic_names`).
+    wire: String,
     requires: Vec<String>,
     bound: u64,
     on_full: String,
@@ -240,6 +242,8 @@ pub fn expand(programs: &mut [&mut Program]) -> Vec<HubExpansion> {
         let mut loci: BTreeMap<&str, &LocusDecl> = BTreeMap::new();
         let mut topics: BTreeMap<&str, &TypeExpr> = BTreeMap::new();
         let mut subjects: BTreeMap<&str, Option<&String>> = BTreeMap::new();
+        // the path the program writes for an imported topic (`lib::Ticks`)
+        let mut displays: BTreeMap<&str, &str> = BTreeMap::new();
         let schemas = crate::surfaces::Schemas::of(&ro);
         let mut publishes: BTreeSet<String> = BTreeSet::new();
         for p in &ro {
@@ -264,6 +268,9 @@ pub fn expand(programs: &mut [&mut Program]) -> Vec<HubExpansion> {
                     TopDecl::Topic(t) => {
                         topics.insert(t.name.name.as_str(), &t.payload);
                         subjects.insert(t.name.name.as_str(), t.subject.as_ref());
+                        if let Some(d) = &t.display {
+                            displays.insert(t.name.name.as_str(), d.as_str());
+                        }
                     }
                     _ => {}
                 }
@@ -352,6 +359,7 @@ pub fn expand(programs: &mut [&mut Program]) -> Vec<HubExpansion> {
                             }
                             streams.push(StreamPlan {
                                 topic: hb.topic.clone(),
+                                wire: String::new(),
                                 requires: hb.requires.iter().map(|i| i.name.clone()).collect(),
                                 bound,
                                 on_full,
@@ -367,6 +375,15 @@ pub fn expand(programs: &mut [&mut Program]) -> Vec<HubExpansion> {
                     if !ok || streams.len() > 16 {
                         continue;
                     }
+                    let wires = crate::surfaces::hub_topic_names(
+                        &streams
+                            .iter()
+                            .map(|s| (s.topic.name.as_str(), displays.get(s.topic.name.as_str()).copied()))
+                            .collect::<Vec<_>>(),
+                    );
+                    for s in &mut streams {
+                        s.wire = wires[&s.topic.name].clone();
+                    }
                     for s in &streams {
                         crate::rpc_expand::struct_closure(&shapes, &s.payload, &mut names, &mut builtins);
                     }
@@ -380,10 +397,7 @@ pub fn expand(programs: &mut [&mut Program]) -> Vec<HubExpansion> {
                             shape,
                         }
                     };
-                    let source = |e: Option<&Expr>| {
-                        let f = crate::surfaces::self_field(e?)?;
-                        Some(crate::surfaces::Source { source: format!("self.{f}"), ty: params.get(f).cloned() })
-                    };
+                    let source = |e: Option<&Expr>| crate::surfaces::source_of(e?, &params);
                     let doc_hub = crate::surfaces::Hub {
                         instance: format!("self.{field}"),
                         transport: crate::surfaces::Transport {
@@ -400,11 +414,11 @@ pub fn expand(programs: &mut [&mut Program]) -> Vec<HubExpansion> {
                         streams: streams
                             .iter()
                             .map(|st| crate::surfaces::Stream {
-                                topic: st.topic.name.clone(),
+                                topic: st.wire.clone(),
                                 subject: subjects
                                     .get(st.topic.name.as_str())
                                     .and_then(|s| s.cloned())
-                                    .unwrap_or_else(|| st.topic.name.clone()),
+                                    .unwrap_or_else(|| crate::surfaces::shown_subject(&st.topic.name)),
                                 direction: "out",
                                 payload: Some(row_ty(&st.payload)),
                                 codec: "json".to_string(),
@@ -686,7 +700,7 @@ fn rows_src(plan: &HubPlan, confer: &BTreeMap<String, Vec<String>>) -> String {
     s.push_str(&format!("    fn count() -> Int {{ return {}; }}\n", plan.streams.len()));
     s.push_str("    fn topic(i: Int) -> String {\n");
     for (i, st) in plan.streams.iter().enumerate() {
-        s.push_str(&format!("        if i == {i} {{ return {}; }}\n", q(&st.topic.name)));
+        s.push_str(&format!("        if i == {i} {{ return {}; }}\n", q(&st.wire)));
     }
     s.push_str("        return \"\";\n    }\n    fn requires(i: Int) -> String {\n");
     for (i, st) in plan.streams.iter().enumerate() {
@@ -704,7 +718,7 @@ fn rows_src(plan: &HubPlan, confer: &BTreeMap<String, Vec<String>>) -> String {
     }
     s.push_str("        return \"\";\n    }\n    fn find(topic: String) -> Int {\n");
     for (i, st) in plan.streams.iter().enumerate() {
-        s.push_str(&format!("        if topic == {} {{ return {i}; }}\n", q(&st.topic.name)));
+        s.push_str(&format!("        if topic == {} {{ return {i}; }}\n", q(&st.wire)));
     }
     s.push_str("        return -1;\n    }\n    fn grants(role: String) -> String {\n");
     for (role, who) in confer {

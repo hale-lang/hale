@@ -148,7 +148,7 @@
       }
     },
     "source": {
-      "$comment": "A bearer or role source as the program names it: the param it is (self.bearer) and its locus type; \"kernel\" for the Unix transport's peer credentials, which has no type.",
+      "$comment": "A bearer or role source as the program names it: the param it is (self.bearer) and its locus type; \"literal\" and the locus it builds, for one written in place; \"kernel\" for the Unix transport's peer credentials, which has no type.",
       "type": "object",
       "additionalProperties": false,
       "required": ["source"],
