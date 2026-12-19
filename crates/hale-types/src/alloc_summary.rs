@@ -2186,7 +2186,9 @@ impl AllocSummary {
                             SiteVerdict::PerOuterIterationReclaim
                         }
                         SiteVerdict::AccumulatesUnbounded => SiteVerdict::PerActivationReclaim,
-                        SiteVerdict::OncePerInvocation
+                        // a constant trip count bounds a call's share, not
+                        // the calls' (#2515 review: four pushes a call, 4 × n)
+                        SiteVerdict::OncePerInvocation | SiteVerdict::AccumulatesBoundedLoop
                             if unbounded.contains(owner) && site.escape.persists_across_calls() =>
                         {
                             SiteVerdict::PerActivationReclaim
@@ -11958,6 +11960,34 @@ pub(crate) mod tests {
         assert!(drops.contains("per-iteration-reclaim") && !drops.contains("per-activation-reclaim"), "{drops}");
         // bounded either way: no leak site in the eager locus
         assert!(s.leak_sites().iter().all(|l| l.owner.locus.as_deref() != Some("L")));
+    }
+
+    /// #2515 review: a constant loop in a method an eager instance calls
+    /// from a runtime-bound loop keeps its stores in the instance across the
+    /// calls: per activation, not accumulates×const (four a call, 4 × n);
+    /// called once, the constant bound holds.
+    #[test]
+    fn an_eager_locus_method_called_repeatedly_keeps_its_constant_loops_stores() {
+        let prog = |run: &str| {
+            format!(
+                "@form(vec) locus IntVec {{ capacity {{ heap items of Int; }} }}\n\
+                 locus W {{\n    params {{ n: Int = 3; buf: IntVec = IntVec {{ }}; }}\n\
+                 fn add_four() {{ let mut i = 0; while i < 4 {{ self.buf.push(i); i = i + 1; }} }}\n\
+                 run() {{ {run} }}\n}}\nfn main() {{ W {{ }}; }}\n"
+            )
+        };
+        let block = |text: &str| -> String {
+            let at = text.find("fn W::add_four").unwrap_or_else(|| panic!("no W::add_four in\n{text}"));
+            let rest = &text[at..];
+            rest[..rest[1..].find("\nfn ").map(|i| i + 1).unwrap_or(rest.len())].to_string()
+        };
+        let repeated = summarize(&prog("let mut j = 0; while j < self.n { self.add_four(); j = j + 1; }"));
+        let b = block(&repeated.render());
+        assert!(b.contains("per-activation-reclaim") && !b.contains("accumulates×const"), "{b}");
+        assert!(repeated.leak_sites().iter().all(|l| l.owner.fn_name != "add_four"));
+        let once = summarize(&prog("self.add_four();"));
+        let b = block(&once.render());
+        assert!(b.contains("accumulates×const") && !b.contains("per-activation-reclaim"), "{b}");
     }
 
     /// The `run()` loop handing a writer a record `self` holds grows the
