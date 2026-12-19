@@ -585,6 +585,8 @@ fn reached_oidc() {
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #3",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #4",
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #4",
+            "- alloc vec-insert       escaping=self-store  per-activation-reclaim reclaim@locus-dissolve #1",
+            "+ alloc vec-insert       escaping=self-store  once-per-invocation    reclaim@locus-dissolve #1",
             "- alloc struct std::http::Response escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #6",
             "+ alloc struct std::http::Response escaping=return      once-per-invocation    reclaim@locus-dissolve #6",
             "- alloc string-concat    escaping=return      per-iteration-reclaim  reclaim@locus-dissolve #6",

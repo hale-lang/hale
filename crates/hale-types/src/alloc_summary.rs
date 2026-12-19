@@ -2169,7 +2169,30 @@ impl AllocSummary {
                         Escape::Local | Escape::StoredToSelf | Escape::HeldStore
                     )
                 {
-                    return SiteVerdict::PerIterationReclaim;
+                    // Bounded by the instance's statement-scoped life. GH
+                    // #2508: the label says by what, as GAP B's does
+                    // (#2507): a site in no loop is once per invocation, one
+                    // the iteration rule reclaims per iteration, a constant
+                    // trip count's accumulates×const; one that would
+                    // accumulate goes when the instance dissolves (per
+                    // activation), or each iteration of an enclosing loop
+                    // that reclaims. The verdict stays bounded either way.
+                    // A value that outlives its call (a store into the
+                    // instance) in a fn invoked unboundedly piles up across
+                    // the calls until the instance goes, so it reads per
+                    // activation too; a local dies with each call.
+                    return match intra {
+                        SiteVerdict::AccumulatesUnbounded if site.enclosing_reclaimed => {
+                            SiteVerdict::PerOuterIterationReclaim
+                        }
+                        SiteVerdict::AccumulatesUnbounded => SiteVerdict::PerActivationReclaim,
+                        SiteVerdict::OncePerInvocation
+                            if unbounded.contains(owner) && site.escape.persists_across_calls() =>
+                        {
+                            SiteVerdict::PerActivationReclaim
+                        }
+                        other => other,
+                    };
                 }
             }
         }
@@ -11895,6 +11918,46 @@ pub(crate) mod tests {
             leaks.iter().any(|l| l == "run"),
             "run()'s refused, runtime-bound inner loop stays a leak site: {leaks:?}"
         );
+    }
+
+    /// GH #2508: an eager-only locus (built only as a bare statement, it
+    /// dissolves there) bounds its frames' sites by that statement; the
+    /// label says how: a loop the iteration rule refuses holds its values
+    /// until the instance goes (per activation), one it admits frees them
+    /// per iteration. The label used to say per-iteration for both.
+    #[test]
+    fn an_eager_locus_says_what_bounds_its_sites() {
+        let src = r#"
+            locus L {
+                params { n: Int = 3; }
+                fn keeps() {
+                    let mut last = "";
+                    let mut i = 0;
+                    while i < self.n { let c = "x" + to_string(i); last = c; i = i + 1; }
+                    println(last);
+                }
+                fn drops() {
+                    let mut i = 0;
+                    while i < self.n { let c = "x" + to_string(i); println(c); i = i + 1; }
+                }
+                run() { self.keeps(); self.drops(); }
+            }
+            fn main() { L { }; }
+        "#;
+        let s = summarize(src);
+        let text = s.render();
+        let block = |name: &str| -> String {
+            let head = format!("fn L::{name}");
+            let at = text.find(&head).unwrap_or_else(|| panic!("no {head} in\n{text}"));
+            let rest = &text[at + head.len()..];
+            rest[..rest.find("\nfn ").unwrap_or(rest.len())].to_string()
+        };
+        let keeps = block("keeps");
+        let drops = block("drops");
+        assert!(keeps.contains("per-activation-reclaim") && !keeps.contains("per-iteration-reclaim"), "{keeps}");
+        assert!(drops.contains("per-iteration-reclaim") && !drops.contains("per-activation-reclaim"), "{drops}");
+        // bounded either way: no leak site in the eager locus
+        assert!(s.leak_sites().iter().all(|l| l.owner.locus.as_deref() != Some("L")));
     }
 
     /// The `run()` loop handing a writer a record `self` holds grows the
