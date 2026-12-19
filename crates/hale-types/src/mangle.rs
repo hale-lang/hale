@@ -131,8 +131,15 @@ pub fn build_seed_renames(
             // a `:`), so a fn, type or locus of the same name keeps its
             // own row and an importer's `lib::reader` in a role position
             // still reaches the role (`ROLE_KEY`, `rewrite_role_ident`).
+            // The value carries the prefix too: every reader that asks
+            // which declarations an import brought, or how one is spelled,
+            // looks a merged name up among the values, and a bare `admin`
+            // there was the program's own fn, locus or topic of that name.
+            // `program` left that fn out, so a claim over the program was
+            // certified without it.
             if let TopDecl::Role(r) = item {
-                out.insert(format!("{ROLE_KEY}{}", r.name.name), r.name.name.clone());
+                let row = format!("{ROLE_KEY}{}", r.name.name);
+                out.insert(row.clone(), row);
                 continue;
             }
             if let TopDecl::Api(a) = item {
@@ -680,11 +687,8 @@ impl<'a> QualifiedRenameApplier<'a> {
             return;
         }
         let key = format!("{ROLE_KEY}{name}");
-        for (k, role) in self.renames {
-            if k.len() == 2 && k[0] == alias && k[1] == key {
-                id.name = role.clone();
-                return;
-            }
+        if self.renames.iter().any(|(k, _)| k.len() == 2 && k[0] == alias && k[1] == key) {
+            id.name = name.to_string();
         }
     }
 
