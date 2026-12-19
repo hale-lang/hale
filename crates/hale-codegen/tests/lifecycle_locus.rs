@@ -47,6 +47,8 @@ mod restart_bound;
 mod restart_in_place_params;
 #[path = "self_field_enum_retire.rs"]
 mod self_field_enum_retire;
+#[path = "bytes_field_slack.rs"]
+mod bytes_field_slack;
 #[path = "self_containing_locus.rs"]
 mod self_containing_locus;
 #[path = "self_containing_record.rs"]

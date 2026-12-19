@@ -1,0 +1,169 @@
+//! A `Bytes` a long-lived locus keeps and replaces with payloads of
+//! varying length is reclaimed whole: the arena stops growing once every
+//! length has been seen (downstream handoff: an RSS that grew about 45 MB
+//! an hour, about 500 bytes a replace).
+//!
+//! A String's blocks have come from size classes since GH #1490; a
+//! Bytes' were retired at their value's length through the general
+//! freelist, so a block reused for a shorter payload lost its slack for
+//! good. Each shape keeps the value in a different place: a field, a
+//! field of a struct field, a struct replaced whole, a map's cell, a vec's
+//! element, and a String field beside it, which shares its class lists.
+//!
+//! Each program warms every length, dumps arena residency, runs to 60,000
+//! cycles and dumps again: the arena that keeps the value must have used
+//! the same bytes at both points. The value is read back every cycle, and
+//! the same program under AddressSanitizer checks that no reclaimed block
+//! is still read.
+
+use std::process::Command;
+
+#[path = "support/harness.rs"]
+mod harness;
+#[path = "support/build.rs"]
+mod build_opts;
+
+/// The bytes used in the arena labelled `label`, per residency dump.
+fn arena_used(stderr: &str, label: &str) -> Vec<u64> {
+    let tag = format!("label={label}]");
+    stderr
+        .lines()
+        .filter(|l| l.contains(&tag))
+        .map(|l| {
+            l.split_whitespace()
+                .find_map(|w| w.strip_prefix("used="))
+                .and_then(|v| v.parse().ok())
+                .expect("a residency row carries used=N")
+        })
+        .collect()
+}
+
+/// `store` puts the cycle's payload `v` where the locus keeps it, `read`
+/// is the expression that reads it back; `late` is the last cycle.
+fn program(store: &str, read: &str, late: u32) -> String {
+    format!(
+        r#"
+        type Frame {{ data: Bytes = b""; subject: String = ""; }}
+        type Row {{ k: Int = 0; data: Bytes = b""; }}
+        @form(hashmap) locus M {{ capacity {{ pool cells of Row indexed_by k; }} }}
+        @form(vec) locus V {{ capacity {{ heap items of Frame; }} }}
+        fn size(i: Int) -> Int {{
+            let k = i % 14;
+            if k == 0 {{ return 2800 + (i / 14) % 7; }}
+            return 560 + k * 23 + (i * 31) % 5;
+        }}
+        locus H {{
+            params {{
+                b: Bytes = b""; s: String = ""; f: Frame = Frame {{ }};
+                m: M = M {{ }}; v: V = V {{ }}; bad: Int = 0;
+            }}
+            fn begin() {{ self.v.push(Frame {{ }}); }}
+            fn step(i: Int) {{
+                let text = std::str::repeat(to_string(i % 10), size(i));
+                let v = std::bytes::from_string(text);
+                {store}
+            }}
+            fn check(i: Int) {{
+                let got = {read};
+                let want = std::str::repeat(to_string(i % 10), size(i));
+                if std::str::from_bytes(got) != want {{ self.bad = self.bad + 1; }}
+            }}
+        }}
+        fn main() {{
+            let h = H {{ }};
+            h.begin();
+            let mut i = 0;
+            while i < 2000 {{ h.step(i); h.check(i); i = i + 1; }}
+            let _warm = std::process::dump_arena_residency();
+            while i < {late} {{ h.step(i); h.check(i); i = i + 1; }}
+            let _late = std::process::dump_arena_residency();
+            println("bad=", to_string(h.bad));
+        }}
+        "#
+    )
+}
+
+fn assert_flat(name: &str, label: &str, store: &str, read: &str) {
+    let bin = harness::unique_bin(&format!("hale_bytes_field_slack_{name}"));
+    build_opts::build_source(&program(store, read, 60000), &bin, &build_opts::options())
+        .expect("build");
+    let out = Command::new(&bin).env("LOTUS_ARENA_RESIDENCY", "1").output().expect("run");
+    let _ = std::fs::remove_file(&bin);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{name}: non-zero {:?}; stderr: {stderr}", out.status);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "bad=0", "{name}: read back");
+    let used = arena_used(&stderr, label);
+    assert!(used.len() >= 2, "{name}: expected two residency dumps; stderr: {stderr}");
+    assert_eq!(
+        used[0], used[1],
+        "{name}: {label}'s arena grew between 2,000 and 60,000 replaces; stderr: {stderr}"
+    );
+}
+
+const FIELD: (&str, &str) = ("self.b = v;", "self.b");
+const STRUCT_FIELD: (&str, &str) = ("self.f.data = v;", "self.f.data");
+const WHOLE_STRUCT: (&str, &str) =
+    (r#"self.f = Frame { data: v, subject: text };"#, "self.f.data");
+const CELL: (&str, &str) =
+    ("self.m.set(Row { k: 1, data: v });", "(self.m.get(1) or Row { }).data");
+const ELEMENT: (&str, &str) =
+    ("self.v.set(0, Frame { data: v }) or discard;", "(self.v.get(0) or Frame { }).data");
+/// The String takes the block the Bytes gave back and the other way
+/// round, the two of one class in turn.
+const BESIDE_A_STRING: (&str, &str) = (
+    r#"if i % 2 == 0 { self.s = ""; self.b = v; } else { self.b = b""; self.s = text; self.b = v; }"#,
+    "self.b",
+);
+
+#[test]
+fn a_bytes_field_of_varying_length_is_flat() {
+    assert_flat("field", "H", FIELD.0, FIELD.1);
+}
+
+#[test]
+fn a_bytes_field_of_a_struct_field_is_flat() {
+    assert_flat("struct_field", "H", STRUCT_FIELD.0, STRUCT_FIELD.1);
+}
+
+#[test]
+fn a_struct_replaced_whole_is_flat() {
+    assert_flat("whole_struct", "H", WHOLE_STRUCT.0, WHOLE_STRUCT.1);
+}
+
+#[test]
+fn a_map_cells_bytes_are_flat() {
+    assert_flat("cell", "M", CELL.0, CELL.1);
+}
+
+#[test]
+fn a_vec_elements_bytes_are_flat() {
+    assert_flat("element", "V", ELEMENT.0, ELEMENT.1);
+}
+
+#[test]
+fn a_bytes_field_beside_a_string_field_is_flat() {
+    assert_flat("beside_a_string", "H", BESIDE_A_STRING.0, BESIDE_A_STRING.1);
+}
+
+#[test]
+fn no_reclaimed_block_is_read_under_asan() {
+    for (name, (store, read)) in [
+        ("field", FIELD),
+        ("struct_field", STRUCT_FIELD),
+        ("whole_struct", WHOLE_STRUCT),
+        ("cell", CELL),
+        ("element", ELEMENT),
+        ("beside_a_string", BESIDE_A_STRING),
+    ] {
+        let bin = harness::unique_bin(&format!("hale_bytes_field_slack_asan_{name}"));
+        harness::build_source_asan(&program(store, read, 4000), &bin);
+        let out = Command::new(&bin)
+            .env("ASAN_OPTIONS", harness::ASAN_LEAKS)
+            .output()
+            .expect("run");
+        let _ = std::fs::remove_file(&bin);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {:?}; stderr: {stderr}", out.status);
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "bad=0", "{name}: read back");
+    }
+}

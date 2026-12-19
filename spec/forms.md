@@ -1433,11 +1433,11 @@ copied in at `set`, retired with the cell, and copied out by a synced
 map's reads, like its other blocks (until 2026-11-11 they were
 neither retired nor copied out).
 
-From a map's first replace, the Strings its cells store are field
+From a map's first replace, the Strings and Bytes its cells store are field
 blocks of their size class (`memory.md` § anchor retirement, the
 field blocks of GH #1490: allocated at the class's whole capacity and
 recorded in the arena's capacity table), and a replace or a remove
-retires each one whole onto its class's list, where the next String of
+retires each one whole onto its class's list, where the next value of
 the class takes it. Until 2026-10-17 a cell's Strings were retired at
 their strlen+1 through the general freelist, which hands a block to a
 request up to a quarter larger, so a block reused for a shorter value
@@ -1445,8 +1445,9 @@ lost its slack at its next retire, and a map whose rows were replaced
 with Strings of varying length grew without bound (about 2.3 KB per
 10,000 replaces, downstream handoff: too slowly for a process's RSS to
 show over 10,000 requests). A map that is only inserted into
-allocates no table and its Strings keep their exact size. Bytes keep
-the general freelist.
+allocates no table and its values keep their exact size. Bytes joined
+in v0.52.0; until then they kept the general freelist, and a map whose
+Bytes varied in length grew in the same way.
 
 An enum field follows its representation. A unit-only enum
 (`enum { Bid, Ask }`) is an inline tag, part of the cell like an
@@ -1456,7 +1457,7 @@ the descriptor carries one sub-descriptor per variant and the walk
 takes the one the block's tag names, so a replaced `Named(String)`
 frees its String and a replaced `Num(Int)` only its block; a
 `@form(vec)` element's enum is retired the same way. From a vec's
-first `set` of an existing element, the Strings its elements store are
+first `set` of an existing element, the Strings and Bytes its elements store are
 field blocks of their size class, as a map's are from its first replace
 (below), so an element whose text grows by a few bytes a `set` reuses
 its class's blocks instead of keeping every version (GH #2421: one

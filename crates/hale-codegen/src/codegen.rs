@@ -4534,10 +4534,11 @@ pub(crate) struct Cx<'ctx, 'p> {
     pub(crate) cell_compound_owner: Option<Option<PointerValue<'ctx>>>,
     /// GH #1490 (step 4): set around the anchor walk of a compound
     /// `self.<field> = Struct { ... }` store, and taken by the walk's
-    /// outermost struct: its top-level String fields clone through
-    /// `lotus_str_clone_slot` (a field block, which the replace that
-    /// follows retires at its size class), the fields
-    /// `lotus_str_field_replace_fixup` retires. Nested structs keep
+    /// outermost struct: its top-level String and Bytes fields clone
+    /// through `lotus_str_clone_slot` / `lotus_bytes_clone_slot` (a
+    /// field block, which the replace that follows retires at its size
+    /// class), the fields `lotus_str_field_replace_fixup` and
+    /// `lotus_bytes_field_replace_fixup` retire. Nested structs keep
     /// the plain clone.
     pub(crate) slot_field_clone: bool,
     pub(crate) program: &'p Program,
@@ -16891,11 +16892,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             // focus→flush RMW pattern), full deep-copy on the
             // genuinely cross-arena write (first set, fresh-cell
             // promotion).
-            let anchored = if slot_fields && matches!(fty, CodegenTy::String) {
-                let f = self
-                    .module
-                    .get_function("lotus_str_clone_slot")
-                    .expect("lotus_str_clone_slot declared");
+            let slot_clone = match fty {
+                CodegenTy::String if slot_fields => Some("lotus_str_clone_slot"),
+                CodegenTy::Bytes if slot_fields => Some("lotus_bytes_clone_slot"),
+                _ => None,
+            };
+            let anchored = if let Some(name) = slot_clone {
+                let f = self.module.get_function(name).expect("slot clone declared");
                 self.builder
                     .build_call(
                         f,
@@ -16905,7 +16908,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                     .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
                     .try_as_basic_value()
                     .left()
-                    .expect("lotus_str_clone_slot returns ptr")
+                    .expect("a slot clone returns ptr")
             } else if let (Some(old), true) = (
                 compound_owner,
                 self.record_field_owns_block(&fty),
