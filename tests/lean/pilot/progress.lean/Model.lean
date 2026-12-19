@@ -57,6 +57,12 @@ def phaseOf_0 : List PhaseRow := [
   ⟨2, 0⟩, -- L_fn_2 (Source::birth) in L_phase_0 (birth)
 ]
 
+def directEffects_0 : List LabelRow := [
+  ⟨0, [1]⟩, -- L_fn_0 (Relay::on_work) performs or declares publish
+  ⟨2, [0, 1]⟩, -- L_fn_2 (Source::birth) performs or declares alloc, publish
+  ⟨3, [0]⟩, -- L_fn_3 (main) performs or declares alloc
+]
+
 def attribution_0 : List AttributionRow := [
   ⟨0, [1]⟩, -- L_fn_0 (Relay::on_work) performs publish
   ⟨2, [0, 1]⟩, -- L_fn_2 (Source::birth) performs alloc, publish
@@ -114,7 +120,7 @@ def model : Model := {
   runs := runs_0,
   stdTypes := [],
   phaseOf := phaseOf_0,
-  labels := [],
+  directEffects := directEffects_0,
   attribution := attribution_0,
   userClassed := [],
   placements := placements_0,

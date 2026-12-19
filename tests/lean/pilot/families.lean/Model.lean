@@ -86,9 +86,10 @@ def phaseOf_0 : List PhaseRow := [
   ⟨6, 6⟩, -- L_fn_6 (Vault::sign) in L_phase_6 (sign)
 ]
 
-def labels_0 : List LabelRow := [
-  ⟨5, [1]⟩, -- L_fn_5 (Signer::emit) carries audit
-  ⟨6, [3]⟩, -- L_fn_6 (Vault::sign) carries secret_use
+def directEffects_0 : List LabelRow := [
+  ⟨5, [0, 1, 2]⟩, -- L_fn_5 (Signer::emit) performs or declares alloc, audit, publish
+  ⟨6, [3]⟩, -- L_fn_6 (Vault::sign) performs or declares secret_use
+  ⟨7, [0]⟩, -- L_fn_7 (main) performs or declares alloc
 ]
 
 def attribution_0 : List AttributionRow := [
@@ -149,7 +150,7 @@ def model : Model := {
   runs := runs_0,
   stdTypes := [],
   phaseOf := phaseOf_0,
-  labels := labels_0,
+  directEffects := directEffects_0,
   attribution := attribution_0,
   userClassed := userClassed_0,
   placements := placements_0,

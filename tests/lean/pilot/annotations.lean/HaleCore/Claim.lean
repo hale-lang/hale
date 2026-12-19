@@ -229,8 +229,8 @@ inductive Claim where
   into a function of `avoiding`. -/
   | forbidReaches (src dst : Group) (via : Via) (avoiding : List Fn) (during : Option Phase)
   /-- `forbid reaches(SRC, effects(C)) [via { … }] [during P] [avoiding G]`:
-  no such path from a root of `src` to a function carrying one of the
-  class's atoms. -/
+  no root of `src` outside `avoiding` performs one of the class's atoms
+  itself, and no such path leads from a root to a function that does. -/
   | forbidReachesEffects (src : Group) (atoms : List Atom) (via : Via) (avoiding : List Fn) (during : Option Phase)
   /-- `only edges A -> B { … }`: every edge from a function of `src` to a
   function of `dst` is one of the grants. -/
@@ -430,7 +430,8 @@ def Claim.holds (m : Model) : Claim → Prop
   | .forbidReaches s d v av during =>
       ∀ a ∈ m.roots s during, ∀ b ∈ m.groupFns d, ¬ ReachPos m v av a b
   | .forbidReachesEffects s atoms v av during =>
-      ∀ a ∈ m.roots s during, ∀ b, m.carriesAny b atoms = true → ¬ ReachPos m v av a b
+      (∀ a ∈ m.roots s during, av.contains a = false → m.carriesAny a atoms = false)
+      ∧ ∀ a ∈ m.roots s during, ∀ b, m.carriesAny b atoms = true → ¬ ReachPos m v av a b
   | .onlyEdges s d grants =>
       ∀ e ∈ m.edges, e.src ∈ m.groupFns s → e.dst ∈ m.groupFns d →
         (⟨e.kind, e.topic⟩ : Grant) ∈ grants

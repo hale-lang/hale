@@ -84,6 +84,29 @@ def phaseOf_0 : List PhaseRow := [
   ⟨22, 18⟩, -- L_fn_22 (__StdHttpSseReader::open_within) in L_phase_18 (open_within)
 ]
 
+def directEffects_0 : List LabelRow := [
+  ⟨0, [0]⟩, -- L_fn_0 (HostedFetch::get) performs or declares alloc
+  ⟨1, [0]⟩, -- L_fn_1 (Http::make) performs or declares alloc
+  ⟨2, [0]⟩, -- L_fn_2 (OwnFetch::get) performs or declares alloc
+  ⟨3, [0]⟩, -- L_fn_3 (VaultReader::open) performs or declares alloc
+  ⟨4, [0]⟩, -- L_fn_4 (__StdHttpBodyReader::__at) performs or declares alloc
+  ⟨5, [0]⟩, -- L_fn_5 (__StdHttpBodyReader::__head) performs or declares alloc
+  ⟨6, [0]⟩, -- L_fn_6 (__StdHttpBodyReader::__more) performs or declares alloc
+  ⟨7, [0]⟩, -- L_fn_7 (__StdHttpBodyReader::__next) performs or declares alloc
+  ⟨9, [0]⟩, -- L_fn_9 (__StdHttpBodyReader::__redirect) performs or declares alloc
+  ⟨10, [0]⟩, -- L_fn_10 (__StdHttpBodyReader::__start) performs or declares alloc
+  ⟨11, [0]⟩, -- L_fn_11 (__StdHttpBodyReader::__stop) performs or declares alloc
+  ⟨17, [0]⟩, -- L_fn_17 (__StdHttpBodyReader::open_within) performs or declares alloc
+  ⟨18, [0]⟩, -- L_fn_18 (__StdHttpSseReader::__next) performs or declares alloc
+  ⟨19, [0]⟩, -- L_fn_19 (__StdHttpSseReader::birth) performs or declares alloc
+  ⟨23, [0]⟩, -- L_fn_23 (__http_chunk_peel) performs or declares alloc
+  ⟨25, [0]⟩, -- L_fn_25 (__http_redirect_target) performs or declares alloc
+  ⟨27, [0]⟩, -- L_fn_27 (__http_sse_request) performs or declares alloc
+  ⟨28, [0]⟩, -- L_fn_28 (__http_sse_take) performs or declares alloc
+  ⟨32, [0]⟩, -- L_fn_32 (__http_without_authorization) performs or declares alloc
+  ⟨33, [0]⟩, -- L_fn_33 (main) performs or declares alloc
+]
+
 def attribution_0 : List AttributionRow := [
   ⟨0, [0]⟩, -- L_fn_0 (HostedFetch::get) performs alloc
   ⟨1, [0]⟩, -- L_fn_1 (Http::make) performs alloc
@@ -164,7 +187,7 @@ def model : Model := {
   runs := [],
   stdTypes := stdTypes_0,
   phaseOf := phaseOf_0,
-  labels := [],
+  directEffects := directEffects_0,
   attribution := attribution_0,
   userClassed := [],
   placements := placements_0,

@@ -126,7 +126,7 @@ fn the_pilot_emits_a_theorem_per_claim_and_the_committed_package_is_a_fresh_emis
         assert!(names.contains(&c), "no theorem for `{c}`: {names:?}");
     }
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
-    assert_eq!(m["schema"], 12);
+    assert_eq!(m["schema"], 13);
     assert_eq!(m["analysis_semantics_version"].as_u64().unwrap(), u64::from(hale_types::evidence::ANALYSIS_SEMANTICS_VERSION));
     // Every theorem names its claim's source line, and the model it is
     // proved over: a slice for the edge-consuming claims, the shared model
@@ -563,7 +563,7 @@ fn the_annotations_pilot_proves_bound_causes_and_depends_over_slices() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 12);
+    assert_eq!(m["schema"], 13);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let rows = m["theorems"].as_array().unwrap();
     let by_name = |n: &str| rows.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("no theorem `{n}`: {rows:?}"));
@@ -616,7 +616,7 @@ fn the_sets_pilot_proves_its_differences_before_its_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 12);
+    assert_eq!(m["schema"], 13);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["server_quiet", "audited", "two_readers", "books_kept"] {
@@ -666,7 +666,7 @@ fn the_listens_pilot_proves_every_listener_on_loopback() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 12);
+    assert_eq!(m["schema"], 13);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["node_api_on_loopback", "local_listeners", "only_api_exposed"] {
@@ -717,7 +717,7 @@ fn the_flows_pilot_proves_no_source_value_reaches_a_sink() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 12);
+    assert_eq!(m["schema"], 13);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["no_prompt_in_the_stream", "no_credential_in_logs", "no_prompt_in_a_tag", "no_credential_in_the_stream"] {
@@ -771,7 +771,7 @@ fn the_protocol_pilot_proves_its_safety_claims_through_their_invariants() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 12);
+    assert_eq!(m["schema"], 13);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["answered", "ordered", "replied", "apart"] {
@@ -859,7 +859,7 @@ fn the_progress_pilot_proves_its_progress_and_conservation_claims() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("3 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 12);
+    assert_eq!(m["schema"], 13);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["drained", "finished", "kept"] {
@@ -994,7 +994,7 @@ fn the_builds_pilot_proves_nothing_in_the_reach_sets_a_forbidden_field() {
     assert_eq!(code, 0, "verify --lean failed:\n{out}\n{err}");
     assert!(out.contains("4 theorem(s)"), "{out}");
     let m = manifest(&pkg);
-    assert_eq!(m["schema"], 12);
+    assert_eq!(m["schema"], 13);
     assert_eq!(m["not_emitted"].as_array().unwrap().len(), 0, "{}", m["not_emitted"]);
     let names: Vec<&str> = m["theorems"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     for c in ["fetch_presents_no_credential", "only_vault_reader_names_vault", "no_std_reader_with_a_bearer", "fetch_names_no_vault"] {
@@ -1737,4 +1737,73 @@ fn main() { App { }; }
         assert!(out.contains("and the derivation of its relations"), "{out}\n{err}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `forbid reaches(…, effects(C))` is refused by Lean itself, not only by
+/// the judgment, for a program that breaks it. The judgment emits no theorem
+/// for such a program, so this states the claim over the program's own model
+/// and edges (`full`) and has the kernel evaluate the checker on it, with the
+/// honest closure. Lean read the `labels` rows, which hold author-declared
+/// classes only, and tested no root, so it accepted both programs here: one
+/// whose server path calls a function that prints, and one whose server path
+/// prints itself.
+#[test]
+fn lean_refuses_an_effect_claim_the_program_breaks() {
+    let Some(lake) = lake() else {
+        eprintln!("lake is not installed: the Lean half of this test is skipped");
+        return;
+    };
+    let source = |body: &str| {
+        format!(
+            "fn print_token() {{ println(\"token\"); }}\n\
+             fn serve() {{ {body} }}\n\
+             group server_path = {{ serve }};\n\
+             claims {{ server_quiet: forbid reaches(server_path, effects(stdio)); }}\n\
+             fn main() {{ serve(); print_token(); }}\n"
+        )
+    };
+    // `(tag, serve's body, whether serve calls print_token, whether the claim holds)`
+    for (tag, body, calls, holds) in [
+        ("quiet", "let n = 1;", false, true),
+        ("callee", "print_token();", true, false),
+        ("itself", "println(\"served\");", false, false),
+    ] {
+        let dir = scratch(&format!("effects_{tag}"));
+        let src = program(&dir, "server.hl", &source(body));
+        let package = dir.join("server.lean");
+        let (_, out, err) = run(&["verify", "--lean", package.to_str().unwrap(), "--lean-derive", src.to_str().unwrap()], &dir);
+        assert_eq!(err.contains("claim `server_quiet` violated") || out.contains("claim `server_quiet` violated"), !holds, "{tag}:\n{out}\n{err}");
+
+        let lower = std::fs::read_to_string(package.join("Lower.lean")).expect("Lower.lean");
+        let model = std::fs::read_to_string(package.join("Model.lean")).expect("Model.lean");
+        // an index by its display comment: `L_fn_3 (serve)`
+        let index = |kind: &str, name: &str| -> usize {
+            let text = format!("{model}{lower}");
+            let end = text.find(&format!(" ({name})")).unwrap_or_else(|| panic!("{tag}: {name} in\n{text}"));
+            let at = text[..end].rfind(&format!("L_{kind}_")).unwrap() + kind.len() + 3;
+            text[at..end].parse().unwrap()
+        };
+        let atoms = manifest(&package)["atoms"].clone();
+        let stdio = atoms.as_array().unwrap().iter().position(|a| a == "stdio").expect("the stdio atom");
+        let closure = if calls { index("fn", "print_token").to_string() } else { String::new() };
+        std::fs::write(
+            package.join("Probe.lean"),
+            format!(
+                "import HaleCore\nimport Model\nimport Lower\nopen HaleCore\n\
+                 example : check (.forbidReachesEffects {} [{stdio}] ⟨true, true⟩ [] none) full (.closure [{closure}]) = {holds} := by decide +kernel\n",
+                index("group", "server_path"),
+            ),
+        )
+        .unwrap();
+        for args in [&["build"][..], &["env", "lean", "Probe.lean"][..]] {
+            let done = Command::new(&lake).args(args).current_dir(&package).output().expect("lake runs");
+            assert!(
+                done.status.success(),
+                "{tag}: lake {args:?}\n{}{}",
+                String::from_utf8_lossy(&done.stdout),
+                String::from_utf8_lossy(&done.stderr)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

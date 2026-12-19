@@ -174,6 +174,15 @@ def phaseOf_0 : List PhaseRow := [
   ⟨1, 0⟩, -- L_fn_1 (Auth::login) in L_phase_0 (login)
 ]
 
+def directEffects_0 : List LabelRow := [
+  ⟨0, [0]⟩, -- L_fn_0 (Api::submit) performs or declares alloc
+  ⟨2, [0]⟩, -- L_fn_2 (complete) performs or declares alloc
+  ⟨3, [0]⟩, -- L_fn_3 (main) performs or declares alloc
+  ⟨4, [0, 3, 4]⟩, -- L_fn_4 (stream_publish) performs or declares alloc, stdio, syscall
+  ⟨5, [0]⟩, -- L_fn_5 (tag) performs or declares alloc
+  ⟨6, [0]⟩, -- L_fn_6 (ticket_json) performs or declares alloc
+]
+
 def attribution_0 : List AttributionRow := [
   ⟨0, [0]⟩, -- L_fn_0 (Api::submit) performs alloc
   ⟨1, [0, 2, 5]⟩, -- L_fn_1 (Auth::login) performs alloc, publish, time
@@ -217,7 +226,7 @@ def model : Model := {
   fedges := fedges_0,
   fcalls := fcalls_0,
   phaseOf := phaseOf_0,
-  labels := [],
+  directEffects := directEffects_0,
   attribution := attribution_0,
   userClassed := [],
   placements := placements_0,

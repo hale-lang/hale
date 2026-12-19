@@ -1953,7 +1953,7 @@ in the manifest's `atoms` table, which lists each spelling once):
 | `fcalls` | `⟨site, callee⟩` | every `flow_calls` row, a call site by its index among the distinct (owner, call) pairs: `.fn f`, `.outside path` (a standard-library or builtin path, by its segments) or `.unknown` |
 | `sys` | `{ vars, steps }`, each step `⟨row, guard, effect, teardown⟩` | the transition system (§ The transition system), stated for a package with a temporal law: its counter count (`MANIFEST.json` `counters` spells each), and every step — the transition row it is, its guard's atoms `⟨[(counter, c), …], k⟩`, each counter's move `⟨counter, lo, hi⟩` (`hi` `none` unbounded), and whether it is a teardown or one of its sends |
 | `phaseOf` | `⟨fn, phase⟩` | `phase_of`: the hook or method phase a function's body belongs to |
-| `labels` | `⟨fn, atoms⟩` | the `labels` rows at a function: the expanded atoms it carries |
+| `directEffects` | `⟨fn, atoms⟩` | `Function.direct_effects`: the classes a function performs or declares itself, its callees' left out. It is what the judgment tests an `effects(…)` destination against (package schema 13; until then the table was `labels`, the author-declared classes alone, and Lean accepted the claim over a function that performs a built-in class) |
 | `attribution` | `⟨fn, classes⟩` | `Function.attribution`: the built-in classes a function directly performs an operation of |
 | `userClassed` | `fn` | `Function.carries_user_class`: an author-written user class on the function |
 | `placements` | `⟨instance, locus, domain⟩` | `realizes` joined with `placed_in`: every placed instance and its execution domain |
@@ -1971,7 +1971,7 @@ says `during`:
 | claim | `holds` | certificate | `check` |
 |---|---|---|---|
 | `forbidReaches s d via avoid during` | no root of `s` reaches a function of `d` by one or more selected steps that never enter `avoid` (`ReachPos`, an inductive path) | `closure S` | `S` holds every one-step target of a root, is closed under steps, and misses `d` |
-| `forbidReachesEffects s atoms via avoid during` | no root of `s` reaches a function carrying one of the atoms (`labels`) | `closure S` | as above, and no function of `S` carries an atom |
+| `forbidReachesEffects s atoms via avoid during` | no root of `s` outside `avoid` performs or declares one of the atoms itself (`directEffects`), and no root reaches, by one or more such steps, a function that does | `closure S` | as above, no function of `S` carries an atom, and no root outside `avoid` does |
 | `onlyEdges s d grants` | every edge from `s` to `d` is a granted bus hop | — | the edges, checked |
 | `requireEndpoint p g t` | a locus of `g` is at that end of `t` | `witness l` | `l ∈ g ∧ l` at that end |
 | `count p t ⋈ n` | the distinct loci at that end of `t`, compared | `rows loci` | the enumeration equals the model's and compares |
