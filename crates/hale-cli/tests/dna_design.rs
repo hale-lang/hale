@@ -584,7 +584,12 @@ fn init_seeds_the_language_and_system_nodes_and_the_library() {
     let (ok, out) = hale(&["habitat", "graft", "libbed", "--no-pack"], &d);
     let took = started.elapsed();
     assert!(ok, "{out}");
-    assert!(took < Duration::from_secs(60), "the library is seeded in a batch, not a commit per process: {took:?}");
+    // The batching itself is held structurally below (two family Reviews,
+    // no Review per idea). The clock times the habitat and the whole graft,
+    // not the seeding alone, so it only catches a gross slowdown: a commit
+    // per process over 300-odd ideas takes minutes, while a loaded shared
+    // runner can take the batched graft past one (83.7 s, GH #2512).
+    assert!(took < Duration::from_secs(180), "the library is seeded in a batch, not a commit per process: {took:?}");
     assert!(out.contains("seeded  graph (language:hale, system:dna, application:libbed") && out.contains("seeded  edge (written_in") && out.contains("seeded  library ("), "{out}");
     let app: PathBuf = d.join("libbed");
     let rows = journal(&app);
