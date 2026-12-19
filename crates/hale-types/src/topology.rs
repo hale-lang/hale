@@ -437,8 +437,12 @@ pub fn dump_topology_over(
     // Rendered forms carry post-mangle topic refs; rewrite them to
     // author spelling (longest-mangled-first, the demangle_imports
     // rule, so a prefix symbol cannot partially rewrite another).
+    // Only a `__` name is rewritten inside a text (the `Demangler`'s
+    // rule): an `@ffi` fn's row keeps its C name, an ordinary word a
+    // claim's own name may hold.
     let mut demangle_pairs: Vec<(&str, String)> = demangle
         .iter()
+        .filter(|(m, _)| m.starts_with("__"))
         .map(|(m, p)| (*m, p.clone()))
         .collect();
     demangle_pairs.sort_by_key(|(m, _)| std::cmp::Reverse(m.len()));
