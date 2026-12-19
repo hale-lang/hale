@@ -587,6 +587,17 @@ fn listener(transport: &str, address: Option<&str>) -> J {
     o(vec![("transport", s(transport)), ("address", s(address.unwrap_or("")))])
 }
 
+/// A locus type as the inventory names it: the name it is declared with, an
+/// imported one's included, never the cross-seed merged name nor the path its
+/// importer writes (`lib::Tokens`); a standard-library one keeps its path.
+fn locus_type(ty: &str) -> J {
+    match crate::mangle::declared_name(ty) {
+        Some(declared) => s(&declared),
+        None if ty.starts_with("std::") => s(ty),
+        None => s(ty.rsplit("::").next().unwrap_or(ty)),
+    }
+}
+
 /// A source as the inventory names it; the Unix transport's principal is
 /// its peer's kernel credentials.
 fn source(src: Option<&Source>, kernel: bool) -> J {
@@ -594,7 +605,7 @@ fn source(src: Option<&Source>, kernel: bool) -> J {
         Some(src) => {
             let mut pairs = vec![("source", s(&src.source))];
             if let Some(t) = &src.ty {
-                pairs.push(("type", s(t)));
+                pairs.push(("type", locus_type(t)));
             }
             o(pairs)
         }
@@ -664,7 +675,7 @@ fn serve_exposure(rows: &SurfaceRows, serve: &Serve) -> J {
                     .iter()
                     .map(|r| {
                         o(vec![
-                            ("type", s(&r.ty)),
+                            ("type", locus_type(&r.ty)),
                             ("instance", s(&r.instance)),
                             ("binding", s(if r.explicit { "explicit" } else { "inferred" })),
                             ("pool", s(r.pool.as_deref().unwrap_or("?"))),
@@ -1494,13 +1505,68 @@ pub struct ClientMember {
 /// One stream row of a hub, as a generated client subscribes to it.
 #[derive(Debug, Clone)]
 pub struct ClientStream {
+    /// The topic's name on the wire.
     pub topic: String,
+    /// What a client's declarations for the stream are named from: the
+    /// topic's name, or, where hubs of the program each have a stream of
+    /// that name, the hub's and the topic's (`feed.Ticks`: `FeedTicksEvent`).
+    pub name: String,
     pub payload: Option<FieldSchema>,
     pub requires: Vec<String>,
     /// The hub's exposure name.
     pub hub: String,
     /// The hub's stream digest.
     pub hub_digest: String,
+}
+
+/// Names each stream's declarations ([`ClientStream::name`]), so that every
+/// one is an identifier no other declaration of the client has. A topic's
+/// name that one hub streams is the stream's; one that several do takes the
+/// hub's name first, as an identifier (`24h` is `Hub24h`; a topic `_24h` of
+/// one hub's is `Topic24h`). A name whose
+/// declarations (`FillsEvent`, `FillsSubscription`, `subscribeFills`) another
+/// has, a type of the program (`types`), an rpc (`members`) or a stream, takes
+/// a count after it: `far-off` and `far_off` are `FarOffTicks` and
+/// `FarOffTicks2`. Bare names are given first, so a topic `LibTicks` keeps its
+/// own beside a qualified `lib.Ticks`; within each half the streams come in
+/// the order of their hubs' names, so the names are the same on every run.
+fn name_streams(streams: &mut [ClientStream], types: &BTreeSet<String>, members: &[&str]) {
+    use crate::api_names::{camel, event, lower_camel, outcome, subscribe_fn, subscription};
+    let mut hubs_of: BTreeMap<String, usize> = BTreeMap::new();
+    for s in streams.iter() {
+        *hubs_of.entry(s.topic.clone()).or_default() += 1;
+    }
+    let mut taken = types.clone();
+    for m in members {
+        taken.insert(outcome(m));
+        // a TypeScript or JavaScript client's member fn (`ordersPlace`)
+        taken.insert(lower_camel(m));
+    }
+    let bare = |s: &ClientStream| hubs_of[&s.topic] == 1 && !s.topic.contains('.');
+    let mut order: Vec<usize> = (0..streams.len()).collect();
+    order.sort_by_key(|i| !bare(&streams[*i]));
+    for i in order {
+        let s = &mut streams[i];
+        // what a name spells starts with a letter: `camel` drops a leading `_`
+        let lettered = |prefix: &str, name: String| {
+            if camel(&name).starts_with(|c: char| c.is_ascii_alphabetic()) { name } else { format!("{prefix}{name}") }
+        };
+        let base = if hubs_of[&s.topic] == 1 {
+            lettered("Topic", s.topic.clone())
+        } else {
+            let hub: String = s.hub.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+            format!("{}.{}", lettered("Hub", hub), s.topic)
+        };
+        let declared = |name: &str| [event(name), subscription(name), subscribe_fn(name)];
+        let mut name = base.clone();
+        let mut n = 1;
+        while declared(&name).iter().any(|d| taken.contains(d)) {
+            n += 1;
+            name = format!("{base}_{n}");
+        }
+        taken.extend(declared(&name));
+        s.name = name;
+    }
 }
 
 /// The rows of one surface and the streams of the program's hubs: what
@@ -1555,6 +1621,7 @@ pub fn client_model(rows: &SurfaceRows, schemas: &Schemas<'_>, surface: &str) ->
         for st in hub.streams.iter().filter(|st| st.direction == "out") {
             streams.push(ClientStream {
                 topic: st.topic.clone(),
+                name: st.topic.clone(),
                 payload: st.payload.as_ref().map(|p| book.type_ref(&p.te)),
                 requires: st.requires.iter().map(|(r, _)| r.clone()).collect(),
                 hub: hub.transport.name.clone().unwrap_or_default(),
@@ -1562,6 +1629,8 @@ pub fn client_model(rows: &SurfaceRows, schemas: &Schemas<'_>, surface: &str) ->
             });
         }
     }
+    let members: Vec<&str> = out.iter().map(|m| m.name.as_str()).collect();
+    name_streams(&mut streams, &schemas.declared_idents(), &members);
     // the docs of the records collected and of every enum reached through them
     let mut docs = BTreeMap::new();
     let mut note = |name: &str| {
@@ -1645,5 +1714,63 @@ mod tests {
             "a": 1, "b": ["x", "y\"z"], "c": {}, "d": [], "e": { "f": null, "g": false }, "h": "tab\there\u{1}"
         });
         assert_eq!(doc.pretty(), serde_json::to_string_pretty(&expect).unwrap() + "\n");
+    }
+}
+
+#[cfg(test)]
+mod stream_name_tests {
+    use super::*;
+
+    fn named(rows: &[(&str, &str)], types: &[&str]) -> Vec<String> {
+        beside(rows, types, &[])
+    }
+
+    fn beside(rows: &[(&str, &str)], types: &[&str], members: &[&str]) -> Vec<String> {
+        let mut streams: Vec<ClientStream> = rows
+            .iter()
+            .map(|(hub, topic)| ClientStream {
+                topic: topic.to_string(),
+                name: topic.to_string(),
+                payload: None,
+                requires: Vec::new(),
+                hub: hub.to_string(),
+                hub_digest: String::new(),
+            })
+            .collect();
+        name_streams(&mut streams, &types.iter().map(|t| t.to_string()).collect(), members);
+        streams.iter().map(|s| crate::api_names::event(&s.name)).collect()
+    }
+
+    #[test]
+    fn a_stream_s_declarations_are_valid_and_its_own() {
+        // one hub's topic keeps its bare name, whatever the hub is called
+        assert_eq!(named(&[("24h", "Ticks"), ("near", "Alone")], &[]), ["TicksEvent", "AloneEvent"]);
+        assert_eq!(named(&[("far", "Ticks"), ("near", "Ticks")], &[]), ["FarTicksEvent", "NearTicksEvent"]);
+        // a name that starts no identifier, or holds nothing of one
+        assert_eq!(named(&[("--", "Ticks"), ("24h", "Ticks")], &[]), ["HubTicksEvent", "Hub24hTicksEvent"]);
+        // two hubs whose names spell one identifier
+        assert_eq!(named(&[("far-off", "Ticks"), ("far_off", "Ticks")], &[]), ["FarOffTicksEvent", "FarOffTicks2Event"]);
+        // another topic's declarations, and a type of the program's
+        assert_eq!(
+            named(&[("far", "Ticks"), ("near", "FarTicks"), ("near", "Ticks")], &["NearTicksEvent"]),
+            ["FarTicks2Event", "FarTicksEvent", "NearTicks2Event"]
+        );
+        // a qualified topic beside a bare one that spells it, whichever comes first
+        assert_eq!(
+            named(&[("near", "lib.Ticks"), ("near", "LibTicks"), ("near", "Ticks")], &[]),
+            ["LibTicks2Event", "LibTicksEvent", "TicksEvent"]
+        );
+        // an rpc whose TypeScript fn is `subscribeFarTicks`
+        assert_eq!(
+            beside(&[("far", "Ticks"), ("near", "Ticks")], &[], &["Subscribe::far_ticks"]),
+            ["FarTicks2Event", "NearTicksEvent"]
+        );
+        // a topic that spells no identifier once its `_` is dropped, bare or qualified
+        assert_eq!(
+            named(&[("near", "_24hTicks"), ("near", "_24h.Ticks"), ("far", "_7"), ("near", "_7")], &[]),
+            ["Topic24hTicksEvent", "Topic24hTicks2Event", "Far7Event", "Near7Event"]
+        );
+        // a bare topic too
+        assert_eq!(beside(&[("near", "Fills")], &[], &["Subscribe::fills"]), ["Fills2Event"]);
     }
 }

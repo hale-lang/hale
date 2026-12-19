@@ -512,6 +512,71 @@ pub(crate) fn self_field(e: &Expr) -> Option<&str> {
     }
 }
 
+/// A transport's `principals:` or `roles:` as the inventory names it: the
+/// param it reads (`self.bearer`) and that param's type, or, for a source
+/// written in place (`principals: Tokens { … }`), `literal` and the locus it
+/// builds. `None` for any other expression.
+pub(crate) fn source_of(e: &Expr, params: &BTreeMap<String, String>) -> Option<Source> {
+    if let Expr::Struct { path, .. } = e {
+        let ty = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
+        return Some(Source { source: "literal".to_string(), ty: Some(ty) });
+    }
+    let f = self_field(e)?;
+    Some(Source { source: format!("self.{f}"), ty: params.get(f).cloned() })
+}
+
+/// The name each topic of one hub has in the hub's contract (its frames,
+/// descriptions, digest and clients), by the merged name its row binds
+/// (spec/api.md § Streams): the name the topic is declared with, an
+/// imported topic's included, unless two rows of the hub bind topics
+/// declared with one name; then the imported one is named by the path its
+/// importer writes, joined with `.` (`lib.Ticks`), and by a count after it
+/// when that path names two (`lib.Ticks.2`), in the order of their merged
+/// names. The program's own topic keeps its bare name. This is
+/// `topic_identity::Shapes::display_name`'s rule, over the hub's rows:
+/// a merged name embeds the library's location, which is the checkout's.
+pub(crate) fn hub_topic_names(rows: &[(&str, Option<&str>)]) -> BTreeMap<String, String> {
+    // merged name → (declared name, its importer's path, `None` for the program's own)
+    let topics: BTreeMap<&str, (String, Option<&str>)> = rows
+        .iter()
+        .map(|(merged, display)| {
+            let declared = crate::mangle::declared_name(merged)
+                .or_else(|| display.map(|d| d.rsplit("::").next().unwrap_or(d).to_string()));
+            let path = declared.as_ref().map(|_| display.unwrap_or(merged));
+            (*merged, (declared.unwrap_or_else(|| merged.to_string()), path))
+        })
+        .collect();
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for (declared, _) in topics.values() {
+        *count.entry(declared).or_default() += 1;
+    }
+    let mut taken: BTreeMap<String, usize> = BTreeMap::new();
+    topics
+        .iter()
+        .map(|(merged, (declared, path))| {
+            let name = match path {
+                Some(path) if count[declared.as_str()] > 1 => {
+                    let qualified = path.replace("::", ".");
+                    let n = taken.entry(qualified.clone()).or_default();
+                    *n += 1;
+                    if *n == 1 { qualified } else { format!("{qualified}.{n}") }
+                }
+                _ => declared.clone(),
+            };
+            (merged.to_string(), name)
+        })
+        .collect()
+}
+
+/// A topic's wire subject as a description shows it: a segment the topic
+/// declares no `subject:` for is its declared name, not the merged one.
+pub(crate) fn shown_subject(wire: &str) -> String {
+    wire.split('.')
+        .map(|seg| crate::mangle::declared_name(seg).unwrap_or_else(|| seg.to_string()))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 /// A locus's params, by name, with each one's type as written: the
 /// declared type, or the path of the literal that initializes it.
 pub(crate) fn param_types(l: &LocusDecl) -> BTreeMap<String, String> {
@@ -550,11 +615,7 @@ fn transport_of(e: &Expr, params: &BTreeMap<String, String>) -> Option<Transport
         Some(Expr::Literal(hale_syntax::ast::Literal::String(s), _)) => Some(s.clone()),
         _ => None,
     };
-    let source = |e: Option<&Expr>| {
-        let e = e?;
-        let f = self_field(e)?;
-        Some(Source { source: format!("self.{f}"), ty: params.get(f).cloned() })
-    };
+    let source = |e: Option<&Expr>| source_of(e?, params);
     let codec = match field("codec") {
         Some(Expr::Ident(i)) => i.name.clone(),
         Some(Expr::Path(qn)) => qn.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::"),
@@ -862,10 +923,20 @@ pub fn surface_rows(
     };
 
     let mut loci: BTreeMap<&str, &LocusDecl> = BTreeMap::new();
+    // the path the program writes for an imported topic (`lib::Ticks`)
+    let mut topic_displays: BTreeMap<&str, &str> = BTreeMap::new();
     for p in &programs {
         for d in p.items.iter() {
-            if let TopDecl::Locus(l) = d {
-                loci.insert(l.name.name.as_str(), l);
+            match d {
+                TopDecl::Locus(l) => {
+                    loci.insert(l.name.name.as_str(), l);
+                }
+                TopDecl::Topic(t) => {
+                    if let Some(d) = &t.display {
+                        topic_displays.insert(t.name.name.as_str(), d.as_str());
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -1180,10 +1251,24 @@ pub fn surface_rows(
                 let LocusMember::Bindings(bb) = m else { continue };
                 for hb in &bb.hubs {
                     let instance = format!("self.{}", hb.instance.name);
+                    // over every `bindings` block's rows for the hub, as the
+                    // hub is built (`hub_expand`), not this block's alone
+                    let names = hub_topic_names(
+                        &l.members
+                            .iter()
+                            .filter_map(|m| match m {
+                                LocusMember::Bindings(b) => Some(&b.hubs),
+                                _ => None,
+                            })
+                            .flatten()
+                            .filter(|o| o.instance.name == hb.instance.name)
+                            .map(|o| (o.topic.name.as_str(), topic_displays.get(o.topic.name.as_str()).copied()))
+                            .collect::<Vec<_>>(),
+                    );
                     let topic = topics.named(&hb.topic.name);
                     let stream = Stream {
-                        topic: hb.topic.name.clone(),
-                        subject: topic.map_or_else(|| hb.topic.name.clone(), |t| t.wire.clone()),
+                        topic: names[&hb.topic.name].clone(),
+                        subject: shown_subject(topic.map_or(hb.topic.name.as_str(), |t| t.wire.as_str())),
                         direction: if publishes.contains(&hb.topic.name) { "out" } else { "in" },
                         payload: topic.map(|t| row_ty(&t.payload)),
                         codec: String::new(),
@@ -3279,6 +3364,12 @@ impl<'a> Schemas<'a> {
         let shapes = Shapes::of_all(&slices);
         let docs = type_docs(&shapes);
         Schemas { shapes, docs }
+    }
+
+    /// Every type the programs declare, as generated code spells its
+    /// document name (`lib_Item`).
+    pub fn declared_idents(&self) -> BTreeSet<String> {
+        self.shapes.declared().map(|(n, _)| crate::api_names::type_ident(&self.shapes.display_name(n))).collect()
     }
 
     /// GH #1674: the docs of the type a document names `name`, when any of

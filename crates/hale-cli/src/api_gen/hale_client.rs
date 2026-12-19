@@ -410,8 +410,8 @@ fn member_fn(m: &ClientMember) -> Result<String, String> {
 }
 
 fn stream_decl(s: &ClientStream) -> Result<String, String> {
-    let event = hale_types::api_names::event(&s.topic);
-    let sub = hale_types::api_names::subscription(&s.topic);
+    let event = hale_types::api_names::event(&s.name);
+    let sub = hale_types::api_names::subscription(&s.name);
     let what = format!("stream {}", s.topic);
     let payload = match &s.payload {
         Some(p) => hale_type(p, &format!("{what} payload"))?,
@@ -548,13 +548,9 @@ pub fn generate(model: &ClientModel) -> Result<String, String> {
         claim(hale_types::api_names::outcome(&m.name))?;
         out.push_str(&member_fn(m)?);
     }
-    let mut topics = BTreeSet::new();
     for s in &model.streams {
-        if !topics.insert(s.topic.clone()) {
-            return Err(format!("the topic `{}` is a stream of two hubs; a client names a stream by its topic", s.topic));
-        }
-        claim(hale_types::api_names::event(&s.topic))?;
-        claim(hale_types::api_names::subscription(&s.topic))?;
+        claim(hale_types::api_names::event(&s.name))?;
+        claim(hale_types::api_names::subscription(&s.name))?;
         out.push_str(&stream_decl(s)?);
     }
     let formatted = hale_syntax::fmt::format_source(&out).map_err(|e| match e {

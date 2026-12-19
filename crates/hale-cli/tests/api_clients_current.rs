@@ -142,3 +142,71 @@ fn the_client_out_file_s_parents_are_made() {
     assert!(client.is_file(), "the client is written under directories that did not exist");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Two hubs may each have a stream of one name (a program's `Ticks` on one,
+/// an imported `Ticks` on the other). Their clients' declarations are told
+/// apart by the hub's name, and each still subscribes to `Ticks` (#2518
+/// review: the generators refused the second).
+#[test]
+fn two_hubs_streams_of_one_name_are_two_subscriptions() {
+    let dir = std::env::temp_dir().join(format!("hale_api_client_two_hubs_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    std::fs::write(dir.join("lib/lib.hl"), "type Tick { far: Int; }\ntopic Ticks { payload: Tick; }\n").unwrap();
+    std::fs::write(
+        dir.join("app/main.hl"),
+        r#"import "../lib" as lib;
+type Tick { near: Int; }
+topic Ticks { payload: Tick; }
+topic Alone { payload: Tick; }
+locus Subscribe { fn far_off_ticks(t: Tick) -> Tick { return t; } }
+api Public { rpc Subscribe::far_off_ticks; }
+locus Tokens {
+    fn principal(token: String) -> std::api::Principal { return std::api::Principal { mode: "bearer", name: token }; }
+    fn refused() -> String { return "no"; }
+}
+locus Maker {
+    bus { publish Ticks; publish Alone; publish lib::Ticks; }
+    fn make(n: Int) { Ticks <- Tick { near: n }; Alone <- Tick { near: n }; lib::Ticks <- lib::Tick { far: n }; }
+}
+main locus Desk {
+    params {
+        bearer: Tokens = Tokens { };
+        near: ws::Hub = ws::Hub { bind: "127.0.0.1:0", principals: self.bearer, as: "24h" };
+        far: ws::Hub = ws::Hub { bind: "127.0.0.1:0", principals: self.bearer, as: "far-off" };
+        maker: Maker = Maker { };
+    }
+    bindings {
+        Ticks: self.near requires: [], bound: 4, on_full: drop_old;
+        Alone: self.near requires: [], bound: 4, on_full: drop_old;
+        lib::Ticks: self.far requires: [], bound: 4, on_full: drop_old;
+    }
+    run() { self.maker.make(1); }
+}
+fn main() { Desk { }; }
+"#,
+    )
+    .unwrap();
+    let app = dir.join("app");
+    for (lang, declared, wire) in [
+        ("ts", ["function subscribeHub24hTicks(", "function subscribeFarOffTicks2(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
+        ("js", ["function subscribeHub24hTicks(", "function subscribeFarOffTicks2(", "function subscribeAlone("], "__apiSubscribe(opts, \"Ticks\","),
+        ("hale", ["Hub24hTicksSubscription", "FarOffTicks2Subscription", "AloneSubscription"], r#"\"topic\":\"Ticks\""#),
+    ] {
+        let made = hale(&["api", "client", "--surface", "Public", "--lang", lang, app.to_str().unwrap()]);
+        let text = String::from_utf8_lossy(&made.stdout).to_string();
+        assert!(made.status.success(), "{lang}: {}", String::from_utf8_lossy(&made.stderr));
+        for d in declared {
+            assert!(text.contains(d), "{lang}: no `{d}` in\n{text}");
+        }
+        assert_eq!(text.matches(wire).count(), 2, "{lang}: both subscribe to `Ticks`:\n{text}");
+        if lang == "hale" {
+            let client = dir.join("client.hl");
+            std::fs::write(&client, &text).unwrap();
+            let checked = hale(&["check", client.to_str().unwrap()]);
+            assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -433,3 +433,106 @@ fn the_revocation_and_expiry_program_runs_clean_under_asan() {
     assert!(done.status.success(), "{}{}", done.stdout, done.stderr);
     assert_eq!(erin.text(), "{\"type\":\"closed\",\"reason\":\"shutting_down\"}");
 }
+
+/// Two libraries and a program over both: `a` declares `Quotes` and `Ticks`,
+/// `b` a `Ticks` of its own, and so does the program. Its hub takes its
+/// bearer source as a literal written in place.
+const A: &str = "role reader;\ntype Quote { n: Int; }\ntype Tick { a: Int; }\n\
+                 topic Quotes { payload: Quote; }\ntopic Ticks { payload: Tick; }\n";
+const B: &str = "type Tick { b: Int; }\ntopic Ticks { payload: Tick; }\n";
+const OVER_BOTH: &str = r#"
+import "../a" as a;
+import "../b" as b;
+type Tick { own: Int; }
+topic Ticks { payload: Tick; }
+locus Tokens {
+    params { who: String = ""; }
+    fn principal(token: String) -> std::api::Principal {
+        return std::api::Principal { mode: "bearer", name: if token == "t-dave" { self.who } else { "" } };
+    }
+    fn refused() -> String { return "no such token"; }
+}
+locus Grants { fn holds(p: std::api::Principal, r: String) -> Bool { return r == "reader" && p.name == "dave"; } }
+locus Maker {
+    bus { publish Ticks; publish a::Quotes; publish a::Ticks; publish b::Ticks; }
+    fn make(n: Int) {
+        Ticks <- Tick { own: n };
+        a::Quotes <- a::Quote { n: n };
+        a::Ticks <- a::Tick { a: n };
+        b::Ticks <- b::Tick { b: n };
+    }
+}
+main locus Desk {
+    params {
+        grants: Grants = Grants { };
+        hub: ws::Hub = ws::Hub { bind: std::env::var("BIND"), principals: Tokens { who: "dave" }, roles: self.grants, as: "both" };
+        maker: Maker = Maker { };
+    }
+    bindings {
+        Ticks: self.hub requires: [], bound: 8, on_full: drop_old;
+        a::Quotes: self.hub requires: [a::reader], bound: 8, on_full: drop_old;
+    }
+    bindings {
+        a::Ticks: self.hub requires: [], bound: 8, on_full: drop_old;
+        b::Ticks: self.hub requires: [], bound: 8, on_full: drop_old;
+    }
+    run() {
+        let ctl = std::env::var("CTL");
+        let mut done = false;
+        while !done && !self.draining {
+            let cmd = std::str::trim(std::io::fs::read_file(ctl + "/cmd") or "");
+            if len(cmd) > 0 {
+                std::io::fs::unlink(ctl + "/cmd") or discard;
+                if cmd == "stop" { done = true; } else { self.maker.make(7); }
+            }
+            std::time::sleep(5ms);
+        }
+        self.hub.stop();
+    }
+}
+fn main() { Desk { }; }
+"#;
+
+/// An imported topic is named on the wire as its library declares it, and by
+/// its importer's path only where two of the hub's topics share that name
+/// (spec/api.md § Streams). It was named by the cross-seed merged name
+/// (`__lib_…__Quotes`), which embeds where the library lives, in the frames,
+/// the description and the digest (downstream handoff).
+#[test]
+fn an_imported_topic_is_named_as_declared_on_the_wire() {
+    let dir = harness::unique_dir("api_hub_names");
+    for (name, text) in [("a/a.hl", A), ("b/b.hl", B), ("app/main.hl", OVER_BOTH)] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+    let bin = harness::unique_bin("api_hub_names");
+    build_opts::build_seed_dir(&dir.join("app/main.hl"), &bin, &build_opts::options()).expect("build");
+    let server = Server::start(&bin, &[]);
+
+    let mut ws = Ws::connect(server.port, Some("t-dave"));
+    for topic in ["Ticks", "Quotes", "a.Ticks", "b.Ticks"] {
+        ws.subscribe(topic);
+        assert_eq!(ws.text(), format!("{{\"type\":\"subscribed\",\"topic\":\"{topic}\"}}"));
+    }
+    ws.subscribe("__lib_x2e_x2e__a__a__Quotes");
+    assert!(ws.text().contains("unknown_topic"), "the merged name is no topic's");
+    server.command("make");
+    let mut events: Vec<String> = (0..4).map(|_| ws.text()).collect();
+    events.sort();
+    let event = |topic: &str, payload: &str| format!("{{\"type\":\"event\",\"topic\":\"{topic}\",\"seq\":1,\"payload\":{payload}}}");
+    assert_eq!(
+        events,
+        [
+            event("Quotes", "{\"n\":7}"),
+            event("Ticks", "{\"own\":7}"),
+            event("a.Ticks", "{\"a\":7}"),
+            event("b.Ticks", "{\"b\":7}"),
+        ]
+    );
+    let (status, description) = get_description(server.port, Some("t-dave"));
+    assert_eq!(status, 200, "{description}");
+    assert!(!description.contains("__lib_"), "{description}");
+    assert!(description.contains("\"topic\":\"Quotes\",\"subject\":\"Quotes\""), "{description}");
+    server.finish();
+}

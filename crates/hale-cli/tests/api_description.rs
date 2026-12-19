@@ -171,3 +171,106 @@ fn a_program_that_serves_nothing_describes_an_empty_inventory() {
     assert_eq!(d["exposures"], serde_json::json!([]));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// No description names an imported declaration by its cross-seed merged
+/// name (`__lib_…`), which embeds where the library lives: a stream's topic
+/// and subject, a source's type and a receiver's type are each the name the
+/// library declares; a source written in place is `literal` (downstream
+/// handoff).
+#[test]
+fn an_imported_declaration_is_named_as_declared() {
+    let dir = std::env::temp_dir().join(format!("hale_api_imported_names_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (name, text) in [
+        (
+            "lib/lib.hl",
+            "type Tick { n: Int; }\ntopic Ticks { payload: Tick; }\n\
+             locus Tokens {\n    fn principal(token: String) -> std::api::Principal { return std::api::Principal { mode: \"bearer\", name: token }; }\n\
+                 fn refused() -> String { return \"no\"; }\n}\n\
+             locus Grants { fn holds(p: std::api::Principal, r: String) -> Bool { return true; } }\n\
+             locus Echo { fn say(t: Tick) -> Tick { return t; } }\n\
+             api Svc { rpc Echo::say; }\n",
+        ),
+        (
+            "app/main.hl",
+            "import \"../lib\" as lib;\n\
+             locus Maker { bus { publish lib::Ticks; } fn make(n: Int) { lib::Ticks <- lib::Tick { n: n }; } }\n\
+             main locus Desk {\n    params {\n        grants: lib::Grants = lib::Grants { };\n        echo: lib::Echo = lib::Echo { };\n\
+                     hub: ws::Hub = ws::Hub { bind: \"127.0.0.1:0\", principals: lib::Tokens { }, roles: self.grants, as: \"ticks\" };\n\
+                     svc: api::Exposure = api::serve(lib::Svc, self.hub, as: \"svc\", receivers: { lib::Echo: self.echo }, bound: 4, on_full: refuse);\n\
+                     maker: Maker = Maker { };\n    }\n\
+                 bindings { lib::Ticks: self.hub requires: [], bound: 4, on_full: drop_old; }\n    run() { self.maker.make(1); }\n}\n\
+             fn main() { Desk { }; }\n",
+        ),
+    ] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+    let out = hale().arg("check").arg("--api").arg(dir.join("app")).output().expect("hale check --api");
+    let text = String::from_utf8(out.stdout).expect("utf8");
+    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!text.contains("__lib_"), "{text}");
+    let doc: Value = serde_json::from_str(&text).expect("json");
+    let hub = &doc["hubs"][0];
+    assert_eq!(hub["streams"][0]["topic"], "Ticks", "{hub}");
+    assert_eq!(hub["streams"][0]["subject"], "Ticks", "{hub}");
+    assert_eq!(hub["principals"], serde_json::json!({"source": "literal", "type": "Tokens"}), "{hub}");
+    assert_eq!(hub["roles"], serde_json::json!({"source": "self.grants", "type": "Grants"}), "{hub}");
+    assert_eq!(doc["exposures"][0]["receivers"][0]["type"], "Echo", "{doc}");
+}
+
+/// A hub's topics are named over all its rows, however many `bindings`
+/// blocks hold them, so the inventory names and digests the hub the program
+/// runs (#2518 review: a block at a time, each `Ticks` was alone in its
+/// block and all three were named `Ticks`).
+#[test]
+fn a_hubs_topics_are_named_across_its_bindings_blocks() {
+    let dir = std::env::temp_dir().join(format!("hale_api_split_bindings_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let app = |bindings: &str| {
+        format!(
+            "import \"../a\" as a;\nimport \"../b\" as b;\n\
+             type Tick {{ n: Int; }}\ntopic Ticks {{ payload: Tick; }}\n\
+             locus Tokens {{\n    fn principal(token: String) -> std::api::Principal {{ return std::api::Principal {{ mode: \"bearer\", name: token }}; }}\n\
+                 fn refused() -> String {{ return \"no\"; }}\n}}\n\
+             locus Maker {{\n    bus {{ publish Ticks; publish a::Ticks; publish b::Ticks; }}\n\
+                 fn make(n: Int) {{ Ticks <- Tick {{ n: n }}; a::Ticks <- a::Tick {{ n: n }}; b::Ticks <- b::Tick {{ n: n }}; }}\n}}\n\
+             main locus Desk {{\n    params {{\n        bearer: Tokens = Tokens {{ }};\n\
+                     hub: ws::Hub = ws::Hub {{ bind: \"127.0.0.1:0\", principals: self.bearer, as: \"ticks\" }};\n\
+                     maker: Maker = Maker {{ }};\n    }}\n{bindings}\n    run() {{ self.maker.make(1); }}\n}}\n\
+             fn main() {{ Desk {{ }}; }}\n"
+        )
+    };
+    let row = |topic: &str| format!("{topic}: self.hub requires: [], bound: 4, on_full: drop_old;");
+    let rows = [row("Ticks"), row("a::Ticks"), row("b::Ticks")];
+    let lib = "type Tick { n: Int; }\ntopic Ticks { payload: Tick; }\n";
+    let split: String = rows.iter().map(|r| format!("    bindings {{ {r} }}\n")).collect();
+    for (name, text) in [
+        ("a/a.hl", lib.to_string()),
+        ("b/b.hl", lib.to_string()),
+        ("one/main.hl", app(&format!("    bindings {{ {} }}", rows.join(" ")))),
+        ("split/main.hl", app(&split)),
+    ] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+    let hub = |entry: &str| -> Value {
+        let out = hale().arg("check").arg("--api").arg(dir.join(entry)).output().expect("hale check --api");
+        assert!(out.status.success(), "{entry}: {}", String::from_utf8_lossy(&out.stderr));
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("json");
+        doc["hubs"][0].clone()
+    };
+    let (one, split) = (hub("one"), hub("split"));
+    let names = |h: &Value| -> Vec<String> {
+        let mut v: Vec<String> = h["streams"].as_array().unwrap().iter().map(|s| s["topic"].as_str().unwrap().to_string()).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(names(&split), ["Ticks", "a.Ticks", "b.Ticks"], "{split}");
+    assert_eq!(names(&one), names(&split));
+    assert_eq!(one["digest"], split["digest"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
