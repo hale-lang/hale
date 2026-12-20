@@ -997,8 +997,14 @@ nothing is watched at run time.
 Four kinds of thing are held and waited for: an **exposure's** room (its
 bound), a **receiver** instance, a **thread** that waits by stopping (main, a
 pinned thread, a classic pool; a caller on an `async_io` pool parks, and
-holds no thread), and a thread's **failure handling**, which runs one
-`on_failure` at a time (spec/runtime.md). The program waits in two places:
+holds no thread), and a thread's **failure handling**, which runs the failures other threads
+post to it one `on_failure` at a time (spec/runtime.md). A violation on its
+owner's own thread posts nothing: its `on_failure` is called where it
+happens, at once, inside another `on_failure` if one is running, as it is
+today (`lotus_failure_post` answers 0 for the owner's own domain). So a
+call made inline from a failure handler, whose handler violates and whose
+owner is on that thread, is answered after its `on_failure` has run, nested,
+and needs nothing the outer one holds. The program waits in two places:
 
 | the wait | needs |
 |---|---|
