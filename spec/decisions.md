@@ -5569,3 +5569,39 @@ flag after `--lean` would be its value; the gate is `--lean-check
 <dir>`. *A `before(e1, e2)` lifecycle claim in the pilot.* The
 vocabulary has no such form yet (§6 of #1327); it arrives with the
 temporal tier.
+
+### F.70 — Asking another locus is calling a surface inside the program
+
+**Status: proposed (GH #2534), not built.** `spec/api.md` § The in-process
+transport is the contract.
+
+**The problem.** A locus that owns a connection must take one unit of work at
+a time, and the loci that need it come and go on other pools. A direct call
+on a shared `async_io` pool is not queued: a second coroutine enters the
+owner while the first is parked. A call across pools is refused (F.31). The
+bus has no reply, so a program writes an id, a keyed subscription and a wait
+on a timer, whose millisecond is the latency of every call.
+
+**The decision.** No request/reply construct is added to the bus. An API
+surface already is one: typed rows, a receiver that runs one call at a time
+in order, outcomes that tell "did not run" from "may have run", and a client
+whose caller parks. What is added is a transport that does not leave the
+program.
+
+**Considered and rejected.**
+
+- *A topic with a reply type.* It would restate the rows, the outcomes, the
+  queue and the receiver's failure in a second vocabulary, and a program that
+  moved its owner to another process would rewrite every call.
+- *Waiting on a keyed delivery* (`subscribe Reply where key == self.id`, plus
+  a wake). The smallest change, and it leaves each program to say what a
+  caller learns when the owner fails or the caller gives up.
+- *A lock.* It lets many loci into one's state, which is what a locus exists
+  to prevent.
+- *An exposure on its holder's pool, as over every other transport.* A caller
+  that holds its thread could hold the one the exposure settles calls on.
+  Beside its receivers, the exposure needs no thread a caller can hold, and
+  an inline call needs no lock.
+- *Refusing a caller that shares a thread with its receiver.* It is the
+  cheapest case, a function call, and the one a single-threaded program has.
+
