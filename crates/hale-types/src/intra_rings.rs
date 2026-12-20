@@ -117,15 +117,25 @@ fn domains_of(placement: &PlacementTable, by_type: &BTreeMap<String, crate::plac
     out
 }
 
-/// Whether the fn `key` reaches a method of the client locus of `surface`:
-/// the first such call, as a witness.
+/// Whether the fn `key` reaches a method of the client locus of `surface`.
+/// A body that is no row of the summary (an `on_failure`, which the summary
+/// keeps among its declaration bodies) is walked from its own calls.
 fn asks(summary: &AllocSummary, key: &FnKey, surface: &str) -> bool {
     let client = format!("__ApiClient_{surface}");
     let mut pred = |p: &Probe<'_>| match p {
         Probe::Resolved(k, _) if k.locus.as_deref() == Some(client.as_str()) => Some(k.display()),
         _ => None,
     };
-    witness_path(summary, key, &mut pred).is_some()
+    if summary.fns.contains_key(key) {
+        return witness_path(summary, key, &mut pred).is_some();
+    }
+    let Some(body) = summary.declaration_bodies.iter().find(|b| &b.summary.key == key) else { return false };
+    body.summary.calls.iter().any(|edge| match &edge.callee {
+        crate::alloc_summary::Callee::Resolved(k) => {
+            k.locus.as_deref() == Some(client.as_str()) || witness_path(summary, k, &mut pred).is_some()
+        }
+        _ => false,
+    })
 }
 
 pub fn intra_ring_laws(
@@ -199,6 +209,12 @@ pub fn intra_ring_laws(
                         FnKey::method(DeclId::user(fd.id), l.name.name.clone(), fd.name.name.clone()),
                         fd.name.name.clone(),
                         fd.name.span,
+                    )),
+                    // `on_failure(c: Child) { … }`, keyed as the call graph keys it
+                    LocusMember::Failure(f) => Some((
+                        FnKey::method(DeclId::user(f.id), l.name.name.clone(), "on_failure"),
+                        "on_failure".to_string(),
+                        f.span,
                     )),
                     LocusMember::Lifecycle(lc) if !lc.synthesized => {
                         let name = crate::alloc_summary::lifecycle_key(lc.kind).0;
