@@ -994,31 +994,38 @@ any depth, nothing moves. The rows, clients, receivers and placements of a
 program are all known, so `hale check` refuses the program that could, and
 nothing is watched at run time.
 
-Three kinds of thing are held and waited for: an **exposure's** room (its
-bound), a **receiver** instance, and a **thread** that waits by stopping
-(main, a pinned thread, a classic pool; a caller on an `async_io` pool parks,
-and holds no thread). For every place a client is called:
+Four kinds of thing are held and waited for: an **exposure's** room (its
+bound), a **receiver** instance, a **thread** that waits by stopping (main, a
+pinned thread, a classic pool; a caller on an `async_io` pool parks, and
+holds no thread), and a thread's **failure handling**, which runs one
+`on_failure` at a time (spec/runtime.md). The program waits in two places:
 
-| the code asking | holds |
+| the wait | needs |
 |---|---|
-| reached from a handler of an exposure | that exposure, and the receiver the handler is of |
-| reached from what the exposure runs to admit a call (its role source's `holds` or `grants`) | that exposure, which admits one call at a time |
-| reached from the `on_failure` that a handler's violation runs before the call is answered | that exposure, and the receiver |
-| on a thread that waits by stopping, whatever runs it there | that thread |
+| a client is called | the exposure, every receiver it binds, and its thread when that is another that stops |
+| a handler violates, and its owner is of another thread | that thread's failure handling, which the failed call waits for |
 
-| the exposure asked | needs |
+| the code that waits is | and holds |
 |---|---|
-| always | itself, and every receiver it binds |
-| when it runs on another thread than the caller's | that thread |
+| reached from a handler of an exposure, or is that handler violating | the exposure, and the receiver |
+| reached from what the exposure runs to admit a call (its role source's `holds` or `grants`) | the exposure, which admits one call at a time |
+| reached from an `on_failure` that a handler's violation runs | the exposure, the receiver, the handler's thread when that one stops, and the failure handling of its own |
+| on a thread that stops, whatever runs it there | that thread |
 
-Each thing held is ordered before each thing needed, and over the whole
-program that order has no ring, a thing ordered before itself among them. Then
-no set of calls can wait for one another: whoever holds the last thing in the
-order waits for none. Reached is the call graph's word, an interface call
-reaching every body of the name. The table is every piece of the program's
-code that runs between a call being made and its answer: a step added to the
-runtime there is a row added here. An exposure on the caller's own thread does
-not need it, as its call runs inline. Thus:
+Each thing held is ordered before each thing needed. A stopped caller also
+runs the failures sent to its thread while it waits, as every other wait of
+the runtime's does, so that an owner waiting on its child's answer is served;
+what that runs may ask in turn, on top of what the caller holds, so all it
+holds but its thread's failure handling is ordered before that. Over the
+whole program the order has no ring, a thing ordered before itself among them.
+Then no set of calls can wait for one another: whoever holds the last thing in
+the order waits for none.
+
+Reached is the call graph's word, an interface call reaching every body of
+the name. The tables are every piece of the program's code that runs between a
+call being made and its answer: a step added to the runtime there is a row
+added here. An exposure on the caller's own thread does not need it, as its
+call runs inline. Thus:
 
 - `orders` asks `stock`, and `stock` asks `orders`, whoever started either; or
   `orders` asks itself, whose bound its caller fills;
@@ -1026,7 +1033,13 @@ not need it, as its call runs inline. Thus:
   `work`, of exposures that have nothing to do with the first, asks one on
   main: main before `work`, and `work` before main;
 - two exposures bind one instance, and a handler of the first asks the
-  second: the receiver is held, and needed.
+  second: the receiver is held, and needed;
+- a handler on main violates, its owner on `work` runs `on_failure`, and that
+  asks an exposure on main, which is stopped until it answers.
+
+A main locus that holds a receiver on another pool, asks it, and absorbs its
+violation is none of these: main runs that `on_failure` while it waits, and
+reads `ServerError`.
 
 The diagnostic names each step of the ring and the code that takes it:
 "\`Orders::place\` holds main while it asks \`stock\` on pool \`work\`;
