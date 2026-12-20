@@ -966,8 +966,12 @@ caller is told which:
 - given up once started: `Lost("timeout")`. The handler runs to its end and
   its answer is dropped. Nothing is cancelled (§ The request lifecycle).
 
-An inline call is started when it is made, so a timeout does not cut it
-short; its answer is the handler's, however late.
+A caller on its exposure's own thread may spend its wait running the calls
+queued there, and cannot be interrupted in one. It looks at its time after
+each, and once more before its own handler is started: if the time has
+passed, its call is given up while waiting, so it is refused `timeout` and
+never runs. Only a call whose handler has started runs on past its time, and
+inline that answer is the handler's, however late.
 
 **Outcomes** are § Outcomes', typed as every client's are:
 
@@ -998,7 +1002,9 @@ and holds no thread). For every place a client is called:
 | the code asking | holds |
 |---|---|
 | reached from a handler of an exposure | that exposure, and the receiver the handler is of |
-| on a thread that waits by stopping, in a handler or not | that thread |
+| reached from what the exposure runs to admit a call (its role source's `holds` or `grants`) | that exposure, which admits one call at a time |
+| reached from the `on_failure` that a handler's violation runs before the call is answered | that exposure, and the receiver |
+| on a thread that waits by stopping, whatever runs it there | that thread |
 
 | the exposure asked | needs |
 |---|---|
@@ -1009,7 +1015,9 @@ Each thing held is ordered before each thing needed, and over the whole
 program that order has no ring, a thing ordered before itself among them. Then
 no set of calls can wait for one another: whoever holds the last thing in the
 order waits for none. Reached is the call graph's word, an interface call
-reaching every body of the name. An exposure on the caller's own thread does
+reaching every body of the name. The table is every piece of the program's
+code that runs between a call being made and its answer: a step added to the
+runtime there is a row added here. An exposure on the caller's own thread does
 not need it, as its call runs inline. Thus:
 
 - `orders` asks `stock`, and `stock` asks `orders`, whoever started either; or
