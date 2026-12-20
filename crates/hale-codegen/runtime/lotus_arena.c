@@ -32899,45 +32899,49 @@ int64_t lotus_term_size_packed(void) {
  * timeout_ms <= 0 means a pure poll (don't wait). EINTR reads as a
  * timeout so the caller's loop ticks. */
 int lotus_io_wait_fd(int fd, uint32_t events, int64_t deadline_ns);
+/* Every in-process reader of one stdin byte takes this, so two readers
+ * that both saw stdin ready cannot both read: the second finds it empty
+ * again and waits on, under its own deadline, instead of blocking in
+ * `read` (GH #2532). */
+static pthread_mutex_t g_stdin_byte_lock = PTHREAD_MUTEX_INITIALIZER;
+
 int64_t lotus_term_read_byte(int64_t timeout_ms) {
-    struct pollfd p;
-    p.fd = STDIN_FILENO;
-    p.events = POLLIN;
-    p.revents = 0;
-    int rc;
-    if (lotus_offload_here() && timeout_ms > 0) {
-        /* on an async_io pool, a park on stdin's readiness (GH #2532). The
-         * wait may answer "ready" without it (another reader holds fd 0's
-         * registration, and it took a short timer park instead), so the
-         * byte is read only once poll(2) with no timeout says it is there,
-         * and the worker never blocks in the read. */
-        int64_t deadline = lotus_now_mono_ns() + timeout_ms * 1000000LL;
-        for (;;) {
+    if (timeout_ms < 0) timeout_ms = 0;          /* "<= 0 means a pure poll" */
+    int64_t deadline = lotus_now_mono_ns() + timeout_ms * 1000000LL;
+    for (;;) {
+        struct pollfd p;
+        p.fd = STDIN_FILENO;
+        p.events = POLLIN;
+        p.revents = 0;
+        int64_t left = deadline - lotus_now_mono_ns();
+        if (left > 0 && lotus_offload_here()) {
+            /* on an async_io pool, a park on stdin's readiness */
             int w = lotus_io_wait_fd(STDIN_FILENO, EPOLLIN, deadline);
-            if (w != 0) { rc = w == 1 ? 0 : -1; break; }
-            p.revents = 0;
-            rc = poll(&p, 1, 0);
-            if (rc != 0) break;
-            if (lotus_now_mono_ns() >= deadline) { rc = 0; break; }
+            if (w == 1) return -1;
+            if (w < 0) return -2;
+        } else if (left > 0) {
+            int ms = (int)((left + 999999) / 1000000);
+            int rc = poll(&p, 1, ms);
+            if (rc == 0) return -1;
+            if (rc < 0 && errno != EINTR) return -2;
         }
-    } else {
-        rc = poll(&p, 1, (int)timeout_ms);
+        /* Readiness said there may be a byte: take it only under the lock,
+         * and only if it is still there, so the read never blocks. */
+        pthread_mutex_lock(&g_stdin_byte_lock);
+        p.revents = 0;
+        int ready = poll(&p, 1, 0);
+        int64_t out = -3;                        /* not there: wait again */
+        if (ready > 0) {
+            unsigned char b;
+            ssize_t n = read(STDIN_FILENO, &b, 1);
+            out = n == 1 ? (int64_t)b : n == 0 ? -2 : (errno == EINTR || errno == EAGAIN) ? -3 : -2;
+        } else if (ready < 0 && errno != EINTR) {
+            out = -2;
+        }
+        pthread_mutex_unlock(&g_stdin_byte_lock);
+        if (out != -3) return out;
+        if (lotus_now_mono_ns() >= deadline) return -1;
     }
-    if (rc == 0) {
-        return -1;
-    }
-    if (rc < 0) {
-        return (errno == EINTR) ? -1 : -2;
-    }
-    unsigned char b;
-    ssize_t n = read(STDIN_FILENO, &b, 1);
-    if (n == 1) {
-        return (int64_t)b;
-    }
-    if (n == 0) {
-        return -2;
-    }
-    return (errno == EINTR) ? -1 : -2;
 }
 
 /* hale-bun upstream item 4: pick the IoError surface label for a
@@ -34054,6 +34058,13 @@ int lotus_process_spawn_with(
  * The blocking wait polls `waitpid(WNOHANG)` with a sleep that grows
  * from 1 ms to 10 ms, never past the deadline. Returns errno on
  * failure (ECHILD when already reaped). */
+typedef struct { pid_t pid; int status; } lotus_stop_call;
+
+static void lotus_stop_go(void *arg) {
+    lotus_stop_call *c = (lotus_stop_call *)arg;
+    lotus_process_stop_group(c->pid, &c->status);
+}
+
 int lotus_process_wait_deadline(
     int32_t pid,
     int64_t deadline_ns,
@@ -34079,7 +34090,11 @@ int lotus_process_wait_deadline(
         }
         int64_t left = deadline_ns - lotus_process_mono_ns();
         if (left <= 0) {
-            lotus_process_stop_group((pid_t)pid, &status);
+            /* TERM, its grace and the reap wait on the child: on an
+             * async_io pool, on a helper thread (GH #2532) */
+            lotus_stop_call sc = { (pid_t)pid, 0 };
+            lotus_offload(lotus_stop_go, &sc);
+            status = sc.status;
             *out_code = -3;
             *out_signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
             return 0;

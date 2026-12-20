@@ -727,3 +727,51 @@ fn process_calls_fail_cleanly_and_overlap() {
     assert_eq!(run.line(), "slow 0");
     run.ends_well();
 }
+
+/// #2540 review: a child past its deadline that ignores TERM is stopped
+/// (TERM, the grace, KILL, the reap) off the pool's worker: a locus on the
+/// same pool keeps answering through it.
+#[test]
+fn stopping_an_overdue_child_holds_nobody_else_on_the_pool() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        topic Tick { payload: Go; subject: "tick"; }
+        locus Waiter {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) {
+                let c = std::process::spawn_with("sh\n-c\ntrap '' TERM; sleep 5", std::process::SpawnOptions { timeout: 50ms }) or { println("spawn failed"); return; };
+                std::time::sleep(100ms);
+                let code = std::process::wait(c) or -9;
+                println("stopped ", code);
+            }
+        }
+        locus Ticker {
+            bus { subscribe Tick as on_tick; }
+            fn on_tick(g: Go) { println("tick ", g.n); }
+        }
+        main locus App {
+            params { w: Waiter = Waiter { }; t: Ticker = Ticker { }; }
+            placement {
+                w: cooperative(pool = edge) where async_io;
+                t: cooperative(pool = edge) where async_io;
+            }
+            bus { publish Start; publish Tick; }
+            run() {
+                Start <- Go { n: 0 };
+                std::time::sleep(130ms);
+                let mut i = 1;
+                while i <= 3 { Tick <- Go { n: i }; std::time::sleep(15ms); i = i + 1; }
+                std::time::sleep(600ms);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_overdue", false);
+    let run = prog.run(&[]);
+    for n in 1..=3 {
+        assert_eq!(run.line(), format!("tick {n}"), "the ticks come while the child is stopped");
+    }
+    assert!(run.line().starts_with("stopped "));
+    run.ends_well();
+}
