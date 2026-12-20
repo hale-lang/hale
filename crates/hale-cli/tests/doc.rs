@@ -435,13 +435,13 @@ fn sigs_outline_is_the_surface_as_written() {
 // client.hl
 const MAX_LINE: Int = 4096;
 @form(vec) locus Pending
-  // generated: push(x), get(i) fallible(IndexError), set(i, x) fallible(IndexError), pop() fallible(IndexError), len(), is_empty(), sort(), sort_by(cmp), sort_desc_by(cmp), clear(), truncate(n)
+  // generated: push(x), get(i) -> T fallible(IndexError), set(i, x) fallible(IndexError), pop() -> T fallible(IndexError), len() -> Int, is_empty() -> Bool, sort(), sort_by(cmp), sort_desc_by(cmp), clear(), truncate(n)
 @form(vec) locus Flags
-  // generated: push(x), get(i) fallible(IndexError), set(i, x) fallible(IndexError), pop() fallible(IndexError), len(), is_empty(), sort_by(cmp), sort_desc_by(cmp), clear(), truncate(n)
+  // generated: push(x), get(i) -> T fallible(IndexError), set(i, x) fallible(IndexError), pop() -> T fallible(IndexError), len() -> Int, is_empty() -> Bool, sort_by(cmp), sort_desc_by(cmp), clear(), truncate(n)
 @form(hashmap) locus Tallies
-  // generated: get(key) fallible(KeyError), set(value), has(key), remove(key) fallible(KeyError), len(), is_empty(), key_at(i) fallible(IndexError), entry_at(i) fallible(IndexError), bump(key)
+  // generated: get(key) -> T fallible(KeyError), set(value), has(key) -> Bool, remove(key) fallible(KeyError), len() -> Int, is_empty() -> Bool, key_at(i) -> K fallible(IndexError), entry_at(i) -> T fallible(IndexError), bump(key)
 @form(hashmap) locus Quotes
-  // generated: get(key) fallible(KeyError), set(value), has(key), remove(key) fallible(KeyError), len(), is_empty(), key_at(i) fallible(IndexError), entry_at(i) fallible(IndexError)
+  // generated: get(key) -> T fallible(KeyError), set(value), has(key) -> Bool, remove(key) fallible(KeyError), len() -> Int, is_empty() -> Bool, key_at(i) -> K fallible(IndexError), entry_at(i) -> T fallible(IndexError)
 @sealed locus Client {
   params { url: String = \"tcp://127.0.0.1:4222\"; timeout: Duration = 5s; delivery: Delivery = Delivery::AtLeastOnce; }
   bus { publish ClientOut; }

@@ -41764,11 +41764,11 @@ pub(crate) const SOCKOPT_NAMES: &[&str] = &[
 ];
 
 /// Public accessors for `hale doc --stdlib` (hale-cli): the
-/// concatenated stdlib source (for /// doc-comment recovery and
+/// bundled stdlib sources (for /// doc-comment recovery and
 /// decl parsing) and the public-path → mangled-name table (to
 /// display entries under their `std::` names).
-pub fn stdlib_doc_source() -> &'static str {
-    hale_stdlib::AP_SOURCE
+pub fn stdlib_doc_sources() -> &'static [&'static str] {
+    hale_stdlib::DOC_SOURCES
 }
 pub fn stdlib_path_renames() -> &'static [(&'static [&'static str], &'static str)] {
     hale_stdlib::PATH_RENAMES

@@ -15,6 +15,8 @@ mod build_tls_openssl;
 mod debug_info;
 #[path = "doc.rs"]
 mod doc;
+#[path = "doc_topics.rs"]
+mod doc_topics;
 #[path = "ffi_export_reentry.rs"]
 mod ffi_export_reentry;
 #[path = "fmt.rs"]

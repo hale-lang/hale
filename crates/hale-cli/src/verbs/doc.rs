@@ -239,23 +239,26 @@ pub(crate) fn run_doc(rest: &[String]) -> ExitCode {
 }
 
 /// `hale doc --stdlib [<query>]` / `hale doc std::<path>` — the `std::` API reference (GH #2417:
-/// cut to one module, one entry or the entries a word matches). Merges three
-/// sources of truth: the rename table (public `std::` path per
-/// mangled decl), the bundled stdlib source (decl shapes + `///`
-/// doc comments — public method surface of each locus), and the
+/// cut to one module, one entry or the entries a word matches). Merges
+/// the sources of truth: the rename table (public `std::` path per
+/// mangled decl), the bundled stdlib sources (decl shapes + `///`
+/// doc comments — public method surface of each locus), the
 /// typecheck signature table (the C-primitive-backed free fns that
-/// have no .hl decl). Grouped by namespace; Markdown or JSON like
-/// the seed mode.
+/// have no .hl decl), the compiler's injected types, and the pages for
+/// what the language has built in (`doc_topics`). Grouped by namespace;
+/// Markdown or JSON like the seed mode.
 pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, query: Option<&str>) -> ExitCode {
     use hale_syntax::ast::{LocusMember, TopDecl};
-    let src = hale_codegen::stdlib_doc_source();
-    let program = match hale_syntax::parse_source(src) {
-        Ok(p) => p,
-        Err(_) => {
-            eprintln!("hale doc --stdlib: bundled stdlib does not parse (bug)");
-            return ExitCode::from(1);
+    let mut programs = Vec::new();
+    for src in hale_codegen::stdlib_doc_sources() {
+        match hale_syntax::parse_source(src) {
+            Ok(p) => programs.push((*src, p)),
+            Err(_) => {
+                eprintln!("hale doc --stdlib: bundled stdlib does not parse (bug)");
+                return ExitCode::from(1);
+            }
         }
-    };
+    }
     // mangled name -> public path segments
     let mut public: BTreeMap<&str, String> = BTreeMap::new();
     for (segs, mangled) in hale_codegen::stdlib_path_renames() {
@@ -273,6 +276,10 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
         out
     };
 
+    // A type no path names (a transport's own storage): what is declared
+    // with it is not the reader's either.
+    let internal = |ty: &str| demangle(ty).contains("__");
+
     // namespace ("std::metrics") -> entries
     let mut groups: BTreeMap<String, Vec<DocEntry>> = BTreeMap::new();
     let ns_of = |path: &str| -> String {
@@ -282,7 +289,12 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
         }
     };
 
-    for item in &program.items {
+    for (src, item) in programs.iter().flat_map(|(src, p)| p.items.iter().map(move |i| (*src, i))) {
+        // a declaration a page documents has no entry beside it
+        let public: &BTreeMap<&str, String> = match item {
+            TopDecl::Locus(l) if public.get(l.name.name.as_str()).is_some_and(|p| super::doc_topics::covers(p)) => continue,
+            _ => &public,
+        };
         match item {
             TopDecl::Fn(fd) => {
                 let Some(path) = public.get(fd.name.name.as_str()) else {
@@ -316,7 +328,7 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
                     TypeDeclBody::Struct(fields) => {
                         let fs = fields
                             .iter()
-                            .filter(|f| !f.name.name.starts_with("__"))
+                            .filter(|f| !f.name.name.starts_with("__") && !internal(&lsp::type_expr_str(&f.ty)))
                             .map(|f| {
                                 format!(
                                     "{}: {};",
@@ -348,6 +360,19 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
                         src,
                     ),
                 };
+                // a field's own `///`, where the type's says "see the field"
+                let members = match &t.body {
+                    TypeDeclBody::Struct(fields) => fields
+                        .iter()
+                        .filter(|f| !f.name.name.starts_with("__"))
+                        .map(|f| DocMember {
+                            signature: format!("{}: {}", f.name.name, demangle(&lsp::type_expr_str(&f.ty))),
+                            doc: doc_comment_above(src, f.name.span.start.as_usize()),
+                        })
+                        .filter(|m| !m.doc.is_empty())
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 groups.entry(ns_of(path)).or_default().push(DocEntry {
                     kind: "type",
                     name: path.clone(),
@@ -356,6 +381,19 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
                         src,
                         t.name.span.start.as_usize(),
                     ),
+                    members,
+                });
+            }
+            TopDecl::Interface(iface) => {
+                let Some(path) = public.get(iface.name.name.as_str()) else {
+                    continue;
+                };
+                let leaf = path.rsplit("::").next().unwrap_or(path);
+                groups.entry(ns_of(path)).or_default().push(DocEntry {
+                    kind: "interface",
+                    name: path.clone(),
+                    signature: demangle(&doc_interface_signature(iface, leaf, |m| !internal(m))),
+                    doc: doc_comment_above(src, iface.name.span.start.as_usize()),
                     members: Vec::new(),
                 });
             }
@@ -396,11 +434,12 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
                             params_sig = ps;
                         }
                         LocusMember::Fn(fd) => {
-                            if fd.name.name.starts_with("__") {
+                            let signature = demangle(&doc_fn_signature(fd));
+                            if fd.name.name.starts_with("__") || signature.contains("__") {
                                 continue;
                             }
                             members.push(DocMember {
-                                signature: demangle(&doc_fn_signature(fd)),
+                                signature,
                                 doc: doc_comment_above(
                                     src,
                                     fd.name.span.start.as_usize(),
@@ -485,17 +524,47 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
         }
     }
 
+    // The error types the compiler declares (`KeyError`): a path names
+    // one, and no source does.
+    for (segs, name) in hale_codegen::stdlib_path_renames() {
+        let path = segs.join("::");
+        let Some(t) = hale_types::builtin_types::BUILTIN_TYPES.iter().find(|t| t.name == *name) else { continue };
+        if groups.values().flatten().any(|e| e.name == path) {
+            continue;
+        }
+        let fields: Vec<String> = t
+            .fields
+            .iter()
+            .map(|(f, p)| format!("{}: {};", f, hale_types::ty::Ty::Prim(*p).display()))
+            .collect();
+        groups.entry(ns_of(&path)).or_default().push(DocEntry {
+            kind: "type",
+            name: path,
+            signature: format!("type {} {{ {} }}", t.name, fields.join(" ")),
+            doc: String::new(),
+            members: Vec::new(),
+        });
+    }
+    let topics = super::doc_topics::TOPICS;
+    groups.insert(super::doc_topics::GROUP.to_string(), topics.iter().map(|t| t.entry()).collect());
+
     // GH #2417: the cut. A namespace keeps its group; a full path keeps
     // its entry; anything else is a word, matched case-insensitively
-    // against each entry's leaf name, then its path, then its doc, in
-    // that order of closeness. Nothing matching is exit 1 with the
+    // against each entry's leaf name, then its path, signature and doc, in
+    // that order of closeness. A built-in's page is found by any of its
+    // words first, and alone when the query is spelled as only one can be
+    // (`@form(vec)`, `ws::Hub`). Nothing matching is exit 1 with the
     // nearest leaf names, so a guess costs one round, not a search.
     let mut title = String::from("# API — std\n");
     let mut ranked: Option<Vec<(String, Vec<DocEntry>)>> = None;
     if let Some(q) = query {
         let ql = q.to_ascii_lowercase();
         let leaf_of = |name: &str| name.rsplit("::").next().unwrap_or(name).to_ascii_lowercase();
-        if let Some(entries) = groups.get(q) {
+        let pages: Vec<DocEntry> = topics.iter().filter(|t| t.named(q)).map(|t| t.entry()).collect();
+        if !pages.is_empty() && (q.contains("::") || q.contains('@')) {
+            groups = BTreeMap::new();
+            groups.insert(super::doc_topics::GROUP.to_string(), pages);
+        } else if let Some(entries) = groups.get(q) {
             let kept = entries.clone();
             groups = BTreeMap::new();
             groups.insert(q.to_string(), kept);
@@ -512,19 +581,22 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
         } else {
             let rank = |e: &DocEntry| -> Option<u8> {
                 let leaf = leaf_of(&e.name);
-                if leaf == ql {
+                if leaf == ql || pages.iter().any(|p| p.name == e.name) {
                     Some(0)
                 } else if leaf.starts_with(&ql) {
                     Some(1)
                 } else if e.name.to_ascii_lowercase().contains(&ql) {
                     Some(2)
-                } else if e.doc.to_ascii_lowercase().contains(&ql)
-                    || e.members.iter().any(|m| {
-                        m.signature.to_ascii_lowercase().contains(&ql)
-                            || m.doc.to_ascii_lowercase().contains(&ql)
-                    })
+                } else if e.signature.to_ascii_lowercase().contains(&ql)
+                    || e.members.iter().any(|m| m.signature.to_ascii_lowercase().contains(&ql))
                 {
+                    // what has a field or a method of that name, before
+                    // what only speaks of it
                     Some(3)
+                } else if e.doc.to_ascii_lowercase().contains(&ql)
+                    || e.members.iter().any(|m| m.doc.to_ascii_lowercase().contains(&ql))
+                {
+                    Some(4)
                 } else {
                     None
                 }
@@ -532,7 +604,9 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
             let mut hits: Vec<(u8, String, DocEntry)> = Vec::new();
             for (ns, entries) in &groups {
                 for e in entries {
-                    if let Some(r) = rank(e) {
+                    // a word that names a page has its answer: only the
+                    // entries named like it stand beside it
+                    if let Some(r) = rank(e).filter(|r| pages.is_empty() || *r <= 1) {
                         hits.push((r, ns.clone(), e.clone()));
                     }
                 }
@@ -561,7 +635,9 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
                 );
                 return ExitCode::from(1);
             }
-            hits.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.name.cmp(&b.2.name)));
+            // a page before an entry whose name is the same word
+            let page = |e: &DocEntry| e.kind == "builtin";
+            hits.sort_by(|a, b| (a.0, !page(&a.2), &a.2.name).cmp(&(b.0, !page(&b.2), &b.2.name)));
             // the ranking survives rendering: one section per hit, in
             // rank order, instead of the namespace map's order (review on
             // #2425)
@@ -674,13 +750,21 @@ fn stdlib_sigs(ordered: &[(String, Vec<DocEntry>)], query: Option<&str>, json: b
             if e.kind == "fn" && !signature.ends_with(';') {
                 signature.push(';');
             }
-            members.extend(e.members.iter().map(|m| format!("{};", m.signature)));
+            // A struct's fields are in its signature, and the members its
+            // full entry has beside it are those fields' docs. A form's
+            // methods are the compiler's, its signature a whole locus.
+            let mut generated = Vec::new();
+            match e.kind {
+                "type" => {}
+                "builtin" => generated = e.members.iter().map(|m| m.signature.clone()).collect(),
+                _ => members.extend(e.members.iter().map(|m| format!("{};", m.signature))),
+            }
             let entry = crate::verbs::doc_sigs::SigEntry {
                 kind: e.kind,
                 name: e.name.clone(),
                 signature,
                 members,
-                generated: Vec::new(),
+                generated,
             };
             entry.render(&mut out);
             if json {
@@ -1048,40 +1132,10 @@ pub(crate) fn doc_entries_for(
                 });
             }
             TopDecl::Interface(iface) => {
-                let ms = iface
-                    .methods
-                    .iter()
-                    .map(|m| {
-                        let ps = m
-                            .params
-                            .iter()
-                            .map(|p| {
-                                format!(
-                                    "{}: {}",
-                                    p.name.name,
-                                    lsp::type_expr_str(&p.ty)
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let ret = m
-                            .ret
-                            .as_ref()
-                            .map(|r| {
-                                format!(" -> {}", lsp::type_expr_str(r))
-                            })
-                            .unwrap_or_default();
-                        format!("fn {}({}){};", m.name.name, ps, ret)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 out.push(DocEntry {
                     kind: "interface",
                     name: iface.name.name.clone(),
-                    signature: format!(
-                        "interface {} {{ {} }}",
-                        iface.name.name, ms
-                    ),
+                    signature: doc_interface_signature(iface, &iface.name.name, |_| true),
                     doc: doc_comment_above(
                         src,
                         iface.name.span.start.as_usize(),
@@ -1147,6 +1201,23 @@ pub(crate) fn doc_entries_for(
         }
     }
     out
+}
+
+/// `interface N { fn m(p: T) -> R; … }`, under the name `name`, with the
+/// methods whose signature `keep` takes.
+fn doc_interface_signature(iface: &hale_syntax::ast::InterfaceDecl, name: &str, keep: impl Fn(&str) -> bool) -> String {
+    let methods: Vec<String> = iface
+        .methods
+        .iter()
+        .map(|m| {
+            let params: Vec<String> =
+                m.params.iter().map(|p| format!("{}: {}", p.name.name, lsp::type_expr_str(&p.ty))).collect();
+            let ret = m.ret.as_ref().map(|r| format!(" -> {}", lsp::type_expr_str(r))).unwrap_or_default();
+            format!("fn {}({}){};", m.name.name, params.join(", "), ret)
+        })
+        .filter(|m| keep(m))
+        .collect();
+    format!("interface {} {{ {} }}", name, methods.join(" "))
 }
 
 /// GH #2231: a claims list as members: each `adopt` line, then each

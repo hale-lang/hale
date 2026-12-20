@@ -67,7 +67,7 @@ Every subcommand accepts `--help` (or `-h`) as its first argument.
 | `hale test <file\|dir>` | Build and execute `*_test.hl` files |
 | `hale bench <file\|dir>` | Build and execute `*_bench.hl` benchmarks (`ns/op`, `allocs/op`) |
 | `hale fmt <file\|dir>` | Canonical zero-config formatter (100-column structural line breaking; skips `vendor/`, dot-dirs, and directories containing `.hale-fmt-frozen`) |
-| `hale doc [<file\|dir> \| --stdlib [<word>] \| std::<path>] [--sigs]` | Render documentation from `///` comments, or the standard library reference: the whole page, one module (`std::str`), one entry (`std::str::split`) or the entries a word matches (`--stdlib split`); `--sigs` for the signatures alone, one declaration per line with no doc text (a package's surface at a glance); `--json` for tools |
+| `hale doc [<file\|dir> \| --stdlib [<word>] \| std::<path>] [--sigs]` | Render documentation from `///` comments, or the standard library reference: the whole page, one module (`std::str`), one entry (`std::str::split`) or the entries a word matches (`--stdlib split`), what the language has built in among them (`hale doc ws::Hub`, `@repo`, `ring_buffer`); `--sigs` for the signatures alone, one declaration per line with no doc text (a package's surface at a glance); `--json` for tools |
 | `hale fetch` | Clone and pin git dependencies from `hale.toml` into `vendor/` and `hale.lock` |
 | `hale inputs <seed>` | List every source file read by a build of `<seed>`, following all `import` edges |
 | `hale targets` | List all target triples known to the compiler and their support status |

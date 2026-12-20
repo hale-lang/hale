@@ -513,7 +513,7 @@ writes for a declaration is one `// generated:` line under it: an
 enum's `E::name` / `E::parse` / `E::variants` / `E::index` (those
 the enum pass writes for it, spec/types.md: none it would refuse, and
 none whose word a variant of the enum takes), a `@form` locus's synthesized methods
-(spec/forms.md) and the `has_x` / `clear_x` flags of an `x?` field.
+(spec/forms.md), with what each answers (`T` the cell, `K` its key), and the `has_x` / `clear_x` flags of an `x?` field.
 A method the cell cannot take is left out: `sort()` on a vec whose
 cell has no ordering of its own (only `Int`, `Float` and `String`
 do), `bump(key)` on a hashmap whose cell is more than its key and one
@@ -527,10 +527,31 @@ is one record per line (`file`/`kind`/`name`/`signature`, and
 as its first member; `effects` on each `--json` record).
 
 `hale doc --stdlib` renders the `std::` surface instead: the
-rename table supplies public paths, the bundled stdlib source
-supplies decl shapes + `///` docs (mangled param types demangled;
-internal-typed params hidden), and the typecheck signature table
-supplies the C-primitive-backed free fns that have no `.hl` decl.
+rename table supplies public paths, the bundled stdlib sources
+supply decl shapes + `///` docs, a struct's documented fields among
+them (mangled param types demangled; internal-typed params, fields and
+methods hidden), the typecheck signature table supplies the
+C-primitive-backed free fns that have no `.hl` decl, and the
+compiler's table supplies the error types it declares. Every public
+path has an entry or a page (below). The sources are all of them, the
+ones appended only to a program that names them included: until
+v0.53.0 those were left out, `std::http::Server` and the TLS options
+with them.
+
+It ends with the pages for what the language has built in and no
+declaration states: `@form` and each form, `@repo`, `api::serve`, the
+transports (`http::Rest`, `http::Rpc`, `mcp::Rpc`, `grpc::Rpc`,
+`unix::Rpc`) and the hubs (`ws::Hub`, `udp::Hub`), under the heading
+"built into the language" (`"kind": "builtin"` with `--json`). A page is
+what it is written like, its rules in short and one whole program. The
+name, its library path or a plain word finds it: `hale doc ws::Hub`,
+`hale doc std::api::ws::Hub` and `hale doc Hub`, `hale doc @repo`,
+`hale doc ring_buffer`. A word that names a page shows the page, then
+only the entries named like the word. The pages are held to the
+compiler by test: `hale verify` takes each program, a form's methods
+are the ones `--sigs` writes and its program calls every one, and a
+transport's fields are the ones its literal takes.
+
 The spec/stdlib.md tables remain the canonical CONTRACT; the
 generated reference is the browsable companion, and stdlib
 declarations grow `///` docs namespace-by-namespace (metrics,
