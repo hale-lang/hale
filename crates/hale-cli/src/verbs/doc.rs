@@ -550,7 +550,7 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
 
     // GH #2417: the cut. A namespace keeps its group; a full path keeps
     // its entry; anything else is a word, matched case-insensitively
-    // against each entry's leaf name, then its path, then its doc, in
+    // against each entry's leaf name, then its path, signature and doc, in
     // that order of closeness. A built-in's page is found by any of its
     // words first, and alone when the query is spelled as only one can be
     // (`@form(vec)`, `ws::Hub`). Nothing matching is exit 1 with the
@@ -587,14 +587,16 @@ pub(crate) fn run_doc_stdlib(json: bool, sigs: bool, out_path: Option<PathBuf>, 
                     Some(1)
                 } else if e.name.to_ascii_lowercase().contains(&ql) {
                     Some(2)
-                } else if e.doc.to_ascii_lowercase().contains(&ql)
-                    || e.signature.to_ascii_lowercase().contains(&ql)
-                    || e.members.iter().any(|m| {
-                        m.signature.to_ascii_lowercase().contains(&ql)
-                            || m.doc.to_ascii_lowercase().contains(&ql)
-                    })
+                } else if e.signature.to_ascii_lowercase().contains(&ql)
+                    || e.members.iter().any(|m| m.signature.to_ascii_lowercase().contains(&ql))
                 {
+                    // what has a field or a method of that name, before
+                    // what only speaks of it
                     Some(3)
+                } else if e.doc.to_ascii_lowercase().contains(&ql)
+                    || e.members.iter().any(|m| m.doc.to_ascii_lowercase().contains(&ql))
+                {
+                    Some(4)
                 } else {
                     None
                 }
@@ -748,13 +750,21 @@ fn stdlib_sigs(ordered: &[(String, Vec<DocEntry>)], query: Option<&str>, json: b
             if e.kind == "fn" && !signature.ends_with(';') {
                 signature.push(';');
             }
-            members.extend(e.members.iter().map(|m| format!("{};", m.signature)));
+            // A struct's fields are in its signature, and the members its
+            // full entry has beside it are those fields' docs. A form's
+            // methods are the compiler's, its signature a whole locus.
+            let mut generated = Vec::new();
+            match e.kind {
+                "type" => {}
+                "builtin" => generated = e.members.iter().map(|m| m.signature.clone()).collect(),
+                _ => members.extend(e.members.iter().map(|m| format!("{};", m.signature))),
+            }
             let entry = crate::verbs::doc_sigs::SigEntry {
                 kind: e.kind,
                 name: e.name.clone(),
                 signature,
                 members,
-                generated: Vec::new(),
+                generated,
             };
             entry.render(&mut out);
             if json {

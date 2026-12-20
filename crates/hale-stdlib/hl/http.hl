@@ -41,35 +41,25 @@
 type __StdHttpRequest {
     method: String;
     path: String;
-    /// Defaults let a hand-built Request (unit tests, Router
-    /// dispatch probes — the documented parse_request-adjacent
-    /// pattern) spell only what it means: method + path (+ body).
-    /// GH #470 made literal fields checked for real; these
-    /// defaults keep that check ergonomic rather than pedantic.
+    // Defaults let a hand-built Request (unit tests, Router
+    // dispatch probes — the documented parse_request-adjacent
+    // pattern) spell only what it means: method + path (+ body).
+    // GH #470 made literal fields checked for real; these
+    // defaults keep that check ergonomic rather than pedantic.
     version: String = "HTTP/1.1";
     headers: String = "";
     body: String = "";
-    /// GH #2356: the body as bytes, beside the String view. `parse_request`
-    /// fills it from the body it parses (a String in, so the two agree);
-    /// `http::Rest`'s fallback sets it to the body as received, every
-    /// byte, before the program's handler runs, so a `multipart/form-data`
-    /// upload whose bytes include a NUL can be read whole. A hand-built
-    /// Request leaves it empty. `body` stays the String view it was, so
-    /// nothing that reads it changes.
+    /// The body as received, every byte, where `body` ends at the first
+    /// NUL: read an upload from here. Empty in a Request built by hand.
     body_bytes: Bytes = b"";
-    /// The live connection fd (Upgrade/takeover surface,
-    /// 2026-07-19). Populated by the Server's per-connection
-    /// loop before dispatch; -1 when the Request was built by
-    /// `parse_request` outside a Server (unit tests, Router
-    /// dispatch probes). Only meaningful together with
-    /// `Response { takeover: true }` — stash it (typically
-    /// publish to a session locus) and the connection is yours.
-    /// Over TLS it is -1: the fd is the session's.
+    /// The connection, over plaintext: what a handler that answers
+    /// `takeover` or `takeover_raw` writes and closes, and what a
+    /// `std::http::BodyWriter` is built on. -1 over TLS (`conn_tls` is the
+    /// connection there) and in a Request no server made.
     conn_fd: Int = -1;
-    /// Over TLS, the connection's session (a `std::io::tls`
-    /// handle), which a takeover writes and closes through
-    /// (`std::io::tcp::Stream { conn_fd: -1, tls: req.conn_tls }`,
-    /// `std::io::tls::close`); -1 over plaintext.
+    /// The connection, over TLS: a takeover writes it with
+    /// `std::io::tls::send_bytes` and ends it with `std::io::tls::close`.
+    /// -1 over plaintext.
     conn_tls: Int = -1;
 }
 
@@ -93,7 +83,14 @@ type __StdHttpRequest {
 /// body's bytes), `Connection: close`, then `headers`, a blank line and
 /// the body, and close the connection. The method does not change that: a
 /// `HEAD` is answered with the body too, so a handler that must send the
-/// head alone returns `takeover_raw` after writing it.
+/// head alone writes it itself and answers `takeover_raw`.
+///
+/// After a takeover the connection is the handler's. It is `req.conn_fd`
+/// over plaintext, written with `std::io::tcp::send_fd` and closed with
+/// `std::io::tcp::close_fd`; over TLS `conn_fd` is -1 and it is
+/// `req.conn_tls`, written with `std::io::tls::send_bytes` and closed with
+/// `std::io::tls::close`. One never closed leaks. Its 5 s receive timeout
+/// is still set (`set_recv_timeout` in either module changes it).
 type __StdHttpResponse {
     status: Int;
     content_type: String = "text/plain";
@@ -106,20 +103,17 @@ type __StdHttpResponse {
     /// image, an archive) are sent with `takeover_raw`.
     body: String;
     /// Only the status line, `headers` and the blank line are written, and
-    /// the connection stays open as `req.conn_fd`, which is the handler's
-    /// from then on: for `101 Switching Protocols`, or a tunnel's 200. The
-    /// connection's 5 s receive timeout is still set; change it with
-    /// `std::io::tcp::set_recv_timeout`.
+    /// the connection stays open and is the handler's from then on: for
+    /// `101 Switching Protocols`, or a tunnel's 200.
     takeover: Bool = false;
-    /// Nothing is written: `status`, `headers` and `body` are ignored and
-    /// `req.conn_fd` is the handler's, to write the whole response on, the
-    /// status line included, with `std::io::tcp::send_fd`, and to close
-    /// with `std::io::tcp::close_fd`, now or later. One never closed leaks.
-    /// It wins over `takeover`, and the 5 s receive timeout is still set.
+    /// Nothing is written: `status`, `headers` and `body` are ignored, and
+    /// the connection is the handler's, to write the whole response on, the
+    /// status line included, now or later. It wins over `takeover`.
     takeover_raw: Bool = false;
     /// Set by the `end()` of a `std::http::BodyWriter` or
     /// `std::http::SseWriter`, never by hand: the head and the chunks are
     /// sent already, so only the last chunk is written before the close.
+    /// Over plaintext only: over TLS the answer is a 500.
     streamed: Bool = false;
 }
 

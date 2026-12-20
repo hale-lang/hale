@@ -202,5 +202,29 @@ fn the_words_a_reader_has_find_the_page() {
     let response = &items("takeover_raw")[0];
     assert_eq!(text(response, "name"), "std::http::Response");
     let members = response["members"].to_string();
+    // a takeover over TLS is the session's, not the fd's (#2529 review)
+    assert!(text(response, "doc").contains("`req.conn_tls`") && text(response, "doc").contains("`std::io::tls::send_bytes`"));
     assert!(text(response, "doc").contains("`HEAD`") && members.contains("takeover_raw: Bool") && members.contains("headers: String"));
+}
+
+/// `--sigs` states each thing once: a struct's fields are its signature's,
+/// and a form's methods its one generated line.
+#[test]
+fn the_outline_states_a_field_and_a_method_once() {
+    let outline = |query: &str| {
+        let (ok, out, err) = hale(&["doc", "--sigs", "--stdlib", "--query", query]);
+        assert!(ok, "{query}: {err}");
+        out
+    };
+    for (query, field) in [("std::http::Response", "takeover_raw: Bool;"), ("std::http::Request", "conn_tls: Int;")] {
+        let out = outline(query);
+        assert_eq!(out.matches(field).count(), 1, "{out}");
+        assert_eq!(out.matches('{').count(), 1, "one body: {out}");
+    }
+    let ring = outline("@form(ring_buffer)");
+    assert!(
+        ring.contains("{ capacity { pool events of T; } }\n  // generated: push(x) -> Bool, pop() -> T fallible(EmptyError), "),
+        "{ring}"
+    );
+    assert_eq!(ring.matches("push(x)").count(), 1, "{ring}");
 }
