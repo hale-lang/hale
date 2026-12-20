@@ -976,26 +976,86 @@ short; its answer is the handler's, however late.
 | the receiver failed, drained or was replaced before the call started | `Refusal`, `unavailable` | no |
 | the exposure was stopping | `Refusal`, `shutting_down` | no |
 | the bound was reached, under `on_full: refuse` | `Refusal`, `full` | no |
-| the receiver is already waiting on this caller (below) | `Refusal`, `unavailable`, reason `cycle` | no |
 | the caller's own drain ended its wait | `Refusal` or `Lost`, as for a timeout | no, or perhaps |
 
 A caller that is dissolved before its answer arrives has given up its call in
 the same way; nothing is delivered to it and nothing is kept for it.
 
-**A cycle is refused, not waited for.** A receiver that asks another, which
-asks it back, would wait for itself. Each call carries the receivers whose
-calls it was made under, and one made to a receiver in that list is refused
-at once. On one thread this is also what keeps a second call out of a
-receiver whose first has not returned. `hale check` warns where the rows and
-clients of the program already close such a ring.
+**Asks form no ring, and the check says so.** A handler that waits keeps its
+receiver, its place in the bound and, off an `async_io` pool, its thread
+until it is answered. If what it waits for needs one of them, nothing moves.
+No order of calls decides this at run time: the rows, the clients and the
+placements of a program are all known, so `hale check` refuses the program
+that could.
+
+- *No exposure is asked, directly or through others, by a handler it
+  serves.* Exposure `a` asks `b` when code a handler of `a` reaches (the
+  call graph, an interface call reaching every body of the name) calls a
+  client of `b`. The graph of exposures has no cycle, an exposure asking
+  itself among them: "\`Orders::place\` (exposure \`orders\`) asks \`stock\`,
+  whose \`Stock::take\` asks \`orders\`: each could wait for the other; tell
+  one of them with a topic". The exposure is the unit, not the receiver,
+  because its bound is shared by every receiver it binds.
+- *A caller that holds its thread asks nothing that needs it.* Where a call
+  is made on main, a pinned thread or a classic pool, to an exposure that
+  runs on another thread, no exposure that one asks in turn, at any depth,
+  runs on the caller's: "\`App::run\` holds main while it asks \`orders\`,
+  whose \`Orders::place\` asks \`audit\`, which runs on main". A caller on an
+  `async_io` pool parks and holds nothing.
+
+Both are judged over every path the program has, so a program whose calls
+would never in fact overlap is refused as well. A publish that waits for room
+(`or wait`) is not an ask and is not followed, as it is not today.
 
 **A call is an edge.** The client's method reaches the handler it names, for
 claims, effects, the placement advisory and the allocation summary, as a
 direct call would, beside the class `client(<Surface>)` every client's
 method carries. Otherwise a `forbid` that holds of direct calls could be
-passed by asking through a surface. `exposure:` is a literal, and names an
-exposure of that surface over this transport in the same program: "client of
-\`DatabaseApi\`: no exposure \`dbb\` serves it over \`intra_process::Rpc\`".
+passed by asking through a surface. The edge is to the exposure the client names, which the check always knows
+(below).
+
+**Which exposure.** `exposure:` is a name, the `as:` of an exposure the main
+locus holds ("client of \`DatabaseApi\`: no exposure \`dbb\` serves it over
+\`intra_process::Rpc\`"), or an **address** handed to the caller:
+
+```hale,fragment
+locus Request {
+    params { at: api::Address; db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: self.at }); }
+}
+locus Front { params { at: api::Address; } … Request { at: self.at } … }
+
+main locus App {
+    params {
+        live: pq::Server = pq::Server { url: "…" };
+        admin: pq::Server = pq::Server { url: "…" };
+        front: Front = Front { at: self.live.api };
+    }
+}
+```
+
+An `api::Address` (`std::api::Address`) is written from an exposure param and
+says which one, nothing more: it has no methods, so it is a value any thread
+may hold, where the exposure itself is a locus and is not (F.31). It is given
+in a literal and passed on in literals, and the check follows them to the
+exposures it may be, as it follows an instance to its placement. One it
+cannot follow (read from a message, chosen by an `if`) is refused. A client
+that may reach several exposures has an edge to each.
+
+So a library ships a working service as a locus that holds its own exposure
+(`pq::Server` above), and a program holds as many as it needs. Over this
+transport alone a holder may be held more than once: `as:` names the exposure
+within its holder, and the description names it by its path (`live.api`).
+
+**Several receivers of one type.** `receivers: { Database: [self.a, self.b,
+self.c] }` binds a list, over this transport alone. The oldest queued call
+goes to the first receiver in the list with no call started, so calls start in
+the order accepted, as many run at once as there are receivers, and they may
+finish in any order. A call stays with the receiver that started it, so a
+transaction that is one call runs on one connection. A receiver that fails or
+drains is passed over until it is back; `unavailable` is the answer only when
+every one is gone. A call is inline when any of them is free. On one
+`async_io` pool this is a connection pool: each receiver parks on its own
+socket, and one thread serves them all.
 
 ### The HTTP transport
 
@@ -3869,9 +3929,9 @@ by its path under the alias (`lib::Svc`), as at a serve site. The
   row's is its `wire:`. An endpoint that ends the session (`404`) loses
   that call, and the next opens another.
 
-- `intra_process::Client { exposure, timeout }`: `exposure` is the `as:`
-  of an exposure of this program over `intra_process::Rpc`, and `timeout` a
-  `Duration`, none when it is left out (§ The in-process transport).
+- `intra_process::Client { exposure, timeout }`: `exposure` names an
+  exposure of this program over `intra_process::Rpc`, by its `as:` or an
+  `api::Address`, and `timeout` is a `Duration`, none when it is left out (§ The in-process transport).
 
 A surface imported from MCP is not called over `http::Client`, nor one
 imported from OpenAPI over `mcp::Client`, nor, over `mcp::Client`, a Hale

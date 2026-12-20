@@ -5604,4 +5604,16 @@ program.
   an inline call needs no lock.
 - *Refusing a caller that shares a thread with its receiver.* It is the
   cheapest case, a function call, and the one a single-threaded program has.
-
+- *Catching a ring as it forms.* The first draft had each call carry the
+  receivers it was made under. Two handlers started apart can each wait for
+  the other with neither in the other's list, a nested call can wait for the
+  bound its caller fills, and a third receiver can need a thread the first
+  caller holds. A graph of live waits, kept under one lock across exposures,
+  would see all three, at a cost on every call and as an error in production.
+  The program's own graph shows them before it runs.
+- *A name unique in the program as the only way to say which exposure.* It
+  makes every library that serves itself a singleton.
+- *`replicas = K` for several owners.* A replica set is pinned, a thread each,
+  and a message reaches all of it (F.38); an owner that
+  waits on a socket needs no thread, and a call goes to one. `replicas` on an
+  `async_io` pool may follow, spelling the list.
