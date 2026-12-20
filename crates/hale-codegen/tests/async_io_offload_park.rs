@@ -508,3 +508,60 @@ fn a_slow_name_server_holds_nobody_else_on_the_pool() {
     }
     run.ends_well();
 }
+
+/// A local read from a field before a held-open file's open or write is the
+/// value it was bound to after it, though another handler replaced the field
+/// in place while the call was out (#2533 review).
+#[test]
+fn a_local_read_before_a_parked_open_or_write_keeps_its_value() {
+    let src = format!(
+        r#"{HEAD}
+        locus Holder {{
+            params {{ tag: String = ""; }}
+            bus {{ subscribe Start as on_start; subscribe Other as on_other; }}
+            fn on_start(g: Go) {{
+                let slow = at("slow");
+                let big = std::bytes::from_string(std::str::repeat("0123456789abcdef", 16384));
+                self.tag = "first-" + to_string(1000);
+                let before_open = self.tag;
+                let f = std::io::file::open(slow, "w") or {{ println("no open"); return; }};
+                println("opened ", before_open);
+                self.tag = "first-" + to_string(2000);
+                let before_write = self.tag;
+                std::io::file::write_bytes(f, big) or discard;
+                println("written ", before_write);
+            }}
+            fn on_other(g: Go) {{
+                self.tag = "other-" + to_string(1000 + g.n);
+                println("replaced ", g.n);
+            }}
+        }}
+        main locus App {{
+            params {{ h: Holder = Holder {{ }}; }}
+            placement {{ h: cooperative(pool = edge) where async_io; }}
+            bus {{ publish Start; publish Other; }}
+            run() {{
+                Start <- Go {{ n: 0 }};
+                std::time::sleep(100ms);
+                Other <- Go {{ n: 1 }};
+                std::time::sleep(600ms);
+                Other <- Go {{ n: 2 }};
+                std::time::sleep(600ms);
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let prog = Prog::build(&src, "hale_offload_local", false);
+    let run = prog.run(&[]);
+    assert_eq!(run.line(), "replaced 1");
+    // the open ends here, the write once this end reads
+    let mut f = std::fs::File::open(prog.dir.join("slow")).expect("open the fifo");
+    assert_eq!(run.line(), "opened first-1000");
+    assert_eq!(run.line(), "replaced 2");
+    let mut all = Vec::new();
+    f.read_to_end(&mut all).expect("read the fifo");
+    assert_eq!(all.len(), 16 * 16384);
+    assert_eq!(run.line(), "written first-2000");
+    run.ends_well();
+}

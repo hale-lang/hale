@@ -3166,11 +3166,31 @@ pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "api", "run_until_stopped"],
 ];
 
+/// The leaves that park on an async_io pool and are not `block`: a send,
+/// which waits only for a full socket buffer (`lotus_io_wait_writable`,
+/// `lotus_io_wait_fd`), and a held-open file's open and writes
+/// (`lotus_offload`, GH #2532). The advisory never named them, so they are
+/// no subtraction from it; they are here because other handlers may run
+/// before one answers, which `view_bindings` has to know (above).
+pub const ASYNC_IO_PARKING_NOT_BLOCK: &[&[&str]] = &[
+    &["std", "io", "file", "__open"],
+    &["std", "io", "file", "__write_bytes"],
+    &["std", "io", "file", "open"],
+    &["std", "io", "file", "write_bytes"],
+    &["std", "io", "file", "write_line"],
+    &["std", "io", "tcp", "__send"],
+    &["std", "io", "tcp", "__send_bytes"],
+    &["std", "io", "tcp", "__send_bytes_until"],
+    &["std", "io", "tcp", "send_fd"],
+    &["std", "io", "tls", "send_bytes"],
+    &["std", "io", "tls", "__send_bytes_until"],
+];
+
 /// Does this stdlib path park (rather than hold the worker) when it
 /// runs on a `where async_io` cooperative pool? See
-/// [`ASYNC_IO_PARKING`].
+/// [`ASYNC_IO_PARKING`] and [`ASYNC_IO_PARKING_NOT_BLOCK`].
 pub fn parks_on_async_io(segs: &[&str]) -> bool {
-    ASYNC_IO_PARKING.iter().any(|p| *p == segs)
+    ASYNC_IO_PARKING.iter().chain(ASYNC_IO_PARKING_NOT_BLOCK).any(|p| *p == segs)
 }
 
 /// GH #830: the `block`-classified leaves that, on a CLASSIC (non-

@@ -1161,35 +1161,35 @@ std::io::MirrorRing | lookup=- | locus=true | effects=- | sig=- | parks=false | 
 std::io::file::File | lookup=io::file@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
 std::io::file::__at_eof | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int) -> Bool | ret_ty=Bool | or=- | parks=false | holds=false | unknown=- | suggest=__at_eof
 std::io::file::__close | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__close
-std::io::file::__open | lookup=io::file@3 | locus=false | effects=syscall | sig=(Str, Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=false | holds=false | unknown=- | suggest=__open
-std::io::file::__read_line | lookup=io::file@3 | locus=false | effects=syscall|block | sig=(Int) -> Str | ret_ty=String | or=- | parks=false | holds=true | unknown=- | suggest=__read_line
+std::io::file::__open | lookup=io::file@3 | locus=false | effects=syscall | sig=(Str, Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=false | unknown=- | suggest=__open
+std::io::file::__read_line | lookup=io::file@3 | locus=false | effects=syscall|block | sig=(Int) -> Str | ret_ty=String | or=- | parks=true | holds=true | unknown=- | suggest=__read_line
 std::io::file::__seek | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int, Int) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=__seek
-std::io::file::__write_bytes | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int, Bytes) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=__write_bytes
+std::io::file::__write_bytes | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int, Bytes) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=false | unknown=- | suggest=__write_bytes
 std::io::file::at_eof | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int) -> Bool | ret_ty=Bool | or=- | parks=false | holds=false | unknown=- | suggest=at_eof
 std::io::file::clos | lookup=io::file@3 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::io::file::clos` | suggest=-
-std::io::file::open | lookup=io::file@3 | locus=false | effects=syscall | sig=(Str, Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=false | holds=false | unknown=- | suggest=open
-std::io::file::read_line | lookup=io::file@3 | locus=false | effects=syscall|block | sig=(Int) -> Str | ret_ty=String | or=- | parks=false | holds=true | unknown=- | suggest=read_line
+std::io::file::open | lookup=io::file@3 | locus=false | effects=syscall | sig=(Str, Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=false | unknown=- | suggest=open
+std::io::file::read_line | lookup=io::file@3 | locus=false | effects=syscall|block | sig=(Int) -> Str | ret_ty=String | or=- | parks=true | holds=true | unknown=- | suggest=read_line
 std::io::file::seek | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int, Int) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=seek
-std::io::file::write_bytes | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int, Bytes) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=write_bytes
-std::io::file::write_line | lookup=io::file@3 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=write_line
+std::io::file::write_bytes | lookup=io::file@3 | locus=false | effects=syscall | sig=(Int, Bytes) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=false | unknown=- | suggest=write_bytes
+std::io::file::write_line | lookup=io::file@3 | locus=false | effects=syscall | sig=- | parks=true | holds=false | unknown=- | suggest=write_line
 std::io::fs | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::io` — did you mean `std::i8`?
-std::io::fs::__write_private | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Bytes) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=true | unknown=- | suggest=__write_private
+std::io::fs::__write_private | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Bytes) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=true | unknown=- | suggest=__write_private
 std::io::fs::extension | lookup=io::fs@3 | locus=false | effects=syscall | sig=(Str) -> Str | ret_ty=String | or=- | parks=false | holds=false | unknown=- | suggest=extension
-std::io::fs::file_exists | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Bool | ret_ty=Bool | or=- | parks=false | holds=true | unknown=- | suggest=file_exists
-std::io::fs::file_size | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=false | holds=true | unknown=- | suggest=file_size
-std::io::fs::list_dir_at | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Int) -> Str ! IoError | ret_ty=? | or=(String, IoError) | parks=false | holds=true | unknown=- | suggest=list_dir_at
-std::io::fs::list_dir_count | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=false | holds=true | unknown=- | suggest=list_dir_count
-std::io::fs::mkdir | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=true | unknown=- | suggest=mkdir
-std::io::fs::mktemp | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Str) -> Str ! IoError | ret_ty=? | or=(String, IoError) | parks=false | holds=true | unknown=- | suggest=mktemp
-std::io::fs::read_bytes | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Bytes ! IoError | ret_ty=? | or=(Bytes, IoError) | parks=false | holds=true | unknown=- | suggest=read_bytes
+std::io::fs::file_exists | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Bool | ret_ty=Bool | or=- | parks=true | holds=true | unknown=- | suggest=file_exists
+std::io::fs::file_size | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=true | unknown=- | suggest=file_size
+std::io::fs::list_dir_at | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Int) -> Str ! IoError | ret_ty=? | or=(String, IoError) | parks=true | holds=true | unknown=- | suggest=list_dir_at
+std::io::fs::list_dir_count | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=true | holds=true | unknown=- | suggest=list_dir_count
+std::io::fs::mkdir | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=true | unknown=- | suggest=mkdir
+std::io::fs::mktemp | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Str) -> Str ! IoError | ret_ty=? | or=(String, IoError) | parks=true | holds=true | unknown=- | suggest=mktemp
+std::io::fs::read_bytes | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Bytes ! IoError | ret_ty=? | or=(Bytes, IoError) | parks=true | holds=true | unknown=- | suggest=read_bytes
 std::io::fs::read_fil | lookup=io::fs@3 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::io::fs::read_fil` — did you mean `std::io::fs::read_file`? | suggest=read_file
-std::io::fs::read_file | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Str ! IoError | ret_ty=? | or=(String, IoError) | parks=false | holds=true | unknown=- | suggest=read_file
+std::io::fs::read_file | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Str ! IoError | ret_ty=? | or=(String, IoError) | parks=true | holds=true | unknown=- | suggest=read_file
 std::io::fs::read_file::extra | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::io::fs::read_file`
-std::io::fs::rename | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=true | unknown=- | suggest=rename
-std::io::fs::unlink | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=true | unknown=- | suggest=unlink
-std::io::fs::write_bytes | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Bytes) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=true | unknown=- | suggest=write_bytes
-std::io::fs::write_file | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=true | unknown=- | suggest=write_file
-std::io::fs::write_file_append | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=true | unknown=- | suggest=write_file_append
+std::io::fs::rename | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=true | unknown=- | suggest=rename
+std::io::fs::unlink | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=true | unknown=- | suggest=unlink
+std::io::fs::write_bytes | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Bytes) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=true | unknown=- | suggest=write_bytes
+std::io::fs::write_file | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=true | unknown=- | suggest=write_file
+std::io::fs::write_file_append | lookup=io::fs@3 | locus=false | effects=syscall|block | sig=(Str, Str) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=true | holds=true | unknown=- | suggest=write_file_append
 std::io::h2::Cmd | lookup=io::h2@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
 std::io::h2::Conn | lookup=io::h2@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
 std::io::h2::Event | lookup=io::h2@3 | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=- | suggest=-
@@ -1274,9 +1274,9 @@ std::io::tcp::__on_pool | lookup=io::tcp@3 | locus=false | effects=pure | sig=()
 std::io::tcp::__parks | lookup=io::tcp@3 | locus=false | effects=pure | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__parks
 std::io::tcp::__recv | lookup=io::tcp@3 | locus=false | effects=syscall|block | sig=(Int, Int) -> Str | ret_ty=String | or=- | parks=true | holds=true | unknown=- | suggest=__recv
 std::io::tcp::__recv_bytes | lookup=io::tcp@3 | locus=false | effects=syscall|block | sig=(Int, Int) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__recv_bytes
-std::io::tcp::__send | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Str) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__send
-std::io::tcp::__send_bytes | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Bytes) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__send_bytes
-std::io::tcp::__send_bytes_until | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Bytes, Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__send_bytes_until
+std::io::tcp::__send | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Str) -> Int | ret_ty=Int | or=- | parks=true | holds=false | unknown=- | suggest=__send
+std::io::tcp::__send_bytes | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Bytes) -> Int | ret_ty=Int | or=- | parks=true | holds=false | unknown=- | suggest=__send_bytes
+std::io::tcp::__send_bytes_until | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Bytes, Int) -> Int | ret_ty=Int | or=- | parks=true | holds=false | unknown=- | suggest=__send_bytes_until
 std::io::tcp::__set_recv_timeout_ns | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__set_recv_timeout_ns
 std::io::tcp::__shutdown_listen_socket | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__shutdown_listen_socket
 std::io::tcp::__stop_listener | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Str) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__stop_listener
@@ -1291,7 +1291,7 @@ std::io::tcp::last_recv_user_ns | lookup=io::tcp@3 | locus=false | effects=pure 
 std::io::tcp::listen_socket | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Str, Int) -> Int ! IoError | ret_ty=? | or=(Int, IoError) | parks=false | holds=false | unknown=- | suggest=listen_socket
 std::io::tcp::recv_into | lookup=io::tcp@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=recv_into
 std::io::tcp::recv_stamped_into | lookup=io::tcp@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=recv_stamped_into
-std::io::tcp::send_fd | lookup=io::tcp@3 | locus=false | effects=syscall | sig=- | parks=false | holds=false | unknown=- | suggest=send_fd
+std::io::tcp::send_fd | lookup=io::tcp@3 | locus=false | effects=syscall | sig=- | parks=true | holds=false | unknown=- | suggest=send_fd
 std::io::tcp::set_nodelay | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Bool) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_nodelay
 std::io::tcp::set_recv_timeout | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Duration) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_recv_timeout
 std::io::tcp::set_rx_timestamps | lookup=io::tcp@3 | locus=false | effects=syscall | sig=(Int, Bool) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_rx_timestamps
@@ -1306,7 +1306,7 @@ std::io::tls::__peer_cert_sha256 | lookup=io::tls@3 | locus=false | effects=pure
 std::io::tls::__recv_bytes_until | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Int, Int) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__recv_bytes_until
 std::io::tls::__recv_into_until | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int, Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=__recv_into_until
 std::io::tls::__recv_status | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__recv_status
-std::io::tls::__send_bytes_until | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bytes, Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__send_bytes_until
+std::io::tls::__send_bytes_until | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bytes, Int) -> Int | ret_ty=Int | or=- | parks=true | holds=false | unknown=- | suggest=__send_bytes_until
 std::io::tls::__upgrade_opts | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Bytes, Bytes, Bytes, Bytes) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=__upgrade_opts
 std::io::tls::alpn_selected | lookup=io::tls@3 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=alpn_selected
 std::io::tls::close | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=close
@@ -1320,7 +1320,7 @@ std::io::tls::peer_cert_sha256 | lookup=io::tls@3 | locus=false | effects=pure |
 std::io::tls::recv_bytes | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Int) -> Bytes | ret_ty=Bytes | or=- | parks=true | holds=true | unknown=- | suggest=recv_bytes
 std::io::tls::recv_into | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=recv_into
 std::io::tls::recv_stamped_into | lookup=io::tls@3 | locus=false | effects=syscall|block | sig=(Int, Named(__StdBytesBytesBuilder), Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=recv_stamped_into
-std::io::tls::send_bytes | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bytes) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=send_bytes
+std::io::tls::send_bytes | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bytes) -> Int | ret_ty=Int | or=- | parks=true | holds=false | unknown=- | suggest=send_bytes
 std::io::tls::set_nodelay | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bool) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_nodelay
 std::io::tls::set_recv_timeout | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Duration) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_recv_timeout
 std::io::tls::set_rx_timestamps | lookup=io::tls@3 | locus=false | effects=syscall | sig=(Int, Bool) -> Unit ! IoError | ret_ty=? | or=((), IoError) | parks=false | holds=false | unknown=- | suggest=set_rx_timestamps
@@ -1460,8 +1460,8 @@ std::metrics::labels_two | lookup=metrics@2 | locus=false | effects=pure | sig=-
 std::metrics::metric_key | lookup=metrics@2 | locus=false | effects=pure | sig=- | parks=false | holds=false | unknown=- | suggest=metric_key
 std::mth::sqrt | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::mth` — did you mean `std::math`?
 std::name::Convention | lookup=- | locus=true | effects=- | sig=- | parks=false | holds=false | unknown=-
-std::net::__resolve | lookup=net@2 | locus=false | effects=syscall|block | sig=(Str) -> Str | ret_ty=String | or=- | parks=false | holds=true | unknown=- | suggest=__resolve
-std::net::resolve | lookup=net@2 | locus=false | effects=syscall|block | sig=- | parks=false | holds=true | unknown=- | suggest=resolve
+std::net::__resolve | lookup=net@2 | locus=false | effects=syscall|block | sig=(Str) -> Str | ret_ty=String | or=- | parks=true | holds=true | unknown=- | suggest=__resolve
+std::net::resolve | lookup=net@2 | locus=false | effects=syscall|block | sig=- | parks=true | holds=true | unknown=- | suggest=resolve
 std::observe::Otlp | lookup=observe@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::observe::Otlp` | suggest=-
 std::observe::Probes | lookup=observe@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::observe::Probes` | suggest=-
 std::observe::Scrape | lookup=observe@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::observe::Scrape` | suggest=-

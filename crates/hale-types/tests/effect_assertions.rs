@@ -739,8 +739,18 @@ fn classic_pool_blocking_warning_is_unchanged() {
 #[test]
 fn every_parking_path_is_a_classified_blocking_row() {
     use hale_types::stdlib_surface::{
-        effects_for, EffectSet, ASYNC_IO_PARKING,
+        effects_for, EffectSet, ASYNC_IO_PARKING, ASYNC_IO_PARKING_NOT_BLOCK,
     };
+    for path in ASYNC_IO_PARKING_NOT_BLOCK {
+        let eff = effects_for(path).unwrap_or_else(|| {
+            panic!("{} parks but has no registry row", path.join("::"))
+        });
+        assert!(
+            !eff.contains(EffectSet::BLOCK),
+            "{} is `block` now: list it in ASYNC_IO_PARKING",
+            path.join("::")
+        );
+    }
     for path in ASYNC_IO_PARKING {
         let eff = effects_for(path).unwrap_or_else(|| {
             panic!("{} parks but has no registry row", path.join("::"))
