@@ -46,6 +46,8 @@ fn every_documented_fn_publishes_its_effects() {
     );
     let missing: Vec<String> = secs
         .iter()
+        // a page for what the language has built in (`@form`) is no fn's
+        .filter(|(name, _)| name.starts_with("std::"))
         .filter(|(name, _)| {
             !name
                 .rsplit("::")
