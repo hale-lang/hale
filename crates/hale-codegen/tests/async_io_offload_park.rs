@@ -775,3 +775,85 @@ fn stopping_an_overdue_child_holds_nobody_else_on_the_pool() {
     assert!(run.line().starts_with("stopped "));
     run.ends_well();
 }
+
+/// #2540 review: a line read (on a helper) and a timed byte read (parked on
+/// the worker) on one pool, and one newline on a stdin whose writer stays
+/// open. Every in-process stdin read takes one lock and reads only what
+/// is there, so whichever reader misses the newline waits on: the byte
+/// reader to its deadline, the line reader to the next line. Neither
+/// holds the pool.
+#[test]
+fn a_line_reader_and_a_byte_reader_share_stdin_without_holding_the_pool() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        topic Tick { payload: Go; subject: "tick"; }
+        locus Lines {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) { println("line [", std::io::stdin::read_line(), "]"); }
+        }
+        locus OneByte {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) { println("byte ", std::io::stdin::read_byte(400)); }
+        }
+        locus Ticker {
+            bus { subscribe Tick as on_tick; }
+            fn on_tick(g: Go) { println("tick ", g.n); }
+        }
+        main locus App {
+            params { l: Lines = Lines { }; b: OneByte = OneByte { }; t: Ticker = Ticker { }; }
+            placement {
+                l: cooperative(pool = edge) where async_io;
+                b: cooperative(pool = edge) where async_io;
+                t: cooperative(pool = edge) where async_io;
+            }
+            bus { publish Start; publish Tick; }
+            run() {
+                Start <- Go { n: 0 };
+                let mut i = 1;
+                while i <= 12 { std::time::sleep(50ms); Tick <- Go { n: i }; i = i + 1; }
+                std::time::sleep(300ms);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    use std::io::Write;
+    let prog = Prog::build(src, "hale_offload_stdin_mix", false);
+    let mut run = prog.run_fed(&[], true);
+    let mut w = run.stdin.take().expect("stdin");
+    assert_eq!(run.line(), "tick 1");
+    w.write_all(b"\n").expect("write stdin");
+    w.flush().expect("flush");
+    let (mut ticks, mut byte, mut line) = (1, None::<String>, None::<String>);
+    while ticks < 12 {
+        let l = run.line();
+        if l.starts_with("tick ") {
+            ticks += 1;
+            assert_eq!(l, format!("tick {ticks}"), "the ticks keep coming");
+            if ticks == 10 && line.is_none() {
+                w.write_all(b"x\n").expect("write stdin");
+                w.flush().expect("flush");
+            }
+        } else if l.starts_with("byte ") {
+            byte = Some(l);
+        } else if l.starts_with("line ") {
+            line = Some(l);
+        }
+    }
+    while byte.is_none() || line.is_none() {
+        let l = run.line();
+        if l.starts_with("byte ") {
+            byte = Some(l);
+        } else if l.starts_with("line ") {
+            line = Some(l);
+        }
+    }
+    let (byte, line) = (byte.unwrap(), line.unwrap());
+    // one of the two took the newline; the other waited on, and ended
+    assert!(
+        (byte == "byte 10" && line == "line [x]") || (byte == "byte -1" && line == "line []"),
+        "{byte} / {line}"
+    );
+    drop(w);
+    run.ends_well();
+}

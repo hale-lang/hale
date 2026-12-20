@@ -28009,25 +28009,122 @@ static int g_stdin_last_status = 0;
  * -3 = OOM in payload arena (alloc returned NULL after a read)
  */
 
-typedef struct { char *line; size_t cap; ssize_t n; } lotus_line_get;
+/* GH #2532: every in-process read of stdin (a line, a byte) takes this
+ * lock, checks with poll(2) and no timeout that stdin has something, and
+ * reads only then. No reader blocks in read(2), and none holds the lock
+ * while it waits, so two readers that both saw stdin ready cannot both
+ * read: the one that finds it empty again waits on. (Another process
+ * reading the same pipe can still take the bytes between the check and
+ * the read.) */
+static pthread_mutex_t g_stdin_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Up to `cap` bytes of what stdin holds now, without blocking: n > 0 bytes
+ * read, 0 at its end, -1 on an error (errno set), -3 when it holds
+ * nothing now. */
+static ssize_t lotus_stdin_take(void *buf, size_t cap) {
+    struct pollfd p;
+    p.fd = STDIN_FILENO;
+    p.events = POLLIN;
+    p.revents = 0;
+    pthread_mutex_lock(&g_stdin_lock);
+    ssize_t out = -3;
+    int ready = poll(&p, 1, 0);
+    if (ready > 0) {
+        ssize_t n = read(STDIN_FILENO, buf, cap);
+        out = n >= 0 ? n : (errno == EINTR || errno == EAGAIN) ? -3 : -1;
+    } else if (ready < 0 && errno != EINTR) {
+        out = -1;
+    }
+    int e = errno;
+    pthread_mutex_unlock(&g_stdin_lock);
+    errno = e;
+    return out;
+}
+
+/* What `read_line` read past the line it returned, kept for its next
+ * line, as stdio's buffer kept it: only `read_line` reads these. Its
+ * callers take turns on g_line_lock, waiting for stdin while they hold it
+ * (they run on a helper thread, or on a thread that may stop). */
+static pthread_mutex_t g_line_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *g_line_buf = NULL;
+static size_t g_line_cap = 0, g_line_head = 0, g_line_len = 0;
+
+typedef struct { char *line; ssize_t n; int eof; } lotus_line_get;
+
+static void lotus_line_take(lotus_line_get *g, size_t k) {
+    g->line = (char *)malloc(k + 1);
+    if (!g->line) {
+        g->n = -1;
+        errno = ENOMEM;
+        return;
+    }
+    memcpy(g->line, g_line_buf + g_line_head, k);
+    g->line[k] = '\0';
+    g->n = (ssize_t)k;
+    g_line_head += k;
+    g_line_len -= k;
+    if (g_line_len == 0) g_line_head = 0;
+}
 
 static void lotus_line_get_go(void *arg) {
     lotus_line_get *g = (lotus_line_get *)arg;
-    g->n = getline(&g->line, &g->cap, stdin);
+    pthread_mutex_lock(&g_line_lock);
+    for (;;) {
+        char *start = g_line_buf ? g_line_buf + g_line_head : NULL;
+        char *nl = g_line_len ? (char *)memchr(start, '\n', g_line_len) : NULL;
+        if (nl) {
+            lotus_line_take(g, (size_t)(nl - start) + 1);
+            break;
+        }
+        if (g_line_head > 0) {
+            memmove(g_line_buf, start, g_line_len);
+            g_line_head = 0;
+        }
+        if (g_line_cap - g_line_len < 4096) {
+            size_t cap = g_line_cap ? g_line_cap * 2 : 8192;
+            char *nb = (char *)realloc(g_line_buf, cap);
+            if (!nb) {
+                g->n = -1;
+                errno = ENOMEM;
+                break;
+            }
+            g_line_buf = nb;
+            g_line_cap = cap;
+        }
+        ssize_t n = lotus_stdin_take(g_line_buf + g_line_len, g_line_cap - g_line_len);
+        if (n > 0) {
+            g_line_len += (size_t)n;
+            continue;
+        }
+        if (n == 0) {
+            /* the end: what is left is the last line, as getline(3) */
+            if (g_line_len) lotus_line_take(g, g_line_len);
+            else g->eof = 1;
+            break;
+        }
+        if (n == -1) break;
+        /* nothing now: wait for stdin, outside the stdin lock */
+        struct pollfd p;
+        p.fd = STDIN_FILENO;
+        p.events = POLLIN;
+        p.revents = 0;
+        if (poll(&p, 1, -1) < 0 && errno != EINTR) break;
+    }
+    pthread_mutex_unlock(&g_line_lock);
 }
 
 const char *lotus_stdin_read_line(void) {
     /* on an async_io pool, on a helper thread (GH #2532): stdin may be a
      * terminal or a pipe that answers in its own time, and its FILE may
      * hold buffered bytes no readiness wait would see */
-    lotus_line_get g = { NULL, 0, -1 };
+    lotus_line_get g = { NULL, -1, 0 };
     errno = 0;
     lotus_offload(lotus_line_get_go, &g);
     char *line = g.line;
     ssize_t n = g.n;
     if (n < 0) {
         free(line);
-        if (feof(stdin)) {
+        if (g.eof) {
             g_stdin_last_status = -1;
         } else {
             g_stdin_last_status = -2;
@@ -32899,11 +32996,6 @@ int64_t lotus_term_size_packed(void) {
  * timeout_ms <= 0 means a pure poll (don't wait). EINTR reads as a
  * timeout so the caller's loop ticks. */
 int lotus_io_wait_fd(int fd, uint32_t events, int64_t deadline_ns);
-/* Every in-process reader of one stdin byte takes this, so two readers
- * that both saw stdin ready cannot both read: the second finds it empty
- * again and waits on, under its own deadline, instead of blocking in
- * `read` (GH #2532). */
-static pthread_mutex_t g_stdin_byte_lock = PTHREAD_MUTEX_INITIALIZER;
 
 int64_t lotus_term_read_byte(int64_t timeout_ms) {
     if (timeout_ms < 0) timeout_ms = 0;          /* "<= 0 means a pure poll" */
@@ -32925,21 +33017,12 @@ int64_t lotus_term_read_byte(int64_t timeout_ms) {
             if (rc == 0) return -1;
             if (rc < 0 && errno != EINTR) return -2;
         }
-        /* Readiness said there may be a byte: take it only under the lock,
-         * and only if it is still there, so the read never blocks. */
-        pthread_mutex_lock(&g_stdin_byte_lock);
-        p.revents = 0;
-        int ready = poll(&p, 1, 0);
-        int64_t out = -3;                        /* not there: wait again */
-        if (ready > 0) {
-            unsigned char b;
-            ssize_t n = read(STDIN_FILENO, &b, 1);
-            out = n == 1 ? (int64_t)b : n == 0 ? -2 : (errno == EINTR || errno == EAGAIN) ? -3 : -2;
-        } else if (ready < 0 && errno != EINTR) {
-            out = -2;
-        }
-        pthread_mutex_unlock(&g_stdin_byte_lock);
-        if (out != -3) return out;
+        /* readiness said there may be a byte: take it only if it is
+         * still there (lotus_stdin_take), so the read never blocks */
+        unsigned char b;
+        ssize_t n = lotus_stdin_take(&b, 1);
+        if (n == 1) return (int64_t)b;
+        if (n == 0 || n == -1) return -2;
         if (lotus_now_mono_ns() >= deadline) return -1;
     }
 }
@@ -33270,6 +33353,15 @@ static int lotus_process_group_alive(pid_t pgid) {
  * goes to the group whenever one is. A group that is already gone
  * falls back to the pid. *status is the leader's reaped status (0 if
  * something else reaped it). */
+/* A pause in the stop: on an async_io pool a timer park, so the worker
+ * serves its pool meanwhile and the stop needs no helper thread (GH #2532);
+ * anywhere else a sleep. */
+static void lotus_process_nap(long ns) {
+    if (lotus_time_sleep_park_try((int64_t)ns)) return;
+    struct timespec ts = { 0, ns };
+    nanosleep(&ts, NULL);
+}
+
 static void lotus_process_stop_group(pid_t pid, int *status) {
     *status = 0;
     int reaped = 0;
@@ -33280,8 +33372,7 @@ static void lotus_process_stop_group(pid_t pid, int *status) {
             if (w == pid || (w < 0 && errno != EINTR)) reaped = 1;
         }
         if (reaped && !lotus_process_group_alive(pid)) return;
-        struct timespec ts = { 0, 5000L * 1000L };
-        nanosleep(&ts, NULL);
+        lotus_process_nap(5000L * 1000L);
     }
     /* The group's id is the leader's pid, which stays reserved while
      * any member of the group lives, so a KILL to it reaches only them. */
@@ -33289,10 +33380,13 @@ static void lotus_process_stop_group(pid_t pid, int *status) {
     if (reaped) return;
     kill(pid, SIGKILL);
     for (;;) {
-        pid_t w = waitpid(pid, status, 0);
+        pid_t w = waitpid(pid, status, WNOHANG);
         if (w == pid) return;
-        if (w < 0 && errno == EINTR) continue;
-        return;
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return;
+        }
+        lotus_process_nap(1000L * 1000L);
     }
 }
 #endif /* !__wasm__ */
@@ -34058,14 +34152,6 @@ int lotus_process_spawn_with(
  * The blocking wait polls `waitpid(WNOHANG)` with a sleep that grows
  * from 1 ms to 10 ms, never past the deadline. Returns errno on
  * failure (ECHILD when already reaped). */
-#ifndef __wasm__
-typedef struct { pid_t pid; int status; } lotus_stop_call;
-
-static void lotus_stop_go(void *arg) {
-    lotus_stop_call *c = (lotus_stop_call *)arg;
-    lotus_process_stop_group(c->pid, &c->status);
-}
-#endif
 
 int lotus_process_wait_deadline(
     int32_t pid,
@@ -34092,11 +34178,9 @@ int lotus_process_wait_deadline(
         }
         int64_t left = deadline_ns - lotus_process_mono_ns();
         if (left <= 0) {
-            /* TERM, its grace and the reap wait on the child: on an
-             * async_io pool, on a helper thread (GH #2532) */
-            lotus_stop_call sc = { (pid_t)pid, 0 };
-            lotus_offload(lotus_stop_go, &sc);
-            status = sc.status;
+            /* TERM at once; the grace and the reap park on an async_io
+             * pool (GH #2532) */
+            lotus_process_stop_group((pid_t)pid, &status);
             *out_code = -3;
             *out_signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
             return 0;
