@@ -3101,6 +3101,12 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 /// bodies), so they are listed, and the `Client` locus's methods are
 /// walked into.
 ///
+/// A leaf's row here says two things: the advisory need not name it, and
+/// other handlers may run before it answers. The second is what makes
+/// `view_bindings` copy a field handed to a call that reaches the leaf, so
+/// a leaf that parks and is missing here reads a field replaced under it
+/// (GH #2532: `net::resolve`'s error named the field's later value).
+///
 /// Deliberately ABSENT, and each for a reason read off the runtime:
 /// `io::stdin` reads (the tty is no epoll-park target here) and
 /// `std::process::{run, wait, read_stdout, read_stderr}`. These still stall the worker, so they still warn.
