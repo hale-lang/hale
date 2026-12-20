@@ -8,6 +8,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+#[path = "../../hale-types/tests/support/entries.rs"]
+mod entries;
 #[path = "support/harness.rs"]
 mod harness;
 #[path = "support/build.rs"]
@@ -16,30 +18,43 @@ mod build_opts;
 /// How long a line may take before the program counts as stuck.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-struct Run {
-    child: Child,
-    lines: mpsc::Receiver<String>,
+/// A built program and the directory, `DIR` to it, that holds the FIFO
+/// `slow`. Both go with it.
+struct Prog {
     bin: PathBuf,
     dir: PathBuf,
 }
 
-impl Run {
-    /// Builds and starts `src` with `DIR` a fresh directory holding the
-    /// FIFO `slow`.
-    fn start(src: &str, tag: &str, asan: bool) -> Run {
+impl Prog {
+    fn build(src: &str, tag: &str, asan: bool) -> Prog {
         let bin = harness::unique_bin(tag);
         if asan {
             harness::build_source_asan(src, &bin);
         } else {
-            build_opts::build_source(src, &bin, &build_opts::options()).expect("build");
+            let program = hale_syntax::parse_source(src).expect("parse");
+            let bundle = hale_types::Bundle::new([(tag.to_string(), &program)].into_iter().collect());
+            // a recording is replayed only by the model that made it
+            let options = hale_codegen::BuildOptions {
+                model_hash: Some(entries::model_shape_hash(&bundle)),
+                ..build_opts::options()
+            };
+            build_opts::build_source(src, &bin, &options).expect("build");
         }
         let dir = bin.with_extension("d");
         std::fs::create_dir_all(&dir).expect("mkdir");
         assert!(Command::new("mkfifo").arg(dir.join("slow")).status().expect("mkfifo").success());
-        let mut child = Command::new(&bin)
-            .env("DIR", &dir)
+        Prog { bin, dir }
+    }
+
+    /// Starts it, its stderr to the file `err` of its directory.
+    fn run(&self, env: &[(&str, PathBuf)]) -> Run {
+        let err = std::fs::File::create(self.dir.join("err")).expect("stderr file");
+        let mut child = Command::new(&self.bin)
+            .env("DIR", &self.dir)
             .env("ASAN_OPTIONS", harness::ASAN_LEAKS)
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .stdout(Stdio::piped())
+            .stderr(err)
             .spawn()
             .expect("run");
         let out = child.stdout.take().expect("stdout");
@@ -51,11 +66,35 @@ impl Run {
                 }
             }
         });
-        Run { child, lines, bin, dir }
+        Run { child, lines, err: self.dir.join("err") }
     }
 
+    /// Answers whoever waits on the FIFO.
+    fn answer(&self, text: &str) {
+        std::fs::write(self.dir.join("slow"), text).expect("write the fifo");
+    }
+}
+
+impl Drop for Prog {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.bin);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+struct Run {
+    child: Child,
+    lines: mpsc::Receiver<String>,
+    err: PathBuf,
+}
+
+impl Run {
     fn line(&self) -> String {
-        self.lines.recv_timeout(PATIENCE).expect("a line before the program stuck or ended")
+        self.lines.recv_timeout(PATIENCE).unwrap_or_else(|e| panic!("no line ({e}); stderr:\n{}", self.stderr()))
+    }
+
+    fn stderr(&self) -> String {
+        std::fs::read_to_string(&self.err).unwrap_or_default()
     }
 
     /// Reads lines up to one that starts with `want`, and answers it.
@@ -70,7 +109,8 @@ impl Run {
 
     fn ends_well(mut self) {
         while self.lines.recv_timeout(PATIENCE).is_ok() {}
-        assert!(self.child.wait().expect("wait").success());
+        let status = self.child.wait().expect("wait");
+        assert!(status.success(), "{status}; stderr:\n{}", self.stderr());
     }
 }
 
@@ -78,8 +118,6 @@ impl Drop for Run {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_file(&self.bin);
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -128,14 +166,44 @@ fn a_slow_file_holds_nobody_else_on_the_pool() {
         fn main() {{ App {{ }}; }}
     "#
     );
-    let run = Run::start(&src, "hale_offload_slow_file", false);
+    let prog = Prog::build(&src, "hale_offload_slow_file", false);
+    let run = prog.run(&[]);
     // the read is still waiting for a writer: these came past it
     for n in 1..=3 {
         assert_eq!(run.line(), format!("tick {n} true"));
     }
-    std::fs::write(run.dir.join("slow"), "late").expect("write the fifo");
+    prog.answer("late");
     assert_eq!(run.line(), "read late");
     run.ends_well();
+}
+
+/// A handler whose read is still out when the program ends, and that writes
+/// a file after it.
+fn reader_past_the_end() -> String {
+    format!(
+        r#"{HEAD}
+        locus Reader {{
+            params {{ dir: String = ""; }}
+            bus {{ subscribe Start as on_start; }}
+            fn on_start(g: Go) {{
+                let s = std::io::fs::read_file(self.dir + "/slow") or "failed";
+                std::io::fs::write_file(self.dir + "/after", s) or discard;
+                println("finished ", s);
+            }}
+        }}
+        main locus App {{
+            params {{ r: Reader = Reader {{ dir: std::env::var("DIR") }}; }}
+            placement {{ r: cooperative(pool = edge) where async_io; }}
+            bus {{ publish Start; }}
+            run() {{
+                Start <- Go {{ n: 0 }};
+                std::time::sleep(50ms);
+                println("leaving");
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    )
 }
 
 /// A call in flight when the program stops is finished, and its handler
@@ -151,35 +219,14 @@ fn a_stop_waits_for_a_file_call_in_flight_under_asan() {
 }
 
 fn stop_waits(asan: bool) {
-    let src = format!(
-        r#"{HEAD}
-        locus Reader {{
-            bus {{ subscribe Start as on_start; }}
-            fn on_start(g: Go) {{
-                let s = std::io::fs::read_file(at("slow")) or "failed";
-                std::io::fs::write_file(at("after"), s) or discard;
-                println("finished ", s);
-            }}
-        }}
-        main locus App {{
-            params {{ r: Reader = Reader {{ }}; }}
-            placement {{ r: cooperative(pool = edge) where async_io; }}
-            bus {{ publish Start; }}
-            run() {{
-                Start <- Go {{ n: 0 }};
-                std::time::sleep(50ms);
-                println("leaving");
-            }}
-        }}
-        fn main() {{ App {{ }}; }}
-    "#
-    );
-    let run = Run::start(&src, "hale_offload_stop", asan);
+    let src = reader_past_the_end();
+    let prog = Prog::build(&src, "hale_offload_stop", asan);
+    let run = prog.run(&[]);
     run.until("leaving");
     std::thread::sleep(Duration::from_millis(200));
-    std::fs::write(run.dir.join("slow"), "kept").expect("write the fifo");
+    prog.answer("kept");
     assert_eq!(run.line(), "finished kept");
-    assert_eq!(std::fs::read_to_string(run.dir.join("after")).expect("the second write"), "kept");
+    assert_eq!(std::fs::read_to_string(prog.dir.join("after")).expect("the second write"), "kept");
     run.ends_well();
 }
 
@@ -245,16 +292,17 @@ fn keeps_values(asan: bool) {
         fn main() {{ App {{ }}; }}
     "#
     );
-    let run = Run::start(&src, "hale_offload_values", asan);
+    let prog = Prog::build(&src, "hale_offload_values", asan);
+    let run = prog.run(&[]);
     run.until("replaced 1");
-    assert_eq!(std::fs::read_to_string(run.dir.join("slow")).expect("read the fifo"), "first-1000");
+    assert_eq!(std::fs::read_to_string(prog.dir.join("slow")).expect("read the fifo"), "first-1000");
     run.until("replaced 2");
     // a reader that leaves after a byte: the rest of the write fails
-    let mut f = std::fs::File::open(run.dir.join("slow")).expect("open the fifo");
+    let mut f = std::fs::File::open(prog.dir.join("slow")).expect("open the fifo");
     f.read_exact(&mut [0u8; 1]).expect("a byte");
     drop(f);
     let failed = run.until("failed ");
-    assert_eq!(failed, format!("failed {}", run.dir.join("slow").display()));
+    assert_eq!(failed, format!("failed {}", prog.dir.join("slow").display()));
     run.ends_well();
 }
 
@@ -316,7 +364,8 @@ fn same_answers(asan: bool) {
         fn main() {{ App {{ }}; }}
     "#
     );
-    let run = Run::start(&src, "hale_offload_same", asan);
+    let prog = Prog::build(&src, "hale_offload_same", asan);
+    let run = prog.run(&[]);
     let part = |whose: &str| {
         let mut out = Vec::new();
         loop {
@@ -332,5 +381,130 @@ fn same_answers(asan: bool) {
     assert!(on_main.iter().any(|l| l == "missing not_found /D/none"), "{on_main:?}");
     assert!(!on_main.iter().any(|l| l.starts_with("raised")), "{on_main:?}");
     assert_eq!(on_main, on_pool);
+    run.ends_well();
+}
+
+/// A replay waits for the call too, at its shutdown and at the recorded
+/// resume, though its disk is slower than the recording's by more than the
+/// replay holds any other step for.
+#[test]
+fn a_replay_waits_for_a_file_call_in_flight() {
+    let prog = Prog::build(&reader_past_the_end(), "hale_offload_replay", false);
+    let rec = prog.dir.join("rec");
+    let recorded = prog.run(&[("LOTUS_OBS_RECORD", rec.clone())]);
+    recorded.until("leaving");
+    prog.answer("kept");
+    assert_eq!(recorded.line(), "finished kept");
+    recorded.ends_well();
+    std::fs::remove_file(prog.dir.join("after")).expect("the recording's second write");
+
+    let replayed = prog.run(&[("LOTUS_REPLAY", rec)]);
+    replayed.until("leaving");
+    std::thread::sleep(Duration::from_millis(1800));
+    prog.answer("kept");
+    assert_eq!(replayed.line(), "finished kept");
+    assert!(prog.dir.join("after").exists(), "the handler went on to its second write");
+    while replayed.lines.recv_timeout(PATIENCE).is_ok() {}
+    let err = replayed.stderr();
+    // (the environment's values are withheld from a recording, and named)
+    assert!(err.contains("hale replay: 1 divergences") && err.contains("env.var"), "{err}");
+    assert!(!err.contains("async-"), "every recorded step was met: {err}");
+    replayed.ends_well();
+}
+
+/// A `getaddrinfo` that waits for the FIFO and then knows no such name, put
+/// before the system's in the program it is loaded into.
+const SLOW_RESOLVER: &str = r#"
+#include <fcntl.h>
+#include <netdb.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int slow_getaddrinfo(const char *h, const char *p, const struct addrinfo *i, struct addrinfo **r) {
+    char path[4096], b;
+    (void)h; (void)p; (void)i;
+    snprintf(path, sizeof path, "%s/slow", getenv("DIR"));
+    int fd = open(path, O_RDONLY);
+    while (read(fd, &b, 1) > 0) {}
+    close(fd);
+    *r = 0;
+    return EAI_NONAME;
+}
+#ifdef __APPLE__
+__attribute__((used, section("__DATA,__interpose"))) static struct { const void *now, *was; }
+    put = { (const void *)slow_getaddrinfo, (const void *)getaddrinfo };
+#else
+int getaddrinfo(const char *h, const char *p, const struct addrinfo *i, struct addrinfo **r) {
+    return slow_getaddrinfo(h, p, i, r);
+}
+#endif
+"#;
+
+/// A slow name server holds nobody else on the pool, for a lookup and for a
+/// dial by name, and a failed lookup names the host it was asked for though
+/// its field has since been replaced in place.
+#[test]
+fn a_slow_name_server_holds_nobody_else_on_the_pool() {
+    let src = format!(
+        r#"{HEAD}
+        locus Holder {{
+            params {{ host: String = ""; }}
+            bus {{ subscribe Start as on_start; subscribe Other as on_other; }}
+            fn on_start(g: Go) {{
+                self.host = "a" + to_string(1000) + ".invalid";
+                if g.n == 1 {{
+                    let none: bounded[String; 32] = [];
+                    let a = std::net::resolve(self.host) or self.say(err, none);
+                    println("looked up ", a.count());
+                    return;
+                }}
+                let fd = std::io::tcp::connect(self.host, 80) or -1;
+                println("dialled ", fd);
+            }}
+            fn say(e: IoError, none: bounded[String; 32]) -> bounded[String; 32] {{
+                println("failed ", e.kind, " ", e.path);
+                return none;
+            }}
+            fn on_other(g: Go) {{
+                self.host = "b" + to_string(1000 + g.n) + ".invalid";
+                println("tick ", g.n);
+            }}
+        }}
+        main locus App {{
+            params {{ h: Holder = Holder {{ }}; }}
+            placement {{ h: cooperative(pool = edge) where async_io; }}
+            bus {{ publish Start; publish Other; }}
+            run() {{
+                let mut k = 1;
+                while k <= 2 {{
+                    Start <- Go {{ n: k }};
+                    std::time::sleep(50ms);
+                    let mut i = 1;
+                    while i <= 3 {{ Other <- Go {{ n: i }}; std::time::sleep(5ms); i = i + 1; }}
+                    std::time::sleep(500ms);
+                    k = k + 1;
+                }}
+            }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let prog = Prog::build(&src, "hale_offload_lookup", false);
+    let (c, lib) = (prog.dir.join("slow.c"), prog.dir.join("slow.so"));
+    std::fs::write(&c, SLOW_RESOLVER).expect("write the shim");
+    let cc = Command::new("cc").args(["-shared", "-fPIC", "-o"]).arg(&lib).arg(&c).status().expect("cc");
+    assert!(cc.success());
+    let preload = if cfg!(target_os = "macos") { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" };
+    let run = prog.run(&[(preload, lib)]);
+    for done in ["failed not_found a1000.invalid", "dialled -1"] {
+        for n in 1..=3 {
+            assert_eq!(run.line(), format!("tick {n}"), "before the resolver answers");
+        }
+        prog.answer("x");
+        assert_eq!(run.line(), done);
+        if done.starts_with("failed") {
+            assert_eq!(run.line(), "looked up 0");
+        }
+    }
     run.ends_well();
 }

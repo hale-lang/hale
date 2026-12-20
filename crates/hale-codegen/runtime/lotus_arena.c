@@ -15142,6 +15142,13 @@ static lotus_coro_t *lotus_async_take_ord(lotus_coro_t **head,
     return NULL;
 }
 
+/* Whether the parked coroutine `ord` waits for a helper thread's call. */
+static int lotus_async_offload_out(const lotus_coro_t *c, uint64_t ord) {
+    for (; c; c = c->next)
+        if (c->birth_ord == ord) return c->park_offload;
+    return 0;
+}
+
 /* Resume one coro under replay control (also used to flush
  * ready-held coros when the tape runs dry). Deregisters a still-
  * registered fd, stamps the step for the verify recording, swaps. */
@@ -15213,9 +15220,12 @@ static int lotus_coop_pool_drain_one_async_replay(lotus_coop_pool_t *p) {
         int cell_pending = lotus_coop_pool_has_cell(p);
         int shutdown_set = atomic_load_explicit(&p->shutdown,
                                                 memory_order_seq_cst);
-        if (shutdown_set && !cell_pending && t_rp_pending_len == 0) {
+        if (shutdown_set && !cell_pending && t_rp_pending_len == 0
+            && p->offload_parked == 0) {
             /* Same abandon discipline as the live drain, extended
-             * to ready-held coros. */
+             * to ready-held coros. Like it, not while a helper thread's
+             * call is out (GH #2532): the count falls only once its
+             * coroutine is resumed, a ready-held one included. */
             lotus_coro_t *c = p->parked_head;
             while (c) {
                 lotus_coro_t *next = c->next;
@@ -15289,6 +15299,13 @@ static int lotus_coop_pool_drain_one_async_replay(lotus_coop_pool_t *p) {
                     p, c, kind == LOTUS_REC_ASYNC_EXPIRE);
                 return 1;
             }
+        }
+        /* A recorded resume of a call still out on a helper thread is
+         * certain to come, however long this run's disk or name server
+         * takes: waited for, never skipped. */
+        if (kind == LOTUS_REC_ASYNC_RESUME
+            && lotus_async_offload_out(p->parked_head, val)) {
+            hold_start = lotus_rp_now_ns();
         }
         /* Step not yet satisfiable. Bounded hold, then degrade. */
         if (lotus_rp_now_ns() - hold_start > LOTUS_REPLAY_HOLD_NS) {

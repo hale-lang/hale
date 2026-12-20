@@ -1206,7 +1206,7 @@ fn async_io_placement_is_silent_about_a_file_call_and_a_lookup() {
         "let s = std::io::fs::read_file(\"/etc/hosts\") or \"\"; println(len(s));",
         "std::io::fs::write_file(\"/tmp/x\", \"y\") or discard;",
         "println(std::io::fs::file_exists(\"/tmp/x\"));",
-        "let none: bounded[String; 32] = []; let a = std::net::resolve(\"localhost\") or none; println(len(a));",
+        "let none: bounded[String; 32] = []; let a = std::net::resolve(\"localhost\") or none; println(a.count());",
     ] {
         let src = format!(
             r#"
