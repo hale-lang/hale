@@ -8,6 +8,44 @@ behavior.
 
 ## Unreleased
 
+## v0.53.0 — hale doc covers the whole library (2026-12-19)
+
+**`hale doc` covers every public `std::` name.** 83 of 304 had no entry,
+`std::http::Server` and `std::http::Handler` among them.
+
+**What the language has built in has a page.** `hale doc ws::Hub`,
+`hale doc @repo` and `hale doc ring_buffer` each show the fields or methods,
+the rules in short and one whole program. There is a page for every `@form`,
+every API transport and hub, `@repo` and `api::serve`.
+
+**A handler that takes over its connection is told how, over TLS too.**
+`std::http::Response`'s entry says what the server writes for `headers`,
+`takeover`, `takeover_raw` and a `HEAD` request, and which connection the
+handler then owns.
+
+**A long-lived locus that keeps replacing a nested struct holds its memory
+flat.** v0.52.0 fixed this for a locus's own `Bytes` and `String` fields; a
+struct inside a struct, or an enum with a payload, still grew when the text in
+it varied in length.
+
+### Breaking
+
+None.
+
+### Added
+
+- `hale doc` has a page for each thing the language has built in: `@form` and every form with its methods, `@repo`, `api::serve`, the transports (`http::Rest`, `http::Rpc`, `mcp::Rpc`, `grpc::Rpc`, `unix::Rpc`) and the hubs (`ws::Hub`, `udp::Hub`), each with its fields, its rules and one whole program. The written form, the library path or a plain word finds it (`hale doc ws::Hub`, `hale doc ring_buffer`) (downstream handoff) (#2529).
+
+### Changed
+
+- `hale doc` shows what each `@form` method returns (`pop() -> T fallible(EmptyError)`), in `--sigs` and its `--json` too, and a struct's documented fields as members of its entry. A word that names a built-in's page shows the page and the entries named like the word, where it listed every entry that mentions it (#2529).
+- `std::http::Response`'s entry says what is written for `headers`, `takeover`, `takeover_raw` and a `HEAD` request (#2529).
+
+### Fixed
+
+- A long-lived locus that replaces a struct holding another struct, or a payload enum, no longer grows without bound when the inner `String` or `Bytes` varies in length: those values reuse their blocks by size class too, as a field's, a map cell's and a vec element's have since v0.52.0 (#2527).
+- `hale doc --stdlib` documents every public `std::` path. It left out 83 of 304: `std::http::Server`, `std::http::Handler` and every other interface, the TLS options, the API transports and the compiler's error types (#2529).
+
 ## v0.52.0 — claims that hold, and memory that stays flat (2026-12-19)
 
 Upgrade for the first of these if your claims speak for a whole program.
