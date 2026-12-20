@@ -1134,10 +1134,9 @@ websocket's client is the reference). **[convention]**
   (`connect`, `connect_within`, `upgrade`), `send_bytes` and every
   read (`recv_bytes`, `recv_into`, `recv_stamped_into`) swap the
   coroutine out while the socket is not ready, so the `std::http`
-  https client belongs there as much as the plain-http one. What
-  still runs on the worker is the name lookup of a non-numeric
-  host (`getaddrinfo`): a client of a host whose resolver is slow
-  dials an address, or lives on its own pool. **[convention]**
+  https client belongs there as much as the plain-http one. The
+  name lookup of a non-numeric host parks too, as a file call does
+  (GH #2532). **[convention]**
 
 ### C4. accept / release — flows, not residents
 
@@ -2277,12 +2276,12 @@ Write the workaround knowing it's a placeholder.
   topic shape). Keyed routing covers the *bounded/known* key-set
   case — including String keys — but an unbounded,
   runtime-created subject set still has no shape.
-- **A dial resolves its host name on the thread.** On a `where
-  async_io` pool a connect (tcp or tls) and every TLS wait park
-  the coroutine, but a non-numeric host is resolved with
-  `getaddrinfo(3)` first, on the worker, and a connect deadline
-  does not cover it. A slow resolver stalls the pool for as long
-  as it takes: dial an address, or resolve once and keep it (C3).
+- **A connect deadline does not cover the name lookup.** A
+  non-numeric host is resolved with `getaddrinfo(3)` first, for as
+  long as the resolver takes. On a `where async_io` pool only the
+  dialling coroutine waits for it; anywhere else the thread does.
+  Where the bound matters, dial an address, or resolve once and
+  keep it (C3).
 
 ### Sharp edges — current limitations, step around them
 

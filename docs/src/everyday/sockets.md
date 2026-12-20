@@ -180,7 +180,7 @@ fn main() {
 }
 ```
 
-It returns a `bounded[String; 32]` (at most 32 addresses). A failure is an `IoError` whose `kind` says why: `not_found` (no such name, or no address for it), `temporary_failure` (the resolver could not answer now), `invalid` (an empty or malformed host), and `detail` carries the resolver's message. A literal address resolves to itself. The lookup runs on the calling thread and is not bounded, as a dial's is. Under `target wasm` the namespace is refused at check: the browser has no resolver. `std::net` is experimental (`spec/stability.toml`).
+It returns a `bounded[String; 32]` (at most 32 addresses). A failure is an `IoError` whose `kind` says why: `not_found` (no such name, or no address for it), `temporary_failure` (the resolver could not answer now), `invalid` (an empty or malformed host), and `detail` carries the resolver's message. A literal address resolves to itself. The lookup is not bounded, as a dial's is not; on a `where async_io` pool it parks the calling coroutine, and anywhere else it holds the thread. Under `target wasm` the namespace is refused at check: the browser has no resolver. `std::net` is experimental (`spec/stability.toml`).
 
 ---
 

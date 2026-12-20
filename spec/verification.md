@@ -4437,16 +4437,14 @@ assume the others in a build:
   Waiting stalls co-scheduled loci only if it holds the worker, and
   on an `async_io` pool some waits do not: the runtime swaps the coro
   out and the drain loop continues. Those leaves — `std::time::sleep`
-  (the timer-only park), `io::tcp::{accept_one, recv_into,
-  recv_stamped_into, __accept_one, __recv, __recv_bytes}`,
-  `io::udp::{recv, __recv, recv_with_source, recv_into}` and
-  `io::tls::{recv_into, recv_stamped_into}` — are exempt from THIS
-  advisory (`stdlib_surface::ASYNC_IO_PARKING`, enumerated from the
-  park lowering, each entry naming its runtime primitive). Everything
-  else still warns, including the calls that open a connection
-  (`tcp::connect`, `tls::connect`, `tls::upgrade`, and so
-  `std::http::*`), file I/O (`io::fs::*`, GH #2032) and stdin reads, `tls::recv_bytes` (a plain
-  `SSL_read`; only the `recv_into` family got the park) and
+  (the timer-only park), the `io::tcp`, `io::tls` and `io::udp`
+  accepts, dials, handshakes and receives, the `std::http` client's
+  calls, and, since they run on a helper thread while the coro is
+  parked (GH #2532, `spec/runtime.md` § "File calls and name lookups
+  park too"), `io::fs::*`, `io::file::read_line` and `net::resolve` —
+  are exempt from THIS advisory (`stdlib_surface::ASYNC_IO_PARKING`,
+  enumerated from the park lowering, each entry naming its runtime
+  primitive). Everything else still warns: stdin reads and
   `std::process::{run, wait, read_stdout, read_stderr}`. The
   exemption is per-LEAF: a handler that both sleeps and blocks is
   still reported, with the witness naming the blocking leaf.

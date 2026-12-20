@@ -234,12 +234,13 @@ On an `async_io` pool, operations that suspend the current coroutine and yield t
 
 | Coroutine-Parking (No `async_io` Warning) | Thread-Blocking (Triggers `async_io` Warning) |
 |---|---|
-| `std::time::sleep` | `std::io::tcp::connect`, `std::io::tls::{connect, upgrade}` |
-| `std::io::tcp::{accept_one, recv_into, recv_stamped_into}`, `__recv`, `__recv_bytes` | `std::http::*` client calls |
-| `std::io::udp::{recv, recv_with_source, recv_into}` | `std::io::fs::*` file I/O, `std::io::stdin::*` |
-| `std::io::tls::{recv_into, recv_stamped_into}` | `std::process::{run, wait, read_stdout, read_stderr}` |
+| `std::time::sleep` | `std::io::stdin::*` |
+| `std::io::{tcp, tls}` dials, accepts, handshakes and reads | `std::process::{run, wait, read_stdout, read_stderr}` |
+| `std::io::udp::{recv, recv_with_source, recv_into}` | |
+| `std::http::{get, post, request}` | |
+| `std::io::fs::*` file I/O, `std::io::file::read_line`, `std::net::resolve` | |
 
-Every `std::io::fs` call that reaches the file system (all but `extension`, which reads only its argument's text) is `block`: a regular file is no readiness target, so a read, a write, a stat or a directory listing holds the worker until the disk answers, and `@no_block` refuses it.
+A file and a name lookup have no readiness to wait on, so on an `async_io` pool the runtime makes those calls on a helper thread while the coroutine is parked. Every `std::io::fs` call that reaches the file system (all but `extension`, which reads only its argument's text) is still `block`: anywhere else it holds the thread until the disk answers, and `@no_block` refuses it.
 
 Note that `std::time::sleep` still carries the `block` effect class in the call graph because it blocks an OS thread when called on a classic thread pool. Consequently, an explicit `@no_block` annotation on a function will still reject `std::time::sleep`.
 

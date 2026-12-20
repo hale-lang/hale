@@ -11687,6 +11687,13 @@ typedef struct lotus_coro {
      * loop that re-parks without ever reading `draining` is abandoned
      * at the shutdown as before, not resumed forever. */
     int               park_shutdown_cuts;
+    /* GH #2532: 1 while parked on a call a helper thread is running
+     * (`lotus_offload`). The helper writes into this coroutine's stack,
+     * so nothing cuts the park and the pool's shutdown waits for it. */
+    int               park_offload;
+    /* GH #2532: the path of the file call that just failed here, malloc's,
+     * until `lotus_io_failed_path` takes it. */
+    char             *failed_path;
     /* GH #2183: the expiry sweep that last resumed this coroutine
      * (`lotus_coop_pool_t.sweep_seq`). A sweep resumes a coroutine at
      * most once: one that parks again during it is due, at the
@@ -12357,6 +12364,9 @@ typedef struct lotus_coop_pool {
     ucontext_t        drain_ctx;
     lotus_coro_t     *current_coro;
     lotus_coro_t     *parked_head;
+    /* GH #2532: how many of them wait for a helper thread's call.
+     * Worker-only. */
+    int               offload_parked;
     /* Coro pooling (2026-07-16): a free-list of completed coro slots
      * (struct + its 64 KiB stack) kept for reuse instead of malloc/free
      * per bus dispatch. Only ever touched by this pool's own worker
@@ -12533,6 +12543,7 @@ lotus_coop_pool_t *lotus_coop_pool_register(const char *name) {
 #if LOTUS_HAVE_ASYNC_IO
     p->current_coro     = NULL;
     p->parked_head      = NULL;
+    p->offload_parked   = 0;
     p->free_head        = NULL;
     p->free_count       = 0;
     p->ready_head       = NULL;
@@ -14492,6 +14503,8 @@ static void lotus_coro_stack_unmap(void *stack) {
 #endif
 static void lotus_coro_free(lotus_coro_t *c) {
     if (!c) return;
+    free(c->failed_path);
+    c->failed_path = NULL;
     /* An abandoned run ends its hold here (decision line 19), and so
      * does a handler abandoned parked (R52): it never returned. */
     lotus_run_ticket_t *hold = (lotus_run_ticket_t *)c->run_ticket;
@@ -14558,6 +14571,8 @@ static lotus_coro_t *lotus_coro_alloc(lotus_coop_pool_t *p,
     c->park_pre_stop    = 0;
     c->park_wait_frame  = 0;
     c->park_shutdown_cuts = 0;
+    c->park_offload = 0;
+    c->failed_path = NULL;
     c->swept_seq   = 0;
     c->handler     = cell->handler;
     c->self_ptr    = cell->self_ptr;
@@ -14624,6 +14639,8 @@ static void lotus_coro_release(lotus_coop_pool_t *p, lotus_coro_t *c) {
     /* A run returned: its hold on the child ends (decision line 19). */
     lotus_run_hold_release((lotus_run_ticket_t *)c->run_ticket);
     c->run_ticket = NULL;
+    free(c->failed_path);
+    c->failed_path = NULL;
     /* GH #816: the coro free-list is the chunk pool's shape one
      * level up — a released slot keeps its 64 KiB stack and hands
      * the same bytes to the next handler, so a pointer into a
@@ -14726,6 +14743,188 @@ int lotus_coop_park_on_fd_deadline(int fd, uint32_t events,
 int lotus_coop_park_on_fd(int fd, uint32_t events) {
     return lotus_coop_park_on_fd_deadline(fd, events, 0);
 }
+
+/* ---- GH #2532: calls with no readiness to park on ----------------
+ *
+ * A regular file is always "ready" to epoll and kqueue, and
+ * getaddrinfo(3) has no non-blocking form, so a coroutine cannot park on
+ * either: the call held the pool's one worker, and everything else on the
+ * pool waited for a disk or a name server. Such a call runs on a helper
+ * thread instead, and the coroutine parks on a pipe the helper writes
+ * when it is done, through the same park a socket read takes.
+ *
+ * `lotus_offload(fn, arg)` runs `fn(arg)` and returns once it has, with
+ * the errno `fn` left. On an async_io pool's coroutine `fn` runs on a
+ * helper; anywhere else, and where no helper or pipe can be had, it runs
+ * here, as it always did.
+ *
+ * What `fn` may do: system calls, malloc, and write through `arg`, which
+ * may point into the parked coroutine's stack (the park is never cut and
+ * the pool's shutdown waits for it, `park_offload`). Not an arena: while
+ * the coroutine is parked its locus's other handlers allocate there. Nor
+ * may it read a String or Bytes the program holds: another handler may
+ * replace the field it came from meanwhile, in place, so the caller
+ * copies what `fn` reads.
+ *
+ * Helpers are made as calls need them, up to LOTUS_OFFLOAD_MAX, and one
+ * idle for LOTUS_OFFLOAD_IDLE_S ends. A program that makes no such call
+ * from an async_io pool has none. */
+#ifdef __wasm__
+/* one thread: every call runs in place */
+static int lotus_offload_here(void) { return 0; }
+static void lotus_offload(void (*fn)(void *), void *arg) { fn(arg); }
+#else
+#define LOTUS_OFFLOAD_MAX 64
+#define LOTUS_OFFLOAD_IDLE_S 10
+#define LOTUS_OFFLOAD_STACK (512 * 1024)
+#define LOTUS_OFFLOAD_PIPES 16
+
+typedef struct lotus_offload_job {
+    void (*fn)(void *);
+    void  *arg;
+    int    err;
+    int    wake_fd;
+    struct lotus_offload_job *next;
+} lotus_offload_job_t;
+
+static pthread_mutex_t g_offload_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_offload_cv   = PTHREAD_COND_INITIALIZER;
+static lotus_offload_job_t *g_offload_head, *g_offload_tail;
+static int g_offload_queued, g_offload_idle, g_offload_threads;
+static int g_offload_pipes[LOTUS_OFFLOAD_PIPES][2];
+static int g_offload_pipe_n;
+
+static void *lotus_offload_main(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&g_offload_lock);
+    for (;;) {
+        while (!g_offload_head) {
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            until.tv_sec += LOTUS_OFFLOAD_IDLE_S;
+            g_offload_idle++;
+            int rc = pthread_cond_timedwait(&g_offload_cv, &g_offload_lock, &until);
+            g_offload_idle--;
+            if (rc == ETIMEDOUT && !g_offload_head) {
+                g_offload_threads--;
+                pthread_mutex_unlock(&g_offload_lock);
+                return NULL;
+            }
+        }
+        lotus_offload_job_t *j = g_offload_head;
+        g_offload_head = j->next;
+        if (!g_offload_head) g_offload_tail = NULL;
+        g_offload_queued--;
+        pthread_mutex_unlock(&g_offload_lock);
+        errno = 0;
+        j->fn(j->arg);
+        j->err = errno;
+        /* The job is on the parked coroutine's stack: the byte hands it
+         * back, so nothing of it is read after. */
+        int wfd = j->wake_fd;
+        char one = 1;
+        while (write(wfd, &one, 1) < 0 && errno == EINTR) {}
+        pthread_mutex_lock(&g_offload_lock);
+    }
+}
+
+/* One more helper, under the lock. 0, or -1 when none can be made. */
+static int lotus_offload_spawn(void) {
+    pthread_attr_t attr;
+    pthread_t t;
+    sigset_t all, was;
+    if (pthread_attr_init(&attr) != 0) return -1;
+    (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    (void)pthread_attr_setstacksize(&attr, LOTUS_OFFLOAD_STACK);
+    /* a signal is the program's threads' to take, never a helper's */
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &was);
+    lotus_mark_multithreaded();
+    int rc = pthread_create(&t, &attr, lotus_offload_main, NULL);
+    pthread_sigmask(SIG_SETMASK, &was, NULL);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) return -1;
+    g_offload_threads++;
+    return 0;
+}
+
+/* Whether a call made here parks instead of holding its thread. */
+static int lotus_offload_here(void) {
+    lotus_coop_pool_t *p = g_current_pool_tls;
+    return p && g_current_coro_tls && p->async_io_enabled && p->epoll_fd >= 0;
+}
+
+static void lotus_set_cloexec(int fd);
+
+static void lotus_offload(void (*fn)(void *), void *arg) {
+    if (!lotus_offload_here()) {
+        fn(arg);
+        return;
+    }
+    lotus_coop_pool_t *p = g_current_pool_tls;
+    lotus_coro_t      *c = g_current_coro_tls;
+    int fds[2] = { -1, -1 };
+    pthread_mutex_lock(&g_offload_lock);
+    if (g_offload_pipe_n > 0) {
+        g_offload_pipe_n--;
+        fds[0] = g_offload_pipes[g_offload_pipe_n][0];
+        fds[1] = g_offload_pipes[g_offload_pipe_n][1];
+    }
+    pthread_mutex_unlock(&g_offload_lock);
+    if (fds[0] < 0) {
+        if (pipe(fds) != 0) {
+            fn(arg);
+            return;
+        }
+        lotus_set_cloexec(fds[0]);
+        lotus_set_cloexec(fds[1]);
+    }
+    lotus_offload_job_t job = { fn, arg, 0, fds[1], NULL };
+    pthread_mutex_lock(&g_offload_lock);
+    int served = 1;
+    if (g_offload_queued + 1 > g_offload_idle
+        && g_offload_threads < LOTUS_OFFLOAD_MAX
+        && lotus_offload_spawn() != 0) {
+        served = g_offload_threads > 0;
+    }
+    if (served) {
+        if (g_offload_tail) g_offload_tail->next = &job;
+        else                g_offload_head = &job;
+        g_offload_tail = &job;
+        g_offload_queued++;
+        pthread_cond_signal(&g_offload_cv);
+    }
+    pthread_mutex_unlock(&g_offload_lock);
+    if (served) {
+        c->park_offload = 1;
+        p->offload_parked++;
+        (void)lotus_coop_park_on_fd(fds[0], EPOLLIN);
+        p->offload_parked--;
+        c->park_offload = 0;
+        /* The byte is there when the park was resumed for it; where the
+         * poller refused the park this read waits for it. */
+        char b;
+        while (read(fds[0], &b, 1) < 0 && errno == EINTR) {}
+    } else {
+        errno = 0;
+        fn(arg);
+        job.err = errno;
+    }
+    pthread_mutex_lock(&g_offload_lock);
+    int kept = g_offload_pipe_n < LOTUS_OFFLOAD_PIPES;
+    if (kept) {
+        g_offload_pipes[g_offload_pipe_n][0] = fds[0];
+        g_offload_pipes[g_offload_pipe_n][1] = fds[1];
+        g_offload_pipe_n++;
+    }
+    pthread_mutex_unlock(&g_offload_lock);
+    if (!kept) {
+        close(fds[0]);
+        close(fds[1]);
+    }
+    errno = job.err;
+}
+#endif /* !__wasm__ */
 
 /* Crumb batch-5 item 1 (2026-07-28): timer-only park — the sleep
  * half of the async_io premise. `std::time::sleep` on an async_io
@@ -15166,6 +15365,7 @@ static int lotus_coop_pool_drain_one_async_replay(lotus_coop_pool_t *p) {
  * server's connection, answering the calls in flight) is left alone. */
 #define LOTUS_SHUTDOWN_DRAIN_CUTS_MAX 64
 static inline int lotus_coro_drain_due(const lotus_coro_t *c, int draining) {
+    if (c->park_offload) return 0;   /* a helper is using its stack */
     if (c->park_deadline_ns > 0) {
         return (draining && c->park_pre_drain)
             || lotus_drain_cuts_frame(c->park_wait_frame);
@@ -15218,7 +15418,11 @@ static int lotus_coop_pool_drain_one_async(lotus_coop_pool_t *p) {
             }
         }
     }
-    if (shutdown_set && !cell_pending && !shutdown_drain_due) {
+    /* GH #2532: a file call or a name lookup in flight on a helper thread
+     * is finished first, as it was when it held this worker: its
+     * coroutine's stack is the helper's until it answers. */
+    if (shutdown_set && !cell_pending && !shutdown_drain_due
+        && p->offload_parked == 0) {
         /* 2026-05-30 wakeable park: shutting down with no more cells, but
          * coros may still be parked. We do NOT resume them to unwind: a
          * forever-loop run() (the stdlib Listener / http Server
@@ -15474,6 +15678,8 @@ int lotus_coop_park_on_fd(int fd, uint32_t events) {
     (void)events;
     return -1;
 }
+static int lotus_offload_here(void) { return 0; }
+static void lotus_offload(void (*fn)(void *), void *arg) { fn(arg); }
 int lotus_coop_park_on_fd_deadline(int fd, uint32_t events,
                                    int64_t deadline_ns) {
     (void)fd;
@@ -16149,7 +16355,9 @@ void lotus_coop_pool_destroy_all(void) {
         lotus_coro_t *c = p->parked_head;
         while (c) {
             lotus_coro_t *next = c->next;
-            lotus_coro_free(c);
+            /* only after a poller error ended the worker: a helper may
+             * still write into this stack, so it is left to the exit */
+            if (!c->park_offload) lotus_coro_free(c);
             c = next;
         }
         p->parked_head = NULL;
@@ -23041,6 +23249,45 @@ typedef struct {
     socklen_t len[LOTUS_INET_MAX];
 } lotus_inet_addrs;
 
+/* getaddrinfo(3) through `lotus_offload`: a lookup made on an async_io
+ * pool parks its coroutine and is made on a helper thread. `host` is
+ * copied, as it may be a field another handler replaces meanwhile. */
+#if !defined(__wasm__)
+typedef struct {
+    char host[1026];             /* NI_MAXHOST and its NUL */
+    const char *port;
+    const struct addrinfo *hints;
+    struct addrinfo *res;
+    int gai;
+} lotus_gai_call;
+
+static void lotus_gai_run(void *arg) {
+    lotus_gai_call *c = (lotus_gai_call *)arg;
+    c->gai = getaddrinfo(c->host, c->port, c->hints, &c->res);
+}
+#endif
+
+static int lotus_getaddrinfo(const char *host, const char *port,
+                             const struct addrinfo *hints,
+                             struct addrinfo **res) {
+#if !defined(__wasm__)
+    lotus_gai_call c;
+    /* a literal address is no lookup, and a name this long is none */
+    if (lotus_offload_here() && !(hints->ai_flags & AI_NUMERICHOST)
+        && strlen(host) < sizeof c.host) {
+        strcpy(c.host, host);
+        c.port = port;
+        c.hints = hints;
+        c.res = NULL;
+        c.gai = 0;
+        lotus_offload(lotus_gai_run, &c);
+        *res = c.res;
+        return c.gai;
+    }
+#endif
+    return getaddrinfo(host, port, hints, res);
+}
+
 static int lotus_inet_resolve(const char *host, uint16_t port, int socktype,
                               int passive, int numeric_only,
                               const char *what, lotus_inet_addrs *out) {
@@ -23091,7 +23338,7 @@ static int lotus_inet_resolve(const char *host, uint16_t port, int socktype,
     if (passive) hints.ai_flags |= AI_PASSIVE;
     char port_str[16];
     snprintf(port_str, sizeof(port_str), "%u", (unsigned)port);
-    int gai = getaddrinfo(h, port_str, &hints, &res);
+    int gai = lotus_getaddrinfo(h, port_str, &hints, &res);
     if (gai != 0 || res == NULL) {
         if (res) freeaddrinfo(res);
         if (numeric_only) {
@@ -23196,7 +23443,7 @@ const char *lotus_net_resolve(lotus_arena_t *a, const char *host) {
     /* one socket type, so each address is answered once, not once per
      * protocol */
     hints.ai_socktype = SOCK_STREAM;
-    int gai = getaddrinfo(h, NULL, &hints, &res);
+    int gai = lotus_getaddrinfo(h, NULL, &hints, &res);
     if (gai != 0 || res == NULL) {
         int saved = errno;
         if (res) freeaddrinfo(res);
@@ -26372,17 +26619,20 @@ const char *lotus_fs_mktemp(const char *prefix, const char *suffix);
  * errno (EFBIG when the cap fires). */
 #define LOTUS_FS_READ_FILE_GROWING_CAP ((size_t)64 * 1024 * 1024)
 
-char *lotus_fs_read_file_growing(lotus_arena_t *a, const char *path) {
-    if (!a || !path) {
-        errno = EINVAL;
-        return NULL;
-    }
+/* A block for a file call's answer: the caller's arena's, or malloc's
+ * (`a` NULL) when a helper thread runs the call, which no arena may be
+ * touched from (`lotus_offload`). */
+static void *lotus_fs_block(lotus_arena_t *a, size_t n) {
+    return a ? lotus_arena_alloc(a, n, 1) : malloc(n);
+}
+
+static char *lotus_fs_slurp(lotus_arena_t *a, const char *path, size_t *len) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
         return NULL;
     }
     size_t cap = 4096;
-    char *buf = (char *)lotus_arena_alloc(a, cap + 1, 1);
+    char *buf = (char *)lotus_fs_block(a, cap + 1);
     if (!buf) {
         close(fd);
         errno = ENOMEM;
@@ -26394,17 +26644,20 @@ char *lotus_fs_read_file_growing(lotus_arena_t *a, const char *path) {
             size_t new_cap = cap * 2;
             if (new_cap > LOTUS_FS_READ_FILE_GROWING_CAP) {
                 close(fd);
+                if (!a) free(buf);
                 errno = EFBIG;
                 return NULL;
             }
             char *new_buf =
-                (char *)lotus_arena_alloc(a, new_cap + 1, 1);
+                (char *)lotus_fs_block(a, new_cap + 1);
             if (!new_buf) {
                 close(fd);
+                if (!a) free(buf);
                 errno = ENOMEM;
                 return NULL;
             }
             memcpy(new_buf, buf, used);
+            if (!a) free(buf);
             buf = new_buf;
             cap = new_cap;
         }
@@ -26415,11 +26668,140 @@ char *lotus_fs_read_file_growing(lotus_arena_t *a, const char *path) {
         }
         if (r == 0) break;
         if (errno == EINTR) continue;
+        int saved = errno;
         close(fd);
+        if (!a) free(buf);
+        errno = saved;
         return NULL;
     }
     close(fd);
     buf[used] = '\0';
+    *len = used;
+    return buf;
+}
+
+/* GH #2532: the file calls on an async_io pool. A regular file has no
+ * readiness to park on, so the call runs on a helper thread while its
+ * coroutine is parked (`lotus_offload`), and the pool's other work goes
+ * on. Each public function below takes that path on such a pool and runs
+ * its body in place anywhere else. What the helper reads is copied first
+ * (a path or a body may be a field another handler replaces meanwhile),
+ * and what it answers is malloc's until the coroutine is back. */
+typedef struct {
+    int op;
+    char *path;              /* copies, freed by lotus_fs_call_go */
+    char *other;
+    void *buf;
+    uint64_t len;
+    int fd;
+    int64_t ret;
+    void *out;               /* malloc's */
+    size_t out_len;
+    int fails;               /* a failure makes an IoError */
+} lotus_fs_call;
+
+enum {
+    LOTUS_FS_SLURP, LOTUS_FS_READ_BYTES, LOTUS_FS_LIST_DIR, LOTUS_FS_WRITE,
+    LOTUS_FS_WRITE_PRIVATE, LOTUS_FS_APPEND, LOTUS_FS_MKDIR, LOTUS_FS_RENAME,
+    LOTUS_FS_UNLINK, LOTUS_FS_SIZE, LOTUS_FS_EXISTS, LOTUS_FS_MKSTEMPS,
+    LOTUS_FS_OPEN, LOTUS_FS_WRITE_ALL
+};
+
+static void lotus_fs_call_run(void *arg);
+
+/* The error a failed call makes is built after the coroutine is back, when
+ * the field its path came from may hold another. So a failure keeps its own
+ * copy of the path on the coroutine, and the lowering takes it here, into
+ * `a`; a call that did not park answers with the path it was lowered with. */
+static void lotus_failed_path_keep(char *path) {
+#if LOTUS_HAVE_ASYNC_IO
+    lotus_coro_t *c = g_current_coro_tls;
+    if (c) {
+        free(c->failed_path);
+        c->failed_path = path;
+        return;
+    }
+#endif
+    free(path);
+}
+
+const char *lotus_io_failed_path(lotus_arena_t *a, const char *path) {
+#if LOTUS_HAVE_ASYNC_IO
+    lotus_coro_t *c = g_current_coro_tls;
+    if (c && c->failed_path) {
+        int saved = errno;       /* the IoError reads it next */
+        const char *kept = lotus_str_clone(a, c->failed_path);
+        free(c->failed_path);
+        c->failed_path = NULL;
+        errno = saved;
+        return kept ? kept : path;
+    }
+#endif
+    (void)a;
+    return path;
+}
+
+/* Runs `c` on a helper and frees the copies it was given; errno is the
+ * call's. -1 (errno ENOMEM), with nothing run, when a copy could not be
+ * had (`copied` 0). */
+static int lotus_fs_call_go(lotus_fs_call *c, int copied) {
+    if (copied) lotus_offload(lotus_fs_call_run, c);
+    int saved = copied ? errno : ENOMEM;
+    if (c->fails && c->ret < 0 && !c->out) {
+        /* the error names the path the call was given: a rename's, the
+         * destination (its lowering's choice) */
+        char **named = c->op == LOTUS_FS_RENAME ? &c->other : &c->path;
+        lotus_failed_path_keep(*named);
+        *named = NULL;
+    }
+    free(c->path);
+    free(c->other);
+    free(c->buf);
+    errno = saved;
+    return copied ? 0 : -1;
+}
+
+static void *lotus_fs_copy(const void *buf, uint64_t len) {
+    void *m = malloc(len ? (size_t)len : 1);
+    if (m && len) memcpy(m, buf, (size_t)len);
+    return m;
+}
+
+/* `c.op` on a path, and with a body to write or a second path. */
+static int64_t lotus_fs_call_path(int op, const char *path, const char *other,
+                                  const void *buf, uint64_t len) {
+    lotus_fs_call c;
+    memset(&c, 0, sizeof c);
+    c.op = op;
+    c.ret = -1;
+    c.fails = op != LOTUS_FS_EXISTS;
+    c.path = strdup(path);
+    c.len = len;
+    int ok = c.path != NULL;
+    if (other) ok = (c.other = strdup(other)) != NULL && ok;
+    if (buf) ok = (c.buf = lotus_fs_copy(buf, len)) != NULL && ok;
+    (void)lotus_fs_call_go(&c, ok);
+    return c.ret;
+}
+
+char *lotus_fs_read_file_growing(lotus_arena_t *a, const char *path) {
+    if (!a || !path) {
+        errno = EINVAL;
+        return NULL;
+    }
+    size_t len = 0;
+    if (!lotus_offload_here()) return lotus_fs_slurp(a, path, &len);
+    lotus_fs_call c;
+    memset(&c, 0, sizeof c);
+    c.op = LOTUS_FS_SLURP;
+    c.ret = -1;
+    c.fails = 1;
+    c.path = strdup(path);
+    if (lotus_fs_call_go(&c, c.path != NULL) != 0 || !c.out) return NULL;
+    char *buf = (char *)lotus_arena_alloc(a, c.out_len + 1, 1);
+    if (buf) memcpy(buf, c.out, c.out_len + 1);
+    free(c.out);
+    if (!buf) errno = ENOMEM;
     return buf;
 }
 
@@ -26466,10 +26848,25 @@ ssize_t lotus_fs_read_file(const char *path,
  * read_bytes for binary file I/O where String's NUL
  * truncation would silently corrupt the data.
  */
+static int lotus_fs_fill(int fd, char *body, size_t left);
 void *lotus_fs_read_bytes(lotus_arena_t *a, const char *path) {
     if (!a || !path) {
         errno = EINVAL;
         return NULL;
+    }
+    if (lotus_offload_here()) {
+        lotus_fs_call c;
+        memset(&c, 0, sizeof c);
+        c.op = LOTUS_FS_READ_BYTES;
+        c.ret = -1;
+        c.fails = 1;
+        c.path = strdup(path);
+        if (lotus_fs_call_go(&c, c.path != NULL) != 0 || !c.out) return NULL;
+        void *got = lotus_bytes_create(a, (int64_t)c.out_len);
+        if (got && c.out_len) memcpy(lotus_bytes_data(got), c.out, c.out_len);
+        free(c.out);
+        if (!got) errno = ENOMEM;
+        return got;
     }
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
@@ -26490,8 +26887,18 @@ void *lotus_fs_read_bytes(lotus_arena_t *a, const char *path) {
         errno = ENOMEM;
         return NULL;
     }
-    char *body = (char *)lotus_bytes_data(blob);
-    size_t left = (size_t)size;
+    int filled = lotus_fs_fill(fd, (char *)lotus_bytes_data(blob), (size_t)size);
+    if (filled != 0) return NULL;
+    /* If the file shrank between fstat and read (race), the
+     * trailing bytes are uninitialized blob memory. v0
+     * accepts that — the next milestone might re-read st_size
+     * after the loop and patch the prefix down. */
+    return blob;
+}
+
+/* Reads `left` bytes of `fd` into `body`, fewer when the file ends first,
+ * and closes it. 0, or -1 with the read's errno. */
+static int lotus_fs_fill(int fd, char *body, size_t left) {
     while (left > 0) {
         ssize_t r = read(fd, body, left);
         if (r > 0) {
@@ -26501,15 +26908,41 @@ void *lotus_fs_read_bytes(lotus_arena_t *a, const char *path) {
         }
         if (r == 0) break;
         if (errno == EINTR) continue;
+        int saved = errno;
         close(fd);
-        return NULL;
+        errno = saved;
+        return -1;
     }
     close(fd);
-    /* If the file shrank between fstat and read (race), the
-     * trailing bytes are uninitialized blob memory. v0
-     * accepts that — the next milestone might re-read st_size
-     * after the loop and patch the prefix down. */
-    return blob;
+    return 0;
+}
+
+/* read_bytes on a helper: the file sized as above, its bytes malloc's. */
+static void *lotus_fs_bytes_malloc(const char *path, size_t *len) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) < 0) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return NULL;
+    }
+    size_t size = (size_t)st.st_size;
+    char *buf = (char *)calloc(size ? size : 1, 1);
+    if (!buf) {
+        close(fd);
+        errno = ENOMEM;
+        return NULL;
+    }
+    if (lotus_fs_fill(fd, buf, size) != 0) {
+        int saved = errno;
+        free(buf);
+        errno = saved;
+        return NULL;
+    }
+    *len = size;
+    return buf;
 }
 
 /*
@@ -26534,14 +26967,34 @@ void *lotus_fs_read_bytes(lotus_arena_t *a, const char *path) {
  * segments) but they're rare; v0 documents the limitation
  * and chooses the simpler shape.
  */
+static char *lotus_fs_names(lotus_arena_t *a, const char *path, size_t *len);
 const char *lotus_fs_list_dir(lotus_arena_t *a, const char *path) {
     static const char empty[1] = { 0 };
     if (!a || !path) {
         return empty;
     }
+    size_t len = 0;
+    if (!lotus_offload_here()) {
+        char *names = lotus_fs_names(a, path, &len);
+        return names ? names : empty;
+    }
+    lotus_fs_call c;
+    memset(&c, 0, sizeof c);
+    c.op = LOTUS_FS_LIST_DIR;
+    c.path = strdup(path);
+    if (lotus_fs_call_go(&c, c.path != NULL) != 0 || !c.out) return empty;
+    char *out = (char *)lotus_arena_alloc(a, c.out_len + 1, 1);
+    if (out) memcpy(out, c.out, c.out_len + 1);
+    free(c.out);
+    return out ? out : empty;
+}
+
+/* list_dir's text in `a`, or malloc's (`lotus_fs_block`); NULL when the
+ * directory cannot be read. */
+static char *lotus_fs_names(lotus_arena_t *a, const char *path, size_t *len) {
     DIR *dir = opendir(path);
     if (!dir) {
-        return empty;
+        return NULL;
     }
     /* First pass: tally the byte count we need. struct
      * dirent's d_name is NUL-terminated; we add 1 byte per
@@ -26558,10 +27011,10 @@ const char *lotus_fs_list_dir(lotus_arena_t *a, const char *path) {
     rewinddir(dir);
 
     /* Allocate (total + 1) for the trailing NUL terminator. */
-    char *buf = (char *)lotus_arena_alloc(a, total + 1, 1);
+    char *buf = (char *)lotus_fs_block(a, total + 1);
     if (!buf) {
         closedir(dir);
-        return empty;
+        return NULL;
     }
     /* Second pass: copy entry names + newlines. Because
      * filesystems can change between rewinddir and the
@@ -26586,13 +27039,14 @@ const char *lotus_fs_list_dir(lotus_arena_t *a, const char *path) {
         left -= nlen + 1;
     }
     *p = '\0';
+    *len = (size_t)(p - buf);
     closedir(dir);
     return buf;
 }
 
 /* Write exactly `len` bytes from `buf` to `path`. Truncates
  * any existing file. Returns 0 on success, -1 on error. */
-int lotus_fs_write_file(const char *path,
+static int lotus_fs_write_file_now(const char *path,
                         const void *buf,
                         uint64_t len) {
     if (!path || (!buf && len > 0)) {
@@ -26622,6 +27076,12 @@ int lotus_fs_write_file(const char *path,
         return -1;
     }
     return 0;
+}
+int lotus_fs_write_file(const char *path, const void *buf, uint64_t len) {
+    if (path && (buf || len == 0) && lotus_offload_here()) {
+        return (int)lotus_fs_call_path(LOTUS_FS_WRITE, path, NULL, buf, len);
+    }
+    return lotus_fs_write_file_now(path, buf, len);
 }
 
 /* std::secret: a credential written to a file only its owner reads,
@@ -26657,7 +27117,7 @@ int lotus_fs_write_private(const char *path,
 #else
 #define LOTUS_WALK_FLAGS (O_RDONLY | O_DIRECTORY | O_CLOEXEC)
 #endif
-int lotus_fs_write_private(const char *path,
+static int lotus_fs_write_private_now(const char *path,
                            const void *buf,
                            uint64_t len) {
     if (!path || !*path || (!buf && len > 0)) {
@@ -26775,6 +27235,12 @@ int lotus_fs_write_private(const char *path,
     close(dfd);
     return 0;
 }
+int lotus_fs_write_private(const char *path, const void *buf, uint64_t len) {
+    if (path && (buf || len == 0) && lotus_offload_here()) {
+        return (int)lotus_fs_call_path(LOTUS_FS_WRITE_PRIVATE, path, NULL, buf, len);
+    }
+    return lotus_fs_write_private_now(path, buf, len);
+}
 #endif /* __wasm__ */
 
 /* Append `len` bytes of `buf` to `path`. Creates the file with
@@ -26783,7 +27249,7 @@ int lotus_fs_write_private(const char *path,
  * Companion to lotus_fs_write_file (which truncates); ergonomics
  * milestone resolves the apps/log-router friction "no append
  * primitive forces buffer-everything-then-flush at dissolve". */
-int lotus_fs_write_file_append(const char *path,
+static int lotus_fs_write_file_append_now(const char *path,
                                const void *buf,
                                uint64_t len) {
     if (!path || (!buf && len > 0)) {
@@ -26812,6 +27278,12 @@ int lotus_fs_write_file_append(const char *path,
     }
     return 0;
 }
+int lotus_fs_write_file_append(const char *path, const void *buf, uint64_t len) {
+    if (path && (buf || len == 0) && lotus_offload_here()) {
+        return (int)lotus_fs_call_path(LOTUS_FS_APPEND, path, NULL, buf, len);
+    }
+    return lotus_fs_write_file_append_now(path, buf, len);
+}
 
 /* Create the directory at `path` with mode 0755. Returns 0 on
  * success, -1 on error (errno set; EEXIST when the directory
@@ -26819,7 +27291,7 @@ int lotus_fs_write_file_append(const char *path,
  * `mkdir -p`-style semantics should test parent existence
  * themselves. Resolves apps/ssg friction "no mkdir / create_dir
  * forces shell-out via README precondition". */
-int lotus_fs_mkdir(const char *path) {
+static int lotus_fs_mkdir_now(const char *path) {
     if (!path) {
         errno = EINVAL;
         return -1;
@@ -26829,6 +27301,12 @@ int lotus_fs_mkdir(const char *path) {
     }
     return 0;
 }
+int lotus_fs_mkdir(const char *path) {
+    if (path && lotus_offload_here()) {
+        return (int)lotus_fs_call_path(LOTUS_FS_MKDIR, path, NULL, NULL, 0);
+    }
+    return lotus_fs_mkdir_now(path);
+}
 
 /* C9 (pond/logfmt rotation): atomic rename `src` → `dst`. POSIX
  * rename(2); atomic on the same filesystem, EXDEV cross-fs.
@@ -26837,7 +27315,7 @@ int lotus_fs_mkdir(const char *path) {
  * destination is the more diagnostic of the two on the common
  * failure modes (target dir missing, target already a non-empty
  * dir, cross-fs, etc.). */
-int lotus_fs_rename(const char *src, const char *dst) {
+static int lotus_fs_rename_now(const char *src, const char *dst) {
     if (!src || !dst) {
         errno = EINVAL;
         return -1;
@@ -26847,13 +27325,19 @@ int lotus_fs_rename(const char *src, const char *dst) {
     }
     return 0;
 }
+int lotus_fs_rename(const char *src, const char *dst) {
+    if (src && dst && lotus_offload_here()) {
+        return (int)lotus_fs_call_path(LOTUS_FS_RENAME, src, dst, NULL, 0);
+    }
+    return lotus_fs_rename_now(src, dst);
+}
 
 /* C9 (pond/logfmt rotation): unlink `path`. POSIX unlink(2) —
  * removes a regular file or symlink. Directories require rmdir
  * (not yet exposed). Returns 0 on success, -1 on error (errno
  * set; ENOENT when the path didn't exist, EISDIR on a directory
  * target). */
-int lotus_fs_unlink(const char *path) {
+static int lotus_fs_unlink_now(const char *path) {
     if (!path) {
         errno = EINVAL;
         return -1;
@@ -26863,10 +27347,16 @@ int lotus_fs_unlink(const char *path) {
     }
     return 0;
 }
+int lotus_fs_unlink(const char *path) {
+    if (path && lotus_offload_here()) {
+        return (int)lotus_fs_call_path(LOTUS_FS_UNLINK, path, NULL, NULL, 0);
+    }
+    return lotus_fs_unlink_now(path);
+}
 
 /* Returns the size of `path` in bytes, or -1 on error. Follows
  * symlinks (stat, not lstat). */
-int64_t lotus_fs_file_size(const char *path) {
+static int64_t lotus_fs_file_size_now(const char *path) {
     if (!path) {
         errno = EINVAL;
         return -1;
@@ -26877,17 +27367,29 @@ int64_t lotus_fs_file_size(const char *path) {
     }
     return (int64_t)st.st_size;
 }
+int64_t lotus_fs_file_size(const char *path) {
+    if (path && lotus_offload_here()) {
+        return lotus_fs_call_path(LOTUS_FS_SIZE, path, NULL, NULL, 0);
+    }
+    return lotus_fs_file_size_now(path);
+}
 
 /* Returns 1 if `path` exists, 0 otherwise. Errors that aren't
  * "doesn't exist" (e.g. EACCES on a parent dir) also return 0;
  * the caller can disambiguate via errno if needed. */
-int lotus_fs_file_exists(const char *path) {
+static int lotus_fs_file_exists_now(const char *path) {
     if (!path) {
         errno = EINVAL;
         return 0;
     }
     struct stat st;
     return stat(path, &st) == 0 ? 1 : 0;
+}
+int lotus_fs_file_exists(const char *path) {
+    if (path && lotus_offload_here()) {
+        return lotus_fs_call_path(LOTUS_FS_EXISTS, path, NULL, NULL, 0) == 1;
+    }
+    return lotus_fs_file_exists_now(path);
 }
 
 /*
@@ -26919,7 +27421,7 @@ int lotus_fs_file_exists(const char *path) {
  * the fd (>= 0) on success, -1 on error (errno set). The mode
  * string is one of {"r","w","a","r+","w+"} — anything else is
  * EINVAL. */
-int lotus_file_open(const char *path, const char *mode_str) {
+static int lotus_file_open_now(const char *path, const char *mode_str) {
     if (!path || !mode_str) {
         errno = EINVAL;
         return -1;
@@ -26947,6 +27449,12 @@ int lotus_file_open(const char *path, const char *mode_str) {
         ? open(path, flags, create_perm)
         : open(path, flags);
     return fd;
+}
+int lotus_file_open(const char *path, const char *mode_str) {
+    if (path && mode_str && lotus_offload_here()) {
+        return (int)lotus_fs_call_path(LOTUS_FS_OPEN, path, mode_str, NULL, 0);
+    }
+    return lotus_file_open_now(path, mode_str);
 }
 
 /* Close a held-open fd. Returns 0 on success, -1 on error.
@@ -26977,20 +27485,25 @@ int lotus_file_close(int fd) {
  * simplicity — typical config / log lines are well under this. */
 #define LOTUS_FILE_LINE_CAP (8u * 1024u * 1024u)
 
-const char *lotus_file_read_line_global(int fd) {
-    static const char empty[1] = { 0 };
-    if (fd < 0) {
-        errno = EINVAL;
-        return empty;
-    }
+typedef struct {
+    int fd;
+    char small[4096];        /* a line this short needs no heap */
+    char *heap;              /* a longer one, malloc's */
+    size_t len;
+    int got;                 /* 0: the end, or a read error */
+} lotus_line_call;
+
+static void lotus_file_line_run(void *arg) {
+    lotus_line_call *c = (lotus_line_call *)arg;
+    int fd = c->fd;
     /* Single-byte reads — getline(3) would be slicker but
      * requires a FILE* and we hold a raw fd. The kernel
      * read-ahead cache makes this not-terrible for typical
      * input sizes; if it shows up in a profile, swap to a
      * readbuf per-fd later. */
-    char  stack_buf[4096];
+    char *stack_buf = c->small;
     char *heap_buf = NULL;
-    size_t cap = sizeof(stack_buf);
+    size_t cap = sizeof(c->small);
     size_t len = 0;
     char *buf = stack_buf;
     for (;;) {
@@ -27006,7 +27519,7 @@ const char *lotus_file_read_line_global(int fd) {
                 (buf == stack_buf) ? NULL : heap_buf, new_cap);
             if (!grown) {
                 if (heap_buf) free(heap_buf);
-                return empty;
+                return;
             }
             if (buf == stack_buf) {
                 memcpy(grown, stack_buf, len);
@@ -27028,7 +27541,7 @@ const char *lotus_file_read_line_global(int fd) {
              * return the stable empty-string sentinel. */
             if (len == 0) {
                 if (heap_buf) free(heap_buf);
-                return empty;
+                return;
             }
             break;
         }
@@ -27037,19 +27550,64 @@ const char *lotus_file_read_line_global(int fd) {
          * non-fallible surface. Caller's at_eof() loop terminates
          * naturally because subsequent reads also hit EOF/error. */
         if (heap_buf) free(heap_buf);
-        return empty;
+        return;
     }
     buf[len] = '\0';
-    /* Anchor result in the global bus payload arena so it
-     * outlives the call frame AND the File locus's dissolve. */
-    char *out = (char *)lotus_bus_payload_arena_alloc(len + 1, 1);
-    if (!out) {
-        if (heap_buf) free(heap_buf);
+    c->heap = heap_buf;
+    c->len = len;
+    c->got = 1;
+}
+
+const char *lotus_file_read_line_global(int fd) {
+    static const char empty[1] = { 0 };
+    if (fd < 0) {
+        errno = EINVAL;
         return empty;
     }
-    memcpy(out, buf, len + 1);
-    if (heap_buf) free(heap_buf);
-    return out;
+    lotus_line_call c;
+    c.fd = fd;
+    c.heap = NULL;
+    c.len = 0;
+    c.got = 0;
+    /* on an async_io pool, on a helper thread (`lotus_offload`) */
+    lotus_offload(lotus_file_line_run, &c);
+    if (!c.got) return empty;
+    /* Anchor result in the global bus payload arena so it
+     * outlives the call frame AND the File locus's dissolve. */
+    char *out = (char *)lotus_bus_payload_arena_alloc(c.len + 1, 1);
+    if (out) memcpy(out, c.heap ? c.heap : c.small, c.len + 1);
+    free(c.heap);
+    return out ? out : empty;
+}
+
+static int lotus_file_write_all_now(int fd, const void *buf, uint64_t len);
+static void lotus_fs_call_run(void *arg) {
+    lotus_fs_call *c = (lotus_fs_call *)arg;
+    switch (c->op) {
+    case LOTUS_FS_SLURP:      c->out = lotus_fs_slurp(NULL, c->path, &c->out_len); break;
+    case LOTUS_FS_READ_BYTES: c->out = lotus_fs_bytes_malloc(c->path, &c->out_len); break;
+    case LOTUS_FS_LIST_DIR:   c->out = lotus_fs_names(NULL, c->path, &c->out_len); break;
+    case LOTUS_FS_WRITE:      c->ret = lotus_fs_write_file_now(c->path, c->buf, c->len); break;
+#ifndef __wasm__
+    case LOTUS_FS_WRITE_PRIVATE:
+        c->ret = lotus_fs_write_private_now(c->path, c->buf, c->len);
+        break;
+#endif
+    case LOTUS_FS_APPEND:     c->ret = lotus_fs_write_file_append_now(c->path, c->buf, c->len); break;
+    case LOTUS_FS_MKDIR:      c->ret = lotus_fs_mkdir_now(c->path); break;
+    case LOTUS_FS_RENAME:     c->ret = lotus_fs_rename_now(c->path, c->other); break;
+    case LOTUS_FS_UNLINK:     c->ret = lotus_fs_unlink_now(c->path); break;
+    case LOTUS_FS_SIZE:       c->ret = lotus_fs_file_size_now(c->path); break;
+    case LOTUS_FS_EXISTS:     c->ret = lotus_fs_file_exists_now(c->path); break;
+    case LOTUS_FS_OPEN:       c->ret = lotus_file_open_now(c->path, c->other); break;
+    case LOTUS_FS_WRITE_ALL:  c->ret = lotus_file_write_all_now(c->fd, c->buf, c->len); break;
+    case LOTUS_FS_MKSTEMPS:
+        /* `path` is the template, named and closed in place */
+        c->fd = mkstemps(c->path, (int)c->len);
+        c->ret = c->fd < 0 ? -1 : 0;
+        if (c->fd >= 0) close(c->fd);
+        break;
+    }
 }
 
 /* Returns 1 if `fd` has no more bytes to read, 0 otherwise, -1
@@ -27083,7 +27641,7 @@ int lotus_file_seek(int fd, int64_t offset) {
 
 /* Write all `len` bytes from `buf` to `fd`, looping over short
  * writes. Returns 0 on success, -1 on error. */
-int lotus_file_write_all(int fd, const void *buf, uint64_t len) {
+static int lotus_file_write_all_now(int fd, const void *buf, uint64_t len) {
     if (fd < 0 || (!buf && len > 0)) {
         errno = EINVAL;
         return -1;
@@ -27101,6 +27659,20 @@ int lotus_file_write_all(int fd, const void *buf, uint64_t len) {
         return -1;
     }
     return 0;
+}
+int lotus_file_write_all(int fd, const void *buf, uint64_t len) {
+    if (fd >= 0 && buf && len > 0 && lotus_offload_here()) {
+        lotus_fs_call c;
+        memset(&c, 0, sizeof c);
+        c.op = LOTUS_FS_WRITE_ALL;
+        c.fd = fd;
+        c.ret = -1;
+        c.len = len;
+        c.buf = lotus_fs_copy(buf, len);
+        (void)lotus_fs_call_go(&c, c.buf != NULL);
+        return (int)c.ret;
+    }
+    return lotus_file_write_all_now(fd, buf, len);
 }
 
 /* Surface the current platform errno to the LLVM-side fallible-
@@ -35596,14 +36168,21 @@ const char *lotus_fs_mktemp(const char *prefix, const char *suffix) {
     memcpy(tmpl + dlen + sep + plen, "XXXXXX", 6);
     memcpy(tmpl + dlen + sep + plen + 6, suffix, slen);
     tmpl[total - 1] = '\0';
-    int fd = mkstemps(tmpl, (int)slen);
-    if (fd < 0) {
+    lotus_fs_call c;
+    memset(&c, 0, sizeof c);
+    c.op = LOTUS_FS_MKSTEMPS;
+    c.path = tmpl;                       /* this call's own */
+    c.len = slen;
+    char *given = lotus_offload_here() ? strdup(prefix) : NULL;
+    lotus_offload(lotus_fs_call_run, &c);
+    if (c.ret < 0) {
         int saved = errno;
+        if (given) lotus_failed_path_keep(given);
         free(tmpl);
         errno = saved;
         return NULL;
     }
-    close(fd);
+    free(given);
     /* Anchor the assembled path in the caller's arena (TLS) or
      * the capped global fallback, then drop the malloc buffer. */
     char *out = lotus_str_clone(lotus_caller_arena_or_global(), tmpl);

@@ -3089,9 +3089,12 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 /// | `std::io::tls::__accept_opts` | the server's handshake on an accepted fd (`lotus_tls_accept_opts`: `SSL_accept` on the non-blocking socket, each `WANT_*` a park, bounded by `ServerOptions.handshake_timeout`) |
 /// | `std::http::get`, `post`, `request` | Hale bodies (`http_client.hl`) whose every wait is one of the rows above or `tcp::__send_bytes` / `tls::send_bytes` (each a park on EPOLLOUT) |
 ///
-/// The tcp dial resolves a non-numeric host with `getaddrinfo(3)` on the
-/// calling thread before it connects: the connect parks, the name lookup
-/// does not (spec/stdlib.md § std::io::tcp). With every TLS wait parking,
+/// | `std::io::fs::*` (all but `extension`), `std::io::file`'s `read_line` | `lotus_offload`: the call runs on a helper thread, the coro parks on its completion (GH #2532) |
+/// | `std::net::resolve`, `__resolve` | `lotus_getaddrinfo`, the same way |
+///
+/// The tcp dial resolves a non-numeric host through `lotus_getaddrinfo`
+/// before it connects, so the lookup parks as the connect does (spec/stdlib.md
+/// § std::io::tcp). With every TLS wait parking,
 /// the `std::http` client (dial, `send_bytes`, `recv_bytes`, the 50 ms
 /// retry `sleep`) reaches no leaf that holds the worker; the one-shot fns
 /// are rows of their own (the advisory meets them by name, before their
@@ -3099,10 +3102,27 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 /// walked into.
 ///
 /// Deliberately ABSENT, and each for a reason read off the runtime:
-/// `io::fs` calls, `io::file` / `io::stdin` reads (regular files and the tty are not
-/// epoll-park targets here) and `std::process::{run, wait, read_stdout,
-/// read_stderr}`. These still stall the worker, so they still warn.
+/// `io::stdin` reads (the tty is no epoll-park target here) and
+/// `std::process::{run, wait, read_stdout, read_stderr}`. These still stall the worker, so they still warn.
 pub const ASYNC_IO_PARKING: &[&[&str]] = &[
+    &["std", "io", "file", "__read_line"],
+    &["std", "io", "file", "read_line"],
+    &["std", "io", "fs", "__write_private"],
+    &["std", "io", "fs", "file_exists"],
+    &["std", "io", "fs", "file_size"],
+    &["std", "io", "fs", "list_dir_at"],
+    &["std", "io", "fs", "list_dir_count"],
+    &["std", "io", "fs", "mkdir"],
+    &["std", "io", "fs", "mktemp"],
+    &["std", "io", "fs", "read_bytes"],
+    &["std", "io", "fs", "read_file"],
+    &["std", "io", "fs", "rename"],
+    &["std", "io", "fs", "unlink"],
+    &["std", "io", "fs", "write_bytes"],
+    &["std", "io", "fs", "write_file"],
+    &["std", "io", "fs", "write_file_append"],
+    &["std", "net", "__resolve"],
+    &["std", "net", "resolve"],
     &["std", "io", "tcp", "__accept_one"],
     &["std", "io", "tcp", "__connect"],
     &["std", "io", "tcp", "__recv"],

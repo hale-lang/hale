@@ -1638,6 +1638,17 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
 
         // err path: build IoError, store in out_err_slot.
         self.builder.position_at_end(lazy_err_bb);
+        // GH #2532: a call that parked answers for the path it was given,
+        // which a field may have stopped holding meanwhile.
+        let arena = self.current_arena_ptr()?;
+        let failed = self.module.get_function("lotus_io_failed_path").expect("lotus_io_failed_path declared");
+        let path_str_ptr = self
+            .builder
+            .build_call(failed, &[arena.into(), path_str_ptr.into()], "io.failed_path")
+            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?
+            .try_as_basic_value()
+            .left()
+            .expect("returns ptr");
         let ie_ptr = self.emit_io_error_alloc(path_str_ptr)?;
         self.builder
             .build_store(out_err_slot, ie_ptr)

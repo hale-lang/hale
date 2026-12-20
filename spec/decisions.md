@@ -2755,9 +2755,13 @@ stack the same way.
   completion routed back to the cooperative pool via the bus.
   Works for arbitrary syscalls (read of files, getaddrinfo)
   but adds cross-thread coordination per call and loses the
-  zero-context-switch property of epoll. Reserve for file I/O
-  (where io_uring is the modern answer anyway) — not the
-  primary network surface.
+  zero-context-switch property of epoll. Reserved for what has no
+  readiness to wait on, and taken for it in v0.54.0 (GH #2532): file
+  calls and name lookups run on helper threads, the coroutine parked
+  on a pipe the helper writes. Not io_uring: it has no `getaddrinfo`,
+  no macOS, and container runtimes commonly refuse it, so a second
+  mechanism would be needed beside it. Not the network surface, which
+  keeps epoll.
 - *`pinned-async`: pinned thread with internal poll loop.*
   Pinned loci own their thread already; an "async-aware pinned"
   variant would have the locus's `run()` drive its own epoll +

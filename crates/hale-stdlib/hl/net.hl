@@ -16,8 +16,8 @@
 /// address for it), `temporary_failure` (the resolver could not answer
 /// now), `invalid` (an empty or malformed host), `unsupported` (wasm32,
 /// which has no resolver), or the errno's kind (`io` otherwise). The
-/// lookup is getaddrinfo(3) on the calling thread, unbounded, as a dial's
-/// is.
+/// lookup is getaddrinfo(3), unbounded, as a dial's is: it parks on an
+/// `async_io` pool and holds the thread anywhere else.
 fn __std_net_resolve(host: String) -> bounded[String; 32] fallible(IoError) {
     let text = std::net::__resolve(host);
     let n = len(text);
