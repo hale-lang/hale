@@ -315,6 +315,8 @@ crates/hale-codegen/tests/array_repeat_stack.rs#6 063829193ca534e4
 crates/hale-codegen/tests/array_repeat_stack.rs#7 a9e1ba2ee22c6a4b
 crates/hale-codegen/tests/array_repeat_stack.rs#8 8b4bc76fedf5036d
 crates/hale-codegen/tests/array_repeat_stack.rs#9 e3dff0b41465f924
+crates/hale-codegen/tests/async_io_offload_park.rs#10 f3fde0280ea4ff3b
+crates/hale-codegen/tests/async_io_offload_park.rs#9 77de5ef7ed223af2
 crates/hale-codegen/tests/async_io_park_resume.rs#0 7a5e2f0f8d5afff5
 crates/hale-codegen/tests/async_io_recv_into_park.rs#0 2ed04cb54295eccd
 crates/hale-codegen/tests/async_io_recv_into_park.rs#1 81110b55437dd3ef

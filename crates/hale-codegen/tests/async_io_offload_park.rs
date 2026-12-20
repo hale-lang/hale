@@ -677,3 +677,53 @@ fn a_child_started_while_parked_can_be_signalled() {
     assert_eq!(run.line(), "signal 15 out []");
     run.ends_well();
 }
+
+/// #2540 review: a process call that fails before it starts its child
+/// (a working directory that does not exist) answers its error, and two
+/// process calls at once do not hold each other's output open: the quick
+/// one is answered while the slow one still runs.
+#[test]
+fn process_calls_fail_cleanly_and_overlap() {
+    let src = r#"
+        type Go { n: Int; }
+        topic Start { payload: Go; subject: "start"; }
+        locus R {
+            bus { subscribe Start as on_start; }
+            fn on_start(g: Go) {
+                if g.n == 0 {
+                    let o = std::process::run_with("true", std::process::SpawnOptions { cwd: "/no/such/dir" }) or {
+                        println("refused ", err.kind);
+                        return;
+                    };
+                    println("ran ", o.code);
+                } else if g.n == 1 {
+                    let o = std::process::run("sleep\n1") or { println("slow failed"); return; };
+                    println("slow ", o.code);
+                } else {
+                    let o = std::process::run("echo\nquick") or { println("quick failed"); return; };
+                    println("quick ", std::str::trim(o.stdout));
+                }
+            }
+        }
+        main locus App {
+            params { r: R = R { }; }
+            placement { r: cooperative(pool = edge) where async_io; }
+            bus { publish Start; }
+            run() {
+                Start <- Go { n: 0 };
+                std::time::sleep(200ms);
+                Start <- Go { n: 1 };
+                std::time::sleep(50ms);
+                Start <- Go { n: 2 };
+                std::time::sleep(1500ms);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    let prog = Prog::build(src, "hale_offload_process_errors", false);
+    let run = prog.run(&[]);
+    assert_eq!(run.line(), "refused not_found");
+    assert_eq!(run.line(), "quick quick", "answered before the slow one ends");
+    assert_eq!(run.line(), "slow 0");
+    run.ends_well();
+}

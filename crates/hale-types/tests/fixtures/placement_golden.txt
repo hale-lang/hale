@@ -1782,6 +1782,19 @@ shared	App@literal1.ls.1	P #59372569
 == crates/hale-codegen/tests/array_repeat_stack.rs#a0c62a98
 row	Holder@main1	Holder	main	default
 
+== crates/hale-codegen/tests/async_io_offload_park.rs#a4c5ca73
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.t	Ticker	pool:edge	entry	off owner
+row	App@literal1.w	Waiter	pool:edge	entry	off owner
+
+== crates/hale-codegen/tests/async_io_offload_park.rs#bda377ca
+root	App
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.r	R	pool:edge	entry	off owner
+
 == crates/hale-codegen/tests/async_io_park_resume.rs#60381adf
 root	App
 domain	pool:io	async_io
@@ -7149,7 +7162,7 @@ shared	App@literal1.workers[1]	Worker #f0ba3524
 root	App
 row	App@literal1	App	main	default
 
-== crates/hale-types/tests/effect_assertions.rs#b335c4dc
+== crates/hale-types/tests/effect_assertions.rs#82776dee
 root	App
 domain	pool:web	async_io
 row	App@literal1	App	main	default
@@ -7177,7 +7190,7 @@ dynamic	__StdHttpClient	on pool:web	in the seed
 dynamic	__StdBytesBytesBuilder	on pool:web
 dynamic	__StdHttpConn	on pool:web
 
-== crates/hale-types/tests/effect_assertions.rs#7fea7b1b
+== crates/hale-types/tests/effect_assertions.rs#064b79ab
 root	App
 domain	pool:web	async_io
 row	App@literal1	App	main	default

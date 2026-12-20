@@ -167,6 +167,13 @@ static inline int lotus_diag_peer_level(int err) {
 #else
 #define LOTUS_HAVE_ASYNC_IO 0
 #endif
+#ifndef __wasm__
+/* GH #2532: on a helper thread, the signal mask of the thread whose call
+ * it runs: a helper blocks every signal, and a process it starts must not
+ * inherit that (`lotus_process_fork`). NULL on every other thread, and on
+ * every thread of a build with no helpers (musl). */
+static __thread const sigset_t *t_offload_mask;
+#endif
 /* The park-on-fd vocabulary is epoll's bitmask, EPOLLIN / EPOLLOUT, on
  * every platform: the kqueue poller translates, and where there is no
  * poller at all lotus_coop_park_on_fd is a stub that returns -1 (never
@@ -14788,10 +14795,6 @@ typedef struct lotus_offload_job {
     struct lotus_offload_job *next;
 } lotus_offload_job_t;
 
-/* On a helper, the signal mask of the thread whose call it runs: a helper
- * blocks every signal, and a process it starts must not inherit that
- * (`lotus_process_fork`). NULL on every other thread. */
-static __thread const sigset_t *t_offload_mask;
 
 static pthread_mutex_t g_offload_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  g_offload_cv   = PTHREAD_COND_INITIALIZER;
@@ -14989,7 +14992,11 @@ int64_t lotus_time_sleep_park_try(int64_t ns) {
  * zero-length `sleep` would. Elsewhere a yield drains its thread's queue
  * where it is lowered, and this is nothing. */
 void lotus_yield_park(void) {
+#ifndef __wasm__
     (void)lotus_time_sleep_park_try(1);
+#endif
+    /* wasm32 has one thread and no pool to yield to; parking there would
+     * also link in a context switch its module cannot import */
 }
 
 /* ---- GH #296 phase 6: async_io replay ---------------------------
@@ -32899,9 +32906,20 @@ int64_t lotus_term_read_byte(int64_t timeout_ms) {
     p.revents = 0;
     int rc;
     if (lotus_offload_here() && timeout_ms > 0) {
-        /* on an async_io pool, a park on stdin's readiness (GH #2532) */
-        int w = lotus_io_wait_fd(STDIN_FILENO, EPOLLIN, lotus_now_mono_ns() + timeout_ms * 1000000LL);
-        rc = w == 0 ? 1 : w == 1 ? 0 : -1;
+        /* on an async_io pool, a park on stdin's readiness (GH #2532). The
+         * wait may answer "ready" without it (another reader holds fd 0's
+         * registration, and it took a short timer park instead), so the
+         * byte is read only once poll(2) with no timeout says it is there,
+         * and the worker never blocks in the read. */
+        int64_t deadline = lotus_now_mono_ns() + timeout_ms * 1000000LL;
+        for (;;) {
+            int w = lotus_io_wait_fd(STDIN_FILENO, EPOLLIN, deadline);
+            if (w != 0) { rc = w == 1 ? 0 : -1; break; }
+            p.revents = 0;
+            rc = poll(&p, 1, 0);
+            if (rc != 0) break;
+            if (lotus_now_mono_ns() >= deadline) { rc = 0; break; }
+        }
     } else {
         rc = poll(&p, 1, (int)timeout_ms);
     }
@@ -33303,8 +33321,10 @@ static int lotus_process_run_core(
 #endif
     *out_code = -1;
     *out_signal = 0;
-    *out_stdout_str = "";
-    *out_stderr_str = "";
+    /* on a helper (`raw`), NULL until the malloc'd outputs are handed over,
+     * so the caller frees only what it was given */
+    *out_stdout_str = raw ? NULL : "";
+    *out_stderr_str = raw ? NULL : "";
 
     char **argv = NULL;
     char *argv_buf = NULL;
@@ -33315,12 +33335,24 @@ static int lotus_process_run_core(
 
     int out_pipe[2] = { -1, -1 };
     int err_pipe[2] = { -1, -1 };
+    /* Both close on exec (GH #2532): calls now run on several helper
+     * threads at once, and a child another one starts meanwhile must not
+     * inherit this child's writers, or this child's EOF waits for it. The
+     * intended child gets them through dup2, which clears the flag. */
+#ifndef __wasm__
+    if (lotus_process_errpipe(out_pipe) < 0) {
+#else
     if (pipe(out_pipe) < 0) {
+#endif
         int saved = errno;
         free(argv); free(argv_buf);
         return saved;
     }
+#ifndef __wasm__
+    if (lotus_process_errpipe(err_pipe) < 0) {
+#else
     if (pipe(err_pipe) < 0) {
+#endif
         int saved = errno;
         close(out_pipe[0]); close(out_pipe[1]);
         free(argv); free(argv_buf);
