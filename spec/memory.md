@@ -1956,9 +1956,10 @@ reclaim on a real-world long-running workload:
      field's block begins the scheme even when the new value needs none
      (`self.f = ""`), so a field cleared before each write is held flat
      too, of either kind. A value in
-     a record nested inside the replaced one takes none of this until
-     the arena has replaced a field some other way, and keeps the
-     general freelist. A form cell's Strings and Bytes join the scheme at the
+     a record nested inside the replaced one, or in a payload enum's
+     block, joins at its first replace too: the walk that retires a
+     nested block begins the scheme (GH #2516; until then such a value
+     kept the general freelist and grew in the same way). A form cell's Strings and Bytes join the scheme at the
      map's first replace (`spec/forms.md` § `@form(hashmap)`) and at a
      vec's first `set` of an existing element (GH #2421; a `pop`
      begins nothing): the
