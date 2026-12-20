@@ -1003,14 +1003,14 @@ holds no thread), and a thread's **failure handling**, which runs one
 | the wait | needs |
 |---|---|
 | a client is called | the exposure, every receiver it binds, and its thread when that is another that stops |
-| a handler violates, and its owner is of another thread | that thread's failure handling, which the failed call waits for |
+| anything violates (a handler, a `run()`, a bus handler, a closure), and its owner is of another thread | that thread's failure handling: what failed waits there until its `on_failure` returns |
 
 | the code that waits is | and holds |
 |---|---|
 | reached from a handler of an exposure, or is that handler violating | the exposure, and the receiver |
 | reached from what the exposure runs to admit a call (its role source's `holds` or `grants`) | the exposure, which admits one call at a time |
-| reached from an `on_failure`, whatever failed | its thread's failure handling |
-| reached from an `on_failure` that a handler's violation runs | also the exposure, the receiver, and the handler's thread when that one stops |
+| reached from an `on_failure`, whatever failed | its thread's failure handling, and the thread of what failed when that is another that stops |
+| reached from an `on_failure` that a handler's violation runs | also the exposure, and the receiver |
 | on a thread that stops, whatever runs it there | that thread |
 
 Each thing held is ordered before each thing needed. A stopped caller also
