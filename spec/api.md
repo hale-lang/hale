@@ -1009,7 +1009,8 @@ holds no thread), and a thread's **failure handling**, which runs one
 |---|---|
 | reached from a handler of an exposure, or is that handler violating | the exposure, and the receiver |
 | reached from what the exposure runs to admit a call (its role source's `holds` or `grants`) | the exposure, which admits one call at a time |
-| reached from an `on_failure` that a handler's violation runs | the exposure, the receiver, the handler's thread when that one stops, and the failure handling of its own |
+| reached from an `on_failure`, whatever failed | its thread's failure handling |
+| reached from an `on_failure` that a handler's violation runs | also the exposure, the receiver, and the handler's thread when that one stops |
 | on a thread that stops, whatever runs it there | that thread |
 
 Each thing held is ordered before each thing needed. A stopped caller also
