@@ -1,10 +1,12 @@
-//! The `async_io` integration-test binary: 19 test files of this area, kept
+//! The `async_io` integration-test binary: 20 test files of this area, kept
 //! where they are (their paths, names and history unchanged) and built as
 //! modules of one binary, so the crate links once for the area instead of
 //! once per file. Each file is a module; a test's name is `<file>::<fn>`.
 //! A new test file joins an area by a line here (and is refused by
 //! `every_test_file_is_built` until it does).
 
+#[path = "async_io_offload_park.rs"]
+mod async_io_offload_park;
 #[path = "async_io_park_resume.rs"]
 mod async_io_park_resume;
 #[path = "async_io_recv_into_park.rs"]

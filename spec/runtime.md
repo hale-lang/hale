@@ -1093,6 +1093,40 @@ worker and a `sleep` inside a handler never blocks the pool; the
 timer half of an event loop now costs what the design always
 claimed).
 
+**File calls and name lookups park too** (GH #2532). A regular file
+is always "ready" to epoll and kqueue, and `getaddrinfo(3)` has no
+non-blocking form, so neither has an fd to park on, and until v0.54.0
+each held the pool's worker for as long as a disk or a name server
+took. On an `async_io` pool these calls run on a helper thread while
+their coroutine is parked: every `std::io::fs` call but `extension`
+(which makes no system call), `std::io::file`'s `open`, `read_line`,
+`write_bytes` and `write_line`, `std::net::resolve`, and the lookup a dial
+makes (so `std::http`'s client's too). On any other placement they run
+where they are called, as before (and on wasm32, which has one
+thread). What holds:
+
+- *Another handler may run while the call is out,* on the same locus
+  too, as at a `sleep` or a `recv`: a field read before the call may
+  have changed after it. The call itself keeps what it was given: the
+  bytes written, and the path its `IoError` names, are copies made
+  before the park.
+- *A stop waits for it.* Nothing cuts the park: a call in flight is
+  finished, and its handler goes on from there, before the pool's
+  shutdown gives up on whatever else is parked.
+- *Calls from several handlers run at once.* Two writes to one file
+  from two handlers are no more ordered than two threads' would be; a
+  handler's own calls are made in its order.
+- *The helpers are the runtime's.* They are started as calls need them,
+  at most 64 (a call past that waits its turn), and one idle for 10
+  seconds ends. A program that makes no such call from an `async_io`
+  pool has none. No Hale code runs on one, so the pool's one-worker
+  promise above stands.
+
+Still holding the worker: `std::process::{run, run_with, wait,
+read_stdout, read_stderr}`, `std::io::stdin` reads and an `@ffi` call
+that blocks. `std::io::file`'s `seek`, `at_eof` and close run in place;
+they wait for no data.
+
 Each pass of the drain loop polls the pool's fds, resumes the
 coros whose fd is ready, runs one expiry sweep, and then drains
 one cell if one is waiting. The sweep reads the clock once, when

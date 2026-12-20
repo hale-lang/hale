@@ -162,10 +162,11 @@ fn main() {
 
 ### Concurrency & State Semantics on `async_io`
 
-- **Per-connection coroutines**: Each accepted connection runs on its own coroutine. When a handler parks (`std::time::sleep`, socket read/write, or outbound HTTP request), the pool executes other ready requests and continues accepting new connections.
+- **Per-connection coroutines**: Each accepted connection runs on its own coroutine. When a handler parks (`std::time::sleep`, socket read/write, a file call, or outbound HTTP request), the pool executes other ready requests and continues accepting new connections.
 - **Connection limits (`max_connections`)**: Up to `max_connections` (`256` by default) requests execute concurrently. Up to `max_connections` additional connections wait in the queue; connections beyond that limit are closed unserved.
 - **Single-threaded interleaving**: Every request dispatches to the same `Api` locus on a single OS thread. Two `handle` calls never execute simultaneously, and code between park points runs uninterrupted. However, state may change across a park point (`sleep` or I/O call)—always re-read mutable `self` fields after parking rather than relying on values cached before the park.
-- **No blocking calls**: Synchronous file I/O or `std::process::run` blocks the pool's underlying OS thread and stalls all concurrent requests on that pool. `hale check` emits a warning if a blocking call is reachable from a `where async_io` locus.
+- **File calls park**: A handler that reads or writes a file (`std::io::fs`) waits alone; other requests go on meanwhile, so treat it as a park point.
+- **No blocking calls**: `std::process::run` or a stdin read blocks the pool's underlying OS thread and stalls all concurrent requests on that pool. `hale check` emits a warning if a blocking call is reachable from a `where async_io` locus.
 
 ### Stopping a Server (`std::io::tcp::stop`)
 

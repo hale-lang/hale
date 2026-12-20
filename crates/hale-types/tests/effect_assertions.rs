@@ -739,8 +739,18 @@ fn classic_pool_blocking_warning_is_unchanged() {
 #[test]
 fn every_parking_path_is_a_classified_blocking_row() {
     use hale_types::stdlib_surface::{
-        effects_for, EffectSet, ASYNC_IO_PARKING,
+        effects_for, EffectSet, ASYNC_IO_PARKING, ASYNC_IO_PARKING_NOT_BLOCK,
     };
+    for path in ASYNC_IO_PARKING_NOT_BLOCK {
+        let eff = effects_for(path).unwrap_or_else(|| {
+            panic!("{} parks but has no registry row", path.join("::"))
+        });
+        assert!(
+            !eff.contains(EffectSet::BLOCK),
+            "{} is `block` now: list it in ASYNC_IO_PARKING",
+            path.join("::")
+        );
+    }
     for path in ASYNC_IO_PARKING {
         let eff = effects_for(path).unwrap_or_else(|| {
             panic!("{} parks but has no registry row", path.join("::"))
@@ -1196,14 +1206,17 @@ fn no_block_accepts_a_path_extension() {
     );
 }
 
-/// GH #2032: a handler on an async_io pool that reads or writes a file
-/// holds the pool's one worker (a regular file is no epoll park target),
-/// so the placement advisory names it, as it names a stdin read.
+/// GH #2532: a handler on an async_io pool that reads or writes a file, or
+/// looks a name up, parks while a helper thread makes the call, so the
+/// placement advisory says nothing of it (#2032 had it warn, when the call
+/// held the pool's one worker).
 #[test]
-fn async_io_placement_warns_about_a_file_call() {
+fn async_io_placement_is_silent_about_a_file_call_and_a_lookup() {
     for call in [
         "let s = std::io::fs::read_file(\"/etc/hosts\") or \"\"; println(len(s));",
         "std::io::fs::write_file(\"/tmp/x\", \"y\") or discard;",
+        "println(std::io::fs::file_exists(\"/tmp/x\"));",
+        "let none: bounded[String; 32] = []; let a = std::net::resolve(\"localhost\") or none; println(a.count());",
     ] {
         let src = format!(
             r#"
@@ -1224,10 +1237,8 @@ fn async_io_placement_warns_about_a_file_call() {
         );
         let ds = diags_for(&src);
         assert!(
-            ds.iter().any(|m| m.contains("async_io pool `web`")
-                && m.contains("stalls every other locus")
-                && m.contains("std::io::fs::")),
-            "a handler's `{call}` on an async_io pool must be flagged: {:?}",
+            !ds.iter().any(|m| m.contains("stalls every other locus") || m.contains("type error")),
+            "a handler's `{call}` on an async_io pool parks: {:?}",
             ds
         );
     }

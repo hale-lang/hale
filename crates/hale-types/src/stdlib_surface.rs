@@ -3089,20 +3089,46 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 /// | `std::io::tls::__accept_opts` | the server's handshake on an accepted fd (`lotus_tls_accept_opts`: `SSL_accept` on the non-blocking socket, each `WANT_*` a park, bounded by `ServerOptions.handshake_timeout`) |
 /// | `std::http::get`, `post`, `request` | Hale bodies (`http_client.hl`) whose every wait is one of the rows above or `tcp::__send_bytes` / `tls::send_bytes` (each a park on EPOLLOUT) |
 ///
-/// The tcp dial resolves a non-numeric host with `getaddrinfo(3)` on the
-/// calling thread before it connects: the connect parks, the name lookup
-/// does not (spec/stdlib.md § std::io::tcp). With every TLS wait parking,
+/// | `std::io::fs::*` (all but `extension`), `std::io::file`'s `read_line` | `lotus_offload`: the call runs on a helper thread, the coro parks on its completion (GH #2532) |
+/// | `std::net::resolve`, `__resolve` | `lotus_getaddrinfo`, the same way |
+///
+/// The tcp dial resolves a non-numeric host through `lotus_getaddrinfo`
+/// before it connects, so the lookup parks as the connect does (spec/stdlib.md
+/// § std::io::tcp). With every TLS wait parking,
 /// the `std::http` client (dial, `send_bytes`, `recv_bytes`, the 50 ms
 /// retry `sleep`) reaches no leaf that holds the worker; the one-shot fns
 /// are rows of their own (the advisory meets them by name, before their
 /// bodies), so they are listed, and the `Client` locus's methods are
 /// walked into.
 ///
+/// A leaf's row here says two things: the advisory need not name it, and
+/// other handlers may run before it answers. The second is what makes
+/// `view_bindings` copy a field handed to a call that reaches the leaf, so
+/// a leaf that parks and is missing here reads a field replaced under it
+/// (GH #2532: `net::resolve`'s error named the field's later value).
+///
 /// Deliberately ABSENT, and each for a reason read off the runtime:
-/// `io::fs` calls, `io::file` / `io::stdin` reads (regular files and the tty are not
-/// epoll-park targets here) and `std::process::{run, wait, read_stdout,
-/// read_stderr}`. These still stall the worker, so they still warn.
+/// `io::stdin` reads (the tty is no epoll-park target here) and
+/// `std::process::{run, wait, read_stdout, read_stderr}`. These still stall the worker, so they still warn.
 pub const ASYNC_IO_PARKING: &[&[&str]] = &[
+    &["std", "io", "file", "__read_line"],
+    &["std", "io", "file", "read_line"],
+    &["std", "io", "fs", "__write_private"],
+    &["std", "io", "fs", "file_exists"],
+    &["std", "io", "fs", "file_size"],
+    &["std", "io", "fs", "list_dir_at"],
+    &["std", "io", "fs", "list_dir_count"],
+    &["std", "io", "fs", "mkdir"],
+    &["std", "io", "fs", "mktemp"],
+    &["std", "io", "fs", "read_bytes"],
+    &["std", "io", "fs", "read_file"],
+    &["std", "io", "fs", "rename"],
+    &["std", "io", "fs", "unlink"],
+    &["std", "io", "fs", "write_bytes"],
+    &["std", "io", "fs", "write_file"],
+    &["std", "io", "fs", "write_file_append"],
+    &["std", "net", "__resolve"],
+    &["std", "net", "resolve"],
     &["std", "io", "tcp", "__accept_one"],
     &["std", "io", "tcp", "__connect"],
     &["std", "io", "tcp", "__recv"],
@@ -3140,11 +3166,31 @@ pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "api", "run_until_stopped"],
 ];
 
+/// The leaves that park on an async_io pool and are not `block`: a send,
+/// which waits only for a full socket buffer (`lotus_io_wait_writable`,
+/// `lotus_io_wait_fd`), and a held-open file's open and writes
+/// (`lotus_offload`, GH #2532). The advisory never named them, so they are
+/// no subtraction from it; they are here because other handlers may run
+/// before one answers, which `view_bindings` has to know (above).
+pub const ASYNC_IO_PARKING_NOT_BLOCK: &[&[&str]] = &[
+    &["std", "io", "file", "__open"],
+    &["std", "io", "file", "__write_bytes"],
+    &["std", "io", "file", "open"],
+    &["std", "io", "file", "write_bytes"],
+    &["std", "io", "file", "write_line"],
+    &["std", "io", "tcp", "__send"],
+    &["std", "io", "tcp", "__send_bytes"],
+    &["std", "io", "tcp", "__send_bytes_until"],
+    &["std", "io", "tcp", "send_fd"],
+    &["std", "io", "tls", "send_bytes"],
+    &["std", "io", "tls", "__send_bytes_until"],
+];
+
 /// Does this stdlib path park (rather than hold the worker) when it
 /// runs on a `where async_io` cooperative pool? See
-/// [`ASYNC_IO_PARKING`].
+/// [`ASYNC_IO_PARKING`] and [`ASYNC_IO_PARKING_NOT_BLOCK`].
 pub fn parks_on_async_io(segs: &[&str]) -> bool {
-    ASYNC_IO_PARKING.iter().any(|p| *p == segs)
+    ASYNC_IO_PARKING.iter().chain(ASYNC_IO_PARKING_NOT_BLOCK).any(|p| *p == segs)
 }
 
 /// GH #830: the `block`-classified leaves that, on a CLASSIC (non-

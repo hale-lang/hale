@@ -4519,6 +4519,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         let get_errno_ty = i32_t.fn_type(&[], false);
         self.module
             .add_function("lotus_get_errno", get_errno_ty, None);
+        // declare ptr @lotus_io_failed_path(ptr arena, ptr path)
+        let failed_path_ty = ptr_t.fn_type(&[ptr_t.into(), ptr_t.into()], false);
+        self.module
+            .add_function("lotus_io_failed_path", failed_path_ty, None);
         // declare ptr @lotus_io_error_kind(i32 errno_val)
         let io_kind_ty = ptr_t.fn_type(&[i32_t.into()], false);
         self.module
