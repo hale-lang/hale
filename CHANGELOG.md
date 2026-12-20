@@ -8,6 +8,36 @@ behavior.
 
 ## Unreleased
 
+## v0.54.0 — async_io pools wait for files without stopping (2026-12-20)
+
+**File calls and name lookups no longer stall an `async_io` pool.** `where
+async_io` promises that blocking I/O parks. It did for sockets, TLS and
+timers, but reading a file or looking up a host name held the pool's one
+thread, and everything else placed there waited for the disk or the name
+server. Those calls now run on a helper thread while only their caller waits.
+A request that reads nothing took 3.98 s beside one waiting 4 s on a file, and
+now takes 0.00 s. The handoff costs about 10 µs a call on such a pool.
+
+A web handler, an `http::Rest` `fallback:` included, can read files where it
+is. It needs no pool of its own, and `hale check` no longer warns about it.
+Starting a process and reading stdin still hold the thread.
+
+**One thing to check when you upgrade:** a file call is now a point where
+other handlers of the same locus may run, as a `sleep` is. Read a field again
+after it.
+
+### Breaking
+
+- On a `where async_io` pool, another handler, of the same locus too, may run while a handler waits for a file call (`std::io::fs`, `std::io::file`'s reads and writes) or a name lookup (`std::net::resolve`, a dial or an `std::http` call by host name), as at a `sleep` or a `recv`. Migrate by re-reading a field after the call where a handler read it before, and by making writes that must not interleave from one handler, or on a pool without `where async_io` (#2533).
+
+### Changed
+
+- File calls and name lookups park on a `where async_io` pool: they run on a helper thread while their coroutine waits, and the pool's other work goes on. They held the pool's one worker, so a slow disk or name server stalled everything placed there. The placement advisory no longer names them, so a file read in an `http::Rest` fallback needs no pool of its own. Process and stdin calls still hold the worker (downstream handoff) (#2533).
+
+### Fixed
+
+- A local bound from a `String` or `Bytes` field before a socket send on a `where async_io` pool keeps its value after it. A send that waits for buffer space lets other handlers run, and one that replaced the field with a value of the same length changed the local too (#2533).
+
 ## v0.53.0 — hale doc covers the whole library (2026-12-19)
 
 **`hale doc` covers every public `std::` name.** 83 of 304 had no entry,
