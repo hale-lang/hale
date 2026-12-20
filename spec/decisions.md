@@ -5611,6 +5611,9 @@ program.
   caller holds. A graph of live waits, kept under one lock across exposures,
   would see all three, at a cost on every call and as an error in production.
   The program's own graph shows them before it runs.
+- *An order over exposures only.* The second draft. Two calls of unrelated
+  exposures can each stop a thread the other needs, and two exposures can
+  bind one receiver. What has to be ordered is everything held across a wait.
 - *A name unique in the program as the only way to say which exposure.* It
   makes every library that serves itself a singleton.
 - *`replicas = K` for several owners.* A replica set is pinned, a thread each,

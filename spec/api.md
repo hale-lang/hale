@@ -930,9 +930,11 @@ surface whose rows write `requires`, as over the Unix transport.
 
 A caller waits as a `recv` does: it parks its coroutine on an `async_io`
 pool and holds its thread anywhere else. The settled call wakes it, and no
-timer does. A caller that would hold the very thread its receiver runs on
-first runs the calls queued there for that receiver, in their order, and
-then its own inline, so it never waits for a thread it is holding.
+timer does. A caller that holds the very thread
+its exposure runs on never waits there with calls unrun, for its answer or
+for room in the bound: it runs the calls queued for that exposure, in their
+order, and then its own inline. The calls other threads have queued are what
+fills the bound, and only that thread can run them.
 
 An inline call is a direct call with the exposure's admission before it. It
 keeps one call at a time per receiver: the exposure marks the call started
@@ -981,31 +983,50 @@ short; its answer is the handler's, however late.
 A caller that is dissolved before its answer arrives has given up its call in
 the same way; nothing is delivered to it and nothing is kept for it.
 
-**Asks form no ring, and the check says so.** A handler that waits keeps its
-receiver, its place in the bound and, off an `async_io` pool, its thread
-until it is answered. If what it waits for needs one of them, nothing moves.
-No order of calls decides this at run time: the rows, the clients and the
-placements of a program are all known, so `hale check` refuses the program
-that could.
+**What is held never waits for itself, and the check says so.** Code that
+asks and waits keeps what it has until it is answered. If what it asked for
+needs one of those things, or needs something whose holder waits for one, at
+any depth, nothing moves. The rows, clients, receivers and placements of a
+program are all known, so `hale check` refuses the program that could, and
+nothing is watched at run time.
 
-- *No exposure is asked, directly or through others, by a handler it
-  serves.* Exposure `a` asks `b` when code a handler of `a` reaches (the
-  call graph, an interface call reaching every body of the name) calls a
-  client of `b`. The graph of exposures has no cycle, an exposure asking
-  itself among them: "\`Orders::place\` (exposure \`orders\`) asks \`stock\`,
-  whose \`Stock::take\` asks \`orders\`: each could wait for the other; tell
-  one of them with a topic". The exposure is the unit, not the receiver,
-  because its bound is shared by every receiver it binds.
-- *A caller that holds its thread asks nothing that needs it.* Where a call
-  is made on main, a pinned thread or a classic pool, to an exposure that
-  runs on another thread, no exposure that one asks in turn, at any depth,
-  runs on the caller's: "\`App::run\` holds main while it asks \`orders\`,
-  whose \`Orders::place\` asks \`audit\`, which runs on main". A caller on an
-  `async_io` pool parks and holds nothing.
+Three kinds of thing are held and waited for: an **exposure's** room (its
+bound), a **receiver** instance, and a **thread** that waits by stopping
+(main, a pinned thread, a classic pool; a caller on an `async_io` pool parks,
+and holds no thread). For every place a client is called:
 
-Both are judged over every path the program has, so a program whose calls
-would never in fact overlap is refused as well. A publish that waits for room
-(`or wait`) is not an ask and is not followed, as it is not today.
+| the code asking | holds |
+|---|---|
+| reached from a handler of an exposure | that exposure, and the receiver the handler is of |
+| on a thread that waits by stopping, in a handler or not | that thread |
+
+| the exposure asked | needs |
+|---|---|
+| always | itself, and every receiver it binds |
+| when it runs on another thread than the caller's | that thread |
+
+Each thing held is ordered before each thing needed, and over the whole
+program that order has no ring, a thing ordered before itself among them. Then
+no set of calls can wait for one another: whoever holds the last thing in the
+order waits for none. Reached is the call graph's word, an interface call
+reaching every body of the name. An exposure on the caller's own thread does
+not need it, as its call runs inline. Thus:
+
+- `orders` asks `stock`, and `stock` asks `orders`, whoever started either; or
+  `orders` asks itself, whose bound its caller fills;
+- a handler on main asks an exposure on classic pool `work`, and one on
+  `work`, of exposures that have nothing to do with the first, asks one on
+  main: main before `work`, and `work` before main;
+- two exposures bind one instance, and a handler of the first asks the
+  second: the receiver is held, and needed.
+
+The diagnostic names each step of the ring and the code that takes it:
+"\`Orders::place\` holds main while it asks \`stock\` on pool \`work\`;
+\`Audit::note\` holds pool \`work\` while it asks \`ledger\` on main: each could
+wait for the other. Place one on a pool \`where async_io\`, or tell one with
+a topic". It is judged over every path, so a program whose calls would never
+in fact overlap is refused as well. A publish that waits for room (`or wait`)
+is not an ask and is not ordered, as it is not today.
 
 **A call is an edge.** The client's method reaches the handler it names, for
 claims, effects, the placement advisory and the allocation summary, as a
@@ -1051,9 +1072,19 @@ self.c] }` binds a list, over this transport alone. The oldest queued call
 goes to the first receiver in the list with no call started, so calls start in
 the order accepted, as many run at once as there are receivers, and they may
 finish in any order. A call stays with the receiver that started it, so a
-transaction that is one call runs on one connection. A receiver that fails or
-drains is passed over until it is back; `unavailable` is the answer only when
-every one is gone. A call is inline when any of them is free. On one
+transaction that is one call runs on one connection. A call is inline when
+any of them is free.
+
+The receivers of a list are interchangeable, so a queued call is accepted by
+the list and not by one of them: its generation is bound when it is handed
+over, to the incarnation that takes it, and not at admission. A receiver that
+fails or drains takes nothing more and is passed over until its next
+incarnation announces itself, which then takes calls like the others, those
+queued before it was born among them. The call it was running is answered as
+any is. When the last one up goes, every queued call is refused
+`unavailable`, and an incarnation born after that takes only calls accepted
+after it. For a list of one this is § Receiver failure and generations to the
+letter: a call accepted under one generation never runs under the next. On one
 `async_io` pool this is a connection pool: each receiver parks on its own
 socket, and one thread serves them all.
 
