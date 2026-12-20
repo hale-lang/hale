@@ -7,6 +7,7 @@ pub(crate) mod build;
 pub(crate) mod check;
 pub(crate) mod doc;
 pub(crate) mod doc_sigs;
+pub(crate) mod doc_topics;
 pub(crate) mod fleet;
 pub(crate) mod fmt;
 pub(crate) mod help;

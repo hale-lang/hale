@@ -330,17 +330,17 @@ fn enum_surface(name: &str, vs: &[EnumVariant], generic: bool) -> Vec<String> {
         .collect()
 }
 
-/// The methods a `@form` writes (spec/forms.md § Synthesized methods),
-/// the fallible ones marked.
-fn form_surface(form: &str) -> Option<&'static [&'static str]> {
+/// The methods a `@form` writes (spec/forms.md § Synthesized methods):
+/// what each answers, `T` the cell, and the fallible ones marked.
+pub(crate) fn form_surface(form: &str) -> Option<&'static [&'static str]> {
     Some(match form {
         "vec" => &[
             "push(x)",
-            "get(i) fallible(IndexError)",
+            "get(i) -> T fallible(IndexError)",
             "set(i, x) fallible(IndexError)",
-            "pop() fallible(IndexError)",
-            "len()",
-            "is_empty()",
+            "pop() -> T fallible(IndexError)",
+            "len() -> Int",
+            "is_empty() -> Bool",
             "sort()",
             "sort_by(cmp)",
             "sort_desc_by(cmp)",
@@ -348,32 +348,32 @@ fn form_surface(form: &str) -> Option<&'static [&'static str]> {
             "truncate(n)",
         ],
         "hashmap" => &[
-            "get(key) fallible(KeyError)",
+            "get(key) -> T fallible(KeyError)",
             "set(value)",
-            "has(key)",
+            "has(key) -> Bool",
             "remove(key) fallible(KeyError)",
-            "len()",
-            "is_empty()",
-            "key_at(i) fallible(IndexError)",
-            "entry_at(i) fallible(IndexError)",
+            "len() -> Int",
+            "is_empty() -> Bool",
+            "key_at(i) -> K fallible(IndexError)",
+            "entry_at(i) -> T fallible(IndexError)",
             "bump(key)",
         ],
-        "set" => &["insert(v)", "contains(k)", "remove(k) fallible(KeyError)", "len()", "is_empty()"],
-        "ring_buffer" => &["push(x)", "pop() fallible(EmptyError)", "len()", "is_full()"],
+        "set" => &["insert(v)", "contains(k) -> Bool", "remove(k) fallible(KeyError)", "len() -> Int", "is_empty() -> Bool"],
+        "ring_buffer" => &["push(x) -> Bool", "pop() -> T fallible(EmptyError)", "len() -> Int", "is_full() -> Bool"],
         "heap" => &[
             "push(x)",
-            "pop() fallible(EmptyError)",
-            "peek() fallible(EmptyError)",
-            "len()",
-            "is_empty()",
+            "pop() -> T fallible(EmptyError)",
+            "peek() -> T fallible(EmptyError)",
+            "len() -> Int",
+            "is_empty() -> Bool",
             "clear()",
         ],
         "lru_cache" => &[
             "put(v)",
-            "get(key) fallible(KeyError)",
-            "contains(key)",
-            "len()",
-            "remove(key) fallible(KeyError)",
+            "get(key) -> T fallible(KeyError)",
+            "contains(key) -> Bool",
+            "len() -> Int",
+            "remove(key) -> T fallible(KeyError)",
         ],
         _ => return None,
     })

@@ -87,49 +87,39 @@ type __StdHttpRequest {
 // common case (`Response { status: 200, body: "ok" }`) writes
 // a valid response without the agent having to populate every
 // field. Set it explicitly for JSON / HTML / etc.
-/// The Handler's answer. `content_type` defaults to text/plain;
-/// `headers` carries extra CRLF-joined lines (Set-Cookie, CORS);
-/// `takeover: true` switches to the Upgrade path (see field doc).
+/// What a `std::http::Handler` answers: `std::http::Server` and an
+/// `http::Rest` fallback write it as
+/// `HTTP/1.1 <status> <phrase>`, `Content-Type`, `Content-Length` (the
+/// body's bytes), `Connection: close`, then `headers`, a blank line and
+/// the body, and close the connection. The method does not change that: a
+/// `HEAD` is answered with the body too, so a handler that must send the
+/// head alone returns `takeover_raw` after writing it.
 type __StdHttpResponse {
     status: Int;
     content_type: String = "text/plain";
+    /// More header lines, `\r\n` between them and none after the last:
+    /// `"Set-Cookie: a=1\r\nCache-Control: no-store"`. `Content-Type`,
+    /// `Content-Length` and `Connection` are written already; a second one
+    /// here is a second line.
     headers: String = "";
+    /// A String ends at its first NUL byte: bytes that may hold one (an
+    /// image, an archive) are sent with `takeover_raw`.
     body: String;
-    /// Connection takeover (2026-07-19): when true, the Server
-    /// writes ONLY the status line + `headers` + blank line — no
-    /// Content-Type/Content-Length/Connection: close, no body —
-    /// and returns without closing the fd. The handler owns the
-    /// connection from that moment (it read `req.conn_fd`); the
-    /// 5s recv timeout the conn loop set is still armed — clear
-    /// or re-arm it via `std::io::tcp::set_recv_timeout`. The
-    /// canonical use is `101 Switching Protocols` with
-    /// `Upgrade:`/`Connection: Upgrade` lines in `headers`
-    /// (WebSocket), but takeover is status-agnostic (a CONNECT
-    /// tunnel's 200 works the same way).
+    /// Only the status line, `headers` and the blank line are written, and
+    /// the connection stays open as `req.conn_fd`, which is the handler's
+    /// from then on: for `101 Switching Protocols`, or a tunnel's 200. The
+    /// connection's 5 s receive timeout is still set; change it with
+    /// `std::io::tcp::set_recv_timeout`.
     takeover: Bool = false;
-    /// Raw takeover (Crumb batch-3, 2026-07-28): when true, the
-    /// Server writes NOTHING — no status line, no headers — and
-    /// ownership of `conn_fd` transfers exactly as with
-    /// `takeover`. For the deferred-response shape: the handler
-    /// doesn't know the status yet (the answer arrives later
-    /// from another locus — a resolved promise, a bus reply),
-    /// so whoever ends up owning the fd writes the entire
-    /// response including the status line, via the raw-fd
-    /// surface (`std::io::tcp::send_fd`). Also the shape for
-    /// CONNECT tunnels negotiated elsewhere and server-initiated
-    /// protocols. `status`/`headers`/`body` are ignored; the
-    /// conn loop's 5s recv timeout is still armed on the fd
-    /// (clear via `set_recv_timeout(fd, 0)`); a handler that
-    /// sets this without stashing `req.conn_fd` leaks the fd.
-    /// Takes precedence over `takeover` if both are set.
+    /// Nothing is written: `status`, `headers` and `body` are ignored and
+    /// `req.conn_fd` is the handler's, to write the whole response on, the
+    /// status line included, with `std::io::tcp::send_fd`, and to close
+    /// with `std::io::tcp::close_fd`, now or later. One never closed leaks.
+    /// It wins over `takeover`, and the 5 s receive timeout is still set.
     takeover_raw: Bool = false;
-    /// A streamed body (2026-10-17): the handler sent the head and
-    /// the chunks itself, through a `std::http::BodyWriter` or
-    /// `std::http::SseWriter` on `req.conn_fd`, and returned the
-    /// writer's `end()`, which sets this. The Server then writes
-    /// only the last chunk (`0\r\n\r\n`) and closes the connection;
-    /// `status`/`content_type`/`headers`/`body` are not written
-    /// again. Set by `end()`, never by hand.
+    /// Set by the `end()` of a `std::http::BodyWriter` or
+    /// `std::http::SseWriter`, never by hand: the head and the chunks are
+    /// sent already, so only the last chunk is written before the close.
     streamed: Bool = false;
 }
 

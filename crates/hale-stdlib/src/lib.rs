@@ -358,6 +358,32 @@ pub const AP_SOURCE: &str = concat!(
     include_str!("../hl/u64.hl"),
 );
 
+/// Every bundled source that declares part of the public surface: the one
+/// each program carries, and those appended only to a program that names
+/// them. `hale doc --stdlib` reads all of them; it read `AP_SOURCE` alone,
+/// which left a quarter of `PATH_RENAMES` without an entry,
+/// `std::http::Server` among them.
+pub const DOC_SOURCES: &[&str] = &[
+    AP_SOURCE,
+    API_RUNTIME_SOURCE,
+    API_HUB_SOURCE,
+    API_GRPC_SOURCE,
+    API_CLIENT_SOURCE,
+    API_H2_SOURCE,
+    TCP_SERVE_SOURCE,
+    TCP_LISTENER_SOURCE,
+    HTTP_READ_SOURCE,
+    IO_TLS_SOURCE,
+    OBSERVE_SOURCE,
+    SHA256_SOURCE,
+    PQC_SOURCE,
+    HYBRID_SOURCE,
+    LMS_SOURCE,
+    SLHDSA_SOURCE,
+    MONOCYPHER_SOURCE,
+    CREDENTIAL_KEY_SOURCE,
+];
+
 /// `std::law`: the standard constitutions, loaded only when a program
 /// or an environment adopts one (never part of `AP_SOURCE`).
 pub const LAW_SOURCE: &str = include_str!("../hl/law.hl");
