@@ -3424,6 +3424,19 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         // @lotus_unix_group_id(ptr name), i32 @lotus_unix_in_group(i64
         // uid, i64 gid) — the static role table's name spellings.
         let name_id_ty = i64_t.fn_type(&[ptr_t.into()], false);
+        // GH #2534: the in-process call slots.
+        {
+            let i64t = self.context.i64_type();
+            let p = self.context.ptr_type(AddressSpace::default());
+            let v = self.context.void_type();
+            self.module.add_function("lotus_rv_open", i64t.fn_type(&[], false), None);
+            self.module.add_function("lotus_rv_start", i64t.fn_type(&[i64t.into()], false), None);
+            self.module.add_function("lotus_rv_put", v.fn_type(&[i64t.into(), p.into()], false), None);
+            self.module.add_function("lotus_rv_wait", i64t.fn_type(&[i64t.into(), i64t.into()], false), None);
+            self.module.add_function("lotus_rv_take", p.fn_type(&[i64t.into()], false), None);
+            self.module.add_function("lotus_rv_name", v.fn_type(&[p.into(), i64t.into()], false), None);
+            self.module.add_function("lotus_rv_lookup", i64t.fn_type(&[p.into()], false), None);
+        }
         for name in ["lotus_unix_user_id", "lotus_unix_group_id"] {
             self.module.add_function(name, name_id_ty, None);
         }

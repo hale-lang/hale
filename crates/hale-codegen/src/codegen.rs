@@ -30933,6 +30933,35 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     /// without an arm does not compile. An arm whose two positions
     /// answer differently matches on `pos`; every other arm is the value
     /// position's, its value dropped by a statement.
+    /// A runtime function of `Int` and `String` arguments, answering an
+    /// `Int`, a `String` (allocated where the runtime allocates its answers,
+    /// the caller's arena) or nothing: the C side is the whole of it.
+    fn lower_c_plain(
+        &mut self,
+        args: &[Expr],
+        scope: &Scope<'ctx>,
+        c_name: &str,
+        ret: PlainRet,
+    ) -> Result<(BasicValueEnum<'ctx>, CodegenTy), CodegenError> {
+        let mut vals: Vec<inkwell::values::BasicMetadataValueEnum<'ctx>> = Vec::new();
+        for a in args {
+            let (v, ty) = self.lower_expr(a, scope)?;
+            let v = if matches!(ty, CodegenTy::StringView) { self.unpack_view_if_needed(v, &ty)? } else { v };
+            vals.push(v.into());
+        }
+        let f = self.module.get_function(c_name).unwrap_or_else(|| panic!("{c_name} declared"));
+        let call = self
+            .builder
+            .build_call(f, &vals, c_name)
+            .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
+        Ok(match ret {
+            PlainRet::Int => (call.try_as_basic_value().left().expect("returns i64"), CodegenTy::Int),
+            PlainRet::Str => (call.try_as_basic_value().left().expect("returns ptr"), CodegenTy::String),
+            // the caller answers nothing for it (`Ok(None)`)
+            PlainRet::Unit => (self.context.i64_type().const_zero().into(), CodegenTy::Int),
+        })
+    }
+
     fn lower_std_intrinsic(
         &mut self,
         id: IntrinsicId,
@@ -31576,6 +31605,20 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             }
             // GH #1109: the static role table's name spellings.
             Id::IoUnixUserId => self.lower_std_io_unix_name_id("user_id", args, scope),
+            // GH #2534: the in-process call slots (`lotus_rv_*`).
+            Id::ApiRvLookupRaw => self.lower_c_plain(args, scope, "lotus_rv_lookup", PlainRet::Int),
+            Id::ApiRvNameRaw => {
+                self.lower_c_plain(args, scope, "lotus_rv_name", PlainRet::Unit)?;
+                return Ok(None);
+            }
+            Id::ApiRvOpenRaw => self.lower_c_plain(args, scope, "lotus_rv_open", PlainRet::Int),
+            Id::ApiRvPutRaw => {
+                self.lower_c_plain(args, scope, "lotus_rv_put", PlainRet::Unit)?;
+                return Ok(None);
+            }
+            Id::ApiRvStartRaw => self.lower_c_plain(args, scope, "lotus_rv_start", PlainRet::Int),
+            Id::ApiRvTakeRaw => self.lower_c_plain(args, scope, "lotus_rv_take", PlainRet::Str),
+            Id::ApiRvWaitRaw => self.lower_c_plain(args, scope, "lotus_rv_wait", PlainRet::Int),
             Id::IoUnixGroupId => self.lower_std_io_unix_name_id("group_id", args, scope),
             Id::IoUnixPeerGroupsCount => self.lower_std_io_unix_peer("groups_count", args, scope),
             Id::IoUnixPeerGroupAt => self.lower_std_io_unix_peer_group_at(args, scope),
@@ -33007,6 +33050,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::TsNodeStartByte
             | Id::TsNodeText
             | Id::TsParseGo
+            | Id::ApiRvLookupRaw
+            | Id::ApiRvNameRaw
+            | Id::ApiRvOpenRaw
+            | Id::ApiRvPutRaw
+            | Id::ApiRvStartRaw
+            | Id::ApiRvTakeRaw
+            | Id::ApiRvWaitRaw
             | Id::TsRootNode => return Err(or_over_an_infallible_row(segs, at)),
         };
         lowered.map(Some)
@@ -42023,4 +42073,12 @@ mod target_cpu_tests {
         assert_eq!(zig_cpu_spelling("neoverse-v2"), "neoverse_v2");
         assert_eq!(zig_cpu_spelling("znver4"), "znver4");
     }
+}
+
+/// What a runtime function lowered by `lower_c_plain` answers.
+#[derive(Clone, Copy)]
+enum PlainRet {
+    Int,
+    Str,
+    Unit,
 }

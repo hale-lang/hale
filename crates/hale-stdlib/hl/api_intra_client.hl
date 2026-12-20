@@ -1,0 +1,92 @@
+// Hale stdlib — the in-process client (spec/api.md § The in-process
+// transport, GH #2534).
+//
+//   db: api::Client = api::client(DatabaseApi, intra_process::Client { exposure: "db", timeout: 2s });
+//
+// A call is handed to the exposure the program serves under that name, over
+// the bus, and the caller waits on its slot: parked on an async_io pool, on
+// its thread anywhere else, woken by the answer and never by a timer. It is
+// appended, after the client binding's runtime (`api_client.hl`), only to a
+// program that holds such a client.
+
+/// `std::api::intra_process::Client`: `exposure` is the `as:` of an
+/// exposure of this program over `intra_process::Rpc`; `timeout` bounds a
+/// call from the moment it is made, the wait for room included (none when 0).
+locus __StdApiIntraClient {
+    params {
+        exposure: String = "";
+        timeout: Duration = 0ns;
+    }
+    bus {
+        publish __ApiRpcIngressT;
+    }
+    fn call(
+        member: String,
+        wire: String,
+        tool: String,
+        digest: String,
+        roles: String,
+        payload: String
+    ) -> __StdApiClientRaw {
+        let id = std::api::__rv_lookup(self.exposure);
+        if id == 0 {
+            return __StdApiClientRaw {
+                outcome: 2,
+                kind: "unavailable",
+                reason: "no exposure " + self.exposure + " serves in this program; the call did not run",
+            };
+        }
+        let c = std::api::__rv_open();
+        __ApiRpcIngressT <- __StdApiRpcIngress {
+            exposure: id,
+            correlation: c,
+            raw: std::bytes::from_string("call\t" + member + "\t" + digest + "\t" + payload),
+        };
+        let w = std::api::__rv_wait(c, self.timeout / 1ns);
+        if w == 1 {
+            return __StdApiClientRaw {
+                outcome: 2,
+                kind: "unavailable",
+                reason: "timeout: the call did not run",
+            };
+        }
+        if w == 2 {
+            return __StdApiClientRaw {
+                outcome: 4,
+                why: "timeout: the call had started and runs on; its answer is dropped",
+            };
+        }
+        return __api_intra_raw(std::api::__rv_take(c));
+    }
+}
+
+/// What `__api_intra_answer` wrote, read back.
+fn __api_intra_raw(t: String) -> __StdApiClientRaw {
+    let mut parts: bounded[String; 6] = [];
+    let mut rest = t;
+    let mut i = 0;
+    while i < 5 {
+        let at = std::str::index_of(rest, "\t");
+        if at < 0 {
+            parts.push(rest) or discard;
+            rest = "";
+        } else {
+            parts.push(rest[0..at]) or discard;
+            rest = rest[(at + 1)..len(rest)];
+        }
+        i = i + 1;
+    }
+    let outcome = std::str::parse_int(parts.at(0) or "4") or 4;
+    let kind = parts.at(2) or "";
+    let extra = parts.at(4) or "";
+    return __StdApiClientRaw {
+        outcome: outcome,
+        body: rest,
+        class: parts.at(1) or "",
+        kind: kind,
+        reason: parts.at(3) or "",
+        requires: if kind == "unauthorized" { extra } else { "" },
+        served: if kind == "digest_mismatch" { extra } else { "" },
+        why: if outcome == 4 { rest } else { "" },
+    };
+}

@@ -1310,6 +1310,16 @@ pub const SURFACES: &[NsSurface] = &[
             // GH #1444: a serving `main locus`'s `run()` parks here; the body
             // is `Handle.wait()`, which ends in `time::__idle_wait`.
             row!("run_until_stopped", SYSCALL | BLOCK | TIME, [Named("__StdApiHandle")] -> Unit, HaleBody("__std_api_run_until_stopped")),
+            // GH #2534: a call inside the program (`intra_process::Rpc`,
+            // `intra_process::Client`): a slot per call, where the
+            // exposure's transport leaves the answer and the caller waits.
+            row!("__rv_lookup", SYSCALL, [Str] -> Int, Intrinsic(ApiRvLookupRaw)),
+            row!("__rv_name", SYSCALL, [Str, Int] -> Unit, Intrinsic(ApiRvNameRaw)),
+            row!("__rv_open", SYSCALL, [] -> Int, Intrinsic(ApiRvOpenRaw)),
+            row!("__rv_put", SYSCALL, [Int, Str] -> Unit, Intrinsic(ApiRvPutRaw)),
+            row!("__rv_start", SYSCALL, [Int] -> Int, Intrinsic(ApiRvStartRaw)),
+            row!("__rv_take", SYSCALL, [Int] -> Str, Intrinsic(ApiRvTakeRaw)),
+            row!("__rv_wait", SYSCALL | BLOCK, [Int, Int] -> Int, Intrinsic(ApiRvWaitRaw)),
         ],
         open_prefixes: &[],
     },
@@ -2381,6 +2391,13 @@ pub enum IntrinsicId {
     IoUnixReleasePathRaw,
     IoUnixPeerUid,
     IoUnixUserId,
+    ApiRvLookupRaw,
+    ApiRvNameRaw,
+    ApiRvOpenRaw,
+    ApiRvPutRaw,
+    ApiRvStartRaw,
+    ApiRvTakeRaw,
+    ApiRvWaitRaw,
     IoTcpAcceptOneRaw,
     IoTcpCloseFdRaw,
     IoTcpConnectRaw,
@@ -3127,6 +3144,7 @@ pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "io", "fs", "write_bytes"],
     &["std", "io", "fs", "write_file"],
     &["std", "io", "fs", "write_file_append"],
+    &["std", "api", "__rv_wait"],
     &["std", "net", "__resolve"],
     &["std", "net", "resolve"],
     &["std", "io", "tcp", "__accept_one"],

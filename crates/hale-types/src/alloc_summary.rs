@@ -5755,7 +5755,7 @@ impl AuthorPositions {
     }
 }
 
-fn lifecycle_key(kind: LifecycleKind) -> (String, EntryKind) {
+pub(crate) fn lifecycle_key(kind: LifecycleKind) -> (String, EntryKind) {
     match kind {
         LifecycleKind::Birth => ("birth".into(), EntryKind::Birth),
         LifecycleKind::Accept => ("accept".into(), EntryKind::Accept),
