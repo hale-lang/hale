@@ -34058,12 +34058,14 @@ int lotus_process_spawn_with(
  * The blocking wait polls `waitpid(WNOHANG)` with a sleep that grows
  * from 1 ms to 10 ms, never past the deadline. Returns errno on
  * failure (ECHILD when already reaped). */
+#ifndef __wasm__
 typedef struct { pid_t pid; int status; } lotus_stop_call;
 
 static void lotus_stop_go(void *arg) {
     lotus_stop_call *c = (lotus_stop_call *)arg;
     lotus_process_stop_group(c->pid, &c->status);
 }
+#endif
 
 int lotus_process_wait_deadline(
     int32_t pid,
