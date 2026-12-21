@@ -1,7 +1,7 @@
-/- An interpreter for the System V x86-64 instructions of a keyed
-   handler's wrapper. It follows the linked bytes one instruction at a
-   time from the entry and builds a tree of what the wrapper does that
-   another party can see: loads, stores, calls and the tests it
+/- Interpreters for the System V x86-64 and AArch64 instructions of a
+   keyed handler's wrapper. Each follows the linked bytes one instruction
+   at a time from the entry and builds a tree of what the wrapper does
+   that another party can see: loads, stores, calls and the tests it
    branches on. Registers hold terms over the entry registers, the
    values loaded and the results of calls. The frame is private until
    its address is passed to a call. An instruction outside the set ends
@@ -51,6 +51,8 @@ structure State where
   frame : List (Int × Nat × Term) := []
   flags : Option Test := none
   site : Nat := 0
+  -- How many bytes each load read, by its event number.
+  widths : List (Nat × Nat) := []
 
 def State.get (s : State) (r : Nat) : Term := (s.regs.lookup r).getD (.arg r)
 def State.put (s : State) (r : Nat) (t : Term) : State := {s with regs := (r,t) :: s.regs}
@@ -113,7 +115,18 @@ def State.load (s : State) (a : Term) (bytes r : Nat) (pc : Nat) : Option Next :
     let (n,v) ← s.frame.lookup o
     guard (n == bytes)
     return .go pc (s.put r v)
-  | a => some (.emit (.load a bytes) pc ({s with site := s.site+1}.put r (.read s.site)))
+  | a => some (.emit (.load a bytes) pc
+      ({s with site := s.site+1, widths := (s.site,bytes) :: s.widths}.put r (.read s.site)))
+
+/-- A comparison with a literal. A value zero-extended from a narrower
+    load is compared at that load's width. -/
+def State.compare (s : State) (bytes : Nat) (a : Term) (imm : Nat) : Test :=
+  match a with
+  | .read site =>
+    match s.widths.lookup site with
+    | some n => if n < bytes && imm < 2^(8*n) then ⟨n, a, .lit imm⟩ else ⟨bytes, a, .lit imm⟩
+    | none => ⟨bytes, a, .lit imm⟩
+  | a => ⟨bytes, a, .lit imm⟩
 
 /-- A compare of memory with an immediate. -/
 def State.probe (s : State) (a : Term) (bytes imm : Nat) (pc : Nat) : Option Next :=
@@ -247,15 +260,120 @@ def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : St
     return .go next (s.put reg a)
   | _, _ => none
 
-def explore (base : Nat) (noreturn : List Int) (code : List Nat) : Nat → Nat → State → Tree
+namespace Arm
+
+/-- X19 to X29 survive a call and must survive this one. -/
+def preserved : List Nat := [19,20,21,22,23,24,25,26,27,28,29]
+
+def field (w lo bits : Nat) : Int := signed ((w >>> lo) % 2^bits) bits
+
+/-- One AArch64 instruction at `pc`. Register 31 is the stack pointer
+    where the encoding says so and is refused elsewhere. -/
+def step (base : Nat) (noreturn : List Int) (code : List Nat) (pc : Nat) (s : State) :
+    Option Next := do
+  let w ← le32 code pc
+  let rd := w % 32
+  let rn := (w >>> 5) % 32
+  if w == 0xd65f03c0 then
+    -- RET through X30.
+    return .done (if s.sp == 0 && (30 :: preserved).all (fun r => s.get r == .arg r) then .ret
+      else .stuck pc)
+  if w == 0xd503201f then return .go (pc+4) s
+  if w >>> 26 == 0x25 then
+    -- BL. X0 to X5 carry the arguments. SP is 16-byte aligned.
+    let target : Int := ((base + pc : Nat) : Int) + 4 * signed (w % 2^26) 26
+    guard (s.sp % 16 == 0)
+    let args := [0,1,2,3,4,5].map s.get
+    let escapes := args.any fun | .frame _ => true | _ => false
+    let s := s.raise s.sp
+    let e := Event.call target args (if escapes then s.frame else [])
+    if noreturn.contains target then return .done (.step e .halt)
+    let regs := (0, Term.result s.site) ::
+      (preserved.map fun r => (r, s.get r)) ++
+      ((List.range 18).map fun i => (i+1, Term.lost)) ++ [(30, Term.lost)]
+    return .emit e (pc+4)
+      {s with regs, frame := if escapes then [] else s.frame, flags := none, site := s.site+1}
+  if w >>> 26 == 0x05 then
+    return .go ((pc : Int) + 4 * signed (w % 2^26) 26).toNat s
+  if w &&& 0xff000010 == 0x54000000 then
+    -- B.EQ and B.NE on the recorded comparison.
+    let c ← s.flags
+    let target := ((pc : Int) + 4 * field w 5 19).toNat
+    match w % 16 with
+    | 0 => return .fork c target (pc+4) s
+    | 1 => return .fork c (pc+4) target s
+    | _ => none
+  if w &&& 0x7e000000 == 0x34000000 then
+    -- CBZ and CBNZ compare a register with zero.
+    guard (rd != 31)
+    let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rd) 0
+    let target := ((pc : Int) + 4 * field w 5 19).toNat
+    return if (w >>> 24) % 2 == 0 then .fork c target (pc+4) s else .fork c (pc+4) target s
+  if w &&& 0x7fc0001f == 0x7100001f then
+    -- CMP Rn,#imm12.
+    guard (rn != 31)
+    let c := s.compare (if w >>> 31 == 1 then 8 else 4) (s.get rn) ((w >>> 10) % 4096)
+    return .go (pc+4) {s with flags := some c}
+  if w &&& 0xbfc00000 == 0x91000000 then
+    -- ADD and SUB Xd|SP,Xn|SP,#imm12.
+    let imm : Int := ((w >>> 10) % 4096 : Nat)
+    let d := if (w >>> 30) % 2 == 1 then -imm else imm
+    let v := (if rn == 31 then Term.frame s.sp else s.get rn).offset d
+    if rd == 31 then
+      let .frame o := v | none
+      guard (o ≤ 0 && o ≥ -4096 && o % 16 == 0)
+      return .go (pc+4) (if o ≥ s.sp then s.raise o else {s with sp := o})
+    return .go (pc+4) (s.put rd v)
+  if w &&& 0xffe0ffe0 == 0xaa0003e0 then
+    -- MOV Xd,Xm.
+    let rm := (w >>> 16) % 32
+    guard (rm != 31 && rd != 31)
+    return .go (pc+4) (s.put rd (s.get rm))
+  if w &&& 0x7fe00000 == 0x52800000 then
+    -- MOVZ with no shift, to W or X. Either clears the rest.
+    guard (rd != 31)
+    return .go (pc+4) (s.put rd (.lit ((w >>> 5) % 65536)))
+  if w &&& 0x9f000000 == 0x90000000 then
+    -- ADRP.
+    guard (rd != 31)
+    let off := ((w >>> 5) % 524288) * 4 + (w >>> 29) % 4
+    let page : Int := (((base + pc) / 4096 * 4096 : Nat) : Int)
+    return .go (pc+4) (s.put rd (.image (page + 4096 * signed off 21)))
+  if w &&& 0xff800000 == 0xa9000000 then
+    -- STP and LDP Xt1,Xt2,[SP,#imm]: the registers this function saves.
+    let rt2 := (w >>> 10) % 32
+    guard (rn == 31 && rd != 31 && rt2 != 31 && rd != rt2)
+    let o := s.sp + 8 * field w 15 7
+    if (w >>> 22) % 2 == 1 then
+      let a ← s.saved.lookup o
+      let b ← s.saved.lookup (o+8)
+      return .go (pc+4) ((s.put rd a).put rt2 b)
+    guard (o ≥ s.sp && o + 16 ≤ 0)
+    guard (s.frame.all fun e => o + 16 ≤ e.1 || e.1 + e.2.1 ≤ o)
+    let rest := s.saved.filter fun e => e.1 != o && e.1 != o+8
+    return .go (pc+4) {s with saved := (o, s.get rd) :: (o+8, s.get rt2) :: rest}
+  if w &&& 0x3f000000 == 0x39000000 then
+    -- LDRB, LDR, STRB and STR with an unsigned scaled offset.
+    let size := w >>> 30
+    let opc := (w >>> 22) % 4
+    guard (rd != 31 && (size == 0 || size == 2 || size == 3) && opc ≤ 1)
+    let bytes := 2^size
+    let d : Int := (((w >>> 10) % 4096) * bytes : Nat)
+    let a := (if rn == 31 then Term.frame s.sp else s.get rn).offset d
+    if opc == 1 then return ← s.load a bytes rd (pc+4)
+    return ← s.store a bytes (s.get rd) (pc+4)
+  none
+
+end Arm
+
+def explore (step : Nat → State → Option Next) : Nat → Nat → State → Tree
   | 0, pc, _ => .stuck pc
   | fuel+1, pc, s =>
-    match step base noreturn code pc s with
+    match step pc s with
     | none => .stuck pc
-    | some (.go pc' s') => explore base noreturn code fuel pc' s'
-    | some (.emit e pc' s') => .step e (explore base noreturn code fuel pc' s')
-    | some (.fork c yes no s') =>
-      .branch c (explore base noreturn code fuel yes s') (explore base noreturn code fuel no s')
+    | some (.go pc' s') => explore step fuel pc' s'
+    | some (.emit e pc' s') => .step e (explore step fuel pc' s')
+    | some (.fork c yes no s') => .branch c (explore step fuel yes s') (explore step fuel no s')
     | some (.done t) => t
 
 /-- What the checker needs to know about the linked runtime. Every
@@ -292,26 +410,26 @@ structure Path where
     once and only where the flag was read as unset, the flag is stored
     only after a publication that succeeded, a failed publication never
     reaches the return, and nothing else is written or called. -/
-def check (rt : Runtime) (h : Expect) : Tree → Path → Bool
+def check (rt : Runtime) (self : Nat) (h : Expect) : Tree → Path → Bool
   | .stuck _, _ => false
   | .halt, _ => true
   | .ret, p => p.sent.isNone || (p.delivered && p.stored)
   | .branch c equal other, p =>
     if p.flagRead.isSome && c == ⟨1, .read (p.flagRead.getD 0), .lit 1⟩ then
-      check rt h equal {p with unseen := false} && check rt h other {p with unseen := true}
+      check rt self h equal {p with unseen := false} && check rt self h other {p with unseen := true}
     else if p.sent.isSome && c == ⟨4, .result (p.sent.getD 0), .lit 0⟩ then
-      check rt h equal {p with delivered := false} && check rt h other {p with delivered := true}
-    else check rt h equal p && check rt h other p
+      check rt self h equal {p with delivered := false} && check rt self h other {p with delivered := true}
+    else check rt self h equal p && check rt self h other p
   | .step e rest, p =>
     let next := {p with site := p.site+1}
     match e with
     | .load a bytes =>
-      if a == .plus (.arg 7) h.offset && bytes == 1 then
-        check rt h rest {next with flagRead := some p.site, unseen := false}
-      else check rt h rest next
+      if a == .plus (.arg self) h.offset && bytes == 1 then
+        check rt self h rest {next with flagRead := some p.site, unseen := false}
+      else check rt self h rest next
     | .store a bytes v =>
-      a == .plus (.arg 7) h.offset && bytes == 1 && v == .lit 1 &&
-        p.sent.isSome && p.delivered && !p.stored && check rt h rest {next with stored := true}
+      a == .plus (.arg self) h.offset && bytes == 1 && v == .lit 1 &&
+        p.sent.isSome && p.delivered && !p.stored && check rt self h rest {next with stored := true}
     | .call target args passed =>
       if target == rt.dispatch then
         p.sent.isNone && p.unseen && !p.stored &&
@@ -320,19 +438,29 @@ def check (rt : Runtime) (h : Expect) : Tree → Path → Bool
             rt.subjects.contains subject && key == h.key &&
               passed.lookup at_ == some (8, .lit h.payload)
           | _ => false) &&
-        check rt h rest {next with sent := some p.site, delivered := false}
+        check rt self h rest {next with sent := some p.site, delivered := false}
       else if target == rt.panic then true
-      else rt.other.contains target && check rt h rest next
+      else rt.other.contains target && check rt self h rest next
 
-def decode (base : Nat) (rt : Runtime) (code : List Nat) : Tree :=
-  explore base [rt.panic] code 256 0 {}
+/-- The wrapper's tree on System V x86-64. The receiver arrives in RDI. -/
+def decodeSysV (base : Nat) (rt : Runtime) (code : List Nat) : Tree :=
+  explore (step base [rt.panic] code) 256 0 {}
 
-/-- The handler of a live session, read from the linked wrapper at
-    `base`. The payload literal has to be the key. -/
-def session (base : Nat) (rt : Runtime) (off key : Nat) (code : List Nat) :
-    Option HaleSession.Handler :=
-  if check rt ⟨(off : Int), key, key⟩ (decode base rt code) {} then
+/-- The wrapper's tree on AArch64. The receiver arrives in X0. -/
+def decodeARM (base : Nat) (rt : Runtime) (code : List Nat) : Tree :=
+  explore (Arm.step base [rt.panic] code) 256 0 {}
+
+/-- The handler of a live session, read from a wrapper's tree. The
+    payload literal has to be the key. -/
+def certify (rt : Runtime) (self off key : Nat) (t : Tree) : Option HaleSession.Handler :=
+  if check rt self ⟨(off : Int), key, key⟩ t {} then
     some ⟨off, BitVec.ofNat 64 key, BitVec.ofNat 64 key⟩
   else none
+
+def sessionSysV (base : Nat) (rt : Runtime) (off key : Nat) (code : List Nat) :=
+  certify rt 7 off key (decodeSysV base rt code)
+
+def sessionARM (base : Nat) (rt : Runtime) (off key : Nat) (code : List Nat) :=
+  certify rt 0 off key (decodeARM base rt code)
 
 end HaleTrace

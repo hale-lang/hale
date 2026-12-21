@@ -26,37 +26,76 @@ private def leaves : Tree → Nat × Nat × Nat
   | .stuck _ => (0,0,1)
 
 -- Twenty paths return, two end in the root panic and none is stuck.
-example : leaves (decode wrapperBase linked wrapper) = (20,2,0) := by decide +kernel
-example : session wrapperBase linked 8 7 wrapper = some ⟨8,7,7⟩ := by decide +kernel
+example : leaves (decodeSysV wrapperBase linked wrapper) = (20,2,0) := by decide +kernel
+example : sessionSysV wrapperBase linked 8 7 wrapper = some ⟨8,7,7⟩ := by decide +kernel
 
 -- Publishes when the marker is already set: JE at 42 becomes JNE.
-example : session wrapperBase linked 8 7 (patch wrapper 42 [0x75]) = none := by decide +kernel
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 42 [0x75]) = none := by decide +kernel
 -- Never stores the marker.
-example : session wrapperBase linked 8 7 (patch wrapper 127 [0x90,0x90,0x90,0x90]) = none := by
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 127 [0x90,0x90,0x90,0x90]) = none := by
   decide +kernel
 -- Stores the marker after a failed publication: the JE at 125 falls through.
-example : session wrapperBase linked 8 7 (patch wrapper 125 [0x74,0x00]) = none := by
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 125 [0x74,0x00]) = none := by
   decide +kernel
 -- Clears the marker in place of setting it.
-example : session wrapperBase linked 8 7 (patch wrapper 130 [0]) = none := by decide +kernel
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 130 [0]) = none := by decide +kernel
 -- A second publication where the reclaim call was. The edited wrapper
 -- is still followed to the end on every path.
-example : leaves (decode wrapperBase linked (patch wrapper 192 [0xe8,0x6b,0xc4,0x01,0x00])) =
+example : leaves (decodeSysV wrapperBase linked (patch wrapper 192 [0xe8,0x6b,0xc4,0x01,0x00])) =
     (20,2,0) := by decide +kernel
-example : session wrapperBase linked 8 7 (patch wrapper 192 [0xe8,0x6b,0xc4,0x01,0x00]) = none := by
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 192 [0xe8,0x6b,0xc4,0x01,0x00]) = none := by
   decide +kernel
 -- Another payload.
-example : session wrapperBase linked 8 7 (patch wrapper 69 [8]) = none := by decide +kernel
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 69 [8]) = none := by decide +kernel
 -- Another key.
-example : session wrapperBase linked 8 7 (patch wrapper 114 [9]) = none := by decide +kernel
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 114 [9]) = none := by decide +kernel
 -- A call to a routine the check does not know.
-example : session wrapperBase linked 8 7 (patch wrapper 59 [0xe8,0,0,0,0]) = none := by
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 59 [0xe8,0,0,0,0]) = none := by
   decide +kernel
 -- The marker at another offset.
-example : session wrapperBase linked 16 7 wrapper = none := by decide +kernel
+example : sessionSysV wrapperBase linked 16 7 wrapper = none := by decide +kernel
 -- A subject that is not the reply's.
-example : session wrapperBase ⟨288816, 444128, linked.other, [85476]⟩ 8 7 wrapper = none := by
+example : sessionSysV wrapperBase ⟨288816, 444128, linked.other, [85476]⟩ 8 7 wrapper = none := by
   decide +kernel
 -- An instruction outside the set leaves a path stuck.
-example : session wrapperBase linked 8 7 (patch wrapper 9 [0x48,0x0f,0xaf]) = none := by
+example : sessionSysV wrapperBase linked 8 7 (patch wrapper 9 [0x48,0x0f,0xaf]) = none := by
   decide +kernel
+
+-- The same wrapper linked for macOS ARM64.
+private def armBase := 4294972404
+private def armWrapper : List Nat := [255, 3, 1, 209, 246, 87, 1, 169, 244, 79, 2, 169, 253, 123, 3, 169, 243, 3, 0, 170, 0, 0, 64, 249, 173, 10, 0, 148, 245, 3, 0, 170, 182, 136, 0, 148, 244, 3, 0, 170, 104, 18, 64, 249, 72, 3, 0, 181, 104, 34, 64, 57, 31, 5, 0, 113, 224, 2, 0, 84, 168, 40, 0, 240, 8, 241, 56, 145, 8, 1, 64, 185, 104, 0, 0, 52, 224, 3, 19, 170, 107, 65, 1, 148, 232, 0, 128, 82, 232, 7, 0, 249, 232, 35, 0, 208, 0, 181, 64, 249, 129, 28, 0, 176, 33, 248, 47, 145, 228, 255, 255, 240, 132, 0, 32, 145, 226, 35, 0, 145, 3, 1, 128, 82, 229, 0, 128, 82, 6, 0, 128, 210, 177, 105, 0, 148, 160, 3, 0, 52, 40, 0, 128, 82, 104, 34, 0, 57, 224, 3, 21, 170, 157, 11, 0, 148, 224, 3, 20, 170, 40, 207, 0, 148, 104, 26, 64, 249, 40, 1, 0, 180, 31, 9, 0, 241, 129, 1, 0, 84, 104, 66, 64, 249, 72, 1, 0, 180, 104, 58, 64, 249, 8, 1, 0, 181, 224, 3, 19, 170, 172, 109, 0, 148, 253, 123, 67, 169, 244, 79, 66, 169, 246, 87, 65, 169, 255, 3, 1, 145, 192, 3, 95, 214, 224, 3, 19, 170, 33, 253, 255, 151, 253, 123, 67, 169, 244, 79, 66, 169, 246, 87, 65, 169, 255, 3, 1, 145, 192, 3, 95, 214, 130, 28, 0, 176, 66, 0, 46, 145, 0, 0, 128, 210, 1, 0, 128, 210, 105, 151, 10, 148, 32, 0, 32, 212]
+private def armLinked : Runtime :=
+  ⟨4295080764, 4297749156,
+   [4294983360, 4295112428, 4295301616, 4294984448, 4295184692, 4295084908, 4294969692],
+   [4298714110]⟩
+
+private def word (w : Nat) : List Nat :=
+  [w % 256, w / 256 % 256, w / 65536 % 256, w / 16777216]
+
+example : leaves (decodeARM armBase armLinked armWrapper) = (20,2,0) := by decide +kernel
+example : sessionARM armBase armLinked 8 7 armWrapper = some ⟨8,7,7⟩ := by decide +kernel
+
+private def armPatch (index w : Nat) : List Nat :=
+  armWrapper.take (4*index) ++ word w ++ armWrapper.drop (4*index+4)
+
+-- Publishes when the marker is already set: B.EQ becomes B.NE.
+example : sessionARM armBase armLinked 8 7 (armPatch 14 0x540002e1) = none := by decide +kernel
+-- Never stores the marker.
+example : sessionARM armBase armLinked 8 7 (armPatch 36 0xd503201f) = none := by decide +kernel
+-- Clears the marker in place of setting it.
+example : sessionARM armBase armLinked 8 7 (armPatch 35 0x52800008) = none := by decide +kernel
+-- Stores the marker whatever the publication returned.
+example : sessionARM armBase armLinked 8 7 (armPatch 34 0xd503201f) = none := by decide +kernel
+-- A second publication where the reclaim call was, still followed to
+-- the end on every path.
+example : leaves (decodeARM armBase armLinked (armPatch 57 0x94006999)) = (20,2,0) := by
+  decide +kernel
+example : sessionARM armBase armLinked 8 7 (armPatch 57 0x94006999) = none := by decide +kernel
+-- Another payload.
+example : sessionARM armBase armLinked 8 7 (armPatch 21 0x52800108) = none := by decide +kernel
+-- Another key.
+example : sessionARM armBase armLinked 8 7 (armPatch 31 0x52800125) = none := by decide +kernel
+-- Returns without restoring X19 and X20.
+example : sessionARM armBase armLinked 8 7 (armPatch 52 0xd503201f) = none := by decide +kernel
+-- The marker at another offset.
+example : sessionARM armBase armLinked 16 7 armWrapper = none := by decide +kernel

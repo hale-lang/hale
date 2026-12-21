@@ -18,10 +18,13 @@ pub(super) struct Law {
     subject: String,
 }
 
-/// Linux x86-64 is the one target with an interpreter for the wrapper.
-/// Elsewhere the claim keeps its model theorem.
+/// Linux x86-64 and macOS ARM64 have an interpreter for the wrapper.
+/// Wasm32 has none yet, and there the claim keeps its model theorem.
 fn interpreted(target: TargetSpec) -> bool {
-    target.arch == TargetArch::X86_64 && target.os == TargetOs::Linux
+    matches!(
+        (target.arch, target.os),
+        (TargetArch::X86_64, TargetOs::Linux) | (TargetArch::Aarch64, TargetOs::MacOs)
+    )
 }
 
 pub(super) fn select(
@@ -48,7 +51,9 @@ pub(super) fn select(
         let [Evidence::Session { key, .. }] = &evidence[..] else {
             return Err("missing keyed handler".into());
         };
-        // The wrapper passes the key as a zero-extended 32-bit literal.
+        // The wrapper passes the key as a zero-extended literal: 32 bits
+        // on x86-64. A wider or negative key is refused by the check on
+        // ARM64, where one MOVZ carries 16.
         if !(0..1 << 31).contains(key) {
             continue;
         }
@@ -140,6 +145,11 @@ pub(super) fn emit(
         let literals = command::literal_addresses(bytes, &literal)?;
         targets.insert(DISPATCH.to_owned(), dispatch);
         targets.insert(PANIC.to_owned(), panic);
+        let decoder = if target.arch == TargetArch::Aarch64 {
+            "sessionARM"
+        } else {
+            "sessionSysV"
+        };
         let info = json!({"function":index,"symbol":wrapper,"abi":"keyed-handler",
             "evidence":"instruction-semantics","subject":subject,"key":key,
             "address":entry.address,"offset":entry.offset,"window":entry.bytes.len(),
@@ -150,7 +160,7 @@ pub(super) fn emit(
             text,
             "
 def handler_{n} : Option HaleSession.Handler :=
-  HaleTrace.session {} ⟨{dispatch},{panic},{},{}⟩ {off} {key} {}
+  HaleTrace.{decoder} {} ⟨{dispatch},{panic},{},{}⟩ {off} {key} {}
 
 theorem c_{n}_bytes : HaleSession.certified handler_{n} {off} ({key} : BitVec 64) :=
   HaleSession.checked (by decide +kernel) c_{n}.1",

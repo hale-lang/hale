@@ -375,7 +375,8 @@ session theorem also proves that recovery safety in this model requires
 both a marker that survives restarts and atomic publication with that
 marker. Keeping the marker in a private Boolean fails the first condition.
 
-On Linux x86-64 you can check the same claim against the linked file.
+On Linux x86-64 and macOS ARM64 you can check the same claim against
+the linked file.
 Build it and add `--lean-artifact app --check-lean pkg`. Lean follows the
 handler's compiled wrapper one instruction at a time and holds every path
 to the rules of a session: read the marker first, publish at most once
@@ -383,8 +384,8 @@ and only when it is unset, store the marker only after a publication
 that succeeded. The manifest entry has `"abi": "keyed-handler"` and
 `"evidence": "instruction-semantics"`. No byte pattern is involved, so
 the proof does not depend on the target CPU. The premises are a live
-receiver and the runtime contracts the specification lists. macOS ARM64
-and Wasm32 keep the model theorem for this claim.
+receiver and the runtime contracts the specification lists. Wasm32
+keeps the model theorem for this claim.
 
 Remove `, session` and run `hale verify main.hl --lean pkg` on the
 edited copy. Expect a failing exit status. The manifest records the
