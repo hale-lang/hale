@@ -249,7 +249,9 @@ when the backend combines the stores. The invariant ranges over all
 sequences of completed calls from the modeled initial states. The
 receiver must be live, adequately sized and exclusively held. The
 runtime checks cover the caller arena setter and the matching creation
-and release calls around the unrolled loop. They assume successful
+and release calls around the unrolled loop. On ARM64 the setter check
+also rejects a pair save that reaches into the caller’s frame, even if
+the setter restores the stack pointer. These checks assume successful
 allocation and the declared runtime contracts.
 
 Read `artifact.coverage.call_sites` to see which callers were checked.

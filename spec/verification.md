@@ -2870,7 +2870,9 @@ fixture across a list of target CPUs.
   On macOS ARM64 it evaluates the frame push and pop, register moves,
   the page-relative descriptor address, the load of the resolver, the
   call through it and the store, on the values the registers held at
-  entry. The return needs the entry stack pointer, X18 to X29 and X30.
+  entry. Stack updates preserve 16-byte alignment. Both words of a
+  pair save or restore must fit below the entry stack pointer.
+  The return needs the entry stack pointer, X18 to X29 and X30.
   The only call allowed goes through the first word of the runtime's
   own TLV descriptor with that descriptor in X0. The platform's
   resolver is a premise: it returns the thread's variable in X0 and
