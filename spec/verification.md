@@ -2907,6 +2907,39 @@ it, mirroring the application artifact's split: moving source must not
 change the identity of a deployment, but a changed transport or a
 second instance must.
 
+### Reusing a claim after composition
+
+`lean/HaleCore/Language/Composition.lean` proves the following conditional
+rules. They use HaleCore model rows after identity qualification. A
+component's local index has meaning only in its own artifact. Joining
+components must preserve the resolved identities of functions, groups,
+topics and instances in a common table.
+
+| Existing evidence | Sufficient condition for reuse |
+| --- | --- |
+| Exclusion of a destination or effect | A filled hole changes outgoing edges only at functions unreachable from the selected roots. Each new root was already a root and a newly forbidden observation on the old reachable region was already forbidden. |
+| Exclusion across a join | A region containing the roots misses the destination. Every component keeps selected steps inside it and every new selected route does too, after masking. Every edge is accounted for. |
+| `only edges` | Every relevant edge is covered by a component's grant proof with the corresponding memberships, or checked against the grants at the join. |
+| Application endpoint | The witness remains in the group and keeps its endpoint. A fleet needs a deployed witness on the correct side of a matching route with a nonempty opposite side. |
+| `cover keys` | Group membership and the entire registration list for the topic are unchanged. A new explicit match outside the group can take a key away from a fallback inside it. |
+
+`Fleet.count_sound` uses one row per distinct deployed instance for
+a resolved wire subject and direction. The lower bound counts known
+hits. The upper bound adds every as yet uncounted instance lacking
+the relevant completeness. For every completion of those rows a
+decided comparison is correct in both directions. An undecided
+comparison supplies no verdict. A second possible publisher can
+preserve a minimum of one while reopening equality to one.
+
+These results are checked by `lake build` in `lean/HaleCore`. Artifact
+admission, identity qualification, coverage of changed sites, route
+construction and completeness flags remain premises. The compiler
+still evaluates fleet claims on the joined deployment. Changes to
+key routing, cardinality, loss policy, reachable effects, scheduling
+or state transitions require fresh evidence for the claims that
+depend on them. No theorem here certifies per-key broker subjects,
+message delivery at runtime or extraction from artifact bytes.
+
 ### The fleet locus
 
 A fleet seed declares one `fleet locus`, a locus KIND beside `main`:
