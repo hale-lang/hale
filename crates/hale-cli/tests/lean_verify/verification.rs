@@ -1590,6 +1590,10 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     if !wasm && source == "recurrence.hl" && !check.is_empty() {
         check_examples(&dir, "x86");
     }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if !wasm && source == "recurrence.hl" && !check.is_empty() {
+        check_examples(&dir, "arm-command");
+    }
     if source == "normalize.hl" {
         let entry = &a["entries"][0];
         assert_eq!(entry["abi"], "hale-string-v1");

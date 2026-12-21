@@ -268,6 +268,11 @@ the argument handed to `printf` and the calls that release the receivers.
 Changing only the arguments in `main` can invalidate this proof even
 if every individual function still satisfies its claims.
 
+On ARM64, a portable build can use an acquire load to check whether
+work remains at shutdown. The command proof requires a known, aligned
+word and assumes no concurrent worker changes it. Replay also checks
+the 32-bit move that sets the exit code on these builds.
+
 On Wasm the command check follows the constructors first. A constructor
 that changes `%lld` to `%llu` would change how a negative value prints.
 Lean rejects that image, even if the original data segment is intact.

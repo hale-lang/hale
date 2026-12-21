@@ -3028,6 +3028,11 @@ caller's frame. Every call discards the stack bytes below the stack
 pointer at the call site. On x86-64 these include the return address
 that CALL stores, so a value left there by a push and pop cannot be
 read back afterwards. The private string entries follow the same rule.
+On ARM64 a 64-bit LDAR must read a known aligned word. In the
+quiescent command model the acquire operation observes that word.
+This check gives no guarantee about concurrent writers. An ARM64
+32-bit register move zero-extends the low word of a known integer
+and refuses a symbolic pointer or runtime handle.
 On x86-64 a zeroing XORPS establishes 16 zero bytes
 in the destination register. A wider vector store must establish that
 its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,
