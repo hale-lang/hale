@@ -32,7 +32,8 @@ Hale is a compiled, general-purpose language. Every piece of state has one
 owner, and the parts of a program talk only over declared, typed message
 channels. That shape lets the compiler check a program's architecture the
 way it checks its types. It runs natively with no garbage collector and no
-borrow checker, and its concurrency has no locks and no data races.
+borrow checker. Single ownership and message passing let ordinary code
+avoid explicit locking.
 
 You know the feeling: you describe a service out loud, *"a chat room takes
 each message posted to it and relays it out to everyone in the room"*, and
@@ -410,11 +411,12 @@ verify` promotes every advisory into a failing gate, so a project picks its
 own strictness without the language pretending unsoundness and taste are
 the same finding.
 
-You don't get a "verified" sticker on your whole program. You get a
-foundation whose coordination can't silently race, and because messages are
-copies and peer loci communicate through declared topics rather than
-referencing one another, programs that are **data-race-free by
-construction**, with no GC and no borrow checker.
+**What does ownership guarantee?** Lean checks that loans down a live
+ownership chain keep the source arena alive. It also checks that ordinary
+accesses are race-free when each instance runs in one serial domain,
+mutable data has a single owner and handoffs are synchronized. Proving
+those conditions for a particular build still requires evidence about
+its accesses, message copies and runtime.
 [Verification →](https://hale-lang.org/docs/verification)
 
 ## Built for humans and models

@@ -80,6 +80,73 @@ before reading a single call — so on every placement it does look at,
 a park-capable leaf takes its blocking path and really does hold the
 thread.
 
+### Conditional ownership guarantees
+
+`lean/HaleCore/Language/Ownership.lean` proves two language laws using
+the instance and domain identities of the application model. Run
+`lake build` in `lean/HaleCore` to check the proofs and their controls.
+The `Language` target builds separately from the modules shipped in
+generated proof packages. Neither result changes a claim verdict.
+
+**Arena lifetime.** In `HaleCore.Ownership`, an arena is an instance
+paired with its generation (the count of its births in `Config.used`).
+`Held P c i r` describes the provenance of a handle to arena `r` held by
+instance `i` in a reachable configuration `c` of the program `P`.
+
+- A fresh allocation or a deep copy starts in the live holder's current
+  arena. A raw loan goes from a live owner to a live child along
+  `Config.owns`, which includes arranged and spawned instances.
+- A handle carries across one `Trans` step if its holder survives. The
+  teardown rule requires each direct child to be dead first. Induction
+  on the loan chain therefore keeps every issuing owner alive.
+- `arena_lifetime` proves that the handle still names the current, live
+  generation. `teardown_retires`, `Retired.step` and `Retired.no_handle`
+  exclude old handles even after rebirth at the same instance index.
+  A running frame alone confers no access. `delivery_copy` shows that
+  delivery to an instance admits a fresh receiver copy even when the
+  publisher has since been torn down.
+
+Applying this result requires the source projection and lowering to
+preserve provenance at every dereference. A transfer must preserve the
+loan chain or copy into live destination storage, including nested data.
+The queue must own its payload independently of the sender. The runtime
+must keep each arena mapped until its modeled teardown and drain or
+cancel users before reclamation. The result concerns arena lifetime.
+Individual allocation bounds, early recycling within a live arena,
+unmodeled reparenting and the physical implementation of copies require
+separate evidence.
+
+**Race freedom.** `race_free` concerns a trace of ordinary memory
+accesses. Two distinct events race if they access the same byte, at
+least one writes and neither happens before the other. `Before` is the
+transitive closure of order within each domain and synchronization
+edges. The proof requires both of the following.
+
+- `Model.placements` together with the runtime placements of spawned
+  instances give each accessing instance exactly one execution domain.
+  Its accesses occur there. Each domain is serial and event positions
+  are unique within it.
+- Every byte's history covers **all** accesses in the trace, including
+  initialization, reads by a recipient and any reuse of that address.
+  Within an interval one instance owns the byte or all accesses are
+  reads. Every access follows acquisition and precedes release. Release
+  happens before the next acquisition. Distinct mutable copies have
+  disjoint storage. Multiple readers can share a frozen message.
+
+Under these conditions, conflicting accesses in one interval run in
+domain order. Across intervals the handoffs order them transitively.
+Removing synchronization between a publisher's write and another
+domain's read gives a checked counterexample.
+
+The projection must account for aliases and every overlapping byte. The
+runtime must implement the stated serial order and supply genuine
+synchronization edges, including publication and completion before
+reuse. A placement check alone leaves these obligations open. For
+example, the cross-pool check in `types.md` § Single-threaded-method
+invariant permits inline scalar stores and field reads. Shared forms,
+foreign code and runtime internals need their own evidence wherever
+the premises do not cover them.
+
 ## Bus-graph property checks
 
 The bus topology is a typed directed graph in the source; these walk

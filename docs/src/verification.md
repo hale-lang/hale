@@ -2,7 +2,7 @@
 
 Hale verifies programs at two levels:
 1. **Runtime substrate verification:** The C runtime (`lotus`) concurrency primitives are exhaustively model-checked with [GenMC](https://github.com/MPI-SWS/genmc).
-2. **Compile-time whole-program verification:** `hale check` enforces data-race freedom, bus topology checks, thread-placement rules, arena memory bounds, transitive effect contracts, and architectural `claims`.
+2. **Compile-time whole-program verification:** `hale check` enforces bus topology checks, thread-placement rules, arena memory bounds, transitive effect contracts, and architectural `claims`.
 
 For the exhaustive specification of every static check, see [`spec/verification.md`](https://github.com/hale-lang/hale/blob/main/spec/verification.md).
 
@@ -34,13 +34,27 @@ See [`verification/README.md`](https://github.com/hale-lang/hale/blob/main/verif
 
 ## 2. Default Compile-Time Checks (`hale check`)
 
-These checks run automatically on every `hale check` and `hale build`:
+### What the ownership proofs cover
 
-### Data-Race Freedom by Construction
+A child can borrow storage from a live owner because the owner must wait
+for its children before releasing its arena. A message can outlive its
+publisher. The queue must therefore keep an independent payload and a
+receiver can take a fresh copy. Lean checks that a handle obtained this
+way names a live arena, even when the same instance index is used again.
 
-- **Copy-on-publish bus semantics:** Publishing to a `topic` copies the payload into the subscriber's arena (or transfers a frame via a lock-free `shm_ring`). Loci never share mutable pointers across threads.
-- **Single-threaded locus methods:** Direct method calls across different thread pools are rejected at compile time.
-- **Vertical-only ownership:** Sibling loci cannot hold references to one another; failures propagate strictly upward to the parent's `on_failure` block.
+For race freedom, each instance's ordinary accesses must run in one
+serial domain. A mutable byte belongs to one instance at a time. Multiple
+domains can read a frozen message once publication has synchronized with
+them. Reuse must wait for those reads. Without synchronization, a read
+and a write on different domains can race even if there is only one writer.
+
+These are conditional results. `hale check` enforces placement rules for
+direct calls, but those checks alone cannot certify every access. For
+example, the cross-pool check allows inline scalar stores and field reads.
+The compiler and runtime still have to preserve loans, make the required
+copies, account for aliases and synchronize handoffs. To check the
+[proofs and counterexamples](https://github.com/hale-lang/hale/blob/main/lean/HaleCore/Language/Ownership.lean),
+run `lake build` in `lean/HaleCore`.
 
 ### Bus Topology & Design Rules
 
