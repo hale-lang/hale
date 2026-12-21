@@ -1986,6 +1986,10 @@ may be guarded by an `if`. The false path either leaves the receiver
 unchanged or assigns the same field in a single `else` assignment.
 Each write represents a transition with arbitrary method inputs.
 
+Every explicit constructor override is associated with the resolved
+locus name, including a qualified path through an import. A local locus
+of the same short name has its own set of initial states.
+
 A signed slot can also be one field of a value record. The path
 `row.high` refers to the current component, and `old(row.high)` to
 its value before a write in a two-state law. A quantified binder cannot

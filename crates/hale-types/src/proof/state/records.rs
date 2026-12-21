@@ -7,17 +7,17 @@ pub(super) fn layout<'a>(
     locus: &LocusDecl,
     path: &QualifiedName,
 ) -> Result<&'a TypeDecl, &'static str> {
-    let [name] = &path.segments[..] else {
+    let Some(name) = sites.resolve(path) else {
         return Err("needs a resolved record type");
     };
     if locus
         .members
         .iter()
-        .any(|m| matches!(m, LocusMember::Type(t) if t.name.name == name.name))
+        .any(|m| matches!(m, LocusMember::Type(t) if t.name.name == name))
     {
         return Err("needs an unambiguous top-level record");
     }
-    let Some([ty]) = sites.types.get(name.name.as_str()).map(Vec::as_slice) else {
+    let Some([ty]) = sites.types.get(name).map(Vec::as_slice) else {
         return Err("needs scalar storage or a known record type");
     };
     let TypeDeclBody::Struct(fields) = &ty.body else {
@@ -43,6 +43,7 @@ pub(super) fn layout<'a>(
 }
 
 pub(super) fn values(
+    sites: &Sites<'_>,
     ty: &TypeDecl,
     prefix: &str,
     value: &Expr,
@@ -51,8 +52,7 @@ pub(super) fn values(
     let (TypeDeclBody::Struct(fields), Expr::Struct { path, inits, .. }) = (&ty.body, value) else {
         return Err("needs a closed record constructor");
     };
-    if !matches!(&path.segments[..], [id] if id.name == ty.name.name) || inits.len() != fields.len()
-    {
+    if sites.resolve(path) != Some(ty.name.name.as_str()) || inits.len() != fields.len() {
         return Err("expected every record field explicitly");
     }
     fields

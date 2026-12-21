@@ -244,6 +244,58 @@ fn quantified_contracts_follow_branches_and_calls_with_signed_bounds() {
 }
 
 #[test]
+fn signed_record_and_scalar_overrides_follow_the_imported_locus() {
+    let dir = scratch("constructor-seed");
+    fs::create_dir(dir.join("lib")).unwrap();
+    let lib = r#"
+type Mark { high: Int; last: Int; }
+locus Window {
+    params { active: Mark = Mark { high: 3, last: 2 }; }
+}
+locus Counter { params { high: Int = 3; } }
+group windows = { Window };
+group counters = { Counter };
+claims {
+    ordered: require invariant(all windows, active.high >= active.last);
+    positive: require invariant(all counters, high >= 0);
+}
+"#;
+    fs::write(dir.join("lib/cost.hl"), lib).unwrap();
+    let app = r#"
+import "./lib" as cost;
+locus Counter { params { high: Int = 11; } }
+group locals = { Counter };
+main locus Sampler {
+    params {
+        live: cost::Window = cost::Window { active: cost::Mark { last: 1, high: 5 } };
+        other: cost::Counter = cost::Counter { high: 8 };
+        local: Counter = Counter { };
+    }
+    claims { separate: require invariant(all locals, high >= 10); }
+}
+fn main() { Sampler { }; }
+"#;
+    for (from, to, count) in [
+        ("high: 5", "high: 5", 0),
+        ("high: 5", "high: -5", 1),
+        ("high: 8", "high: -8", 1),
+    ] {
+        fs::write(dir.join("main.hl"), app.replace(from, to)).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+        assert_eq!(code == 0, count == 0, "{out} {err}");
+        let m = manifest(&dir);
+        let open = m["not_emitted"].as_array().unwrap();
+        assert_eq!(open.len(), count, "{m}");
+        assert_eq!(m["term_proofs"].as_array().unwrap().len(), 3 - count, "{m}");
+        if count > 0 {
+            assert_eq!(open[0]["verdict"], "violated", "{m}");
+            assert!(!err.contains("claim `separate`"), "{err}");
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn signed_record_paths_cover_all_constructors_and_writes() {
     let dir = fixture("record.hl", "record-state");
     let (code, out, err) = run(

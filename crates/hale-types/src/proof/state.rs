@@ -14,6 +14,7 @@ mod records;
 
 #[derive(Default)]
 pub(super) struct Sites<'a> {
+    renames: &'a [(Vec<String>, String)],
     sends: Vec<(hale_syntax::Span, &'a Expr)>,
     types: BTreeMap<&'a str, Vec<&'a TypeDecl>>,
     outside_records: BTreeSet<&'a str>,
@@ -23,8 +24,35 @@ pub(super) struct Sites<'a> {
 }
 
 impl<'a> Sites<'a> {
-    pub fn collect(programs: &[&'a Program]) -> Self {
-        let mut sites = Self::default();
+    // Canonical names are the same post-merge symbols used to key
+    // declarations. Dropping a qualifier loses imported overrides and
+    // can also attach them to an unrelated local locus of the same name.
+    fn resolve<'p>(&'p self, path: &'p QualifiedName) -> Option<&'p str> {
+        Self::resolve_with(self.renames, path)
+    }
+
+    fn resolve_with<'p>(
+        renames: &'p [(Vec<String>, String)],
+        path: &'p QualifiedName,
+    ) -> Option<&'p str> {
+        if let [id] = path.segments.as_slice() {
+            return Some(&id.name);
+        }
+        renames
+            .iter()
+            .find(|(key, _)| {
+                key.iter()
+                    .map(String::as_str)
+                    .eq(path.segments.iter().map(|id| id.name.as_str()))
+            })
+            .map(|(_, raw)| raw.as_str())
+    }
+
+    pub fn collect(programs: &[&'a Program], renames: &'a [(Vec<String>, String)]) -> Self {
+        let mut sites = Self {
+            renames,
+            ..Self::default()
+        };
         for p in programs {
             for d in &p.items {
                 if let TopDecl::Type(t) = d {
@@ -34,8 +62,8 @@ impl<'a> Sites<'a> {
             let mut collect = |v: Visited<'a>| match v {
                 Visited::Stmt(Stmt::Send { value, span, .. }) => sites.sends.push((*span, value)),
                 Visited::Expr(Expr::Struct { path, inits, .. }) => {
-                    if let Some(id) = path.segments.last() {
-                        sites.literals.entry(&id.name).or_default().push(inits);
+                    if let Some(name) = Self::resolve_with(renames, path) {
+                        sites.literals.entry(name).or_default().push(inits);
                     }
                 }
                 Visited::Stmt(Stmt::Assign { target, .. })
@@ -126,7 +154,7 @@ impl<'a> Sites<'a> {
                                 return Err("generic record or possible external record write");
                             }
                             let ty = records::layout(self, l, path)?;
-                            for (name, value) in records::values(ty, &p.name.name, e, eval)? {
+                            for (name, value) in records::values(self, ty, &p.name.name, e, eval)? {
                                 fields.push(name);
                                 default.push(value);
                             }
@@ -193,7 +221,9 @@ impl<'a> Sites<'a> {
             let mut values = default.clone();
             for init in *inits {
                 if let Some(ty) = layouts.get(init.name.name.as_str()) {
-                    for (name, value) in records::values(ty, &init.name.name, &init.value, eval)? {
+                    for (name, value) in
+                        records::values(self, ty, &init.name.name, &init.value, eval)?
+                    {
                         let i = fields
                             .iter()
                             .position(|x| x == &name)
