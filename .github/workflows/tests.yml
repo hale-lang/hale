@@ -2426,6 +2426,12 @@ jobs:
           echo "workspace version: $was -> $now"
           if [ "$was" != "$now" ]; then echo "HALE_LEAN_RELEASE=1" >> "$GITHUB_ENV"; fi
 
+      # GH #2544: a linked proof follows the instructions a build selected.
+      # The native cases build for the portable CPU, so this is for the
+      # record: which machine checked them, should a tuned build differ.
+      - name: Runner CPU
+        run: lscpu | grep -E 'Model name|Flags' | cut -c1-2000
+
       - name: The pilot (emit, fresh-emission gate, lake build, forged certificate)
         run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture
 

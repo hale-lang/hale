@@ -2586,7 +2586,9 @@ Every linked proof records how it relates bytes to its model in an
 `evidence` field: `template` for a recognized instruction sequence and
 `instruction-semantics` for an interpreted one. `hale ingest-lean`
 totals both in `coverage.json`, and the coverage sweep reports them as
-`linked_proofs_by_evidence`.
+`linked_proofs_by_evidence`. Only an explicit label counts. A record
+with no label, as in a package emitted before the field existed, or
+with a label this version does not know, is totalled as `unknown`.
 
 #### Shared membership reads
 

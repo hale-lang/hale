@@ -16,6 +16,20 @@ fn fixture(which: &str, tag: &str) -> PathBuf {
     dir
 }
 
+/// A linked proof is about the instructions the compiler selected, and a
+/// default build selects them for the machine it runs on. Build native
+/// cases for the portable CPU on Linux x86-64, so a case passes or
+/// fails the same way on every runner. `scripts/verification-cpu-matrix.sh`
+/// is where tuned builds are checked. The ARM64 cases keep the host
+/// tuning their recognized sequences were written for.
+fn tuning(native: bool) -> &'static [&'static str] {
+    if native && cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        &["--target-cpu", "portable"]
+    } else {
+        &[]
+    }
+}
+
 fn manifest(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&fs::read(dir.join("pkg/MANIFEST.json")).unwrap()).unwrap()
 }
@@ -282,7 +296,7 @@ fn linked_ordinary(wasm: bool) {
     fs::write(dir.join("effects.hl"), effects).unwrap();
     let module = if wasm { "quote.wasm" } else { "quote" };
     let build = |src| {
-        let (code, out, err) = run(&[&["build", src, "-o", module][..], target].concat(), &dir);
+        let (code, out, err) = run(&[&["build", src, "-o", module][..], target, tuning(target.is_empty())].concat(), &dir);
         assert_eq!(code, 0, "{out}\n{err}");
     };
     let verify = |src, args: &[&str]| {
@@ -681,7 +695,7 @@ fn paired_entries(wasm: bool) {
     let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
     let module = if wasm { "both.wasm" } else { "both" };
     let build = |src| {
-        let (code, out, err) = run(&[&["build", src, "-o", module][..], target].concat(), &dir);
+        let (code, out, err) = run(&[&["build", src, "-o", module][..], target, tuning(target.is_empty())].concat(), &dir);
         assert_eq!(code, 0, "{out} {err}");
     };
     let check = |options: &[&str]| {
@@ -862,7 +876,7 @@ fn invoice(wasm: bool) {
     let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
     let module = if wasm { "bill.wasm" } else { "bill" };
     let build = |src| {
-        let (code, out, err) = run(&[&["build", src, "-o", module][..], target].concat(), &dir);
+        let (code, out, err) = run(&[&["build", src, "-o", module][..], target, tuning(target.is_empty())].concat(), &dir);
         assert_eq!(code, 0, "{out}\n{err}");
     };
     let verify = |check: &[&str]| {
@@ -1106,7 +1120,7 @@ fn run_bill(q: Int) -> Int { return bill_from_c(q); }"#,
     let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
     let module = if wasm { "callback.wasm" } else { "callback" };
     let (code, out, err) = run(
-        &[&["build", "main.hl", "-o", module][..], target].concat(),
+        &[&["build", "main.hl", "-o", module][..], target, tuning(target.is_empty())].concat(),
         &dir,
     );
     assert_eq!(code, 0, "{out} {err}");
@@ -1211,7 +1225,10 @@ main locus Demo {
 }
 fn main() { Demo { }; }";
     fs::write(dir.join("main.hl"), source).unwrap();
-    let (code, out, err) = run(&["build", "main.hl", "-o", "program"], &dir);
+    let (code, out, err) = run(
+        &[&["build", "main.hl", "-o", "program"][..], tuning(true)].concat(),
+        &dir,
+    );
     assert_eq!(code, 0, "{out} {err}");
     let check: &[&str] = if lake().is_some() {
         &["--check-lean", "pkg"]
@@ -1254,7 +1271,7 @@ fn scoreboard(wasm: bool) {
     let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
     let module = if wasm { "scores.wasm" } else { "scores" };
     let build = |src| {
-        let (code, out, err) = run(&[&["build", src, "-o", module][..], target].concat(), &dir);
+        let (code, out, err) = run(&[&["build", src, "-o", module][..], target, tuning(target.is_empty())].concat(), &dir);
         assert_eq!(code, 0, "{out} {err}");
     };
     let check: &[&str] = if lake().is_some() {
@@ -1594,21 +1611,8 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     let dir = fixture(source, &format!("fixed-{wasm}-{source}"));
     let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
     let module = if wasm { "linked.wasm" } else { "linked" };
-    // The session handler and allocator checks recognize the instruction
-    // sequence of particular tunings (scripts/verification-cpu-matrix.sh
-    // lists them). On Linux x86-64 build these two for the portable CPU
-    // so the result does not depend on the machine that runs the test.
-    // The ARM64 handler sequence is the host-tuned one.
-    let cpu: &[&str] = if cfg!(all(target_os = "linux", target_arch = "x86_64"))
-        && !wasm
-        && matches!(source, "session.hl" | "retry.hl")
-    {
-        &["--target-cpu", "portable"]
-    } else {
-        &[]
-    };
     let (code, out, err) = run(
-        &[&["build", "main.hl", "-o", module][..], target, cpu].concat(),
+        &[&["build", "main.hl", "-o", module][..], target, tuning(target.is_empty())].concat(),
         &dir,
     );
     assert_eq!(code, 0, "{out} {err}");
