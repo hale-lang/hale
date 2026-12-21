@@ -23,6 +23,34 @@ the model: runtime is automatic; stdlib is explicit.
   on dissolution. Bump allocation within a region; no per-object
   metadata; no GC. The framework's lotus structure provides the
   scope; the allocator just respects it.
+- **Checking the public allocator calls (GH #2555).**
+  The `check_allocator_lock` example binds `lotus_arena_alloc` to
+  a linked, unstripped Linux x86-64 or macOS ARM64 executable.
+  `HaleLock.protocol` specifies the required trace independently
+  of instruction selection. For every entry memory, argument tuple
+  and sequence of volatile register results, a non-null arena with
+  zero sharing flag must transfer control directly to the local
+  `lotus_arena_alloc_nolock` with all three arguments unchanged.
+  For a null arena, `HaleLock.returnsNull` selects one behavior per
+  image from the all-zero execution. The proof requires that same
+  behavior for every null input, either exactly that tail transfer
+  or an immediate zero result without calls or data stores.
+  For a shared arena the trace must begin with `pthread_mutex_lock`, the
+  local allocator with the original arguments, then
+  `pthread_mutex_unlock`. Both mutex arguments are the arena
+  address plus 88. The sharing flag is a little-endian 32-bit
+  field at offset 176 on Linux or 200 on macOS. A non-null result
+  must reach the caller unchanged. A null result leaves the
+  continuation after the unlock open.
+  The interpreter follows up to 96 instructions in a window of
+  at most 512 bytes. A missing instruction or exhausted budget
+  produces an unknown event, which cannot satisfy a required
+  call, transfer or return. Calls invalidate volatile registers
+  and flags. No entry memory read is allowed after a call.
+  The checker trusts the object and import mappings, ISA model,
+  readable stable flag, private stack and ABI of returning calls.
+  The trace alone establishes neither successful mutual exclusion
+  nor the allocator body, scheduling, or validity of caller inputs.
 - **Per-method scratch.** A locus method body
   (lifecycle / user-fn / mode) opens a per-call subregion of
   `self.__arena` at entry and destroys it at every return —

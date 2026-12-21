@@ -328,6 +328,38 @@ where a generated program's claims are also held to three readers at
 once: the generator's own oracle, the compiler and the kernel
 (`crates/hale-cli/tests/lean_differential.rs`).
 
+## Checking the allocator's mutex calls
+
+Use an unstripped Linux x86-64 or macOS ARM64 executable and a
+fresh directory. With the pinned Lean toolchain on your path, run
+these commands at the repository root.
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/ordinary.hl -o target/app
+cargo run --release -p hale-cli --example check_allocator_lock -- target/app target/lock
+```
+
+The checker resolves the public allocator, its private core and both
+mutex imports in that file. Lean checks that the wrapper passes the
+original arguments to the core. With a null arena, the wrapper must
+consistently delegate or consistently return zero without calling
+anyone. To see which case the proof checks, evaluate
+`HaleLock.returnsNull lockABI wrapper` in the package. A true value
+means a direct zero return. A shared allocation must call lock
+and unlock on the same mutex around that call and return any non-null
+result unchanged. A null result leaves the error handling after
+unlock open. The proof assumes returning calls that follow the ABI.
+It cannot tell you whether the lock succeeded or the core reserved
+valid storage.
+
+After success, `MANIFEST.json` names the file and source digests,
+addresses, assumptions and remaining work. To replay just the proof,
+copy `Artifact.lean` and `lean-toolchain` into an empty directory and
+run `lean -DwarningAsError=true Artifact.lean` there. To check the
+binding to the file as well, repeat extraction in another fresh
+directory and compare the sources and manifests.
+
 ## What a verdict means
 
 LN5's second half ties the denotation to a run. `HaleCore.Semantics` is
