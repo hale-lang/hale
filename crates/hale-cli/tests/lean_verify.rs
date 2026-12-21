@@ -1811,3 +1811,50 @@ fn lean_refuses_an_effect_claim_the_program_breaks() {
 
 #[path = "lean_verify/verification.rs"]
 mod verification;
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "../src/verbs/check/lean/reservation.rs"]
+mod reservation;
+
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn linked_reservation_uses_the_private_core_and_rejects_a_changed_return() {
+    if lake().is_none() {
+        return;
+    }
+    let dir = scratch("reservation");
+    std::fs::copy(repo().join("tests/lean/verification/ordinary.hl"), dir.join("main.hl")).unwrap();
+    let (code, out, err) = run(&["build", "main.hl", "--target-cpu", "portable", "-o", "app"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let image = dir.join("app");
+    let pkg = dir.join("pkg");
+    reservation::check(&image, &pkg).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(pkg.join("MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(manifest["symbol"], "lotus_arena_alloc_nolock");
+    assert_eq!(manifest["evidence"], "instruction-semantics");
+    assert_eq!(manifest["whole_program"], false);
+    let checks = repo().join("tests/lean/verification/machine.lean");
+    let output = Command::new("lean")
+        .current_dir(&pkg)
+        .env("LEAN_PATH", &pkg)
+        .arg("-DwarningAsError=true")
+        .arg(checks)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}\n{}",
+        String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+
+    // Preserve the ELF, symbol and all surrounding code. Returning at
+    // entry cannot perform the one cursor store required on a hit.
+    let mut bytes = std::fs::read(&image).unwrap();
+    let offset = manifest["offset"].as_u64().unwrap() as usize;
+    assert_ne!(bytes[offset], 0xc3);
+    bytes[offset] = 0xc3;
+    let changed = dir.join("changed");
+    std::fs::write(&changed, bytes).unwrap();
+    let bad = dir.join("bad");
+    let refusal = reservation::check(&changed, &bad).unwrap_err();
+    assert_eq!(refusal.to_string(), "arena reservation proof refused");
+    assert!(!bad.join("MANIFEST.json").exists());
+}

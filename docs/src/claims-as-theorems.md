@@ -307,6 +307,33 @@ under fair(G) decreases V` is a theorem about every run fair to `G`'s
 steps, proved from a ranking certificate, and `require conserves(C) across
 G` from each step's least and most move of `C`.
 
+## Checking the runtime reservation in one executable
+
+An allocator can reserve space in its current chunk or leave that
+path for more work. On Linux x86-64, check the first part on an ordinary
+unstripped build. Run these commands at the repository root with the
+pinned Lean toolchain on your path and a fresh output directory.
+
+```sh
+cargo build --release
+target/release/hale build tests/lean/verification/ordinary.hl --target-cpu portable -o target/app
+cargo run --release -p hale-cli --example check_reservation -- target/app target/reservation
+```
+
+The checker writes `MANIFEST.json` only after Lean accepts the package.
+It records the file and source digests, the selected window, the
+premises and the open work. A hit must return the aligned address after
+exactly one cursor store. On a miss the proof stops at the first
+uninterpreted instruction with no data store. It cannot establish what
+the rest of the allocator does.
+
+For independent kernel replay, copy `lean-toolchain` and `Artifact.lean`
+to an empty directory and run `lean -DwarningAsError=true Artifact.lean`
+there. This checks the propositions about the embedded bytes. Binding
+those bytes to a given file also requires checking the executable digest
+and the symbol mapping. Run the checker again against that file in a
+fresh directory and compare the two sources and manifests.
+
 ## The derivation, re-derived
 
 Everything above takes the model's rows as given: `check_sound` says a

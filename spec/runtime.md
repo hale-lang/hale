@@ -312,6 +312,38 @@ the model: runtime is automatic; stdlib is explicit.
   all language keywords; runtime implements the actual
   effects.
 
+### Checking a linked arena reservation (GH #2555)
+
+The standalone `check_reservation` example in `hale-cli` checks one
+unstripped Linux x86-64 executable. It selects the local text symbol
+`lotus_arena_alloc_nolock` in a single executable, non-writable
+mapping. The window stops at the section end, next symbol, declared
+symbol size or 512 bytes, whichever comes first. The checker trusts the
+ELF reader, the mapping to loaded bytes and the instruction semantics.
+It assumes a valid System V call, a live stack disjoint from data,
+defined 64-bit loads and exclusive access to the arena.
+
+The proof package contains three roots.
+
+- `arena_exit` checks that the interpreter's first open continuation
+  lies inside the window.
+- `arena_fast_path` relates interpreted register and memory operations
+  to a word-level reservation for all entry states. A null arena returns
+  zero. A missing head or capacity miss reaches that continuation with
+  no data store. A hit returns the pointer after one cursor store. Push
+  and pop act on the separate stack. Returns must restore the stack
+  and nonvolatile registers.
+- `arena_reservation` relates that computation to the arena model on a
+  valid, mapped head. It requires the chunk layout, cursor bounds,
+  power-of-two effective alignment and absence of arithmetic overflow.
+
+An open continuation records a program counter and the stores so far.
+An unsupported instruction or exhausted interpreter fuel can produce
+one. The theorem makes no claim about what happens there, whether
+growth is reached, the provider, the wrapper lock or the reader.
+The checker does not establish the premises at application call sites.
+It adds no application claim binding.
+
 ### Scheduler — multi-scheduler cooperative
 
 Lotus uses a **multi-scheduler cooperative** model (closest
