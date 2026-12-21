@@ -2059,7 +2059,7 @@ a **soundness bug** in the judgment or the projection: `--check-lean`
 fails the build, names the law row at its source line and says so. It
 is never an override and never a reason to change the package.
 
-### Term proofs and artifact bindings
+### Term proofs
 
 For ordinals in `term_proofs`, `Proofs.lean` states a conjunction over the
 selected members directly. The `Claim` and `Cert` lists enumerate graph
@@ -2070,612 +2070,6 @@ the declared bit width. A progress theorem checks the expression's
 control projection in `lean/Verification/Control.lean`. Source extraction,
 group selection and faithful projection remain trusted. These statements
 do not imply correspondence of machine results.
-
-`--lean-artifact` requires a package verb. The effective target determines
-the artifact format. The compiler selects the integer profile below for
-eligible free-function roots. The separate Wasm host-call profile can
-cover a certified `forbid reaches(G, effects(syscall))` with
-both edge kinds, no excluded functions, no phase filter and one free
-`@export` root. An empty binding set or unsupported root fails emission.
-The optional manifest `artifact` records the profile, byte count and each
-ordinal, symbol and theorem. `Artifact.lean` contains the module or
-the selected native windows. With either obligations or linked bytes, `--check-lean` compares
-against a fresh emission before building. Supply the same flags at each
-gate. A successful emission alone says nothing about the byte proof.
-
-The `wasm32-env-notify-v1` profile assumes an externally validated Wasm v1
-module of at most 32 KiB with a single `env.notify` function import at
-type index 1. The decoder in `lean/Verification/Wasm.lean` specifies the
-accepted instruction and section fragment. The checker resolves the
-literal export and scans all instructions in each reachable body, even
-after a branch. Unsupported reachable instructions, indirect calls and
-missing bodies count as exposure. The bounded worklist in `Transfer.lean`
-proposes a region. Its completeness is checked at the entry and every
-edge, so exhaustion cannot silently drop an outgoing call. A host call
-must be charged to an effect on its owner. The transfer theorem and the
-source law exclude any such path. `c_N_bytes` establishes exactly this
-structural fact for those bytes. The compiler makes no assertion about
-build provenance, full Wasm execution semantics, an entire runtime, or
-another target. Refusal of a candidate byte proof fails the gate and may
-mean the supplied module lies outside the profile.
-
-### Checking the linked Hale calling convention
-
-`hale-int64-v3` binds claims on ordinary free functions to the named
-entries that survived linking. No annotation is necessary. The compiler
-selects the canonical functions in the resolved claim groups. It keeps
-the original arena-ABI definition with `llvm.used`, even when LLVM
-inlines it elsewhere. Wasm uses a hidden definition with `NO_STRIP`.
-The retained names participate in the execution fingerprint. No second
-implementation or public export is generated. The compiler also walks
-incoming model calls transitively through eligible private integer
-functions. It retains and proves a separate refinement of each such
-enclosing entry after optimization. A checked receiver method can
-contain an inlined function too. The result concerns the complete
-optimized caller and does not require identifying the callee in its
-machine code.
-
-`artifact.coverage.call_sites` reports resolved model edges into the
-selected entries. `enclosing_theorem` names the caller proof or is null
-for an unchecked caller. `model_only_ordinals` lists emitted
-model theorems with no corresponding artifact binding. Refusals remain
-in `not_emitted`. These sets have different denominators. Inspect all
-three when assessing coverage. `whole_program` is false. The manifest
-describes obligations until `--check-lean` succeeds.
-
-`artifact.entries` names the model function, symbol, arity, ABI and
-invocation theorem. `artifact.bindings` ties each law ordinal to its
-entry and byte theorem. A group with several functions has separate
-bindings for the members. The artifact digest, length and effective
-target identify the build. `--check-lean` recomputes these inputs.
-Matching behavior does not establish which compiler produced the file.
-
-| Boundary | Physical arguments and runtime premise |
-|---|---|
-| Native Hale call | A live caller arena occupies `x0` on AAPCS64 or `rdi` on System V x86-64. Up to seven or five integer arguments follow in registers. |
-| Wasm Hale call | An `i32` arena is local 0, followed by up to 32 `i64` inputs. |
-| Native `@export` | A standard C callback with a live arena in same-thread TLS. The decoder supports selected save and restore sequences on macOS ARM64 and Linux x86-64. |
-| Wasm `@export` | The host calls the normal export after successful `_hale_start`. A command wrapper may run constructors before forwarding the integer arguments. |
-
-`HaleWord.invoke` checks the frame shape, arena source and argument
-count. `invoke_F` relates a legal invocation to the decoded result.
-For a value law it proves the projected expression on every legal call.
-Invalid contexts return no certified result. A null TLS slot at native
-re-entry leads to a runtime diagnostic and abort. The success theorem
-excludes that path. The runtime premises include live storage, a valid
-stack and return address, loader behavior and stable code mappings.
-
-On x86-64 the value and receiver decoders interpret one instruction at
-a time. `CMP` and `TEST` record the two compared values. `MOV` and
-`LEA` keep that record, any other write drops it, and `CMOVcc` needs
-it. Where a target CPU's scheduling places a move relative to a
-comparison does not change the decoded expression.
-
-The session handler, callback frame and allocator checks work
-differently. Each compares the linked bytes with a fixed instruction
-sequence for the target, with holes for addresses and immediates, and
-refuses a build whose instruction selection differs. For these entries
-Lean establishes that the image contains the recognized sequence and
-proves the stated properties of the model that sequence was
-transcribed from. It does not derive that model from the instruction
-semantics, so the correspondence between the sequence and the model is
-part of the trusted base. On Linux x86-64 the recognized sequences are
-those of `x86-64`, `x86-64-v3`, `portable` and `skylake-avx512`
-builds. A `znver3` or `znver4` build is refused.
-A native proof also follows the link. With `ld.lld` on `PATH` the
-compiler links with LLD and full LTO, and the Linux x86-64 proofs are
-checked for that link. Without it the build falls back to the system
-linker and no LTO. `main` then reaches thread-local runtime state
-through the global offset table, which command replay does not decode,
-and the command proofs are refused. Set `HALE_NO_LLD=1` to reproduce
-that build.
-`scripts/verification-cpu-matrix.sh` checks every fixture across a list
-of target CPUs. The allocator's reservation path on Linux x86-64 is the
-exception, described under the interpreted reservation path below.
-
-* The native object reader resolves a unique local text symbol for a
-  private function or a global one for a public callback. It checks the
-  target, file extent and matching executable non-writable mapping. Each
-  instruction window is bounded by the section, next symbol, any declared
-  size and 128 bytes. The file limit is 128 MiB. Stripped or ambiguous
-  entries fail. Symbol identity, object metadata and the declared native
-  ABI are trusted.
-* `Native.lean` models a register arithmetic fragment including
-  multiplication and fused multiply-add. It leaves the hidden pointer
-  out of the word environment. Reading the arena as user data, unknown
-  registers, stack arguments and unsupported instructions block replay.
-* `Callback.lean` checks the linked callback's argument moves, balanced
-  saves and restores, call displacement and the success path of
-  `lotus_reentry_arena`. The manifest binds both instruction windows.
-  Linux uses the ELF TLS symbol and segment to check the FS offset.
-  macOS checks the page-relative TLV descriptor and the load and branch
-  sequence. The platform's TLS resolver and its ABI are trusted.
-  Only checked fixed stack accesses are admitted in the wrapper.
-* Wasm packages include the entire validated v1 module up to 32 KiB.
-  Function imports used elsewhere, such as `printf` in `main`, count
-  towards the function indices. The checked entry and its initializer
-  cannot call an import. Other import kinds are outside this profile.
-  `WasmEntry.lean` resolves private entries through a unique linker
-  function-name map, rejects a public export of that name, and checks
-  the full arena-first signature and body. Private symbol identity
-  depends on retained, trustworthy names. Public entry resolution uses
-  the export section. It checks the presence and type of `_hale_start`
-  and assumes successful initialization. The accepted public body has
-  optimized away the unused arena access. A command wrapper must forward
-  every argument in order to a matching implementation. Its per-call
-  initializer is checked over a finite tree of void calls, blocks,
-  arithmetic and constant-offset memory accesses within the declared
-  minimum memory. Unrecognized reachable code fails closed.
-* `Word.lean` defines a common expression semantics. Lean reduces the
-  decoder on closed bytes, proves the resulting expression agrees with
-  the original projected expression for all tuples of 64-bit words
-  (including products of different arguments), then uses the
-  `ensures` theorem to obtain `c_N_bytes`. A separate `forbid reaches(G,
-  effects(syscall))` binding checks host freedom directly. A function
-  returning the wrong value can still satisfy that isolation property.
-  `terminates` and `deadlock_free` use the totality of the accepted
-  straight-line fragment.
-* A linked `noninterference` law produces a theorem comparing the results
-  of the linked function when only the named argument varies. An `equivalent`
-  law requires two eligible functions in the same linked file. Both symbols
-  are resolved and refined independently before their results are
-  compared at every common input. The manifest records both bindings.
-* For `constant_time` the two observations are instruction positions
-  and data addresses. The arithmetic instructions have no data-memory
-  operand. Callback frames, TLS resolution, the return address and
-  stack location are shared public context.
-  The Wasm implementation uses locals and the operand stack. Before it
-  receives the arguments the initializer can read public state at checked
-  addresses. The two runs share that public initial state and schedule,
-  so their initializer trace is shared. Decoding records the entire
-  remaining instruction path through the return. The theorem quantifies
-  over both input vectors and any shared startup trace, allowing different
-  results. The model excludes operand-dependent instruction latency,
-  hardware speculation, physical emissions and differences in public state.
-* Linked `step_bound` and `deadline` check decoded instructions.
-  The bound includes returns, an upper bound on Wasm initialization
-  (including nested calls and both sides of a skip) and the wrapper.
-  Native callbacks include the decoded lookup path. Code executed by
-  the external TLV resolver is outside the instruction count. A time
-  allowance must cover the full resolution cost at its call site.
-  `step_bound` produces `c_N_bytes` and a corollary `c_N_cost` that
-  bounds cost by `delay + step * n` for arbitrary natural parameters.
-  For `deadline` the caller supplies an upper bound per instruction and
-  total scheduling delay. The kernel checks the inequality. It
-  cannot validate the assumptions on a particular system.
-  These are proofs under the documented decoder semantics. Neither the
-  object reader nor the equivalence of these decoders to the complete
-  hardware and Wasm specifications has been mechanized.
-
-### Strings and expanded reachability
-
-`hale-string-v1` applies to unrestricted `forbid reaches` claims with
-an expanded graph. Every root must be an ordinary private function
-from `String` to `String`. The body must return a chain of one to 16
-`std::str::trim`, `lower` or `upper` calls on the sole input. The
-compiler matches each primitive occurrence to its own edge in the
-expanded model. An extra call or delivery fails selection. A package
-with other entry profiles uses `hale-mixed-v1`.
-
-For each selected root, `c_N_fF_bytes` requires the linked operations
-in expression evaluation order. `HaleText.transfer` proves that each
-operation has a step from the root, that the source claim excludes the
-specified destination or effect, and that the operation list gives the
-same result on every input under the runtime contracts. The source
-projection supplies the association of operations to graph vertices.
-The checker follows up to 256 instructions at the private entry, with
-a native window of up to 1024 bytes. The live caller arena precedes the
-input pointer in `x0,x1`, `rdi,rsi` or Wasm `i32` locals 0 and 1.
-
-The decoder tracks identities through calls, stack saves, registers
-and locals. The entry must create the child from its parent, set the
-caller arena, select the child for each primitive, pass each result to
-the next call, clone the final value into the parent and destroy the
-child before returning the copy. The contracts assume a live input
-with no embedded NUL, successful allocation, valid borrowed values,
-faithful cloning and successful cleanup. Case conversion changes only
-ASCII letters. Trimming removes space, tab, carriage return and line
-feed at either end. Runtime helpers are identified by the linked calls.
-Their implementations and internal effects remain trusted here.
-
-### Closed command observations
-
-When a checked function has a caller in `main`, the compiler also tries
-to project every statement in the command. The integer form begins
-with an empty entry locus and ends with a single `println` of an Int.
-Between them it accepts immutable integer locals, private receivers with
-known initial fields, modeled method invocations and the supported
-integer expressions. Each assignment gets a fresh slot. All right hand
-sides of one method use its pre-call snapshot. An unsupported statement
-leaves the command out of the manifest. This does not prevent checking
-independent entry claims.
-
-`artifact.command` records the theorem, receiver layouts, call count
-and assumptions. `command_checked` equates two observations for one
-invocation on a fresh process or instance with no external inputs.
-
-* The source computation produces the word passed to signed decimal
-  printing, the private field values in projection order at that point, the
-  number of completed method calls and the normal exit code.
-* The linked computation must produce exactly one matching print
-  argument and format string, recover each field at its physical byte
-  offset, count the corresponding calls to the caller arena setter and
-  return the same exit code. The count alone says nothing about the
-  sequence of intermediate values. The separate update and history
-  theorems cover individual transitions.
-
-The string form consists of the empty entry construction and a single
-`println(f(literal))`. The input has up to 512 bytes and no embedded
-NUL. The linked command must read that literal with its terminator from
-immutable native data or from the unique covering Wasm data segment.
-It must execute the same primitive chain inline, release the child
-and pass the surviving copy to `puts`. The compared observation includes
-the input bytes, the primitive sequence, the output bytes before the
-host adds a newline, and the exit code. Matching only the final print
-cannot establish this theorem.
-
-Each row of `artifact.command.storage` gives byte offset and width pairs
-for one receiver. Signed slots come first in declaration order, then
-adjacent scalars in name order. The observation includes every field in
-the row, even if the signed arithmetic ignores it. Loads must recover
-the entire scalar. A partial pointer read fails replay.
-
-For Linux x86-64 and macOS ARM64, the object reader maps `main`, local
-definitions, immutable literals, TLS slots and PLT or Mach-O imports.
-Lean follows the executed path from entry through return within a
-4096-byte window and a 1024-instruction budget. It tracks register
-clobbers, memory accesses, condition codes, stack alignment at call
-sites, the platform variadic print convention and restoration of the
-caller's frame. Every call discards the stack bytes below the stack
-pointer at the call site. On x86-64 these include the return address
-that CALL stores, so a value left there by a push and pop cannot be
-read back afterwards. The private string entries follow the same rule.
-On x86-64 a zeroing XORPS establishes 16 zero bytes
-in the destination register. A wider vector store must establish that
-its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,
-constructors and the command body for up to 2048 instructions. The host
-invokes `main` on a fresh instance. An exported `_hale_start` may exist
-but has not run. A start section is refused. Replay collects the byte
-ranges that constructors can write across branches and nested calls.
-An overlap with the format string or input literal, including the
-terminator, prevents replay. Writes to initially zero memory leave
-those bytes unknown until overwritten by a known store. The host
-print result is opaque and must be dropped immediately.
-
-All three check the ordering of root and queue setup, eager release,
-balanced subregions, matching quarantine and deferred release of
-private receivers in reverse order, root destruction and queue teardown.
-The checker assumes a valid image, sufficient stack, successful runtime
-and host calls, and a quiescent process. Observers, reclamation work,
-background workers and external inputs must be absent. Runtime services
-are interpreted by their contracts. In particular they must preserve
-private fields, respect the ABI and produce no extra output. The proof
-does not establish the runtime implementations, loader behavior, host
-formatting or equivalence under other schedules. An unrecognized
-executed instruction, unknown call, exhausted budget or mismatched
-observation prevents the linked theorem from checking.
-`HaleCommand.transfer` carries any predicate on the source observation
-to the result of this replay. The coverage report counts checked
-commands separately from whole-program proofs.
-
-### Linked progress and field representations
-
-A source ranking or nonblocking dependency closure can select a private
-entry even when its return value cannot be expanded. The linked decoder
-must recover a terminating host-free expression. The target theorem
-proves successful return from every live ABI frame with the required
-arity. This can certify a loop optimized to a mask and comparison. A
-remaining machine loop needs additional evidence. A progress proof
-alone gives no equality of the returned value.
-
-A separate value projection keeps the comparison, decrement and exit
-expression for each ranked call. `HaleControl.remaining` computes the
-result by well-founded recursion over the unsigned measure. A literal
-exit returns that literal for every input. When a loop subtracts two
-while the signed counter is at least two and returns the counter, the
-result is the input for signed values below two and the remainder modulo
-two otherwise. Lean proves the corresponding mask identity on all 64-bit
-words. Refinement checks the decoded expression at the loop entry and
-again after inlining into a supported caller. Changing a base case can
-preserve termination while violating this second theorem.
-
-For a primitive unsigned lower bound, lowering retains the private field
-read used by the receiver. The operation loads through the actual LLVM
-struct and zero-extends to a word. No caller is required for a property
-of the representation. The model independently derives the aligned
-offset from the pointer width, slot permutation and physical widths of
-the preceding scalar fields. Unknown prefixes are refused. Lean decodes
-the target load and checks the address, width and extension. Its theorem
-quantifies over arbitrary byte heaps at aligned, live receiver addresses
-and proves that replacing a disjoint byte interval preserves the read.
-The theorem assumes available storage and does not certify every caller
-or the allocation of the object.
-
-The keyed dispatch ABI passes the payload size as a 64-bit integer
-on both targets. A Wasm32 pointer-sized size parameter would give
-the callee a different signature and can produce a trapping link stub.
-
-### Receiver storage and runtime calls
-
-`hale-receiver-v1` adds named unit methods to the integer entry profile.
-Hale shares the access-frequency field permutation between lowering and
-the state projection. The manifest gives byte offsets in declaration
-order. The decoder accepts distinct aligned eight-byte cells after the
-arena pointer, including its padding on Wasm32. It reserves the receiver
-argument, rejects an access to the header or an unknown address, and
-forwards each decoded store to later loads. Supported instructions include
-scalar loads and stores, integer updates, signed comparisons, selections
-and a branch over a store. ARM64 also accepts a pair store with two
-valid destinations. These are bounded decoders. A new instruction
-sequence needs a checked interpretation before it can pass.
-
-* `update_lL_mM` equates the resulting vector with the composed source
-  assignments for all input words. `commit_lL_mM` applies it to a live,
-  aligned receiver of adequate capacity in the target address space.
-  The representation of the receiver, exclusive access during an update,
-  disjoint runtime storage and absence of foreign writes are premises.
-* `storage_lL_mM` reads the arena header and input words from the same
-  little-endian byte heap. A retired receiver, mismatched handle or short
-  allocation fails the readiness check. The target pointer width,
-  alignment and intervening scalar widths determine the offsets. After
-  the commit the header remains valid, reading back each updated field
-  yields the expected word, and every disjoint span retains its contents.
-* `exchange_lL_mM` allows a second decoded invocation on the same heap.
-  Each call must leave the other's input fields and header untouched.
-  The two serial orders then have equal outcomes, including rejection.
-  Different object names alone establish no separation. This theorem
-  concerns commits and gives no atomicity guarantee for racing stores.
-* `dispatch_lL_mM` composes the method with the decoded
-  `lotus_set_caller_arena` setter. The native check uses the resolved
-  thread-local operand. The Wasm check requires an aligned, in-bounds
-  slot in linear memory. The theorem models a caller performing the
-  setup. It does not establish that every caller executed it.
-* `c_N_lL_bytes` proves an invariant by induction over the model's
-  initial states and the decoded method transitions. `preserves` checks
-  every source write and independently proves its relation at each
-  method commit. Intermediate machine stores can be reordered or fused.
-  Construction, concurrent observers and interruption mid-update are
-  outside this theorem.
-* On Wasm a claimed receiver method can outlive all its callers.
-  A private linker root retains the actual arena setter in that case.
-  Its compiled object has a distinct runtime cache key.
-* For a supported `linearizable` claim, the linked theorem connects
-  the decoded one-field commit to the reference function and applies
-  the history theorem for arbitrary serialized commits. `HaleHistory.realizes`
-  executes those calls on the actual projected bytes, reading each prior
-  commit's heap. For every ready starting state the trace agrees with the
-  reference, respects real time and leaves disjoint bytes unchanged.
-  Exclusive access and the serial runtime contract remain assumptions.
-* A private value entry with a counted loop can lower to arithmetic
-  around a subregion. The recognized templates check the calls to
-  `lotus_arena_create_subregion` and `lotus_arena_destroy`, their
-  target identities and the transfer of the child handle. Native replay
-  includes the two-input signed count and increment shape, with the
-  result selected from a product and zero. `scope_F` composes evaluation
-  with a fresh child and its matching release. It restores the parent
-  region stack under successful, serial runtime contracts. Allocator
-  internals, out-of-memory behavior and scheduler behavior remain
-  assumptions. The contracts do not justify timing or isolation claims.
-
-### Linked session handlers
-
-For a checked `exactly_once` law with `session`, `hale-session-v1`
-resolves the private subscription wrapper. It checks the live receiver
-path through the duplicate guard, the eight-byte payload, literal route,
-keyed dispatch, return test, marker store and arena cleanup. Failure
-branches to the panic path before the marker store. The decoder resolves
-the reply string in read-only native mappings or the Wasm module's
-active data. Wasm checks the signature and rejects a trapping link stub.
-This profile accepts Wasm modules up to 64 KiB.
-
-The linked theorem relates a machine with pending work and separate
-worker acquisition, publication and marker-store steps to the source
-session. Threads may submit requests during the publication gap, but
-only the holder can finish the update. Induction over arbitrary finite
-interleavings gives the same visible history and at most one publication.
-The observation is a successful local publication for a single key.
-This relies on exclusive receiver access, a live receiver with a valid
-Boolean, stable routing and runtime data, successful arena operations and
-the local dispatch contract. It does not prove queue implementation,
-worker scheduling, eventual completion or survival across crashes.
-
-### Private arena reservations
-
-The session profile includes separate `arena_private_chunk` and
-`arena_growth` theorems. The manifest records them under
-`artifact.allocator` and `artifact.allocator.growth`. Both contribute
-roots to the package dependency audit without increasing the claim count.
-
-The decoder follows the unshared branch of `lotus_arena_alloc` to
-`lotus_arena_alloc_nolock` and checks the path through the capacity
-test and successful cursor store. A live chunk has a five-word header.
-The used count and capacity occupy the second and third words.
-A zero size reserves one byte. A zero alignment requests eight bytes.
-For any power-of-two alignment, the masked absolute address has less
-than one alignment unit of padding and satisfies the alignment. The
-reservation advances the cursor and fits the mapped payload. On a
-capacity miss control transfers to the growth path. Induction
-over an arbitrary sequence of successful bumps gives pairwise
-disjoint reservations. Writes to those byte ranges commute.
-
-On a miss or a null head, the decoder checks the fixed-size refusal,
-selection of the larger of the default capacity and size plus alignment,
-the byte budget branches, the linked call to `lotus_arena_new_chunk_for`,
-head and accounting stores, and the second alignment calculation. The
-provider must supply an empty mapped chunk with exactly the requested
-capacity, separate from every live span. Under that contract Lean shows
-why the first reservation fits without a second capacity test. It checks
-the new byte total and proves that appending the new reservations to a
-pairwise disjoint history preserves disjointness. Prior chunks can have
-higher or lower addresses.
-
-Both theorems assume exclusive private access, valid cursors and
-representable address, size and accounting arithmetic. They do not
-discharge these conditions at arbitrary call sites. The growth proof
-covers the decision to refuse a request. The subsequent diagnostic,
-the provider implementation, reclamation and OS failure handling
-remain outside the proof.
-
-### Shared arena reservations
-
-`artifact.allocator.serialization` identifies a separate
-`arena_serialized` proof. The native decoder checks the successful
-non-null path through the shared wrapper. It follows the linked mutex
-imports, the address of the mutex at byte offset 88 in the arena, the
-arguments to the same allocation core and the result across unlock.
-This assumes successful POSIX mutex operations and a correctly
-initialized arena. Wasm32 has no such mutex calls. The decoder checks
-a single unshared memory, argument narrowing and the successful branch
-through the same core. The host must use a single non-reentrant agent.
-
-The schedule admits acquisition, blocked attempts, a snapshot of the
-chain and byte policy, a provider response on first use or a miss, the
-commit and release. A worker may block while another holds a fresh
-chunk. Only the holder can commit it. The proof derives that the
-snapshot still matches the shared state at commit time.
-
-For any finite prefix of successful allocations, `arena_serialized`
-produces a serial history with the same workers, request sizes,
-alignments, pointers and final state. Its specification uses division
-to align absolute addresses and unbounded arithmetic for the budget.
-The decoded operations use masks and fixed-width arithmetic. Given valid
-requests and representable intermediate values, Lean proves agreement
-through any number of head changes. From an empty or consistent chain,
-the cursor stays within each mapped payload, the recorded total equals
-the sum of live capacities, and every nonzero limit holds. The provider
-must supply a fresh empty block with the requested capacity, disjoint
-from the full extent of every live chunk, headers included. All grants
-are aligned, remain live, and are pairwise disjoint. Writes to any
-preexisting allocation commute with writes to any new grant.
-
-This model covers an allocation epoch without reset or reclamation.
-Head installation and the first cursor store form one commit for other
-allocators under the same lock. The mutex implementation, scheduler
-fairness, provider internals, allocation failure and multiple Wasm
-agents remain outside the theorem.
-
-#### Interpreted reservation path
-
-On Linux x86-64, `artifact.allocator.reservation` names a proof of a
-different kind from the three above. `HaleMachine` interprets the
-linked `lotus_arena_alloc_nolock` one instruction at a time from its
-entry. Registers hold terms over the entry registers and the 64-bit
-words of entry memory. Each conditional jump becomes a branch on an
-unsigned or equality test of a recorded comparison. A path ends at a
-return, which must leave the frame balanced and the preserved registers
-unchanged, or at an exit where the interpreter stops making claims: a
-load after a store, any use of the stack pointer other than push and
-pop, a call, or an instruction outside the supported set.
-
-`arena_fast_path` states that for every entry memory and register
-state the interpreted entry does exactly this. A null arena returns
-null. A null head chunk, or a request that does not fit the head
-chunk, reaches the first exit with no store. Otherwise it returns the
-aligned pointer after one store, of the new cursor, to the head chunk's
-`used` field. Lean proves this from the linked bytes on every build.
-No instruction sequence is fixed in advance, so the proof does not
-depend on how a target CPU orders the instructions.
-
-`arena_reservation` connects that result to the model. For a head
-chunk that satisfies `HaleArena.Valid`, the returned pointer and stored
-cursor are those of `HaleArena.bump`, and a miss in `bump` is the exit
-with memory untouched. The theorems about `bump` therefore apply to
-what the linked reservation path computes.
-
-This covers the reservation on an existing head chunk only. Growth,
-the provider call, the lock wrapper, ARM64 and Wasm32 still rest on
-the recognized sequences. The interpreter's instruction semantics are
-admitted, memory is read as aligned-or-not 64-bit words of the entry
-state with no model of partial overlap, and the proof says nothing
-about what happens after the exit.
-
-Every linked proof records how it relates bytes to its model in an
-`evidence` field: `template` for a recognized instruction sequence and
-`instruction-semantics` for an interpreted one. `hale ingest-lean`
-totals both in `coverage.json`, and the coverage sweep reports them as
-`linked_proofs_by_evidence`. Only an explicit label counts. A record
-with no label, as in a package emitted before the field existed, or
-with a label this version does not know, is totalled as `unknown`.
-
-#### Shared membership reads
-
-On native targets, `artifact.allocator.serialization.reader` describes
-a model of the shared branch of `lotus_ptr_in_arena`. The reader
-acquires a published head once. It scans up to eight chunks and
-continues down the remaining links on a miss. A non-null address
-matches exactly when it lies in a half-open payload range in that
-snapshot. This includes unused capacity. A hit alone does not establish
-that the allocator granted the byte.
-
-At every schedule boundary, including while a worker holds the lock,
-`arena_serialized` checks the reader's view against every successful
-continuation from that state and phase. After any number of links,
-the remaining payload ranges form a suffix of the later chain. Every
-non-null byte of a resident grant is found. A hit stays a hit. If a
-later lookup finds an address missed by the snapshot, a newly added
-chunk contains both that address and a grant from the continuation.
-The address can lie outside that grant.
-
-This result assumes the acquire observes a published chain, immutable
-links and capacities, and no reclamation or reset. The first cursor
-store leaves the published payload ranges unchanged. The model does
-not verify the reader's linked instructions, C memory ordering, or the
-private chunk index. Wasm retains its single-agent contract.
-
-### Importing Lean proof dependencies
-
-`hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
-projects a declaration graph into a Hale application. Module mode uses
-the current trusted Lake project's compiled environment. It follows type
-constants and body constants separately, requests opaque and theorem
-bodies, and includes inductive constructors and recursor rules. File
-mode trusts the supplied declaration rows. An unknown reference, an
-unsupported declaration kind or a missing expected body produces a
-`lean_hole`. A missing root or duplicate declaration fails import.
-
-Each declaration contributes a function. Distinct statement and proof
-helpers encode the two edge kinds. A depth argument bounds running the
-generated application. The static graph includes the full dependency
-closure. Five ordinary reachability claims exclude holes, `sorryAx`,
-unsafe declarations, native reduction primitives and extra axioms.
-The axiom policy permits `propext`, `Quot.sound` and `Classical.choice`.
-It classifies `sorryAx` separately. These claims concern the imported
-graph. The extraction, dependency classification and link from the
-compiled Lean environment to that graph are trusted.
-
-`coverage.json` records the input and application hashes, root, reachable
-symbols, edges by kind, flags, holes and mapping to Hale symbols.
-`closed_over_dump` measures known holes only. A supplied dump can omit
-an edge. `--fold-imports` unions all edges and flags of declarations
-grouped by the first module component outside the root's module.
-Every original reachable edge remains in the report. The projection
-may introduce extra paths. Use the original graph to inspect a witness.
-Checking the generated Hale claims establishes no mathematical proposition
-beyond the stated graph properties.
-
-`hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY`
-checks file digests, builds the trusted generated Lake project and takes
-the union of the declaration cones of its manifest theorem roots. These
-include model claims, checked derivations, execution results, target
-bindings, invocation, refinement and runtime theorems. Passing the linked
-file also checks its size and SHA-256. A package manifest is an inventory
-supplied by the caller. Use `verify --lean-check` against the application
-to check freshness. Only run package mode on trusted projects.
-
-The importer formats the group of theorem roots and generated entry
-point before recording the application digest. Running `hale fmt` on
-an imported package therefore preserves that digest.
-
-The package report counts unique claim ordinals. It lists unproved claims
-in `open_ordinals` and model theorems without target bindings in
-`model_only_ordinals`. It records the call sites exposed by the target
-profile separately. A missing enclosing theorem leaves that caller open.
-The `receivers` array records signed field offsets and the storage and
-exchange theorems imported for each receiver method.
-The folded graph keeps each root distinct. The dumper reads dependencies
-from shared kernel expressions directly and uses `body_present` when it
-omits a printed body size. The graph audit neither establishes source
-coverage beyond the manifest nor proves the whole executable correct.
 
 ### The trusted base
 
@@ -3302,6 +2696,625 @@ where `lake` is installed — builds each package (about three seconds),
 holds the 4096-key build under its budget, and refuses a forged
 certificate as a soundness bug at the claim. CI's `lean` job builds
 HaleCore and runs the test with the toolchain.
+
+## Proofs about a linked artifact (GH #2544)
+
+`hale verify --lean <dir> --lean-artifact <file>` adds proofs about the
+bytes of one linked native executable or Wasm module to the package
+described above. This section is experimental. Every proof in it is
+about that one file. It follows the target, the target CPU, the C
+compiler that built the runtime and the linker, and a build outside
+the ones these proofs are checked for is refused.
+
+### Artifact bindings
+
+`--lean-artifact` requires a package verb. The effective target determines
+the artifact format. The compiler selects the integer profile below for
+eligible free-function roots. The separate Wasm host-call profile can
+cover a certified `forbid reaches(G, effects(syscall))` with
+both edge kinds, no excluded functions, no phase filter and one free
+`@export` root. An empty binding set or unsupported root fails emission.
+The optional manifest `artifact` records the profile, byte count and each
+ordinal, symbol and theorem. `Artifact.lean` contains the module or
+the selected native windows. With either obligations or linked bytes, `--check-lean` compares
+against a fresh emission before building. Supply the same flags at each
+gate. A successful emission alone says nothing about the byte proof.
+
+The `wasm32-env-notify-v1` profile assumes an externally validated Wasm v1
+module of at most 32 KiB with a single `env.notify` function import at
+type index 1. The decoder in `lean/Verification/Wasm.lean` specifies the
+accepted instruction and section fragment. The checker resolves the
+literal export and scans all instructions in each reachable body, even
+after a branch. Unsupported reachable instructions, indirect calls and
+missing bodies count as exposure. The bounded worklist in `Transfer.lean`
+proposes a region. Its completeness is checked at the entry and every
+edge, so exhaustion cannot silently drop an outgoing call. A host call
+must be charged to an effect on its owner. The transfer theorem and the
+source law exclude any such path. `c_N_bytes` establishes exactly this
+structural fact for those bytes. The compiler makes no assertion about
+build provenance, full Wasm execution semantics, an entire runtime, or
+another target. Refusal of a candidate byte proof fails the gate and may
+mean the supplied module lies outside the profile.
+
+### Checking the linked Hale calling convention
+
+`hale-int64-v3` binds claims on ordinary free functions to the named
+entries that survived linking. No annotation is necessary. The compiler
+selects the canonical functions in the resolved claim groups. It keeps
+the original arena-ABI definition with `llvm.used`, even when LLVM
+inlines it elsewhere. Wasm uses a hidden definition with `NO_STRIP`.
+The retained names participate in the execution fingerprint. No second
+implementation or public export is generated. The compiler also walks
+incoming model calls transitively through eligible private integer
+functions. It retains and proves a separate refinement of each such
+enclosing entry after optimization. A checked receiver method can
+contain an inlined function too. The result concerns the complete
+optimized caller and does not require identifying the callee in its
+machine code.
+
+`artifact.coverage.call_sites` reports resolved model edges into the
+selected entries. `enclosing_theorem` names the caller proof or is null
+for an unchecked caller. `model_only_ordinals` lists emitted
+model theorems with no corresponding artifact binding. Refusals remain
+in `not_emitted`. These sets have different denominators. Inspect all
+three when assessing coverage. `whole_program` is false. The manifest
+describes obligations until `--check-lean` succeeds.
+
+`artifact.entries` names the model function, symbol, arity, ABI and
+invocation theorem. `artifact.bindings` ties each law ordinal to its
+entry and byte theorem. A group with several functions has separate
+bindings for the members. The artifact digest, length and effective
+target identify the build. `--check-lean` recomputes these inputs.
+Matching behavior does not establish which compiler produced the file.
+
+| Boundary | Physical arguments and runtime premise |
+|---|---|
+| Native Hale call | A live caller arena occupies `x0` on AAPCS64 or `rdi` on System V x86-64. Up to seven or five integer arguments follow in registers. |
+| Wasm Hale call | An `i32` arena is local 0, followed by up to 32 `i64` inputs. |
+| Native `@export` | A standard C callback with a live arena in same-thread TLS. The decoder supports selected save and restore sequences on macOS ARM64 and Linux x86-64. |
+| Wasm `@export` | The host calls the normal export after successful `_hale_start`. A command wrapper may run constructors before forwarding the integer arguments. |
+
+`HaleWord.invoke` checks the frame shape, arena source and argument
+count. `invoke_F` relates a legal invocation to the decoded result.
+For a value law it proves the projected expression on every legal call.
+Invalid contexts return no certified result. A null TLS slot at native
+re-entry leads to a runtime diagnostic and abort. The success theorem
+excludes that path. The runtime premises include live storage, a valid
+stack and return address, loader behavior and stable code mappings.
+
+On x86-64 the value and receiver decoders interpret one instruction at
+a time. `CMP` and `TEST` record the two compared values. `MOV` and
+`LEA` keep that record, any other write drops it, and `CMOVcc` needs
+it. Where a target CPU's scheduling places a move relative to a
+comparison does not change the decoded expression.
+
+The session handler, callback frame and allocator checks work
+differently. Each compares the linked bytes with a fixed instruction
+sequence for the target, with holes for addresses and immediates, and
+refuses a build whose instruction selection differs. For these entries
+Lean establishes that the image contains the recognized sequence and
+proves the stated properties of the model that sequence was
+transcribed from. It does not derive that model from the instruction
+semantics, so the correspondence between the sequence and the model is
+part of the trusted base. On Linux x86-64 the recognized sequences are
+those of `x86-64`, `x86-64-v3`, `portable` and `skylake-avx512`
+builds. A `znver3` or `znver4` build is refused.
+A native proof also follows the link. A default build has LTO off. It
+links with LLD when `ld.lld` is on `PATH`, and the Linux x86-64 proofs
+are checked for that link. Without `ld.lld` the build falls back to the
+system linker, which leaves `main` reading thread-local runtime state
+through the global offset table where LLD rewrites the access to a
+fixed offset. Command replay does not decode the first form, and the
+command proofs are refused. Set `HALE_NO_LLD=1` to reproduce that
+build. A build with `LOTUS_LTO` set inlines across the runtime boundary
+and is not among the builds these proofs are tested on.
+`scripts/verification-cpu-matrix.sh` checks every fixture across a list
+of target CPUs. The allocator's reservation path on Linux x86-64 is the
+exception, described under the interpreted reservation path below.
+
+* The native object reader resolves a unique local text symbol for a
+  private function or a global one for a public callback. It checks the
+  target, file extent and matching executable non-writable mapping. Each
+  instruction window is bounded by the section, next symbol, any declared
+  size and 128 bytes. The file limit is 128 MiB. Stripped or ambiguous
+  entries fail. Symbol identity, object metadata and the declared native
+  ABI are trusted.
+* `Native.lean` models a register arithmetic fragment including
+  multiplication and fused multiply-add. It leaves the hidden pointer
+  out of the word environment. Reading the arena as user data, unknown
+  registers, stack arguments and unsupported instructions block replay.
+* `Callback.lean` checks the linked callback's argument moves, balanced
+  saves and restores, call displacement and the success path of
+  `lotus_reentry_arena`. The manifest binds both instruction windows.
+  Linux uses the ELF TLS symbol and segment to check the FS offset.
+  macOS checks the page-relative TLV descriptor and the load and branch
+  sequence. The platform's TLS resolver and its ABI are trusted.
+  Only checked fixed stack accesses are admitted in the wrapper.
+* Wasm packages include the entire validated v1 module up to 32 KiB.
+  Function imports used elsewhere, such as `printf` in `main`, count
+  towards the function indices. The checked entry and its initializer
+  cannot call an import. Other import kinds are outside this profile.
+  `WasmEntry.lean` resolves private entries through a unique linker
+  function-name map, rejects a public export of that name, and checks
+  the full arena-first signature and body. Private symbol identity
+  depends on retained, trustworthy names. Public entry resolution uses
+  the export section. It checks the presence and type of `_hale_start`
+  and assumes successful initialization. The accepted public body has
+  optimized away the unused arena access. A command wrapper must forward
+  every argument in order to a matching implementation. Its per-call
+  initializer is checked over a finite tree of void calls, blocks,
+  arithmetic and constant-offset memory accesses within the declared
+  minimum memory. Unrecognized reachable code fails closed.
+* `Word.lean` defines a common expression semantics. Lean reduces the
+  decoder on closed bytes, proves the resulting expression agrees with
+  the original projected expression for all tuples of 64-bit words
+  (including products of different arguments), then uses the
+  `ensures` theorem to obtain `c_N_bytes`. A separate `forbid reaches(G,
+  effects(syscall))` binding checks host freedom directly. A function
+  returning the wrong value can still satisfy that isolation property.
+  `terminates` and `deadlock_free` use the totality of the accepted
+  straight-line fragment.
+* A linked `noninterference` law produces a theorem comparing the results
+  of the linked function when only the named argument varies. An `equivalent`
+  law requires two eligible functions in the same linked file. Both symbols
+  are resolved and refined independently before their results are
+  compared at every common input. The manifest records both bindings.
+* For `constant_time` the two observations are instruction positions
+  and data addresses. The arithmetic instructions have no data-memory
+  operand. Callback frames, TLS resolution, the return address and
+  stack location are shared public context.
+  The Wasm implementation uses locals and the operand stack. Before it
+  receives the arguments the initializer can read public state at checked
+  addresses. The two runs share that public initial state and schedule,
+  so their initializer trace is shared. Decoding records the entire
+  remaining instruction path through the return. The theorem quantifies
+  over both input vectors and any shared startup trace, allowing different
+  results. The model excludes operand-dependent instruction latency,
+  hardware speculation, physical emissions and differences in public state.
+* Linked `step_bound` and `deadline` check decoded instructions.
+  The bound includes returns, an upper bound on Wasm initialization
+  (including nested calls and both sides of a skip) and the wrapper.
+  Native callbacks include the decoded lookup path. Code executed by
+  the external TLV resolver is outside the instruction count. A time
+  allowance must cover the full resolution cost at its call site.
+  `step_bound` produces `c_N_bytes` and a corollary `c_N_cost` that
+  bounds cost by `delay + step * n` for arbitrary natural parameters.
+  For `deadline` the caller supplies an upper bound per instruction and
+  total scheduling delay. The kernel checks the inequality. It
+  cannot validate the assumptions on a particular system.
+  These are proofs under the documented decoder semantics. Neither the
+  object reader nor the equivalence of these decoders to the complete
+  hardware and Wasm specifications has been mechanized.
+
+### Strings and expanded reachability
+
+`hale-string-v1` applies to unrestricted `forbid reaches` claims with
+an expanded graph. Every root must be an ordinary private function
+from `String` to `String`. The body must return a chain of one to 16
+`std::str::trim`, `lower` or `upper` calls on the sole input. The
+compiler matches each primitive occurrence to its own edge in the
+expanded model. An extra call or delivery fails selection. A package
+with other entry profiles uses `hale-mixed-v1`.
+
+For each selected root, `c_N_fF_bytes` requires the linked operations
+in expression evaluation order. `HaleText.transfer` proves that each
+operation has a step from the root, that the source claim excludes the
+specified destination or effect, and that the operation list gives the
+same result on every input under the runtime contracts. The source
+projection supplies the association of operations to graph vertices.
+The checker follows up to 256 instructions at the private entry, with
+a native window of up to 1024 bytes. The live caller arena precedes the
+input pointer in `x0,x1`, `rdi,rsi` or Wasm `i32` locals 0 and 1.
+
+The decoder tracks identities through calls, stack saves, registers
+and locals. The entry must create the child from its parent, set the
+caller arena, select the child for each primitive, pass each result to
+the next call, clone the final value into the parent and destroy the
+child before returning the copy. The contracts assume a live input
+with no embedded NUL, successful allocation, valid borrowed values,
+faithful cloning and successful cleanup. Case conversion changes only
+ASCII letters. Trimming removes space, tab, carriage return and line
+feed at either end. Runtime helpers are identified by the linked calls.
+Their implementations and internal effects remain trusted here.
+
+### Closed command observations
+
+When a checked function has a caller in `main`, the compiler also tries
+to project every statement in the command. The integer form begins
+with an empty entry locus and ends with a single `println` of an Int.
+Between them it accepts immutable integer locals, private receivers with
+known initial fields, modeled method invocations and the supported
+integer expressions. Each assignment gets a fresh slot. All right hand
+sides of one method use its pre-call snapshot. An unsupported statement
+leaves the command out of the manifest. This does not prevent checking
+independent entry claims.
+
+`artifact.command` records the theorem, receiver layouts, call count
+and assumptions. `command_checked` equates two observations for one
+invocation on a fresh process or instance with no external inputs.
+
+* The source computation produces the word passed to signed decimal
+  printing, the private field values in projection order at that point, the
+  number of completed method calls and the normal exit code.
+* The linked computation must produce exactly one matching print
+  argument and format string, recover each field at its physical byte
+  offset, count the corresponding calls to the caller arena setter and
+  return the same exit code. The count alone says nothing about the
+  sequence of intermediate values. The separate update and history
+  theorems cover individual transitions.
+
+The string form consists of the empty entry construction and a single
+`println(f(literal))`. The input has up to 512 bytes and no embedded
+NUL. The linked command must read that literal with its terminator from
+immutable native data or from the unique covering Wasm data segment.
+It must execute the same primitive chain inline, release the child
+and pass the surviving copy to `puts`. The compared observation includes
+the input bytes, the primitive sequence, the output bytes before the
+host adds a newline, and the exit code. Matching only the final print
+cannot establish this theorem.
+
+Each row of `artifact.command.storage` gives byte offset and width pairs
+for one receiver. Signed slots come first in declaration order, then
+adjacent scalars in name order. The observation includes every field in
+the row, even if the signed arithmetic ignores it. Loads must recover
+the entire scalar. A partial pointer read fails replay.
+
+For Linux x86-64 and macOS ARM64, the object reader maps `main`, local
+definitions, immutable literals, TLS slots and PLT or Mach-O imports.
+Lean follows the executed path from entry through return within a
+4096-byte window and a 1024-instruction budget. It tracks register
+clobbers, memory accesses, condition codes, stack alignment at call
+sites, the platform variadic print convention and restoration of the
+caller's frame. Every call discards the stack bytes below the stack
+pointer at the call site. On x86-64 these include the return address
+that CALL stores, so a value left there by a push and pop cannot be
+read back afterwards. The private string entries follow the same rule.
+On x86-64 a zeroing XORPS establishes 16 zero bytes
+in the destination register. A wider vector store must establish that
+its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,
+constructors and the command body for up to 2048 instructions. The host
+invokes `main` on a fresh instance. An exported `_hale_start` may exist
+but has not run. A start section is refused. Replay collects the byte
+ranges that constructors can write across branches and nested calls.
+An overlap with the format string or input literal, including the
+terminator, prevents replay. Writes to initially zero memory leave
+those bytes unknown until overwritten by a known store. The host
+print result is opaque and must be dropped immediately.
+
+All three check the ordering of root and queue setup, eager release,
+balanced subregions, matching quarantine and deferred release of
+private receivers in reverse order, root destruction and queue teardown.
+The checker assumes a valid image, sufficient stack, successful runtime
+and host calls, and a quiescent process. Observers, reclamation work,
+background workers and external inputs must be absent. Runtime services
+are interpreted by their contracts. In particular they must preserve
+private fields, respect the ABI and produce no extra output. The proof
+does not establish the runtime implementations, loader behavior, host
+formatting or equivalence under other schedules. An unrecognized
+executed instruction, unknown call, exhausted budget or mismatched
+observation prevents the linked theorem from checking.
+`HaleCommand.transfer` carries any predicate on the source observation
+to the result of this replay. The coverage report counts checked
+commands separately from whole-program proofs.
+
+### Linked progress and field representations
+
+A source ranking or nonblocking dependency closure can select a private
+entry even when its return value cannot be expanded. The linked decoder
+must recover a terminating host-free expression. The target theorem
+proves successful return from every live ABI frame with the required
+arity. This can certify a loop optimized to a mask and comparison. A
+remaining machine loop needs additional evidence. A progress proof
+alone gives no equality of the returned value.
+
+A separate value projection keeps the comparison, decrement and exit
+expression for each ranked call. `HaleControl.remaining` computes the
+result by well-founded recursion over the unsigned measure. A literal
+exit returns that literal for every input. When a loop subtracts two
+while the signed counter is at least two and returns the counter, the
+result is the input for signed values below two and the remainder modulo
+two otherwise. Lean proves the corresponding mask identity on all 64-bit
+words. Refinement checks the decoded expression at the loop entry and
+again after inlining into a supported caller. Changing a base case can
+preserve termination while violating this second theorem.
+
+For a primitive unsigned lower bound, lowering retains the private field
+read used by the receiver. The operation loads through the actual LLVM
+struct and zero-extends to a word. No caller is required for a property
+of the representation. The model independently derives the aligned
+offset from the pointer width, slot permutation and physical widths of
+the preceding scalar fields. Unknown prefixes are refused. Lean decodes
+the target load and checks the address, width and extension. Its theorem
+quantifies over arbitrary byte heaps at aligned, live receiver addresses
+and proves that replacing a disjoint byte interval preserves the read.
+The theorem assumes available storage and does not certify every caller
+or the allocation of the object.
+
+The keyed dispatch ABI passes the payload size as a 64-bit integer
+on both targets. A Wasm32 pointer-sized size parameter would give
+the callee a different signature and can produce a trapping link stub.
+
+### Receiver storage and runtime calls
+
+`hale-receiver-v1` adds named unit methods to the integer entry profile.
+Hale shares the access-frequency field permutation between lowering and
+the state projection. The manifest gives byte offsets in declaration
+order. The decoder accepts distinct aligned eight-byte cells after the
+arena pointer, including its padding on Wasm32. It reserves the receiver
+argument, rejects an access to the header or an unknown address, and
+forwards each decoded store to later loads. Supported instructions include
+scalar loads and stores, integer updates, signed comparisons, selections
+and a branch over a store. ARM64 also accepts a pair store with two
+valid destinations. These are bounded decoders. A new instruction
+sequence needs a checked interpretation before it can pass.
+
+* `update_lL_mM` equates the resulting vector with the composed source
+  assignments for all input words. `commit_lL_mM` applies it to a live,
+  aligned receiver of adequate capacity in the target address space.
+  The representation of the receiver, exclusive access during an update,
+  disjoint runtime storage and absence of foreign writes are premises.
+* `storage_lL_mM` reads the arena header and input words from the same
+  little-endian byte heap. A retired receiver, mismatched handle or short
+  allocation fails the readiness check. The target pointer width,
+  alignment and intervening scalar widths determine the offsets. After
+  the commit the header remains valid, reading back each updated field
+  yields the expected word, and every disjoint span retains its contents.
+* `exchange_lL_mM` allows a second decoded invocation on the same heap.
+  Each call must leave the other's input fields and header untouched.
+  The two serial orders then have equal outcomes, including rejection.
+  Different object names alone establish no separation. This theorem
+  concerns commits and gives no atomicity guarantee for racing stores.
+* `dispatch_lL_mM` composes the method with the decoded
+  `lotus_set_caller_arena` setter. The native check uses the resolved
+  thread-local operand. The Wasm check requires an aligned, in-bounds
+  slot in linear memory. The theorem models a caller performing the
+  setup. It does not establish that every caller executed it.
+* `c_N_lL_bytes` proves an invariant by induction over the model's
+  initial states and the decoded method transitions. `preserves` checks
+  every source write and independently proves its relation at each
+  method commit. Intermediate machine stores can be reordered or fused.
+  Construction, concurrent observers and interruption mid-update are
+  outside this theorem.
+* On Wasm a claimed receiver method can outlive all its callers.
+  A private linker root retains the actual arena setter in that case.
+  Its compiled object has a distinct runtime cache key.
+* For a supported `linearizable` claim, the linked theorem connects
+  the decoded one-field commit to the reference function and applies
+  the history theorem for arbitrary serialized commits. `HaleHistory.realizes`
+  executes those calls on the actual projected bytes, reading each prior
+  commit's heap. For every ready starting state the trace agrees with the
+  reference, respects real time and leaves disjoint bytes unchanged.
+  Exclusive access and the serial runtime contract remain assumptions.
+* A private value entry with a counted loop can lower to arithmetic
+  around a subregion. The recognized templates check the calls to
+  `lotus_arena_create_subregion` and `lotus_arena_destroy`, their
+  target identities and the transfer of the child handle. Native replay
+  includes the two-input signed count and increment shape, with the
+  result selected from a product and zero. `scope_F` composes evaluation
+  with a fresh child and its matching release. It restores the parent
+  region stack under successful, serial runtime contracts. Allocator
+  internals, out-of-memory behavior and scheduler behavior remain
+  assumptions. The contracts do not justify timing or isolation claims.
+
+### Linked session handlers
+
+For a checked `exactly_once` law with `session`, `hale-session-v1`
+resolves the private subscription wrapper. It checks the live receiver
+path through the duplicate guard, the eight-byte payload, literal route,
+keyed dispatch, return test, marker store and arena cleanup. Failure
+branches to the panic path before the marker store. The decoder resolves
+the reply string in read-only native mappings or the Wasm module's
+active data. Wasm checks the signature and rejects a trapping link stub.
+This profile accepts Wasm modules up to 64 KiB.
+
+The linked theorem relates a machine with pending work and separate
+worker acquisition, publication and marker-store steps to the source
+session. Threads may submit requests during the publication gap, but
+only the holder can finish the update. Induction over arbitrary finite
+interleavings gives the same visible history and at most one publication.
+The observation is a successful local publication for a single key.
+This relies on exclusive receiver access, a live receiver with a valid
+Boolean, stable routing and runtime data, successful arena operations and
+the local dispatch contract. It does not prove queue implementation,
+worker scheduling, eventual completion or survival across crashes.
+
+### Private arena reservations
+
+The session profile includes separate `arena_private_chunk` and
+`arena_growth` theorems. The manifest records them under
+`artifact.allocator` and `artifact.allocator.growth`. Both contribute
+roots to the package dependency audit without increasing the claim count.
+
+The decoder follows the unshared branch of `lotus_arena_alloc` to
+`lotus_arena_alloc_nolock` and checks the path through the capacity
+test and successful cursor store. A live chunk has a five-word header.
+The used count and capacity occupy the second and third words.
+A zero size reserves one byte. A zero alignment requests eight bytes.
+For any power-of-two alignment, the masked absolute address has less
+than one alignment unit of padding and satisfies the alignment. The
+reservation advances the cursor and fits the mapped payload. On a
+capacity miss control transfers to the growth path. Induction
+over an arbitrary sequence of successful bumps gives pairwise
+disjoint reservations. Writes to those byte ranges commute.
+
+On a miss or a null head, the decoder checks the fixed-size refusal,
+selection of the larger of the default capacity and size plus alignment,
+the byte budget branches, the linked call to `lotus_arena_new_chunk_for`,
+head and accounting stores, and the second alignment calculation. The
+provider must supply an empty mapped chunk with exactly the requested
+capacity, separate from every live span. Under that contract Lean shows
+why the first reservation fits without a second capacity test. It checks
+the new byte total and proves that appending the new reservations to a
+pairwise disjoint history preserves disjointness. Prior chunks can have
+higher or lower addresses.
+
+Both theorems assume exclusive private access, valid cursors and
+representable address, size and accounting arithmetic. They do not
+discharge these conditions at arbitrary call sites. The growth proof
+covers the decision to refuse a request. The subsequent diagnostic,
+the provider implementation, reclamation and OS failure handling
+remain outside the proof.
+
+### Shared arena reservations
+
+`artifact.allocator.serialization` identifies a separate
+`arena_serialized` proof. The native decoder checks the successful
+non-null path through the shared wrapper. It follows the linked mutex
+imports, the address of the mutex at byte offset 88 in the arena, the
+arguments to the same allocation core and the result across unlock.
+This assumes successful POSIX mutex operations and a correctly
+initialized arena. Wasm32 has no such mutex calls. The decoder checks
+a single unshared memory, argument narrowing and the successful branch
+through the same core. The host must use a single non-reentrant agent.
+
+The schedule admits acquisition, blocked attempts, a snapshot of the
+chain and byte policy, a provider response on first use or a miss, the
+commit and release. A worker may block while another holds a fresh
+chunk. Only the holder can commit it. The proof derives that the
+snapshot still matches the shared state at commit time.
+
+For any finite prefix of successful allocations, `arena_serialized`
+produces a serial history with the same workers, request sizes,
+alignments, pointers and final state. Its specification uses division
+to align absolute addresses and unbounded arithmetic for the budget.
+The decoded operations use masks and fixed-width arithmetic. Given valid
+requests and representable intermediate values, Lean proves agreement
+through any number of head changes. From an empty or consistent chain,
+the cursor stays within each mapped payload, the recorded total equals
+the sum of live capacities, and every nonzero limit holds. The provider
+must supply a fresh empty block with the requested capacity, disjoint
+from the full extent of every live chunk, headers included. All grants
+are aligned, remain live, and are pairwise disjoint. Writes to any
+preexisting allocation commute with writes to any new grant.
+
+This model covers an allocation epoch without reset or reclamation.
+Head installation and the first cursor store form one commit for other
+allocators under the same lock. The mutex implementation, scheduler
+fairness, provider internals, allocation failure and multiple Wasm
+agents remain outside the theorem.
+
+#### Interpreted reservation path
+
+On Linux x86-64, `artifact.allocator.reservation` names a proof of a
+different kind from the three above. `HaleMachine` interprets the
+linked `lotus_arena_alloc_nolock` one instruction at a time from its
+entry. Registers hold terms over the entry registers and the 64-bit
+words of entry memory. Each conditional jump becomes a branch on an
+unsigned or equality test of a recorded comparison. A path ends at a
+return, which must leave the frame balanced and the preserved registers
+unchanged, or at an exit where the interpreter stops making claims: a
+load after a store, any use of the stack pointer other than push and
+pop, a call, or an instruction outside the supported set.
+
+`arena_fast_path` states that for every entry memory and register
+state the interpreted entry does exactly this. A null arena returns
+null. A null head chunk, or a request that does not fit the head
+chunk, reaches the first exit with no store. Otherwise it returns the
+aligned pointer after one store, of the new cursor, to the head chunk's
+`used` field. Lean proves this from the linked bytes on every build.
+No instruction sequence is fixed in advance, so the proof does not
+depend on how a target CPU orders the instructions.
+
+`arena_reservation` connects that result to the model. For a head
+chunk that satisfies `HaleArena.Valid`, the returned pointer and stored
+cursor are those of `HaleArena.bump`, and a miss in `bump` is the exit
+with memory untouched. The theorems about `bump` therefore apply to
+what the linked reservation path computes.
+
+This covers the reservation on an existing head chunk only. Growth,
+the provider call, the lock wrapper, ARM64 and Wasm32 still rest on
+the recognized sequences. The interpreter's instruction semantics are
+admitted, memory is read as aligned-or-not 64-bit words of the entry
+state with no model of partial overlap, and the proof says nothing
+about what happens after the exit.
+
+Every linked proof records how it relates bytes to its model in an
+`evidence` field: `template` for a recognized instruction sequence and
+`instruction-semantics` for an interpreted one. `hale ingest-lean`
+totals both in `coverage.json`, and the coverage sweep reports them as
+`linked_proofs_by_evidence`. Only an explicit label counts. A record
+with no label, as in a package emitted before the field existed, or
+with a label this version does not know, is totalled as `unknown`.
+
+#### Shared membership reads
+
+On native targets, `artifact.allocator.serialization.reader` describes
+a model of the shared branch of `lotus_ptr_in_arena`. The reader
+acquires a published head once. It scans up to eight chunks and
+continues down the remaining links on a miss. A non-null address
+matches exactly when it lies in a half-open payload range in that
+snapshot. This includes unused capacity. A hit alone does not establish
+that the allocator granted the byte.
+
+At every schedule boundary, including while a worker holds the lock,
+`arena_serialized` checks the reader's view against every successful
+continuation from that state and phase. After any number of links,
+the remaining payload ranges form a suffix of the later chain. Every
+non-null byte of a resident grant is found. A hit stays a hit. If a
+later lookup finds an address missed by the snapshot, a newly added
+chunk contains both that address and a grant from the continuation.
+The address can lie outside that grant.
+
+This result assumes the acquire observes a published chain, immutable
+links and capacities, and no reclamation or reset. The first cursor
+store leaves the published payload ranges unchanged. The model does
+not verify the reader's linked instructions, C memory ordering, or the
+private chunk index. Wasm retains its single-agent contract.
+
+### Importing Lean proof dependencies
+
+`hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`
+projects a declaration graph into a Hale application. Module mode uses
+the current trusted Lake project's compiled environment. It follows type
+constants and body constants separately, requests opaque and theorem
+bodies, and includes inductive constructors and recursor rules. File
+mode trusts the supplied declaration rows. An unknown reference, an
+unsupported declaration kind or a missing expected body produces a
+`lean_hole`. A missing root or duplicate declaration fails import.
+
+Each declaration contributes a function. Distinct statement and proof
+helpers encode the two edge kinds. A depth argument bounds running the
+generated application. The static graph includes the full dependency
+closure. Five ordinary reachability claims exclude holes, `sorryAx`,
+unsafe declarations, native reduction primitives and extra axioms.
+The axiom policy permits `propext`, `Quot.sound` and `Classical.choice`.
+It classifies `sorryAx` separately. These claims concern the imported
+graph. The extraction, dependency classification and link from the
+compiled Lean environment to that graph are trusted.
+
+`coverage.json` records the input and application hashes, root, reachable
+symbols, edges by kind, flags, holes and mapping to Hale symbols.
+`closed_over_dump` measures known holes only. A supplied dump can omit
+an edge. `--fold-imports` unions all edges and flags of declarations
+grouped by the first module component outside the root's module.
+Every original reachable edge remains in the report. The projection
+may introduce extra paths. Use the original graph to inspect a witness.
+Checking the generated Hale claims establishes no mathematical proposition
+beyond the stated graph properties.
+
+`hale ingest-lean [--fold-imports] --package DIR [--artifact FILE] -o NEW_DIRECTORY`
+checks file digests, builds the trusted generated Lake project and takes
+the union of the declaration cones of its manifest theorem roots. These
+include model claims, checked derivations, execution results, target
+bindings, invocation, refinement and runtime theorems. Passing the linked
+file also checks its size and SHA-256. A package manifest is an inventory
+supplied by the caller. Use `verify --lean-check` against the application
+to check freshness. Only run package mode on trusted projects.
+
+The importer formats the group of theorem roots and generated entry
+point before recording the application digest. Running `hale fmt` on
+an imported package therefore preserves that digest.
+
+The package report counts unique claim ordinals. It lists unproved claims
+in `open_ordinals` and model theorems without target bindings in
+`model_only_ordinals`. It records the call sites exposed by the target
+profile separately. A missing enclosing theorem leaves that caller open.
+The `receivers` array records signed field offsets and the storage and
+exchange theorems imported for each receiver method.
+The folded graph keeps each root distinct. The dumper reads dependencies
+from shared kernel expressions directly and uses `body_present` when it
+omits a printed body size. The graph audit neither establishes source
+coverage beyond the manifest nor proves the whole executable correct.
 
 ## The transition system (F.69, LN4; F.41)
 
