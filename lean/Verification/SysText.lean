@@ -19,7 +19,10 @@ private def sysRun (im : Image) (roles : List (Nat × HaleText.Service)) :
       let args ← ([7,6].take role.arity).mapM s.get
       let (t,v) ← flow.call role args
       let next := s.clobber (4 :: Sys.preserved) v
-      return ← sysRun im roles fuel {next with pc := s.pc+5} t
+      -- CALL writes the return address at SP-8 and the callee owns
+      -- the rest of the stack below SP.
+      let world := next.world.forget (stack-65536) sp
+      return ← sysRun im roles fuel {next with pc := s.pc+5, world} t
     guard (w != 0x64)
     sysRun im roles fuel (← Sys.step im s w) flow
 

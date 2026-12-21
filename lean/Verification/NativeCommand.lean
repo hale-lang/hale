@@ -76,6 +76,8 @@ def CPU.call (s : CPU) (im : Image) (addr sp arg : Nat) (mac : Bool)
     (keep : List Nat) : Option CPU := do
   guard (sp % 16 == 0 && stack-65536 ≤ sp && sp ≤ stack)
   let role ← im.services.lookup addr
+  -- Arguments are read at or above SP. Nothing below it survives.
+  let s := {s with world := s.world.forget (stack-65536) sp}
   if role == .getenv then
     return s.clobber keep (some (saved 64))
   if role == .configure then

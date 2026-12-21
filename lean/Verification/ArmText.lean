@@ -19,7 +19,8 @@ private def armRun (im : Image) (roles : List (Nat × HaleText.Service)) :
       let args ← (List.range role.arity).mapM s.get
       let (t,v) ← flow.call role args
       let next := s.clobber Arm.across v
-      return ← armRun im roles fuel {next with pc := s.pc+4} t
+      let world := next.world.forget (stack-65536) sp
+      return ← armRun im roles fuel {next with pc := s.pc+4, world} t
     -- No indirect calls or runtime TLS descriptors in this entry.
     guard (w &&& 0xfffffc1f != 0xd63f0000)
     armRun im roles fuel (← Arm.step im s w) flow

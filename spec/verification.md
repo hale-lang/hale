@@ -2298,7 +2298,11 @@ Lean follows the executed path from entry through return within a
 4096-byte window and a 1024-instruction budget. It tracks register
 clobbers, memory accesses, condition codes, stack alignment at call
 sites, the platform variadic print convention and restoration of the
-caller's frame. On x86-64 a zeroing XORPS establishes 16 zero bytes
+caller's frame. Every call discards the stack bytes below the stack
+pointer at the call site. On x86-64 these include the return address
+that CALL stores, so a value left there by a push and pop cannot be
+read back afterwards. The private string entries follow the same rule.
+On x86-64 a zeroing XORPS establishes 16 zero bytes
 in the destination register. A wider vector store must establish that
 its upper lanes were also cleared. On Wasm32 the checker follows the exported wrapper,
 constructors and the command body for up to 2048 instructions. The host

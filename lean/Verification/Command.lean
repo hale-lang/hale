@@ -67,6 +67,12 @@ structure World where
 def World.write (s : World) (p n v : Nat) :=
   {s with memory := ⟨p,n,some v⟩ :: s.memory}
 
+/-- A callee may overwrite every byte below the stack pointer it
+    receives, and a native CALL stores its return address there.
+    Reads of that range need a newer known store. -/
+def World.forget (s : World) (lo hi : Nat) : World :=
+  if lo < hi then {s with memory := ⟨lo,hi-lo,none⟩ :: s.memory} else s
+
 def World.receiver (s : World) (width i : Nat) : Option Nat := do
   let c ← s.memory.find? (fun c => c.value == some (handle (i+1)) && c.width == width)
   guard (load c.address width s.memory == some (handle (i+1)))

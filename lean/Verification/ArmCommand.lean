@@ -101,7 +101,7 @@ def step (im : Image) (state : CPU) (w : Nat) : Option CPU := do
     guard (p ≥ relocated 0 && f == resolver (p-relocated 0) && sp%16 == 0)
     let addr ← if p == relocated im.waitSlot then some (thread-8)
       else if p == relocated im.domainSlot then some (thread-16) else none
-    return s.clobber across (some addr)
+    return {s.clobber across (some addr) with world := s.world.forget (stack-65536) sp}
   if w &&& 0xff000010 == 0x54000000 then
     return if ← condition s (w%16) then {s with pc := near} else s
   if w &&& 0x7e000000 == 0x34000000 then

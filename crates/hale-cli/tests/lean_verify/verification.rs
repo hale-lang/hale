@@ -1799,6 +1799,10 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         assert_eq!(sites[0]["enclosing_theorem"], "command_checked");
         if !check.is_empty() {
             check_examples(&dir, "string");
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            if !wasm {
+                check_examples(&dir, "sysv");
+            }
             // Even when the same bytes would be printed, a different
             // source literal must invalidate the optimized caller proof.
             let path = dir.join("main.hl");
