@@ -68,21 +68,125 @@ topology artifact, the digest of HaleCore (`core_version`), the
 `ANALYSIS_SEMANTICS_VERSION` the denotation was written for, and for
 each theorem the law row's ordinal, name, and source span.
 
+## Value and control proofs
+
+Try the [proof requirements](./claims.md#proof-requirements) from the
+repository root with Lean installed.
+
+```sh
+hale verify tests/lean/verification/values.hl --lean values.lean --lean-derive --check-lean values.lean
+```
+
+The example mixes seven term proofs and one effect claim. Look for
+`c_0` in `Proofs.lean`. Its statement compares `x + x` with `x * 2` over
+every 64-bit input. Lean receives both expressions before Hale normalizes
+them. The package also checks the unsigned range and the abstract control
+flow of the selected expressions. With `--lean-derive` the effect claim
+adds `c_7_full` over the complete model and `c_7_runs` over running frames.
+The latter includes the root itself and calls and deliveries in scope.
+
+`MANIFEST.json` lists the typed requirements in `obligations`, the
+emitted term ordinals in `term_proofs` and refusals in `not_emitted`.
+A theorem about the projected return value leaves timing and machine
+behavior open. The execution theorem applies to the stated model.
+
+For a boundary case, try `tests/lean/regressions/read-site.hl` with
+`--lean`. Both functions read `K`. The read inside the block refers
+to the local and qualifies for `deadlock_free`. After the block, the
+same name evaluates a global initializer that can sleep. The second
+claim remains open.
+
+## Checking state changes in an application
+
+The scoreboard example keeps a high score and adds points for three
+rounds. Its claims cover the initial high score, monotonic updates,
+the loop result and the maximum function. No proof file is needed.
+
+```sh
+hale verify tests/lean/verification/scoreboard.hl --lean scores.lean --lean-derive --check-lean scores.lean
+```
+
+Open `MANIFEST.json`. The `record` method writes the high score and then
+copies it into another field. The invariant ranges over all sequences
+of completed calls from the modeled initial states. Check `not_emitted`
+for claims without a theorem.
+
+These theorems are about the application model the compiler projects
+from the source. They say nothing about a particular executable.
+
+## Inferring supporting invariants
+
+In `tests/lean/verification/delivery.hl`, the programmer writes just one
+state invariant. This smaller program uses the same three updates.
+
+```hale
+locus Pipeline {
+    params { delivered: Int = 0; staged: Int = 0; accepted: Int = 0; }
+    fn admit(value: Int) {
+        if value >= 0 { self.accepted = value; }
+        else { self.accepted = 0; }
+    }
+    fn stage() { self.staged = self.accepted; }
+    fn commit() { self.delivered = self.staged; }
+}
+
+group pipelines = { Pipeline };
+main locus Delivery {
+    claims {
+        safe: require invariant(all pipelines, delivered >= 0);
+    }
+}
+fn main() {
+    Delivery { };
+    let pipe = Pipeline { };
+    pipe.admit(7);
+    pipe.stage();
+    pipe.commit();
+    println(pipe.delivered);
+}
+```
+
+The commit method copies `staged` to `delivered`. The requested property
+alone would allow a negative value in `staged`. Hale follows the updates
+back to `accepted`, where the admission method clamps negative values to
+zero. The compiler starts with twelve facts true at initialization. Five
+rounds remove nine of them. A final round changes nothing. Lean checks
+the three remaining lower bounds together and extracts the requested
+one. See `saturation.states` and `saturation.strengthened` in the manifest.
+
+The same example checks an input-sized loop, a branch that writes a
+local, a serialized counter, two arithmetic laws, syscall isolation and
+termination. `tests/lean/verification/recurrence.hl` exercises the same
+inductive sum with a nonzero starting value and a tail call. These work
+with ordinary Hale functions and compiler-generated proofs.
+
+## Checking restart behavior
+
+Use `tests/lean/verification/session.hl` for the keyed worker. Its
+session theorem also proves that recovery safety in this model requires
+both a marker that survives restarts and atomic publication with that
+marker. Keeping the marker in a private Boolean fails the first condition.
+
+Remove `, session` and run `hale verify main.hl --lean pkg` on the
+edited copy. Expect a failing exit status. The manifest records the
+violation. `cd pkg && lake build` checks `counterexample_0`, which
+shows the two replies. It cannot certify the failed claim.
+
 ## Who is trusted
 
-The design is the de Bruijn one: the compiler is **not** trusted. It
-emits the model, the claims and the certificates; HaleCore's `check`
+The compiler supplies the model, the selected members and the projection
+from checked bodies. Lean checks the proofs about those inputs. For
+graph claims, HaleCore's `check`
 decides whether a certificate establishes a claim, and `check_sound` —
 proved once, in `lean/HaleCore`, and rebuilt by CI — says a certificate
 it accepts implies the claim's denotation. A generated `Proofs.lean`
 proves `check c m k = true` by `decide`, so the kernel evaluates the
 checker on the stated rows and nothing else.
 
-Lean never computes a verdict the compiler did not. A theorem exists
-only for a row the judgment certified, and a certificate Lean refuses
-is reported as what it is: **a soundness bug in the compiler**, at the
-claim's line, failing the build. It is never an override, and never a
-reason to edit the package.
+Only a certified source claim can receive a theorem. Refusal of its
+graph certificate signals a compiler soundness problem. A rejected
+artifact binding can also mean the supplied bytes fall outside the
+supported profile. Both refusals fail the gate.
 
 ## The pilot
 
@@ -177,13 +281,23 @@ proved from a certificate that states each function's summary (which of
 its inputs its return depends on, re-checked by a closed set for every
 input it leaves out) and the values the sources reach, upward through a
 return to every caller and downward into a callee and back out through
-the caller's summary alone. A certified row the projection cannot yet
-state — a built-in `@budget` dimension, a group selecting a stdlib
-module (but as a `forbid flows` law's sinks, stated by the module's
-path), a flow law of an imported main's world, a key filter that is not an integer, an `effects(…)`
-destination whose walk enters a stdlib body or a locus build — is
-listed in `MANIFEST.json` under `not_emitted` with its reason, and is
-never a theorem the kernel did not check. From LN4, the temporal
+the caller's summary alone.
+
+Try `tests/lean/verification/logging.hl` on a native target with
+`--lean` and `--lean-derive`.
+A recorder writes through the standard logger. The claims ask whether
+the program can bypass that logger, whether the recorder can reach
+HTTP and whether it can use secrets. Open `Model.lean` and follow
+the `expanded_` edges into the library and back to the channel.
+Each call site has its own interior vertices. Lean checks the
+reachability claim over those edges. The execution model still
+contracts library bodies, so `runs_skipped` explains why the expanded
+proof has no corresponding execution theorem.
+
+A certified row outside the projection appears in `MANIFEST.json`
+under `not_emitted` with its reason. Examples include a built-in
+`@budget` dimension, a flow law of an imported main's world and a
+non-integer key filter. From LN4, the temporal
 claims — `require always(P)`, `require before(e₁, e₂)`, `forbid
 concurrent(e₁, e₂)` — are theorems over the transition system below, each
 proved from its inductive invariant: Lean checks that the invariant holds

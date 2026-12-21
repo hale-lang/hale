@@ -826,6 +826,14 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
         // The package is checked AS THIS PROGRAM'S: its identities must be
         // the program's now, or its proofs are about something else.
         if let Some(dir) = &check_lean_dir {
+            // Graph identities omit bodies and external bytes. For these
+            // packages also compare every file with a fresh emission.
+            if super::lean::needs_replay(&em, Path::new(dir)) {
+                if let Err(problems) = super::lean::check_emission(&em, Path::new(dir)) {
+                    eprintln!("--check-lean: stale proof inputs. Repeat the original Lean flags and regenerate the package. {}", problems.join(", "));
+                    return 1;
+                }
+            }
             let code = super::lean::check_lean(Path::new(dir), &em.identities, target);
             if code != 0 {
                 return code;

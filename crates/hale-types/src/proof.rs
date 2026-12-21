@@ -1,0 +1,820 @@
+//! Proof obligations over the checked application. The source producer
+//! projects bodies once. Selection and proof consumers use model rows only.
+mod algebra;
+mod decide;
+mod execute;
+pub mod formula;
+mod history;
+mod progress;
+mod saturate;
+mod state;
+use crate::{
+    judgment::{domain_is_judgable, span_of, Judged},
+    verdict::Verdict,
+};
+use hale_model::{
+    proof::{Affine, Body, Compare, Condition, Facts, Goal, Predicate, Term},
+    ApplicationModel, ClaimIr, ClaimIrTable, EntityRef, FunctionKind, GroupId,
+};
+use hale_syntax::{
+    ast::{
+        ClaimDecl, ClaimForm, ClaimSet, Expr, FnDecl, LocusMember, PrimType, Program, Stmt,
+        TopDecl, TypeExpr,
+    },
+    Diag,
+};
+
+pub(crate) fn derive(
+    programs: &[&Program],
+    publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
+    typed: &crate::typed_bodies::TypedBodies,
+) -> Facts {
+    // Keep the projection lazy for programs with no term or entry claims.
+    // A syscall exclusion can be the only law attached to an entry.
+    let needed = |rows: &[ClaimDecl]| {
+        rows.iter().any(|c| match &c.form {
+            ClaimForm::Proof { .. } => true,
+            ClaimForm::ForbidReaches {
+                dst: ClaimSet::Effects { name, .. },
+                ..
+            } => name == "syscall",
+            _ => false,
+        })
+    };
+    let terms = programs
+        .iter()
+        .flat_map(|p| &p.items)
+        .any(|item| match item {
+            TopDecl::Constitution(c) => needed(&c.entries),
+            TopDecl::Claims(c) => needed(&c.entries),
+            TopDecl::Locus(l) => l
+                .members
+                .iter()
+                .any(|m| matches!(m, LocusMember::Claims(c) if needed(&c.entries))),
+            _ => false,
+        });
+    let mut facts = Facts::default();
+    let mut evaluator = execute::Evaluator::new(
+        programs
+            .iter()
+            .flat_map(|p| &p.items)
+            .filter_map(|i| match i {
+                TopDecl::Fn(f) if terms => {
+                    Some((f.name.name.as_str(), f))
+                }
+                _ => None,
+            })
+            .collect(),
+    );
+    let sites = if terms {
+        let s = state::Sites::collect(programs);
+        for (id, span) in publication_spans {
+            if let Some(fields) = s.sent_fields(*span) {
+                facts.published.insert(*id, fields);
+            }
+        }
+        s
+    } else {
+        state::Sites::default()
+    };
+    for item in programs.iter().flat_map(|p| &p.items) {
+        match item {
+            TopDecl::Fn(f) if terms || f.export => {
+                if terms {
+                    if let Ok(condition) = evaluator.predicate(f) {
+                        facts
+                            .predicates
+                            .insert(f.name.name.clone(), (f.params.len(), condition));
+                    }
+                }
+                let inputs: Vec<_> = f.params.iter().map(|p| p.name.name.clone()).collect();
+                let term = evaluator.function(f);
+                let straight_line = term.is_ok() && straight_line(f);
+                let scratch = evaluator.scratch;
+                let ranked_value = if terms && term.is_err() && !scratch {
+                    evaluator.ranked_value(f)
+                } else {
+                    None
+                };
+                facts.functions.insert(
+                    f.name.name.clone(),
+                    Body {
+                        ranking: if terms && term.is_err() {
+                            progress::ranking(f)
+                        } else {
+                            None
+                        },
+                        dependencies: if terms {
+                            progress::dependencies(f, typed, &evaluator.functions)
+                        } else {
+                            None
+                        },
+                        inputs,
+                        export: f.export,
+                        straight_line,
+                        scratch,
+                        ranked_value,
+                        term,
+                    },
+                );
+            }
+            TopDecl::Locus(l) if terms => {
+                if let Some((name, rule)) = history::ledger(l, &sites) {
+                    facts.ledgers.insert(name, rule);
+                }
+                facts
+                    .states
+                    .insert(l.name.name.clone(), sites.project(l, &mut evaluator));
+                for member in &l.members {
+                    let LocusMember::Params(block) = member else {
+                        continue;
+                    };
+                    for p in &block.params {
+                        let Some(TypeExpr::Primitive(ty, _)) = &p.ty else {
+                            continue;
+                        };
+                        let width = match ty {
+                            PrimType::U8 => 8,
+                            PrimType::U16 => 16,
+                            PrimType::U32 => 32,
+                            PrimType::U64 => 64,
+                            _ => continue,
+                        };
+                        facts
+                            .unsigned
+                            .insert((l.name.name.clone(), p.name.name.clone()), width);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    facts
+}
+
+fn signature(f: &FnDecl) -> Result<(), &'static str> {
+    let int = |t: &TypeExpr| matches!(t, TypeExpr::Primitive(PrimType::Int, _));
+    if f.ffi.is_some()
+        || f.fallible.is_some()
+        || !f.generics.is_empty()
+        || !f.ret.as_ref().is_some_and(int)
+        || f.params.iter().any(|p| !int(&p.ty) || p.default.is_some())
+    {
+        return Err("needs a concrete, non-fallible Int signature without default arguments");
+    }
+    Ok(())
+}
+
+// The value evaluator may inline calls or discard unused bindings.
+// Only charge its tree as source work when it represents the entire
+// execution. A source branch must not disappear from a timing proof.
+fn straight_line(f: &FnDecl) -> bool {
+    fn expression(x: &Expr) -> bool {
+        match x {
+            Expr::Literal(..) | Expr::Ident(_) => true,
+            Expr::Unary { operand, .. } => expression(operand),
+            Expr::Binary { left, right, .. } => expression(left) && expression(right),
+            _ => false,
+        }
+    }
+    match (&f.body.stmts[..], &f.body.tail) {
+        ([Stmt::Return(Some(x), _)], None) => expression(x),
+        ([], Some(x)) => expression(x),
+        _ => false,
+    }
+}
+
+fn scale(mut a: Affine, k: i64) -> Affine {
+    a.constant = a.constant.wrapping_mul(k);
+    for c in &mut a.coefficients {
+        *c = c.wrapping_mul(k);
+    }
+    a
+}
+
+fn affine(term: &Term, n: usize) -> Result<Affine, Refusal> {
+    let literal = |constant| Affine {
+        constant,
+        coefficients: vec![0; n],
+    };
+    match term {
+        Term::If(..) | Term::Repeat(..) => Err(Missing("needs branch analysis".into())),
+        Term::Lit(k) => Ok(literal(*k)),
+        Term::Arg(i) => {
+            let mut a = literal(0);
+            a.coefficients[*i] = 1;
+            Ok(a)
+        }
+        Term::Neg(x) => Ok(scale(affine(x, n)?, -1)),
+        Term::Add(x, y) | Term::Sub(x, y) => {
+            let mut a = affine(x, n)?;
+            let b = scale(
+                affine(y, n)?,
+                if matches!(term, Term::Sub(..)) { -1 } else { 1 },
+            );
+            a.constant = a.constant.wrapping_add(b.constant);
+            for (x, y) in a.coefficients.iter_mut().zip(b.coefficients) {
+                *x = x.wrapping_add(y);
+            }
+            Ok(a)
+        }
+        Term::Mul(x, y) => {
+            let (a, b) = (affine(x, n)?, affine(y, n)?);
+            if a.coefficients.iter().all(|c| *c == 0) {
+                Ok(scale(b, a.constant))
+            } else if b.coefficients.iter().all(|c| *c == 0) {
+                Ok(scale(a, b.constant))
+            } else {
+                Err(Missing("needs a proof for non-affine arithmetic".into()))
+            }
+        }
+    }
+}
+
+/// Different proof engines use the same request and result boundary.
+/// A machine profile belongs to the checker, never to the source law.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    Value,
+    State,
+    History,
+    Product,
+    Progress,
+    Timing,
+}
+
+impl Engine {
+    pub fn for_predicate(p: &Predicate) -> Self {
+        use Predicate::*;
+        match p {
+            Ensures(..) | Contract(_) | IllFormed(_) => Self::Value,
+            State(_) | Preserves(_) => Self::State,
+            Invariant(..) => Self::State,
+            ExactlyOnce(_) | SessionOnce(_) | Linearizable(_) => Self::History,
+            Equivalent | Noninterference(_) => Self::Product,
+            Terminates | DeadlockFree => Self::Progress,
+            Budget { .. } | StepBound(_) | Deadline(_) | ConstantTime(_) => Self::Timing,
+            Theorem(_) => Self::Value,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Value => "value",
+            Self::State => "state",
+            Self::History => "history",
+            Self::Product => "product",
+            Self::Progress => "progress",
+            Self::Timing => "timing",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Refusal {
+    Invalid(String),
+    Violated(String),
+    Restart { key: i64, reason: String },
+    Missing(String),
+}
+use Refusal::*;
+type Answer = Result<(), Refusal>;
+
+/// Every group member must be covered. A locus cannot silently disappear
+/// through an expansion that enumerates only summarized functions.
+fn members(m: &ApplicationModel, group: GroupId) -> Result<Vec<EntityRef>, Refusal> {
+    if m.relations.group_selectors.iter().any(|r| {
+        r.group == group && matches!(r.selector, hale_model::SelectorForm::StdModule { .. })
+    }) {
+        return Err(Missing("needs stdlib body summaries".into()));
+    }
+    let xs: Vec<_> = m
+        .relations
+        .group_members
+        .iter()
+        .filter(|r| r.group == group)
+        .map(|r| r.member)
+        .collect();
+    if xs.is_empty() {
+        return Err(Invalid("requires a nonempty domain".into()));
+    }
+    Ok(xs)
+}
+
+fn free(m: &ApplicationModel, id: EntityRef) -> Result<(&str, &Body), Refusal> {
+    let EntityRef::Function(f) = id else {
+        return Err(Missing(
+            "needs a proof over locus methods and lifecycle hooks".into(),
+        ));
+    };
+    let f = &m.entities.functions[f.index()];
+    if f.kind != FunctionKind::Free {
+        return Err(Missing("requires free functions".into()));
+    }
+    let b = m
+        .analyses
+        .proof_bodies
+        .functions
+        .get(&f.name)
+        .ok_or_else(|| Missing(format!("no checked body for `{}`", f.display)))?;
+    Ok((&f.display, b))
+}
+
+fn value<'a>(name: &str, b: &'a Body) -> Result<&'a Term, Refusal> {
+    b.term
+        .as_ref()
+        .map_err(|why| Missing(format!("`{name}` {why}")))
+}
+
+fn argument(name: &str, b: &Body, arg: &str) -> Result<usize, Refusal> {
+    b.inputs
+        .iter()
+        .position(|n| n == arg)
+        .ok_or_else(|| Invalid(format!("`{name}` has no parameter `{arg}`")))
+}
+
+/// A differing constant separates the functions at zero. Otherwise the
+/// first differing coefficient separates them at the corresponding unit vector.
+fn equal(name: &str, a: &Affine, b: &Affine) -> Answer {
+    if a == b {
+        return Ok(());
+    }
+    if a.coefficients.len() != b.coefficients.len() {
+        return Err(Invalid("different parameter counts".into()));
+    }
+    let mut args = vec![0i64; a.coefficients.len()];
+    let (mut x, mut y) = (a.constant, b.constant);
+    if x == y {
+        let i = a
+            .coefficients
+            .iter()
+            .zip(&b.coefficients)
+            .position(|(x, y)| x != y)
+            .unwrap();
+        args[i] = 1;
+        x = x.wrapping_add(a.coefficients[i]);
+        y = y.wrapping_add(b.coefficients[i]);
+    }
+    Err(Violated(format!(
+        "`{name}` on {args:?} returns {x}, expected {y}"
+    )))
+}
+
+/// Evidence for one member. Lean replays the original operands, never
+/// the normalized result used to decide the verdict here.
+#[derive(Debug)]
+pub enum Evidence<'a> {
+    Linear {
+        update: &'a Term,
+        spec: &'a Term,
+    },
+    Universal {
+        inputs: usize,
+        goal: Condition<usize>,
+    },
+    Equal {
+        inputs: usize,
+        actual: &'a Term,
+        expected: Term,
+    },
+    Independent {
+        inputs: usize,
+        term: &'a Term,
+        slot: usize,
+    },
+    Range {
+        width: u8,
+        minimum: i64,
+    },
+    ConstantTrace {
+        term: &'a Term,
+    },
+    Steps {
+        term: &'a Term,
+        limit: i64,
+    },
+    Cost {
+        term: &'a Term,
+        ns: i64,
+        step: i64,
+        delay: i64,
+    },
+    Inductive {
+        state: &'a hale_model::proof::StateMachine,
+        inputs: usize,
+        property: Condition<usize>,
+        strengthened: bool,
+    },
+    Session {
+        key: i64,
+        rule: &'a hale_model::proof::Ledger,
+        reply: i64,
+    },
+    Ranked(&'a hale_model::proof::Ranking),
+    NoWaitGraph {
+        graph: Vec<Vec<usize>>,
+    },
+    StraightLine {
+        term: &'a Term,
+        no_wait: bool,
+    },
+}
+
+pub fn evaluate<'a>(
+    table: &ClaimIrTable,
+    m: &'a ApplicationModel,
+    q: &Goal,
+) -> Result<Vec<Evidence<'a>>, Refusal> {
+    let mut evidence = Vec::new();
+    use Predicate::*;
+    if q.predicate.arity() != (q.groups.len(), q.topics.len()) {
+        return Err(Invalid("wrong proof arity".into()));
+    }
+    let groups = q
+        .groups
+        .iter()
+        .map(|g| {
+            let id = g
+                .group
+                .filter(|_| domain_is_judgable(table, g))
+                .ok_or_else(|| Invalid(format!("unknown or invalid group `{}`", g.name.display)))?;
+            members(m, id)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if let ExactlyOnce(key) | SessionOnce(key) = &q.predicate {
+        let mut ty = None;
+        for t in &q.topics {
+            let id = t
+                .topic
+                .ok_or_else(|| Invalid(format!("unknown topic `{}`", t.name.display)))?;
+            let k = m.entities.topics[id.index()]
+                .key
+                .as_ref()
+                .filter(|k| &k.field == key)
+                .ok_or_else(|| {
+                    Invalid(format!("topic `{}` must be keyed_by {key}", t.name.display))
+                })?;
+            if k.ty == "?" {
+                return Err(Missing("unresolved key type".into()));
+            }
+            if ty.replace(&k.ty).is_some_and(|x| x != &k.ty) {
+                return Err(Invalid("correlation keys have different types".into()));
+            }
+        }
+        if matches!(q.predicate, SessionOnce(_)) {
+            if ty.map(String::as_str) != Some("Int") {
+                return Err(Missing("session needs an Int correlation key".into()));
+            }
+            return history::session(m, q, key);
+        }
+        // For a recognized private Boolean ledger we can exhibit a
+        // restart that loses the marker. Never infer this for an
+        // unrecognized store or deployment.
+        if ty.map(String::as_str) == Some("Int") {
+            match history::session(m, q, key) {
+                Ok(rows) => {
+                    if let [Evidence::Session { key: k, .. }] = rows.as_slice() {
+                        return Err(Restart {
+                            key: *k,
+                            reason: format!("recovery counterexample for {key}={k}: deliver, lose acknowledgement, restart with the private flag cleared, retry. Two replies are published"),
+                        });
+                    }
+                }
+                Err(e @ (Violated(_) | Invalid(_))) => return Err(e),
+                Err(_) => {}
+            }
+        }
+        return Err(Missing(format!("per-{key} histories need request identity, retry, acknowledgement and recovery evidence")));
+    }
+    let xs = &groups[0];
+    match &q.predicate {
+        ExactlyOnce(_) | SessionOnce(_) => unreachable!("handled before group selection"),
+        IllFormed(why) => return Err(Invalid(why.clone())),
+        State(spec) | Preserves(spec) => {
+            for x in xs {
+                evidence.extend(state::obligations(
+                    m,
+                    *x,
+                    spec,
+                    matches!(&q.predicate, Preserves(_)),
+                )?);
+            }
+        }
+        Equivalent => {
+            let ([a], [b]) = (&xs[..], &groups[1][..]) else {
+                return Err(Invalid("equivalent requires two singleton groups".into()));
+            };
+            let (an, ab) = free(m, *a)?;
+            let (bn, bb) = free(m, *b)?;
+            let (actual, expected) = (value(an, ab)?, value(bn, bb)?);
+            let inputs = ab.inputs.len();
+            if inputs != bb.inputs.len() {
+                return Err(Invalid("different parameter counts".into()));
+            }
+            evidence.push(equivalence(an, inputs, actual, expected.clone())?);
+        }
+        Invariant(field, k) => {
+            for x in xs {
+                match invariant(m, *x, field, *k) {
+                    Ok(ev) => evidence.push(ev),
+                    Err(Missing(_)) => {
+                        use hale_model::proof::{Formula, Reference, Word};
+                        let spec = Formula {
+                            binders: vec![],
+                            body: Condition::Compare(
+                                Compare::Ge,
+                                Word::Arg(Reference::Current(field.clone())),
+                                Word::Lit(*k),
+                            ),
+                        };
+                        evidence.extend(state::obligations(m, *x, &spec, false)?);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Linearizable(spec) => {
+            let reference =
+                m.analyses.proof_bodies.functions.get(spec).ok_or_else(|| {
+                    Missing(format!("no sequential body `{spec}` for linearization"))
+                })?;
+            if reference.inputs.len() != 2 {
+                return Err(Invalid(
+                    "sequential specification expects state and argument".into(),
+                ));
+            }
+            let expected = value(spec, reference)?;
+            for member in xs {
+                let (name, machine) = state::machine(m, *member)?;
+                let [write] = machine.writes.as_slice() else {
+                    return Err(Missing(format!(
+                        "`{name}` needs a unique linearization point"
+                    )));
+                };
+                if machine.updates.len() != 1 || machine.fields.len() != 1 || write.parameters != 1
+                {
+                    return Err(Missing("linearization needs one serialized single-field unit update with one argument".into()));
+                }
+                let actual = &write.after[0];
+                equivalence(name, 2, actual, expected.clone())?;
+                evidence.push(Evidence::Linear {
+                    update: actual,
+                    spec: expected,
+                });
+            }
+        }
+        Deadline(n) => {
+            return Err(Missing(format!(
+                "the {n} ns deadline needs a target cost model and scheduling bounds"
+            )))
+        }
+        Theorem(lemma) => {
+            let (arity, condition) =
+                m.analyses
+                    .proof_bodies
+                    .predicates
+                    .get(lemma)
+                    .ok_or_else(|| {
+                        Missing(format!(
+                            "`{lemma}` needs a checked Hale Bool body over Int inputs and result"
+                        ))
+                    })?;
+            for member in xs {
+                let (name, b) = free(m, *member)?;
+                let n = b.inputs.len();
+                if *arity != n + 1 {
+                    return Err(Invalid(format!(
+                        "`{lemma}` expects the inputs of `{name}` followed by its result"
+                    )));
+                }
+                let actual = value(name, b)?;
+                let mut fuel = 16384usize;
+                let goal = condition.bind(&mut |i| {
+                    if *i == n {
+                        fuel = fuel
+                            .checked_sub(actual.nodes())
+                            .ok_or_else(|| Missing("expanded predicate too large".into()))?;
+                        Ok(actual.clone())
+                    } else {
+                        Ok(Term::Arg(*i))
+                    }
+                })?;
+                evidence.push(decide::check(name, n, goal)?);
+            }
+        }
+        ConstantTime(arg) => {
+            for x in xs {
+                let (name, b) = free(m, *x)?;
+                argument(name, b, arg)?;
+                if !b.straight_line {
+                    return Err(Missing(format!(
+                        "needs a leakage model for `{name}` outside straight-line integer expressions"
+                    )));
+                }
+                evidence.push(Evidence::ConstantTrace {
+                    term: value(name, b)?,
+                });
+            }
+        }
+        StepBound(limit) => {
+            for x in xs {
+                let (name, b) = free(m, *x)?;
+                if !b.straight_line {
+                    return Err(Missing(format!(
+                        "no step model for `{name}` outside straight-line integer expressions"
+                    )));
+                }
+                let term = value(name, b)?;
+                let count = term.nodes();
+                if count as u128 > *limit as u128 {
+                    return Err(Violated(format!(
+                        "`{name}` needs {count} source steps, exceeding the bound of {limit}"
+                    )));
+                }
+                evidence.push(Evidence::Steps {
+                    term,
+                    limit: *limit,
+                });
+            }
+        }
+        Budget { ns, step, delay } => {
+            for x in xs {
+                let (name, b) = free(m, *x)?;
+                if !b.straight_line {
+                    return Err(Missing(format!(
+                        "no cost model for `{name}` outside straight-line integer expressions"
+                    )));
+                }
+                let term = value(name, b)?;
+                let cost = *step as u128 * term.nodes() as u128 + *delay as u128;
+                if cost > *ns as u128 {
+                    return Err(Missing(format!(
+                        "`{name}` needs {cost} ns under the selected model, exceeding {ns} ns"
+                    )));
+                }
+                evidence.push(Evidence::Cost {
+                    term,
+                    ns: *ns,
+                    step: *step,
+                    delay: *delay,
+                });
+            }
+        }
+        Contract(_) | Ensures(..) | Noninterference(_) | Terminates | DeadlockFree => {
+            for x in xs {
+                let (name, b) = free(m, *x)?;
+                if b.term.is_err() && matches!(q.predicate, DeadlockFree) {
+                    let EntityRef::Function(id) = x else {
+                        unreachable!()
+                    };
+                    evidence.push(progress::closure(
+                        &m.analyses.proof_bodies,
+                        &m.entities.functions[id.index()].name,
+                    )?);
+                } else {
+                    evidence.push(function(&q.predicate, name, b)?);
+                }
+            }
+        }
+    }
+    Ok(evidence)
+}
+
+fn invariant<'a>(
+    m: &'a ApplicationModel,
+    member: EntityRef,
+    field: &str,
+    minimum: i64,
+) -> Result<Evidence<'a>, Refusal> {
+    let EntityRef::LocusDecl(id) = member else {
+        return Err(Invalid("a state invariant requires loci".into()));
+    };
+    let l = &m.entities.loci[id.index()];
+    if !l.params.iter().any(|f| f.name == field) {
+        return Err(Invalid(format!("`{}` has no field `{field}`", l.display)));
+    }
+    let width = m
+        .analyses
+        .proof_bodies
+        .unsigned
+        .get(&(l.name.clone(), field.to_owned()))
+        .filter(|_| minimum <= 0)
+        .ok_or_else(|| {
+            Missing(format!(
+                "needs an initial-state proof and induction over writes to `{}.{field}`",
+                l.display
+            ))
+        })?;
+    Ok(Evidence::Range {
+        width: *width,
+        minimum,
+    })
+}
+
+fn equivalence<'a>(
+    name: &str,
+    inputs: usize,
+    actual: &'a Term,
+    expected: Term,
+) -> Result<Evidence<'a>, Refusal> {
+    match (affine(actual, inputs), affine(&expected, inputs)) {
+        (Ok(a), Ok(b)) => {
+            equal(name, &a, &b)?;
+            Ok(Evidence::Equal {
+                inputs,
+                actual,
+                expected,
+            })
+        }
+        _ => decide::check(
+            name,
+            inputs,
+            Condition::Compare(Compare::Eq, actual.clone(), expected),
+        ),
+    }
+}
+
+fn function<'a>(property: &Predicate, name: &str, b: &'a Body) -> Result<Evidence<'a>, Refusal> {
+    use Predicate::*;
+    let inputs = b.inputs.len();
+    match property {
+        Contract(spec) => decide::contract(name, b, spec),
+        Ensures(arg, k) => {
+            let i = argument(name, b, arg)?;
+            let actual = value(name, b)?;
+            let expected = Term::Mul(Box::new(Term::Arg(i)), Box::new(Term::Lit(*k)));
+            equivalence(name, inputs, actual, expected)
+        }
+        Noninterference(arg) => {
+            let slot = argument(name, b, arg)?;
+            let term = value(name, b)?;
+            let Ok(a) = affine(term, inputs) else {
+                let paired = term.bind(&mut |i| {
+                    Ok::<_, Refusal>(Term::Arg(if *i == slot { inputs } else { *i }))
+                })?;
+                return decide::check(
+                    name,
+                    inputs + 1,
+                    Condition::Compare(Compare::Eq, term.clone(), paired),
+                );
+            };
+            if a.coefficients[slot] != 0 {
+                return Err(Violated(format!(
+                    "`{name}` changes its return from {} to {} when only `{arg}` changes from 0 to 1 at zero",
+                    a.constant, a.constant.wrapping_add(a.coefficients[slot])
+                )));
+            }
+            Ok(Evidence::Independent { inputs, term, slot })
+        }
+        Terminates | DeadlockFree => {
+            if let (Terminates, Some(ranking)) = (property, b.ranking.as_ref()) {
+                return Ok(Evidence::Ranked(ranking));
+            }
+            let no_wait = matches!(property, DeadlockFree);
+            let term = b.term.as_ref().map_err(|why| {
+                if no_wait {
+                    Missing(format!(
+                        "needs a wait graph and blocking semantics for `{name}`"
+                    ))
+                } else {
+                    Missing(format!("`{name}` {why} or a decreasing ranking"))
+                }
+            })?;
+            Ok(Evidence::StraightLine { term, no_wait })
+        }
+        _ => unreachable!("only function predicates are dispatched here"),
+    }
+}
+
+pub fn judge(table: &ClaimIrTable, m: &ApplicationModel, bases: &[u32]) -> Vec<Judged> {
+    table
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let ClaimIr::Proof(q) = &row.law else {
+                return None;
+            };
+            let (verdict, diags) = match evaluate(table, m, q) {
+                Ok(_) => (Verdict::Holds, vec![]),
+                Err(e) => {
+                    let (v, why) = match e {
+                        Invalid(s) => (Verdict::Invalid, s),
+                        Violated(s) | Restart { reason: s, .. } => (Verdict::Violated, s),
+                        Missing(s) => (Verdict::Uncertified, s),
+                    };
+                    let engine = Engine::for_predicate(&q.predicate).name();
+                    let d = Diag::ty(
+                        span_of(&table.provenance, bases, row.provenance),
+                        format!("claim `{}` {} ({engine}): {why}", row.name, v.as_str()),
+                    );
+                    (v, vec![d])
+                }
+            };
+            Some(Judged {
+                ordinal: row.ordinal,
+                verdict,
+                diags,
+                foreign: Vec::new(),
+            })
+        })
+        .collect()
+}

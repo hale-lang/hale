@@ -247,6 +247,9 @@ pub struct DispatchGate {
 /// the legacy artifact schema is versioned past.
 #[derive(Clone, Debug, Default)]
 pub struct Analyses {
+    /// Closed value fragment by canonical free function name. An absent
+    /// body or unsupported expression never proves a property.
+    pub proof_bodies: crate::proof::Facts,
     /// The program's dispatch plan (GH #476 Change 8), as the model
     /// holds it (F.40 phase 4, S9): the one plan lowering lowers,
     /// derived once per snapshot from the bus graph's gates and the

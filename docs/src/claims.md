@@ -85,6 +85,115 @@ For the development workflow of writing architectural claims before implementati
 
 ---
 
+## Proof requirements
+
+These experimental sentences use the same named groups and claim blocks
+as reachability and effect claims. Try `tests/lean/verification/values.hl`
+for a complete program that combines six of the checks.
+
+```text
+claims {
+    doubled: require ensures(all prices, result == x * 2);
+    same: require equivalent(prices, oracle);
+    hidden: require noninterference(all views, secret);
+    total: require terminates(all calculations);
+    no_wait: require deadlock_free(all calculations);
+    nonnegative: require invariant(all accounts, balance >= 0);
+}
+```
+
+See `tests/lean/verification/contracts.hl` for branches, local bindings
+and calls between pure functions. The checker uses signed comparisons
+and wrapping 64-bit arithmetic. These contracts describe a cancellation
+and a maximum.
+
+```text
+cancel_law: require ensures(all reversible, result == old(y));
+universal: require ensures(all reversible, forall(k, implies(y == k, result == k)));
+bounds: require ensures(all maximum, result >= x && result >= y);
+exact: require ensures(all maximum, result == choose(x >= y, x, y));
+```
+
+An input is implicitly universally quantified. `old(y)` refers to its
+entry value. `forall` introduces an extra `Int`. The checker can split
+cases on a test and use facts from that path to prove the result.
+For a counterexample, try `result + 1 > old(y)` on the cancellation.
+Incrementing the largest signed integer wraps to the smallest.
+
+`equivalent` pairs arguments by position in two singleton groups.
+`noninterference` varies just the named parameter and compares return
+values. For example, `x + secret - secret` passes. Returning `x + secret`
+instead produces two inputs that give different results.
+
+`tests/lean/verification/progress.hl` shows automatic termination
+checking for a tail call and a countdown loop. The guard must ensure
+that subtracting the positive decrement cannot wrap. The separate
+`deadlock_free` check follows calls, including recursive edges, and
+requires a closed set of nonblocking bodies.
+
+The invariant checker establishes nonpositive lower bounds on
+primitive unsigned fields by range. For a closed locus with signed fields,
+it checks the defaults, constructor overrides and every assignment.
+`require preserves(all counters, balance == 0 || balance == 5 || balance == old(balance))`
+compares each update to the immediately preceding state. See
+`tests/lean/verification/state.hl`.
+
+To reuse a specification, write it as a pure Hale function.
+
+```text
+fn doubled_law(x: Int, y: Int) -> Bool { return y - x == x; }
+// In a claims block
+named: require theorem(all quotes, doubled_law);
+```
+
+The compiler supplies the inputs followed by the return value and
+proves the Boolean expression universally. Hale generates all proof
+terms.
+
+`tests/lean/verification/linear.hl` compares a serialized account update
+to a sequential function of the prior balance and the deposit. The
+compiler uses the single field assignment as the linearization point
+and proves agreement for all completed histories in commit order.
+
+A straight-line integer function supports `constant_time(all quotes, x)`
+under a control and address trace model. To set a budget without timing
+assumptions, write `require step_bound(all quotes, 64)`. The compiler
+checks the expression's node count.
+
+Add an explicit cost model to
+check a conditional deadline, for example
+`deadline(all quotes, 500 ns, cost(2, 10))`. The bounds are 2 ns per
+step and 10 ns of total scheduling delay. The check counts source
+steps under that model.
+
+`tests/lean/verification/session.hl` has a keyed worker with a private
+`sent` flag. The claim
+`require exactly_once(topic Requests, topic Replies, id, session)`
+covers all sequences of deliveries, retries, refusals and lost
+acknowledgements while that worker retains its state. A successful
+first delivery publishes one reply. Repeated deliveries publish none.
+The session ends when the worker is replaced. Removing `, session`
+requests the stronger recovery guarantee. For this worker Hale shows
+a counterexample. A reply goes out, its acknowledgement is lost, the
+worker restarts with a clear flag, and the retry produces a second reply.
+The session proof also shows which storage properties would prevent
+that failure in the model.
+
+The following examples **fail verification with missing evidence**. The
+compiler records the typed obligation and explains what is missing.
+See `tests/lean/verification/obligations.hl` for a negative example.
+
+| Claim | Required evidence |
+|---|---|
+| `require exactly_once(topic Requests, topic Replies, id)` | Matching topic keys, plus identity, retry, acknowledgement and recovery histories |
+| `require linearizable(all stores, QueueSpec)` | A sequential specification and a legal ordering of each history |
+| `require constant_time(all views, secret)` | Paired target traces under a leakage model |
+| `require deadline(all views, 250 ns)` | A target cost model and scheduling bounds |
+| `require theorem(all views, PriceLaw)` | A pure Hale predicate taking the inputs followed by the result |
+
+[Check the Lean package](./claims-as-theorems.md#value-and-control-proofs)
+to see which statements receive theorems.
+
 ## Formal Grammar
 
 From [`spec/grammar.ebnf`](https://github.com/hale-lang/hale/blob/main/spec/grammar.ebnf):
@@ -109,7 +218,16 @@ claim_entry       = ( IDENTIFIER , ":" , claim_form , ";" )
                   | ( "adopt" , IDENTIFIER , ";" ) ;
 claim_form        = forbid_form | only_edges_form | bound_form
                   | require_form | cover_form | route_form
-                  | count_form ;
+                  | count_form | proof_requirement ;
+group_operand     = IDENTIFIER , [ "except" , group_members ] ;
+proof_requirement = "require" , (
+    ("ensures" | "invariant" | "preserves") , "(" , "all" , group_operand , "," , expression , ")"
+  | "exactly_once" , "(" , "topic" , topic_ref , "," , "topic" , topic_ref , "," , IDENTIFIER , [ "," , "session" ] , ")"
+  | "equivalent" , "(" , group_operand , "," , group_operand , ")"
+  | ("noninterference" | "constant_time" | "linearizable" | "theorem") ,
+      "(" , "all" , group_operand , "," , IDENTIFIER , ")"
+  | ("terminates" | "deadlock_free") , "(" , "all" , group_operand , ")"
+  | "deadline" , "(" , "all" , group_operand , "," , INT_LIT , "ns" , ")" ) ;
 
 forbid_form       = forbid_reaches | forbid_builds | forbid_flows ;
 forbid_reaches    = "forbid" , "reaches" , "(" , claim_set , "," ,

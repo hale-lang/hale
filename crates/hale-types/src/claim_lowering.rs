@@ -598,6 +598,18 @@ pub fn lower_claims_over(
                     sinks: group_ref(recs, &sinks.name, sinks.span),
                 }
             }
+            ClaimForm::Proof { predicate, groups, topics, operand, number, formula } => {
+                ClaimIr::Proof(hale_model::proof::Goal {
+                    predicate: match formula {
+                        Some(e) => crate::proof::formula::lower(&predicate.name, e, *number),
+                        None => hale_model::proof::Predicate::decode(
+                            &predicate.name, operand.as_ref().map(|x| x.name.as_str()), *number,
+                        ).expect("parsed proof predicate"),
+                    },
+                    groups: groups.iter().map(|g| group_ref(recs, &g.name, g.span)).collect(),
+                    topics: topics.iter().map(|t| topic_ref(recs, t)).collect(),
+                })
+            }
             // F.69 (LN4): each count's topic and group resolve as the
             // other forms' operands do.
             ClaimForm::Temporal { form, invariant } => {

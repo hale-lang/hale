@@ -341,10 +341,22 @@ pub(crate) fn group_fn_sets(model: &ApplicationModel) -> GroupFnSets {
     GroupFnSets { fns: group_fns, std: group_std }
 }
 
+mod expanded;
+pub use expanded::{expanded_reaches, ExpandedReach};
+
 pub fn judge_forbid_reaches(
     table: &ClaimIrTable,
     model: &ApplicationModel,
     source_bases: &[u32],
+) -> (Vec<Diag>, Vec<Judged>) {
+    walk_reaches(table, model, source_bases, None)
+}
+
+fn walk_reaches(
+    table: &ClaimIrTable,
+    model: &ApplicationModel,
+    source_bases: &[u32],
+    mut slices: Option<&mut BTreeMap<u32, ExpandedReach>>,
 ) -> (Vec<Diag>, Vec<Judged>) {
     let e = &model.entities;
     let r = &model.relations;
@@ -975,6 +987,7 @@ pub fn judge_forbid_reaches(
         // downgrades a would-be Holds to Uncertified after the
         // search.
         let mut bus_unknown: Option<(String, String)> = None;
+        let mut trace = slices.as_ref().map(|_| expanded::Trace::default());
         let ordered_roots = fnkey_sorted(&roots);
         let search = model_graph::search(
             ordered_roots.iter().map(|f| V::User(*f)),
@@ -1293,6 +1306,9 @@ pub fn judge_forbid_reaches(
                                 return Visit::hole(());
                             }
                         }
+                        if let Some(t) = &mut trace {
+                            t.record(*v, &edges);
+                        }
                         Visit::edges(edges)
                     }
                     V::Interior(ai, ni) => {
@@ -1552,6 +1568,9 @@ pub fn judge_forbid_reaches(
                                 }
                             }
                         }
+                        if let Some(t) = &mut trace {
+                            t.record(*v, &edges);
+                        }
                         Visit::edges(edges)
                     }
                 }
@@ -1687,6 +1706,9 @@ pub fn judge_forbid_reaches(
                 }
             }
         };
+        if let (Some(graphs), Some(trace), Verdict::Holds) = (&mut slices, trace, &verdict) {
+            graphs.insert(row.ordinal, trace.finish(model, &row.law, &roots, absorption, &group_fns, &group_std));
+        }
         out.push(Judged {
             ordinal: row.ordinal,
             verdict,

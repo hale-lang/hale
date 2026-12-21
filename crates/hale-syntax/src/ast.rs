@@ -670,6 +670,16 @@ pub struct ClaimDecl {
 /// The claim verbs (#382 build order, phases 1–5).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClaimForm {
+    /// A contextual predicate. Keep the identifier spans for module renames
+    /// and diagnostics. The model owns the closed, typed proof vocabulary.
+    Proof {
+        predicate: Ident,
+        groups: Vec<Ident>,
+        topics: Vec<TopicRef>,
+        operand: Option<Ident>,
+        number: Option<i64>,
+        formula: Option<Box<Expr>>,
+    },
     /// `forbid reaches(SRC, DST) [via { calls, bus }] [during P]
     /// [avoiding G]` — absence under closure. No path from any
     /// element of SRC to any element of DST through the permitted
@@ -1301,6 +1311,7 @@ impl ClaimForm {
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
             ClaimForm::RequireSeparateDomains { left, right } => vec![left, right],
+            ClaimForm::Proof { groups, .. } => groups.iter_mut().collect(),
             ClaimForm::Temporal { form, invariant } => {
                 let mut v: Vec<&mut Ident> = Vec::new();
                 let (counts, groups) = form.parts_mut();
@@ -1348,6 +1359,7 @@ impl ClaimForm {
             | ClaimForm::RouteCoverage { group, .. }
             | ClaimForm::RequireNoSilentLossGroup { group } => vec![group],
             ClaimForm::RequireSeparateDomains { left, right } => vec![left, right],
+            ClaimForm::Proof { groups, .. } => groups.iter().collect(),
             ClaimForm::Temporal { form, .. } => {
                 let mut v: Vec<&Ident> = self.temporal_counts().into_iter().filter_map(|c| c.group.as_ref()).collect();
                 v.extend(form.groups());
@@ -3559,7 +3571,7 @@ pub struct FnDecl {
     /// On a wasm build codegen emits an arena-less wrapper under the
     /// literal name (supplying the persistent program arena that
     /// `_hale_start` sets up) and passes the name to `wasm-ld
-    /// --export=`. A no-op on native builds.
+    /// --export=`. Native wrappers normally enter through the callback arena.
     pub export: bool,
     /// GH #18 item 1 (memory-bound proofs): `@unbounded fn` acknowledges
     /// that this fn intentionally allocates without a static bound (a

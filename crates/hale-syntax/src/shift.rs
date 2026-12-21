@@ -257,6 +257,7 @@ impl Shift for ClaimForm {
             ClaimForm::Cover { alias, group } => sh!(d; alias, group),
             ClaimForm::RouteCoverage { topic, range, group } => sh!(d; topic, range, group),
             ClaimForm::Count { publishers, topic, cmp, n } => sh!(d; publishers, topic, cmp, n),
+            ClaimForm::Proof { predicate, groups, topics, operand, formula, .. } => sh!(d; predicate, groups, topics, operand, formula),
             ClaimForm::Temporal { form, invariant } => sh!(d; form, invariant),
         }
     }

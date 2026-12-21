@@ -1582,6 +1582,7 @@ pub fn derive_application_model_over(
             .unwrap_or(PublishDisposition::Default)
     };
 
+    let mut publication_spans = Vec::new();
     // publishes: effect sites at SITE grain, + computed-subject holes.
     let mut publishes: BTreeMap<
         (FunctionId, SubjectId, u32),
@@ -1615,6 +1616,7 @@ pub fn derive_application_model_over(
                 EffectSiteKind::Publish(Some(subj)) => {
                     let display = subj.text.clone();
                     let pid = intern_span(&mut records, s.span);
+                    publication_spans.push((pid, s.span));
                     // The SYNTACTIC form decides: a string-literal
                     // send is a wire address even when its text
                     // collides with a topic NAME (round 10).
@@ -4371,6 +4373,7 @@ pub fn derive_application_model_over(
     prov.records = records;
     let mut model = ApplicationModel {
         analyses: hale_model::Analyses {
+            proof_bodies: crate::proof::derive(&programs, &publication_spans, inputs.typed_bodies),
             dispatch_plan,
             stdlib_absorption,
             constructions,

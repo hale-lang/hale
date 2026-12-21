@@ -228,6 +228,7 @@ pub mod ids;
 pub mod keys;
 pub mod obs_ids;
 pub mod provenance;
+pub mod proof;
 pub mod relation;
 pub mod surface;
 

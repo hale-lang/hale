@@ -1,0 +1,29 @@
+// Each of these properties needs evidence beyond the checked fragment.
+type Message { id: Int = 0; }
+topic Requests { payload: Message; subject: "requests"; keyed_by id; on_unmatched: fail; }
+topic Replies { payload: Message; subject: "replies"; keyed_by id; on_unmatched: fail; }
+
+fn project(x: Int, secret: Int) -> Int {
+    if secret > 0 { return x + 1; }
+    return x;
+}
+group views = { project };
+locus Store {
+    params { balance: Int = 0; }
+    fn debit(x: Int) { self.balance -= x; }
+}
+group stores = { Store };
+
+main locus Demo {
+    params { store: Store = Store { }; }
+    claims {
+        settled: require exactly_once(topic Requests, topic Replies, id);
+        ordered: require linearizable(all stores, QueueSpec);
+        secure: require constant_time(all views, secret);
+        quick: require deadline(all views, 250 ns);
+        lawful: require theorem(all views, PriceLaw);
+        solvent: require invariant(all stores, balance >= 0);
+    }
+}
+
+fn main() { Demo { }; }

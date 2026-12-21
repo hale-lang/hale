@@ -196,7 +196,7 @@ tier = "stable"
 
 [spec."verification.md"]
 tier = "stable"
-experimental_sections = ["Fleet composition (GH #408 Phase 1)", "The requirements artifact (GH #1835)"]
+experimental_sections = ["Fleet composition (GH #408 Phase 1)", "The requirements artifact (GH #1835)", "Proof requirements in a claims block"]
 
 [spec."runtime.md"]
 tier = "stable"

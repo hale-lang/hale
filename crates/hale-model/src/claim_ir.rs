@@ -372,6 +372,7 @@ pub enum ClaimOrigin {
 /// One law form. ONE variant per form, across every surface.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum ClaimIr {
+    Proof(crate::proof::Goal),
     // ---------- claims-block forms (#382) ----------
     /// `forbid reaches(SRC, DST) [via { … }] [during P] [avoiding G]`.
     ForbidReaches {
@@ -1096,6 +1097,7 @@ impl ClaimIr {
             | ClaimIr::Cover { group, .. }
             | ClaimIr::RouteCoverage { group, .. } => vec![group],
             ClaimIr::RequireSeparateDomains { left, right } => vec![left, right],
+            ClaimIr::Proof(goal) => goal.groups.iter().collect(),
             ClaimIr::Temporal { form, invariant } => {
                 let mut v: Vec<&GroupRef> = temporal_counts(form, invariant).into_iter().filter_map(|c| c.group.as_ref()).collect();
                 v.extend(form.groups());
@@ -1433,6 +1435,16 @@ impl ClaimRow {
                 json_str(cmp.as_str()),
                 n
             ),
+            ClaimIr::Proof(goal) => {
+                let (word, operand, number) = goal.predicate.parts();
+                let formula = goal.predicate.operand_expression();
+                let operand = formula.as_deref().or(operand);
+                format!("{{\"kind\": \"proof\", \"predicate\": {}, \"groups\": [{}], \"topics\": [{}], \"operand\": {}, \"number\": {}}}",
+                    json_str(word), goal.groups.iter().map(&gref).collect::<Vec<_>>().join(", "),
+                    goal.topics.iter().map(&tref).collect::<Vec<_>>().join(", "),
+                    operand.map(json_str).unwrap_or_else(|| "null".into()),
+                    number.map(|n| n.to_string()).unwrap_or_else(|| "null".into()))
+            }
             ClaimIr::Temporal { form, invariant } => {
                 let count = |c: &TCountIr| -> String {
                     format!(
@@ -1655,6 +1667,7 @@ impl ClaimRow {
             | ClaimIr::Cover { .. }
             | ClaimIr::RouteCoverage { .. }
             | ClaimIr::Count { .. }
+            | ClaimIr::Proof(_)
             // F.69 (LN4): judged over the transition system its
             // publish, subscribe and instance rows define.
             | ClaimIr::Temporal { .. } => JudgmentFamily::Endpoint,
@@ -1770,6 +1783,10 @@ impl ClaimRow {
                 cmp,
                 n,
             } => form::count(*publishers, &topic.name.display, *cmp, *n),
+            ClaimIr::Proof(goal) => goal.predicate.render(
+                &goal.groups.iter().map(|g| g.name.display.as_str()).collect::<Vec<_>>(),
+                &goal.topics.iter().map(|t| t.name.display.as_str()).collect::<Vec<_>>(),
+            )?,
             ClaimIr::Temporal { form: f, invariant } => {
                 let (operands, tail) = f.spelled();
                 form::temporal(f.word(), &operands, &tail, invariant.as_ref().map(|i| t_pred_display(i)).as_deref())
@@ -2310,6 +2327,13 @@ impl ClaimIrTable {
                     group_ok(group)?;
                 }
                 ClaimIr::Count { topic, .. } => topic_ok(topic)?,
+                ClaimIr::Proof(goal) => {
+                    if goal.predicate.arity() != (goal.groups.len(), goal.topics.len()) {
+                        return Err(dis("proof operands"));
+                    }
+                    for g in &goal.groups { group_ok(g)?; }
+                    for t in &goal.topics { topic_ok(t)?; }
+                }
                 ClaimIr::Temporal { form, invariant } => {
                     for c in temporal_counts(form, invariant) {
                         if c.kind.takes_topic() != c.topic.is_some() || (c.kind == TCountKindIr::Published && c.group.is_some()) {

@@ -1,0 +1,309 @@
+//! Lean statements for per-member evidence. All binders are positional.
+//! No source identifier is interpolated as Lean code.
+use hale_model::proof::{Compare, Condition, Term};
+use hale_types::proof::Evidence;
+
+pub(super) fn expr(t: &Term, changed: Option<usize>) -> String {
+    let child = |x| expr(x, changed);
+    match t {
+        Term::Arg(i) if Some(*i) == changed => "other".into(),
+        Term::Arg(i) => format!("x{i}"),
+        Term::Lit(k) => format!("({k} : BitVec 64)"),
+        Term::Neg(x) => format!("(-{})", child(x)),
+        Term::Add(x, y) => format!("({} + {})", child(x), child(y)),
+        Term::Sub(x, y) => format!("({} - {})", child(x), child(y)),
+        Term::If(p, x, y) => format!(
+            "(if {} then {} else {})",
+            condition(p, changed),
+            child(x),
+            child(y)
+        ),
+        Term::Mul(x, y) => format!("({} * {})", child(x), child(y)),
+        Term::Repeat(n, x, s) => format!(
+            "(HaleControl.repeatAdd {} {} {})",
+            child(n),
+            child(x),
+            child(s)
+        ),
+    }
+}
+
+pub(super) fn condition(c: &Condition<usize>, changed: Option<usize>) -> String {
+    let sub = |p| condition(p, changed);
+    match c {
+        Condition::Bool(b) => if *b { "True" } else { "False" }.into(),
+        Condition::Compare(op, a, b) => {
+            let x = expr(a, changed);
+            let y = expr(b, changed);
+            match op {
+                Compare::Eq => format!("({x} = {y})"),
+                Compare::Ne => format!("({x} ≠ {y})"),
+                c => format!("(({x}).toInt {} ({y}).toInt)", c.symbol()),
+            }
+        }
+        Condition::Not(p) => format!("(¬ {})", sub(p)),
+        Condition::And(p, q) => format!("({} ∧ {})", sub(p), sub(q)),
+        Condition::Or(p, q) => format!("({} ∨ {})", sub(p), sub(q)),
+        Condition::Implies(p, q) => format!("({} → {})", sub(p), sub(q)),
+    }
+}
+
+fn control(p: &Condition<usize>) -> String {
+    match p {
+        Condition::Bool(_) => ".atom".into(),
+        Condition::Compare(_, a, b) => format!("(.binary {} {})", flow(a), flow(b)),
+        Condition::Not(x) => format!("(.unary {})", control(x)),
+        Condition::And(a, b) | Condition::Or(a, b) | Condition::Implies(a, b) => {
+            format!("(.binary {} {})", control(a), control(b))
+        }
+    }
+}
+
+fn flow(t: &Term) -> String {
+    match t {
+        Term::Arg(_) | Term::Lit(_) => ".atom".into(),
+        Term::Repeat(n, x, s) => format!("(.binary {} (.range {} {}))", flow(s), flow(n), flow(x)),
+        Term::If(p, x, y) => format!("(.branch {} {} {})", control(p), flow(x), flow(y)),
+        Term::Neg(x) => format!("(.unary {})", flow(x)),
+        Term::Add(x, y) | Term::Sub(x, y) | Term::Mul(x, y) => {
+            format!("(.binary {} {})", flow(x), flow(y))
+        }
+    }
+}
+
+fn equality(n: usize, lhs: &Term, rhs: &Term, changed: Option<usize>) -> String {
+    let mut binders = (0..n).map(|i| format!("x{i}")).collect::<Vec<_>>();
+    if changed.is_some() {
+        binders.push("other".into())
+    }
+    let forall = if binders.is_empty() {
+        String::new()
+    } else {
+        format!("∀ {} : BitVec 64, ", binders.join(" "))
+    };
+    format!("({forall}{} = {})", expr(lhs, None), expr(rhs, changed))
+}
+
+/// Instantiate the reachable-state eliminator with the requested law
+/// and its inferred support. No fact is added as an assumption.
+pub(super) fn induction_witness(
+    machine: &hale_model::proof::StateMachine,
+    strengthened: bool,
+    fields: &str,
+    property: &str,
+    proof: &str,
+) -> String {
+    if !strengthened {
+        return format!("h (fun {fields} => {property}) ({proof})");
+    }
+    let support = machine
+        .saturation
+        .basis
+        .iter()
+        .map(|p| condition(p, None))
+        .collect::<Vec<_>>()
+        .join(" ∧ ");
+    format!("(h (fun {fields} => {property} ∧ {support}) ({proof})).1")
+}
+
+fn induction(
+    strengthened: bool,
+    machine: &hale_model::proof::StateMachine,
+    inputs: usize,
+    property: &Condition<usize>,
+) -> (String, String) {
+    let vars = |n| {
+        (0..n)
+            .map(|i| format!("x{i}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let d = machine.fields.len();
+    let fields = vars(d);
+    let args = vars(inputs);
+    let property = condition(property, None);
+    let predicate_type = format!("{}Prop", "BitVec 64 → ".repeat(d));
+    let app = |values: &[Term]| {
+        let words = values
+            .iter()
+            .map(|t| expr(t, None))
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("(inv {words})")
+    };
+    let mut cases = machine.initial.iter().map(|s| app(s)).collect::<Vec<_>>();
+    for w in &machine.writes {
+        cases.push(format!(
+            "(∀ {} : BitVec 64, inv {fields} → {})",
+            vars(d + w.parameters),
+            app(&w.after)
+        ));
+    }
+    let statement=format!("(∀ {args} : BitVec 64, HaleHistory.reachable (fun inv : {predicate_type} => {}) (fun inv => inv {fields}) → {property})",cases.join(" ∧ "));
+    let proof = (1..cases.len()).fold("by grind".to_owned(), |rest, _| {
+        format!("And.intro (by grind) ({rest})")
+    });
+    (
+        statement,
+        format!(
+            "fun {args} h => {}",
+            induction_witness(machine, strengthened, &fields, &property, &proof)
+        ),
+    )
+}
+
+/// One conjunct per member. Even multiple members with identical
+/// arithmetic have their own obligation.
+pub(super) fn statement(rows: &[Evidence<'_>]) -> (String, String) {
+    assert!(!rows.is_empty());
+    let mut goals = Vec::new();
+    let mut proofs = Vec::new();
+    for row in rows.iter().rev() {
+        let (goal, tactic) = match row {
+            Evidence::Linear { update, spec } => (
+                format!(
+                    "(HaleHistory.linearizable (fun x0 x1 => {}) (fun x0 x1 => {}))",
+                    expr(update, None),
+                    expr(spec, None)
+                ),
+                "HaleHistory.byCommit (by grind)",
+            ),
+            Evidence::Universal { inputs, goal } => {
+                let vars = (0..*inputs)
+                    .map(|i| format!("x{i}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let body = condition(goal, None);
+                (
+                    if vars.is_empty() {
+                        body
+                    } else {
+                        format!("(∀ {vars} : BitVec 64, {body})")
+                    },
+                    "by first | grind | grind [BitVec.eq_of_toInt_eq]",
+                )
+            }
+            Evidence::Equal {
+                inputs,
+                actual,
+                expected,
+            } => (equality(*inputs, actual, expected, None), "by grind"),
+            Evidence::Independent { inputs, term, slot } => {
+                (equality(*inputs, term, term, Some(*slot)), "by grind")
+            }
+            Evidence::Range { width, minimum } => (
+                format!(
+                    "(∀ x : BitVec {width}, ({} : Int) ≤ (x.toNat : Int))",
+                    minimum
+                ),
+                "by intro x; omega",
+            ),
+            Evidence::ConstantTrace { term } => (
+                format!(
+                    "(∀ a b : Nat → Bool, HaleControl.observe {} a = HaleControl.observe {} b)",
+                    flow(term),
+                    flow(term)
+                ),
+                "by intros; rfl",
+            ),
+            Evidence::Steps { term, limit } => (
+                format!(
+                    "((HaleControl.steps {}).any (fun n => n ≤ {limit}) = true)",
+                    flow(term)
+                ),
+                "by decide +kernel",
+            ),
+            Evidence::Cost {
+                term,
+                ns,
+                step,
+                delay,
+            } => (
+                format!(
+                    "((HaleControl.steps {}).any (fun n => {delay} + {step} * n ≤ {ns}) = true)",
+                    flow(term)
+                ),
+                "by decide +kernel",
+            ),
+            Evidence::Inductive {
+                state,
+                inputs,
+                property,
+                strengthened,
+            } => {
+                let (statement, proof) = induction(*strengthened, state, *inputs, property);
+                goals.push(statement);
+                proofs.push(proof);
+                continue;
+            }
+            Evidence::Session { key, rule, reply } => {
+                let rule = format!(
+                    "⟨{},{},{},({reply} : BitVec 64)⟩",
+                    rule.initial, rule.suppress, rule.mark
+                );
+                let k = format!("({key} : BitVec 64)");
+                goals.push(format!("(HaleHistory.once {k} {rule} ∧ (∀ p : HaleHistory.Storage, HaleHistory.recoveryOnce {k} {rule} p ↔ p.retains = true ∧ p.atomicCommit = true))"));
+                proofs.push(format!(
+                    "⟨HaleHistory.deduplicated {k}, HaleHistory.recovery_iff {k}⟩"
+                ));
+                continue;
+            }
+            Evidence::Ranked(r) => {
+                let cmp = if r.strict { ">" } else { "≥" };
+                let k = r.amount;
+                goals.push(format!("(WellFounded (HaleControl.decrease (fun x => x.toInt {cmp} ({} : Int)) (fun x => x - ({k} : BitVec 64))))",r.threshold));
+                proofs.push(format!("HaleControl.countdown (by decide +kernel) (by intro x hx; change ({k} : Int) ≤ _; omega)"));
+                continue;
+            }
+            Evidence::NoWaitGraph { graph } => (
+                format!("(HaleControl.noWait {graph:?})"),
+                "HaleControl.noWait_of_closed (by decide +kernel)",
+            ),
+            Evidence::StraightLine {
+                term,
+                no_wait: true,
+            } => (
+                format!("(HaleControl.mayWait {} = false)", flow(term)),
+                "by decide +kernel",
+            ),
+            Evidence::StraightLine {
+                term,
+                no_wait: false,
+            } => {
+                let control = flow(term);
+                let finite = format!("(HaleControl.steps {control}).isSome = true");
+                if control.contains("(.range ") {
+                    (
+                        format!("({finite} ∧ ∀ n : BitVec 64, n.toInt.toNat < 2^63)"),
+                        "⟨by decide +kernel, HaleControl.range_bound⟩",
+                    )
+                } else {
+                    (format!("({finite})"), "by decide +kernel")
+                }
+            }
+        };
+        goals.push(goal);
+        proofs.push(tactic.to_owned());
+    }
+    let proof = proofs
+        .into_iter()
+        .reduce(|rest, p| format!("And.intro ({p}) ({rest})"))
+        .unwrap();
+    goals.reverse();
+    (goals.join(" ∧ "), proof)
+}
+
+pub(super) fn restart(ordinal: u32, key: i64) -> String {
+    let key = format!("({key} : BitVec 64)");
+    format!(
+        "
+theorem counterexample_{ordinal} :
+    (HaleHistory.recovered ⟨false,true,true,{key}⟩ ⟨false,false⟩
+      HaleHistory.retryAfterRestart).replies = [{key},{key}] ∧
+    ¬ HaleHistory.recoveryOnce {key} ⟨false,true,true,{key}⟩ ⟨false,false⟩ := by
+  refine ⟨rfl, ?_⟩
+  rw [HaleHistory.recovery_iff]
+  decide
+"
+    )
+}

@@ -1,0 +1,31 @@
+fn price(x: Int) -> Int { return x + x; }
+fn reference_price(n: Int) -> Int { return n * 2; }
+fn project(x: Int, secret: Int) -> Int { return x + secret - secret; }
+fn wrapped(x: Int) -> Int { return x * 9223372036854775807 * 2; }
+
+locus Account {
+    params { balance: U64 = 0; }
+}
+
+group prices = { price };
+group oracle = { reference_price };
+group views = { project };
+group accounts = { Account };
+group overflow = { wrapped };
+group calculations = { price, reference_price, project, wrapped };
+
+main locus Demo {
+    params { account: Account = Account { }; }
+    claims {
+        doubled: require ensures(all prices, result == x * 2);
+        same: require equivalent(prices, oracle);
+        hidden: require noninterference(all views, secret);
+        total: require terminates(all calculations);
+        no_wait: require deadlock_free(all calculations);
+        nonnegative: require invariant(all accounts, balance >= 0);
+        wrapping: require ensures(all overflow, result == x * -2);
+        isolated: forbid reaches(prices, effects(syscall));
+    }
+}
+
+fn main() { Demo { }; }

@@ -2956,11 +2956,82 @@ impl Parser {
         })
     }
 
+    /// Contextual operators inside a named claim. Keep the scalar
+    /// operand local to the selected function or locus.
+    fn parse_proof_requirement(&mut self) -> Result<ClaimForm, Diag> {
+        let mut predicate = self.expect_ident("proof predicate")?;
+        self.expect(TokenKind::LParen, "(")?;
+        let mut groups = Vec::new();
+        let mut topics = Vec::new();
+        let mut operand = None;
+        let mut number = None;
+        let mut formula = None;
+        match predicate.name.as_str() {
+            "exactly_once" => {
+                for _ in 0..2 {
+                    self.expect_contextual("topic")?;
+                    topics.push(self.parse_topic_ref()?);
+                    self.expect(TokenKind::Comma, ",")?;
+                }
+                operand = Some(self.expect_ident("correlation field")?);
+                if matches!(self.peek(), TokenKind::Comma) {
+                    self.bump();
+                    self.expect_contextual("session")?;
+                    predicate.name.push_str("_session");
+                }
+            }
+            "equivalent" => {
+                groups.push(self.parse_group_operand("implementation group")?);
+                self.expect(TokenKind::Comma, ",")?;
+                groups.push(self.parse_group_operand("reference group")?);
+            }
+            word => {
+                self.expect_contextual("all")?;
+                groups.push(self.parse_group_operand("group")?);
+                if !matches!(word, "terminates" | "deadlock_free") {
+                    self.expect(TokenKind::Comma, ",")?;
+                    match word {
+                        "ensures" | "invariant" | "preserves" => {
+                            formula = Some(Box::new(self.parse_expr()?));
+                        }
+                        "step_bound" => {
+                            let t = self.peek_token().clone();
+                            match t.kind {
+                                TokenKind::IntLit(n) if n > 0 => { self.bump(); number = Some(n); }
+                                _ => return Err(Diag::parse(t.span, "expected a positive step bound")),
+                            }
+                        }
+                        "deadline" => {
+                            let t = self.peek_token().clone();
+                            match t.kind {
+                                TokenKind::IntLit(n) if n > 0 => { self.bump(); number = Some(n); }
+                                _ => return Err(Diag::parse(t.span, "expected a positive nanosecond bound")),
+                            }
+                            self.expect_contextual("ns")?;
+                            if matches!(self.peek(), TokenKind::Comma) {
+                                self.bump();
+                                formula = Some(Box::new(self.parse_expr()?));
+                            }
+                        }
+                        _ => operand = Some(self.expect_ident("parameter, field, or specification name")?),
+                    }
+                }
+            }
+        }
+        self.expect(TokenKind::RParen, ")")?;
+        Ok(ClaimForm::Proof { predicate, groups, topics, operand, number, formula })
+    }
+
     /// `require subscribes(some G, topic T)` /
     /// `require publishes(some G, topic T)`.
     fn parse_require_form(&mut self) -> Result<ClaimForm, Diag> {
         self.bump(); // `require`
         let pred_tok = self.peek_token().clone();
+        if matches!(&pred_tok.kind, TokenKind::Ident(s) if matches!(s.as_str(),
+            "ensures" | "invariant" | "preserves" | "exactly_once" | "equivalent" | "noninterference" |
+            "constant_time" | "linearizable" | "theorem" | "terminates" | "deadlock_free" | "step_bound" | "deadline")) {
+            return self.parse_proof_requirement();
+        }
         // F.69 (LN4): `require always(P) [invariant Q]`.
         if matches!(&pred_tok.kind, TokenKind::Ident(s) if s == "always")
             && matches!(self.peek_at(1), TokenKind::LParen)
@@ -13875,4 +13946,12 @@ fn main() { L { }; }
             assert!(!crate::keywords::all().contains(&w), "`{w}` is no keyword");
         }
     }
+}
+
+/// Parse one complete expression for the canonical proof-operand reader.
+/// Trailing tokens and recovered parses are invalid on the wire.
+pub fn proof_expression(source: &str) -> Option<Expr> {
+    let mut parser = Parser::new(crate::lex(source).ok()?);
+    let expr = parser.parse_expr().ok()?;
+    (parser.diags.is_empty() && matches!(parser.peek(), TokenKind::Eof)).then_some(expr)
 }
