@@ -2285,6 +2285,28 @@ sequence needs a checked interpretation before it can pass.
   internals, out-of-memory behavior and scheduler behavior remain
   assumptions. The contracts do not justify timing or isolation claims.
 
+### Linked session handlers
+
+For a checked `exactly_once` law with `session`, `hale-session-v1`
+resolves the private subscription wrapper. It checks the live receiver
+path through the duplicate guard, the eight-byte payload, literal route,
+keyed dispatch, return test, marker store and arena cleanup. Failure
+branches to the panic path before the marker store. The decoder resolves
+the reply string in read-only native mappings or the Wasm module's
+active data. Wasm checks the signature and rejects a trapping link stub.
+This profile accepts Wasm modules up to 64 KiB.
+
+The linked theorem relates a machine with pending work and separate
+worker acquisition, publication and marker-store steps to the source
+session. Threads may submit requests during the publication gap, but
+only the holder can finish the update. Induction over arbitrary finite
+interleavings gives the same visible history and at most one publication.
+The observation is a successful local publication for a single key.
+This relies on exclusive receiver access, a live receiver with a valid
+Boolean, stable routing and runtime data, successful arena operations and
+the local dispatch contract. It does not prove queue implementation,
+worker scheduling, eventual completion or survival across crashes.
+
 ### Importing Lean proof dependencies
 
 `hale ingest-lean [--fold-imports] (--module MODULE | FILE.jsonl) THEOREM -o NEW_DIRECTORY`

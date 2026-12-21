@@ -17,6 +17,7 @@ use std::{
 };
 
 mod heap;
+mod session;
 const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");
 const NATIVE_HEAP: &str = include_str!("../../../../../../../lean/Verification/NativeHeap.lean");
@@ -38,6 +39,16 @@ fn window<'a>(
     bytes: &'a [u8],
     name: &str,
     public: bool,
+) -> Result<Window<'a>, String> {
+    window_size(target, bytes, name, public, WINDOW)
+}
+
+fn window_size<'a>(
+    target: TargetSpec,
+    bytes: &'a [u8],
+    name: &str,
+    public: bool,
+    limit: u64,
 ) -> Result<Window<'a>, String> {
     let file =
         object::File::parse(bytes).map_err(|e| format!("cannot read native artifact: {e}"))?;
@@ -108,7 +119,7 @@ fn window<'a>(
     }
     .min(remaining)
     .min(next)
-    .min(WINDOW);
+    .min(limit);
     if size == 0 {
         return Err("empty entry".into());
     }
@@ -384,11 +395,18 @@ pub(super) fn emit(
 ) -> Result<Option<(String, String)>, String> {
     let selected = select(model, table, p, theorems)?;
     let (states, reads) = heap::select(model, table, theorems)?;
-    if selected.is_empty() && states.is_empty() && reads.is_empty() {
+    let sessions = session::select(model, table, theorems)?;
+    if selected.is_empty() && states.is_empty() && reads.is_empty() && sessions.is_empty() {
         return Ok(None);
     }
     let wasm = target.arch == TargetArch::Wasm32;
-    let limit = if wasm { super::LIMIT } else { NATIVE_LIMIT };
+    let limit = if !wasm {
+        NATIVE_LIMIT
+    } else if !sessions.is_empty() {
+        65536
+    } else {
+        super::LIMIT
+    };
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
@@ -806,7 +824,17 @@ theorem {label}_bytes : noHost linked_{f} ∧
         &mut bindings,
     )?;
     heap::emit_reads(&reads, model, target, &bytes, &mut text, &mut bindings)?;
-    let profile = if states.is_empty() && reads.is_empty() {
+    session::emit(
+        &sessions,
+        target,
+        &bytes,
+        &mut text,
+        &mut entries,
+        &mut bindings,
+    )?;
+    let profile = if !sessions.is_empty() {
+        "hale-session-v1"
+    } else if states.is_empty() && reads.is_empty() {
         "hale-int64-v3"
     } else {
         "hale-receiver-v1"

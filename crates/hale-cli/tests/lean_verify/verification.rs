@@ -203,9 +203,8 @@ fn linked_bytes_and_execution_proofs_have_separate_gates() {
     let (code, _, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(code, 0, "{err}");
     assert!(!dir.join("pkg/Artifact.lean").exists());
-    // A serialized counter now has a linked profile. Cross-topic
-    // exactly-once delivery still requires runtime evidence.
-    let dir = fixture("session.hl", "native");
+    // Unproved source obligations cannot become linked theorems.
+    let dir = fixture("obligations.hl", "native");
     let (code, _, err) = run(
         &[
             "verify",
@@ -1501,6 +1500,7 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     );
     assert_eq!(code, 0, "{out} {err}");
     if let Some(expected) = expected {
+        assert!(!err.contains("function signature mismatch"), "{err}");
         check_application_run(&dir, module, wasm.then_some("linked.mjs"), expected);
     }
     let check: &[&str] = if lake().is_some() {
@@ -1547,6 +1547,44 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     assert_eq!(bindings.len(), n + extra);
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     assert_eq!(a["coverage"]["whole_program"], false);
+    if matches!(source, "session.hl" | "retry.hl") {
+        assert_eq!(a["profile"], "hale-session-v1");
+        assert_eq!(bindings[0]["observation"], "session-publication");
+        let entry = &a["entries"][0];
+        assert_eq!(entry["subject"], "replies");
+        assert_eq!(entry["key"], 7);
+        assert_eq!(
+            entry["runtime"]["symbol"],
+            "lotus_bus_dispatch_keyed_fallible_flat"
+        );
+        if source == "retry.hl" && !check.is_empty() {
+            // Keep the publish but clear the marker instead of committing it.
+            // Regenerate the package so the kernel sees the changed bytes.
+            let mut bytes = fs::read(dir.join(module)).unwrap();
+            if wasm {
+                let store = [0x45, 0x0d, 1, 0x20, 0, 0x41, 1, 0x3a, 0, 4, 0x0b];
+                let at = bytes.windows(store.len()).position(|b| b == store).unwrap();
+                bytes[at + 6] = 0;
+            } else {
+                let at = entry["offset"].as_u64().unwrap() as usize;
+                if cfg!(target_arch = "aarch64") {
+                    assert_eq!(bytes[at + 140], 0x28);
+                    bytes[at + 140] = 8;
+                } else {
+                    assert_eq!(bytes[at + 130], 1);
+                    bytes[at + 130] = 0;
+                }
+            }
+            fs::write(dir.join(module), bytes).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(
+                format!("{out}{err}").contains("Artifact.lean"),
+                "{out} {err}"
+            );
+        }
+        return;
+    }
     if source == "packed.hl" || source == "progress.hl" {
         let packed = source == "packed.hl";
         if packed {
@@ -1830,16 +1868,8 @@ fn exercise_control_and_layout(wasm: bool) {
     check_saturation(wasm, "progress.hl", 2, None);
     check_saturation(wasm, "values.hl", 8, None);
     check_saturation(wasm, "packed.hl", 4, Some("9\n7\n18446744073709551615"));
-    let dir = fixture("retry.hl", &format!("retry-{wasm}"));
-    let target: &[&str] = if wasm { &["--target", "wasm32"] } else { &[] };
-    let module = if wasm { "retry.wasm" } else { "retry" };
-    let (code, out, err) = run(
-        &[&["build", "main.hl", "-o", module][..], target].concat(),
-        &dir,
-    );
-    assert_eq!(code, 0, "{out} {err}");
-    assert!(!err.contains("function signature mismatch"), "{err}");
-    check_application_run(&dir, module, wasm.then_some("retry.mjs"), "7");
+    check_saturation(wasm, "session.hl", 1, None);
+    check_saturation(wasm, "retry.hl", 1, Some("7"));
 }
 
 #[cfg(any(

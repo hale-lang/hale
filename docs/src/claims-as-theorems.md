@@ -247,7 +247,12 @@ A private field read is retained for that check.
 
 Run `tests/lean/verification/retry.hl` to exercise keyed dispatch.
 The caller and runtime use a 64-bit payload size on both targets.
-The two requests produce a single printed reply of `7`.
+The two requests produce a single printed reply of `7`. Use the same
+artifact commands to check the live handler on either target. The
+`session-publication` binding checks the conditional branch around
+dispatch and the store to the private ledger. Lean checks all finite
+interleavings of the modeled workers under exclusive handler access.
+This guarantee ends when the worker is replaced.
 
 ## Auditing an entire proof package
 
