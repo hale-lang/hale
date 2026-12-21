@@ -675,6 +675,26 @@ each carry their own.
 `Analyses` carries products the model does not derive itself but
 that no other table holds:
 
+- **`proof_bodies`** holds `proof::Facts` for proof requirements. Canonical
+  free-function symbols identify parameter lists and checked expression
+  trees after symbolic execution of calls, bindings and paths. A word
+  can branch on a typed condition. Substitution closes named claim
+  references over positional inputs. Each signed state machine carries
+  the ordered fields, initial vectors and one post-state vector per write.
+  Checked Boolean functions supply positional predicates for named laws.
+  The model stores the expression, so a reference to a name never
+  suffices to establish the truth of a specification.
+  Publication provenance joins literal integer message fields to their
+  sites. These proof facts leave the conservative routing domain intact.
+  A reply ledger records its initial flag, test, successful publish and
+  final flag write from one checked handler.
+  A local nonblocking call summary and a countdown guard and decrement
+  can survive when no finite expanded value term exists.
+  Unsupported bodies retain a refusal reason. A canonical locus and
+  field identify a primitive unsigned width. These facts belong to the
+  checked program. They do not contribute to `shape_hash`, so a graph
+  identity alone cannot establish the freshness of a theorem over values.
+  The artifact profile also uses the declaration's export bit.
 - **`dispatch_plan`** — the program's one dispatch plan (below),
   projected onto the subjects the program's own bus sites name and
   the loci the model declares: each kept row's subscriber column

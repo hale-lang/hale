@@ -129,7 +129,7 @@ namespace or spec file cannot land without a tier.
 | [`spec/tokens.md`](https://github.com/hale-lang/hale/blob/main/spec/tokens.md) | stable |  |
 | [`spec/types.md`](https://github.com/hale-lang/hale/blob/main/spec/types.md) | stable | experimental: § U64 — a 64-bit unsigned integer; § Fixed-width integers — I32, U32, I16, U16, I8, U8; § U256 and I256 — 256-bit integers; § Scalar types (GH #1076); § Roles (GH #1109, #1417); § Working-set estimator (F.32-2). |
 | [`spec/units.md`](https://github.com/hale-lang/hale/blob/main/spec/units.md) | experimental | the unit dialect is new (GH #1076) and its rows are still growing |
-| [`spec/verification.md`](https://github.com/hale-lang/hale/blob/main/spec/verification.md) | stable | experimental: § Fleet composition (GH #408 Phase 1); § The requirements artifact (GH #1835). |
+| [`spec/verification.md`](https://github.com/hale-lang/hale/blob/main/spec/verification.md) | stable | experimental: § Fleet composition (GH #408 Phase 1); § The requirements artifact (GH #1835); § Proof requirements in a claims block. |
 
 The graph registry's Reserved families (`view`) are experimental until they have a producer.
 <!-- END GENERATED -->

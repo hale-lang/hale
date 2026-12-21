@@ -1,0 +1,13 @@
+fn next_balance(s: Int, amount: Int) -> Int { return amount + s; }
+locus Account {
+    params { balance: Int = 0; }
+    fn deposit(amount: Int) { self.balance += amount; }
+}
+group accounts = { Account };
+main locus Demo {
+    params { account: Account = Account { }; }
+    claims {
+        serial: require linearizable(all accounts, next_balance);
+    }
+}
+fn main() { Demo { }; }

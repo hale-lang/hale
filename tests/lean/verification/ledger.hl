@@ -1,0 +1,28 @@
+locus Account {
+    params {
+        revision: U32 = 7;
+        balance: Int = 5;
+        active: Bool = true;
+        category: U16 = 11;
+    }
+    fn schema() -> U32 { return self.revision; }
+    fn deposit(amount: Int) { self.balance += amount; }
+}
+
+fn credit(prior: Int, amount: Int) -> Int { return prior + amount; }
+group accounts = { Account };
+
+main locus Book {
+    claims {
+        serial: require linearizable(all accounts, credit);
+        schema_version: require invariant(all accounts, revision >= 0);
+        kind: require invariant(all accounts, category >= 0);
+    }
+}
+
+fn main() {
+    Book { };
+    let account = Account { };
+    account.deposit(17);
+    println(account.balance);
+}

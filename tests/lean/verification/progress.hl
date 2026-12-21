@@ -1,0 +1,19 @@
+fn recurse(x: Int) -> Int {
+    if x <= 0 { return 0; }
+    return recurse(x - 1);
+}
+fn loop_down(x: Int) -> Int {
+    let mut remaining = x;
+    while remaining >= 2 { remaining -= 2; }
+    return remaining;
+}
+fn use_both(x: Int) -> Int { return recurse(x) + loop_down(x); }
+group countdowns = { recurse, loop_down };
+group roots = { use_both };
+main locus Demo {
+    claims {
+        finite: require terminates(all countdowns);
+        no_wait: require deadlock_free(all roots);
+    }
+}
+fn main() { Demo { }; }

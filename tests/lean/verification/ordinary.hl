@@ -1,0 +1,14 @@
+fn quote(x: Int) -> Int { return x + x; }
+fn doubled_law(x: Int, y: Int) -> Bool { return y - x == x; }
+group quotes = { quote };
+main locus Pricing {
+    claims {
+        doubled: require ensures(all quotes, result == x * 2);
+        relational: require ensures(all quotes, forall(k, implies(x == k, result == old(x) + k)));
+        offline: forbid reaches(quotes, effects(syscall));
+        named: require theorem(all quotes, doubled_law);
+        uniform: require constant_time(all quotes, x);
+        quick: require deadline(all quotes, 500 ns, cost(2, 10));
+    }
+}
+fn main() { Pricing { }; }

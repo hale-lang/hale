@@ -1,0 +1,275 @@
+//! Proof requirements share selection, provenance and admission with the
+//! other claims. A predicate specifies a property, never a proof strategy.
+use crate::{GroupRef, TopicIrRef};
+pub mod logic;
+pub use logic::{Compare, Condition, Formula, Reference, Word};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Predicate {
+    Ensures(String, i64),
+    Contract(Formula),
+    State(Formula),
+    Preserves(Formula),
+    IllFormed(String),
+    Invariant(String, i64),
+    ExactlyOnce(String),
+    SessionOnce(String),
+    Equivalent,
+    Noninterference(String),
+    ConstantTime(String),
+    Linearizable(String),
+    Terminates,
+    DeadlockFree,
+    StepBound(i64),
+    Deadline(i64),
+    Budget { ns: i64, step: i64, delay: i64 },
+    Theorem(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Goal<G = GroupRef, T = TopicIrRef> {
+    /// Property and scalar operands decoded from the source form.
+    pub predicate: Predicate,
+    /// Resolved groups in source order, including both sides of equivalence.
+    pub groups: Vec<G>,
+    /// Request and response topics for a history property.
+    pub topics: Vec<T>,
+}
+
+/// Coefficients in declaration order. Int arithmetic wraps mod 2^64.
+/// For a supported body the result is constant + dot(coefficients, inputs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Affine {
+    /// One value for every argument, including unused arguments.
+    pub coefficients: Vec<i64>,
+    /// The result at the all-zero input.
+    pub constant: i64,
+}
+
+/// Keep the original expression tree. A second checker can reason over
+/// the terms independently of the compiler's affine normalization.
+pub type Term = Word<usize>;
+
+#[derive(Clone, Debug)]
+pub struct Ranking {
+    /// Whether continuing requires a strict greater-than comparison.
+    pub strict: bool,
+    /// Signed constant on the right of the continuation test.
+    pub threshold: i64,
+    /// Positive amount subtracted on every back edge.
+    pub amount: i64,
+    /// A literal result or the final counter when absent.
+    pub exit: Option<i64>,
+}
+
+/// A value projection through ranked loops. Each call binds a new slot
+/// after the function inputs, in evaluation order.
+#[derive(Clone, Debug)]
+pub struct RankedValue {
+    /// Countdown applications in evaluation order, each with its initial argument.
+    pub calls: Vec<(Ranking, Term)>,
+    /// Returned word over the original inputs and the preceding countdown results.
+    pub result: Term,
+}
+
+#[derive(Clone, Debug)]
+pub struct Body {
+    /// A countdown relation inferred from the complete control path.
+    pub ranking: Option<Ranking>,
+    /// Value expression with ranked calls retained as explicit bindings.
+    pub ranked_value: Option<RankedValue>,
+    /// None when a body has any possibly blocking local operation.
+    pub dependencies: Option<Vec<String>>,
+    /// Parameter names in declaration order.
+    pub inputs: Vec<String>,
+    /// Whether the declaration has an explicit @export.
+    pub export: bool,
+    /// A counted range, including one expanded from a callee. The
+    /// backend may retain a create/destroy pair after loop unrolling.
+    pub scratch: bool,
+    /// A single arithmetic expression whose control and cost are known.
+    pub straight_line: bool,
+    /// Original operations or a reason the body is outside the fragment.
+    pub term: Result<Term, &'static str>,
+}
+
+impl Body {
+    /// Progress can be established without expanding a recursive result.
+    pub fn has_projection(&self) -> bool {
+        self.term.is_ok() || self.ranking.is_some() || self.dependencies.is_some()
+    }
+}
+
+/// One visible assignment. Inputs are the prior fields followed by parameters.
+#[derive(Clone, Debug)]
+pub struct Write {
+    /// Method that performs this assignment.
+    pub method: String,
+    /// Number of method arguments following the prior state.
+    pub parameters: usize,
+    /// Complete field vector immediately after the assignment.
+    pub after: Vec<Term>,
+}
+
+/// Descending fixed point of state predicates. A nonempty basis
+/// must be jointly inductive over *every* constructor and write.
+#[derive(Clone, Debug, Default)]
+pub struct Saturation {
+    /// Number of predicates proposed before inductive filtering.
+    pub candidates: usize,
+    /// Count of discarded predicates at each iteration, including convergence.
+    pub removed_per_round: Vec<usize>,
+    /// Jointly inductive predicates over the signed field slots.
+    pub basis: Vec<Condition<usize>>,
+    /// Whether an inference budget prevented a complete fixed point.
+    pub limited: bool,
+}
+
+/// Closed signed state. Each constructor contributes one initial vector.
+#[derive(Clone, Debug)]
+pub struct StateMachine {
+    /// Inferred facts and convergence information for the signed projection.
+    pub saturation: Saturation,
+    /// Signed fields in declaration order. Resolve the corresponding
+    /// byte offsets from Facts.layouts at the actual pointer width.
+    pub fields: Vec<String>,
+    /// Neighboring scalar defaults (byte width, low bits). Only closed
+    /// commands observe these values. Method proofs quantify over them.
+    pub framed: std::collections::BTreeMap<String, (u32, u64)>,
+    /// Defaults followed by all distinct constructor vectors.
+    pub initial: Vec<Vec<Term>>,
+    /// Complete sequential effect of each serialized method, including no-ops.
+    pub updates: Vec<Write>,
+    /// All assignments, in source order.
+    pub writes: Vec<Write>,
+}
+
+/// A guarded publish followed by a local ledger update.
+#[derive(Clone, Debug)]
+pub struct Ledger {
+    /// Flag value at the beginning of a worker session.
+    pub initial: bool,
+    /// Whether a set flag suppresses a second publication.
+    pub suppress: bool,
+    /// Flag value immediately after a successful publication.
+    pub mark: bool,
+    /// Explicit integer fields in the response literal.
+    pub fields: std::collections::BTreeMap<String, i64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    /// Integer literals of explicit message fields, by publication site.
+    pub published:
+        std::collections::BTreeMap<crate::ProvenanceId, std::collections::BTreeMap<String, i64>>,
+    /// Checked session ledgers indexed by canonical handler name.
+    pub ledgers: std::collections::BTreeMap<String, Ledger>,
+    /// Checked Boolean functions over positional inputs and the return word.
+    pub predicates: std::collections::BTreeMap<String, (usize, Condition<usize>)>,
+    /// State machines or projection refusals by canonical locus name.
+    pub states: std::collections::BTreeMap<String, Result<StateMachine, &'static str>>,
+    /// Free functions by canonical symbol.
+    pub functions: std::collections::BTreeMap<String, Body>,
+    /// Only primitive annotations supply range facts. A printed type
+    /// name cannot distinguish a named type from a primitive.
+    pub unsigned: std::collections::BTreeMap<(String, String), u8>,
+}
+
+impl Predicate {
+    /// The grammar and the topology reader both pass through this gate.
+    pub fn decode(word: &str, arg: Option<&str>, n: Option<i64>) -> Option<Self> {
+        use Predicate::*;
+        Some(match (word, arg, n) {
+            ("ensures", Some(x), Some(k)) => Ensures(x.into(), k),
+            ("invariant", Some(x), Some(k)) => Invariant(x.into(), k),
+            ("exactly_once_session", Some(x), None) => SessionOnce(x.into()),
+            ("exactly_once", Some(x), None) => ExactlyOnce(x.into()),
+            ("equivalent", None, None) => Equivalent,
+            ("noninterference", Some(x), None) => Noninterference(x.into()),
+            ("constant_time", Some(x), None) => ConstantTime(x.into()),
+            ("linearizable", Some(x), None) => Linearizable(x.into()),
+            ("terminates", None, None) => Terminates,
+            ("deadlock_free", None, None) => DeadlockFree,
+            ("step_bound", None, Some(n)) if n > 0 => StepBound(n),
+            ("deadline", None, Some(n)) if n > 0 => Deadline(n),
+            ("theorem", Some(x), None) => Theorem(x.into()),
+            _ => return None,
+        })
+    }
+
+    pub fn parts(&self) -> (&'static str, Option<&str>, Option<i64>) {
+        use Predicate::*;
+        match self {
+            Contract(_) => ("ensures", None, None),
+            State(_) => ("invariant", None, None),
+            Preserves(_) => ("preserves", None, None),
+            IllFormed(_) => ("invalid_formula", None, None),
+            Ensures(x, k) => ("ensures", Some(x), Some(*k)),
+            Invariant(x, k) => ("invariant", Some(x), Some(*k)),
+            SessionOnce(x) => ("exactly_once_session", Some(x), None),
+            ExactlyOnce(x) => ("exactly_once", Some(x), None),
+            Equivalent => ("equivalent", None, None),
+            Noninterference(x) => ("noninterference", Some(x), None),
+            ConstantTime(x) => ("constant_time", Some(x), None),
+            Linearizable(x) => ("linearizable", Some(x), None),
+            Terminates => ("terminates", None, None),
+            DeadlockFree => ("deadlock_free", None, None),
+            Budget { ns, .. } => ("deadline", None, Some(*ns)),
+            StepBound(n) => ("step_bound", None, Some(*n)),
+            Deadline(ns) => ("deadline", None, Some(*ns)),
+            Theorem(x) => ("theorem", Some(x), None),
+        }
+    }
+
+    pub fn operand_expression(&self) -> Option<String> {
+        match self {
+            Self::Budget { step, delay, .. } => Some(format!("cost({step}, {delay})")),
+            _ => self.formula().map(ToString::to_string),
+        }
+    }
+
+    pub fn formula(&self) -> Option<&Formula> {
+        match self {
+            Self::Contract(p) | Self::State(p) | Self::Preserves(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn arity(&self) -> (usize, usize) {
+        match self {
+            Self::ExactlyOnce(_) | Self::SessionOnce(_) => (0, 2),
+            Self::Equivalent => (2, 0),
+            _ => (1, 0),
+        }
+    }
+
+    pub fn render(&self, groups: &[&str], topics: &[&str]) -> Option<String> {
+        if self.arity() != (groups.len(), topics.len()) {
+            return None;
+        }
+        let (word, _, _) = self.parts();
+        let args = match self {
+            Self::SessionOnce(x) => {
+                return Some(format!(
+                    "require exactly_once(topic {}, topic {}, {x}, session)",
+                    topics[0], topics[1]
+                ))
+            }
+            Self::ExactlyOnce(x) => format!("topic {}, topic {}, {x}", topics[0], topics[1]),
+            Self::Equivalent => format!("{}, {}", groups[0], groups[1]),
+            other => {
+                let tail = match other {
+                    Self::Contract(p) | Self::State(p) | Self::Preserves(p) => format!(", {p}"),
+                    Self::Ensures(x, k) => format!(", result == {x} * {k}"),
+                    Self::Invariant(x, k) => format!(", {x} >= {k}"),
+                    Self::Budget { ns, step, delay } => format!(", {ns} ns, cost({step}, {delay})"),
+                    Self::StepBound(n) => format!(", {n}"),
+                    Self::Deadline(n) => format!(", {n} ns"),
+                    _ => self.parts().1.map(|x| format!(", {x}")).unwrap_or_default(),
+                };
+                format!("all {}{tail}", groups[0])
+            }
+        };
+        Some(format!("require {word}({args})"))
+    }
+}

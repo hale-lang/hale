@@ -1,0 +1,37 @@
+locus Channel {
+    params { sent: Int = 0; }
+    fn send(subject: String, bytes: Bytes) { self.sent += 1; }
+}
+
+topic Activity {
+    payload: std::log::LogEvent;
+    subject: "log.app";
+}
+
+locus Recorder {
+    fn write() {
+        let logger = std::log::Logger { name: "app" };
+        logger.info("sample");
+    }
+}
+
+// Present in the program and outside the recorder's call graph.
+fn parse_site(url: String) -> std::http::Url {
+    return std::http::parse_url(url) or std::http::Url { };
+}
+
+group writers = { Recorder };
+group clients = { std::http::* };
+
+main locus Main {
+    params { recorder: Recorder = Recorder { }; }
+    claims {
+        structured: forbid reaches(program, effects(stdio)) avoiding std::log::*;
+        local_only: forbid reaches(writers, clients);
+        isolated: forbid reaches(writers, effects(secret_use));
+    }
+    bindings { Activity: Channel { }; }
+    run() { self.recorder.write(); }
+}
+
+fn main() { Main { }; }

@@ -817,6 +817,9 @@ pub fn judge_all(
     for j in crate::judgment::judge_forbid_flows(table, model, source_bases) {
         judged.insert(j.ordinal, j);
     }
+    for j in crate::proof::judge(table, model, source_bases) {
+        judged.insert(j.ordinal, j);
+    }
     for j in crate::temporal::judge_temporal(table, model, source_bases) {
         judged.insert(j.ordinal, j);
     }

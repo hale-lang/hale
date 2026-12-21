@@ -336,6 +336,13 @@ fn claim<'a>(c: &'a ClaimDecl, f: &mut Visit<'_, 'a>) {
             name(alias, f);
             name(group, f);
         }
+        ClaimForm::Proof { predicate, groups, topics, operand, formula, .. } => {
+            if let Some(e) = formula { expr(e, f); }
+            name(predicate, f);
+            for g in groups { name(g, f); }
+            for t in topics { topic_ref(t, f); }
+            opt_name(operand, f);
+        }
         ClaimForm::Temporal { form: tf, .. } => {
             for c in form.temporal_counts() {
                 let TCount { kind: _, event: _, topic, group, span: _ } = c;

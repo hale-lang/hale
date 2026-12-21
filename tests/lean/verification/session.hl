@@ -1,0 +1,32 @@
+type Message { id: Int = 0; }
+topic Requests { payload: Message; subject: "requests"; keyed_by id; on_unmatched: fail; }
+topic Replies { payload: Message; subject: "replies"; keyed_by id; on_unmatched: fail; }
+
+locus Gateway {
+    bus { publish Requests; }
+    fn retry() { Requests <- Message { id: 7 } or raise; }
+}
+locus Worker {
+    params { sent: Bool = false; }
+    bus { subscribe Requests as handle where key == 7; publish Replies; }
+    fn handle(msg: Message) {
+        if self.sent { return; }
+        Replies <- Message { id: 7 } or raise;
+        self.sent = true;
+    }
+}
+locus Receiver {
+    bus { subscribe Replies as complete where key == 7; }
+    fn complete(msg: Message) { }
+}
+main locus Demo {
+    params {
+        receiver: Receiver = Receiver { };
+        worker: Worker = Worker { };
+        gateway: Gateway = Gateway { };
+    }
+    claims {
+        once: require exactly_once(topic Requests, topic Replies, id, session);
+    }
+}
+fn main() { Demo { }; }

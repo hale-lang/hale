@@ -1269,7 +1269,8 @@ fn the_derivation_is_off_by_default_stated_on_request_and_skipped_over_budget() 
     let isolated = m["theorems"].as_array().unwrap().iter().find(|t| t["name"] == "isolated").unwrap()["ordinal"].as_u64().unwrap();
     assert!(derivation.contains(&format!("theorem c_{isolated}_full : claim_{isolated}.holds full")), "{derivation}");
     assert!(derivation.contains(&format!("theorem c_{isolated}_runs : ∀ c, Exec prog c →")), "{derivation}");
-    assert!(derivation.contains("forbidReaches_semantics"), "{derivation}");
+    // Inferring P from P.lower can unfold thousands of rows on a large entry.
+    assert!(derivation.contains("forbidReaches_semantics (P := prog) (m := full)"), "{derivation}");
     let runs: Vec<u64> = m["derivation"]["runs"].as_array().unwrap().iter().map(|r| r["ordinal"].as_u64().unwrap()).collect();
     assert_eq!(runs, vec![isolated], "{}", m["derivation"]);
     assert_eq!(m["derivation"]["runs_skipped"].as_array().unwrap().len(), 0, "{}", m["derivation"]);
@@ -1807,3 +1808,6 @@ fn lean_refuses_an_effect_claim_the_program_breaks() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[path = "lean_verify/verification.rs"]
+mod verification;

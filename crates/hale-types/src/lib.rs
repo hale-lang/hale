@@ -88,6 +88,7 @@ pub mod ownership;
 pub mod ownership_graph;
 pub mod placement;
 pub mod probes;
+pub mod proof;
 pub mod printable;
 pub mod purity;
 pub mod receiver_calls;

@@ -1800,6 +1800,234 @@ a model neither would certify, with nothing in the document revealing
 it. A consumer that does not recognise the value must refuse rather
 than assume equivalence.
 
+## Proof requirements in a claims block
+
+A named `require` sentence selects a property using the existing group
+and topic vocabulary. The predicate words are contextual. The grammar
+is `proof_requirement` in `spec/grammar.ebnf`. Adopted constitutions and
+library claims resolve their group and topic operands in the closing
+world. Parameter and field names are local to members. A specification
+name denotes an outstanding obligation. Naming it confers no evidence.
+
+| Sentence | Meaning and admission |
+|---|---|
+| `require ensures(all G, P)` | Each result and its inputs satisfy the Boolean formula P. |
+| `require equivalent(G, H)` | Two singleton groups return the same value for every positional input of the same arity. |
+| `require noninterference(all G, secret)` | Any two inputs differing only at the named parameter give equal returns. This observation excludes time, memory traffic and other traces. |
+| `require invariant(all G, P)` | The formula holds at initialization and is preserved by every write. A primitive unsigned field proves a nonpositive lower bound by its range. |
+| `require preserves(all G, P)` | Every assignment satisfies P over the states immediately before and after it. |
+| `require terminates(all G)` | Each invocation finishes in a finite number of abstract expression steps. |
+| `require deadlock_free(all G)` | No invocation can wait. This sufficient condition covers the straight-line fragment. General blocking needs a wait graph and blocking semantics. |
+| `require exactly_once(topic T, topic U, id)` | Each accepted request has exactly one corresponding outcome across retries and recovery. Both topics must be keyed by the named field with matching types. Identity, acknowledgement and recovery histories remain required. |
+| `require exactly_once(topic T, topic U, id, session)` | The first successful delivery for the selected identity produces one reply. Duplicate deliveries produce none in this worker incarnation. |
+| `require linearizable(all G, Spec)` | Concurrent histories must agree with a legal sequential history respecting real-time order. The sequential specification is a checked Hale update function. |
+| `require constant_time(all G, secret)` | Varying that parameter must preserve the observations of a target leakage model. This requires paired machine traces. |
+| `require step_bound(all G, n)` | At most `n` source steps per invocation of each selected function. |
+| `require deadline(all G, n ns)` | Each invocation must finish within a positive literal number of nanoseconds. This requires target costs and scheduling bounds. |
+| `require theorem(all G, Lemma)` | The compiler proves that the named Boolean Hale function holds on the inputs and return of each member. |
+
+`theorem` resolves a non-fallible free Hale function with a single pure
+Boolean expression over `Int` arguments. The last argument receives
+the result, earlier arguments receive the inputs by position. Helpers
+use the same checked expression semantics as `ensures`. An unsupported
+body leaves the claim open. Neither proof scripts nor external axioms
+are accepted.
+
+The `session` profile requires two distinct locally routed topics,
+unbounded queues, one static receiver per topic with the same literal
+`Int` key and explicit publication sites with matching key fields.
+There must be a request publisher. One private serialized handler is
+the only reply publisher. It returns early if its private Boolean ledger
+is set, publishes a literal reply with `or raise`, and sets the ledger.
+Constructor overrides, external writes, other entry paths, open
+populations, remote bindings, failure handlers and unmodeled transitions
+block certification.
+
+The unit of identity is the correlation key throughout a session. The
+observation is a successful reply publication, independent of downstream
+processing. A successful handler transition commits the publication and
+ledger update together in this model. A refusal before commit produces
+neither. Acknowledgement, loss of acknowledgement and resumption keep
+the ledger. Lean proves by induction over arbitrary finite histories
+that replies are empty before a successful delivery and contain exactly
+the selected key once thereafter. An acknowledged result must have
+been published. This safety property assumes serialized non-reentrant
+handling. It excludes a crash inside the transition and makes no promise
+that delivery eventually succeeds. Replacement of a worker starts a
+new session. The unqualified law includes recovery across restarts and
+is refuted for this volatile worker. Other recovery mechanisms remain
+uncertified when the projection cannot establish their behavior.
+
+For the same handler, Lean also classifies recovery under two explicit
+storage properties. Do completed markers survive replacement? Can the
+reply become observable before its marker commits? A restart loses the
+acknowledgement, and a crash at publication counts as a visible delivery.
+For all finite histories of those events and the session events,
+`recoveryOnce` holds exactly when the marker survives and publication
+is atomic with that marker. The positive direction reduces each
+history to a session history. A delivery, lost acknowledgement, restart
+and retry give two replies when the marker is volatile. A crash in the
+publication gap followed by retry gives two even if earlier committed
+markers are durable. This theorem classifies the storage model. It does
+not grant a storage guarantee to the local bus.
+
+For a recognized volatile handler and an unqualified law, the verdict
+is `violated`. `Proofs.lean` includes a separate `counterexample_N`
+showing both replies for the selected identity and refuting recovery.
+The failed ordinal stays in `not_emitted`. No `c_N` is generated.
+
+`linearizable` accepts a closed serialized locus with exactly one
+signed field and one unit method that updates it once with an `Int`
+argument. The reference function takes the previous state and argument
+and returns the next state. Hale checks equality of the transitions,
+then lifts it to equality of every prefix state on all finite histories
+of completed operations. The order of the writes is the witness.
+Each write occurs between its operation's invocation and completion.
+Therefore a call that completed before another started must precede
+it in this order. Serialization of the locus, the atomicity of the
+model write and the correspondence of calls to writes are premises.
+This profile excludes concurrent access through aliases, reads with
+responses, incomplete operations and multi-write implementations.
+
+A `step_bound` takes one positive literal. The compiler counts nodes of
+a straight-line return expression, including each input occurrence and literal.
+An expression with five nodes needs at least five source steps even when
+the target fuses it into a single computation. Source and artifact checks
+are independent. No device speed or scheduler assumption enters the count.
+
+The deadline can carry explicit assumptions as `require deadline(all G,
+500 ns, cost(2, 10))`. The positive step bound and nonnegative scheduling
+allowance are both in nanoseconds. Without them a deadline remains open.
+The source checker counts nodes of the return expression.
+It requires `delay + step * nodes ≤ limit` over unbounded naturals.
+The constant-time source check requires that expression's control
+projection to yield the same trace for arbitrary guard outcomes.
+Both checks reject unsupported entries.
+
+An invalid
+operand produces `invalid`, a separating input produces `violated`, and
+missing evidence produces `uncertified`. All three fail verification.
+An empty selection cannot prove a universal requirement. Every member
+must be covered, including members with no supported body.
+
+The value and control fragment admits monomorphic, non-fallible free
+functions with explicit `Int` arguments and `Int` return. The compiler
+symbolically executes bindings, local arithmetic assignments, branches
+and calls with checked bodies on an acyclic call path. A counted range
+with nonnegative literal endpoints admits up to 256 iterations of local
+assignments. Each iteration sees the preceding updates. A branch with
+only local assignments in its arms gets a conditional value for each
+changed local at the shared continuation. Each path must return a word.
+The projection
+bounds depth at 128 and charges a 4096-node execution budget. External
+calls, unknown targets, unsupported effects and budget exhaustion leave
+the corresponding obligation open.
+
+The compiler also recognizes a fold over `0..count` with a named upper
+bound and a single `total += rate` assignment, or a direct tail call
+with an exit returning the accumulator when the counter is nonpositive.
+The recursive step decrements the counter by one, adds the increment to
+the accumulator and passes all other arguments unchanged. The increment
+cannot depend on the changing accumulator or iteration variable. The
+range upper bound is evaluated on entry. Lean proves by induction on
+the natural iteration count that the result is the initial value plus
+`choose(count > 0, count * rate, 0)` in wrapping arithmetic. The signed
+count gives fewer than 2⁶³ iterations. This establishes no timing bound
+for the executable. Finite stack and allocation limits remain external.
+
+A word may contain inputs, literals, unary negation, addition, subtraction
+and multiplication modulo 2⁶⁴. `choose(P, x, y)` selects a word by a
+Boolean formula. Formulas contain Boolean literals, signed comparisons,
+`!`, `&&`, `||` and `implies(P, Q)`. A prefix of at most 32 nested
+`forall(x, P)` introduces fresh universally quantified words. `result`
+is the return value. `old(x)` is the value of the input at entry or a
+field just before the update in `preserves`. Invariants only name the
+current state. Group members must bind every name with the right sort.
+
+The checker splits on tests and uses equality of affine expressions over
+the word ring and implications between signed comparisons on a path.
+It also closes a matrix of possible signed orderings over at most 24
+terms by intersection and composition until stable. Only established
+equalities allow substitution into a polynomial over wrapping words.
+The polynomial pass bounds degree at 16, live monomials at 128 and work
+at 4096 units. It never assumes addition or multiplication preserves
+signed order across overflow. Exhaustion leaves this rule inconclusive.
+Zero and unit vectors distinguish unequal affine forms. Testing inputs,
+including signed extremes, can refute other universal statements.
+No finite sample proves one. Lean receives the original conditional
+expressions, signed `BitVec.toInt` comparisons and explicit binders.
+The control projection uses a maximum over both branches to witness
+finite evaluation. Its abstract steps apply to the expanded expression.
+
+The progress checker can also infer a ranking for a unary tail call or
+a loop over an input copy. Every continuing step must subtract a positive
+literal k from a counter at least k. The exit must return a literal or
+the counter. The decreasing measure is the unsigned natural value of
+the word. The signed guard ensures the subtraction cannot wrap. Lean
+proves well-foundedness of this transition for every starting input.
+The claim excludes finite stack, memory and wall-time limits.
+
+For a non-expanded body the nonblocking checker projects a graph of
+primitive local operations and explicit free-function calls. At each
+read the checker requires a local binding in scope at that site. The
+callee of a direct call needs a unique resolution to the declaration
+being projected. Reading a global may evaluate its initializer, so an
+unmodeled global read prevents closure even when a previous local has
+the same spelling. Unsupported statements also prevent closure. Lean checks
+that every address reachable by any sequence of calls denotes a known
+nonblocking row. Recursive cycles are admissible here. They need a
+separate termination argument. This check gives no progress result for
+waiting threads, lock ordering or channel scheduling.
+
+A signed state machine admits closed non-exported loci with one to 64
+`Int` fields, closed defaults and constructor overrides, and ordinary
+unit methods composed of assignments to `self.field`. A single assignment
+may be guarded by an `if`. The false path either leaves the receiver
+unchanged or assigns the same field in a single `else` assignment.
+Each write represents a transition with arbitrary method inputs.
+
+Adjacent read-only machine integers, Booleans and floats can occupy
+other slots. Their initializers must be scalar literals. A direct
+zero-argument accessor returning a single field has no state transition.
+The signed relation cannot use these neighboring fields as inputs or
+write them. The command projection retains their default bit patterns.
+
+For each projected state machine, saturation starts with the signed
+bounds between fields, zero and closed initial values that hold in every
+initial vector. Each pass substitutes each write into each remaining
+fact and drops facts whose postcondition cannot be proved from the
+preceding set. A pass removing nothing certifies closure of the candidate
+set under these checks. Up to 64 candidates are retained for analysis.
+Exhausting the 16,384 transition checks discards the unfinished basis.
+`MANIFEST.json` records the candidate counts, removals per round, stable
+facts, limits and strengthened claim members under `saturation`. A fixed
+point concerns this finite search domain only.
+
+Each default vector and explicit constructor gives a base obligation.
+Induction tries the requested property P alone first. When supporting
+facts are needed, the compiler emits a joint invariant consisting of P
+and the surviving bounds. Lean checks its initial states and closure
+under all writes with arbitrary arguments and projects P on reachable
+states. The inferred facts are never added as axioms. Failure of the induction step
+leaves the invariant uncertified since the prior state might be unreachable.
+`preserves` requires at least one write and checks its
+relation unconditionally. A possible outside field assignment, missing
+constructor semantics or unsupported handler blocks the proof. These
+rules assume serialized Hale state updates and no foreign mutation.
+
+Temporal claims over the transition system retain their own fairness,
+invariants and rankings.
+
+`ClaimIr::Proof` carries the typed predicate and the resolved references.
+Its topology payload has `kind = proof`, a predicate, arrays `groups` and
+`topics`, and nullable `operand` and `number`. The topology reader checks
+the predicate's arity and scalar shape. General formulas use canonical
+parenthesized text in `operand` with a null number. The reader parses,
+sorts and reprints that text for equality. The compact multiplier and
+lower-bound encodings remain valid. The endpoint family carries these
+rows. The selected engine and verdict appear with the same typed law in
+the optional `MANIFEST.json` array `obligations`.
+
 ## Claims as theorems: the generated Lean package (F.69)
 
 `hale verify --lean <dir>` writes the judgment out as a Lean 4 package:
@@ -1809,9 +2037,8 @@ checker re-checks (RFC #2332; spec/decisions.md F.69). The package is
 how a program's claims are confirmed by a kernel that shares nothing
 with the compiler.
 
-**The Hale source is the only input.** Everything the package proves
-is a claim or a constitution of the program. No Lean is written by an
-author: the directory is regenerated from the model on every emission,
+**Inputs.** A model package takes the Hale program.
+The compiler regenerates the package on every emission.
 `hale verify --lean-check <dir>` refuses a directory that differs from
 a fresh emission by one byte or holds a file the emission does not
 write (the `hale fmt --check` contract; `lake build`'s own residue,
@@ -1820,8 +2047,8 @@ write (the `hale fmt --check` contract; `lake build`'s own residue,
 one `MANIFEST.json` states before it runs anything. A claim the vocabulary cannot state is
 stated by growing the vocabulary, never by a proof written elsewhere.
 
-**Lean never computes a verdict the compiler did not.** A theorem is
-emitted only for a law row the judgment certified (`holds`). A row
+**Model verdicts.** A theorem is emitted only for a law row the
+judgment certified (`holds`). A row
 that is violated, uncertified or invalid is named in the manifest
 under `not_emitted` with its verdict and reason, and so is a certified
 row the current projection cannot carry. A certificate Lean refuses is
@@ -1829,9 +2056,22 @@ a **soundness bug** in the judgment or the projection: `--check-lean`
 fails the build, names the law row at its source line and says so. It
 is never an override and never a reason to change the package.
 
+### Term proofs
+
+For ordinals in `term_proofs`, `Proofs.lean` states a conjunction over the
+selected members directly. The `Claim` and `Cert` lists enumerate graph
+rows. A value theorem uses the projected operations over `BitVec 64` and
+universally quantified inputs. Lean checks the identity independently of
+the compiler's affine normalization. A range theorem quantifies over
+the declared bit width. A progress theorem checks the expression's
+control projection in `lean/Verification/Control.lean`. Source extraction,
+group selection and faithful projection remain trusted. These statements
+do not imply correspondence of machine results.
+
 ### The trusted base
 
-Everything else is checked.
+Model proofs use the following trusted components. The extensions above
+also depend on their stated projections and assumptions.
 
 1. Lean 4's kernel, at the toolchain `lean/HaleCore/lean-toolchain`
    pins (one per hale release; the generated package copies it).
@@ -2049,15 +2289,33 @@ that has work; nothing is assumed of a handler the claim's `fair(G)` does
 not name. `checkConserves_sound` is direct: a step's least and most moves
 of `C` bound its change.
 
+For `forbid reaches` with a standard library module as a gate or
+destination, or an effect destination reached through a library body or
+a locus construction, the package can state an expanded slice. Its
+vertex numbering follows `walk`. Separate call sites have separate
+interior vertices. The judgment supplies the selected calls and
+deliveries of every visited vertex before masking. This includes
+library callbacks, subscriptions, adapter bindings and deliveries of
+computed publishes with a known envelope. Only a complete, certified
+walk can supply such a slice. The roots must match the source group
+and phase. Every unmasked target must have a complete row.
+
+The slice keeps all destination module members, including unreachable
+occurrences. It states module membership at the avoided boundary and
+direct effect atoms for the interior vertices. Lean checks the same reachability
+claim over this model. Every nonempty path must have a last edge.
+`HaleExpanded.sound` therefore checks all selected, unmasked incoming
+edges for forbidden destinations. For an effect claim it also checks
+the direct effects of unmasked roots. This stronger sufficient condition
+allows a linear scan of the incoming edges for each forbidden label,
+without elaborating a list of all reachable vertices. `derivation_checked` still concerns the lower table
+of the contracted model. The package lists the missing execution lift
+of an expanded slice in `derivation.runs_skipped`.
+
 A certified row outside this projection — a group with a stdlib-module
-selector (but as a `forbid flows` law's sinks, which the claim states by
-the modules' paths), a `cover keys` without `in LO..=HI` or over non-integer keys, a
-subscription with a filter the model does not resolve, an `effects(…)`
-destination whose walk enters a stdlib interior or a locus build (the
-judgment tests those interior vertices for the class; the reachability
-projection states user functions only, so such a walk is not stated
-whole — restating `forbid reaches` over the walked graph is the next
-step), the built-in `@budget` dimensions (`alloc_per_call`,
+selector in an unsupported position, a `cover keys` without `in LO..=HI`
+or over non-integer keys, a subscription with a filter the model does
+not resolve, the built-in `@budget` dimensions (`alloc_per_call`,
 `block_points`, `publish`, `stack_bytes`), and a `bound` or a `forbid
 flows` an imported main's world owns (the projection states the closing
 program's walk and graphs whole) — is `not_emitted` with its reason. The emitter
@@ -2353,14 +2611,19 @@ the runtime is the semantics', and the semantics is what the RFC bounds.
 **In a package.** With `--lean-derive`, `Lower.lean` also states `prog`
 (the lower rows with the instances, the tower, the hooks and the
 supervision edges), and `Derivation.lean` states, for each `forbid
-reaches` theorem over a group destination, `c_<ordinal>_full` — the
+reaches` theorem over a group or effect destination, `c_<ordinal>_full` — the
 theorem lifted from its slice to `full` through `sliceOk`, decided by the
 kernel: the slice's edges are the whole's, every edge from a root or the
 closure is kept, and every selected non-avoided edge from a root or the
 closure lands in them (`holds_full_of_slice`), so the slice's fidelity to
 the whole model is no longer the trusted base's to carry for these
 theorems — and `c_<ordinal>_runs`, its reading over the executions, an
-instance of `forbidReaches_semantics`. `sliceOk` costs the kernel the
+instance of `forbidReaches_semantics` for a group. For an effect
+destination, `effects_full` and `effects_runs` in
+`lean/Verification/Effects.lean` cover a non-avoided root at zero distance
+and every running frame carrying a selected positive path from a root.
+The frame's function carries none of the selected atoms.
+`sliceOk` costs the kernel the
 stated edges times the roots and closure; `--lean-runs-budget <n>`
 (default 1,000,000) leaves a theorem over it unread and the manifest's
 `derivation.runs_skipped` says so; `derivation.runs` names the theorems

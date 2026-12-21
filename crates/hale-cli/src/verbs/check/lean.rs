@@ -4,7 +4,7 @@
 //! the compiler emits here and HaleCore's verified checker re-checks
 //! (spec/verification.md § Claims as theorems, decision F.69).
 //!
-//! The Hale source is the only input. Nothing here reads a `.lean` file
+//! The inputs are the Hale source and optional linked bytes. Nothing here reads a `.lean` file
 //! the author wrote: the package is regenerated from the model on every
 //! emission, `--lean-check` refuses a directory that differs from a fresh
 //! emission by one byte, and `--check-lean` refuses one whose files do not
@@ -15,16 +15,13 @@
 //!
 //! The projection HaleCore's `Model` states carries the reachability
 //! family (`forbid reaches` with `via`, `avoiding`, `during` and an
-//! `effects(…)` destination over user functions, `only edges`), the
+//! `effects(…)` destination over user and interior vertices, `only edges`), the
 //! endpoint family (`require publishes|subscribes`, `count`), `cover
 //! keys` and `cover topic in seed`, `no_silent_loss` over a topic or a
 //! group, `require sealed`, `require attributed` and `require
 //! separate_domains` (RFC #2332, LN1 and LN2). A certified row the
-//! projection cannot carry (a stdlib-module group, a non-integer key, a
-//! `cover keys` without an interval, an `effects(…)` destination whose
-//! walk enters a stdlib interior, the `bound` and certificate families
-//! LN2 has not reached) is not emitted and is named in the manifest with
-//! its reason: it is never a theorem the kernel did not check.
+//! projection cannot carry, such as `cover keys` without an interval,
+//! appears in the manifest with its reason and has no theorem.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -199,6 +196,8 @@ enum Slice {
     Whole,
     /// Edges, with the rule rows were kept by.
     Edges(Vec<(EdgeKind, usize, usize, Option<usize>)>, &'static str),
+    /// Calls, deliveries, effects and module membership in a typed reachability walk.
+    Expanded(Box<hale_types::judgment::ExpandedReach>),
     /// Walked vertices, by id.
     Walk(Vec<usize>, &'static str),
     /// Upstream rows.
@@ -2051,25 +2050,37 @@ fn subscription_covers(model: &ApplicationModel, s: &hale_model::Subscribe, subj
 
 // ---------------------------------------------------------- claims and certs
 
-/// A HaleCore `Claim` with its `Cert`, rendered.
+mod expanded;
+mod replay;
+
+enum Proof {
+    Graph { claim:String, cert:String },
+    Terms { statement:String, proof:String },
+}
+
+/// One law, with the certificate or terms for its checker.
 struct Theorem {
     ordinal: u32,
     name: String,
-    claim: String,
-    cert: String,
+    proof: Proof,
     slice: Slice,
     /// (source path, byte start, byte end) of the law row
     provenance: Option<(String, u32, u32)>,
-    /// F.69 (LN5b): a `forbid reaches` over a group destination — its
+    /// F.69 (LN5b): a `forbid reaches` over a group or effect destination — its
     /// operands and its closure's size, for its reading over the
     /// executions (`c_<ordinal>_runs`).
     runs: Option<RunsOperands>,
 }
 
 /// The operands of a `forbid reaches` theorem's reading over the executions.
+enum Destination {
+    Group(usize),
+    Effects { atoms: Vec<usize> },
+}
+
 struct RunsOperands {
     s: usize,
-    d: usize,
+    d: Destination,
     via: (bool, bool),
     avoid: Vec<usize>,
     during: Option<usize>,
@@ -3204,6 +3215,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
     }
     let mut theorems: Vec<Theorem> = Vec::new();
     let mut not_emitted: Vec<NotEmitted> = Vec::new();
+    let mut restarts = Vec::new();
+    let mut obligations = Vec::new();
+    let mut strengthened = Vec::new();
+    let mut expanded_rows = None;
     for row in &law_rows {
         let verdict: &'static str = match row.verdict.as_str() {
             "holds" => "holds",
@@ -3211,6 +3226,43 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
             "uncertified" => "uncertified",
             _ => "invalid",
         };
+        let ir = table.rows.iter().find(|r| r.ordinal == row.ordinal);
+        if let Some((claim, q)) = ir.and_then(|r| match &r.law {
+            ClaimIr::Proof(q) => Some((r, q)),
+            _ => None,
+        }) {
+            let engine = hale_types::proof::Engine::for_predicate(&q.predicate);
+            obligations.push(format!(
+                "{{\"ordinal\": {}, \"engine\": {}, \"verdict\": {}, \"law\": {}}}",
+                row.ordinal, json_str(engine.name()), json_str(verdict),
+                claim.law_payload_json(&model.entities, &table.provenance)
+            ));
+            // The topology verdict gates admission. Reconstruct its operands
+            // from the same model and refuse any disagreement.
+            let reason = match hale_types::proof::evaluate(&table, model, q) {
+                Ok(evidence) if verdict == "holds" => {
+                    for (member, ev) in evidence.iter().enumerate() {
+                        if let hale_types::proof::Evidence::Inductive { strengthened: true, .. } = ev {
+                            strengthened.push(serde_json::json!({"ordinal":row.ordinal,"member":member}));
+                        }
+                    }
+                    let (statement, proof) = replay::statement(&evidence);
+                    theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
+                        proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
+                        provenance: row.provenance.clone(), runs: None });
+                    continue;
+                }
+                Err(hale_types::proof::Refusal::Restart { key, reason }) if verdict == "violated" => {
+                    restarts.push((row.ordinal, key));
+                    reason
+                }
+                Err(hale_types::proof::Refusal::Invalid(s) | hale_types::proof::Refusal::Missing(s) |
+                    hale_types::proof::Refusal::Violated(s)) if verdict != "holds" => s,
+                _ => return Err(format!("inconsistent proof verdict for `{}`",row.name)),
+            };
+            not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason });
+            continue;
+        }
         if verdict != "holds" {
             not_emitted.push(NotEmitted {
                 ordinal: row.ordinal,
@@ -3220,11 +3272,19 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
             });
             continue;
         }
-        let Some(ir) = table.rows.iter().find(|r| r.ordinal == row.ordinal) else {
+        let Some(ir) = ir else {
             not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason: "the law row has no lowered claim".to_string() });
             continue;
         };
-        match lower(&p, ir) {
+        let lowered = lower(&p, ir).or_else(|reason| {
+            if !matches!(ir.law, ClaimIr::ForbidReaches { .. }) {
+                return Err(reason);
+            }
+            let graphs = expanded_rows.get_or_insert_with(|| hale_types::judgment::expanded_reaches(&table,model));
+            let graph = graphs.remove(&ir.ordinal).ok_or(reason)?;
+            expanded::lower(&p, &ir.law, graph)
+        });
+        match lowered {
             Ok(mut lowered) => {
                 // The lowering round-trip (RFC #2332 P6, step 2): the
                 // operands the package states, spelled back as a Hale law
@@ -3252,19 +3312,25 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
                     });
                     continue;
                 }
-                let (claim, cert) = lowered.lean();
+                let (claim, mut cert) = lowered.lean();
                 let runs = match &lowered {
                     Lowered::ForbidReaches { s, d, via, avoid, during, closure, .. } => {
-                        Some(RunsOperands { s: *s, d: *d, via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
+                        Some(RunsOperands { s: *s, d: Destination::Group(*d), via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
+                    }
+                    Lowered::ForbidReachesEffects { s, atoms, via, avoid, during, closure, .. } => {
+                        Some(RunsOperands { s: *s, d: Destination::Effects { atoms: atoms.clone() }, via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
                     }
                     _ => None,
                 };
                 let slice = std::mem::replace(lowered.slice_mut(), Slice::Whole);
+                if matches!(slice, Slice::Expanded(_)) {
+                    // The last-step proof reads the edges and effect labels directly.
+                    cert = ".none".into();
+                }
                 theorems.push(Theorem {
                     ordinal: row.ordinal,
                     name: row.name.clone(),
-                    claim,
-                    cert,
+                    proof: Proof::Graph { claim, cert },
                     slice,
                     provenance: row.provenance.clone(),
                     runs,
@@ -3295,12 +3361,13 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
     files.insert(
         "lakefile.toml".to_string(),
         format!(
-            "# Generated by `hale verify --lean`; regenerated every build. Do not edit:\n# `hale verify --lean-check` refuses a directory that differs from a fresh\n# emission, and `--check-lean` refuses files whose digests MANIFEST.json\n# does not state.\nname = \"hale_program\"\nversion = \"0.1.0\"\ndefaultTargets = [\"Hale\"]\n\n[[lean_lib]]\nname = \"HaleCore\"\n\n[[lean_lib]]\nname = \"Hale\"\nroots = [{}]\n",
+            "# Generated by `hale verify --lean`; regenerated every build. Do not edit:\n# `hale verify --lean-check` refuses a directory that differs from a fresh\n# emission, and `--check-lean` refuses files whose digests MANIFEST.json\n# does not state.\nname = \"hale_program\"\nversion = \"0.1.0\"\ndefaultTargets = [\"Hale\"]\n\n[[lean_lib]]\nname = \"HaleCore\"\n\n[[lean_lib]]\nname = \"Hale\"\nroots = [{}{}]\n",
             if with_derivation {
                 "\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Lower\", \"Derivation\", \"Main\""
             } else {
                 "\"Model\", \"Claims\", \"Certs\", \"Proofs\", \"Main\""
-            }
+            },
+            ""
         ),
     );
     // Model.lean: the projection's rows, in the model's canonical order.
@@ -3520,6 +3587,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
                 model_of.insert(t.ordinal, "model".to_string());
                 continue;
             }
+            Slice::Expanded(graph) => {
+                expanded::emit(&mut m, t.ordinal, &p, graph, chunked);
+                model_of.insert(t.ordinal, format!("model_{}",t.ordinal));
+                slice_rule.insert(t.ordinal, expanded::RULE);
+                continue;
+            }
             Slice::Edges(edges, rule) => ("edges", "Edge", edge_rows(edges), *rule),
             Slice::Walk(keep, rule) => ("walk", "WalkVertex", walk_rows(keep), *rule),
             Slice::Up(rows, rule) => ("upstream", "Upstream", up_rows(rows), *rule),
@@ -3530,6 +3603,17 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
         slice_rule.insert(t.ordinal, rule);
     }
     files.insert("Model.lean".to_string(), m);
+    // A global absence proof is valid on every edge slice. It checks
+    // the actual label rows once, avoiding a closure scan for every
+    // vertex in a dense dependency graph.
+    let absent = |t: &Theorem| !matches!(t.slice, Slice::Expanded(_)) && match t.runs.as_ref().map(|r| &r.d) {
+        Some(Destination::Effects { atoms, .. }) => p.direct_effects.iter()
+            .all(|(_, own)| own.iter().all(|a| !atoms.contains(a))),
+        _ => false,
+    };
+    let prove_absence = theorems.iter().any(absent);
+    let effects = include_str!("../../../../../lean/Verification/Effects.lean")
+        .strip_prefix("import HaleCore\n").unwrap();
     // F.69 (LN5): the lower rows and the derivation theorem.
     if with_derivation {
         let lo = &p.lower;
@@ -3593,24 +3677,56 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
         let mut dv = String::from("-- Generated by `hale verify --lean --lean-derive`: the stated relations are the\n-- reference derivation's (spec/verification.md § The reference derivation).\n-- A refusal here is a soundness bug in the derivation or the projection.\nimport HaleCore\nimport Lower\nimport Claims\nimport Proofs\nopen HaleCore\n\n/-- The edges, function publishes, subscribers, locus subjects and routes the\npackage states are exactly those HaleCore.Derive derives from the lower rows. -/\ntheorem derivation_checked : derivationOk lower full = true := by decide +kernel\n");
         // F.69 (LN5b): each `forbid reaches` theorem's reading over the
         // executions, inside the budget `sliceOk` costs the kernel.
+        let mut effects_loaded = prove_absence;
         let runs_budget = opts.runs_budget.unwrap_or(RUNS_DEFAULT_BUDGET);
         for t in &theorems {
             let Some(ro) = &t.runs else { continue };
+            if matches!(t.slice, Slice::Expanded(_)) {
+                runs_skipped.push((t.ordinal, "the expanded call and delivery vertices are absent from the contracted execution model".into()));
+                continue;
+            }
             let cost = p.edges.len() * (ro.closure + p.roots(ro.s, ro.during).len()).max(1);
             if cost > runs_budget {
                 runs_skipped.push((t.ordinal, format!("over budget: {} edges against {} roots and closure members, the budget is {}", p.edges.len(), ro.closure + p.roots(ro.s, ro.during).len(), runs_budget)));
                 continue;
             }
             let md = model_of.get(&t.ordinal).cloned().unwrap_or_else(|| "model".to_string());
-            let claim_terms = format!("{} {} ⟨{}, {}⟩ {} {}", ro.s, ro.d, ro.via.0, ro.via.1, lean_list(&ro.avoid), opt(ro.during));
+            let dest = match &ro.d {
+                Destination::Group(d) => *d,
+                Destination::Effects { atoms, .. } => {
+                    if !effects_loaded {
+                        dv.push_str(effects);
+                        effects_loaded = true;
+                    }
+                    let (n, src, atoms, av, d) = (t.ordinal, ro.s, lean_list(atoms), lean_list(&ro.avoid), opt(ro.during));
+                    let via = format!("⟨{}, {}⟩", ro.via.0, ro.via.1);
+                    let proof = if absent(t) {
+                        "  absent_effects (by decide +kernel)".to_owned()
+                    } else {
+                        format!("  effects_full (s := {md}) (src := {src}) (atoms := {atoms}) (av := {av}) (d := {d})
+    (v := {via}) (S := match cert_{n} with | .closure S => S | _ => [])
+    rfl rfl rfl rfl (by decide +kernel) c_{n}")
+                    };
+                    dv.push_str(&format!("
+theorem c_{n}_full : claim_{n}.holds full :=
+{proof}
+
+theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full.roots {src} {d},
+    InScope {via} {av} a fr → full.carriesAny fr.fn {atoms} = false :=
+  fun _ he => effects_runs (P := prog) (m := full) (s := {src}) (atoms := {atoms}) (av := {av}) (d := {d})
+    (v := {via}) derivation_checked c_{n}_full he
+"));
+                    runs_stated.push(n);
+                    continue;
+                }
+            };
             dv.push_str(&format!(
-                "\n/-- `{}` (law ordinal {}), lifted from its slice to the whole model. -/\ntheorem c_{}_full : claim_{}.holds full :=\n  holds_full_of_slice (s := {}) (S := (match cert_{} with | .closure S => S | _ => [])) rfl rfl rfl rfl (by decide +kernel) c_{}\n\n/-- What `{}` means over the executions (HaleCore.Semantics): no running frame of a\nfunction of the destination carries a chain of calls and deliveries from a root. -/\ntheorem c_{}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, fr.fn ∈ full.groupFns {} →\n    ∀ a ∈ full.roots {} {}, ¬ Carries ⟨{}, {}⟩ {} a fr :=\n  fun _ he => forbidReaches_semantics (s := {}) (d := {}) (v := ⟨{}, {}⟩) (av := {}) (during := {}) derivation_checked (derivationOk_wf derivation_checked) c_{}_full he\n",
+                "\n/-- `{}` (law ordinal {}), lifted from its slice to the whole model. -/\ntheorem c_{}_full : claim_{}.holds full :=\n  holds_full_of_slice (s := {}) (S := (match cert_{} with | .closure S => S | _ => [])) rfl rfl rfl rfl (by decide +kernel) c_{}\n\n/-- What `{}` means over the executions (HaleCore.Semantics): no running frame of a\nfunction of the destination carries a chain of calls and deliveries from a root. -/\ntheorem c_{}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, fr.fn ∈ full.groupFns {} →\n    ∀ a ∈ full.roots {} {}, ¬ Carries ⟨{}, {}⟩ {} a fr :=\n  fun _ he => forbidReaches_semantics (P := prog) (m := full) (s := {}) (d := {}) (v := ⟨{}, {}⟩) (av := {}) (during := {}) derivation_checked (derivationOk_wf derivation_checked) c_{}_full he\n",
                 t.name, t.ordinal, t.ordinal, t.ordinal, md, t.ordinal, t.ordinal,
-                t.name, t.ordinal, ro.d, ro.s, opt(ro.during), ro.via.0, ro.via.1, lean_list(&ro.avoid),
-                ro.s, ro.d, ro.via.0, ro.via.1, lean_list(&ro.avoid), opt(ro.during), t.ordinal
+                t.name, t.ordinal, dest, ro.s, opt(ro.during), ro.via.0, ro.via.1, lean_list(&ro.avoid),
+                ro.s, dest, ro.via.0, ro.via.1, lean_list(&ro.avoid), opt(ro.during), t.ordinal
             ));
             runs_stated.push(t.ordinal);
-            let _ = claim_terms;
         }
         files.insert("Derivation.lean".to_string(), dv);
     }
@@ -3618,17 +3734,55 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
     let mut c = String::from("-- Generated by `hale verify --lean`: the certified law rows as claims, in law\n-- ordinal order. A row the judgment did not certify, or the projection does\n-- not carry, is named in MANIFEST.json and has no claim here.\nimport HaleCore\nopen HaleCore\n\n");
     let mut k = String::from("-- Generated by `hale verify --lean`: the compiler's certificate for each claim.\nimport HaleCore\nopen HaleCore\n\n");
     let mut pr = String::from("-- Generated by `hale verify --lean`: each claim, proved from its certificate by\n-- HaleCore.check_sound; the kernel evaluates `check` on the stated rows.\nimport HaleCore\nimport Model\nimport Claims\nimport Certs\nopen HaleCore\n\n");
+    let has_terms = theorems.iter().any(|t| matches!(t.proof, Proof::Terms { .. }));
+    if has_terms || !restarts.is_empty() {
+        // Only the graph rows have parallel HaleCore Claim / Cert entries.
+        c.push_str("-- Term obligations are stated directly in Proofs.lean.\n");
+        pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
+        pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
+        pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
+        pr.push('\n');
+    }
+    // A negative witness can be replayed even when no positive law
+    // was admitted. Keep the failed ordinal out of the theorem list.
+    for (ordinal, key) in restarts {
+        pr.push_str(&replay::restart(ordinal, key));
+    }
+    if prove_absence {
+        pr.push_str("-- Globally absent effects are proved directly from the label rows.\n");
+        pr.push_str(effects);
+        pr.push('\n');
+    }
+    if theorems.iter().any(|t| matches!(t.slice, Slice::Expanded(_))) {
+        pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
+        pr.push('\n');
+    }
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
     for (i, t) in theorems.iter().enumerate() {
-        c.push_str(&format!("/-- `{}` (law ordinal {}) -/\ndef claim_{} : Claim := {}\n\n", t.name, t.ordinal, t.ordinal, t.claim));
-        k.push_str(&format!("def cert_{} : Cert := {}\n", t.ordinal, t.cert));
-        // `decide +kernel`: the kernel evaluates `check` on the stated rows
-        // and the elaborator builds no `Decidable` term of its own, whose
-        // depth grew with every key and edge and reached the elaborator's
-        // recursion limit at a few hundred.
-        let md = model_of.get(&t.ordinal).cloned().unwrap_or_else(|| "model".to_string());
-        pr.push_str(&format!("theorem c_{} : claim_{}.holds {} := check_sound claim_{} {} cert_{} (by decide +kernel)\n", t.ordinal, t.ordinal, md, t.ordinal, md, t.ordinal));
+        match &t.proof {
+            Proof::Terms { statement, proof } => {
+                pr.push_str(&format!("theorem c_{} : {} := {}\n", t.ordinal, statement, proof));
+            }
+            Proof::Graph { claim, cert } => {
+                c.push_str(&format!("/-- `{}` (law ordinal {}) -/\ndef claim_{} : Claim := {}\n\n", t.name, t.ordinal, t.ordinal, claim));
+                k.push_str(&format!("def cert_{} : Cert := {}\n", t.ordinal, cert));
+                // `decide +kernel`: the kernel evaluates `check` on the stated rows
+                // and the elaborator builds no `Decidable` term of its own, whose
+                // depth grew with every key and edge and reached the elaborator's
+                // recursion limit at a few hundred.
+                let md = model_of.get(&t.ordinal).cloned().unwrap_or_else(|| "model".to_string());
+                let n = t.ordinal;
+                let proof = if matches!(t.slice, Slice::Expanded(_)) {
+                    format!("HaleExpanded.sound claim_{n} {md} (by decide +kernel)")
+                } else if absent(t) {
+                    "absent_effects (by decide +kernel)".to_owned()
+                } else {
+                    format!("check_sound claim_{n} {md} cert_{n} (by decide +kernel)")
+                };
+                pr.push_str(&format!("theorem c_{n} : claim_{n}.holds {md} := {proof}\n"));
+            }
+        }
         let line = proofs_header_lines + 1 + i;
         let (src, start, end, l, col) = match &t.provenance {
             Some((path, s, e)) => {
@@ -3651,9 +3805,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
     if !p.group_defs.is_empty() {
         pr.push_str("\n/-- Every `group g = base except { … }` states the base's members less its exclusions. -/\ntheorem groups_defined : groupDefsOk model = true := by decide +kernel\n");
     }
-    let names: Vec<String> = theorems.iter().map(|t| format!("claim_{}", t.ordinal)).collect();
-    c.push_str(&format!("/-- Every claim this package proves, in law ordinal order. -/\ndef claims : List Claim := {}\n", lean_list(&names)));
-    let cert_names: Vec<String> = theorems.iter().map(|t| format!("cert_{}", t.ordinal)).collect();
+    let names: Vec<String> = theorems.iter().filter(|t| matches!(t.proof, Proof::Graph { .. })).map(|t| format!("claim_{}", t.ordinal)).collect();
+    let graph = if has_terms { "graph " } else { "" };
+    c.push_str(&format!("/-- Every {graph}claim this package proves, in law ordinal order. -/\ndef claims : List Claim := {}\n", lean_list(&names)));
+    let cert_names: Vec<String> = theorems.iter().filter(|t| matches!(t.proof, Proof::Graph { .. })).map(|t| format!("cert_{}", t.ordinal)).collect();
     k.push_str(&format!("\ndef certs : List Cert := {}\n", lean_list(&cert_names)));
     files.insert("Claims.lean".to_string(), c);
     files.insert("Certs.lean".to_string(), k);
@@ -3665,6 +3820,30 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
             if with_derivation { "import Derivation\n" } else { "" }
         ),
     );
+    let mut extra = String::new();
+    if !obligations.is_empty() {
+        let states: Vec<_> = model.analyses.proof_bodies.states.iter().filter_map(|(name, state)| {
+            let s = state.as_ref().ok()?;
+            let fixed = &s.saturation;
+            let facts: Vec<_> = fixed.basis.iter().map(|p| {
+                p.bind(&mut |i| Ok::<_, ()>(hale_model::proof::Word::Arg(s.fields[*i].clone())))
+                    .unwrap().to_string()
+            }).collect();
+            Some(serde_json::json!({"locus":name, "initial_vectors":s.initial.len(),
+                "writes":s.writes.len(), "commits":s.updates.len(), "candidates":fixed.candidates,
+                "removed_per_round":fixed.removed_per_round, "limited":fixed.limited,
+                "fixed_point":fixed.removed_per_round.last()==Some(&0), "inferred":facts}))
+        }).collect();
+        if !states.is_empty() {
+            let summary = serde_json::json!({"states":states, "strengthened":strengthened});
+            extra.push_str(&format!("  \"saturation\": {summary},\n"));
+        }
+        extra.push_str(&format!("  \"obligations\": [{}],\n", obligations.join(", ")));
+    }
+    if has_terms {
+        let ids: Vec<_> = theorems.iter().filter(|t| matches!(t.proof, Proof::Terms { .. })).map(|t| t.ordinal).collect();
+        extra.push_str(&format!("  \"term_proofs\": {},\n",lean_list(&ids)));
+    }
     let not: Vec<String> = not_emitted
         .iter()
         .map(|n| format!("    {{\"ordinal\": {}, \"name\": {}, \"verdict\": \"{}\", \"reason\": {}}}", n.ordinal, json_str(&n.name), n.verdict, json_str(&n.reason)))
@@ -3718,7 +3897,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
         atoms.join(", "),
         types.join(", "),
         field_names.join(", "),
-        counters,
+        format_args!("{counters}{extra}"),
         derivation_json,
         manifest_theorems.join(",\n"),
         not.join(",\n"),
@@ -3736,7 +3915,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
 
 /// The top-level modules an emission writes or not by its options (F.69,
 /// LN5: the derivation's), the only files a re-emission may remove.
-const OPTIONAL_MODULES: &[&str] = &["Lower.lean", "Derivation.lean"];
+const OPTIONAL_MODULES: &[&str] = &["Lower.lean", "Derivation.lean", "Artifact.lean"];
+
+pub(crate) fn needs_replay(em: &Emission, dir: &Path) -> bool {
+    em.files.contains_key("Artifact.lean") || dir.join("Artifact.lean").exists()
+        || em.files["MANIFEST.json"].contains("\"obligations\":")
+}
 
 /// Write an emission to `dir`, replacing the generated files; `.lake/` (the
 /// build directory) is left alone.
@@ -3999,7 +4183,13 @@ pub(crate) fn check_lean(dir: &Path, program: &Identities, target: &Path) -> u8 
             manifest.get("program").and_then(|v| v.as_str()).unwrap_or("the program"),
             if derived { " and the derivation of its relations" } else { "" }
         );
+        if let Some(artifact) = manifest.get("artifact") {
+            println!("Lean checked the artifact bindings {}",artifact);
+        }
         return 0;
+    }
+    if manifest.get("artifact").is_some() && text.contains("Artifact.lean:") {
+        eprintln!("artifact proof refused. Check the target profile, linked entry, returned value and reachable calls.");
     }
     // Map each Lean error back to the claim it refused.
     let theorems = manifest.get("theorems").and_then(|v| v.as_array()).cloned().unwrap_or_default();
