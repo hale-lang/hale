@@ -779,8 +779,9 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                 eprintln!("{}", msg);
                 return 2;
             }
+            let label = if em.idempotency.is_some() { "claim " } else { "" };
             println!(
-                "wrote the Lean package to {}: {} theorem(s), {} law row(s) not emitted (MANIFEST.json names them)",
+                "wrote the Lean package to {}: {} {label}theorem(s), {} law row(s) not emitted (MANIFEST.json names them)",
                 dir, em.theorems, em.not_emitted
             );
             match &em.derivation {
@@ -805,6 +806,9 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
                     }
                 }
             }
+            if let Some(summary) = &em.idempotency {
+                println!("Emitted model results for {summary}. Use `--check-lean` to check their roots.");
+            }
         }
         if let Some(dir) = &lean_check_dir {
             match super::lean::check_emission(&em, Path::new(dir)) {
@@ -826,15 +830,7 @@ pub(crate) fn check_loaded(target: &Path, gate_warnings: bool, snap: &Snapshot) 
         // The package is checked AS THIS PROGRAM'S: its identities must be
         // the program's now, or its proofs are about something else.
         if let Some(dir) = &check_lean_dir {
-            // Graph identities omit bodies and external bytes. For these
-            // packages also compare every file with a fresh emission.
-            if super::lean::needs_replay(&em, Path::new(dir)) {
-                if let Err(problems) = super::lean::check_emission(&em, Path::new(dir)) {
-                    eprintln!("--check-lean: stale proof inputs. Repeat the original Lean flags and regenerate the package. {}", problems.join(", "));
-                    return 1;
-                }
-            }
-            let code = super::lean::check_lean(Path::new(dir), &em.identities, target);
+            let code = super::lean::check_lean(Path::new(dir), &em, target);
             if code != 0 {
                 return code;
             }

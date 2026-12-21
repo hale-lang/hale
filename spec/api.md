@@ -4209,6 +4209,13 @@ no default, so the question is asked at every write. `creates` is honestly
 idempotent only when the caller supplies the key. The spelling of the
 markers is a placeholder.
 
+For an immediate retry, `@idempotent` says that a second call with
+the same arguments preserves the state left by the first. Its reply
+can differ. A retry after another write requires separate evidence.
+`hale verify --lean` reports model proofs, counterexamples and open or
+assumed markers per method (see `verification.md`, “Immediate repetition
+of a repository method”). The marker remains required on writes.
+
 **Extra methods.** A method beyond the four (`find_by_customer`) is allowed
 and carries a class like any other; a transport cannot render it from its
 shape alone.

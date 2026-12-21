@@ -4373,7 +4373,9 @@ pub fn derive_application_model_over(
     prov.records = records;
     let mut model = ApplicationModel {
         analyses: hale_model::Analyses {
-            proof_bodies: crate::proof::derive(&programs, &publication_spans, inputs.typed_bodies),
+            proof_bodies: crate::proof::derive(&programs, &publication_spans, inputs.typed_bodies, |id| {
+                site_of(id).and_then(|s| fn_of_site.get(&s).copied())
+            }),
             dispatch_plan,
             stdlib_absorption,
             constructions,

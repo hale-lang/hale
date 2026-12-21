@@ -49,6 +49,18 @@ pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidenc
     if proves(&goal, true, &mut vec![], inputs, &mut 1024) {
         return Ok(Evidence::Universal { inputs, goal });
     }
+    if let Some(xs) = counterexample(&goal, inputs) {
+        return Err(Violated(format!(
+            "`{name}` on {xs:?} falsifies the contract"
+        )));
+    }
+    Err(Missing(format!(
+        "`{name}` could not be established within the arithmetic and case-split budgets"
+    )))
+}
+
+/// Sampling can supply a concrete refutation, never a proof.
+pub(super) fn counterexample(goal: &Goal, inputs: usize) -> Option<Vec<i64>> {
     let mut xs = vec![0; inputs];
     for k in [0, 1, -1, i64::MAX, i64::MIN, 2, -2] {
         for i in 0..=inputs {
@@ -58,9 +70,7 @@ pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidenc
                 xs[i] = k
             }
             if !goal.eval(&|i| xs[*i]) {
-                return Err(Violated(format!(
-                    "`{name}` on {xs:?} falsifies the contract"
-                )));
+                return Some(xs);
             }
             if i == inputs {
                 xs.fill(0)
@@ -69,9 +79,7 @@ pub(super) fn check<'a>(name: &str, inputs: usize, goal: Goal) -> Result<Evidenc
             }
         }
     }
-    Err(Missing(format!(
-        "`{name}` could not be established within the arithmetic and case-split budgets"
-    )))
+    None
 }
 
 fn same(a: &Term, b: &Term, n: usize) -> bool {
