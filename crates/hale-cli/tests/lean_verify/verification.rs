@@ -242,7 +242,7 @@ fn main() {{ Runner {{ }}; }}
             open.iter().all(|row| row["verdict"] == "uncertified"),
             "{m}"
         );
-        assert_eq!(m["term_proofs"], serde_json::json!([]), "{m}");
+        assert_eq!(m["theorems"], serde_json::json!([]), "{m}");
     }
     // A sibling file in the declaring seed can supply the definitions
     // even though the application still has the wrong multiplier.
