@@ -38,14 +38,16 @@ fn check(seed: &Path) -> String {
 
 // ---------------------------------------------------------------- 1 of 4
 
-/// A handler that blocks, for a locus placed on an async_io pool.
+/// A handler that blocks, for a locus placed on an async_io pool. Its
+/// leaf is a Unix connect, which holds its thread; `stdin::read_line`
+/// parks on an async_io pool since GH #2532 and is no longer advised on.
 const BLOCKING_WORKER: &str = "\
 type Ev { n: Int; }
 
 locus Worker {
     bus { subscribe \"e\" as on_e of type Ev; }
     fn on_e(e: Ev) {
-        println(std::io::stdin::read_line());
+        println(std::io::unix::connect(\"/run/x.sock\") or -1);
     }
 }
 ";

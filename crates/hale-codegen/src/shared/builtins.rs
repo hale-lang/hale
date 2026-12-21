@@ -2152,6 +2152,9 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             mailbox_drain_pending_ty,
             None,
         );
+        // GH #2535: `yield;` on an async_io pool's coroutine parks it.
+        self.module
+            .add_function("lotus_yield_park", void_t.fn_type(&[], false), None);
 
         // m45-followup: process-wide bus router living in the C
         // runtime. Replaces the per-program LLVM-side

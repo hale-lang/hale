@@ -764,8 +764,10 @@ the thread it runs on, whatever pool that is:
   the drain before the cells behind it (the worker delivers it
   between cells, as before, and a delivery does not overtake it);
 - on a pinned thread, its mailbox (below);
-- on a `where async_io` pool, a sleep parks the coroutine and the
-  worker delivers meanwhile, so it needs no drain.
+- on a `where async_io` pool, a sleep or a `yield;` parks the coroutine and
+  the worker delivers meanwhile, so it needs no drain; a `yield;` inside a
+  handler there lets the pool deliver too, the handler's own locus
+  included (GH #2535).
 
 A handler a park point runs is not itself a `run()`: a park point
 inside it delivers nothing, as a handler run by main's drain does not
@@ -1122,9 +1124,23 @@ thread). What holds:
   pool has none. No Hale code runs on one, so the pool's one-worker
   promise above stands.
 
-Still holding the worker: `std::process::{run, run_with, wait,
-read_stdout, read_stderr}`, `std::io::stdin` reads and an `@ffi` call
-that blocks. `std::io::file`'s `seek`, `at_eof` and close run in place;
+Since v0.55.0 a process and stdin wait the same way (GH #2532):
+`std::process::run` and `run_with` (the start, the drain of its outputs and
+the reap together) and a `wait` with no deadline run on a helper, and a child
+started there gets the signal mask of the handler that asked for it, never
+the helper's, which blocks every signal; a `wait` or `try_wait` with a
+deadline, and `kill`'s grace period, park on a timer between their polls;
+`std::io::stdin::read_line` runs on a helper, as its stream may hold bytes no
+readiness wait would see, and `read_byte` parks on stdin's readiness.
+`read_stdout` and `read_stderr` never waited: a child's pipes are read
+without blocking.
+
+What still holds the worker is an `@ffi` call that blocks, and code that
+computes for a long time without a park point, for which `yield;` is the
+park point: on an `async_io` pool it parks the coroutine on a timer already
+due, so the worker serves what is ready, a delivery to the same locus
+included, before it resumes (GH #2535; until v0.55.0 it gave the worker to
+nobody). `std::io::file`'s `seek`, `at_eof` and close run in place;
 they wait for no data.
 
 Each pass of the drain loop polls the pool's fds, resumes the
