@@ -74,12 +74,15 @@ def growthSafe (l : Layout) (policy : Policy) (fresh : Chunk) (old : List Span) 
     ∀ tail last, Trace l {fresh with used := u} tail last → old.Pairwise Span.disjoint →
       (old ++ span :: tail).Pairwise Span.disjoint
 
-theorem installed {l : Layout} {policy : Policy} {fresh : Chunk} {old : List Span} {n a size : Nat}
+theorem acquired {l : Layout} {policy : Policy} {fresh : Chunk} {old : List Span} {n a size : Nat}
     (fit : policy.total + capacity policy n a < 2^l.bits)
     (power : ∃ k, alignment a = 2^k)
     (request : decideGrowth l policy n a = .request size)
     (provider : Provided l fresh size old) :
-    growthSafe l policy fresh old n a := by
+    let actual := install l policy fresh n a
+    Valid l fresh n a ∧ (reserve l fresh n a).stop ≤ l.base fresh + fresh.capacity ∧
+    bump l fresh n a = some (actual.1,actual.2.1) ∧
+    actual.2.2 = policy.total + fresh.capacity ∧ (policy.limit = 0 ∨ actual.2.2 ≤ policy.limit) := by
   rw [budget fit] at request
   unfold decision at request
   simp only at request
@@ -111,9 +114,22 @@ theorem installed {l : Layout} {policy : Policy} {fresh : Chunk} {old : List Spa
     simp only [ite_eq_left within] at entry
     simp only [bump] at entry ⊢
     split <;> first | rfl | (rename_i miss; rw [ite_eq_right miss] at entry; contradiction)
-  have ⟨start,aligned,finish,_,used,_⟩ := (safe ok).2 p u step
   have exactTotal : total = policy.total + fresh.capacity :=
     Nat.mod_eq_of_lt (show policy.total + fresh.capacity < 2^l.bits by rw [cap]; exact fit)
+  exact ⟨ok,within,step,exactTotal,by change policy.limit = 0 ∨ total ≤ policy.limit; omega⟩
+
+theorem installed {l : Layout} {policy : Policy} {fresh : Chunk} {old : List Span} {n a size : Nat}
+    (fit : policy.total + capacity policy n a < 2^l.bits)
+    (power : ∃ k, alignment a = 2^k)
+    (request : decideGrowth l policy n a = .request size)
+    (provider : Provided l fresh size old) :
+    growthSafe l policy fresh old n a := by
+  let actual := install l policy fresh n a
+  let p := actual.1
+  let u := actual.2.1
+  let total := actual.2.2
+  have ⟨ok,_,step,exactTotal,permitted⟩ := acquired fit power request provider
+  have ⟨start,aligned,finish,_,used,_⟩ := (safe ok).2 p u step
   change _ ∧ (l.base fresh ≤ p ∧ _) ∧ p + nonzero n = l.base fresh + u ∧ u ≤ fresh.capacity ∧ total = _ ∧ (policy.limit = 0 ∨ total ≤ policy.limit) ∧ _
   have apart : ∀ b ∈ old, ∀ x : Span,
       l.base fresh ≤ x.start → x.stop ≤ l.base fresh + fresh.capacity → b.disjoint x := by
@@ -121,10 +137,9 @@ theorem installed {l : Layout} {policy : Policy} {fresh : Chunk} {old : List Spa
     have d := provider.separate b prior
     simp only [Span.disjoint,Span.stop,Layout.base] at d lo hi ⊢
     omega
-  refine ⟨aligned,⟨by omega,?_⟩,finish,used,exactTotal,?_,?_,?_⟩
+  refine ⟨aligned,⟨by omega,?_⟩,finish,used,exactTotal,permitted,?_,?_⟩
   · change p + nonzero n ≤ l.base fresh + fresh.capacity
     omega
-  · omega
   · intro b prior
     have disjoint := apart b prior ⟨p,nonzero n⟩ (by simp; omega)
       (by simp only [Span.stop]; omega)

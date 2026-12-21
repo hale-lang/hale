@@ -350,12 +350,19 @@ size and applies its byte budget. Assuming the provider returns an empty,
 disjoint chunk of that size, the new reservation fits and later writes
 stay separate from earlier live allocations.
 
-`arena_serialized` checks successful reservations within a shared
-chunk. On native, Lean checks that the wrapper locks and unlocks the
-same mutex around the allocation call. It shows that contention between
-a cursor read and the store preserves the cursor snapshot under the
-mutex contract. Wasm requires unshared memory and one non-reentrant
-agent. A Wasm proof here gives no guarantee about shared-memory threads.
+`arena_serialized` follows successful shared reservations from an
+empty arena through repeated growth. On native, Lean checks that the
+wrapper locks and unlocks the same mutex around the allocation call.
+A contender can block while the current worker holds a new chunk.
+The proof recovers the serial order of the grants, keeps allocations
+in earlier chunks live and checks the total against the byte budget.
+For example, a new 64-byte chunk can bring the total from 64 to 128
+when the limit is 128. A limit of 127 rules out that growth step.
+
+The proof assumes the mutex contract, a fresh mapped block from the
+provider and no reset or reclamation during the history. Wasm requires
+unshared memory and one non-reentrant agent. A Wasm proof here gives
+no guarantee about shared-memory threads.
 
 ## Auditing an entire proof package
 

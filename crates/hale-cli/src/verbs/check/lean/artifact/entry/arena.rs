@@ -5,6 +5,7 @@ use super::*;
 const ARENA: &str = include_str!("../../../../../../../../lean/Verification/Arena.lean");
 const MACH: &str = include_str!("../../../../../../../../lean/Verification/NativeArena.lean");
 const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmArena.lean");
+const POOL: &str = include_str!("../../../../../../../../lean/Verification/Pool.lean");
 const SHARED: &str = include_str!("../../../../../../../../lean/Verification/SharedArena.lean");
 const ENTRY: &str = "lotus_arena_alloc";
 const CORE: &str = "lotus_arena_alloc_nolock";
@@ -19,6 +20,7 @@ pub(super) fn emit(
     let wasm = target.arch == TargetArch::Wasm32;
     text.push_str(ARENA);
     text.push_str(GROWTH);
+    text.push_str(POOL);
     text.push_str(SHARED);
     text.push_str(if wasm { WASM } else { MACH });
     let mut meta = json!({
@@ -31,7 +33,8 @@ pub(super) fn emit(
     });
     let gate = if wasm { ".singleAgent" } else { "(.mutex 88)" };
     meta["serialization"] = json!({"theorem":"arena_serialized",
-        "scope":"successful reservations within one live chunk",
+        "scope":"successful reservations, lazy first head, growth, disjoint live chunks and cumulative byte limits",
+        "provider":"empty mapped chunk of requested capacity disjoint from every live chunk",
         "requires":if wasm {"one non-reentrant agent with unshared linear memory"} else {"successful POSIX mutex operations on a live shared arena"}});
     let code = if wasm {
         format!(

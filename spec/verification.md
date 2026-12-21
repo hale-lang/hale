@@ -2487,14 +2487,31 @@ initialized arena. Wasm32 has no such mutex calls. The decoder checks
 a single unshared memory, argument narrowing and the successful branch
 through the same core. The host must use a single non-reentrant agent.
 
-The schedule relation admits acquisition, blocked attempts, reads of a
-cursor snapshot, stores and release. Only the worker that acquired the
-arena may complete a reservation. The proof establishes that the snapshot
-still matches the current cursor at the store and that any finite prefix
-refines a sequence of disjoint bumps. It covers successful reservations
-within one live chunk with valid requests. It does not establish mutex
-implementation correctness, scheduling fairness, concurrent growth,
-reclamation, or execution by multiple Wasm agents.
+The schedule admits acquisition, blocked attempts, a snapshot of the
+chain and byte policy, a provider response on first use or a miss, the
+commit and release. A worker may block while another holds a fresh
+chunk. Only the holder can commit it. The proof derives that the
+snapshot still matches the shared state at commit time.
+
+For any finite prefix of successful allocations, `arena_serialized`
+produces a serial history with the same workers, request sizes,
+alignments, pointers and final state. Its specification uses division
+to align absolute addresses and unbounded arithmetic for the budget.
+The decoded operations use masks and fixed-width arithmetic. Given valid
+requests and representable intermediate values, Lean proves agreement
+through any number of head changes. From an empty or consistent chain,
+the cursor stays within each mapped payload, the recorded total equals
+the sum of live capacities, and every nonzero limit holds. The provider
+must supply a fresh empty block with the requested capacity, disjoint
+from the full extent of every live chunk, headers included. All grants
+are aligned, remain live, and are pairwise disjoint. Writes to any
+preexisting allocation commute with writes to any new grant.
+
+This model covers an allocation epoch without reset or reclamation.
+Head installation and the first cursor store form one commit for other
+allocators under the same lock. Readers outside the lock, the mutex
+implementation, scheduler fairness, provider internals, allocation
+failure and multiple Wasm agents remain outside the theorem.
 
 ### Importing Lean proof dependencies
 
