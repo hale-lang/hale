@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#b2af7a94
+== crates/hale-stdlib/hl/api_rpc.hl#0a248cc1
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -8651,6 +8651,31 @@ shared	App@literal1.ask	__ApiClient_Stored #389c4415
 -- App@literal1.server	Server
 row	~	Server	pool:k	entry	off owner
 row	~.store	Store	pool:k	inherited
+
+== tests/hale/api/intra_process_inline_pool_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:side	async_io
+row	App@literal1	App	main	default
+row	App@literal1.log	Log	pool:side	entry	off owner
+-- App@literal1.a	Asker
+row	~	Asker	pool:db	entry	off owner
+row	~.db	__ApiClient_Stored	pool:db	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:db	inherited
+shared	App@literal1.server	Server #b6b50467
+
+== tests/hale/api/intra_process_inline_test.hl
+root	App
+row	App@literal1	App	main	default
+row	App@literal1.store	Store	main	default
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
+-- App@literal1.fask	__ApiClient_Fronted
+row	~	__ApiClient_Fronted	main	default
+row	~.__transport	__StdApiIntraClient	main	inherited
+-- App@literal1.front	Front
+row	~	Front	main	default
+row	~.inner	__ApiClient_Stored	main	inherited
+row	~.inner.__transport	__StdApiIntraClient	main	inherited
 
 == tests/hale/api/intra_process_test.hl
 root	App

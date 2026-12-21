@@ -415,6 +415,8 @@ ns std::io::stdout open_prefixes=[]
 ns std::api open_prefixes=[]
   local_context alloc
   run_until_stopped syscall|block|time
+  __rv_frame_close syscall|block
+  __rv_frame_open syscall
   __rv_lookup syscall
   __rv_name syscall
   __rv_open syscall
@@ -850,6 +852,8 @@ std::api::ServedContext | lookup=api@2 | locus=false | effects=- | sig=- | parks
 std::api::StaticRoles | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::StaticRoles` | suggest=-
 std::api::Surface | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::Surface` | suggest=-
 std::api::VaultPrincipals | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::VaultPrincipals` | suggest=-
+std::api::__rv_frame_close | lookup=api@2 | locus=false | effects=syscall|block | sig=(Int) -> Unit | ret_ty=() | or=- | parks=true | holds=true | unknown=- | suggest=__rv_frame_close
+std::api::__rv_frame_open | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_frame_open
 std::api::__rv_lookup | lookup=api@2 | locus=false | effects=syscall | sig=(Str) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_lookup
 std::api::__rv_name | lookup=api@2 | locus=false | effects=syscall | sig=(Str, Int) -> Unit | ret_ty=() | or=- | parks=false | holds=false | unknown=- | suggest=__rv_name
 std::api::__rv_open | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_open
