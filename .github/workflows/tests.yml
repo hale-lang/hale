@@ -2433,11 +2433,12 @@ jobs:
         run: lscpu | grep -E 'Model name|Flags' | cut -c1-2000
 
       # GH #2544: with `ld.lld` on PATH the compiler links with LLD (LTO
-      # stays off unless LOTUS_LTO asks for it), and that is the link the
-      # native proofs follow. Without it the build falls back to the
-      # system linker: `main` then reaches thread-local state through the
-      # GOT, which command replay does not decode, and five native cases
-      # are refused. The lld-18 package installs only the versioned name.
+      # stays off unless LOTUS_LTO asks for it), which is the default
+      # build of a machine that has it. Without it the build falls back
+      # to the system linker, where `main` reaches thread-local state
+      # through the GOT. Command replay decodes both forms, and one case
+      # builds with the system linker on purpose. The lld-18 package
+      # installs only the versioned name.
       - *install-llvm-runtime
       - name: Put ld.lld on PATH
         run: |

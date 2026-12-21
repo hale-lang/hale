@@ -1,5 +1,7 @@
 #[path = "verification/commands.rs"]
 mod commands;
+#[path = "verification/system_linker.rs"]
+mod system_linker;
 use super::{lake, repo, run, scratch};
 use std::{
     fs,
