@@ -1315,11 +1315,11 @@ pub const SURFACES: &[NsSurface] = &[
             // exposure's transport leaves the answer and the caller waits.
             row!("__rv_lookup", SYSCALL, [Str] -> Int, Intrinsic(ApiRvLookupRaw)),
             row!("__rv_name", SYSCALL, [Str, Int] -> Unit, Intrinsic(ApiRvNameRaw)),
-            row!("__rv_open", SYSCALL, [] -> Int, Intrinsic(ApiRvOpenRaw)),
+            row!("__rv_open", SYSCALL, [Int] -> Int, Intrinsic(ApiRvOpenRaw)),
             row!("__rv_put", SYSCALL, [Int, Str] -> Unit, Intrinsic(ApiRvPutRaw)),
             row!("__rv_start", SYSCALL, [Int] -> Int, Intrinsic(ApiRvStartRaw)),
             row!("__rv_take", SYSCALL, [Int] -> Str, Intrinsic(ApiRvTakeRaw)),
-            row!("__rv_wait", SYSCALL | BLOCK, [Int, Int] -> Int, Intrinsic(ApiRvWaitRaw)),
+            row!("__rv_wait", SYSCALL | BLOCK, [Int] -> Int, Intrinsic(ApiRvWaitRaw)),
         ],
         open_prefixes: &[],
     },

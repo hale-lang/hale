@@ -948,7 +948,10 @@ room, and a caller outside the program cannot be made to; write
 \`on_full: refuse\`, or serve it over \`intra_process::Rpc\`").
 
 **`timeout:`** bounds a call from the moment it is made, the wait for room
-included. A call is *waiting* (for room, or queued), *started* (the
+included: its deadline is fixed before the call is handed over, and the
+receiver's start and the answer are both judged against it, so a call
+whose time passed before the receiver was free is never started, and an
+answer that comes after the deadline does not replace the timeout. A call is *waiting* (for room, or queued), *started* (the
 receiver has begun it) or *answered*, and the caller and the receiver's
 thread decide between waiting and started by one compare under a lock,
 so a timeout and a start that race have one winner, and the caller is told
@@ -967,7 +970,7 @@ which:
 |---|---|---|
 | it returned, or failed with its own error | `Result`, `HandlerError` | yes |
 | it failed with `ClosureViolation` | `ServerError` | in part, perhaps |
-| the receiver failed, drained or was replaced before the call started; the time passed while it waited | `Refusal`, `unavailable` | no |
+| the receiver failed, drained or was replaced before the call started; the time passed while it waited; the runtime had no slot or pipe for it, so it was never sent | `Refusal`, `unavailable` | no |
 | the exposure was stopping | `Refusal`, `shutting_down` | no |
 | the bound was reached, under `on_full: refuse` | `Refusal`, `full` | no |
 | the time passed once it had started; a shutdown abandoned it | `Lost` | perhaps |

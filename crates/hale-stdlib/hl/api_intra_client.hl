@@ -37,13 +37,22 @@ locus __StdApiIntraClient {
                     + " serves in this program; the call did not run",
             };
         }
-        let c = std::api::__rv_open();
+        // the slot, with the call's deadline, before the call is handed
+        // over: one that cannot be had is refused here, unsent
+        let c = std::api::__rv_open(self.timeout / 1ns);
+        if c == 0 {
+            return __StdApiClientRaw {
+                outcome: 2,
+                kind: "unavailable",
+                reason: "the runtime has no slot or pipe for the call; it was not sent and did not run",
+            };
+        }
         __ApiRpcIngressT <- __StdApiRpcIngress {
             exposure: id,
             correlation: c,
             raw: std::bytes::from_string("call\t" + member + "\t" + digest + "\t" + payload),
         };
-        let w = std::api::__rv_wait(c, self.timeout / 1ns);
+        let w = std::api::__rv_wait(c);
         if w == 1 {
             return __StdApiClientRaw {
                 outcome: 2,

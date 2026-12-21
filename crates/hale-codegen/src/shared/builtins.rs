@@ -3429,10 +3429,10 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             let i64t = self.context.i64_type();
             let p = self.context.ptr_type(AddressSpace::default());
             let v = self.context.void_type();
-            self.module.add_function("lotus_rv_open", i64t.fn_type(&[], false), None);
+            self.module.add_function("lotus_rv_open", i64t.fn_type(&[i64t.into()], false), None);
             self.module.add_function("lotus_rv_start", i64t.fn_type(&[i64t.into()], false), None);
             self.module.add_function("lotus_rv_put", v.fn_type(&[i64t.into(), p.into()], false), None);
-            self.module.add_function("lotus_rv_wait", i64t.fn_type(&[i64t.into(), i64t.into()], false), None);
+            self.module.add_function("lotus_rv_wait", i64t.fn_type(&[i64t.into()], false), None);
             self.module.add_function("lotus_rv_take", p.fn_type(&[i64t.into()], false), None);
             self.module.add_function("lotus_rv_name", v.fn_type(&[p.into(), i64t.into()], false), None);
             self.module.add_function("lotus_rv_lookup", i64t.fn_type(&[p.into()], false), None);

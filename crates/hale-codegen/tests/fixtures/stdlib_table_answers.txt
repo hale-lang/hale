@@ -852,11 +852,11 @@ std::api::Surface | lookup=api@2 | locus=false | effects=- | sig=- | parks=false
 std::api::VaultPrincipals | lookup=api@2 | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib function `std::api::VaultPrincipals` | suggest=-
 std::api::__rv_lookup | lookup=api@2 | locus=false | effects=syscall | sig=(Str) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_lookup
 std::api::__rv_name | lookup=api@2 | locus=false | effects=syscall | sig=(Str, Int) -> Unit | ret_ty=() | or=- | parks=false | holds=false | unknown=- | suggest=__rv_name
-std::api::__rv_open | lookup=api@2 | locus=false | effects=syscall | sig=() -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_open
+std::api::__rv_open | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_open
 std::api::__rv_put | lookup=api@2 | locus=false | effects=syscall | sig=(Int, Str) -> Unit | ret_ty=() | or=- | parks=false | holds=false | unknown=- | suggest=__rv_put
 std::api::__rv_start | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Int | ret_ty=Int | or=- | parks=false | holds=false | unknown=- | suggest=__rv_start
 std::api::__rv_take | lookup=api@2 | locus=false | effects=syscall | sig=(Int) -> Str | ret_ty=String | or=- | parks=false | holds=false | unknown=- | suggest=__rv_take
-std::api::__rv_wait | lookup=api@2 | locus=false | effects=syscall|block | sig=(Int, Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=__rv_wait
+std::api::__rv_wait | lookup=api@2 | locus=false | effects=syscall|block | sig=(Int) -> Int | ret_ty=Int | or=- | parks=true | holds=true | unknown=- | suggest=__rv_wait
 std::api::grpc::Rpc | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::grpc`
 std::api::http::Client | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::http`
 std::api::http::Listener | lookup=- | locus=false | effects=- | sig=- | parks=false | holds=false | unknown=unknown stdlib namespace `std::api::http`

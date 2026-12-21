@@ -1,0 +1,128 @@
+// GH #2534 (#2543 review): a call's deadline is the slot's, from when the
+// call is made, so a call whose time passed while it waited is never
+// started, even when its caller cannot look before the receiver could.
+//
+// The receiver is busy (bound 1) with a 60 ms call when a caller with a
+// 50 ms timeout asks; then a handler on the caller's pool keeps its worker
+// for 120 ms without parking. At 60 ms the receiver is free, and the call's
+// time has passed: it is refused, not run, and the caller, at 120 ms, is
+// told its time ran out.
+
+type Work { key: Int; ms: Int = 0; }
+type Answer { value: Int; }
+
+locus Store {
+    params { ran: [Int; 8] = [0, 0, 0, 0, 0, 0, 0, 0]; }
+    fn run_one(w: Work) -> Answer {
+        if w.key >= 0 && w.key < 8 { self.ran[w.key] = 1; }
+        if w.ms > 0 { std::time::sleep(w.ms * 1ms); }
+        return Answer { value: w.key };
+    }
+    fn ran_it(w: Work) -> Answer { return Answer { value: self.ran[w.key] }; }
+}
+api Stored { rpc Store::run_one; rpc Store::ran_it; }
+
+locus Server {
+    params {
+        store: Store = Store { };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 1,
+            on_full: wait
+        );
+    }
+}
+
+type Go { key: Int; }
+topic Slow { payload: Go; subject: "slow"; }
+topic Late { payload: Go; subject: "late"; }
+topic Busy { payload: Go; subject: "busy"; }
+type Seen { what: String; }
+topic Done { payload: Seen; subject: "done"; }
+
+/// Holds the receiver for 60 ms.
+locus Holder {
+    params { db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored" }); }
+    bus { subscribe Slow as on_slow; }
+    fn on_slow(g: Go) { let o = self.db.store_run_one(Work { key: g.key, ms: 60 }); }
+}
+
+/// Asks with 50 ms to spare.
+locus Asker {
+    params {
+        quick: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 50ms },
+        );
+    }
+    bus { subscribe Late as on_late; publish Done; }
+    fn on_late(g: Go) {
+        let o = self.quick.store_run_one(Work { key: g.key });
+        let what = match o {
+            StoredStoreRunOneOutcome::Result(a) -> "result",
+            StoredStoreRunOneOutcome::Refusal(r) -> "refused " + r.kind + ": " + r.reason,
+            StoredStoreRunOneOutcome::Lost(why) -> "lost " + why,
+            _ -> "other",
+        };
+        Done <- Seen { what: what };
+    }
+}
+
+/// Keeps its pool's worker for 120 ms, without parking.
+locus Hog {
+    bus { subscribe Busy as on_busy; }
+    fn on_busy(g: Go) {
+        let t = std::time::monotonic_ns();
+        while std::time::monotonic_ns() - t < 120000000 { }
+    }
+}
+
+locus Log {
+    params { what: String = ""; }
+    bus { subscribe Done as on_done; }
+    fn on_done(s: Seen) { self.what = s.what; }
+}
+
+main locus App {
+    params {
+        server: Server = Server { };
+        holder: Holder = Holder { };
+        asker: Asker = Asker { };
+        hog: Hog = Hog { };
+        log: Log = Log { };
+        ask: api::Client = api::client(Stored, intra_process::Client { exposure: "stored" });
+    }
+    placement {
+        server: cooperative(pool = db) where async_io;
+        holder: cooperative(pool = side) where async_io;
+        asker: cooperative(pool = edge) where async_io;
+        hog: cooperative(pool = edge) where async_io;
+        log: cooperative(pool = side) where async_io;
+    }
+    bus { publish Slow; publish Late; publish Busy; }
+    run() {
+        Slow <- Go { key: 1 };
+        std::time::sleep(5ms);
+        Late <- Go { key: 2 };
+        Busy <- Go { key: 0 };
+        let mut i = 0;
+        while i < 300 && len(self.log.what) == 0 { std::time::sleep(10ms); i = i + 1; }
+        std::test::assert(
+            std::str::starts_with(self.log.what, "refused unavailable: timeout"),
+            "a call whose time passed before the receiver was free is refused: " + self.log.what,
+        );
+        let r = self.ask.store_ran_it(Work { key: 2 });
+        match r {
+            StoredStoreRanItOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                0,
+                "and it never ran",
+            ),
+            _ -> std::test::assert(false, "ran_it answers"),
+        }
+    }
+}
+
+fn main() { App { }; }

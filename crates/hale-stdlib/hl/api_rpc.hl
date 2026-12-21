@@ -1145,8 +1145,31 @@ locus __StdApiExposure {
             self.on_ingress(next);
             self.wait_full = wf;
         }
-        if self.waiting_at > 0 && self.waiting_at == self.wait_room.len() {
-            self.wait_room.clear();
+        // the calls let in are dropped from the front once they are as
+        // many as those still waiting, so the room holds at most about
+        // twice its backlog, however many pass through (a vec has no
+        // removal from the front: the rest move down, the tail is popped)
+        let n = self.wait_room.len();
+        if self.waiting_at > 0 && self.waiting_at * 2 >= n {
+            if self.waiting_at == n {
+                self.wait_room.clear();
+            } else {
+                let mut i = self.waiting_at;
+                while i < n {
+                    let moved = self.wait_room.get(i) or __StdApiRpcIngress {
+                        exposure: 0,
+                        correlation: 0,
+                        raw: b"",
+                    };
+                    self.wait_room.set(i - self.waiting_at, moved) or discard;
+                    i = i + 1;
+                }
+                let mut k = 0;
+                while k < self.waiting_at {
+                    self.wait_room.pop() or discard;
+                    k = k + 1;
+                }
+            }
             self.waiting_at = 0;
         }
     }

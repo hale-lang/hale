@@ -1,0 +1,69 @@
+// GH #2534 (#2543 review): main waits, with no timeout, for a call to an
+// exposure on a classic pool, and another child of main on that pool
+// violates first. Its failure is posted to main, and the pool's thread
+// waits for main's decision before it runs anything else, the call
+// included. Main runs its `on_failure` while it waits, so both go on.
+
+type Work { key: Int; }
+type Answer { value: Int; }
+
+locus Store {
+    fn run_one(w: Work) -> Answer { return Answer { value: w.key * 2 }; }
+}
+api Stored { rpc Store::run_one; }
+
+locus Server {
+    params {
+        store: Store = Store { };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 8,
+            on_full: wait
+        );
+    }
+}
+
+type Go { n: Int; }
+topic Kick { payload: Go; subject: "kick"; }
+
+locus Kid {
+    params { seen: Int = 0; }
+    closure bad { captures: seen; epoch inline; }
+    bus { subscribe Kick as on_kick; }
+    fn on_kick(g: Go) {
+        self.seen = self.seen + 1;
+        violate bad;
+    }
+}
+
+main locus App {
+    params {
+        failures: Int = 0;
+        kid: Kid = Kid { };
+        server: Server = Server { };
+        ask: api::Client = api::client(Stored, intra_process::Client { exposure: "stored" });
+    }
+    placement {
+        kid: cooperative(pool = k);
+        server: cooperative(pool = k);
+    }
+    bus { publish Kick; }
+    on_failure(c: Kid, e: ClosureViolation) { self.failures = self.failures + 1; }
+    run() {
+        Kick <- Go { n: 1 };
+        let o = self.ask.store_run_one(Work { key: 4 });
+        match o {
+            StoredStoreRunOneOutcome::Result(a) -> std::test::assert_eq_int(
+                a.value,
+                8,
+                "the call is answered",
+            ),
+            _ -> std::test::assert(false, "the call is answered"),
+        }
+        std::test::assert_eq_int(self.failures, 1, "main ran the kid's on_failure while it waited");
+    }
+}
+
+fn main() { App { }; }

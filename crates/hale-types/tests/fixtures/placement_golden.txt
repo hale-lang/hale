@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#1b520a66
+== crates/hale-stdlib/hl/api_rpc.hl#b2af7a94
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -8623,6 +8623,35 @@ row	App@literal1.revised	Revised	main	default
 row	App@literal1.svc	Svc	pool:work	entry	off owner
 row	App@literal1.tokens	Tokens	main	default
 
+== tests/hale/api/intra_process_deadline_test.hl
+root	App
+domain	pool:db	async_io
+domain	pool:side	async_io
+domain	pool:edge	async_io
+row	App@literal1	App	main	default
+row	App@literal1.hog	Hog	pool:edge	entry	off owner
+row	App@literal1.log	Log	pool:side	entry	off owner
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
+-- App@literal1.asker	Asker
+row	~	Asker	pool:edge	entry	off owner
+row	~.quick	__ApiClient_Stored	pool:edge	inherited
+row	~.quick.__transport	__StdApiIntraClient	pool:edge	inherited
+-- App@literal1.holder	Holder
+row	~	Holder	pool:side	entry	off owner
+row	~.db	__ApiClient_Stored	pool:side	inherited
+row	~.db.__transport	__StdApiIntraClient	pool:side	inherited
+shared	App@literal1.server	Server #b6b50467
+
+== tests/hale/api/intra_process_failure_test.hl
+root	App
+domain	pool:k
+row	App@literal1	App	main	default
+row	App@literal1.kid	Kid	pool:k	entry	off owner
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
+-- App@literal1.server	Server
+row	~	Server	pool:k	entry	off owner
+row	~.store	Store	pool:k	inherited
+
 == tests/hale/api/intra_process_test.hl
 root	App
 domain	pool:db	async_io
@@ -8631,12 +8660,8 @@ row	App@literal1	App	main	default
 row	App@literal1.callers	Callers	pool:edge	entry	off owner
 row	App@literal1.log	Log	pool:edge	entry	off owner
 dynamic	Asker	on pool:edge	in the seed
--- App@literal1.ask	__ApiClient_Stored
-row	~	__ApiClient_Stored	main	default
-row	~.__transport	__StdApiIntraClient	main	inherited
--- App@literal1.server	Server
-row	~	Server	pool:db	entry	off owner
-row	~.store	Store	pool:db	inherited
+shared	App@literal1.ask	__ApiClient_Stored #389c4415
+shared	App@literal1.server	Server #b6b50467
 
 == tests/hale/api/lifecycle_test.hl
 root	App
@@ -19628,6 +19653,10 @@ row	~.s	SessionSigner	main	inherited
 row	~	Router	main	default
 row	~.quick	Quick	main	inherited
 
+== shared Server #b6b50467
+row	~	Server	pool:db	entry	off owner
+row	~.store	Store	pool:db	inherited
+
 == shared Stepped #7bbe4aac
 row	~	Stepped	main	default
 row	~.desk	Desk	main	inherited
@@ -19697,6 +19726,10 @@ row	~.leaf	Leaf	pinned:~	inherited
 == shared Writer #1774d7f8
 row	~	Writer	pool:io	entry	off owner
 row	~.t	Table	pool:io	inherited
+
+== shared __ApiClient_Stored #389c4415
+row	~	__ApiClient_Stored	main	default
+row	~.__transport	__StdApiIntraClient	main	inherited
 
 == shared __StdApiHttpListener #80abdd5b
 row	~	__StdApiHttpListener	pool:__api_http	entry	off owner
