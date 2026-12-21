@@ -193,6 +193,83 @@ fn proof_claims_do_not_require_a_special_export() {
 }
 
 #[test]
+fn refinement_covers_the_resolved_group_and_checks_both_bodies() {
+    let dir = fixture("refinement.hl", "refinement");
+    let args = [
+        "verify",
+        "main.hl",
+        "--lean",
+        "pkg",
+        "--dump-topology=graph.json",
+    ];
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1]));
+    let (code, _, err) = run(&["topology", "graph", "graph.json"], &dir);
+    assert_eq!(code, 0, "{err}");
+    let proof = fs::read_to_string(dir.join("pkg/Proofs.lean")).unwrap();
+    let law = proof
+        .lines()
+        .find(|s| s.starts_with("theorem c_0 :"))
+        .unwrap();
+    assert!(law.contains("@HaleIR.Refines 1 model") && law.contains("HaleIR.checked"));
+    assert_eq!(law.matches("And.intro").count(), 2);
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(&["verify", "main.hl", "--check-lean", "pkg"], &dir);
+        assert_eq!(code, 0, "{out} {err}");
+        // Keep the statement and generated proof synchronized while changing
+        // a reference literal or removing the last implementation. Invoke
+        // Lean directly so a digest failure cannot mask a weak proposition.
+        let (head, tail) = law.split_once("]) := ").unwrap();
+        let (one, _) = head.rsplit_once("⟩, ⟨").unwrap();
+        let (proof_head, _) = tail.rsplit_once("And.intro").unwrap();
+        let subset = format!("{one}⟩]) := {proof_head}trivial))");
+        for bad in [law.replace(".lit (3 :", ".lit (4 :"), subset] {
+            assert_ne!(bad, law);
+            fs::write(
+                dir.join("Changed.lean"),
+                format!(
+                    "import Proofs\nopen HaleCore\n{}\n",
+                    bad.replace("theorem c_0", "theorem changed")
+                ),
+            )
+            .unwrap();
+            let done = std::process::Command::new(&lake)
+                .args(["env", "lean", "../Changed.lean"])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&done.stdout);
+            assert!(
+                !done.status.success() && (log.contains("failed") || log.contains("is false")),
+                "{bad}\n{log}"
+            );
+        }
+    }
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    for (from, to, verdict) in [
+        ("twice(v) + v", "twice(v) - v", "violated"),
+        ("x * 3", "x * 4", "violated"),
+        ("x * 3", "x / 3", "uncertified"),
+        (
+            "all scales, triple",
+            "all scales, unknown_spec",
+            "uncertified",
+        ),
+        ("all scales, triple", "all scales, floor_at", "invalid"),
+    ] {
+        fs::write(&path, source.replace(from, to)).unwrap();
+        let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
+        assert_ne!(code, 0, "{to} {out} {err}");
+        let m = manifest(&dir);
+        assert_eq!(m["not_emitted"][0]["verdict"], verdict, "{to} {m}");
+        assert_eq!(m["term_proofs"], serde_json::json!([1]), "{m}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn quantified_contracts_follow_branches_and_calls_with_signed_bounds() {
     let dir = fixture("contracts.hl", "contracts");
     let source = dir.join("main.hl");

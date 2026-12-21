@@ -3218,6 +3218,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
+    let mut has_refinement = false;
     let mut expanded_rows = None;
     for row in &law_rows {
         let verdict: &'static str = match row.verdict.as_str() {
@@ -3246,6 +3247,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions) -> Result<
                             strengthened.push(serde_json::json!({"ordinal":row.ordinal,"member":member}));
                         }
                     }
+                    has_refinement |= matches!(q.predicate, hale_model::proof::Predicate::Refines(_));
                     let (statement, proof) = replay::statement(&evidence);
                     theorems.push(Theorem { ordinal: row.ordinal, name: row.name.clone(),
                         proof: Proof::Terms { statement, proof }, slice: Slice::Whole,
@@ -3741,6 +3743,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str("-- Term obligations use the stated expressions and control projection.\n");
         pr.push_str(include_str!("../../../../../lean/Verification/Control.lean"));
         pr.push_str(include_str!("../../../../../lean/Verification/Histories.lean"));
+        if has_refinement {
+            pr.push_str(include_str!("../../../../../lean/Verification/Refinement.lean"));
+        }
         pr.push('\n');
     }
     // A negative witness can be replayed even when no positive law

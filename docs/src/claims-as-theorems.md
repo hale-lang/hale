@@ -111,6 +111,13 @@ copies it into another field. The invariant ranges over all sequences
 of completed calls from the modeled initial states. Check `not_emitted`
 for claims without a theorem.
 
+With `require refines(all G, spec)`, look for `HaleIR.Refines` in
+`Proofs.lean`. The theorem contains the resolved reference and each
+implementation as a typed expression. The kernel checks that the list
+covers the nonempty group in `Model.lean`, then checks equal returns
+under the same input assignment. The compiler still supplies the
+mapping from source definitions to expressions.
+
 These theorems are about the application model the compiler projects
 from the source. They say nothing about a particular executable.
 

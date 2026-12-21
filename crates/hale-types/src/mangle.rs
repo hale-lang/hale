@@ -1987,7 +1987,7 @@ impl<'a> Mangler<'a> {
                         }
                     }
                     ClaimForm::Proof { predicate, groups, topics, operand, .. } => {
-                        if matches!(predicate.name.as_str(), "linearizable" | "theorem") {
+                        if matches!(predicate.name.as_str(), "linearizable" | "theorem" | "refines") {
                             if let Some(id) = operand { self.rewrite_ident(&mut id.name); }
                         }
                         for g in groups { self.rewrite_group_ident(&mut g.name, bind); }
