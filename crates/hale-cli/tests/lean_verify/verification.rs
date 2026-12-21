@@ -247,34 +247,9 @@ fn quantified_contracts_follow_branches_and_calls_with_signed_bounds() {
 fn signed_record_and_scalar_overrides_follow_the_imported_locus() {
     let dir = scratch("constructor-seed");
     fs::create_dir(dir.join("lib")).unwrap();
-    let lib = r#"
-type Mark { high: Int; last: Int; }
-locus Window {
-    params { active: Mark = Mark { high: 3, last: 2 }; }
-}
-locus Counter { params { high: Int = 3; } }
-group windows = { Window };
-group counters = { Counter };
-claims {
-    ordered: require invariant(all windows, active.high >= active.last);
-    positive: require invariant(all counters, high >= 0);
-}
-"#;
-    fs::write(dir.join("lib/cost.hl"), lib).unwrap();
-    let app = r#"
-import "./lib" as cost;
-locus Counter { params { high: Int = 11; } }
-group locals = { Counter };
-main locus Sampler {
-    params {
-        live: cost::Window = cost::Window { active: cost::Mark { last: 1, high: 5 } };
-        other: cost::Counter = cost::Counter { high: 8 };
-        local: Counter = Counter { };
-    }
-    claims { separate: require invariant(all locals, high >= 10); }
-}
-fn main() { Sampler { }; }
-"#;
+    let source = repo().join("tests/lean/regressions/constructor-seed");
+    fs::copy(source.join("lib/cost.hl"), dir.join("lib/cost.hl")).unwrap();
+    let app = fs::read_to_string(source.join("main.hl")).unwrap();
     for (from, to, count) in [
         ("high: 5", "high: 5", 0),
         ("high: 5", "high: -5", 1),
