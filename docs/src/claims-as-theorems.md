@@ -303,6 +303,13 @@ size and applies its byte budget. Assuming the provider returns an empty,
 disjoint chunk of that size, the new reservation fits and later writes
 stay separate from earlier live allocations.
 
+`arena_serialized` checks successful reservations within a shared
+chunk. On native, Lean checks that the wrapper locks and unlocks the
+same mutex around the allocation call. It shows that contention between
+a cursor read and the store preserves the cursor snapshot under the
+mutex contract. Wasm requires unshared memory and one non-reentrant
+agent. A Wasm proof here gives no guarantee about shared-memory threads.
+
 ## Auditing an entire proof package
 
 The importer wraps long groups of theorem roots before it computes

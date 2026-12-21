@@ -19,6 +19,7 @@ use std::{
 mod arena;
 mod command;
 mod heap;
+mod imports;
 mod session;
 const MEMORY: &str = include_str!("../../../../../../../lean/Verification/Memory.lean");
 const HEAP: &str = include_str!("../../../../../../../lean/Verification/Heap.lean");

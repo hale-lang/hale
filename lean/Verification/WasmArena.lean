@@ -21,7 +21,7 @@ private def skipArenaBlock (b : Bytes) (p depth : Nat) : Nat → Option Nat
       skipArenaBlock b (p+1) depth fuel
     | _ => none
 
-def arena (b : Bytes) (wrapper internalName providerName : List Nat) : Option HaleArena.Layout := do
+def arena (b : Bytes) (wrapper internalName providerName : List Nat) : Option (HaleArena.Layout × HaleArena.Gate) := do
   let m ← openModule b
   let f ← privateIndex b wrapper
   let g ← privateIndex b internalName
@@ -30,6 +30,13 @@ def arena (b : Bytes) (wrapper internalName providerName : List Nat) : Option Ha
   -- A live private arena skips the shared branch. Size and alignment
   -- are passed through i32.wrap_i64, lossless for a valid request.
   let p ← expect b publicCode.lo [0,2,64,2,64,2,64,0x20,0,0x45,0x0d,0,0x20,0,0x28,2,76,0x45,0x0d,0]
+  -- The shared-flag branch has no lock on Wasm. Require unshared
+  -- memory, the same core call and a return on successful allocation.
+  let _ ← memorySize b
+  let p ← expect b p [0x20,0,0x20,1,0xa7,0x20,2,0xa7,0x10]
+  let (callee,p) ← read b p
+  guard (callee == g)
+  let p ← expect b p [0x22,0,0x0d,1]
   let p ← skipArenaBlock b p 0 64
   let p ← expect b p [0x20,0,0x20,1,0xa7,0x20,2,0xa7,0x10]
   let (callee,p) ← read b p
@@ -66,5 +73,5 @@ def arena (b : Bytes) (wrapper internalName providerName : List Nat) : Option Ha
   let p ← expect b p [0x20,3,0x20,6,0x36,2,4,0x20,3,0x20,5,0x6a,0x41,20,0x6a,
     0x21,3,0x0b,0x20,3,0x0f]
   guard (p ≤ core.hi)
-  return ⟨32,20,4,8⟩
+  return (⟨32,20,4,8⟩,.singleAgent)
 end HaleWasm

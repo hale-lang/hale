@@ -1,10 +1,11 @@
-//! Check the private allocator through head growth. The provider,
-//! retirement and shared locking retain separate contracts.
+//! Check both wrapper branches and the core through head growth.
+//! The mutex service and the chunk provider retain explicit contracts.
 use super::*;
 
 const ARENA: &str = include_str!("../../../../../../../../lean/Verification/Arena.lean");
 const MACH: &str = include_str!("../../../../../../../../lean/Verification/NativeArena.lean");
 const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmArena.lean");
+const SHARED: &str = include_str!("../../../../../../../../lean/Verification/SharedArena.lean");
 const ENTRY: &str = "lotus_arena_alloc";
 const CORE: &str = "lotus_arena_alloc_nolock";
 const PROVIDER: &str = "lotus_arena_new_chunk_for";
@@ -18,6 +19,7 @@ pub(super) fn emit(
     let wasm = target.arch == TargetArch::Wasm32;
     text.push_str(ARENA);
     text.push_str(GROWTH);
+    text.push_str(SHARED);
     text.push_str(if wasm { WASM } else { MACH });
     let mut meta = json!({
         "symbol":ENTRY, "implementation":CORE, "theorem":"arena_private_chunk",
@@ -27,6 +29,10 @@ pub(super) fn emit(
             "scope":"fixed-size refusal, budget decision, head replacement and first reservation"},
         "scope":"check capacity, aligned reservation, cursor store, disjointness of successive commits"
     });
+    let gate = if wasm { ".singleAgent" } else { "(.mutex 88)" };
+    meta["serialization"] = json!({"theorem":"arena_serialized",
+        "scope":"successful reservations within one live chunk",
+        "requires":if wasm {"one non-reentrant agent with unshared linear memory"} else {"successful POSIX mutex operations on a live shared arena"}});
     let code = if wasm {
         format!(
             "HaleWasm.arena artifactBytes {} {} {}",
@@ -38,6 +44,33 @@ pub(super) fn emit(
         let entry = window_size(target, bytes, ENTRY, true, 144)?;
         let core = window_size(target, bytes, CORE, false, 320)?;
         let provider = window_size(target, bytes, PROVIDER, false, 1)?;
+        let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
+        let calls = imports::resolve(
+            |name| match name {
+                "pthread_mutex_lock" => Some("lock"),
+                "pthread_mutex_unlock" => Some("unlock"),
+                _ => None,
+            },
+            &file,
+            bytes,
+        )?;
+        let resolve = |role: &str| {
+            let mut found = calls
+                .iter()
+                .filter_map(|(&addr, r)| (r == role).then_some(addr));
+            let addr = found
+                .next()
+                .ok_or_else(|| format!("missing mutex {role} import"))?;
+            if found.next().is_some() {
+                return Err(format!("ambiguous mutex {role} import"));
+            }
+            Ok(addr)
+        };
+        let lock = resolve("lock")?;
+        let unlock = resolve("unlock")?;
+        meta["serialization"]["mutex_offset"] = json!(88);
+        meta["serialization"]["lock"] = json!(lock);
+        meta["serialization"]["unlock"] = json!(unlock);
         meta["growth"]["provider_address"] = json!(provider.address);
         for (name, w) in [("entry", &entry), ("core", &core)] {
             meta[name] = json!({"address":w.address,"offset":w.offset,"window":w.bytes.len()});
@@ -48,7 +81,7 @@ pub(super) fn emit(
             "arenaSysV"
         };
         format!(
-            "HaleWord.{decoder} {} {} {} {} {}",
+            "HaleWord.{decoder} {} {} {} {lock} {unlock} {} {}",
             entry.address,
             core.address,
             provider.address,
@@ -61,10 +94,14 @@ pub(super) fn emit(
     writeln!(
         text,
         "
-def decodedAllocator : Option HaleArena.Layout := {code}
+def decodedArena : Option (HaleArena.Layout × HaleArena.Gate) := {code}
+def decodedAllocator : Option HaleArena.Layout := decodedArena.map Prod.fst
+
+theorem arena_serialized : HaleArena.serialized decodedArena ⟨{0},{1},{2},{3}⟩ {gate} :=
+  HaleArena.serialized_checked (by decide +kernel)
 
 theorem arena_private_chunk : HaleArena.certified decodedAllocator ⟨{},{},{},{}⟩ :=
-  HaleArena.checked (by decide +kernel)
+  HaleArena.checked (by unfold decodedAllocator; rw [arena_serialized.1]; rfl)
 
 theorem arena_growth : HaleArena.growth decodedAllocator ⟨{0},{1},{2},{3}⟩ :=
   HaleArena.growth_checked arena_private_chunk.1",

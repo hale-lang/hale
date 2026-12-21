@@ -2405,8 +2405,29 @@ Both theorems assume exclusive private access, valid cursors and
 representable address, size and accounting arithmetic. They do not
 discharge these conditions at arbitrary call sites. The growth proof
 covers the decision to refuse a request. The subsequent diagnostic,
-the provider implementation, shared locking, reclamation and OS failure
-handling remain outside the proof.
+the provider implementation, reclamation and OS failure handling
+remain outside the proof.
+
+### Shared arena reservations
+
+`artifact.allocator.serialization` identifies a separate
+`arena_serialized` proof. The native decoder checks the successful
+non-null path through the shared wrapper. It follows the linked mutex
+imports, the address of the mutex at byte offset 88 in the arena, the
+arguments to the same allocation core and the result across unlock.
+This assumes successful POSIX mutex operations and a correctly
+initialized arena. Wasm32 has no such mutex calls. The decoder checks
+a single unshared memory, argument narrowing and the successful branch
+through the same core. The host must use a single non-reentrant agent.
+
+The schedule relation admits acquisition, blocked attempts, reads of a
+cursor snapshot, stores and release. Only the worker that acquired the
+arena may complete a reservation. The proof establishes that the snapshot
+still matches the current cursor at the store and that any finite prefix
+refines a sequence of disjoint bumps. It covers successful reservations
+within one live chunk with valid requests. It does not establish mutex
+implementation correctness, scheduling fairness, concurrent growth,
+reclamation, or execution by multiple Wasm agents.
 
 ### Importing Lean proof dependencies
 

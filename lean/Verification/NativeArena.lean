@@ -3,10 +3,21 @@
    Decode both the capacity branch and its commit destination. -/
 namespace HaleWord
 
-def arenaARM (pc target provider : Nat) (publicCode core : List Nat) : Option HaleArena.Layout := do
+def arenaARM (pc target provider lock unlock : Nat) (publicCode core : List Nat) : Option (HaleArena.Layout × HaleArena.Gate) := do
   let save := [0xa9bc5ff8,0xa90157f6,0xa9024ff4,0xa9037bfd,0x9100c3fd]
   let restore := [0xa9437bfd,0xa9424ff4,0xa94157f6,0xa8c45ff8]
   guard ((← wordsAt publicCode 0 8) == save ++ [0xb4000340,0xb940c808,0x34000308])
+  -- Shared path. Save the same arena, size and alignment across lock.
+  -- Both mutex calls take arena+88. Return the saved non-null pointer.
+  guard ((← wordsAt publicCode 8 5) ==
+    [0xaa1e03f8,0xaa0003f6,0x91016000,0xaa0103f4,0xaa0203f5])
+  armCallAt publicCode pc 13 lock
+  guard ((← wordsAt publicCode 14 5) ==
+    [0xaa1603e0,0xaa1403f3,0xaa1403e1,0xaa1503f4,0xaa1503e2])
+  armCallAt publicCode pc 19 target
+  guard ((← wordsAt publicCode 20 3) == [0xaa0003f7,0xaa1603f5,0x910162c0])
+  armCallAt publicCode pc 23 unlock
+  guard ((← wordsAt publicCode 24 7) == [0xb4000197,0xaa1703e0] ++ restore ++ [0xd65f03c0])
   guard ((← wordsAt publicCode 31 4) == restore)
   let jump ← le32 (publicCode.drop 140)
   guard (jump >>> 26 == 5 && displaced (pc+140) (jump%2^26) 26 4 == (target : Int))
@@ -33,12 +44,23 @@ def arenaARM (pc target provider : Nat) (publicCode core : List Nat) : Option Ha
   -- B.LS at +92 lands at +264. Store used and return chunk + off + 40.
   guard ((← wordsAt core 66 8) ==
     [0x8b0902e9,0x9100a120,0xf90006e8] ++ restore ++ [0xd65f03c0])
-  return ⟨64,40,8,16⟩
+  return (⟨64,40,8,16⟩,.mutex 88)
 
-def arenaSysV (pc target provider : Nat) (publicCode core : List Nat) : Option HaleArena.Layout := do
+def arenaSysV (pc target provider lock unlock : Nat) (publicCode core : List Nat) : Option (HaleArena.Layout × HaleArena.Gate) := do
   let save := [0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,0x48,0x85,0xff,0x74,0x52]
   let restore := [0x5b,0x41,0x5c,0x41,0x5d,0x41,0x5e,0x41,0x5f]
   sysAt publicCode 0 (save ++ [0x83,0xbf,0xb0,0,0,0,0,0x74,0x49])
+  -- R12 holds arena+88 across all three calls. The allocation result
+  -- survives unlock in R13. Only the non-null return is covered.
+  sysAt publicCode 23 [0x4c,0x8d,0x67,88,0x48,0x89,0xfb,0x4c,0x89,0xe7,
+    0x49,0x89,0xf7,0x49,0x89,0xd5]
+  sysCallAt publicCode pc 39 lock
+  sysAt publicCode 44 [0x49,0x89,0xde,0x48,0x89,0xdf,0x4c,0x89,0xfb,
+    0x4c,0x89,0xfe,0x4d,0x89,0xef,0x4c,0x89,0xea]
+  sysCallAt publicCode pc 62 target
+  sysAt publicCode 67 [0x49,0x89,0xc5,0x4c,0x89,0xe7]
+  sysCallAt publicCode pc 73 unlock
+  sysAt publicCode 78 ([0x4d,0x85,0xed,0x74,0x1b,0x4c,0x89,0xe8] ++ restore ++ [0xc3])
   sysAt publicCode 96 (restore ++ [0xe9])
   guard ((← sysRel publicCode pc 106) == (target : Int))
   sysAt core 0 (save ++ [0x48,0x83,0xfe,1,0x48,0x83,0xd6,0,0x48,0x85,0xd2,
@@ -64,5 +86,5 @@ def arenaSysV (pc target provider : Nat) (publicCode core : List Nat) : Option H
     0x48,0xff,0xc9,0x48,0xf7,0xdb,0x48,0x21,0xcb,0x48,0x29,0xf3,0x49,1,0xdf,
     0x48,0x89,0xd9,0x49,0x89,0xc5]
   sysAt core dest.toNat ([0x4a,0x8d,4,0x29,0x48,0x83,0xc0,40,0x4d,0x89,0x7d,8] ++ restore ++ [0xc3])
-  return ⟨64,40,8,16⟩
+  return (⟨64,40,8,16⟩,.mutex 88)
 end HaleWord

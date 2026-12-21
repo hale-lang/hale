@@ -1598,11 +1598,37 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         assert_eq!(alloc["theorem"], "arena_private_chunk");
         assert_eq!(alloc["growth"]["theorem"], "arena_growth");
         assert_eq!(alloc["growth"]["provider"], "lotus_arena_new_chunk_for");
+        assert_eq!(alloc["serialization"]["theorem"], "arena_serialized");
+        if !wasm {
+            assert_eq!(alloc["serialization"]["mutex_offset"], 88);
+            assert_ne!(
+                alloc["serialization"]["lock"],
+                alloc["serialization"]["unlock"]
+            );
+        }
         let word = if wasm { 4 } else { 8 };
         assert_eq!(alloc["chunk"]["header_bytes"], 5 * word);
         assert_eq!(alloc["chunk"]["used"], word);
         assert_eq!(alloc["chunk"]["capacity"], 2 * word);
         if source == "session.hl" && !check.is_empty() {
+            // Exercise both gate models against the generated module,
+            // including an actual blocked contender and budget boundaries.
+            fs::copy(
+                repo().join("tests/lean/verification/arena.lean"),
+                dir.join("ArenaCheck.lean"),
+            )
+            .unwrap();
+            let replay = std::process::Command::new(lake().unwrap())
+                .args(["env", "lean", "../ArenaCheck.lean"])
+                .current_dir(dir.join("pkg"))
+                .output()
+                .unwrap();
+            assert!(
+                replay.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&replay.stdout),
+                String::from_utf8_lossy(&replay.stderr)
+            );
             // Preserve the existing-chunk path and redirect only the
             // publication of a newly acquired head.
             let path = dir.join(module);
@@ -1654,6 +1680,35 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
             );
         }
         if source == "retry.hl" && !check.is_empty() {
+            // Alter only the shared path. On native unlock a different
+            // address, on Wasm pass size in place of alignment.
+            let path = dir.join(module);
+            let original = fs::read(&path).unwrap();
+            let mut bytes = original.clone();
+            if wasm {
+                let shared = [
+                    0x28, 2, 76, 0x45, 0x0d, 0, 0x20, 0, 0x20, 1, 0xa7, 0x20, 2, 0xa7, 0x10,
+                ];
+                let at = bytes
+                    .windows(shared.len())
+                    .position(|b| b == shared)
+                    .unwrap();
+                bytes[at + 12] = 1;
+            } else {
+                let at = alloc["entry"]["offset"].as_u64().unwrap() as usize;
+                if cfg!(target_arch = "aarch64") {
+                    assert_eq!(&bytes[at + 88..at + 92], &0x910162c0u32.to_le_bytes());
+                    bytes[at + 89] ^= 0x20;
+                } else {
+                    assert_eq!(&bytes[at + 70..at + 73], &[0x4c, 0x89, 0xe7]);
+                    bytes[at + 72] = 0xef;
+                }
+            }
+            fs::write(&path, bytes).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(err.contains("Artifact.lean"), "{out} {err}");
+            fs::write(&path, original).unwrap();
             // Keep the publish but clear the marker instead of committing it.
             // Regenerate the package so the kernel sees the changed bytes.
             let mut bytes = fs::read(dir.join(module)).unwrap();
