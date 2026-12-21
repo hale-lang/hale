@@ -297,8 +297,11 @@ This guarantee ends when the worker is replaced.
 In the same package, `artifact.allocator` names a separate proof over
 the linked private arena allocator. It checks alignment, capacity and
 the cursor update for a reservation in a live chunk. Repeated successful
-bumps in the same chunk give disjoint storage. This proof stops at the
-branch that requests a fresh chunk.
+bumps in the same chunk give disjoint storage. On the first allocation
+or a capacity miss, `arena_growth` checks how the runtime chooses a chunk
+size and applies its byte budget. Assuming the provider returns an empty,
+disjoint chunk of that size, the new reservation fits and later writes
+stay separate from earlier live allocations.
 
 ## Auditing an entire proof package
 

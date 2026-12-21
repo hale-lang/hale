@@ -1596,11 +1596,37 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         );
         let alloc = &a["allocator"];
         assert_eq!(alloc["theorem"], "arena_private_chunk");
+        assert_eq!(alloc["growth"]["theorem"], "arena_growth");
+        assert_eq!(alloc["growth"]["provider"], "lotus_arena_new_chunk_for");
         let word = if wasm { 4 } else { 8 };
         assert_eq!(alloc["chunk"]["header_bytes"], 5 * word);
         assert_eq!(alloc["chunk"]["used"], word);
         assert_eq!(alloc["chunk"]["capacity"], 2 * word);
         if source == "session.hl" && !check.is_empty() {
+            // Preserve the existing-chunk path and redirect only the
+            // publication of a newly acquired head.
+            let path = dir.join(module);
+            let original = fs::read(&path).unwrap();
+            let mut bytes = original.clone();
+            if wasm {
+                let store = [0x20, 3, 0x28, 2, 8, 0x21, 2, 0x20, 0, 0x20, 3, 0x36, 2, 0];
+                let at = bytes.windows(store.len()).position(|b| b == store).unwrap();
+                bytes[at + 13] = 4;
+            } else {
+                let at = alloc["core"]["offset"].as_u64().unwrap() as usize;
+                if cfg!(target_arch = "aarch64") {
+                    assert_eq!(&bytes[at + 220..at + 224], &0xc89ffec0u32.to_le_bytes());
+                    bytes[at + 220] ^= 1;
+                } else {
+                    assert_eq!(&bytes[at + 196..at + 200], &[0x49, 0x89, 4, 0x24]);
+                    bytes[at + 198] = 0x0c;
+                }
+            }
+            fs::write(&path, bytes).unwrap();
+            let (code, out, err) = verify();
+            assert_ne!(code, 0, "{out} {err}");
+            assert!(err.contains("Artifact.lean"), "{out} {err}");
+            fs::write(&path, original).unwrap();
             // Change the alignment mask without changing the session wrapper.
             let mut bytes = fs::read(dir.join(module)).unwrap();
             if wasm {

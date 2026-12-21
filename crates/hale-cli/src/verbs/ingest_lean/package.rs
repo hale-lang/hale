@@ -125,6 +125,9 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         }
         if let Some(allocator) = a.get("allocator") {
             roots.insert(theorem(allocator, "theorem")?);
+            if let Some(growth) = allocator.get("growth") {
+                roots.insert(theorem(growth, "theorem")?);
+            }
         }
         for entry in rows(a, "entries")? {
             for key in ["invocation", "update", "dispatch", "refinement"] {

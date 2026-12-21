@@ -2373,10 +2373,10 @@ worker scheduling, eventual completion or survival across crashes.
 
 ### Private arena reservations
 
-The session profile includes a separate `arena_private_chunk` theorem.
-The manifest records the allocator under `artifact.allocator`. This
-runtime theorem contributes its own root to the package dependency
-audit and does not increase the claim count.
+The session profile includes separate `arena_private_chunk` and
+`arena_growth` theorems. The manifest records them under
+`artifact.allocator` and `artifact.allocator.growth`. Both contribute
+roots to the package dependency audit without increasing the claim count.
 
 The decoder follows the unshared branch of `lotus_arena_alloc` to
 `lotus_arena_alloc_nolock` and checks the path through the capacity
@@ -2386,15 +2386,27 @@ A zero size reserves one byte. A zero alignment requests eight bytes.
 For any power-of-two alignment, the masked absolute address has less
 than one alignment unit of padding and satisfies the alignment. The
 reservation advances the cursor and fits the mapped payload. On a
-capacity miss the proof stops at transfer to the slow path. Induction
+capacity miss control transfers to the growth path. Induction
 over an arbitrary sequence of successful bumps gives pairwise
 disjoint reservations. Writes to those byte ranges commute.
 
-The theorem assumes an existing mapped chunk, an exclusive private
-arena, a valid used count, and inputs for which the alignment and size
-arithmetic fit the target address width. It does not discharge those
-conditions at each call, or cover shared locking, growth, retirement or
-out-of-memory behavior.
+On a miss or a null head, the decoder checks the fixed-size refusal,
+selection of the larger of the default capacity and size plus alignment,
+the byte budget branches, the linked call to `lotus_arena_new_chunk_for`,
+head and accounting stores, and the second alignment calculation. The
+provider must supply an empty mapped chunk with exactly the requested
+capacity, separate from every live span. Under that contract Lean shows
+why the first reservation fits without a second capacity test. It checks
+the new byte total and proves that appending the new reservations to a
+pairwise disjoint history preserves disjointness. Prior chunks can have
+higher or lower addresses.
+
+Both theorems assume exclusive private access, valid cursors and
+representable address, size and accounting arithmetic. They do not
+discharge these conditions at arbitrary call sites. The growth proof
+covers the decision to refuse a request. The subsequent diagnostic,
+the provider implementation, shared locking, reclamation and OS failure
+handling remain outside the proof.
 
 ### Importing Lean proof dependencies
 
