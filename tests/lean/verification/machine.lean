@@ -31,26 +31,40 @@ example (mem : W → W) (ρ : Nat → W) :
 
 -- The linked allocator on one concrete state. The arena at 4096 has
 -- its head chunk at 8192 with nothing used.
-private def registers : Nat → W := fun r => if r = 7 then 4096 else 8
+private def registers : Nat → W := fun r => if r = linkedABI.arena then 4096 else 8
 private def chunk (capacity : W) : W → W := fun p =>
   if p = 4096 then 8192 else if p = 8208 then capacity else 0
 
-example : (decode decodedCore).run (chunk 64) registers = some (.ret 8232 [(8200,8)]) := by
+example : (linkedABI.decode decodedCore).run (chunk 64) registers = some (.ret 8232 [(8200,8)]) := by
   decide +kernel
-example : (decode decodedCore).run (chunk 8) registers = some (.ret 8232 [(8200,8)]) := by
+example : (linkedABI.decode decodedCore).run (chunk 8) registers = some (.ret 8232 [(8200,8)]) := by
   decide +kernel
-example : (decode decodedCore).run (chunk 7) registers =
-    some (.leave ((decode decodedCore).exit.getD 0) []) := by decide +kernel
-example : (decode decodedCore).run (chunk 64) (fun _ => 0) = some (.ret 0 []) := by
+example : (linkedABI.decode decodedCore).run (chunk 7) registers =
+    some (.leave ((linkedABI.decode decodedCore).exit.getD 0) []) := by decide +kernel
+example : (linkedABI.decode decodedCore).run (chunk 64) (fun _ => 0) = some (.ret 0 []) := by
   decide +kernel
 
 -- Force a wrong destination without depending on the allocator's
 -- register allocation. Even at the correct capacity the writes differ.
-example : (decode [0x48,0x89,0x77,0x10,0x48,0x89,0xf0,0xc3]).run (chunk 64) registers =
+example : (decode [0x48,0x89,0x77,0x10,0x48,0x89,0xf0,0xc3]).run (chunk 64)
+    (fun r => if r = 7 then 4096 else 8) =
     some (.ret 8 [(4112,8)]) := by decide +kernel
 
 -- A truncated entry cannot refine a successful hit.
-example : ¬ checked (decodedCore.take 1) ⟨40,8,16⟩ := by
+example : ¬ checked linkedABI (decodedCore.take 1) ⟨40,8,16⟩ := by
   intro ok
   have h := ok (chunk 64) registers
   exact absurd h (by decide +kernel)
+
+-- AAPCS64. A register move expressed as ADD #0 can precede RET.
+-- Writing a nonvolatile register without restoring it is stuck.
+example : (Arm.decode [0x20,0x00,0x00,0x91,0xc0,0x03,0x5f,0xd6]).run (fun _ => 0)
+    (fun i => if i = 1 then 9 else 5) = some (.ret 9 []) := by decide +kernel
+example : Arm.decode [0x33,0x00,0x00,0x91,0xc0,0x03,0x5f,0xd6] = .stuck := by decide +kernel
+-- LDP cannot restore two registers from a frame that was never saved.
+example : Arm.decode [0xfd,0x7b,0x43,0xa9,0xc0,0x03,0x5f,0xd6] = .leave 0 [] := by
+  decide +kernel
+-- STP without the matching post-increment leaves SP changed.
+example : Arm.decode [0xf8,0x5f,0xbc,0xa9,0xc0,0x03,0x5f,0xd6] = .stuck := by decide +kernel
+-- A missing comparison cannot justify a B.LS branch.
+example : Arm.decode [0x49,0x05,0x00,0x54] = .leave 0 [] := by decide +kernel

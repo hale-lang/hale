@@ -79,18 +79,18 @@ theorem bumpW_bump {c : Chunk} {n a : Nat} (ok : Valid ⟨64,40,8,16⟩ c n a) :
 /-- The reservation path on a valid head chunk, read out of the entry
     state: `bump`'s pointer after one store of its cursor, or an exit
     to the growth path with memory untouched. -/
-def reserves (code : List Nat) : Prop :=
+def reserves (abi : Convention) (code : List Nat) : Prop :=
   ∀ (c : Chunk) (n a : Nat), Valid ⟨64,40,8,16⟩ c n a → ∀ (mem : W → W) (ρ : Nat → W),
-    ρ 7 ≠ 0 → mem (ρ 7) = BitVec.ofNat 64 c.address →
+    ρ abi.arena ≠ 0 → mem (ρ abi.arena) = BitVec.ofNat 64 c.address →
     mem (BitVec.ofNat 64 c.address + 8) = BitVec.ofNat 64 c.used →
     mem (BitVec.ofNat 64 c.address + 16) = BitVec.ofNat 64 c.capacity →
-    ρ 6 = BitVec.ofNat 64 n → ρ 2 = BitVec.ofNat 64 a →
-    (decode code).run mem ρ = some (match bump ⟨64,40,8,16⟩ c n a with
+    ρ abi.size = BitVec.ofNat 64 n → ρ 2 = BitVec.ofNat 64 a →
+    (abi.decode code).run mem ρ = some (match bump ⟨64,40,8,16⟩ c n a with
       | some (p,u) => .ret (BitVec.ofNat 64 p)
           [(BitVec.ofNat 64 c.address + 8,BitVec.ofNat 64 u)]
-      | none => .leave ((decode code).exit.getD 0) [])
+      | none => .leave ((abi.decode code).exit.getD 0) [])
 
-theorem reserves_checked {code : List Nat} (h : checked code ⟨40,8,16⟩) : reserves code := by
+theorem reserves_checked {abi : Convention} {code : List Nat} (h : checked abi code ⟨40,8,16⟩) : reserves abi code := by
   intro c n a ok mem ρ arena head used cap size align
   have b := bumpW_bump ok
   rw [h mem ρ]

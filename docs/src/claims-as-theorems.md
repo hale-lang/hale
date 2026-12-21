@@ -310,7 +310,7 @@ G` from each step's least and most move of `C`.
 ## Checking the runtime reservation in one executable
 
 An allocator can reserve space in its current chunk or leave that
-path for more work. On Linux x86-64, check the first part on an ordinary
+path for more work. On Linux x86-64 or macOS ARM64, check the first part on an ordinary
 unstripped build. Run these commands at the repository root with the
 pinned Lean toolchain on your path and a fresh output directory.
 

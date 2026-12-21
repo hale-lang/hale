@@ -315,12 +315,12 @@ the model: runtime is automatic; stdlib is explicit.
 ### Checking a linked arena reservation (GH #2555)
 
 The standalone `check_reservation` example in `hale-cli` checks one
-unstripped Linux x86-64 executable. It selects the local text symbol
+unstripped Linux x86-64 or macOS ARM64 executable. It selects the local text symbol
 `lotus_arena_alloc_nolock` in a single executable, non-writable
 mapping. The window stops at the section end, next symbol, declared
 symbol size or 512 bytes, whichever comes first. The checker trusts the
-ELF reader, the mapping to loaded bytes and the instruction semantics.
-It assumes a valid System V call, a live stack disjoint from data,
+native object reader, the mapping to loaded bytes and the instruction semantics.
+It assumes a valid System V AMD64 or AAPCS64 call, a live stack disjoint from data,
 defined 64-bit loads and exclusive access to the arena.
 
 The proof package contains three roots.
@@ -330,9 +330,11 @@ The proof package contains three roots.
 - `arena_fast_path` relates interpreted register and memory operations
   to a word-level reservation for all entry states. A null arena returns
   zero. A missing head or capacity miss reaches that continuation with
-  no data store. A hit returns the pointer after one cursor store. Push
-  and pop act on the separate stack. Returns must restore the stack
-  and nonvolatile registers.
+  no data store. A hit returns the pointer after one cursor store. Push,
+  pop and paired stack spills act on the separate stack. Returns must
+  restore the stack and nonvolatile registers. ARM64 also restores X30
+  and reserves X18. The arena and size arrive in RDI and RSI on x86-64
+  or X0 and X1 on ARM64. Alignment arrives in RDX or X2.
 - `arena_reservation` relates that computation to the arena model on a
   valid, mapped head. It requires the chunk layout, cursor bounds,
   power-of-two effective alignment and absence of arithmetic overflow.

@@ -1812,12 +1812,18 @@ fn lean_refuses_an_effect_claim_the_program_breaks() {
 #[path = "lean_verify/verification.rs"]
 mod verification;
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[path = "../src/verbs/check/lean/reservation.rs"]
 mod reservation;
 
 #[test]
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 fn linked_reservation_uses_the_private_core_and_rejects_a_changed_return() {
     if lake().is_none() {
         return;
@@ -1845,12 +1851,17 @@ fn linked_reservation_uses_the_private_core_and_rejects_a_changed_return() {
     assert!(output.status.success(), "{}\n{}",
         String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 
-    // Preserve the ELF, symbol and all surrounding code. Returning at
+    // Preserve the image format, symbol and all surrounding code. Returning at
     // entry cannot perform the one cursor store required on a hit.
     let mut bytes = std::fs::read(&image).unwrap();
     let offset = manifest["offset"].as_u64().unwrap() as usize;
-    assert_ne!(bytes[offset], 0xc3);
-    bytes[offset] = 0xc3;
+    let ret: &[u8] = if cfg!(target_arch = "aarch64") {
+        &[0xc0, 0x03, 0x5f, 0xd6]
+    } else {
+        &[0xc3]
+    };
+    assert_ne!(&bytes[offset..offset + ret.len()], ret);
+    bytes[offset..offset + ret.len()].copy_from_slice(ret);
     let changed = dir.join("changed");
     std::fs::write(&changed, bytes).unwrap();
     let bad = dir.join("bad");

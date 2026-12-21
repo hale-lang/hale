@@ -282,16 +282,21 @@ def bumpW (k : Shape) (head used cap n a : W) : Option (W × W) :=
   let stop := off + sizeW n
   if stop ≤ cap then some (base + off, stop) else none
 
+structure Convention where
+  decode : List Nat → Tree
+  arena : Nat
+  size : Nat
+
 /-- What the reservation path does from the entry state: a null arena
     returns null, a null head or a capacity miss leaves for the growth
     path with no store, and a hit returns the pointer after exactly one
     store of the new cursor. -/
-def fast (k : Shape) (miss : Nat) (mem : W → W) (ρ : Nat → W) : Option Outcome :=
-  let arena := ρ 7
+def fast (abi : Convention) (k : Shape) (miss : Nat) (mem : W → W) (ρ : Nat → W) : Option Outcome :=
+  let arena := ρ abi.arena
   if arena = 0 then some (.ret 0 []) else
   let head := mem arena
   if head = 0 then some (.leave miss []) else
-  match bumpW k head (mem (head + k.used)) (mem (head + k.capacity)) (ρ 6) (ρ 2) with
+  match bumpW k head (mem (head + k.used)) (mem (head + k.capacity)) (ρ abi.size) (ρ 2) with
   | some (p,u) => some (.ret p [(head + k.used,u)])
   | none => some (.leave miss [])
 
@@ -308,7 +313,8 @@ def decode (code : List Nat) : Tree := explore code 96 0 {}
 
 /-- The linked entry, followed instruction by instruction from every
     entry memory and register state, does what `fast` says. -/
-def checked (code : List Nat) (k : Shape) : Prop :=
-  ∀ mem ρ, (decode code).run mem ρ = fast k ((decode code).exit.getD 0) mem ρ
+def checked (abi : Convention) (code : List Nat) (k : Shape) : Prop :=
+  ∀ mem ρ, (abi.decode code).run mem ρ = fast abi k ((abi.decode code).exit.getD 0) mem ρ
 
+@[simp] def sysV : Convention := ⟨decode,7,6⟩
 end HaleMachine

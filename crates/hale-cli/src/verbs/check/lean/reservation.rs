@@ -20,6 +20,8 @@ const SEMANTICS: &str = concat!(
     include_str!("../../../../../../lean/Verification/Machine.lean"),
     "\n",
     include_str!("../../../../../../lean/Verification/ArenaMachine.lean"),
+    "\n",
+    include_str!("../../../../../../lean/Verification/ArmReservation.lean"),
 );
 const PROOF: &str = include_str!("../../../../../../lean/Verification/Reservation.lean");
 
@@ -40,11 +42,16 @@ pub fn check(path: &Path, dir: &Path) -> Result<(), Box<dyn std::error::Error>> 
     if image.len() as u64 > LIMIT {
         return Err("executable exceeds the 128 MiB native profile".into());
     }
-    let target = TargetSpec::parse("x86_64-unknown-linux-gnu")?;
+    let (triple, abi, convention) = match object::FileKind::parse(image.as_slice())? {
+        object::FileKind::Elf64 => ("x86_64-unknown-linux-gnu", "sysV", "System V AMD64"),
+        object::FileKind::MachO64 => ("aarch64-apple-darwin", "Arm.abi", "AAPCS64"),
+        _ => return Err("expected ELF64 or Mach-O64".into()),
+    };
+    let target = TargetSpec::parse(triple)?;
     let code = native_window::window_size(target, &image, SYMBOL, false, 512)?;
     let sha = digest(&image);
     let source = format!(
-        "-- SHA-256 of the linked input: {sha}\n{SEMANTICS}\ndef decodedCore : List Nat := {:?}\n\n{PROOF}",
+        "-- SHA-256 of the linked input: {sha}\n{SEMANTICS}\ndef linkedABI := HaleMachine.{abi}\ndef decodedCore : List Nat := {:?}\n\n{PROOF}",
         code.bytes
     );
     std::fs::create_dir(dir)?;
@@ -68,7 +75,7 @@ pub fn check(path: &Path, dir: &Path) -> Result<(), Box<dyn std::error::Error>> 
         "source_sha256": digest(source.as_bytes()), "toolchain": PIN.trim(),
         "evidence": "instruction-semantics",
         "roots": ["arena_exit", "arena_fast_path", "arena_reservation"],
-        "requires": ["trusted ELF symbol and executable mapping", "System V AMD64 and the admitted instruction semantics",
+        "requires": ["trusted native symbol and executable mapping", convention, "admitted instruction semantics",
             "defined word loads and a disjoint live stack", "exclusive arena access and a valid head for reservation refinement"],
         "open": ["continuation after a miss", "provider", "locking", "caller preconditions"],
         "whole_program": false
