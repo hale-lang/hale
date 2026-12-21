@@ -2432,8 +2432,22 @@ jobs:
       - name: Runner CPU
         run: lscpu | grep -E 'Model name|Flags' | cut -c1-2000
 
+      # GH #2544: with `ld.lld` on PATH the compiler links with LLD and
+      # full LTO, and that is the link the native proofs follow. Without
+      # it the build falls back to the system linker and no LTO: `main`
+      # then reaches thread-local state through the GOT, which command
+      # replay does not decode, and five native cases are refused. The
+      # lld-18 package installs only the versioned name.
+      - *install-llvm-runtime
+      - name: Put ld.lld on PATH
+        run: |
+          set -eux
+          sudo ln -sf /usr/lib/llvm-18/bin/ld.lld /usr/local/bin/ld.lld
+          ld.lld --version
+
+      # Every case runs: a refusal on one target must not hide the next.
       - name: The pilot (emit, fresh-emission gate, lake build, forged certificate)
-        run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture
+        run: cargo nextest run $NEXTEST_ARCHIVE -E 'binary(lean_verify)' --no-capture --no-fail-fast
 
       # F.69 (LN5): the Rust/Lean differential's sample of generated
       # programs; the nightly `lean-corpus` workflow runs the full matrix.

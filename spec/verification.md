@@ -2162,6 +2162,13 @@ semantics, so the correspondence between the sequence and the model is
 part of the trusted base. On Linux x86-64 the recognized sequences are
 those of `x86-64`, `x86-64-v3`, `portable` and `skylake-avx512`
 builds. A `znver3` or `znver4` build is refused.
+A native proof also follows the link. With `ld.lld` on `PATH` the
+compiler links with LLD and full LTO, and the Linux x86-64 proofs are
+checked for that link. Without it the build falls back to the system
+linker and no LTO. `main` then reaches thread-local runtime state
+through the global offset table, which command replay does not decode,
+and the command proofs are refused. Set `HALE_NO_LLD=1` to reproduce
+that build.
 `scripts/verification-cpu-matrix.sh` checks every fixture across a list
 of target CPUs. The allocator's reservation path on Linux x86-64 is the
 exception, described under the interpreted reservation path below.
