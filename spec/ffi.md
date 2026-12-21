@@ -536,6 +536,11 @@ pool's — `pinned`, `cooperative(pool = X)` with X other than `main`,
 `shm_ring` binding and a pool were admitted and never ran, and a
 `pinned` locus or an adapter failed late in wasm-ld.)
 
+For a `keyed_by` topic, the generated call and the runtime's keyed
+dispatch entry points pass the payload size as `i64` (`uint64_t` in C)
+on both wasm32 and native targets. This also applies to flat payloads
+and fallible publishes.
+
 Reach the outside world through `@ffi("js")` host imports and the
 inbox/state seam below instead.
 
@@ -600,6 +605,10 @@ more, from generated code:
 The loader has no stderr writer, so it stubs both with `() => 0`: on
 wasm32 `eprintln` writes nothing, and an unabsorbed violation's message
 is dropped before its `exit(1)` traps the module.
+
+For `print` and `println`, the loader's `printf` reads `%llu` as an
+unsigned 64-bit integer and `%lld` as a signed one. It renders the
+full `U64` range in decimal without rounding through a JS `number`.
 
 An `@ffi("c")` name no `[ffi] csrc` defines is imported too, and runs as
 `() => 0` under the generated loader. A host that instantiates the

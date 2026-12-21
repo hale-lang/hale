@@ -57,7 +57,8 @@ error: `std::process` is unavailable under `target wasm`: OS process control (`s
 
 ### Supported Runtime Features on `wasm32`
 
-- **In-process bus**: `topic`, `bus { publish ... }`, and `bus { subscribe ... }` work identically to native builds within the WebAssembly module.
+- **In-process bus** — `topic`, `bus { publish ... }`, and `bus { subscribe ... }` work as they do on native builds. When a handler publishes to a `keyed_by` topic, a subscriber with `where key == self.id` receives only messages whose key matches its own `id`.
+- **Console output** — `println(U64::max())` prints `18446744073709551615`. The generated loader preserves every digit, even above the signed 64-bit range.
 - **`@form` collections**: `@form(vec)`, `@form(hashmap)`, and `@form(ring_buffer)` use the target-pointer-width `size_t` ABI and behave identically to native builds.
 
 ## What wasm32 can do

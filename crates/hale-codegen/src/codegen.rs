@@ -4180,6 +4180,7 @@ export async function run(glue) {
       if (fmt[i] !== "%") { out += fmt[i]; continue; }
       if (fmt[i + 1] === "%") { out += "%"; i++; continue; }
       if (fmt.startsWith("%lld", i)) { off = align(off, 8); out += d.getBigInt64(off, true).toString(); off += 8; i += 3; continue; }
+      if (fmt.startsWith("%llu", i)) { off = align(off, 8); out += d.getBigUint64(off, true).toString(); off += 8; i += 3; continue; }
       if (fmt.startsWith("%g", i))  { off = align(off, 8); out += String(d.getFloat64(off, true)); off += 8; i += 1; continue; }
       if (fmt.startsWith("%s", i))  { off = align(off, 4); const sp = d.getUint32(off, true); off += 4; out += cstr(sp); i += 1; continue; }
       out += fmt[i]; // unrecognized specifier: pass through
