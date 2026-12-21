@@ -362,25 +362,9 @@ pub(crate) fn report(manifest: &Value) {
         return;
     }
     eprintln!("Artifact build: {build}");
-    if manifest["artifact"]["target"]
-        .as_str()
-        .is_some_and(|s| s.starts_with("x86_64-") && s.contains("linux"))
-    {
-        let lld = if build["source"] == "sidecar" {
-            build["linker"]["name"] == "ld.lld"
-        } else if let Some(lines) = build["linker_lines"].as_array() {
-            if lines.is_empty() {
-                eprintln!("No linker line in ELF .comment.");
-            }
-            lines
-                .iter()
-                .filter_map(Value::as_str)
-                .any(|line| line.split_whitespace().any(|s| s == "LLD"))
-        } else {
-            return;
-        };
-        if !lld {
-            eprintln!("Native command proofs are checked only for the LLD link. Build with ld.lld on PATH and HALE_NO_LLD unset.");
-        }
+    // Say what the artifact shows and recommend nothing. A missing
+    // linker line means the linker is unknown, not that it is unsupported.
+    if build["linker_lines"].as_array().is_some_and(|l| l.is_empty()) {
+        eprintln!("No linker line in ELF .comment.");
     }
 }

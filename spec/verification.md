@@ -2725,8 +2725,8 @@ different builds. The fallback reads only the supplied artifact.
 
 * For ELF, `compilers` and `linker_lines` report the compiler banners
   and the values following `Linker: ` in `.comment`. A missing linker
-  line leaves the linker unknown. On Linux x86-64 a refusal without
-  an LLD line reports the LLD-only coverage of native command proofs.
+  line leaves the linker unknown, and a refusal says so. It recommends
+  no linker: command proofs are checked under both links described below.
 * For Wasm, `producers` preserves field, name and version from the
   custom section of that name.
 * For Mach-O, `tools` records the tool IDs and versions from

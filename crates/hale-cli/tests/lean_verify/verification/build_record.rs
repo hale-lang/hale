@@ -262,7 +262,9 @@ fn refused_artifact_names_the_build_linker() {
             assert!(ld.is_null());
             assert!(err.contains("No linker line in ELF .comment"), "{err}");
         }
-        assert!(err.contains("checked only for the LLD link"), "{err}");
+        // The report states what was observed. It recommends no linker:
+        // the binary computes 17 and the source now expects 18 under any link.
+        assert!(!err.contains("checked only for"), "{err}");
     }
     fs::remove_dir_all(dir).unwrap();
 }
