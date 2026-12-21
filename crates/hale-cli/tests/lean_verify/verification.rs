@@ -1745,6 +1745,8 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     for t in [scope, "derivation_checked", "c_3_l1_bytes", "c_7_bytes"] {
         assert!(roots.lines().any(|name| name == t), "{t} in {roots}");
     }
+    let (code, out, err) = run(&["fmt", "--check", "audit/main.hl"], &dir);
+    assert_eq!(code, 0, "{out} {err}");
     let (code, out, err) = run(&["verify", "audit/main.hl"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     // Change the signed branch or the child arena release. Detect stale

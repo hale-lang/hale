@@ -235,6 +235,9 @@ fn project(
             src.push_str("}\n");
         }
     }
+    // Only the root list and main grow with the number of theorems.
+    // Wrap those before hashing without tokenizing the full imported graph.
+    let start = src.len();
     let names = roots
         .iter()
         .map(|r| format!("decl_{}", ids[*r]))
@@ -262,6 +265,10 @@ fn project(
         "    }}\n}}\nfn main() {{ ProofArchitecture {{ }}; {calls} }}"
     )
     .unwrap();
+    let tail = hale_syntax::fmt::format_source(&src[start..])
+        .map_err(|e| format!("cannot format generated root declarations: {e:?}"))?;
+    src.truncate(start);
+    src.push_str(&tail);
     let coverage = json!({"schema":1,"root":(roots.len()==1).then_some(root),"roots":roots,"mode":mode,"dump_sha256":sha(input.as_bytes()),
         "hale_sha256":sha(src.as_bytes()),"input_declarations":rows.len(),"reachable_symbols":ids.len(),
         "fold_imports":fold,"projected_nodes":nodes.len(),"type_edges":counts[0],"proof_edges":counts[1],"holes":holes,"flagged":blockers,

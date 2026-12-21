@@ -2372,6 +2372,10 @@ file also checks its size and SHA-256. A package manifest is an inventory
 supplied by the caller. Use `verify --lean-check` against the application
 to check freshness. Only run package mode on trusted projects.
 
+The importer formats the group of theorem roots and generated entry
+point before recording the application digest. Running `hale fmt` on
+an imported package therefore preserves that digest.
+
 The package report counts unique claim ordinals. It lists unproved claims
 in `open_ordinals` and model theorems without target bindings in
 `model_only_ordinals`. It records the call sites exposed by the target

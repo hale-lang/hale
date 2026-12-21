@@ -285,6 +285,9 @@ branch that requests a fresh chunk.
 
 ## Auditing an entire proof package
 
+The importer wraps long groups of theorem roots before it computes
+the digest of the generated Hale source.
+
 Run the following in the repository with a trusted compiler and Lake
 project. Use a fresh directory for each import.
 
@@ -317,6 +320,11 @@ example to Wasm32. It checks the generated graph with Lean and retains
 open claims in `results/report.json`, including the deliberately
 unprovable fixture. A missing target profile falls back to model
 coverage. A failed package audit makes the command fail.
+
+The companion `results/summary.json` separates claim counts, call
+sites, enclosing proofs and whole-program proofs by backend. Look in
+`unchecked_calls` for the fixture, caller, callee and source site
+behind each gap. Repeated calls count separately.
 
 The delivery example can have eight linked claims while `main` remains
 open. The inlined price calculation in `charge` has a checked refinement.

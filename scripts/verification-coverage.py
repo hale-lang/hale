@@ -59,6 +59,21 @@ def measure(src, backend, root, hale):
     return row
 
 
+def summarize(results, backend):
+    rows = [r for r in results if r["backend"] == backend]
+    totals = {k: sum(r[k] for r in rows)
+              for k in ("claims", "model_theorems", "linked_claims")}
+    # Source sites, including repeated calls, survive inlining. A binding
+    # at the callee alone says nothing about an optimized caller.
+    sites = [(r["fixture"], s) for r in rows for s in r["call_sites"]]
+    missing = [{"fixture": fixture, **site} for fixture, site in sites
+               if site["enclosing_theorem"] is None]
+    return dict(totals, fixtures=len(rows), call_sites=len(sites),
+                enclosing_proofs=len(sites) - len(missing),
+                whole_program_proofs=sum(r["whole_program"] for r in rows),
+                unchecked_calls=missing)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hale", default="hale")
@@ -83,9 +98,10 @@ def main():
                  if target == "wasm32" or src.name != "quote.hl"]
         results = [task.result() for task in tasks]
     (root / "report.json").write_text(json.dumps(results, indent=2) + "\n")
-    for target in targets:
-        print(target, {k: sum(r[k] for r in results if r["backend"] == target)
-                       for k in ["claims", "model_theorems", "linked_claims"]})
+    summary = {target: summarize(results, target) for target in targets}
+    (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    for target, counts in summary.items():
+        print(target, {k: v for k, v in counts.items() if k != "unchecked_calls"})
     for row in results:
         failed = any(code for key, code in row["status"].items()
                      if key.endswith(("replay", "audit")))
