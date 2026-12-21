@@ -98,6 +98,34 @@ pub(crate) fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, 
     out
 }
 
+/// The in-process exposures the program serves, by their `as:` name (one
+/// name, one exposure): each with the type of the role source its transport
+/// names, which the exposure asks to admit a call to a row that `requires`
+/// roles.
+pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option<String>> {
+    let mut out = BTreeMap::new();
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            let TopDecl::Locus(l) = d else { continue };
+            let params = crate::surfaces::param_types(l);
+            for (_, site) in crate::surfaces::locus_serve_sites(l) {
+                let Some(Expr::Struct { path, inits, .. }) = site.transport else { continue };
+                if !crate::rpc_expand::is_intra_rpc(path) {
+                    continue;
+                }
+                let Some(Expr::Literal(hale_syntax::ast::Literal::String(name), _)) = site.option("as") else { continue };
+                let roles = inits
+                    .iter()
+                    .find(|i| i.name.name == "roles")
+                    .and_then(|i| crate::surfaces::self_field(&i.value))
+                    .and_then(|f| params.get(f).cloned());
+                out.insert(name.clone(), roles);
+            }
+        }
+    }
+    out
+}
+
 /// The domains a locus type runs in: each with its name and whether it
 /// waits by stopping. A type the table cannot place is taken as main, the
 /// thread every program has.

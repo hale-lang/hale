@@ -1471,13 +1471,22 @@ pub fn derive_application_model_over(
 
     // GH #2534: a call through an in-process client is an edge to the
     // handler of the row it names, as a direct call is (spec/api.md § The
-    // in-process transport, "A call is an edge"). The hop through the
-    // exposure's runtime is not followed (the publishes, below): it reaches
-    // the receivers of every exposure, where the call reaches its own.
+    // in-process transport, "A call is an edge"), and, for a row that
+    // `requires` roles, to the role source the exposure it names asks to
+    // admit it. The hop through the exposure's runtime is not followed (the
+    // publishes, below): it reaches the receivers of every exposure, where
+    // the call reaches its own.
     {
         let default_surface = crate::surfaces::seed_name(bundle);
-        let surfaces: BTreeSet<String> =
-            crate::intra_rings::client_sites(bundle).into_iter().map(|(s, ..)| s).collect();
+        let role_sources = crate::intra_rings::intra_role_sources(bundle);
+        // surface -> the role source types of the exposures its clients name
+        let mut surfaces: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (surface, named, ..) in crate::intra_rings::client_sites(bundle) {
+            let roles = surfaces.entry(surface).or_default();
+            if let Some(Some(r)) = role_sources.get(&named) {
+                roles.insert(r.clone());
+            }
+        }
         let mut next_site: BTreeMap<FunctionId, u32> = BTreeMap::new();
         for (from, _, _, site) in calls.keys() {
             let n = next_site.entry(*from).or_insert(0);
@@ -1486,24 +1495,31 @@ pub fn derive_application_model_over(
         let key_of = |locus: &str, name: &str| {
             merged.fns.keys().find(|k| k.locus.as_deref() == Some(locus) && k.fn_name == name).filter(|k| user_key(k))
         };
-        for surface in &surfaces {
+        for (surface, roles) in &surfaces {
             let client = crate::client_expand::client_locus(surface);
             for row in crate::rpc_expand::rows_of_surface(&programs, surface, &bundle.import_renames, &default_surface) {
                 let method = crate::api_names::snake(&row.member);
-                let (Some(from), Some(to)) = (
-                    key_of(&client, &method).and_then(|k| fid_of(k)),
-                    key_of(&row.locus, &row.method).and_then(|k| fid_of(k)),
-                ) else {
-                    continue;
-                };
-                let pid = intern_synth(&mut records, "a call through an in-process client");
-                let site = {
-                    let n = next_site.entry(from).or_insert(0);
-                    let s = *n;
-                    *n += 1;
-                    s
-                };
-                calls.insert((from, to, DispatchKind::Direct, site), (false, false, pid));
+                let Some(from) = key_of(&client, &method).and_then(|k| fid_of(k)) else { continue };
+                // the handler, then what admits the call: the role source's
+                // `holds`, and a revised source's `grants`
+                let mut targets: Vec<FunctionId> = key_of(&row.locus, &row.method).and_then(|k| fid_of(k)).into_iter().collect();
+                if !row.requires.is_empty() {
+                    for r in roles {
+                        for m in ["holds", "grants"] {
+                            targets.extend(key_of(r, m).and_then(|k| fid_of(k)));
+                        }
+                    }
+                }
+                for to in targets {
+                    let pid = intern_synth(&mut records, "a call through an in-process client");
+                    let site = {
+                        let n = next_site.entry(from).or_insert(0);
+                        let s = *n;
+                        *n += 1;
+                        s
+                    };
+                    calls.insert((from, to, DispatchKind::Direct, site), (false, false, pid));
+                }
             }
         }
     }

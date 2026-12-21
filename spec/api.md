@@ -957,7 +957,10 @@ client's (§ Calling a surface), with the class `client(<Surface>)`.
 names, for a claim and an `effects(…)` destination, as a direct call of the
 handler would, beside the class `client(<Surface>)` every client's method
 carries: `Asker::run -> __ApiClient_Stored::store_run_one -> Store::run_one
--> Secret::peek`. The hand-off to the exposure is not followed, so a client
+-> Secret::peek`. A call to a row that `requires` roles reaches, before
+its handler, the role source the exposure it names asks to admit it: its
+`holds`, and a revised source's `grants`. The hand-off to the exposure is
+not followed, so a client
 of one surface reaches its own handlers and not what another surface's
 handlers reach, and a `forbid` that holds of direct calls cannot be passed
 by asking through a surface.
