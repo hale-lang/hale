@@ -679,6 +679,7 @@ fn labels_and_effects_are_restricted_to_the_v1_universe() {
         capabilities: Capabilities::default(),
         provenance: prov,
         analyses: Analyses {
+            proof_bodies: Default::default(),
             dispatch_plan: Default::default(),
             constructions: Vec::new(),
             imported_worlds: Vec::new(),

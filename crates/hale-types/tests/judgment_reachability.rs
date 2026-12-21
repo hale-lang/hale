@@ -472,6 +472,7 @@ fn looped_stdlib_entry_with_carrier_is_unbounded() {
         capabilities: Capabilities::default(),
         provenance: prov,
         analyses: Analyses {
+            proof_bodies: Default::default(),
             dispatch_plan: Default::default(),
             constructions: Vec::new(),
             imported_worlds: Vec::new(),
@@ -2691,6 +2692,7 @@ fn mixed_dispatch_alternatives_share_one_group() {
         capabilities: Capabilities::default(),
         provenance: prov,
         analyses: Analyses {
+            proof_bodies: Default::default(),
             dispatch_plan: Default::default(),
             constructions: Vec::new(),
             imported_worlds: Vec::new(),
