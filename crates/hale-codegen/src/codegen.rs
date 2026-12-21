@@ -21031,6 +21031,13 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
                 // publishers mid-program. No-op on cooperative
                 // threads (TLS is null).
                 self.emit_pinned_mailbox_drain_pending()?;
+                // GH #2535: on an async_io pool's coroutine neither
+                // queue above is the worker's: park, so the worker
+                // serves what is ready before this resumes.
+                let park = self.module.get_function("lotus_yield_park").expect("lotus_yield_park declared");
+                self.builder
+                    .build_call(park, &[], "")
+                    .map_err(|e| CodegenError::LlvmEmit(e.to_string()))?;
                 // A failed assertion another thread raised: main tears
                 // down here (`locus/unwind.rs`).
                 self.emit_unwind_poll()?;
