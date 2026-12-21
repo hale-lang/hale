@@ -196,38 +196,13 @@ fn proof_claims_do_not_require_a_special_export() {
 fn refinement_references_cannot_be_supplied_by_an_importer() {
     let dir = scratch("reference-seed");
     fs::create_dir(dir.join("lib")).unwrap();
-    let claims = r#"
-fn scale(x: Int) -> Int { return x + x; }
-locus Account {
-    params { balance: Int = 0; }
-    fn deposit(amount: Int) { self.balance += amount; }
-}
-group accounts = { Account };
-group scales = { scale };
-claims {
-    agreed: require refines(all scales, twice);
-    serial: require linearizable(all accounts, next_balance);
-    named: require theorem(all scales, doubled_law);
-}
-"#;
-    fs::write(dir.join("lib/cost.hl"), claims).unwrap();
-    let definitions = r#"
-fn twice(x: Int) -> Int { return x * 2; }
-fn next_balance(s: Int, amount: Int) -> Int { return amount + s; }
-fn doubled_law(x: Int, r: Int) -> Bool { return r == x * 2; }
-"#;
-    // Neither a matching definition nor a contradicting one may turn
-    // the missing reference into a proof or a counterexample.
+    let source = repo().join("tests/lean/regressions/reference-seed");
+    fs::copy(source.join("lib/cost.hl"), dir.join("lib/cost.hl")).unwrap();
+    let app = fs::read_to_string(source.join("main.hl")).unwrap();
+    // Withhold the library's sibling definition file. Neither an
+    // agreeing nor a disagreeing importer can supply the missing bodies.
     for (entry, factor) in [("lib/cost.hl", 2), ("main.hl", 2), ("main.hl", 3)] {
-        let other = definitions.replace("x * 2", &format!("x * {factor}"));
-        let app = format!(
-            r#"
-import "./lib" as cost;
-{other}
-main locus Runner {{ run() {{ println(cost::scale(3)); }} }}
-fn main() {{ Runner {{ }}; }}
-"#
-        );
+        let app = app.replace("x * 2", &format!("x * {factor}"));
         fs::write(dir.join("main.hl"), app).unwrap();
         let (code, out, err) = run(&["verify", entry, "--lean", "pkg"], &dir);
         assert_ne!(code, 0, "{out} {err}");
@@ -246,7 +221,7 @@ fn main() {{ Runner {{ }}; }}
     }
     // A sibling file in the declaring seed can supply the definitions
     // even though the application still has the wrong multiplier.
-    fs::write(dir.join("lib/spec.hl"), definitions).unwrap();
+    fs::copy(source.join("lib/spec.hl"), dir.join("lib/spec.hl")).unwrap();
     let (code, out, err) = run(&["verify", "main.hl", "--lean", "pkg"], &dir);
     assert_eq!(code, 0, "{out} {err}");
     assert_eq!(manifest(&dir)["term_proofs"], serde_json::json!([0, 1, 2]));
