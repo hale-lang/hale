@@ -195,7 +195,7 @@ theorem command_checked : HaleCommand.agrees sourceCommand targetCommand := by
     .unwrap();
     checked.insert(index, "command_checked".into());
     Ok(Some(
-        json!({"function": index,"symbol":"main","theorem":"command_checked",
+        json!({"function": index,"symbol":"main","theorem":"command_checked","evidence":"instruction-semantics",
         "observation":observation,
         "requires":"quiescent runtime, valid stack, successful runtime contracts and host calls",
         "receivers":c.owners, "offsets":offsets,"storage":storage,"commits":c.commits}),

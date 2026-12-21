@@ -115,7 +115,7 @@ pub(super) fn emit(
         let (n, f) = (route.ordinal, route.function);
         let name = &model.entities.functions[f].name;
         if seen.insert(f) {
-            let mut entry = json!({"function":f,"symbol":name,"abi":"hale-string-v1",
+            let mut entry = json!({"function":f,"symbol":name,"abi":"hale-string-v1","evidence":"instruction-semantics",
                 "requires":"live caller arena and NUL-free input, successful subregion, ASCII byte operations, clone into caller and child cleanup",
                 "operations":route.calls.iter().map(|x|x.0).collect::<Vec<_>>()});
             let names = services(&route.calls);

@@ -77,7 +77,7 @@ def summarize(results, backend):
     # A template proof recognizes a fixed instruction sequence. An
     # interpreted one derives its model from the instructions.
     evidence = {k: sum(r.get("evidence", {}).get(k, 0) for r in rows)
-                for k in ("template", "instruction_semantics")}
+                for k in ("template", "instruction_semantics", "unknown")}
     return dict(totals, fixtures=len(rows), call_sites=len(sites),
                 linked_proofs_by_evidence=evidence,
                 receiver_methods=len(methods),

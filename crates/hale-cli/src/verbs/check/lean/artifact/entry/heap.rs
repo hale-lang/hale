@@ -474,7 +474,7 @@ theorem arenaSlot_checked : arenaSlot.isSome = true := by decide +kernel"
                     .iter()
                     .position(|f| f.name == method_name)
                     .ok_or_else(|| format!("missing model method `{method_name}`"))?;
-                let mut info = json!({"function":id,"abi":"hale-receiver","locus":l,"symbol":symbol,"arity":arity,"fields":s.fields,"offsets":locations,"storage":format!("storage_{k}"),"exchange":format!("exchange_{k}"),"update":format!("update_{k}"),"invocation":format!("commit_{k}"),"dispatch":format!("dispatch_{k}"),"runtime":runtime});
+                let mut info = json!({"function":id,"abi":"hale-receiver","evidence":"instruction-semantics","locus":l,"symbol":symbol,"arity":arity,"fields":s.fields,"offsets":locations,"storage":format!("storage_{k}"),"exchange":format!("exchange_{k}"),"update":format!("update_{k}"),"invocation":format!("commit_{k}"),"dispatch":format!("dispatch_{k}"),"runtime":runtime});
                 let decoder = if wasm {
                     format!(
                         "HaleWasm.update artifactBytes {} {offsets} {arity}",

@@ -36,3 +36,11 @@ example : replayAcross 0x0824448b48000000f6e80824448948 15 = some 5 := by decide
 example : replayAcross 0xf824448b48000000f9e85950 12 = none := by decide +kernel
 -- Without the call the popped cell is still inside the red zone.
 example : replayAcross 0xf824448b485950 7 = some 5 := by decide +kernel
+
+-- An index of -16 is the word 2^64-16. With a displacement of 32 the
+-- load addresses the slot the store just wrote, not another region.
+-- mov [rsp+16],rax; mov rcx,-16; mov rax,[rsp+rcx+32]
+example : replayAcross 0x200c448b48fffffff0c1c7481024448948 17 = some 5 := by decide +kernel
+-- Scaled by eight the same index addresses RSP-128, which nothing
+-- stored to. mov rcx,-16; mov rax,[rsp+rcx*8]
+example : replayAcross 0xcc048b48fffffff0c1c748 11 = none := by decide +kernel

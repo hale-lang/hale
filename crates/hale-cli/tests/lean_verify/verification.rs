@@ -2072,6 +2072,38 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     assert_eq!(summary["model_theorems"], n);
     assert_eq!(report["closed_over_dump"], true);
     assert_eq!(report["flagged"], serde_json::json!([]));
+    // Every linked record states its evidence. A package emitted before
+    // the label existed has none, and the audit must not credit those
+    // records as interpreted.
+    assert_eq!(summary["evidence"]["unknown"], 0);
+    assert_ne!(summary["evidence"]["instruction_semantics"], 0);
+    {
+        fn strip(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    m.remove("evidence");
+                    m.values_mut().for_each(strip);
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let path = dir.join("pkg/MANIFEST.json");
+        let original = fs::read(&path).unwrap();
+        let mut unlabeled: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        strip(&mut unlabeled["artifact"]);
+        fs::write(&path, format!("{unlabeled:#}\n")).unwrap();
+        let (code, out, err) = audit("unlabeled");
+        fs::write(&path, original).unwrap();
+        assert_eq!(code, 0, "{out} {err}");
+        let old: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("unlabeled/coverage.json")).unwrap())
+                .unwrap();
+        let evidence = &old["package"]["evidence"];
+        assert_eq!(evidence["instruction_semantics"], 0);
+        assert_eq!(evidence["template"], 0);
+        assert_ne!(evidence["unknown"], 0);
+    }
     let sites = summary["call_sites"].as_array().unwrap();
     assert!(sites
         .iter()

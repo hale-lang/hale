@@ -31,11 +31,20 @@ def signed (v bits : Nat) : Int :=
 
 def offset (p : Nat) (d : Int) : Nat := ((p:Int)+d).toNat
 
+/-- A plain word wraps at 64 bits. A symbolic base names a region:
+    reduce the offset to a signed 64-bit displacement, as the machine
+    does, and refuse a result outside the region of its base. A large
+    unsigned index can then never carry a stack address into another
+    region's range. -/
 def plus (p : Nat) (d : Int) : Option Nat := do
   if p < queue then return (((p:Int)+d) % (queue:Int)).toNat
-  guard (stack-65536 ≤ p && p ≤ stack || thread-2^32 ≤ p && p ≤ thread ||
-         relocated 0 ≤ p && p < resolver 0)
-  return offset p d
+  let d := signed (d % (queue:Int)).toNat 64
+  guard ((p:Int)+d ≥ 0)
+  let r := offset p d
+  guard ((stack-65536 ≤ p && p ≤ stack && stack-65536 ≤ r && r ≤ stack) ||
+         (thread-2^32 ≤ p && p ≤ thread && thread-2^32 ≤ r && r ≤ thread) ||
+         (relocated 0 ≤ p && p < resolver 0 && relocated 0 ≤ r && r < resolver 0))
+  return r
 
 structure CPU where
   pc : Nat

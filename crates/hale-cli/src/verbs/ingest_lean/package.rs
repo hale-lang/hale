@@ -60,10 +60,17 @@ fn ordinal(row: &Value) -> Result<u64, String> {
 }
 
 /// How a linked proof relates bytes to its model: by recognizing a
-/// fixed instruction sequence, or by interpreting the instructions. A
-/// record without the field comes from a decoder that interprets.
-fn tally(evidence: &mut [usize; 2], record: &Value) {
-    evidence[usize::from(record["evidence"] != "template")] += 1;
+/// fixed instruction sequence, or by interpreting the instructions.
+/// Only an explicit label counts. A record with no label, or one this
+/// version does not know, is reported as unknown: a package emitted
+/// before the field existed must not be credited with either.
+fn tally(evidence: &mut [usize; 3], record: &Value) {
+    let slot = match record["evidence"].as_str() {
+        Some("template") => 0,
+        Some("instruction-semantics") => 1,
+        _ => 2,
+    };
+    evidence[slot] += 1;
 }
 
 fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
@@ -105,7 +112,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
     let a = &m["artifact"];
     let mut sites = &[][..];
     let mut receivers = Vec::new();
-    let mut evidence = [0usize; 2];
+    let mut evidence = [0usize; 3];
     if !a.is_null() {
         if !m["files"]["Artifact.lean"].is_string() {
             return Err("missing linked proof module".into());
@@ -194,7 +201,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "claims":claims.len(),"model_theorems":claims.len()-open.len(),
         "linked_claims":linked.len(),"open_ordinals":open,"model_only_ordinals":model_only,
         "claim_rows":claims.into_values().collect::<Vec<_>>(),
-        "evidence":{"template":evidence[0],"instruction_semantics":evidence[1]},
+        "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
