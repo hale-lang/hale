@@ -134,6 +134,11 @@ fn a_main_held_exposure_runs_on_its_receivers_thread() {
     );
     let ds = diags_for(&two("store: cooperative(pool = db) where async_io; other: cooperative(pool = db) where async_io;"));
     assert!(!ds.iter().any(|m| m.contains("type error")), "receivers on one pool: {ds:?}");
+    // a pool is told from a pinned thread by its row, not by its name
+    let ds = diags_for(&two(
+        "store: cooperative(pool = pinned_io) where async_io; other: cooperative(pool = pinned_io) where async_io;",
+    ));
+    assert!(!ds.iter().any(|m| m.contains("type error")), "a pool named `pinned_io`: {ds:?}");
 }
 
 /// The exposure asks its role source to admit each call on its own thread,

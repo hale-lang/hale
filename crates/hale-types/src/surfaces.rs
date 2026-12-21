@@ -2850,7 +2850,8 @@ fn serve_laws_of(
         // GH #2534: an in-process exposure runs on its receivers' thread,
         // and the main locus places each of its params, so an exposure it
         // holds takes its receivers' row (`rpc_expand`). They share one.
-        if l.is_main && intra {
+        if l.is_main {
+            if intra {
             let mut types: Vec<(usize, &str)> = rows
                 .rows
                 .iter()
@@ -2859,7 +2860,7 @@ fn serve_laws_of(
                 .collect();
             types.sort();
             types.dedup_by(|a, b| a.1 == b.1);
-            let threads: Vec<(String, String)> = types
+            let threads: Vec<(String, crate::rpc_expand::RowThread)> = types
                 .iter()
                 .map(|(_, ty)| *ty)
                 .filter_map(|ty| match site.receivers().iter().find(|i| binds_type(i, ty, &params)) {
@@ -2877,8 +2878,8 @@ fn serve_laws_of(
                     (f, t)
                 })
                 .collect();
-            let on = |t: &str| if t == "main" || t.starts_with("pinned") { t.to_string() } else { format!("pool `{t}`") };
-            if let Some((f, _)) = threads.iter().find(|(_, t)| t.starts_with("pinned")) {
+            let on = |t: &crate::rpc_expand::RowThread| t.say();
+            if let Some((f, _)) = threads.iter().find(|(_, t)| matches!(t, crate::rpc_expand::RowThread::Pinned(_))) {
                 diags.push(Diag::ty(
                     site.span,
                     format!(
@@ -2928,9 +2929,7 @@ fn serve_laws_of(
                     }
                 }
             }
-        }
-        if l.is_main && !intra {
-            if let Some(row) = crate::rpc_expand::placement_entry(l, pname) {
+        } else if let Some(row) = crate::rpc_expand::placement_entry(l, pname) {
                 if !listener {
                     let over = match site.transport {
                         Some(Expr::Struct { path, .. }) => {

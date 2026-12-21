@@ -2727,16 +2727,35 @@ fn take_listener_row(l: &mut LocusDecl, field: &str) -> Option<hale_syntax::ast:
     None
 }
 
-/// The thread a main locus's param runs on, by its placement row: a
-/// cooperative pool's name (`main` when it has no row), or the param's own
-/// thread when it is placed `pinned`.
-pub(crate) fn row_thread(main: &LocusDecl, field: &str) -> String {
-    match placement_entry(main, field).map(|e| &e.spec) {
-        None => "main".to_string(),
-        Some(hale_syntax::ast::PlacementSpec::Cooperative { pool, .. }) => {
-            pool.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| "main".to_string())
+/// The thread a main locus's param runs on, by its placement row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RowThread {
+    /// No row, or a cooperative one on pool `main`.
+    Main,
+    /// A named cooperative pool's one thread.
+    Pool(String),
+    /// The param's own thread, placed `pinned`.
+    Pinned(String),
+}
+
+impl RowThread {
+    pub(crate) fn say(&self) -> String {
+        match self {
+            RowThread::Main => "main".to_string(),
+            RowThread::Pool(p) => format!("pool `{p}`"),
+            RowThread::Pinned(f) => format!("the pinned thread of `{f}`"),
         }
-        Some(hale_syntax::ast::PlacementSpec::Pinned { .. }) => format!("pinned `{field}`"),
+    }
+}
+
+pub(crate) fn row_thread(main: &LocusDecl, field: &str) -> RowThread {
+    match placement_entry(main, field).map(|e| &e.spec) {
+        None => RowThread::Main,
+        Some(hale_syntax::ast::PlacementSpec::Cooperative { pool, .. }) => match pool.as_ref().map(|p| p.name.as_str()) {
+            None | Some("main") => RowThread::Main,
+            Some(p) => RowThread::Pool(p.to_string()),
+        },
+        Some(hale_syntax::ast::PlacementSpec::Pinned { .. }) => RowThread::Pinned(field.to_string()),
     }
 }
 
@@ -2747,7 +2766,7 @@ pub(crate) fn row_thread(main: &LocusDecl, field: &str) -> String {
 fn receivers_row(main: &LocusDecl, fields: &[String]) -> Option<hale_syntax::ast::PlacementEntry> {
     let first = fields.first()?;
     let thread = row_thread(main, first);
-    if thread == "main" || fields.iter().any(|f| row_thread(main, f) != thread) {
+    if !matches!(thread, RowThread::Pool(_)) || fields.iter().any(|f| row_thread(main, f) != thread) {
         return None;
     }
     let row = placement_entry(main, first)?;
