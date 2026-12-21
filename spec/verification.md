@@ -2540,9 +2540,34 @@ preexisting allocation commute with writes to any new grant.
 
 This model covers an allocation epoch without reset or reclamation.
 Head installation and the first cursor store form one commit for other
-allocators under the same lock. Readers outside the lock, the mutex
-implementation, scheduler fairness, provider internals, allocation
-failure and multiple Wasm agents remain outside the theorem.
+allocators under the same lock. The mutex implementation, scheduler
+fairness, provider internals, allocation failure and multiple Wasm
+agents remain outside the theorem.
+
+#### Shared membership reads
+
+On native targets, `artifact.allocator.serialization.reader` describes
+a model of the shared branch of `lotus_ptr_in_arena`. The reader
+acquires a published head once. It scans up to eight chunks and
+continues down the remaining links on a miss. A non-null address
+matches exactly when it lies in a half-open payload range in that
+snapshot. This includes unused capacity. A hit alone does not establish
+that the allocator granted the byte.
+
+At every schedule boundary, including while a worker holds the lock,
+`arena_serialized` checks the reader's view against every successful
+continuation from that state and phase. After any number of links,
+the remaining payload ranges form a suffix of the later chain. Every
+non-null byte of a resident grant is found. A hit stays a hit. If a
+later lookup finds an address missed by the snapshot, a newly added
+chunk contains both that address and a grant from the continuation.
+The address can lie outside that grant.
+
+This result assumes the acquire observes a published chain, immutable
+links and capacities, and no reclamation or reset. The first cursor
+store leaves the published payload ranges unchanged. The model does
+not verify the reader's linked instructions, C memory ordering, or the
+private chunk index. Wasm retains its single-agent contract.
 
 ### Importing Lean proof dependencies
 

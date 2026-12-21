@@ -6,6 +6,7 @@ const ARENA: &str = include_str!("../../../../../../../../lean/Verification/Aren
 const MACH: &str = include_str!("../../../../../../../../lean/Verification/NativeArena.lean");
 const WASM: &str = include_str!("../../../../../../../../lean/Verification/WasmArena.lean");
 const POOL: &str = include_str!("../../../../../../../../lean/Verification/Pool.lean");
+const READER: &str = include_str!("../../../../../../../../lean/Verification/ArenaReader.lean");
 const SHARED: &str = include_str!("../../../../../../../../lean/Verification/SharedArena.lean");
 const ENTRY: &str = "lotus_arena_alloc";
 const CORE: &str = "lotus_arena_alloc_nolock";
@@ -21,6 +22,7 @@ pub(super) fn emit(
     text.push_str(ARENA);
     text.push_str(GROWTH);
     text.push_str(POOL);
+    text.push_str(READER);
     text.push_str(SHARED);
     text.push_str(if wasm { WASM } else { MACH });
     let mut meta = json!({
@@ -36,6 +38,13 @@ pub(super) fn emit(
         "scope":"successful reservations, lazy first head, growth, disjoint live chunks and cumulative byte limits",
         "provider":"empty mapped chunk of requested capacity disjoint from every live chunk",
         "requires":if wasm {"one non-reentrant agent with unshared linear memory"} else {"successful POSIX mutex operations on a live shared arena"}});
+    if !wasm {
+        meta["serialization"]["reader"] = json!({
+            "scope":"model of shared payload membership, including the walk past eight chunks",
+            "requires":"acquired published head, immutable next and capacity, no reset or reclamation",
+            "linked_reader_checked":false
+        });
+    }
     let code = if wasm {
         format!(
             "HaleWasm.arena artifactBytes {} {} {}",

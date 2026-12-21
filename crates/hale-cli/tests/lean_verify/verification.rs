@@ -1666,7 +1666,13 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
         assert_eq!(alloc["growth"]["theorem"], "arena_growth");
         assert_eq!(alloc["growth"]["provider"], "lotus_arena_new_chunk_for");
         assert_eq!(alloc["serialization"]["theorem"], "arena_serialized");
-        if !wasm {
+        if wasm {
+            assert!(alloc["serialization"].get("reader").is_none());
+        } else {
+            assert_eq!(
+                alloc["serialization"]["reader"]["linked_reader_checked"],
+                false
+            );
             assert_eq!(alloc["serialization"]["mutex_offset"], 88);
             assert_ne!(
                 alloc["serialization"]["lock"],

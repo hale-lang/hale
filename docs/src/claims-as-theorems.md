@@ -371,6 +371,16 @@ in earlier chunks live and checks the total against the byte budget.
 For example, a new 64-byte chunk can bring the total from 64 to 128
 when the limit is 128. A limit of 127 rules out that growth step.
 
+What if another worker checks a pointer while the arena grows? The
+native session package models the shared reader starting from the head
+it acquired. Adding a chunk leaves that chain intact. An address found
+in the old chain still belongs to the new one. The reverse can fail.
+For example, a new chunk with payload bytes 552 through 615 makes 615
+a match even if the first grant only covers bytes 552 through 559.
+The reader checks capacity, so a match alone cannot justify reading
+that byte. This proof assumes published links and capacities stay
+fixed. It does not check the reader's machine code.
+
 The proof assumes the mutex contract, a fresh mapped block from the
 provider and no reset or reclamation during the history. Wasm requires
 unshared memory and one non-reentrant agent. A Wasm proof here gives

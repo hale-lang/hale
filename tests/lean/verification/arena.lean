@@ -125,3 +125,45 @@ example (c : Chunk) : ¬ Supply layout ⟨{policy with limit := 127},[full]⟩ 8
   have bad := h.request
   rw [show decideGrowth layout {policy with limit := 127} 8 8 = .overLimit by decide] at bad
   contradiction
+
+-- A reader takes its snapshot while worker 0 has a provider response.
+-- Another worker blocks and the new head is installed below the old one.
+private theorem duringGrowth :
+    ReaderSafe layout before [⟨0,8,8,552⟩] (publish before fresh 8 128) := by
+  have ready : consistent layout before (.supplied 0 before 8 8 fresh) := ⟨rfl,supplied⟩
+  apply readers_checked (g := .mutex 88) ready
+    [.blocked 1,.store 0 552,.leave 0] _ _ .idle
+  apply Schedule.blocked (off := 88)
+  · rfl
+  · simp
+  exact .installHead (by decide) (.leave .stop)
+
+-- A paused reader can resume from any link in the acquired chain.
+example (k : Nat) : (before.view layout).drop k <:+ (publish before fresh 8 128).view layout :=
+  duringGrowth.suffix k
+
+-- The last byte of the old payload remains visible. The old view can
+-- miss a newly published address, even one in unused capacity.
+example : sharedContains (before.view layout) 1127 = true := by
+  apply duringGrowth.found ⟨1120,8⟩ (.head (by decide) ⟨by decide,by decide⟩) 1127
+  · decide
+  · decide
+
+example : sharedContains ((publish before fresh 8 128).view layout) 1127 = true :=
+  duringGrowth.stable _ (by decide)
+
+example : ∃ b ∈ (publish before fresh 8 128).view layout, b ∉ before.view layout ∧
+    b.contains 615 ∧ ∃ r ∈ [Grant.mk 0 8 8 552], r.span.inside b :=
+  duringGrowth.changed 615 (by decide) (by decide)
+
+example (u : Nat) : (publish before fresh u 128).view layout =
+    (publish before fresh 0 128).view layout := by rw [publish_view,publish_view]
+
+-- Eight newer chunks force the old payload into the shared fallback.
+private def longView := ((List.range 8).map fun i => payload layout ⟨2048+128*i,0,64⟩)
+  ++ before.view layout
+
+example : sharedContains longView 1064 = true := by decide
+example : sharedContains longView 1063 = false := by decide
+example : sharedContains longView 1128 = false := by decide
+example : sharedContains longView 0 = false := by decide

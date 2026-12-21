@@ -128,9 +128,26 @@ theorem serialize {l g s phase actions xs last finish} (run : Schedule l g s pha
     exact ⟨.cons (ready.commit step _) (ih trivial).1,(ih trivial).2⟩
   | leave _ ih => exact ih trivial
 
+/-- A reader acquiring a new head between its publication and the
+    first cursor store observes exactly the post-store payload list. -/
+theorem publish_view (l : Layout) (s : Pool) (fresh : Chunk) (u total : Nat) :
+    (publish s fresh u total).view l = payload l fresh :: s.view l := rfl
+
+/-- Split a run at acquisition, even inside a critical section.
+    The continuation must resume from that same phase and snapshot. -/
+def readers (l : Layout) (g : Gate) (s : Pool) (phase : Phase) : Prop :=
+  ∀ actions xs last finish, Schedule l g s phase actions xs last finish →
+    ReaderSafe l s xs last
+
+theorem readers_checked {l g s phase} (valid : consistent l s phase) :
+    readers l g s phase := by
+  intro actions xs last finish run
+  exact (serialize run valid).1.reader
+
 def serialized (code : Option (Layout × Gate)) (l : Layout) (g : Gate) : Prop :=
   code = some (l,g) ∧ ∀ s actions xs last finish, Schedule l g s .idle actions xs last finish →
-    Serial l s xs last ∧ consistent l last finish ∧ (Pool.sound l s → Pool.sound l last) ∧
+    Serial l s xs last ∧ consistent l last finish ∧ readers l g last finish ∧
+    (Pool.sound l s → Pool.sound l last) ∧
     xs.Pairwise (fun a b => a.span.disjoint b.span) ∧
     (∀ r ∈ xs, Resident l r.span last.chunks ∧ r.pointer % alignment r.align = 0) ∧
     ∀ b, Resident l b s.chunks → Resident l b last.chunks ∧
@@ -141,7 +158,7 @@ theorem serialized_checked {code : Option (Layout × Gate)} {l : Layout} {g : Ga
   refine ⟨decoded,?_⟩
   intro s actions xs last finish schedule
   obtain ⟨trace,valid⟩ := serialize schedule trivial
-  refine ⟨trace,valid,trace.preserves,trace.safe.1,trace.safe.2,?_⟩
+  refine ⟨trace,valid,readers_checked valid,trace.preserves,trace.safe.1,trace.safe.2,?_⟩
   intro b live
   have ⟨kept,apart⟩ := trace.frame b live
   exact ⟨kept,fun r hr => commute (apart r hr)⟩
