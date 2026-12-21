@@ -458,6 +458,15 @@ fn an_importer_cannot_supply_a_missing_group_member() {
         assert!(out.contains("unknown or invalid group"), "{dir}: {out}");
         assert!(!out.contains("__unbound") && !out.contains("__lib_"), "{dir}: {out}");
     }
+    // A partially resolved domain must not yield a theorem over just
+    // its surviving member, either.
+    let host = d.join("host");
+    let (ok, out) = hale(&host, &["verify", "main.hl", "--lean", "pkg"]);
+    assert!(!ok, "{out}");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(host.join("pkg/MANIFEST.json")).unwrap()).unwrap();
+    assert_eq!(manifest["theorems"], serde_json::json!([]), "{manifest}");
+    assert_eq!(manifest["not_emitted"][0]["verdict"], "invalid", "{manifest}");
     std::fs::remove_dir_all(d).unwrap();
 }
 
