@@ -1596,9 +1596,13 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     let module = if wasm { "linked.wasm" } else { "linked" };
     // The session handler and allocator checks recognize the instruction
     // sequence of particular tunings (scripts/verification-cpu-matrix.sh
-    // lists them). Build these two for the portable CPU so the result
-    // does not depend on the machine that runs the test.
-    let cpu: &[&str] = if !wasm && matches!(source, "session.hl" | "retry.hl") {
+    // lists them). On Linux x86-64 build these two for the portable CPU
+    // so the result does not depend on the machine that runs the test.
+    // The ARM64 handler sequence is the host-tuned one.
+    let cpu: &[&str] = if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && !wasm
+        && matches!(source, "session.hl" | "retry.hl")
+    {
         &["--target-cpu", "portable"]
     } else {
         &[]

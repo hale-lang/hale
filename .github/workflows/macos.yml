@@ -427,6 +427,73 @@ jobs:
           echo "part ${{ matrix.part }}: ${names[*]}"
           cargo test --release -p hale-cli --test dna_native_suite -- --exact "${names[@]}"
 
+  # GH #2544: a linked proof is about one target's bytes. tests.yml
+  # checks the generated packages on Linux x86-64 with Lean installed,
+  # and no other job builds a Lean package from a Mach-O ARM64 image:
+  # the matrix above installs no Lean, so there `lean_verify` emits the
+  # packages and skips `--check-lean`. Without this job the ARM64
+  # decoders and templates are written into every package and never
+  # checked by a kernel. It reports on its own and is not yet part of
+  # `required (macos)`: the allocator and callback templates depend on
+  # the Apple clang that compiles the C runtime, and the runner's is
+  # not the one they were written against until this job says so.
+  # Same triggers as the matrix, for the same
+  # runner-queue reason; run it on a branch with workflow_dispatch.
+  lean-arm64:
+    name: lean (linked proofs, macos-15, Apple Silicon)
+    needs: scope
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM 18 + OpenSSL 3 (Homebrew)
+        run: |
+          set -eux
+          brew install llvm@18 openssl@3
+          echo "LLVM_SYS_180_PREFIX=$(brew --prefix llvm@18)" >> "$GITHUB_ENV"
+          echo "LOTUS_OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-macos14-arm64-llvm18-lean-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-macos14-arm64-llvm18-
+
+      - name: Cache the Lean toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('lean/HaleCore/lean-toolchain') }}
+
+      - name: Install the pinned Lean toolchain
+        run: |
+          set -eux
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean/HaleCore/lean-toolchain)"
+          "$HOME/.elan/bin/elan" default "$(cat lean/HaleCore/lean-toolchain)"
+          "$HOME/.elan/bin/lean" --version
+
+      - name: cargo build --release --workspace
+        run: cargo build --release --workspace
+
+      # Every native case builds a Mach-O ARM64 image, emits its package
+      # and has Lean check it against that image.
+      - name: Linked proofs on ARM64 (emit, check, audit, replay)
+        run: cargo test --release -p hale-cli --test lean_verify "verification::"
+
   # The one check the merge rules require of this workflow; see the
   # `required` job of tests.yml for why a skipped matrix job cannot be
   # required by its expanded names.
