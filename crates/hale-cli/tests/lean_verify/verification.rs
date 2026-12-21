@@ -2160,3 +2160,90 @@ fn wasm_control_and_layout() {
         exercise_control_and_layout(true);
     }
 }
+
+#[test]
+fn expanded_reach_checks_library_gates_and_deliveries() {
+    let dir = fixture("logging.hl", "expanded-log");
+    let args = ["verify", "main.hl", "--lean", "pkg", "--lean-derive"];
+    let (code, out, err) = run(&args, &dir);
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["theorems"].as_array().unwrap().len(), 3, "{m}");
+    assert_eq!(m["derivation"]["runs_skipped"].as_array().unwrap().len(), 3);
+    let model = fs::read_to_string(dir.join("pkg/Model.lean")).unwrap();
+    let expanded = model
+        .split("def expanded_2_0")
+        .nth(1)
+        .unwrap()
+        .split("def ")
+        .next()
+        .unwrap();
+    assert!(
+        expanded
+            .lines()
+            .any(|l| l.contains(".bus") && l.contains("Channel::send")),
+        "{expanded}"
+    );
+    assert!(expanded.contains(".calls"));
+    if let Some(lake) = lake() {
+        let (code, out, err) = run(
+            &["verify", "main.hl", "--check-lean", "pkg", "--lean-derive"],
+            &dir,
+        );
+        assert_eq!(code, 0, "{out} {err}");
+        // Insert a secret-use label on a reachable interior site. Keep
+        // the original claim, user functions and all edges.
+        let at = expanded
+            .lines()
+            .find(|l| l.contains(".bus") && l.contains("Channel::send"))
+            .unwrap();
+        let actor: usize = at.split(',').nth(1).unwrap().trim().parse().unwrap();
+        let sink: usize = model
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_suffix(", -- std::http::parse_url")?
+                    .parse()
+                    .ok()
+            })
+            .expect("unreachable HTTP declaration retained in the target group");
+        let probe = format!("import Proofs
+open HaleCore
+def forbidden : List Atom := match claim_2 with
+  | .forbidReachesEffects _ xs _ _ _ => xs
+  | _ => []
+def changed : Model := {{ model_2 with directEffects := ⟨{actor},forbidden⟩ :: model_2.directEffects }}
+example : HaleExpanded.check claim_2 model_2 = true := by decide +kernel
+example : HaleExpanded.check claim_2 changed = false := by decide +kernel
+def dial : Model := {{ model_1 with edges := ⟨.calls,{actor},{sink},none⟩ :: model_1.edges }}
+example : HaleExpanded.check claim_1 dial = false := by decide +kernel
+");
+        fs::write(dir.join("Altered.lean"), probe).unwrap();
+        let result = std::process::Command::new(lake)
+            .args(["env", "lean", "../Altered.lean"])
+            .current_dir(dir.join("pkg"))
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let path = dir.join("main.hl");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        source.replace("self.sent += 1;", "println(0); self.sent += 1;"),
+    )
+    .unwrap();
+    let (code, out, err) = run(&args, &dir);
+    assert_ne!(code, 0, "{out} {err}");
+    assert!(err.contains("structured"), "{out} {err}");
+    assert!(manifest(&dir)["not_emitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["ordinal"] == 0 && r["verdict"] == "violated"));
+}

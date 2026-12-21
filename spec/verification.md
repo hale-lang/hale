@@ -2729,15 +2729,33 @@ that has work; nothing is assumed of a handler the claim's `fair(G)` does
 not name. `checkConserves_sound` is direct: a step's least and most moves
 of `C` bound its change.
 
+For `forbid reaches` with a standard library module as a gate or
+destination, or an effect destination reached through a library body or
+a locus construction, the package can state an expanded slice. Its
+vertex numbering follows `walk`. Separate call sites have separate
+interior vertices. The judgment supplies the selected calls and
+deliveries of every visited vertex before masking. This includes
+library callbacks, subscriptions, adapter bindings and deliveries of
+computed publishes with a known envelope. Only a complete, certified
+walk can supply such a slice. The roots must match the source group
+and phase. Every unmasked target must have a complete row.
+
+The slice keeps all destination module members, including unreachable
+occurrences. It states module membership at the avoided boundary and
+direct effect atoms for the interior vertices. Lean checks the same reachability
+claim over this model. Every nonempty path must have a last edge.
+`HaleExpanded.sound` therefore checks all selected, unmasked incoming
+edges for forbidden destinations. For an effect claim it also checks
+the direct effects of unmasked roots. This stronger sufficient condition
+allows a linear scan of the incoming edges for each forbidden label,
+without elaborating a list of all reachable vertices. `derivation_checked` still concerns the lower table
+of the contracted model. The package lists the missing execution lift
+of an expanded slice in `derivation.runs_skipped`.
+
 A certified row outside this projection — a group with a stdlib-module
-selector (but as a `forbid flows` law's sinks, which the claim states by
-the modules' paths), a `cover keys` without `in LO..=HI` or over non-integer keys, a
-subscription with a filter the model does not resolve, an `effects(…)`
-destination whose walk enters a stdlib interior or a locus build (the
-judgment tests those interior vertices for the class; the reachability
-projection states user functions only, so such a walk is not stated
-whole — restating `forbid reaches` over the walked graph is the next
-step), the built-in `@budget` dimensions (`alloc_per_call`,
+selector in an unsupported position, a `cover keys` without `in LO..=HI`
+or over non-integer keys, a subscription with a filter the model does
+not resolve, the built-in `@budget` dimensions (`alloc_per_call`,
 `block_points`, `publish`, `stack_bytes`), and a `bound` or a `forbid
 flows` an imported main's world owns (the projection states the closing
 program's walk and graphs whole) — is `not_emitted` with its reason. The emitter

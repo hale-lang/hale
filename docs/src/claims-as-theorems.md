@@ -356,8 +356,10 @@ verify the generated application to check the five dependency policies.
 To measure the whole verification fixture directory from the repository
 root, run `python3 scripts/verification-coverage.py --hale hale results`.
 Use an empty destination path that does not yet exist. The script builds
-each program on the host and Wasm32, limiting the JavaScript import
-example to Wasm32. It checks the generated graph with Lean and retains
+the supported programs on the host and Wasm32. The summary lists
+platform exclusions under `excluded`. The JavaScript import requires
+Wasm32 and the logger with a threaded adapter requires a native host.
+The normalization example tests library reachability on both targets. It checks the generated graph with Lean and retains
 open claims in `results/report.json`, including the deliberately
 unprovable fixture. A missing target profile falls back to model
 coverage. A failed package audit makes the command fail.
@@ -552,13 +554,23 @@ proved from a certificate that states each function's summary (which of
 its inputs its return depends on, re-checked by a closed set for every
 input it leaves out) and the values the sources reach, upward through a
 return to every caller and downward into a callee and back out through
-the caller's summary alone. A certified row the projection cannot yet
-state — a built-in `@budget` dimension, a group selecting a stdlib
-module (but as a `forbid flows` law's sinks, stated by the module's
-path), a flow law of an imported main's world, a key filter that is not an integer, an `effects(…)`
-destination whose walk enters a stdlib body or a locus build — is
-listed in `MANIFEST.json` under `not_emitted` with its reason, and is
-never a theorem the kernel did not check. From LN4, the temporal
+the caller's summary alone.
+
+Try `tests/lean/verification/logging.hl` on a native target with
+`--lean` and `--lean-derive`.
+A recorder writes through the standard logger. The claims ask whether
+the program can bypass that logger, whether the recorder can reach
+HTTP and whether it can use secrets. Open `Model.lean` and follow
+the `expanded_` edges into the library and back to the channel.
+Each call site has its own interior vertices. Lean checks the
+reachability claim over those edges. The execution model still
+contracts library bodies, so `runs_skipped` explains why the expanded
+proof has no corresponding execution theorem.
+
+A certified row outside the projection appears in `MANIFEST.json`
+under `not_emitted` with its reason. Examples include a built-in
+`@budget` dimension, a flow law of an imported main's world and a
+non-integer key filter. From LN4, the temporal
 claims — `require always(P)`, `require before(e₁, e₂)`, `forbid
 concurrent(e₁, e₂)` — are theorems over the transition system below, each
 proved from its inductive invariant: Lean checks that the invariant holds

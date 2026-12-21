@@ -15,16 +15,13 @@
 //!
 //! The projection HaleCore's `Model` states carries the reachability
 //! family (`forbid reaches` with `via`, `avoiding`, `during` and an
-//! `effects(…)` destination over user functions, `only edges`), the
+//! `effects(…)` destination over user and interior vertices, `only edges`), the
 //! endpoint family (`require publishes|subscribes`, `count`), `cover
 //! keys` and `cover topic in seed`, `no_silent_loss` over a topic or a
 //! group, `require sealed`, `require attributed` and `require
 //! separate_domains` (RFC #2332, LN1 and LN2). A certified row the
-//! projection cannot carry (a stdlib-module group, a non-integer key, a
-//! `cover keys` without an interval, an `effects(…)` destination whose
-//! walk enters a stdlib interior, the `bound` and certificate families
-//! LN2 has not reached) is not emitted and is named in the manifest with
-//! its reason: it is never a theorem the kernel did not check.
+//! projection cannot carry, such as `cover keys` without an interval,
+//! appears in the manifest with its reason and has no theorem.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -200,6 +197,8 @@ enum Slice {
     Whole,
     /// Edges, with the rule rows were kept by.
     Edges(Vec<(EdgeKind, usize, usize, Option<usize>)>, &'static str),
+    /// Calls, deliveries, effects and module membership in a typed reachability walk.
+    Expanded(Box<hale_types::judgment::ExpandedReach>),
     /// Walked vertices, by id.
     Walk(Vec<usize>, &'static str),
     /// Upstream rows.
@@ -2053,6 +2052,7 @@ fn subscription_covers(model: &ApplicationModel, s: &hale_model::Subscribe, subj
 // ---------------------------------------------------------- claims and certs
 
 mod artifact;
+mod expanded;
 mod replay;
 
 enum Proof {
@@ -3220,6 +3220,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     let mut restarts = Vec::new();
     let mut obligations = Vec::new();
     let mut strengthened = Vec::new();
+    let mut expanded_rows = None;
     for row in &law_rows {
         let verdict: &'static str = match row.verdict.as_str() {
             "holds" => "holds",
@@ -3277,7 +3278,15 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
             not_emitted.push(NotEmitted { ordinal: row.ordinal, name: row.name.clone(), verdict, reason: "the law row has no lowered claim".to_string() });
             continue;
         };
-        match lower(&p, ir) {
+        let lowered = lower(&p, ir).or_else(|reason| {
+            if !matches!(ir.law, ClaimIr::ForbidReaches { .. }) {
+                return Err(reason);
+            }
+            let graphs = expanded_rows.get_or_insert_with(|| hale_types::judgment::expanded_reaches(&table,model));
+            let graph = graphs.remove(&ir.ordinal).ok_or(reason)?;
+            expanded::lower(&p, &ir.law, graph)
+        });
+        match lowered {
             Ok(mut lowered) => {
                 // The lowering round-trip (RFC #2332 P6, step 2): the
                 // operands the package states, spelled back as a Hale law
@@ -3305,7 +3314,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     });
                     continue;
                 }
-                let (claim, cert) = lowered.lean();
+                let (claim, mut cert) = lowered.lean();
                 let runs = match &lowered {
                     Lowered::ForbidReaches { s, d, via, avoid, during, closure, .. } => {
                         Some(RunsOperands { s: *s, d: Destination::Group(*d), via: *via, avoid: avoid.clone(), during: *during, closure: closure.len() })
@@ -3316,6 +3325,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                     _ => None,
                 };
                 let slice = std::mem::replace(lowered.slice_mut(), Slice::Whole);
+                if matches!(slice, Slice::Expanded(_)) {
+                    // The last-step proof reads the edges and effect labels directly.
+                    cert = ".none".into();
+                }
                 theorems.push(Theorem {
                     ordinal: row.ordinal,
                     name: row.name.clone(),
@@ -3576,6 +3589,12 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
                 model_of.insert(t.ordinal, "model".to_string());
                 continue;
             }
+            Slice::Expanded(graph) => {
+                expanded::emit(&mut m, t.ordinal, &p, graph, chunked);
+                model_of.insert(t.ordinal, format!("model_{}",t.ordinal));
+                slice_rule.insert(t.ordinal, expanded::RULE);
+                continue;
+            }
             Slice::Edges(edges, rule) => ("edges", "Edge", edge_rows(edges), *rule),
             Slice::Walk(keep, rule) => ("walk", "WalkVertex", walk_rows(keep), *rule),
             Slice::Up(rows, rule) => ("upstream", "Upstream", up_rows(rows), *rule),
@@ -3589,7 +3608,7 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
     // A global absence proof is valid on every edge slice. It checks
     // the actual label rows once, avoiding a closure scan for every
     // vertex in a dense dependency graph.
-    let absent = |t: &Theorem| match t.runs.as_ref().map(|r| &r.d) {
+    let absent = |t: &Theorem| !matches!(t.slice, Slice::Expanded(_)) && match t.runs.as_ref().map(|r| &r.d) {
         Some(Destination::Effects { atoms, .. }) => p.direct_effects.iter()
             .all(|(_, own)| own.iter().all(|a| !atoms.contains(a))),
         _ => false,
@@ -3664,6 +3683,10 @@ pub(crate) fn emit(snap: &Snapshot, target: &Path, opts: LeanOptions<'_>) -> Res
         let runs_budget = opts.runs_budget.unwrap_or(RUNS_DEFAULT_BUDGET);
         for t in &theorems {
             let Some(ro) = &t.runs else { continue };
+            if matches!(t.slice, Slice::Expanded(_)) {
+                runs_skipped.push((t.ordinal, "the expanded call and delivery vertices are absent from the contracted execution model".into()));
+                continue;
+            }
             let cost = p.edges.len() * (ro.closure + p.roots(ro.s, ro.during).len()).max(1);
             if cost > runs_budget {
                 runs_skipped.push((t.ordinal, format!("over budget: {} edges against {} roots and closure members, the budget is {}", p.edges.len(), ro.closure + p.roots(ro.s, ro.during).len(), runs_budget)));
@@ -3732,6 +3755,10 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
         pr.push_str(effects);
         pr.push('\n');
     }
+    if theorems.iter().any(|t| matches!(t.slice, Slice::Expanded(_))) {
+        pr.push_str(include_str!("../../../../../lean/Verification/Expanded.lean"));
+        pr.push('\n');
+    }
     let proofs_header_lines = pr.lines().count();
     let mut manifest_theorems: Vec<String> = Vec::new();
     for (i, t) in theorems.iter().enumerate() {
@@ -3748,7 +3775,9 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
                 // recursion limit at a few hundred.
                 let md = model_of.get(&t.ordinal).cloned().unwrap_or_else(|| "model".to_string());
                 let n = t.ordinal;
-                let proof = if absent(t) {
+                let proof = if matches!(t.slice, Slice::Expanded(_)) {
+                    format!("HaleExpanded.sound claim_{n} {md} (by decide +kernel)")
+                } else if absent(t) {
                     "absent_effects (by decide +kernel)".to_owned()
                 } else {
                     format!("check_sound claim_{n} {md} cert_{n} (by decide +kernel)")

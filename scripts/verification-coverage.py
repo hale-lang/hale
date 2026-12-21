@@ -96,14 +96,18 @@ def main():
     root = args.output.resolve()
     root.mkdir()
     targets = ["native", "wasm32"]
+    # Retain explicit target exclusions in the report. A missing profile
+    # on a supported target must still count as a model-only result.
+    excluded = {"native": {"quote.hl": "JavaScript import"},
+                "wasm32": {"logging.hl": "process environment, clock and threaded adapter"}}
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        # quote.hl explicitly targets Wasm with a JavaScript import.
         tasks = [pool.submit(measure, src, target, root, Path(hale).resolve())
                  for src in sources for target in targets
-                 if target == "wasm32" or src.name != "quote.hl"]
+                 if src.name not in excluded[target]]
         results = [task.result() for task in tasks]
     (root / "report.json").write_text(json.dumps(results, indent=2) + "\n")
-    summary = {target: summarize(results, target) for target in targets}
+    summary = {target: dict(summarize(results, target), excluded=excluded[target])
+               for target in targets}
     (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     for target, counts in summary.items():
         print(target, {k: v for k, v in counts.items() if k != "unchecked_calls"})
