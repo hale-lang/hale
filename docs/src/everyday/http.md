@@ -166,7 +166,8 @@ fn main() {
 - **Connection limits (`max_connections`)**: Up to `max_connections` (`256` by default) requests execute concurrently. Up to `max_connections` additional connections wait in the queue; connections beyond that limit are closed unserved.
 - **Single-threaded interleaving**: Every request dispatches to the same `Api` locus on a single OS thread. Two `handle` calls never execute simultaneously, and code between park points runs uninterrupted. However, state may change across a park point (`sleep` or I/O call)—always re-read mutable `self` fields after parking rather than relying on values cached before the park.
 - **File calls park**: A handler that reads or writes a file (`std::io::fs`) waits alone; other requests go on meanwhile, so treat it as a park point.
-- **No blocking calls**: `std::process::run` or a stdin read blocks the pool's underlying OS thread and stalls all concurrent requests on that pool. `hale check` emits a warning if a blocking call is reachable from a `where async_io` locus.
+- **Process calls park too**: `std::process::run` and `wait`, and a stdin read, wait alone as a file call does.
+- **No blocking calls**: an `@ffi` call that blocks holds the pool's underlying OS thread and stalls all concurrent requests on that pool. `hale check` emits a warning if a blocking call is reachable from a `where async_io` locus.
 
 ### Stopping a Server (`std::io::tcp::stop`)
 

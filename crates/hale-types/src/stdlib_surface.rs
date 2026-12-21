@@ -3108,6 +3108,8 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 ///
 /// | `std::io::fs::*` (all but `extension`), `std::io::file`'s `read_line` | `lotus_offload`: the call runs on a helper thread, the coro parks on its completion (GH #2532) |
 /// | `std::net::resolve`, `__resolve` | `lotus_getaddrinfo`, the same way |
+/// | `std::process::{run, run_with, __run_with, wait, __wait_pid}`, `std::io::stdin::read_line` | `lotus_offload`: the call on a helper thread (GH #2532) |
+/// | `std::process::__wait_deadline`, `std::io::stdin::read_byte` | a timer park between its polls; a park on stdin's readiness |
 ///
 /// The tcp dial resolves a non-numeric host through `lotus_getaddrinfo`
 /// before it connects, so the lookup parks as the connect does (spec/stdlib.md
@@ -3125,8 +3127,8 @@ pub fn effects_for(segs: &[&str]) -> Option<EffectSet> {
 /// (GH #2532: `net::resolve`'s error named the field's later value).
 ///
 /// Deliberately ABSENT, and each for a reason read off the runtime:
-/// `io::stdin` reads (the tty is no epoll-park target here) and
-/// `std::process::{run, wait, read_stdout, read_stderr}`. These still stall the worker, so they still warn.
+/// `std::process::{read_stdout, read_stderr}` (which never wait: a child's
+/// pipes are read without blocking) and `io::stdin::read_line_status`. These still stall the worker, so they still warn.
 pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "io", "file", "__read_line"],
     &["std", "io", "file", "read_line"],
@@ -3145,6 +3147,14 @@ pub const ASYNC_IO_PARKING: &[&[&str]] = &[
     &["std", "io", "fs", "write_file"],
     &["std", "io", "fs", "write_file_append"],
     &["std", "api", "__rv_wait"],
+    &["std", "process", "__run_with"],
+    &["std", "process", "__wait_deadline"],
+    &["std", "process", "__wait_pid"],
+    &["std", "process", "run"],
+    &["std", "process", "run_with"],
+    &["std", "process", "wait"],
+    &["std", "io", "stdin", "read_line"],
+    &["std", "io", "stdin", "read_byte"],
     &["std", "net", "__resolve"],
     &["std", "net", "resolve"],
     &["std", "io", "tcp", "__accept_one"],

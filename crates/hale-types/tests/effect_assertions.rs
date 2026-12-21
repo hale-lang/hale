@@ -436,10 +436,10 @@ fn no_spawn_catches_locus_instantiation() {
 /// placement is the assertion, so the compiler says so unprompted.
 /// (This is Crumb batch-5's bug as a compile-time finding.)
 ///
-/// The leaf is `std::io::stdin::read_line` and not `sleep`: GH #791
+/// The leaf is `std::io::unix::connect` and not `sleep`: GH #791
 /// took `sleep` out of this advisory's leaf set (it PARKS on an
 /// async_io pool), so a sleeping handler is no longer a positive
-/// control for it.
+/// control for it, and GH #2532 took stdin reads out too.
 #[test]
 fn async_io_placement_warns_about_blocking_without_annotation() {
     let src = r#"
@@ -447,7 +447,7 @@ fn async_io_placement_warns_about_blocking_without_annotation() {
         locus Worker {
             bus { subscribe "e" as on_e of type Ev; }
             fn on_e(e: Ev) {
-                println(std::io::stdin::read_line());
+                println(std::io::unix::connect("/run/x.sock") or -1);
             }
         }
         main locus App {
@@ -476,7 +476,7 @@ fn explicit_assertion_suppresses_the_placement_advisory() {
         locus Worker {
             bus { subscribe "e" as on_e of type Ev; }
             @no_block fn on_e(e: Ev) {
-                println(std::io::stdin::read_line());
+                println(std::io::unix::connect("/run/x.sock") or -1);
             }
         }
         main locus App {
@@ -615,7 +615,7 @@ fn async_io_placement_names_the_blocking_leaf_past_a_park() {
             bus { subscribe "e" as on_e of type Ev; }
             fn on_e(e: Ev) {
                 std::time::sleep(400ms);
-                println(std::io::stdin::read_line());
+                println(std::io::unix::connect("/run/x.sock") or -1);
             }
         }
         main locus App {
@@ -631,7 +631,7 @@ fn async_io_placement_names_the_blocking_leaf_past_a_park() {
         .find(|m| m.contains("stalls every other locus"))
         .unwrap_or_else(|| panic!("expected the advisory; got {:?}", ds));
     assert!(
-        hit.contains("read_line"),
+        hit.contains("unix::connect"),
         "the witness must name the leaf that holds the worker: {}",
         hit
     );
