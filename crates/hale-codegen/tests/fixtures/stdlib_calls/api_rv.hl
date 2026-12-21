@@ -4,6 +4,7 @@
 // to IR.
 
 fn main() {
+    let f = std::api::__rv_frame_open(1);
     let c = std::api::__rv_open(0);
     std::api::__rv_name("a", c);
     let found = std::api::__rv_lookup("a");
@@ -11,5 +12,6 @@ fn main() {
     std::api::__rv_put(c, "answer");
     let waited = std::api::__rv_wait(c);
     let text = std::api::__rv_take(c);
+    std::api::__rv_frame_close(f);
     println(found, started, waited, text);
 }

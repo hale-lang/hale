@@ -708,10 +708,11 @@ locus Request {
 ```
 
 - **One at a time:** the owner runs one call at a time, in the order they came. No lock to write.
-- **The caller waits for its answer:** on an `async_io` pool it parks, and the pool's other work goes on; anywhere else it holds its thread. The answer wakes it.
+- **On the caller's own thread, the call runs inline:** when the owner and its exposure run on the caller's thread (all on `main`, or one pool), the call runs to its answer on the caller's stack, with no hand-off.
+- **Otherwise the caller waits for its answer:** on an `async_io` pool it parks, and the pool's other work goes on; anywhere else it holds its thread. The answer wakes it.
 - **`on_full: wait`:** at the bound a call waits for room instead of being refused. Only this transport has it.
 - **`timeout:`:** a call that runs out of time while it waits is refused and never runs; one that has started runs on, and the caller is told it was lost.
-- **No deadlocks:** `hale check` refuses a program whose calls could wait for one another, such as `main` asking an exposure that runs on `main`, or two owners asking each other. Put a caller on an `async_io` pool, or send one of the two a topic instead. A failure handler makes no in-process call.
+- **No deadlocks:** `hale check` refuses a program whose calls could wait for one another, such as two owners asking each other, or `main` asking an exposure on `main` whose owner runs on a pool. Put a caller on an `async_io` pool, or send one of the two a topic instead. A failure handler makes no in-process call.
 
 ## Streaming Hubs (`ws::Hub` and `udp::Hub`)
 

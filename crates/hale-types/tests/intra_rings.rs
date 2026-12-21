@@ -52,10 +52,10 @@ fn main_asking_a_parking_pool_is_allowed() {
     assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
 }
 
-/// main stops while it asks an exposure that runs on main: refused, as the
-/// call is handed over to the thread the caller is stopping.
+/// main asks an exposure that runs on main, its receiver main's too: the
+/// call runs inline on main's stack, to its answer, and needs no thread.
 #[test]
-fn main_asking_an_exposure_on_main_is_refused() {
+fn main_asking_an_exposure_on_main_runs_inline() {
     let src = format!(
         r#"{SURFACE}
         main locus App {{
@@ -64,6 +64,29 @@ fn main_asking_an_exposure_on_main_is_refused() {
                 api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
                 db: api::Client = api::client(Stored, intra_process::Client {{ exposure: "stored" }});
             }}
+            run() {{ let a = self.db.store_run_one(Work {{ key: 1 }}); }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+    );
+    let ds = diags_for(&src);
+    assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
+}
+
+/// main asks an exposure that runs on main whose receiver runs on a pool:
+/// the call is handed to the pool, and its answer comes back through
+/// main's queue, which main, stopped, never runs. Refused.
+#[test]
+fn main_asking_an_exposure_on_main_with_a_receiver_elsewhere_is_refused() {
+    let src = format!(
+        r#"{SURFACE}
+        main locus App {{
+            params {{
+                store: Store = Store {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ }}, as: "stored", bound: 8, on_full: wait);
+                db: api::Client = api::client(Stored, intra_process::Client {{ exposure: "stored" }});
+            }}
+            placement {{ store: cooperative(pool = db) where async_io; }}
             run() {{ let a = self.db.store_run_one(Work {{ key: 1 }}); }}
         }}
         fn main() {{ App {{ }}; }}
@@ -182,11 +205,11 @@ fn on_full_wait_over_a_socket_is_refused() {
     assert!(ds.iter().any(|m| m.contains("`on_full: wait` makes a caller wait for room")), "{ds:?}");
 }
 
-/// A handler on a classic pool asks an exposure whose receiver runs on that
-/// pool: refused. The handler holds the pool's thread while it waits, and
-/// the call needs that thread.
+/// A handler on a classic pool asks an exposure that, with its receiver,
+/// runs on that pool: the call runs inline on the handler's stack, to its
+/// answer, and needs no thread.
 #[test]
-fn a_classic_pool_asking_its_own_pool_is_refused() {
+fn a_classic_pool_asking_its_own_pool_runs_inline() {
     let src = format!(
         r#"{SURFACE}
         topic Kick {{ payload: Work; subject: "kick"; }}
@@ -214,7 +237,5 @@ fn a_classic_pool_asking_its_own_pool_is_refused() {
     "#
     );
     let ds = diags_for(&src);
-    let r = rings(&ds);
-    assert_eq!(r.len(), 1, "{ds:?}");
-    assert!(r[0].contains("`Worker::on_kick` holds pool `work`") || r[0].contains("Worker::on_kick"), "{}", r[0]);
+    assert!(rings(&ds).is_empty() && !ds.iter().any(|m| m.contains("type error")), "{ds:?}");
 }

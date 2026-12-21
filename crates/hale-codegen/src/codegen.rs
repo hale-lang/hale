@@ -31626,6 +31626,11 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             Id::ApiRvStartRaw => self.lower_c_plain(args, scope, "lotus_rv_start", PlainRet::Int),
             Id::ApiRvTakeRaw => self.lower_c_plain(args, scope, "lotus_rv_take", PlainRet::Str),
             Id::ApiRvWaitRaw => self.lower_c_plain(args, scope, "lotus_rv_wait", PlainRet::Int),
+            Id::ApiRvFrameOpenRaw => self.lower_c_plain(args, scope, "lotus_rv_frame_open", PlainRet::Int),
+            Id::ApiRvFrameCloseRaw => {
+                self.lower_c_plain(args, scope, "lotus_rv_frame_close", PlainRet::Unit)?;
+                return Ok(None);
+            }
             Id::IoUnixGroupId => self.lower_std_io_unix_name_id("group_id", args, scope),
             Id::IoUnixPeerGroupsCount => self.lower_std_io_unix_peer("groups_count", args, scope),
             Id::IoUnixPeerGroupAt => self.lower_std_io_unix_peer_group_at(args, scope),
@@ -33064,6 +33069,8 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
             | Id::ApiRvStartRaw
             | Id::ApiRvTakeRaw
             | Id::ApiRvWaitRaw
+            | Id::ApiRvFrameOpenRaw
+            | Id::ApiRvFrameCloseRaw
             | Id::TsRootNode => return Err(or_over_an_infallible_row(segs, at)),
         };
         lowered.map(Some)

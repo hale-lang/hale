@@ -1,0 +1,93 @@
+// GH #2534 part 2: callers on the exposure's own async_io pool. A call
+// runs inline in its caller's coroutine; a handler that parks parks that
+// coroutine, and a second caller arriving meanwhile finds the receiver in a
+// call and waits its turn (one call at a time), parked, never inside it.
+
+type Work { key: Int; ms: Int = 0; }
+type Answer { value: Int; worst: Int; }
+
+locus Store {
+    params { inside: Int = 0; worst: Int = 0; }
+    fn run_one(w: Work) -> Answer {
+        self.inside = self.inside + 1;
+        if self.inside > self.worst { self.worst = self.inside; }
+        if w.ms > 0 { std::time::sleep(w.ms * 1ms); }
+        self.inside = self.inside - 1;
+        return Answer { value: w.key * 2, worst: self.worst };
+    }
+}
+api Stored { rpc Store::run_one; }
+
+locus Server {
+    params {
+        store: Store = Store { };
+        api: api::Exposure = api::serve(
+            Stored,
+            intra_process::Rpc { },
+            as: "stored",
+            bound: 4,
+            on_full: wait
+        );
+    }
+}
+
+type Go { key: Int; ms: Int; }
+topic Start { payload: Go; subject: "start"; }
+type Seen { key: Int; what: String; }
+topic Done { payload: Seen; subject: "done"; }
+
+locus Asker {
+    params {
+        db: api::Client = api::client(
+            Stored,
+            intra_process::Client { exposure: "stored", timeout: 2s },
+        );
+    }
+    bus { subscribe Start as on_start; publish Done; }
+    fn on_start(g: Go) {
+        let what = match self.db.store_run_one(Work { key: g.key, ms: g.ms }) {
+            StoredStoreRunOneOutcome::Result(a) -> "result " + to_string(a.value) + " worst "
+                + to_string(a.worst),
+            StoredStoreRunOneOutcome::Refusal(r) -> "refused " + r.reason,
+            StoredStoreRunOneOutcome::Lost(why) -> "lost " + why,
+            _ -> "other",
+        };
+        Done <- Seen { key: g.key, what: what };
+    }
+}
+
+locus Log {
+    params { lines: [String; 4] = ["", "", "", ""]; n: Int = 0; }
+    bus { subscribe Done as on_done; }
+    fn on_done(s: Seen) {
+        if s.key >= 0 && s.key < 4 { self.lines[s.key] = s.what; }
+        self.n = self.n + 1;
+    }
+}
+
+main locus App {
+    params { server: Server = Server { }; a: Asker = Asker { }; log: Log = Log { }; }
+    placement {
+        server: cooperative(pool = db) where async_io;
+        a: cooperative(pool = db) where async_io;
+        log: cooperative(pool = side) where async_io;
+    }
+    bus { publish Start; }
+    run() {
+        Start <- Go { key: 1, ms: 80 };
+        std::time::sleep(10ms);
+        Start <- Go { key: 2, ms: 0 };
+        Start <- Go { key: 3, ms: 0 };
+        let mut i = 0;
+        while i < 300 && self.log.n < 3 { std::time::sleep(10ms); i = i + 1; }
+        std::test::assert_eq_str(self.log.lines[1], "result 2 worst 1", "the first, which parked");
+        std::test::assert_eq_str(
+            self.log.lines[2],
+            "result 4 worst 1",
+            "the second waited its turn",
+        );
+        std::test::assert_eq_str(self.log.lines[3], "result 6 worst 1", "and the third");
+    }
+}
+
+fn main() { App { }; }
