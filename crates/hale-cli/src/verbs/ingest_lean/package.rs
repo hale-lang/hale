@@ -199,6 +199,35 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
             enclosed += 1;
         }
     }
+    // Method annotations have resolved function identities of their
+    // own. Both a proof and a counterexample can supply a theorem root.
+    // Neither belongs in the denominator of claims-block ordinals.
+    if let Some(methods) = m.get("idempotency") {
+        let mut functions = BTreeSet::new();
+        for method in methods.as_array().ok_or("invalid idempotency inventory")? {
+            let id = method["function"]
+                .as_u64()
+                .ok_or("missing method identity")?;
+            if !functions.insert(id) {
+                return Err(format!("duplicate method evidence for function {id}"));
+            }
+            match method["status"].as_str() {
+                Some(status @ ("proved" | "refuted")) => {
+                    let name = theorem(method, "theorem")?;
+                    let prefix = if status == "proved" {
+                        "idempotent"
+                    } else {
+                        "not_idempotent"
+                    };
+                    if name != format!("{prefix}_{id}") || !roots.insert(name) {
+                        return Err(format!("invalid method theorem {name}"));
+                    }
+                }
+                Some("assumed" | "unresolved") if method["theorem"].is_null() => {}
+                _ => return Err("inconsistent method evidence".into()),
+            }
+        }
+    }
     if roots.is_empty() {
         return Err("no emitted theorem to ingest".into());
     }
@@ -218,6 +247,7 @@ fn inventory(m: &Value) -> Result<(BTreeSet<&str>, Value), String> {
         "evidence":{"template":evidence[0],"instruction_semantics":evidence[1],"unknown":evidence[2]},
         "theorem_roots":roots.len(),"target":a["target"],"artifact_sha256":a["sha256"],
         "call_sites":sites,"enclosing_proofs":enclosed,"whole_program":false,
+        "idempotency":m["idempotency"],
         "allocator":a["allocator"],"command":a["command"],"receivers":receivers,
         "derivation":d["theorem"],"skipped_derivation":d["skipped"],
         "executions":d["runs"],"skipped_executions":d["runs_skipped"],"saturation":m["saturation"]
@@ -295,6 +325,32 @@ pub(super) fn ingest(args: &[String], fold: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn method_proofs_and_refutations_are_roots_but_never_claim_ordinals() {
+        let mut m = json!({
+            "theorems": [], "not_emitted": [],
+            "idempotency": [
+                {"function":5, "status":"proved", "theorem":"idempotent_5"},
+                {"function":0, "status":"refuted", "theorem":"not_idempotent_0"},
+                {"function":1, "status":"assumed", "theorem":null},
+                {"function":2, "status":"unresolved", "theorem":null}
+            ]
+        });
+        let (roots, summary) = inventory(&m).unwrap();
+        assert_eq!(roots, BTreeSet::from(["idempotent_5", "not_idempotent_0"]));
+        assert_eq!(summary["claims"], 0);
+        assert_eq!(summary["model_theorems"], 0);
+        assert_eq!(summary["idempotency"], m["idempotency"]);
+        m["idempotency"][2]["theorem"] = json!("bogus");
+        assert!(inventory(&m).is_err());
+        m["idempotency"][2]["theorem"] = Value::Null;
+        m["idempotency"][1]["status"] = json!("proved");
+        assert!(inventory(&m).is_err());
+        m["idempotency"][1]["status"] = json!("refuted");
+        m["idempotency"][0]["theorem"] = Value::Null;
+        assert!(inventory(&m).is_err());
+    }
 
     #[test]
     fn bindings_count_once_and_only_explicit_evidence_is_interpreted() {

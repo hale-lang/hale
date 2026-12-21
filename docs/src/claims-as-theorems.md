@@ -91,6 +91,8 @@ Read `audit/coverage.json` alongside `audit/roots.txt`. Under `package`,
 lists theorems without a target binding. Multiple bindings for one claim
 count once. For a package that names a linked file, pass `--artifact FILE`
 after `--package DIR` to check its size and digest.
+If present, `idempotency` lists method results separately. A checked
+counterexample adds a theorem root while leaving the method refuted.
 
 For a single theorem in a trusted, built Lake project, try
 `hale ingest-lean --module Example Example.headline -o seed` after

@@ -2184,6 +2184,11 @@ are recorded separately. An unchecked caller remains visible in
 labels earn those counts. Missing or unfamiliar labels count as
 `unknown`.
 
+If the manifest includes an `idempotency` table, the importer keeps its
+method results separate from claim ordinals. Both a proved result and
+a refuted result supply a theorem root. An assumed or unresolved result
+contributes no theorem.
+
 Both Lake modes execute project code. Use them only on trusted inputs.
 The graph claims depend on the extractor, classification policy and
 projection. The report sets `proof_reconstructed` to false. The audit
