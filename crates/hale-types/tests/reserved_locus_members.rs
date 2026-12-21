@@ -1,8 +1,8 @@
 //! GH #734: a locus member may not be spelled like a member the
 //! compiler injects.
 //!
-//! `children` (the accept'd-child collection), `k_max` (F.1
-//! displacement bound) and `draining` (F.27 drain flag) are
+//! `children` (the accept'd-child collection), `k_max` (F.16
+//! budget quotient) and `draining` (F.27 drain flag) are
 //! resolved ahead of anything a locus declares, in both the
 //! checker's `field_ty` and codegen's field lowering. A locus that
 //! declared one of those names therefore had a member it could
@@ -78,7 +78,7 @@ fn a_params_field_named_children_is_rejected_at_its_declaration() {
 fn every_synthetic_member_name_is_reserved_for_params_fields() {
     for (name, phrase) in [
         ("children", "accept'd-child collection"),
-        ("k_max", "F.1 displacement bound"),
+        ("k_max", "F.16 budget quotient"),
         ("draining", "F.27 drain flag"),
     ] {
         let src = format!(
@@ -198,4 +198,121 @@ fn main() {
         reserved_diags(src).is_empty(),
         "type fields are not locus members"
     );
+}
+
+/// k_max is one synthetic field, but evaluating it reads four real params.
+/// Missing and incompatible inputs fail at the read, on either receiver.
+#[test]
+fn budget_reads_need_the_parameters_they_load() {
+    let good = r#"
+type Weight = Float;
+locus Room {
+    params { B: Int = 100; c: Float = 10.0; sigma: Int = 1; phi: Weight = 0.5; }
+    fn read() -> Float { return self.k_max; }
+}
+fn main() { let r = Room { }; println(r.k_max, r.read()); }
+"#;
+    let check = |src: &str| check_program(&parse_source(src).unwrap());
+    assert!(check(good).is_empty(), "{:?}", check(good));
+    for (from, to, required) in [
+        ("B: Int = 100;", "", "B"),
+        ("c: Float = 10.0;", "c: Bool = true;", "c"),
+        ("sigma: Int = 1;", "sigma: String = \"s\";", "sigma"),
+        ("phi: Weight = 0.5;", "phi: Int = 1;", "phi"),
+    ] {
+        let src = good.replace(from, to);
+        let ds = check(&src);
+        assert_eq!(ds.len(), 2, "{required}: {ds:?}");
+        for d in &ds {
+            assert!(d.message.contains(&format!("`k_max` requires param `{required}`")), "{d:?}");
+            assert_eq!(d.span.slice(&src), "k_max");
+        }
+    }
+}
+
+#[test]
+fn budget_reads_in_defaults_need_all_inputs_initialized() {
+    let early = r#"
+locus Meter {
+    params {
+        B: Float = 7.0;
+        c: Int = 2;
+        sigma: Int = 1;
+        limit: Float = self.k_max;
+        phi: Float = 0.5;
+    }
+}
+fn main() { Meter { }; }
+"#;
+    let ds = check_program(&parse_source(early).unwrap());
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert!(ds[0].message.contains("reads `phi` before it is initialized"), "{ds:?}");
+    let ready = early.replace("limit: Float = self.k_max;", "")
+        .replace("phi: Float = 0.5;", "phi: Float = 0.5; limit: Float = self.k_max;");
+    let ds = check_program(&parse_source(&ready).unwrap());
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn budget_inputs_are_needed_only_for_a_locus_budget_read() {
+    let src = r#"
+type Quote { k_max: String; }
+locus Box { params { phi: Bool = true; } }
+fn main() { Box { }; let q = Quote { k_max: "ok" }; println(q.k_max); }
+"#;
+    let ds = check_program(&parse_source(src).unwrap());
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn budget_reads_use_the_concrete_locus_parameter_types() {
+    let src = r#"
+locus Pool<T> {
+    params { B: Int = 7; c: T; sigma: Int = 1; phi: Float = 0.25; }
+    fn limit() -> Float { return self.k_max; }
+}
+fn main() {
+    let p: Pool<Int> = Pool { c: 2 };
+    println(p.k_max, p.limit());
+}
+"#;
+    let ds = check_program(&parse_source(src).unwrap());
+    assert!(ds.is_empty(), "{ds:?}");
+    let bad = src.replace("Pool<Int>", "Pool<Bool>").replace("c: 2", "c: true");
+    let ds = check_program(&parse_source(&bad).unwrap());
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    assert!(ds.iter().all(|d| d.message.contains("param `c`") && d.message.contains("Bool")), "{ds:?}");
+}
+
+#[test]
+fn a_budget_read_obeys_the_parameter_access_rules() {
+    let src = r#"
+@sealed locus Meter {
+    params { B: Int = 50; c: Int = 5; sigma: Int = 10; phi: Float = 0.75; }
+    fn limit() -> Float { return self.k_max; }
+}
+fn main() { let m = Meter { }; println(m.k_max); }
+"#;
+    let ds = check_program(&parse_source(src).unwrap());
+    assert_eq!(ds.len(), 4, "{ds:?}");
+    for field in ["B", "c", "sigma", "phi"] {
+        assert!(ds.iter().any(|d| d.message.contains(&format!("Meter.{field}")) && d.span.slice(src) == "m.k_max"));
+    }
+    let via_method = src.replace("m.k_max", "m.limit()");
+    let ds = check_program(&parse_source(&via_method).unwrap());
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn a_locus_budget_is_computed_on_read_and_has_no_storage() {
+    let src = r#"
+locus Sink {
+    params { B: Int = 100; c: Int = 10; sigma: Int = 4; phi: Float = 0.0; }
+    fn reset() { self.k_max = 1.0; }
+}
+fn main() { Sink { }; }
+"#;
+    let ds = check_program(&parse_source(src).unwrap());
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert!(ds[0].message.contains("`k_max` is computed"), "{ds:?}");
 }

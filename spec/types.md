@@ -1439,6 +1439,19 @@ The reservation is per-locus-namespace, not per-spelling: a
 `type`'s struct field may be named `children` (types carry no
 synthetic members), and so may a local binding or a fn parameter.
 
+A locus's `k_max` is read-only (F.16). The check resolves the receiver's
+four inputs at the read, including through a borrowed handle. `B`, `c`
+and `sigma` need an `Int` or `Float` representation and `phi` needs
+`Float`. A missing input or an incompatible known representation
+is a type error. An unbound type parameter is checked when specialized.
+An ordinary record's field named `k_max` keeps its declared type.
+
+A read records parameter accesses for all four inputs. A default
+reading `self.k_max` needs all four declared earlier. With `@sealed`
+the computation belongs inside the locus, just as a direct parameter
+read does. These checks say nothing about the parameter values or the
+positivity of the denominator.
+
 ## Capacity-slot cell handles (F.22)
 
 `Cell<T>` is the value type returned by `acquire()` (Pool slots)
