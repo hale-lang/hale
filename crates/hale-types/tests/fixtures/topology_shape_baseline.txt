@@ -2085,6 +2085,7 @@ crates/hale-types/tests/hot_path_alloc.rs#30 467294c7f962ad81
 crates/hale-types/tests/hot_path_alloc.rs#31 442397df5cae1572
 crates/hale-types/tests/hot_path_alloc.rs#34 8c2edd305cde76ba
 crates/hale-types/tests/hot_path_alloc.rs#35 4c9b985e7ac1ff0c
+crates/hale-types/tests/hot_path_alloc.rs#36 6ce83737a050faab
 crates/hale-types/tests/hot_path_alloc.rs#6 234c5f1f87e43729
 crates/hale-types/tests/hot_path_alloc.rs#8 234c5f1f87e43729
 crates/hale-types/tests/hot_path_alloc.rs#9 8b5c9b6ca27eb054

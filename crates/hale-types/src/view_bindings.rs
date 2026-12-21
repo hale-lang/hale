@@ -198,6 +198,13 @@ pub struct OwnedViews {
     /// of a local bound from a place. The part is copied into the frame
     /// first, if the local's flag for it says it is not the frame's yet.
     cow_writes: HashMap<u32, String>,
+    /// Assignments (by id) that write in place into an element of a list
+    /// a locus holds, read with `at` and set back (the get-modify-set the
+    /// local-place rule keeps), replacing a block the element owned: the
+    /// lowering retires what the old value held into the locus's arena as
+    /// the write lands, since the `set` that retires the element no longer
+    /// reaches it (a downstream handoff's node).
+    retire_writes: HashSet<u32>,
     /// The bindings of those locals — a `let`, a bare `=`, a tuple
     /// `let`, a `for` (by id), a `match`'s payloads (by its span) — and
     /// the name each binds, with the parts their flags track: `true`
@@ -563,6 +570,11 @@ impl OwnedViews {
                 self.cow_writes.insert(n, part);
             }
         }
+        for n in other.retire_writes {
+            if let Some(n) = id(n) {
+                self.retire_writes.insert(n);
+            }
+        }
         for ((s, name), parts) in other.cow_binds {
             let Some(s) = site(s) else { continue };
             match self.cow_binds.get_mut(&(s, name.clone())) {
@@ -680,6 +692,13 @@ impl OwnedViews {
             return None;
         }
         self.cow_writes.get(&id.0).map(|s| s.as_str())
+    }
+
+    /// Whether the assignment `id` writes in place into an element of a
+    /// locus's list, replacing a block that element owned, which the
+    /// lowering retires as the write lands (`retire_writes`).
+    pub fn retire_write(&self, id: NodeId) -> bool {
+        !id.is_none() && self.retire_writes.contains(&id.0)
     }
 
     /// The parts whose flags a binding of `name` (a `let`, a bare `=`,
@@ -1367,6 +1386,7 @@ impl From<Found> for OwnedViews {
         OwnedViews {
             sites: found.sites.into_iter().map(|(site, _)| site).collect(),
             cow_writes: found.cow_writes,
+            retire_writes: found.retire_writes,
             cow_binds: found.cow_binds,
             cell_copies: found.cell_copies,
             cell_owned: found.cell_owned,
@@ -1385,6 +1405,7 @@ impl From<Found> for OwnedViews {
 struct Found {
     sites: Vec<(Site, String)>,
     cow_writes: HashMap<u32, String>,
+    retire_writes: HashSet<u32>,
     cow_binds: HashMap<(Site, String), Vec<(String, bool)>>,
     cell_copies: Vec<CellCopy>,
     cell_owned: HashSet<u32>,
@@ -1914,6 +1935,9 @@ struct AssignWrite {
     /// What the write replaces holds a block of its own (`owns_block`):
     /// a write in place would leave it behind.
     replaces_block: bool,
+    /// A list intrinsic's write under the local (`push(x.items, v)`),
+    /// which replaces no one value a retire could name.
+    list_call: bool,
     /// The first field is laid out inline in the local (a fixed array of
     /// scalars, a bounded list): a write under it is the local's own.
     inline_first: bool,
@@ -3200,6 +3224,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                                 var: v,
                                 first,
                                 replaces_block,
+                                list_call: false,
                                 inline_first,
                                 depth: target.tail.len(),
                                 id: id.0,
@@ -4324,6 +4349,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                                 var: v,
                                 first: None,
                                 replaces_block: true,
+                                list_call: true,
                                 inline_first: false,
                                 depth: 1,
                                 id: lid.id.0,
@@ -4411,6 +4437,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             // a list written under the local's field: its elements hold
             // blocks the write in place may leave behind
             replaces_block: true,
+            list_call: true,
             inline_first,
             depth: fields.len(),
             id: root.id.0,
@@ -5074,7 +5101,11 @@ impl<'p, 'a> Walk<'p, 'a> {
                 }
                 continue;
             }
-            if part.is_empty() && self.store_back_keeps(w, &shared) {
+            let mut retire = false;
+            if part.is_empty() && self.store_back_keeps(w, &shared, &mut retire) {
+                if retire {
+                    found.retire_writes.insert(w.id);
+                }
                 continue;
             }
             found.cow_writes.insert(w.id, part.clone());
@@ -5266,7 +5297,7 @@ impl<'p, 'a> Walk<'p, 'a> {
     /// local) comes between, no other binding views the place while the
     /// write may be seen, and the local is not used after the store. So
     /// the write is what the place would have held.
-    fn store_back_keeps(&self, w: &AssignWrite, shared: &[usize]) -> bool {
+    fn store_back_keeps(&self, w: &AssignWrite, shared: &[usize], retire: &mut bool) -> bool {
         let v = w.var;
         // A bounded local is copied at its first write (GH #1951): a
         // `push` through it stores an element in this frame, which a
@@ -5297,18 +5328,21 @@ impl<'p, 'a> Walk<'p, 'a> {
         // A locus's list: a write in place loses what it overwrites when
         // that holds a block (a String or Bytes, a record): the element's
         // own block under the written field is no longer reachable from
-        // the element the `set` retires, so it stays in the locus's arena
+        // the element the `set` retires, so it stayed in the locus's arena
         // for good, one per get-modify-set (a downstream handoff's node:
         // ~240 B a change, with the size-class record each such block
-        // keeps since GH #2516). Such a write copies first, as any write
-        // into a local bound from a place does, and the `set` stores that
-        // copy. A write of a number or a flag loses nothing and stays in
-        // place.
-        // (A locus's list is one under a self field, or under a local that
-        // holds a locus: its `set` copies and retires as the locus's own.)
+        // keeps since GH #2516). Under a self field the write stays in
+        // place, allocation-free as the idiom promises, and the lowering
+        // retires what it overwrites into the locus's arena as it lands
+        // (`retire`). A locus held in a local, and a list written under
+        // the local, copy first instead. A write of a number or a flag
+        // loses nothing and stays in place.
         let frame_list = root.is_some_and(|r| !self.handle_only[r]);
         if slot.is_some() && !frame_list && w.replaces_block {
-            return false;
+            if root.is_some() || w.list_call {
+                return false;
+            }
+            *retire = true;
         }
         if let Some(root) = root {
             if slot.is_none() || !self.local_list_unshared(root) {
@@ -5593,13 +5627,15 @@ pub(crate) mod tests {
         stores.into_iter().map(|(_, k)| k).collect()
     }
 
-    /// A locus's list: an element read, written and set back copies on
-    /// its write. A write in place overwrote the element's own String,
-    /// which the `set` that retires the element then never reached (a
-    /// downstream handoff's node grew by it on every change). A local's
-    /// list keeps the write in place (above).
+    /// A locus's list: an element read, written and set back keeps its
+    /// write in place, allocation-free (the idiom the hot-path advisory
+    /// prescribes), and the lowering retires the String it overwrote,
+    /// which the `set` that retires the element no longer reaches (a
+    /// downstream handoff's node grew by it on every change; copying
+    /// first fixed that and failed `verify`). A locus held in a local
+    /// copies first; a local's list keeps the write in place (above).
     #[test]
-    fn a_locus_lists_element_set_back_copies_on_write() {
+    fn a_locus_lists_element_set_back_retires_what_its_write_replaces() {
         let src = r#"
             type In { k: Int = 0; s: String = ""; }
             locus H {
@@ -5612,7 +5648,10 @@ pub(crate) mod tests {
             }
             fn main() { let h = H { }; h.touch(1); }
         "#;
-        assert_eq!(found(src).cow_writes.len(), 1, "the write copies first");
+        let f = found(src);
+        assert_eq!(f.cow_writes.len(), 0, "the write stays in place, allocation-free");
+        assert_eq!(f.retire_writes.len(), 1, "and retires what it overwrites");
+        assert!(f.cell_copies.is_empty(), "no copy for the hot-path advisory to name");
         let local = r#"
             type In { k: Int = 0; s: String = ""; }
             type L { list: bounded[In; 4]; }
@@ -5625,7 +5664,8 @@ pub(crate) mod tests {
                 println(l.list.count());
             }
         "#;
-        assert_eq!(found(local).cow_writes.len(), 0, "a local's list keeps the write in place");
+        let fl = found(local);
+        assert_eq!((fl.cow_writes.len(), fl.retire_writes.len()), (0, 0), "a local's list keeps the write in place, its old values the frame's");
         // A locus held in a local: its list is the locus's, whose `set`
         // retires the element it replaced (#2545 review).
         let held = r#"
@@ -5653,7 +5693,8 @@ pub(crate) mod tests {
             }
             fn main() { let h = H { }; h.touch(1); }
         "#;
-        assert_eq!(found(scalar).cow_writes.len(), 0, "an Int write stays in place");
+        let fs = found(scalar);
+        assert_eq!((fs.cow_writes.len(), fs.retire_writes.len()), (0, 0), "an Int write stays in place and replaces no block");
     }
 
     /// GH #1918: a list the frame holds owns its elements, so a `push` or

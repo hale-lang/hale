@@ -1092,7 +1092,7 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
     /// one-slot descriptor). `old_snap` holds the slot's value from
     /// before the store; `slot` holds the new one. The slot's old value
     /// stayed in the arena for the locus's lifetime.
-    fn emit_bounded_set_retire(
+    pub(crate) fn emit_bounded_set_retire(
         &mut self,
         arena: PointerValue<'ctx>,
         old_snap: PointerValue<'ctx>,

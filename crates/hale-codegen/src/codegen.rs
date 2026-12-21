@@ -2205,6 +2205,7 @@ fn build_resolved_lowered(
         current_user_fn_ret: None,
         in_failure_handler: false,
         current_self: None,
+        retiring_assign: None,
         current_accept_interface: None,
         loops: Vec::new(),
         loops_lowered: 0,
@@ -4632,6 +4633,9 @@ pub(crate) struct Cx<'ctx, 'p> {
     /// `self.X` reads/writes lower to GEP+load/store on the struct
     /// pointer passed as the method's first arg.
     pub(crate) current_self: Option<SelfCx<'ctx>>,
+    /// The assignment [`Cx::lower_assign_retiring`] is lowering, so its
+    /// re-entry into `lower_stmt_at` lowers the store itself.
+    pub(crate) retiring_assign: Option<NodeId>,
     /// The interface an `accept(c: I)` / `release(c: I)` monomorph's body
     /// is being lowered for: the checker held the body to `I`'s contract,
     /// so a call it typed fallible through `I` keeps that contract when the
@@ -19521,11 +19525,65 @@ impl<'ctx, 'p> Cx<'ctx, 'p> {
         result
     }
 
+    /// [`Cx::lower_stmt_at`]'s in-place write into a locus's list element
+    /// (`OwnedViews::retire_write`): the slot's old value, snapshotted
+    /// before the assignment, is retired into the locus's arena after it,
+    /// as far as the new value no longer reaches it (the bounded `set`'s
+    /// retire over a one-slot descriptor).
+    fn lower_assign_retiring(
+        &mut self,
+        stmt: &Stmt,
+        target: &LValue,
+        assign_id: NodeId,
+        scope: &mut Scope<'ctx>,
+    ) -> Result<BlockEnd, CodegenError> {
+        let err = |e: inkwell::builder::BuilderError| CodegenError::LlvmEmit(e.to_string());
+        let Some(cs) = self.current_self.clone() else {
+            let prev = self.retiring_assign.replace(assign_id);
+            let end = self.lower_stmt_at(stmt, scope);
+            self.retiring_assign = prev;
+            return end;
+        };
+        let (slot, ty, _, _) = self.resolve_lvalue_chain(target, scope)?;
+        let llty = self.llvm_basic_type(&ty);
+        let snap = self.alloca_in_entry(llty, "inplace.old")?;
+        let old = self.builder.build_load(llty, slot, "inplace.old.val").map_err(err)?;
+        self.builder.build_store(snap, old).map_err(err)?;
+        let prev = self.retiring_assign.replace(assign_id);
+        let end = self.lower_stmt_at(stmt, scope);
+        self.retiring_assign = prev;
+        let end = end?;
+        if matches!(end, BlockEnd::Open) {
+            let info = self.user_loci.get(&cs.locus_name).cloned().expect("the current self is a declared locus");
+            let ptr_t = self.context.ptr_type(AddressSpace::default());
+            let arena_slot = self
+                .builder
+                .build_struct_gep(info.struct_ty, cs.self_ptr, info.arena_field_idx, "inplace.arena.ptr")
+                .map_err(err)?;
+            let arena = self.builder.build_load(ptr_t, arena_slot, "inplace.arena").map_err(err)?.into_pointer_value();
+            self.emit_bounded_set_retire(arena, snap, slot, &ty)?;
+        }
+        Ok(end)
+    }
+
     fn lower_stmt_at(
         &mut self,
         stmt: &Stmt,
         scope: &mut Scope<'ctx>,
     ) -> Result<BlockEnd, CodegenError> {
+        // A write in place into an element of a locus's list, read with
+        // `at` and set back, that replaces a block the element owned: the
+        // old value is retired into the locus's arena as the write lands
+        // (`OwnedViews::retire_write`).
+        if let Stmt::Assign { target, id: assign_id, .. } = stmt {
+            if self.retiring_assign != Some(*assign_id)
+                && target.head.name != "self"
+                && !target.tail.is_empty()
+                && self.owned_views.retire_write(*assign_id)
+            {
+                return self.lower_assign_retiring(stmt, target, *assign_id, scope);
+            }
+        }
         // GH #2162: an update of a wide sum, or a wide term's `let`
         if self.wide_sums.is_some() {
             if let Some(end) = self.lower_wide_sum_stmt(stmt, scope)? {
