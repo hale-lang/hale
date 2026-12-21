@@ -3444,3 +3444,149 @@ fn a_served_receiver_does_not_reach_the_transports_framing() {
     assert!(!ds.iter().any(|m| m.contains("type error") || m.contains("missing field")), "the program checks: {ds:?}");
     assert!(!ds.iter().any(|m| m.contains("store_never_dials_http")), "{ds:?}");
 }
+
+/// GH #2534: a call through an in-process client is an edge to the handler
+/// of the row it names, and to no other. The hop through the exposure's
+/// runtime reached every exposure's receivers, so a client of one surface
+/// was blamed for what only another surface's handler reaches.
+#[test]
+fn an_in_process_call_reaches_its_own_handler_and_no_other() {
+    let src = r#"
+        type Work { key: Int; }
+        type Answer { value: Int; }
+        locus Secret { fn peek() -> Int { return 42; } }
+        locus Store {
+            params { s: Secret = Secret { }; }
+            fn run_one(w: Work) -> Answer { return Answer { value: self.s.peek() }; }
+        }
+        api Stored { rpc Store::run_one; }
+        locus Other { fn run_one(w: Work) -> Answer { return Answer { value: 1 }; } }
+        api Others { rpc Other::run_one; }
+        locus Server {
+            params {
+                store: Store = Store { };
+                other: Other = Other { };
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc { }, as: "stored", bound: 8, on_full: wait);
+                api2: api::Exposure = api::serve(Others, intra_process::Rpc { }, as: "others", bound: 8, on_full: wait);
+            }
+        }
+        locus Asker {
+            params { db: api::Client = api::client(Stored, intra_process::Client { exposure: "stored" }); }
+            run() { let a = self.db.store_run_one(Work { key: 1 }); }
+        }
+        locus OtherAsker {
+            params { db: api::Client = api::client(Others, intra_process::Client { exposure: "others" }); }
+            run() { let a = self.db.other_run_one(Work { key: 1 }); }
+        }
+        group askers = { Asker };
+        group other_askers = { OtherAsker };
+        group secrets = { Secret };
+        main locus App {
+            params { server: Server = Server { }; a: Asker = Asker { }; b: OtherAsker = OtherAsker { }; }
+            placement {
+                server: cooperative(pool = db) where async_io;
+                a: cooperative(pool = edge) where async_io;
+                b: cooperative(pool = edge) where async_io;
+            }
+            claims {
+                asker_reaches_secret: forbid reaches(askers, secrets);
+                other_asker_reaches_secret: forbid reaches(other_askers, secrets);
+            }
+        }
+        fn main() { App { }; }
+    "#;
+    let ds = diags(src);
+    let violated: Vec<&String> = ds.iter().filter(|m| m.contains("violated")).collect();
+    assert!(
+        violated.iter().any(|m| m.contains("`asker_reaches_secret` violated")
+            && m.contains("`__ApiClient_Stored::store_run_one` -> `Store::run_one` -> `Secret::peek`")),
+        "the call is an edge to its handler: {ds:?}"
+    );
+    assert!(!ds.iter().any(|m| m.contains("other_asker_reaches_secret")), "a client of `Others` reaches only its own handler: {ds:?}");
+}
+
+/// GH #2534 (#2558 review): a call to a row that `requires` roles runs its
+/// exposure's role source before the handler, so the call's edges reach the
+/// role source the exposure it names asks: its `holds`, and a revised
+/// source's `grants`. A client of a surface whose exposure asks no source
+/// is not blamed for it.
+#[test]
+fn an_in_process_call_reaches_the_role_source_that_admits_it() {
+    let program = |source: &str, roles_ty: &str| {
+        format!(
+            r#"
+        type Work {{ key: Int; }}
+        type Answer {{ value: Int; }}
+        locus Secret {{ fn peek() -> Int {{ return 42; }} }}
+        locus Store {{ fn run_one(w: Work) -> Answer {{ return Answer {{ value: 1 }}; }} }}
+        api Stored {{ rpc Store::run_one requires: [reader]; }}
+        {source}
+        locus Server {{
+            params {{
+                store: Store = Store {{ }};
+                policy: {roles_ty} = {roles_ty} {{ }};
+                api: api::Exposure = api::serve(Stored, intra_process::Rpc {{ roles: self.policy }}, as: "stored", bound: 8, on_full: wait);
+            }}
+        }}
+        locus Asker {{
+            params {{ db: api::Client = api::client(Stored, intra_process::Client {{ exposure: "stored" }}); }}
+            run() {{ let a = self.db.store_run_one(Work {{ key: 1 }}); }}
+        }}
+        group askers = {{ Asker }};
+        group secrets = {{ Secret }};
+        main locus App {{
+            params {{ server: Server = Server {{ }}; a: Asker = Asker {{ }}; }}
+            placement {{
+                server: cooperative(pool = db) where async_io;
+                a: cooperative(pool = edge) where async_io;
+            }}
+            claims {{ asker_reaches_secret: forbid reaches(askers, secrets); }}
+        }}
+        fn main() {{ App {{ }}; }}
+    "#
+        )
+    };
+    let plain = program(
+        "locus Policy { params { s: Secret = Secret { }; } fn holds(p: std::api::Principal, r: String) -> Bool { return self.s.peek() > 0; } }",
+        "Policy",
+    );
+    let ds = diags(&plain);
+    assert!(!ds.iter().any(|m| m.contains("type error") && !m.contains("claim")), "the program checks: {ds:?}");
+    assert!(
+        ds.iter().any(|m| m.contains("`asker_reaches_secret` violated")
+            && m.contains("`__ApiClient_Stored::store_run_one` -> `Policy::holds` -> `Secret::peek`")),
+        "the call reaches the role source that admits it: {ds:?}"
+    );
+    let revised = program(
+        "locus Revising { params { s: Secret = Secret { }; } fn holds(p: std::api::Principal, r: String) -> Bool { return false; } fn grants(p: std::api::Principal) -> std::api::Grants { return std::api::Grants { roles: \"reader\", revision: self.s.peek() }; } }",
+        "Revising",
+    );
+    let ds = diags(&revised);
+    assert!(!ds.iter().any(|m| m.contains("type error") && !m.contains("claim")), "the program checks: {ds:?}");
+    assert!(
+        ds.iter().any(|m| m.contains("`asker_reaches_secret` violated")
+            && m.contains("`__ApiClient_Stored::store_run_one` -> `Revising::grants` -> `Secret::peek`")),
+        "the call reaches a revised source's grants: {ds:?}"
+    );
+    // a revised source states its revision for every call, a row that
+    // requires nothing included; and it is asked in place of `holds`
+    let unprotected = revised.replace("rpc Store::run_one requires: [reader];", "rpc Store::run_one;");
+    let ds = diags(&unprotected);
+    assert!(
+        ds.iter().any(|m| m.contains("`asker_reaches_secret` violated") && m.contains("`Revising::grants` -> `Secret::peek`")),
+        "a revised source is asked for an unprotected row: {ds:?}"
+    );
+    let holds_only = program(
+        "locus Revising { params { s: Secret = Secret { }; } fn holds(p: std::api::Principal, r: String) -> Bool { return self.s.peek() > 0; } fn grants(p: std::api::Principal) -> std::api::Grants { return std::api::Grants { roles: \"reader\", revision: 1 }; } }",
+        "Revising",
+    );
+    let ds = diags(&holds_only);
+    assert!(!ds.iter().any(|m| m.contains("asker_reaches_secret")), "a revised source's `holds` is not asked: {ds:?}");
+    // a role source written in place is the one asked
+    let inline = plain.replace("roles: self.policy", "roles: Policy { }").replace("policy: Policy = Policy { };", "");
+    let ds = diags(&inline);
+    assert!(
+        ds.iter().any(|m| m.contains("`asker_reaches_secret` violated") && m.contains("`Policy::holds` -> `Secret::peek`")),
+        "a role source written in place: {ds:?}"
+    );
+}

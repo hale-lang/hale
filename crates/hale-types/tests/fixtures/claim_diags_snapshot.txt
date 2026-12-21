@@ -278,6 +278,10 @@ Claim [86..92] claim `silent` violated: `program except { quiet }` reaches `effe
 Claim [4..9] claim `silent`: the forbidden destination `noisy` is declared here
 --- crates/hale-types/tests/claims.rs#46 ---
 Claim [1209..1222] claim `exposed_local` cannot be certified: `App` builds `api::serve` with an address that is not constant here: it reads `BIND`, which is no `const` of a string literal. Write the address as a string literal or a `const`, or state the configurable address in the law || related [1021..1025] the listener
+--- crates/hale-types/tests/claims.rs#62 ---
+Claim [1785..1805] claim `asker_reaches_secret` violated: `askers` reaches `secrets` — witness: `Asker::run` -> `__ApiClient_Stored::store_run_one` -> `Store::run_one` -> `Secret::peek`
+Claim [262..275] claim `asker_reaches_secret`: the boundary into `secrets` is crossed by this call
+Claim [83..89] claim `asker_reaches_secret`: the forbidden destination `Secret` is declared here
 --- crates/hale-types/tests/claims_bound_adapter.rs#2 ---
 Claim [497..498] claim `c` violated: `logs` reaches `bad` — witness: `Logs::log` -> `std::log::Logger::info` -> `std::log::Logger::emit` -(publishes "log.**")-> `Out::send` -> `forbidden`
 Claim [127..138] claim `c`: the boundary into `bad` is crossed by this call

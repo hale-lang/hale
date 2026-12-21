@@ -712,6 +712,7 @@ locus Request {
 - **Otherwise the caller waits for its answer:** on an `async_io` pool it parks, and the pool's other work goes on; anywhere else it holds its thread. The answer wakes it.
 - **`on_full: wait`:** at the bound a call waits for room instead of being refused. Only this transport has it.
 - **`timeout:`:** a call that runs out of time while it waits is refused and never runs; one that has started runs on, and the caller is told it was lost.
+- **Claims follow the call:** a client's method reaches the handler its row names, as a direct call would, so `forbid reaches(askers, secrets)` sees through the call to what the handler touches, and a client of another surface is not blamed for it.
 - **No deadlocks:** `hale check` refuses a program whose calls could wait for one another, such as two owners asking each other, or `main` asking an exposure on `main` whose owner runs on a pool. Put a caller on an `async_io` pool, or send one of the two a topic instead. A failure handler makes no in-process call.
 
 ## Streaming Hubs (`ws::Hub` and `udp::Hub`)

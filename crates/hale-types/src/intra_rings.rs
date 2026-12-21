@@ -65,7 +65,7 @@ struct Exposure {
 
 /// The exposures an `intra_process::Client` of each surface names, and each
 /// client's site: (surface, exposure named, locus, span).
-fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, Span)> {
+pub(crate) fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, Span)> {
     let mut out = Vec::new();
     for p in bundle.programs.values() {
         for d in &p.items {
@@ -92,6 +92,35 @@ fn client_sites(bundle: &Bundle<'_>) -> Vec<(String, String, String, Span)> {
                         param.span,
                     ));
                 }
+            }
+        }
+    }
+    out
+}
+
+/// The in-process exposures the program serves, by their `as:` name (one
+/// name, one exposure): each with the type of the role source its transport
+/// names, which the exposure asks to admit a call to a row that `requires`
+/// roles.
+pub(crate) fn intra_role_sources(bundle: &Bundle<'_>) -> BTreeMap<String, Option<String>> {
+    let mut out = BTreeMap::new();
+    for p in bundle.programs.values() {
+        for d in &p.items {
+            let TopDecl::Locus(l) = d else { continue };
+            let params = crate::surfaces::param_types(l);
+            for (_, site) in crate::surfaces::locus_serve_sites(l) {
+                let Some(Expr::Struct { path, inits, .. }) = site.transport else { continue };
+                if !crate::rpc_expand::is_intra_rpc(path) {
+                    continue;
+                }
+                let Some(Expr::Literal(hale_syntax::ast::Literal::String(name), _)) = site.option("as") else { continue };
+                // a param it reads, or a source written in place
+                let roles = inits
+                    .iter()
+                    .find(|i| i.name.name == "roles")
+                    .and_then(|i| crate::surfaces::source_of(&i.value, &params))
+                    .and_then(|src| src.ty);
+                out.insert(name.clone(), roles);
             }
         }
     }
