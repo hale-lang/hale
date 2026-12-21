@@ -29,7 +29,6 @@ pub(crate) fn derive(
     programs: &[&Program],
     publication_spans: &[(hale_model::ProvenanceId, hale_syntax::Span)],
     typed: &crate::typed_bodies::TypedBodies,
-    method_id: impl Fn(hale_syntax::ast::NodeId) -> Option<hale_model::FunctionId>,
 ) -> Facts {
     // Keep the projection lazy for programs with no term or entry claims.
     // A syscall exclusion can be the only law attached to an entry.
@@ -80,19 +79,6 @@ pub(crate) fn derive(
         state::Sites::default()
     };
     for item in programs.iter().flat_map(|p| &p.items) {
-        // These assertions stand on their own, including without a claims block.
-        if let TopDecl::Locus(l) = item {
-            if l.repo.is_some() {
-                for member in &l.members {
-                    let LocusMember::Fn(f) = member else { continue };
-                    if f.decorators.iter().any(|d| d.name == "idempotent") {
-                        if let Some(id) = method_id(f.id) {
-                            facts.methods.insert(id, method::project(l, f));
-                        }
-                    }
-                }
-            }
-        }
         match item {
             TopDecl::Fn(f) if terms || f.export => {
                 if terms {

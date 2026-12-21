@@ -2,8 +2,13 @@
 //! receiver. The law quantifies over *every* state, so no constructor or
 //! invariant of a different method can silently discharge an obligation.
 use super::{decide, execute::Evaluator, state};
-use hale_model::proof::{Compare, Condition, Method, Term};
-use hale_syntax::ast::{FnDecl, LocusDecl, LocusMember, PrimType, Stmt, TypeExpr};
+use hale_model::{
+    proof::{Compare, Condition, Facts, Method, Term},
+    FunctionId,
+};
+use hale_syntax::ast::{
+    FnDecl, LocusDecl, LocusMember, NodeId, PrimType, Program, Stmt, TopDecl, TypeExpr,
+};
 use std::collections::BTreeMap;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -25,7 +30,29 @@ fn apply(term: &Term, slots: &[Term], fuel: &mut usize) -> Result<Term> {
     })
 }
 
-pub(super) fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
+/// These assertions stand on their own, even without a claims block.
+pub(crate) fn derive(
+    programs: &[&Program],
+    facts: &mut Facts,
+    method_id: impl Fn(NodeId) -> Option<FunctionId>,
+) {
+    for item in programs.iter().flat_map(|p| &p.items) {
+        let TopDecl::Locus(l) = item else { continue };
+        if l.repo.is_none() {
+            continue;
+        }
+        for member in &l.members {
+            let LocusMember::Fn(f) = member else { continue };
+            if f.decorators.iter().any(|d| d.name == "idempotent") {
+                if let Some(id) = method_id(f.id) {
+                    facts.methods.insert(id, project(l, f));
+                }
+            }
+        }
+    }
+}
+
+fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
     if !l.generics.is_empty()
         || l.export
         || !l.annotations.is_empty()
