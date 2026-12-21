@@ -25,6 +25,7 @@ pub(crate) fn usage() {
     eprintln!("        [--observe[=<port>]] [--dev] [--target-cpu <v>] [--link <lib>] [--csrc <file.c>]");
     eprintln!("        (flags before the target; after it is the program's own argv)");
     eprintln!("    hale build <file.hl | dir>    parse + typecheck + emit native binary");
+    eprintln!("        [-o <path>] [--build-record] (`hale build --help` for all)");
     eprintln!("    hale replay <rec> <file|dir>  re-run a LOTUS_OBS_RECORD recording");
     eprintln!("        [--diff: report first divergence, fail on any; per-category coverage on a match]");
     eprintln!("        [--json (with --diff): that verdict + coverage, machine-readable]");
@@ -256,6 +257,9 @@ that is not a flag is the target, as in `hale check`:
   -o, --out <path>                 write the artifact to <path> instead
                                    of beside the target (`build` only:
                                    `run` and `replay` execute theirs)
+  --build-record                   also write FILE.build.json beside the
+                                   output with tool versions, target
+                                   settings and the artifact SHA-256
   --dev                            LLVM O1 instead of the O3 default:
                                    build latency over run speed
   --link <name>                    link a system library (repeatable)

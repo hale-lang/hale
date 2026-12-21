@@ -1,8 +1,9 @@
 //! Diagnostic provenance for one output. The artifact reader, never this
 //! record, supplies the bytes and digest that the proof package describes.
 use hale_codegen::codegen::{host_clang_identity, BuildTools, LinkTools, LtoMode};
+use object::{read::Bytes, Object, ObjectSection};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ impl Tool {
 
 #[derive(Serialize, Deserialize)]
 struct BuildRecord {
+    source: String,
     compiler_version: String,
     llvm_version: String,
     c_compiler: Option<Tool>,
@@ -148,15 +150,8 @@ impl Staged {
         let json = sidecar(&self.path);
         fs::write(&json, serde_json::to_vec_pretty(&record)?)?;
 
-        // Serialize just the renames, using the shared parent inode so
-        // competing writers cannot interleave the artifact and record.
-        // A reader between renames still checks the artifact digest.
-        let parent = output
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let lock = File::open(parent)?;
-        lock.lock()?;
+        // The digest is bound to this private file. If publications
+        // interleave, verification ignores a mismatched sidecar.
         fs::rename(&self.path, output)?;
         if wasm && self.path.with_extension("mjs") != self.path {
             fs::rename(
@@ -186,6 +181,7 @@ fn record(output: &Path, tools: BuildTools) -> io::Result<BuildRecord> {
     let (major, minor, patch) = tools.llvm;
     let (c_compiler, linker) = identities(tools.link);
     Ok(BuildRecord {
+        source: "sidecar".into(),
         compiler_version: env!("CARGO_PKG_VERSION").into(),
         llvm_version: format!("{major}.{minor}.{patch}"),
         c_compiler,
@@ -202,11 +198,7 @@ fn record(output: &Path, tools: BuildTools) -> io::Result<BuildRecord> {
     })
 }
 
-// The two artifact emitters return a single JSON member, including a
-// trailing comma. Use its digest, even if the file has since been replaced.
-fn matching_record(output: &Path, meta: &str) -> Option<BuildRecord> {
-    let json = meta.trim_end().strip_suffix(',')?;
-    let artifact: Value = serde_json::from_str(&format!("{{{json}}}")).ok()?;
+fn matching_record(output: &Path, digest: &str) -> Option<BuildRecord> {
     let path = sidecar(output);
     let info = fs::metadata(&path).ok()?;
     if !info.is_file() || info.len() > 64 * 1024 {
@@ -214,28 +206,181 @@ fn matching_record(output: &Path, meta: &str) -> Option<BuildRecord> {
     }
     let record: BuildRecord =
         serde_json::from_reader(File::open(path).ok()?.take(64 * 1024)).ok()?;
-    (artifact["artifact"]["sha256"].as_str()? == record.sha256).then_some(record)
+    (record.source == "sidecar" && digest == record.sha256).then_some(record)
 }
 
+// ELF .comment contains NUL-separated banners from several producers.
+// Do not select one as the compiler of the runtime or infer a linker
+// version from the machine running verification.
+fn elf_comments(build: &mut Value, data: &[u8]) {
+    let mut compilers = Vec::new();
+    let mut linkers = Vec::new();
+    for line in data
+        .split(|b| *b == 0)
+        .filter_map(|s| std::str::from_utf8(s).ok())
+        .flat_map(str::lines)
+    {
+        if let Some(banner) = line.strip_prefix("Linker: ") {
+            linkers.push(banner);
+        } else if !line.is_empty() {
+            compilers.push(line);
+        }
+    }
+    build["compilers"] = json!(compilers);
+    build["linker_lines"] = json!(linkers);
+    if let [banner] = linkers.as_slice() {
+        let name = banner
+            .split_whitespace()
+            .any(|s| s == "LLD")
+            .then_some("ld.lld");
+        build["linker"] = json!({"name":name, "version":banner});
+    }
+}
+
+// Use object’s bounded byte reader for the Wasm custom section. A
+// producer can be a language, SDK or tool, so preserve its field name.
+fn wasm_producers(mut bytes: Bytes<'_>) -> Option<Vec<Value>> {
+    fn string<'a>(b: &mut Bytes<'a>) -> Option<&'a str> {
+        let len = u32::try_from(b.read_uleb128().ok()?).ok()?;
+        std::str::from_utf8(b.read_bytes(len as usize).ok()?.0).ok()
+    }
+    let mut found = None;
+    while !bytes.is_empty() {
+        let id = *bytes.read::<u8>().ok()?;
+        let len = u32::try_from(bytes.read_uleb128().ok()?).ok()?;
+        let mut section = bytes.read_bytes(len as usize).ok()?;
+        if id != 0 || string(&mut section)? != "producers" {
+            continue;
+        }
+        if found.is_some() || section.len() > 64 * 1024 {
+            return None;
+        }
+        let mut producers = Vec::new();
+        for _ in 0..section.read_uleb128().ok()? {
+            let field = string(&mut section)?;
+            for _ in 0..section.read_uleb128().ok()? {
+                let name = string(&mut section)?;
+                let version = string(&mut section)?;
+                producers.push(json!({"field":field, "name":name, "version":version}));
+            }
+        }
+        if !section.is_empty() {
+            return None;
+        }
+        found = Some(producers);
+    }
+    found
+}
+
+fn macho_tools(file: &object::read::macho::MachOFile64<'_>) -> Option<Vec<Value>> {
+    use object::macho::{BuildToolVersion, TOOL_CLANG, TOOL_LD, TOOL_SWIFT};
+    let endian = file.endian();
+    let mut commands = file.macho_load_commands().ok()?;
+    let mut tools = Vec::new();
+    while let Some(cmd) = commands.next().ok()? {
+        let Some(header) = cmd.build_version().ok()? else {
+            continue;
+        };
+        let entries = Bytes(cmd.raw_data())
+            .read_slice_at::<BuildToolVersion<_>>(
+                std::mem::size_of_val(header),
+                header.ntools.get(endian) as usize,
+            )
+            .ok()?;
+        for entry in entries {
+            let id = entry.tool.get(endian);
+            let name = match id {
+                TOOL_LD => Some("ld"),
+                TOOL_CLANG => Some("clang"),
+                TOOL_SWIFT => Some("swift"),
+                _ => None,
+            };
+            let v = entry.version.get(endian);
+            let version = format!("{}.{}.{}", v >> 16, (v >> 8) & 255, v & 255);
+            tools.push(json!({"id":id, "name":name, "version":version}));
+        }
+    }
+    (!tools.is_empty()).then_some(tools)
+}
+
+fn artifact_record(output: &Path, digest: &str) -> Value {
+    let mut build = json!({
+        "source":"artifact", "sha256":digest, "cpu":null, "lto":null, "target":null,
+        "compiler_version":null, "llvm_version":null, "c_compiler":null, "linker":null
+    });
+    let Ok(bytes) = fs::read(output) else {
+        return build;
+    };
+    // The path may have been replaced since the proof read the bytes.
+    if hex(openssl::sha::sha256(&bytes)) != digest {
+        return build;
+    }
+    if let Some(sections) = bytes.strip_prefix(b"\0asm\x01\0\0\0") {
+        build["producers"] = json!(wasm_producers(Bytes(sections)));
+    } else if let Ok(file) = object::File::parse(bytes.as_slice()) {
+        match &file {
+            object::File::Elf64(_) => {
+                let comments = file.section_by_name(".comment").and_then(|s| s.data().ok());
+                elf_comments(&mut build, comments.unwrap_or_default());
+            }
+            object::File::MachO64(m) => {
+                let tools = macho_tools(m);
+                if let Some(entries) = &tools {
+                    for tool in entries {
+                        match tool["name"].as_str() {
+                            Some("ld") => build["linker"] = tool.clone(),
+                            Some("clang") => build["c_compiler"] = tool.clone(),
+                            _ => (),
+                        }
+                    }
+                }
+                build["tools"] = json!(tools);
+            }
+            _ => (),
+        }
+    }
+    build
+}
+
+// The two emitters supply one JSON member followed by a comma. Match
+// the sidecar against the digest of the exact bytes used for the proof.
 pub(crate) fn manifest_field(output: &Path, meta: &str) -> String {
-    let build = serde_json::json!(matching_record(output, meta));
-    format!("  \"build\": {build},\n")
+    let json = meta.trim_end().trim_end_matches(',');
+    let artifact: Value = serde_json::from_str(&format!("{{{json}}}")).unwrap_or_default();
+    let build = artifact["artifact"]["sha256"].as_str().map(|digest| {
+        matching_record(output, digest)
+            .map(|record| json!(record))
+            .unwrap_or_else(|| artifact_record(output, digest))
+    });
+    format!("  \"build\": {},\n", json!(build))
 }
 
 pub(crate) fn report(manifest: &Value) {
     let build = &manifest["build"];
     if build.is_null() || build["sha256"] != manifest["artifact"]["sha256"] {
-        eprintln!("Artifact build record unavailable (no matching .build.json).");
+        eprintln!("Artifact build record unavailable.");
         return;
     }
     eprintln!("Artifact build: {build}");
     if manifest["artifact"]["target"]
         .as_str()
         .is_some_and(|s| s.starts_with("x86_64-") && s.contains("linux"))
-        && build["linker"]["name"]
-            .as_str()
-            .is_some_and(|s| s != "ld.lld")
     {
-        eprintln!("Native command proofs are checked only for the LLD link. Build with ld.lld on PATH and HALE_NO_LLD unset.");
+        let lld = if build["source"] == "sidecar" {
+            build["linker"]["name"] == "ld.lld"
+        } else if let Some(lines) = build["linker_lines"].as_array() {
+            if lines.is_empty() {
+                eprintln!("No linker line in ELF .comment.");
+            }
+            lines
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|line| line.split_whitespace().any(|s| s == "LLD"))
+        } else {
+            return;
+        };
+        if !lld {
+            eprintln!("Native command proofs are checked only for the LLD link. Build with ld.lld on PATH and HALE_NO_LLD unset.");
+        }
     }
 }

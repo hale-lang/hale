@@ -2708,26 +2708,35 @@ the ones these proofs are checked for is refused.
 
 ### Build provenance
 
-For an output `FILE`, `hale build` writes `FILE.build.json`, appending
-the suffix even when `FILE` has an extension. It records the Hale and
-LLVM versions, C compiler and linker names and versions, effective LTO
-mode, target triple, CPU and the SHA-256 of the output. A relocatable
-object produced without a C compiler or linker records both as `null`.
-Recorded native builds keep cached runtime objects separate by compiler
-release. Each build hashes its own private output before publishing it.
-Concurrent builds to the same path publish the artifact and its record
-in the same order.
+By default `hale build` writes no build record. With `--build-record`
+it appends `.build.json` to the output path, including any extension.
+The record gives the Hale and LLVM versions, C compiler and linker
+names and versions, effective LTO mode, target triple, CPU and output
+SHA-256. A relocatable object produced without a C compiler or linker
+records both as `null`. Only recorded builds stage the output for
+hashing and separate the native runtime cache by compiler release.
 
 With `--lean-artifact FILE`, the package manifest's top-level `build`
-contains the record only when its `sha256` matches the digest of the
-bytes read for `artifact`. A missing, unreadable, malformed or mismatched
-record gives `build: null`. A refused artifact proof reports this
-information. Freshness checks ignore the top-level `build` field and
-still compare the artifact digest. You can check an existing package
-after moving the artifact without its sidecar.
-The digest associates the record with those bytes without
-authenticating the tool descriptions. No theorem, root, evidence label
-or coverage count depends on the record.
+has `source` set to `sidecar` when `FILE.build.json` is valid and its
+`sha256` matches the artifact bytes. A missing, unreadable, malformed
+or mismatched record selects `source` `artifact`. This includes a
+concurrent publication where the output and sidecar came from
+different builds. The fallback reads only the supplied artifact.
+
+* For ELF, `compilers` and `linker_lines` report the compiler banners
+  and the values following `Linker: ` in `.comment`. A missing linker
+  line leaves the linker unknown. On Linux x86-64 a refusal without
+  an LLD line reports the LLD-only coverage of native command proofs.
+* For Wasm, `producers` preserves field, name and version from the
+  custom section of that name.
+* For Mach-O, `tools` records the tool IDs and versions from
+  `LC_BUILD_VERSION`, with names for known tools.
+
+Unavailable settings, including CPU and LTO in the fallback, are
+`null`. A refused artifact proof prints the record. The digest binds
+the record to bytes without authenticating tool descriptions.
+Freshness checks ignore `build` and still compare the artifact digest.
+No theorem, root, evidence label or coverage count depends on `build`.
 
 ### Artifact bindings
 

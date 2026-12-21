@@ -2,10 +2,96 @@ use super::*;
 use serde_json::Value;
 
 #[test]
+fn default_build_uses_only_the_artifacts_tool_metadata() {
+    let dir = fixture("recurrence.hl", "build-default");
+    let (code, out, err) = run(
+        &[&["build", "main.hl", "-o", "app"][..], tuning(true)].concat(),
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!dir.join("app.build.json").exists());
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "app",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["build"];
+    assert_eq!(b["source"], "artifact");
+    assert_eq!(b["sha256"], m["artifact"]["sha256"]);
+    for key in ["cpu", "lto", "target", "compiler_version", "llvm_version"] {
+        assert_eq!(b.get(key), Some(&Value::Null));
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        assert!(b["compilers"].to_string().contains("clang"), "{b}");
+        assert_eq!(b["linker"]["name"], "ld.lld");
+        assert!(b["linker"]["version"].as_str().unwrap().contains("LLD"));
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        assert_eq!(b["linker"]["name"], "ld");
+        assert!(b["linker"]["version"].is_string());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wasm_fallback_preserves_the_producers_section() {
+    let dir = fixture("recurrence.hl", "build-producers");
+    let (code, out, err) = run(
+        &["build", "main.hl", "--target", "wasm32", "-o", "app.wasm"],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    assert!(!dir.join("app.wasm.build.json").exists());
+    let (code, out, err) = run(
+        &[
+            "verify",
+            "main.hl",
+            "--target",
+            "wasm32",
+            "--lean",
+            "pkg",
+            "--lean-derive",
+            "--lean-artifact",
+            "app.wasm",
+        ],
+        &dir,
+    );
+    assert_eq!(code, 0, "{out} {err}");
+    let m = manifest(&dir);
+    let b = &m["build"];
+    assert_eq!(b["source"], "artifact");
+    assert!(
+        b["producers"].as_array().unwrap().iter().any(|item| {
+            item["field"] == "processed-by"
+                && item["name"].as_str().unwrap().contains("clang")
+                && item["version"].is_string()
+        }),
+        "{b}"
+    );
+    assert!(b["cpu"].is_null() && b["lto"].is_null());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn artifact_build_follows_the_digest_without_changing_the_proof() {
     let dir = fixture("recurrence.hl", "build-record");
     let (code, out, err) = run(
-        &[&["build", "main.hl", "-o", "app.bin"][..], tuning(true)].concat(),
+        &[
+            &["build", "main.hl", "--build-record", "-o", "app.bin"][..],
+            tuning(true),
+        ]
+        .concat(),
         &dir,
     );
     assert_eq!(code, 0, "{out} {err}");
@@ -16,6 +102,7 @@ fn artifact_build_follows_the_digest_without_changing_the_proof() {
         .map(|b| format!("{b:02x}"))
         .collect();
     assert_eq!(record["sha256"], digest);
+    assert_eq!(record["source"], "sidecar");
     assert_eq!(record["compiler_version"], env!("CARGO_PKG_VERSION"));
     assert!(record["llvm_version"].as_str().unwrap().starts_with("18."));
     assert_eq!(record["lto"], "off");
@@ -51,8 +138,12 @@ fn artifact_build_follows_the_digest_without_changing_the_proof() {
     // An existing package stays fresh when only provenance disappears.
     fs::remove_file(&path).unwrap();
     assert_eq!(verify("--lean-check"), expected);
-    expected["build"] = Value::Null;
-    assert_eq!(verify("--lean"), expected);
+    let fallback = verify("--lean");
+    assert_eq!(fallback["build"]["source"], "artifact");
+    assert_eq!(fallback["build"]["sha256"], digest);
+    assert!(fallback["build"]["cpu"].is_null() && fallback["build"]["lto"].is_null());
+    expected["build"] = fallback["build"].clone();
+    assert_eq!(fallback, expected);
     let mut stale = record;
     stale["sha256"] = Value::String("0".repeat(64));
     fs::write(&path, stale.to_string()).unwrap();
@@ -70,18 +161,17 @@ fn refused_artifact_names_the_build_linker() {
         return;
     }
     let dir = fixture("recurrence.hl", "build-refusal");
-    let output = crate::hale()
-        .current_dir(&dir)
-        .env("HALE_NO_LLD", "1")
-        .args(["build", "main.hl", "-o", "app"])
-        .args(tuning(true))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    for name in ["plain", "recorded"] {
+        let mut cmd = crate::hale();
+        cmd.current_dir(&dir)
+            .env("HALE_NO_LLD", "1")
+            .args(["build", "main.hl", "-o", name])
+            .args(tuning(true));
+        if name == "recorded" {
+            cmd.arg("--build-record");
+        }
+        assert!(cmd.status().unwrap().success());
+    }
     // A different expected result keeps this a refusal even when the
     // command decoder learns the system linker's TLS sequence.
     let source = dir.join("main.hl");
@@ -89,29 +179,36 @@ fn refused_artifact_names_the_build_linker() {
         .unwrap()
         .replace("units(5, 3, 2)", "units(5, 3, 3)");
     fs::write(source, src).unwrap();
-    let (code, out, err) = run(
-        &[
-            "verify",
-            "main.hl",
-            "--lean",
-            "pkg",
-            "--lean-derive",
-            "--lean-artifact",
-            "app",
-            "--check-lean",
-            "pkg",
-        ],
-        &dir,
-    );
-    assert_ne!(code, 0, "{out} {err}");
-    let m = manifest(&dir);
-    let ld = &m["build"]["linker"];
-    assert_eq!(ld["name"], "ld");
-    assert!(
-        err.contains("artifact proof refused") && err.contains(ld["version"].as_str().unwrap()),
-        "{err}"
-    );
-    assert!(err.contains("checked only for the LLD link"), "{err}");
+    for name in ["plain", "recorded"] {
+        let (code, out, err) = run(
+            &[
+                "verify",
+                "main.hl",
+                "--lean",
+                "pkg",
+                "--lean-derive",
+                "--lean-artifact",
+                name,
+                "--check-lean",
+                "pkg",
+            ],
+            &dir,
+        );
+        assert_ne!(code, 0, "{out} {err}");
+        let m = manifest(&dir);
+        let ld = &m["build"]["linker"];
+        assert!(err.contains("artifact proof refused"), "{err}");
+        if name == "recorded" {
+            assert_eq!(m["build"]["source"], "sidecar");
+            assert_eq!(ld["name"], "ld");
+            assert!(err.contains(ld["version"].as_str().unwrap()), "{err}");
+        } else {
+            assert_eq!(m["build"]["source"], "artifact");
+            assert!(ld.is_null());
+            assert!(err.contains("No linker line in ELF .comment"), "{err}");
+        }
+        assert!(err.contains("checked only for the LLD link"), "{err}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -157,7 +254,15 @@ PATH=${PATH#*:} exec clang "$@"
             .env("PAUSE", "no")
             .env("HALE_NO_LLD", "1")
             .env("XDG_CACHE_HOME", dir.join("cache"))
-            .args(["build", "main.hl", "-o", "app", "--target-cpu", cpu]);
+            .args([
+                "build",
+                "main.hl",
+                "--build-record",
+                "-o",
+                "app",
+                "--target-cpu",
+                cpu,
+            ]);
         cmd
     }
 

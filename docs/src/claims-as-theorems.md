@@ -123,16 +123,19 @@ hale build "$src" --target wasm32 -o pricing.wasm
 hale verify "$src" --target wasm32 --lean wasm.lean --lean-derive --lean-artifact pricing.wasm --check-lean wasm.lean
 ```
 
-Keep `pricing.build.json` beside `pricing` when you copy the executable.
-The Wasm build has its own `pricing.wasm.build.json`. Each file lists
-the compiler and linker versions, target CPU and triple, LTO mode and
-the output's SHA-256. If Lean refuses a linked proof, compare the build
-it prints with a build that passed. On Linux x86-64, for example, check
-which linker produced the executable.
+The commands above create no sidecar. In `MANIFEST.json`, look under
+`build` for `source` set to `artifact`. On Linux, check the compiler
+banners and linker lines from ELF `.comment`. LLD usually leaves its
+version there. A missing line leaves the linker unknown. Wasm can
+list tools in `producers`, and Mach-O can list them in
+`LC_BUILD_VERSION`. Unavailable settings such as CPU and LTO are null.
 
-The package's `MANIFEST.json` shows the matching record under `build`
-or `null` when no valid record matches the artifact. You can still check
-the bytes without the sidecar. The record helps explain the result and
+For more detail, run `hale build --build-record "$src" -o pricing`
+and keep `pricing.build.json` beside the executable. It includes the
+target CPU, triple, LTO mode, tool versions and output SHA-256.
+Verification uses `source` set to `sidecar` when the digest matches.
+A missing, malformed or stale record falls back to the artifact.
+Lean refusals show the record so you can compare builds. The record
 supplies no proof evidence.
 
 For each target, `c_0_bytes` in `Artifact.lean` states that all 64-bit
