@@ -15712,8 +15712,13 @@ impl<'a> Checker<'a> {
                     // reads `self.<param>` of a param declared before it
                     // only; the build refused a later one (or its own)
                     // with no location.
-                    let at = pb.params.iter().position(|q| std::ptr::eq(q, p)).unwrap_or(0);
-                    let unready: BTreeSet<String> = pb.params[at..].iter().map(|q| q.name.name.clone()).collect();
+                    // The locus's declaration order spans all its params
+                    // blocks. A later block's inputs are uninitialized too.
+                    let unready = self.current_locus.into_iter()
+                        .flat_map(|l| &l.params)
+                        .skip_while(|q| q.name != p.name.name)
+                        .map(|q| q.name.clone())
+                        .collect();
                     let prev_default = self.params_default.replace((p.name.name.clone(), unready));
                     let got = self.check_expr(init);
                     self.params_default = prev_default;
@@ -20292,13 +20297,13 @@ impl<'a> Checker<'a> {
             let need = if field == "phi" { "`Float`" } else { "`Int` or `Float`" };
             // A method cannot supply the parameter. Resolve its type
             // through field_ty so concrete generic arguments are applied.
-            if !locus.params.iter().any(|p| p.name == field) {
+            let Some(input) = locus.params.iter().find(|p| p.name == field) else {
                 self.push_or_keep(Diag::ty(
                     at,
                     format!("`k_max` requires param `{field}` on locus `{owner}` — declare it as {need}"),
                 ));
                 return;
-            }
+            };
             if let (Expr::KwSelf(_), Some((param, unready))) = (receiver, &self.params_default) {
                 if unready.contains(field) {
                     self.push_or_keep(Diag::ty(
@@ -20312,7 +20317,11 @@ impl<'a> Checker<'a> {
                 }
             }
             self.record_param_access(&rt, field, span, crate::typed_bodies::AccessKind::Read);
-            let Some(ty) = self.field_ty(&rt, field) else { continue };
+            // A generic parameter with an unannotated literal default
+            // has an inferred type on the declaration alone.
+            let ty = self.field_ty(&rt, field)
+                .filter(|t| !matches!(t, Ty::Unknown))
+                .unwrap_or_else(|| input.ty.clone());
             let repr = self.scalars.representation(&self.through_aliases(ty.clone()));
             // An unbound type parameter is checked in the specialization.
             if matches!(repr, Ty::Unknown | Ty::Prim(PrimType::Float))

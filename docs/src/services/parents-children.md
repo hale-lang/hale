@@ -38,8 +38,9 @@ A locus declares that it can parent dynamic instances of `Child` by implementing
 
 A locus can expose a computed budget with a method returning
 `self.k_max`. This field is read-only. Declare the four inputs `B`,
-`c`, `sigma` and `phi` before a default that reads it. The first three
-use `Int` or `Float`, and `phi` uses `Float`. For a `@sealed` locus,
+`c`, `sigma` and `phi` before a default that reads it, even across
+separate `params` blocks. The first three use `Int` or `Float`, and
+`phi` uses `Float`. For a `@sealed` locus,
 call the method from outside. An external field read would reach
 all four confined parameters.
 

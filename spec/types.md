@@ -2613,10 +2613,10 @@ Explicit `-> T` is required for any non-unit return.
 
 ### Locus params
 
-Params must declare types explicitly. `params { x: Int = 0; }`
-is the full form. (Inference of param types from defaults is
-not supported in v0; explicit is preferred for the `inferred`-vs-
-`= default` distinction.)
+`params { x: Int = 0; }` is the full form. A literal default
+can also supply a parameter's type. For example, in
+`params { B = 100; }` the checker infers `Int`. Write the type
+explicitly when the initializer alone does not determine it.
 
 Three init shapes:
 
@@ -2641,6 +2641,8 @@ Three init shapes:
     and after any other fallible (`parse_int(s) or clamp`) it is a name
     like any other;
   - for a locus's param only, an earlier param through `self.<param>`.
+    Declaration order spans all `params` blocks of the locus. This also
+    covers the four inputs read through `self.k_max`.
 
   Anything else is refused where the default is written ("a default
   reads only its own fields and constants; `a` is in the caller's

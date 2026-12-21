@@ -247,6 +247,10 @@ fn main() { Meter { }; }
     let ds = check_program(&parse_source(early).unwrap());
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert!(ds[0].message.contains("reads `phi` before it is initialized"), "{ds:?}");
+    let split = early.replace("phi: Float", "} params { phi: Float");
+    let ds = check_program(&parse_source(&split).unwrap());
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert!(ds[0].message.contains("reads `phi` before it is initialized"), "{ds:?}");
     let ready = early.replace("limit: Float = self.k_max;", "")
         .replace("phi: Float = 0.5;", "phi: Float = 0.5; limit: Float = self.k_max;");
     let ds = check_program(&parse_source(&ready).unwrap());
@@ -278,6 +282,10 @@ fn main() {
 "#;
     let ds = check_program(&parse_source(src).unwrap());
     assert!(ds.is_empty(), "{ds:?}");
+    let inferred = src.replace("B: Int = 7;", "B = true;");
+    let ds = check_program(&parse_source(&inferred).unwrap());
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    assert!(ds.iter().all(|d| d.message.contains("param `B`") && d.message.contains("Bool")), "{ds:?}");
     let bad = src.replace("Pool<Int>", "Pool<Bool>").replace("c: 2", "c: true");
     let ds = check_program(&parse_source(&bad).unwrap());
     assert_eq!(ds.len(), 2, "{ds:?}");
