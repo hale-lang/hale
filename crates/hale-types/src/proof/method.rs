@@ -114,34 +114,132 @@ pub(super) fn project(l: &LocusDecl, f: &FnDecl) -> Result<Method> {
 /// Search result over a projected method. The package replays the
 /// positive or negative theorem against the method step itself.
 pub enum Repetition {
-    Proved,
+    /// Constant expressions instantiate fresh slots following the arguments.
+    Proved {
+        symbolic: Box<Method>,
+        constants: Vec<Term>,
+    },
     /// Concrete pre-state followed by arguments, in declaration order.
     Refuted(Vec<i64>),
     Unresolved(&'static str),
 }
 
-pub fn repeated(m: &Method) -> Repetition {
-    let n = m.fields.len() + m.arguments.len();
+/// A concrete witness refutes the step. No witness is success only
+/// when discovery has proved every field.
+fn search(m: &Method, n: usize) -> Result<Option<Vec<i64>>> {
     let mut slots = m.after.clone();
     slots.extend((m.fields.len()..n).map(Term::Arg));
     let mut fuel = 8192usize;
     let mut open = false;
     for once in &m.after {
-        let twice = match apply(once, &slots, &mut fuel) {
-            Ok(t) => t,
-            Err(reason) => return Repetition::Unresolved(reason),
-        };
+        let twice = apply(once, &slots, &mut fuel)?;
         let goal = Condition::Compare(Compare::Eq, twice, once.clone());
         if !decide::follows(&goal, &[], n) {
             if let Some(xs) = decide::counterexample(&goal, n) {
-                return Repetition::Refuted(xs);
+                return Ok(Some(xs));
             }
             open = true;
         }
     }
     if open {
-        Repetition::Unresolved("no proof or counterexample within the search budget")
+        Err("no proof or counterexample within the search budget")
     } else {
-        Repetition::Proved
+        Ok(None)
+    }
+}
+
+/// Kernel reduction of mixed arithmetic such as `x + 2^63` can expand a
+/// natural-number recursor once per successor of a known operand. For
+/// discovery of a positive result keep large closed operands symbolic.
+/// The emitted theorem specializes the stronger result with the original
+/// expressions. A witness always concerns the original method.
+struct Parameters {
+    base: usize,
+    terms: Vec<Term>,
+}
+
+impl Parameters {
+    fn guard(&mut self, p: &mut Condition<usize>) {
+        match p {
+            Condition::Bool(_) => {}
+            Condition::Compare(_, x, y) => {
+                self.word(x);
+                self.word(y);
+            }
+            Condition::Not(p) => self.guard(p),
+            Condition::And(a, b) | Condition::Or(a, b) | Condition::Implies(a, b) => {
+                self.guard(a);
+                self.guard(b);
+            }
+        }
+    }
+
+    /// Lift large closed words. A negative word has a large unsigned
+    /// representative. Keep single-byte naturals, including 0 and 1,
+    /// concrete so simple algebraic identities remain available.
+    fn word(&mut self, t: &mut Term) -> Option<i64> {
+        let value = match t {
+            Term::Arg(_) => return None,
+            Term::Lit(v) => *v,
+            Term::Neg(x) => self.word(x)?.wrapping_neg(),
+            Term::Add(x, y) => {
+                let (a, b) = self.word(x).zip(self.word(y))?;
+                a.wrapping_add(b)
+            }
+            Term::Sub(x, y) => {
+                let (a, b) = self.word(x).zip(self.word(y))?;
+                a.wrapping_sub(b)
+            }
+            Term::Mul(x, y) => {
+                let (a, b) = self.word(x).zip(self.word(y))?;
+                a.wrapping_mul(b)
+            }
+            Term::If(test, x, y) => {
+                self.guard(test);
+                self.word(x);
+                self.word(y);
+                return None;
+            }
+            // A method with a loop is outside this projection.
+            Term::Repeat(..) => return None,
+        };
+        if u8::try_from(value).is_ok() {
+            return Some(value);
+        }
+        let index = self.terms.iter().position(|c| c == t).unwrap_or_else(|| {
+            self.terms.push(t.clone());
+            self.terms.len() - 1
+        });
+        *t = Term::Arg(self.base + index);
+        None
+    }
+}
+
+pub fn repeated(m: &Method) -> Repetition {
+    let n = m.fields.len() + m.arguments.len();
+    match search(m, n) {
+        Ok(Some(xs)) => return Repetition::Refuted(xs),
+        Err(why) => return Repetition::Unresolved(why),
+        Ok(None) => {}
+    }
+    let mut symbolic = m.clone();
+    let mut params = Parameters {
+        base: n,
+        terms: vec![],
+    };
+    for t in symbolic.after.iter_mut().chain(symbolic.reply.iter_mut()) {
+        params.word(t);
+    }
+    if !params.terms.is_empty()
+        && (params.terms.len() > 32
+            || !matches!(search(&symbolic, n + params.terms.len()), Ok(None)))
+    {
+        // Never use a counterexample for arbitrary abstract parameters
+        // to refute the original method.
+        return Repetition::Unresolved("no proof within the constant abstraction budget");
+    }
+    Repetition::Proved {
+        symbolic: Box::new(symbolic),
+        constants: params.terms,
     }
 }

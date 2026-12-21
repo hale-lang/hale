@@ -124,6 +124,15 @@ fn proof_selection_uses_each_resolved_receiver_and_checks_discarded_calls() {
             return old;
         }
         @effects(is: { mutates(Item) }) @idempotent
+        fn wide(k: Int) {
+            self.key = k + 9223372036854775807;
+            self.amount = self.key * k;
+        }
+        @effects(is: { mutates(Item) }) @idempotent
+        fn cancel() {
+            self.amount = self.amount + 9223372036854775807 - (9223372036854775806 + 1);
+        }
+        @effects(is: { mutates(Item) }) @idempotent
         fn reset(x: Int) {"#,
     );
     let source = format!("{fixture}\nfn external(x: Int) -> Int {{ return x; }}\n{other}");
@@ -136,6 +145,10 @@ fn proof_selection_uses_each_resolved_receiver_and_checks_discarded_calls() {
     assert_eq!(a["status"], "assumed");
     assert_eq!(b["status"], "proved");
     assert_eq!(row(&m, "Archive::set_pair")["status"], "proved");
+    assert_eq!(row(&m, "Archive::wide")["status"], "proved");
+    // The original offsets cancel. A counterexample for independent
+    // abstract values must never refute the concrete operation.
+    assert_eq!(row(&m, "Archive::cancel")["status"], "unresolved");
     assert_eq!(row(&m, "Archive::swap")["status"], "refuted");
     assert_eq!(
         row(&m, "Archive::swap")["counterexample"]["arguments"],

@@ -3,7 +3,10 @@
 //! applies it twice, so a bug in the discovery engine's substitution
 //! cannot make a false idempotence claim replay.
 use super::replay;
-use hale_model::{proof::Method, ApplicationModel};
+use hale_model::{
+    proof::{Method, Term},
+    ApplicationModel,
+};
 use hale_types::proof::method::{repeated, Repetition};
 use serde_json::json;
 use std::fmt::Write;
@@ -14,13 +17,13 @@ fn tuple(n: usize, item: impl Fn(usize) -> String) -> String {
     format!("({})", fields.join(", "))
 }
 
-fn step(proofs: &mut String, id: usize, m: &Method) {
+fn step(proofs: &mut String, signature: &str, m: &Method) {
     let ty = |n| format!("{}Unit", "BitVec 64 × ".repeat(n));
     let state = ty(m.fields.len());
     let args = ty(m.arguments.len());
     writeln!(
         proofs,
-        "def method_{id} (s : {state}) (a : {args}) : ({state}) × Option (BitVec 64) :="
+        "def {signature} (s : {state}) (a : {args}) : ({state}) × Option (BitVec 64) :="
     )
     .unwrap();
     let mut i = 0;
@@ -63,17 +66,12 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
                 row["fields"] = json!(m.fields);
                 row["arguments"] = json!(m.arguments);
                 match repeated(m) {
-                    Repetition::Proved => {
-                        step(proofs, id, m);
-                        let name = format!("idempotent_{id}");
-                        writeln!(
-                            proofs,
-                            "theorem {name} : HaleRetry.idempotent method_{id} := by"
-                        )
-                        .unwrap();
-                        writeln!(proofs, "  intro s a; simp [method_{id}] <;> grind").unwrap();
+                    Repetition::Proved {
+                        symbolic,
+                        constants,
+                    } => {
                         row["status"] = json!("proved");
-                        row["theorem"] = json!(name);
+                        row["theorem"] = json!(positive(proofs, id, &symbolic, &constants));
                     }
                     Repetition::Refuted(xs) => {
                         let d = m.fields.len();
@@ -81,7 +79,7 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
                         let args = tuple(m.arguments.len(), |i| {
                             format!("({} : BitVec 64)", xs[d + i])
                         });
-                        step(proofs, id, m);
+                        step(proofs, &format!("method_{id}"), m);
                         let name = format!("not_idempotent_{id}");
                         writeln!(
                             proofs,
@@ -114,4 +112,47 @@ pub(super) fn emit(model: &ApplicationModel, proofs: &mut String) -> (String, Op
         format!("  \"idempotency\": {},\n", json!(rows)),
         Some(summary),
     )
+}
+
+fn positive(proofs: &mut String, id: usize, m: &Method, constants: &[Term]) -> String {
+    let name = format!("idempotent_{id}");
+    if constants.is_empty() {
+        step(proofs, &format!("method_{id}"), m);
+        writeln!(
+            proofs,
+            "theorem {name} : HaleRetry.idempotent method_{id} := by"
+        )
+        .unwrap();
+        writeln!(proofs, "  intro s a; simp [method_{id}] <;> grind").unwrap();
+    } else {
+        let base = m.fields.len() + m.arguments.len();
+        let vars = (base..base + constants.len())
+            .map(|i| format!("x{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let values = constants
+            .iter()
+            .map(|t| replay::expr(t, None))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let helper = format!("step_{id}");
+        step(proofs, &format!("{helper} ({vars} : BitVec 64)"), m);
+        writeln!(proofs, "def method_{id} := {helper} {values}").unwrap();
+        writeln!(
+            proofs,
+            "theorem {name} : HaleRetry.idempotent method_{id} :="
+        )
+        .unwrap();
+        writeln!(
+            proofs,
+            "  (show ∀ {vars}, HaleRetry.idempotent ({helper} {vars}) from by"
+        )
+        .unwrap();
+        writeln!(
+            proofs,
+            "    intro {vars} s a; simp [{helper}] <;> grind) {values}"
+        )
+        .unwrap();
+    }
+    name
 }

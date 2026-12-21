@@ -2051,6 +2051,12 @@ The same variables supply both calls' arguments. The proof checks the
 entire final state of each call. Other methods and constructors need no
 summaries because the theorem quantifies over arbitrary starting words.
 
+To bound kernel reduction on large signed constants, the prover can
+generalize closed operands to additional words, prove the stronger
+law and specialize that theorem to the original expressions. A failed
+generalization leaves the law unresolved. A refutation must use the
+original step and a concrete state and request.
+
 | Status | Evidence |
 |---|---|
 | `proved` | A theorem of `HaleRetry.idempotent` for the emitted single step. |
