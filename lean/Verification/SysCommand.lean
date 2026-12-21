@@ -71,13 +71,13 @@ def vector (im : Image) (s : CPU) (pc : Nat) : Option CPU := do
   if pre == 0x77f8c5 then return {s with pc := pc+3}
   let w ← im.fetch pc 4
   if w == 0xc057f8c5 || w == 0xc957f0c5 || w == 0xc057fcc5 || w == 0xc957f4c5 then
-    return {s with pc := pc+4, zeros := (if w >>> 24 == 0xc0 then 0 else 1) :: s.zeros}
+    return {s with pc := pc+4, zeros := (if w >>> 24 == 0xc0 then 0 else 1,64) :: s.zeros}
   let (p,n,scale) ← if pre == 0x11f8c5 then some (pc+3,16,1)
     else if pre == 0x11fcc5 then some (pc+3,32,1)
     else if (← im.fetch pc 5) == 0x11487cf162 then some (pc+5,64,64)
     else none
   let a ← operand im s p 0 0 scale
-  guard (!a.direct && s.zeros.contains a.reg)
+  guard (!a.direct && (s.zeros.lookup a.reg).getD 0 ≥ n)
   let v ← s.store im (← s.get 4) a.rm n 0
   return {v with pc := a.next}
 
@@ -166,6 +166,17 @@ def step (im : Image) (s : CPU) (first : Nat) : Option CPU := do
     return (s.put r (← s.read im sp 8)).put 4 (sp+8)
   if op == 0x0f then
     let ext ← im.fetch p 1
+    -- Legacy XORPS leaves upper lanes untouched. A subsequent wider
+    -- store cannot consume this certificate for a zeroed XMM register.
+    if rex == 0 && ext == 0x57 then
+      let a ← operand im s (p+1) rex 0
+      guard (a.direct && a.reg == a.rm)
+      return {s with pc := a.next, zeros := (a.reg,16) :: s.zeros}
+    if rex == 0 && ext == 0x11 then
+      let a ← operand im s (p+1) rex 0
+      guard (!a.direct && (s.zeros.lookup a.reg).getD 0 ≥ 16)
+      let v ← s.store im sp a.rm 16 0
+      return {v with pc := a.next}
     if ext ≥ 0x80 && ext ≤ 0x8f then return ← jump im s (p+1) 4 (ext%16)
     guard (rex ≥ 0x48 && ext ≥ 0x40 && ext ≤ 0x4f)
     let a ← operand im s (p+1) rex 0

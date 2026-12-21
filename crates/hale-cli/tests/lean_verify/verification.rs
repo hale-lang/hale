@@ -1625,6 +1625,10 @@ fn check_saturation(wasm: bool, source: &str, n: usize, expected: Option<&str>) 
     assert_eq!(bindings.len(), n + extra);
     assert_eq!(a["coverage"]["model_only_ordinals"], serde_json::json!([]));
     assert_eq!(a["coverage"]["whole_program"], false);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if !wasm && source == "recurrence.hl" && !check.is_empty() {
+        check_examples(&dir, "x86");
+    }
     if matches!(source, "session.hl" | "retry.hl") {
         assert_eq!(a["profile"], "hale-session-v1");
         assert_eq!(bindings[0]["observation"], "session-publication");

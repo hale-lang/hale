@@ -215,6 +215,11 @@ the argument handed to `printf` and the calls that release the receivers.
 Changing only the arguments in `main` can invalidate this proof even
 if every individual function still satisfies its claims.
 
+On Linux x86-64, try building with `--target-cpu x86-64` and with
+`--target-cpu portable`. A baseline build can clear a stack frame in
+16-byte pieces. Lean checks the width of each write in the linked
+entry, including the wider stores in a vectorized build.
+
 This works for a single invocation on a fresh process with a quiet
 runtime, successful calls and one signed print. The manifest records
 the assumptions under `artifact.command`. Runtime services have contracts.

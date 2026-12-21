@@ -43,7 +43,7 @@ structure CPU where
   regs : List (Nat × Nat)
   order : Option Ordering := none
   vector : Option (Nat × Nat) := none
-  zeros : List Nat := []
+  zeros : List (Nat × Nat) := []
   equalityOnly : Bool := false
   deriving Repr
 
