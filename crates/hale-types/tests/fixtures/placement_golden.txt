@@ -718,7 +718,7 @@ row	App@literal1	App	main	default
 row	~	Grow	main	default
 row	~.acc	Acc	main	inherited
 
-== crates/hale-stdlib/hl/api_rpc.hl#25236ff4
+== crates/hale-stdlib/hl/api_rpc.hl#0f48278e
 
 == crates/hale-stdlib/hl/crypto_lms.hl#69105932
 
@@ -6990,6 +6990,17 @@ row	Line@literal1	Line	main	default
 row	Line@literal1.relay	Relay	main	default
 row	Line@literal1.sink	Sink	main	default
 row	Line@literal1.source	Source	main	default
+
+== crates/hale-types/tests/claims.rs#5aea787c
+root	App
+domain	pool:__api_http	async_io
+hole	App@literal1.__rpc_h_1.conns.handler.fallback	reuse `self.held`
+hole	App@literal1.__rpc_h_1.conns.handler.mounts	reuse `self.held_mounts`
+row	App@literal1	App	main	default
+row	App@literal1.store	CardStore	main	default
+row	App@literal1.tokens	Tokens	main	default
+shared	App@literal1.__rpc_h_1	__StdApiHttpListener #80abdd5b
+shared	dynamic	sites in the seed #042a0a8b
 
 == crates/hale-types/tests/claims_bound_adapter.rs#8c33bbd2
 root	Main
