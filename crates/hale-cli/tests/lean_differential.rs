@@ -203,17 +203,7 @@ fn generate(seed: u64) -> Program {
     let n_claims = 2 + r.below(4);
     for _ in 0..n_claims {
         let c = match r.below(5) {
-            0 => {
-                let src = r.below(loci);
-                let mut dst = r.below(loci);
-                if dst == src {
-                    dst = (dst + 1) % loci;
-                }
-                if dst == src {
-                    continue;
-                }
-                Claim::ForbidReaches { src, dst }
-            }
+            0 => Claim::ForbidReaches { src: r.below(loci), dst: r.below(loci) },
             1 => Claim::RequireSubscribes { group: r.below(loci), topic: r.below(topics) },
             2 => Claim::RequirePublishes { group: r.below(loci), topic: r.below(topics) },
             3 => {
@@ -304,7 +294,7 @@ impl Program {
     /// The oracle: the graph the generator knows it wrote, read as the
     /// claims read the model — a function is `(locus, name)`; a call edge
     /// is a method calling a child's `m`; a bus hop is a publish reaching
-    /// every handler of a subscribing locus; `reaches` is one or more steps.
+    /// every handler of a subscribing locus; `reaches` is zero or more steps.
     fn oracle(&self, c: &Claim) -> bool {
         match c {
             Claim::ForbidReaches { src, dst } => {
@@ -326,9 +316,8 @@ impl Program {
                     }
                     out
                 };
-                let roots: Vec<&(usize, String)> = fns.iter().filter(|f| f.0 == *src).collect();
                 let mut seen: BTreeSet<(usize, String)> = BTreeSet::new();
-                let mut frontier: Vec<(usize, String)> = roots.iter().flat_map(|f| succ(f)).collect();
+                let mut frontier: Vec<(usize, String)> = fns.into_iter().filter(|f| f.0 == *src).collect();
                 while let Some(f) = frontier.pop() {
                     if !seen.insert(f.clone()) {
                         continue;
@@ -453,6 +442,7 @@ fn the_oracle_reads_a_known_graph() {
     assert!(!p.oracle(&Claim::ForbidReaches { src: 0, dst: 2 }));
     assert!(!p.oracle(&Claim::ForbidReaches { src: 1, dst: 2 }));
     assert!(p.oracle(&Claim::ForbidReaches { src: 2, dst: 0 }));
+    assert!(!p.oracle(&Claim::ForbidReaches { src: 2, dst: 2 }));
     assert!(p.oracle(&Claim::RequireSubscribes { group: 2, topic: 0 }));
     assert!(!p.oracle(&Claim::RequirePublishes { group: 0, topic: 0 }));
     assert!(p.oracle(&Claim::CountPublishers { topic: 0, n: 1 }));

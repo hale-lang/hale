@@ -343,8 +343,13 @@ child, instances are torn down. Every frame carries its cause — the frame that
 called it or whose publish it handles — and the abstraction theorem,
 `forbidReaches_semantics`, says: when the model's edges are the lower
 rows' derivation, a certified `forbid reaches(SRC, DST)` means that in no
-reachable configuration does a function of DST run at the end of a chain
-of calls and deliveries from a root of SRC. A package emitted with
+reachable configuration does a function of DST run as a root of SRC or
+at the end of a chain of selected calls and deliveries from one.
+For example, a function in both groups violates the law even with
+`via { bus }` and no messages. The check starts at each function left
+after phase selection and masking. It tests that function before
+following any outgoing edge. Regenerate older packages with
+`hale verify --lean` to get this schema 14 statement. A package emitted with
 `--lean-derive` states each such claim's reading over its own executions
 (`c_<ordinal>_runs`), lifting the claim from its slice to the whole model
 with a check the kernel decides. What the theorem does not say is said

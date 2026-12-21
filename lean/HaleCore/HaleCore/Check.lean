@@ -14,9 +14,8 @@ about the program. -/
 /-- The certificate of a claim. -/
 inductive Cert where
   /-- `forbidReaches`, `forbidReachesEffects`: a set of functions
-  containing every function one step from a root and closed under
-  steps, disjoint from the destination (and, for an effect class, no root
-  outside `avoiding` carries an atom either). `forbidBuilds`: a set containing
+  containing every function one step from an unmasked root and closed
+  under steps. The checker tests the roots and the set separately. `forbidBuilds`: a set containing
   every root and closed under construction-walk steps, every member of
   which is clean. -/
   | closure (s : List Fn)
@@ -155,12 +154,13 @@ theorem groupDefsOk_sound {m : Model} (h : groupDefsOk m = true) :
 def check (c : Claim) (m : Model) (k : Cert) : Bool :=
   match c, k with
   | .forbidReaches s d v av during, .closure S =>
-      closedFrom m v av (m.roots s during) S
-      && (m.groupFns d).all (fun b => !S.contains b)
+      let roots := m.reachRoots s during av
+      closedFrom m v av roots S
+      && (m.groupFns d).all (fun b => !roots.contains b && !S.contains b)
   | .forbidReachesEffects s atoms v av during, .closure S =>
-      closedFrom m v av (m.roots s during) S
-      && S.all (fun b => !m.carriesAny b atoms)
-      && (m.roots s during).all (fun a => av.contains a || !m.carriesAny a atoms)
+      let roots := m.reachRoots s during av
+      closedFrom m v av roots S
+      && (roots ++ S).all (fun b => !m.carriesAny b atoms)
   | .onlyEdges s d grants, .none =>
       m.edges.all (fun e =>
         !((m.groupFns s).contains e.src && (m.groupFns d).contains e.dst)
@@ -292,6 +292,14 @@ theorem reach_cases {m : Model} {v : Via} {avoid : List Fn} {a b : Fn}
       obtain ⟨d, had, hdb⟩ := hpos
       exact Or.inr ⟨d, had, Reach.step hdb hbc⟩
 
+/-- The certificate covers positive paths. The roots cover zero steps. -/
+theorem closedFrom_reach {m : Model} {v : Via} {avoid roots S : List Fn} {a b : Fn}
+    (h : closedFrom m v avoid roots S = true) (ha : a ∈ roots)
+    (hr : Reach m v avoid a b) : b ∈ roots ++ S := by
+  rcases reach_cases hr with rfl | hp
+  · exact List.mem_append_left _ ha
+  · exact List.mem_append_right _ (closedFrom_sound h a ha b hp)
+
 /-- A set of loci closed under upstream steps holds everything upstream of its members. -/
 theorem up_in_closure {m : Model} {S : List Locus}
     (closed : ∀ a ∈ S, ∀ b, (⟨a, b⟩ : Upstream) ∈ m.upstream → b ∈ S) :
@@ -408,22 +416,16 @@ theorem check_sound (c : Claim) (m : Model) (k : Cert) (h : check c m k = true) 
       simp only [check, Bool.and_eq_true, List.all_eq_true] at h
       obtain ⟨hclosed, hdst⟩ := h
       intro a ha b hb hreach
-      have hbS : b ∈ S := closedFrom_sound hclosed a ha b hreach
-      have hbn : b ∉ S := by simpa using hdst b hb
-      exact hbn hbS
+      have missed : b ∉ m.reachRoots s during av ++ S := by simpa using hdst b hb
+      exact missed (closedFrom_reach hclosed ha hreach)
     | _ => simp [check] at h
   | forbidReachesEffects s atoms v av during =>
     cases k with
     | closure S =>
       simp only [check, Bool.and_eq_true, List.all_eq_true] at h
-      obtain ⟨⟨hclosed, hcarry⟩, hown⟩ := h
-      refine ⟨fun a ha hav => ?_, fun a ha b hb hreach => ?_⟩
-      · have := hown a ha
-        rw [hav] at this
-        simpa using this
-      · have hbS : b ∈ S := closedFrom_sound hclosed a ha b hreach
-        have := hcarry b hbS
-        simp [hb] at this
+      intro a ha b hb hreach
+      have quiet := h.2 b (closedFrom_reach h.1 ha hreach)
+      simp [hb] at quiet
     | _ => simp [check] at h
   | onlyEdges s d grants =>
     cases k with

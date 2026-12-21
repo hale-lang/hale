@@ -689,6 +689,21 @@ example : HaleExpanded.check claim_2 model_2 = true := by decide +kernel
 example : HaleExpanded.check claim_2 changed = false := by decide +kernel
 def dial : Model := {{ model_1 with edges := ⟨.calls,{actor},{sink},none⟩ :: model_1.edges }}
 example : HaleExpanded.check claim_1 dial = false := by decide +kernel
+-- No incoming edge can reveal the shared root. Test both group checkers
+-- with a phase filter, a masked root and an edge leaving the masked root.
+def roots : Model := {{
+  groups := [⟨0,[2,3],[]⟩,⟨1,[2],[]⟩]
+  phaseOf := [⟨2,0⟩,⟨3,1⟩]
+  edges := [⟨.calls,2,4,none⟩] }}
+def agree (p : Phase) (av : List Fn) (expected : Bool) : Bool :=
+  let c := Claim.forbidReaches 0 1 ⟨true,true⟩ av (some p)
+  HaleExpanded.check c roots == expected && check c roots (.closure [4]) == expected
+example : agree 0 [] false := by decide +kernel
+example : agree 1 [] true := by decide +kernel
+example : agree 0 [2] true := by decide +kernel
+example : check (.forbidReaches 0 1 ⟨true,true⟩ [2] (some 0)) roots (.closure []) = true := by decide +kernel
+example : InScope ⟨false,true⟩ [] 2 (.root 2 none) := ⟨rfl, Or.inl rfl⟩
+example : ¬ InScope ⟨true,true⟩ [2] 2 (.call (.root 2 none) 4 none) := fun h => Bool.noConfusion h.1
 ");
         fs::write(dir.join("Altered.lean"), probe).unwrap();
         let result = std::process::Command::new(lake)
@@ -799,4 +814,85 @@ fn a_live_session_suppresses_retries_but_does_not_imply_durability() {
             }
         }
     }
+}
+
+/// GH #2520. The rejected claim has no emitted theorem. Ask Lean about
+/// that claim on the full generated model, with its honest empty closure.
+#[test]
+fn a_shared_root_is_a_path_even_without_a_selected_edge() {
+    let dir = scratch("reach-roots");
+    fs::copy(
+        repo().join("tests/lean/regressions/reach-roots.hl"),
+        dir.join("main.hl"),
+    )
+    .unwrap();
+    let (code, out, err) = run(
+        &["verify", "main.hl", "--lean", "pkg", "--lean-derive"],
+        &dir,
+    );
+    assert_eq!(code, 1, "{out} {err}");
+    let m = manifest(&dir);
+    assert_eq!(m["not_emitted"].as_array().unwrap().len(), 1, "{m}");
+    assert_eq!(m["not_emitted"][0]["name"], "shared");
+    assert_eq!(m["not_emitted"][0]["verdict"], "violated");
+    assert_eq!(m["theorems"][0]["name"], "guarded");
+    assert_eq!(m["derivation"]["runs"][0]["ordinal"], 1);
+    let Some(lake) = lake() else {
+        eprintln!("lake unavailable, skipping kernel checks");
+        return;
+    };
+
+    let pkg = dir.join("pkg");
+    let model = fs::read_to_string(pkg.join("Model.lean")).unwrap();
+    let group = |name: &str| -> usize {
+        let row = model
+            .lines()
+            .find(|line| line.ends_with(&format!(" ({name})")))
+            .unwrap();
+        row.split_once("L_group_")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let probe = format!(
+        "import Derivation
+open HaleCore
+example : packageSchema = {} := rfl
+def shared : Claim := .forbidReaches {} {} ⟨false, true⟩ [] none
+example : check shared full (.closure []) = false := by decide +kernel
+example : check claim_1 full cert_1 = true := by decide +kernel
+-- The gate matters. Dropping the mask makes the same certificate incomplete.
+example : check (.forbidReaches {} {} ⟨true, true⟩ [] none) full cert_1 = false := by decide +kernel
+-- The denotation must also reject the root without appealing to the checker.
+example : ¬ shared.holds full := by
+  intro h
+  let a := (full.groupFns {})[0]!
+  exact h a (by decide +kernel) a (by decide +kernel) (.refl _)
+",
+        m["schema"],
+        group("origins"),
+        group("peers"),
+        group("origins"),
+        group("sinks"),
+        group("origins"),
+    );
+    fs::write(dir.join("Root.lean"), probe).unwrap();
+    for args in [&["build"][..], &["env", "lean", "../Root.lean"][..]] {
+        let done = std::process::Command::new(&lake)
+            .args(args)
+            .current_dir(&pkg)
+            .output()
+            .unwrap();
+        assert!(
+            done.status.success(),
+            "{args:?}\n{}{}",
+            String::from_utf8_lossy(&done.stdout),
+            String::from_utf8_lossy(&done.stderr)
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
 }

@@ -215,7 +215,11 @@ main locus Org {
   form does. Its diagnostics spell the set as written, an imported
   one's under its alias (`app::program except { quiet }`).
 - **`forbid reaches(SRC, DST)`** — absence under closure: no path
-  from any element of SRC to any element of DST. Evaluation is
+  from any element of SRC to any element of DST. After `during` selects
+  roots and `avoiding` removes vertices, a root in DST already violates
+  the claim. This zero-length path needs no edge of the selected
+  kinds. A gate overlapping an authored endpoint is invalid even
+  before the walk. Evaluation is
   fn-grained: a locus member projects to all of its methods and
   lifecycle hooks, which only ever *adds* sources and
   sinks (the conservative direction). Edges are the resolved call
@@ -2210,8 +2214,8 @@ says `during`:
 
 | claim | `holds` | certificate | `check` |
 |---|---|---|---|
-| `forbidReaches s d via avoid during` | no root of `s` reaches a function of `d` by one or more selected steps that never enter `avoid` (`ReachPos`, an inductive path) | `closure S` | `S` holds every one-step target of a root, is closed under steps, and misses `d` |
-| `forbidReachesEffects s atoms via avoid during` | no root of `s` outside `avoid` performs or declares one of the atoms itself (`directEffects`), and no root reaches, by one or more such steps, a function that does | `closure S` | as above, no function of `S` carries an atom, and no root outside `avoid` does |
+| `forbidReaches s d via avoid during` | no unmasked root of `s` reaches a member of `d` in zero or more selected steps (`Reach`) outside `avoid` | `closure S` | `S` holds every one-step target of an unmasked root and is closed under steps. Both the unmasked roots and `S` miss `d` |
+| `forbidReachesEffects s atoms via avoid during` | no unmasked root reaches a function performing or declaring a selected atom (`directEffects`) in zero or more such steps | `closure S` | same closure check. Neither the unmasked roots nor `S` carry a selected atom |
 | `onlyEdges s d grants` | every edge from `s` to `d` is a granted bus hop | — | the edges, checked |
 | `requireEndpoint p g t` | a locus of `g` is at that end of `t` | `witness l` | `l ∈ g ∧ l` at that end |
 | `count p t ⋈ n` | the distinct loci at that end of `t`, compared | `rows loci` | the enumeration equals the model's and compares |
@@ -2305,8 +2309,8 @@ occurrences. It states module membership at the avoided boundary and
 direct effect atoms for the interior vertices. Lean checks the same reachability
 claim over this model. Every nonempty path must have a last edge.
 `HaleExpanded.sound` therefore checks all selected, unmasked incoming
-edges for forbidden destinations. For an effect claim it also checks
-the direct effects of unmasked roots. This stronger sufficient condition
+edges for forbidden destinations. It separately tests the unmasked
+roots for destination membership or direct effects. This stronger sufficient condition
 allows a linear scan of the incoming edges for each forbidden label,
 without elaborating a list of all reachable vertices. `derivation_checked` still concerns the lower table
 of the contracted model. The package lists the missing execution lift
@@ -2500,7 +2504,7 @@ subscribers`, half of the counts wrong by one), emits each with
 `--lean --lean-derive`, and holds three readers to one verdict per
 claim: the generator's own oracle over the graph it wrote (a call edge
 is a method calling a child's `m`, a bus hop a publish reaching every
-handler of a subscribing locus, `reaches` one or more steps), the
+handler of a subscribing locus, `reaches` zero or more steps), the
 compiler's judgment (a theorem, or `not_emitted` with verdict
 `violated`; a hole or a refusal to typecheck fails the cell), and — with
 `lake` — the kernel, which proves every certified claim and the
@@ -2583,8 +2587,12 @@ them, and the theorem says so.
 **The theorem.** `forbidReaches_semantics`: when the model's edges are
 the lower rows' derivation (`derivationOk`, which the package proves),
 `(forbidReaches s d v avoid during).holds m` gives that in every
-reachable configuration, no running frame of a function of `d` carries a
-chain from a root of `s`. Through `carries_reach`: every frame a
+reachable configuration, no running frame of a function of `d` lies
+in scope of a root of `s`. In package schema 14, `InScope` requires an
+unmasked root and either that very function or a chain from it.
+`inScope_reach` maps the former to `Reach.refl` and the latter through
+`carries_reach`. Regenerate earlier packages to get this statement.
+Every frame a
 reachable configuration runs or queues is well formed (`exec_wf`, by
 induction on `Exec`: each link is a site of the program); a well-formed
 chain is a path of derived edges — a `call` link is a call site or a
@@ -2600,8 +2608,8 @@ model's (`derivationOk_edges`), which the claim's denotation forbids.
 the program's locus graph — instances born in the tower's order, messages
 delivered to the subscriptions their subjects lie under and to the
 adapters bound to them, handlers and hooks run, failures supervised — no
-function of the destination runs at the end of a chain of calls and
-deliveries from a root of the source. Not covered: a chain through a
+function of the destination runs as an unmasked source root or at the
+end of a selected chain of calls and deliveries from one. Not covered: a chain through a
 hook the runtime starts or a failure handler (the model states no such
 edge, so a `forbid reaches` says nothing about them), the carried calls
 (stated by the compiler, § The reference derivation), and anything the
@@ -2613,8 +2621,8 @@ the runtime is the semantics', and the semantics is what the RFC bounds.
 supervision edges), and `Derivation.lean` states, for each `forbid
 reaches` theorem over a group or effect destination, `c_<ordinal>_full` — the
 theorem lifted from its slice to `full` through `sliceOk`, decided by the
-kernel: the slice's edges are the whole's, every edge from a root or the
-closure is kept, and every selected non-avoided edge from a root or the
+kernel: the slice's edges are the whole's, every edge from an unmasked root
+or the closure is kept, and every selected non-avoided edge from an unmasked root or the
 closure lands in them (`holds_full_of_slice`), so the slice's fidelity to
 the whole model is no longer the trusted base's to carry for these
 theorems — and `c_<ordinal>_runs`, its reading over the executions, an

@@ -92,7 +92,9 @@ pub(crate) const HALECORE: &[(&str, &str)] = &[
 /// reaches(…, effects(C))` read over it, its roots included. `labels` held
 /// author-declared classes only, so Lean accepted the claim for a program
 /// whose reached function printed.
-pub(crate) const PACKAGE_SCHEMA: u32 = 13;
+/// Schema 14 (GH #2520): both destinations include unmasked roots,
+/// and both execution statements quantify over HaleCore.InScope.
+pub(crate) const PACKAGE_SCHEMA: u32 = 14;
 
 /// The budget inside which a `forbid reaches` theorem's reading over the
 /// executions is stated: the stated edges times the roots and closure the
@@ -2531,17 +2533,19 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
                 None => None,
             };
             let avoid: Vec<usize> = avoiding_g.map(|g| p.group_fns(g).to_vec()).unwrap_or_default();
-            let roots = p.roots(s, during);
-            // The closure: everything one or more selected steps from a root.
+            // HaleCore.Model.reachRoots: mask before testing or traversing.
+            let mut roots = p.roots(s, during);
+            roots.retain(|a| !avoid.contains(a));
+            // Keep the positive closure separate from the zero-step roots.
             let closure = p.closure(*via_calls, *via_bus, &avoid, &roots);
             let mut keep: Vec<usize> = roots.clone();
             keep.extend(closure.iter().copied());
             match dst {
                 SetIr::Group(d) => {
                     let d = group(d)?;
-                    if let Some(hit) = p.group_fns(d).iter().find(|b| closure.contains(b)) {
+                    if let Some(hit) = roots.iter().chain(&closure).find(|b| p.group_fns(d).contains(b)) {
                         return Err(format!(
-                            "the projection reaches `{}` from `{}`, which the judgment did not: the projection's edge set is wider than the judgment's here",
+                            "the projection reaches `{}` from `{}`, which the judgment did not",
                             p.fn_display[*hit], p.group_display[s]
                         ));
                     }
@@ -2560,9 +2564,7 @@ fn lower_law(p: &Projection, law: &ClaimIr) -> Result<Lowered, String> {
                         ));
                     }
                     let atoms: Vec<usize> = p.class_atoms.get(&c.name).cloned().unwrap_or_default();
-                    // a root outside `avoiding` is tested too: a zero-length path
-                    let own = roots.iter().filter(|a| !avoid.contains(a));
-                    if let Some(hit) = own.chain(&closure).find(|b| p.carries_any(**b, &atoms)) {
+                    if let Some(hit) = roots.iter().chain(&closure).find(|b| p.carries_any(**b, &atoms)) {
                         return Err(format!(
                             "the projection reaches `{}`, which carries `{}`, from `{}`; the judgment did not",
                             p.fn_display[*hit], c.name, p.group_display[s]
@@ -3721,7 +3723,7 @@ theorem c_{n}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, ∀ a ∈ full
                 }
             };
             dv.push_str(&format!(
-                "\n/-- `{}` (law ordinal {}), lifted from its slice to the whole model. -/\ntheorem c_{}_full : claim_{}.holds full :=\n  holds_full_of_slice (s := {}) (S := (match cert_{} with | .closure S => S | _ => [])) rfl rfl rfl rfl (by decide +kernel) c_{}\n\n/-- What `{}` means over the executions (HaleCore.Semantics): no running frame of a\nfunction of the destination carries a chain of calls and deliveries from a root. -/\ntheorem c_{}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, fr.fn ∈ full.groupFns {} →\n    ∀ a ∈ full.roots {} {}, ¬ Carries ⟨{}, {}⟩ {} a fr :=\n  fun _ he => forbidReaches_semantics (P := prog) (m := full) (s := {}) (d := {}) (v := ⟨{}, {}⟩) (av := {}) (during := {}) derivation_checked (derivationOk_wf derivation_checked) c_{}_full he\n",
+                "\n/-- `{}` (law ordinal {}), lifted from its slice to the whole model. -/\ntheorem c_{}_full : claim_{}.holds full :=\n  holds_full_of_slice (s := {}) (S := (match cert_{} with | .closure S => S | _ => [])) rfl rfl rfl rfl (by decide +kernel) c_{}\n\n/-- What `{}` means over the executions (HaleCore.Semantics): no running frame of a\ndestination function is in scope, including the root itself. -/\ntheorem c_{}_runs : ∀ c, Exec prog c → ∀ fr ∈ c.running, fr.fn ∈ full.groupFns {} →\n    ∀ a ∈ full.roots {} {}, ¬ InScope ⟨{}, {}⟩ {} a fr :=\n  fun _ he => forbidReaches_semantics (P := prog) (m := full) (s := {}) (d := {}) (v := ⟨{}, {}⟩) (av := {}) (during := {}) derivation_checked c_{}_full he\n",
                 t.name, t.ordinal, t.ordinal, t.ordinal, md, t.ordinal, t.ordinal,
                 t.name, t.ordinal, dest, ro.s, opt(ro.during), ro.via.0, ro.via.1, lean_list(&ro.avoid),
                 ro.s, dest, ro.via.0, ro.via.1, lean_list(&ro.avoid), opt(ro.during), t.ordinal
